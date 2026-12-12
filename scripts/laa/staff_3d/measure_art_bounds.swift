@@ -58,16 +58,19 @@ struct MeasuredStaff {
 
 let orderedStaff: [String] = [
     "monet",
-    "monet-uncensored",
-    "argus",
+    "cmo",
     "cfo",
-    "cio",
-    "cos",
-    "cso",
+    "cpo",
     "cto",
-    "researcher",
+    "clo",
+    "cso",
     "design",
+    "researcher",
     "reviewer",
+    "argus",
+    "cro",
+    "monet-uncensored",
+    "monet-dots",
 ]
 
 let alphaThreshold: UInt8 = 24

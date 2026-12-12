@@ -193,7 +193,7 @@ final class LAAAmbientTests: XCTestCase {
     func testWidgetStillForProfilesAndTurnLinks() {
         XCTAssertEqual(LAAWidgetStaffArt.known, Set(LAAStaff.allCases.map(\.rawValue)).union(["soap"]))
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-monet"), "LAAStaffAvatar-monet")
-        XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-monet-dots"), "LAAStaffAvatar-monet")
+        XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-monet-dots"), "LAAStaffAvatar-monet-dots")
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "LAA-Soap"), "LAAStaffAvatar-soap")
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-researcher"), "LAAStaffAvatar-researcher")
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-design"), "LAAStaffAvatar-design")

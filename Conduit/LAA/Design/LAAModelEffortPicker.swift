@@ -68,6 +68,7 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
     /// every few seconds (a running session, Chat) otherwise rebuilt an open
     /// menu and threw its scroll back to the top (owner, 2026-12-01).
     var menuKey: String? = nil
+    var expandHitTargets: Bool = false
     var modelMenu: () -> ModelMenu
     var effortMenu: () -> EffortMenu
     var sheetBuilder: LAAModelPickerSnapshot.Builder?
@@ -78,7 +79,7 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
                  attention: Bool, changingModel: Bool, changingEffort: Bool,
                  effortFixed: Bool, identifier: String,
                  modelValueSuffix: String?, modelHint: String, effortHint: String,
-                 placeholder: String?, menuKey: String?,
+                 placeholder: String?, menuKey: String?, expandHitTargets: Bool,
                  sheetBuilder: LAAModelPickerSnapshot.Builder?,
                  @ViewBuilder modelMenu: @escaping () -> ModelMenu,
                  @ViewBuilder effortMenu: @escaping () -> EffortMenu) {
@@ -89,6 +90,7 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
         self.identifier = identifier; self.modelValueSuffix = modelValueSuffix
         self.modelHint = modelHint; self.effortHint = effortHint; self.placeholder = placeholder
         self.menuKey = menuKey
+        self.expandHitTargets = expandHitTargets
         self.sheetBuilder = sheetBuilder
         self.modelMenu = modelMenu; self.effortMenu = effortMenu
     }
@@ -98,13 +100,14 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
          attention: Bool = false, changingModel: Bool = false, changingEffort: Bool = false,
          effortFixed: Bool = false, identifier: String,
          modelValueSuffix: String? = nil, modelHint: String = "Change Model", effortHint: String = "Change Effort",
-         placeholder: String? = nil, menuKey: String? = nil,
+         placeholder: String? = nil, menuKey: String? = nil, expandHitTargets: Bool = false,
          @ViewBuilder modelMenu: @escaping () -> ModelMenu,
          @ViewBuilder effortMenu: @escaping () -> EffortMenu) {
         self.init(harness: harness, model: model, provider: provider, effort: effort, name: name, current: current,
                   attention: attention, changingModel: changingModel, changingEffort: changingEffort,
                   effortFixed: effortFixed, identifier: identifier, modelValueSuffix: modelValueSuffix,
                   modelHint: modelHint, effortHint: effortHint, placeholder: placeholder, menuKey: menuKey,
+                  expandHitTargets: expandHitTargets,
                   sheetBuilder: nil, modelMenu: modelMenu, effortMenu: effortMenu)
     }
 
@@ -130,6 +133,10 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
             }
     }
 
+    private var expandedHitTarget: CGFloat? {
+        expandHitTargets ? max(44, LAASpacing.minimumTouchTarget) : nil
+    }
+
     private var row: some View {
         LAAWrapRow {
             if let sheetBuilder {
@@ -140,6 +147,8 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
                     LAAModelCapsule(model: model, provider: provider, name: name, current: current,
                                     attention: attention, changing: changingModel, harness: harness,
                                     placeholder: placeholder)
+                        .frame(minWidth: expandedHitTarget, minHeight: expandedHitTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: "Model"))
@@ -151,6 +160,8 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
                     LAAModelCapsule(model: model, provider: provider, name: name, current: current,
                                     attention: attention, changing: changingModel, harness: harness,
                                     placeholder: placeholder)
+                        .frame(minWidth: expandedHitTarget, minHeight: expandedHitTarget)
+                        .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -173,6 +184,8 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
                 Menu { effortMenu() } label: {
                     LAAEffortCapsule(effort: effort, current: current, changing: changingEffort,
                                      tone: LAAModelRank.of(model).tone, placeholder: placeholder)
+                        .frame(minWidth: expandedHitTarget, minHeight: expandedHitTarget)
+                        .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -203,13 +216,14 @@ extension LAAModelEffortPickers where ModelMenu == EmptyView {
          current: Bool = true, attention: Bool = false, changingModel: Bool = false, changingEffort: Bool = false,
          effortFixed: Bool = false, identifier: String,
          modelValueSuffix: String? = nil, modelHint: String = "Change Model", effortHint: String = "Change Effort",
-         placeholder: String? = nil, menuKey: String? = nil,
+         placeholder: String? = nil, menuKey: String? = nil, expandHitTargets: Bool = false,
          sheetBuilder: LAAModelPickerSnapshot.Builder,
          @ViewBuilder effortMenu: @escaping () -> EffortMenu) {
         self.init(harness: harness, model: model, provider: provider, effort: effort, name: name, current: current,
                   attention: attention, changingModel: changingModel, changingEffort: changingEffort,
                   effortFixed: effortFixed, identifier: identifier, modelValueSuffix: modelValueSuffix,
                   modelHint: modelHint, effortHint: effortHint, placeholder: placeholder, menuKey: menuKey,
+                  expandHitTargets: expandHitTargets,
                   sheetBuilder: sheetBuilder, modelMenu: { EmptyView() }, effortMenu: effortMenu)
     }
 }

@@ -352,20 +352,16 @@ struct StaffAvatarView: View {
     var allowsSilentAtelierClips = false
 
     var body: some View {
-        if LAAStaff(profile: profile) == .monetDots {
-            LAADotsAvatar(size: size)
-        } else {
-            LAAStaffThinkingView(
-                profile: profile,
-                name: name,
-                fallbackURL: fallbackURL,
-                size: size,
-                scrolling: scrolling,
-                state: motionState ?? activity.motionState,
-                surface: surface,
-                allowsSilentAtelierClips: allowsSilentAtelierClips
-            )
-        }
+        LAAStaffThinkingView(
+            profile: profile,
+            name: name,
+            fallbackURL: fallbackURL,
+            size: size,
+            scrolling: scrolling,
+            state: motionState ?? activity.motionState,
+            surface: surface,
+            allowsSilentAtelierClips: allowsSilentAtelierClips
+        )
     }
 }
 

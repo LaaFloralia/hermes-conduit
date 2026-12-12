@@ -60,7 +60,10 @@ struct LAAChatsFixtureView: View {
         [Atelier v2](hortensia://drive?account=workspace&id=fixture-atelier-v2&kind=file)
         """
     private var snapshot: LAAChatsSnapshot {
-        let people = LAAStaff.allCases.map {
+        let sourceStaff: [LAAStaff] = ProcessInfo.processInfo.arguments.contains("-LAA_UI_TEST_CHATS_TAIL")
+            ? [.reviewer, .argus, .cro, .monetUncensored, .monetDots]
+            : LAAStaff.allCases
+        let people = sourceStaff.map {
             LAAChatsPerson(profile: "laa-\($0.rawValue)", name: LAALabCaptureFixture.expanded($0.name), role: $0.role, available: mode != "offline",
                            lastMessage: $0 == .monet ? "午前の予定と、判断が必要な項目をまとめました。"
                                : ($0 == .cto ? "資料を更新しました。公開前に見出しを確認してください。" : nil),

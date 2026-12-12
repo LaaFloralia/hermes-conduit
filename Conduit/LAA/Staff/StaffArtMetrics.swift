@@ -58,41 +58,57 @@ struct LAAStaffArtMetrics: Equatable, Sendable {
             still: LAAStaffArtBox(height: 0.703125, centerX: 0.500000, bottom: 0.867188),
             thinking: LAAStaffArtBox(height: 0.705078, centerX: 0.500000, bottom: 0.869141)
         ),
-        "monet-uncensored": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.748047, centerX: 0.500000, bottom: 0.880859),
-            thinking: LAAStaffArtBox(height: 0.746094, centerX: 0.501465, bottom: 0.880859)
-        ),
-        "argus": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.650391, centerX: 0.499023, bottom: 0.841797),
-            thinking: LAAStaffArtBox(height: 0.652344, centerX: 0.500000, bottom: 0.843750)
+        "cmo": LAAStaffArtMetrics(
+            still: LAAStaffArtBox(height: 0.597656, centerX: 0.499023, bottom: 0.785156),
+            thinking: LAAStaffArtBox(height: 0.600586, centerX: 0.500000, bottom: 0.773438)
         ),
         "cfo": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.587891, centerX: 0.500977, bottom: 0.808594),
-            thinking: LAAStaffArtBox(height: 0.594726, centerX: 0.500000, bottom: 0.812500)
+            still: LAAStaffArtBox(height: 0.683594, centerX: 0.499023, bottom: 0.841797),
+            thinking: LAAStaffArtBox(height: 0.681641, centerX: 0.500000, bottom: 0.831055)
         ),
-        "cro": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.806641, centerX: 0.500977, bottom: 0.917969),
-            thinking: LAAStaffArtBox(height: 0.816406, centerX: 0.500976, bottom: 0.923828)
-        ),
-        "cso": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.734375, centerX: 0.500000, bottom: 0.882813),
-            thinking: LAAStaffArtBox(height: 0.740234, centerX: 0.501953, bottom: 0.886719)
+        "cpo": LAAStaffArtMetrics(
+            still: LAAStaffArtBox(height: 0.777344, centerX: 0.500000, bottom: 0.839844),
+            thinking: LAAStaffArtBox(height: 0.779297, centerX: 0.500977, bottom: 0.824219)
         ),
         "cto": LAAStaffArtMetrics(
             still: LAAStaffArtBox(height: 0.705078, centerX: 0.500000, bottom: 0.869141),
             thinking: LAAStaffArtBox(height: 0.707031, centerX: 0.499023, bottom: 0.873047)
         ),
-        "researcher": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.763672, centerX: 0.500000, bottom: 0.890625),
-            thinking: LAAStaffArtBox(height: 0.712891, centerX: 0.543945, bottom: 0.863281)
+        "clo": LAAStaffArtMetrics(
+            still: LAAStaffArtBox(height: 0.697266, centerX: 0.500000, bottom: 0.863281),
+            thinking: LAAStaffArtBox(height: 0.700196, centerX: 0.500977, bottom: 0.849609)
+        ),
+        "cso": LAAStaffArtMetrics(
+            still: LAAStaffArtBox(height: 0.734375, centerX: 0.500000, bottom: 0.882813),
+            thinking: LAAStaffArtBox(height: 0.740234, centerX: 0.501953, bottom: 0.886719)
         ),
         "design": LAAStaffArtMetrics(
             still: LAAStaffArtBox(height: 0.751953, centerX: 0.500000, bottom: 0.884766),
             thinking: LAAStaffArtBox(height: 0.707031, centerX: 0.499512, bottom: 0.865234)
         ),
+        "researcher": LAAStaffArtMetrics(
+            still: LAAStaffArtBox(height: 0.763672, centerX: 0.500000, bottom: 0.890625),
+            thinking: LAAStaffArtBox(height: 0.712891, centerX: 0.543945, bottom: 0.863281)
+        ),
         "reviewer": LAAStaffArtMetrics(
             still: LAAStaffArtBox(height: 0.701172, centerX: 0.500977, bottom: 0.859375),
             thinking: LAAStaffArtBox(height: 0.706055, centerX: 0.500489, bottom: 0.859375)
+        ),
+        "argus": LAAStaffArtMetrics(
+            still: LAAStaffArtBox(height: 0.773438, centerX: 0.500000, bottom: 0.898438),
+            thinking: LAAStaffArtBox(height: 0.787109, centerX: 0.500977, bottom: 0.898438)
+        ),
+        "cro": LAAStaffArtMetrics(
+            still: LAAStaffArtBox(height: 0.806641, centerX: 0.500977, bottom: 0.917969),
+            thinking: LAAStaffArtBox(height: 0.816406, centerX: 0.500976, bottom: 0.923828)
+        ),
+        "monet-uncensored": LAAStaffArtMetrics(
+            still: LAAStaffArtBox(height: 0.748047, centerX: 0.500000, bottom: 0.880859),
+            thinking: LAAStaffArtBox(height: 0.746094, centerX: 0.501465, bottom: 0.880859)
+        ),
+        "monet-dots": LAAStaffArtMetrics(
+            still: LAAStaffArtBox(height: 0.742188, centerX: 0.498047, bottom: 0.873047),
+            thinking: LAAStaffArtBox(height: 0.739257, centerX: 0.488770, bottom: 0.873047)
         ),
     ]
 

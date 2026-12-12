@@ -123,7 +123,20 @@ struct LAAMacChatsSection: View {
                 .environment(\.v2Shell, V2ShellContext(values: .init(isTabActive: true, isRootCovered: false)))
                 .environment(\.horizontalSizeClass, .compact)
         } detail: {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-LAA_UI_TEST_STAFF_MODELS") {
+                let phonePreview = ProcessInfo.processInfo.arguments.contains("-LAA_UI_TEST_STAFF_MODELS_PHONE")
+                LAAStaffModelSettings()
+                    .environment(\.laaDesktop, !phonePreview)
+                    .frame(maxWidth: phonePreview ? 440 : 680)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(LAAColor.background)
+            } else {
+                detail
+            }
+            #else
             detail
+            #endif
         }
         .onChange(of: appState.activeSessionId) { _, id in
             guard id != nil else { return }

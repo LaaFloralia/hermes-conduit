@@ -23,7 +23,36 @@ import Foundation
         precondition(next.params == nil)
         precondition((try? LAAStaffModelSetting.decode(["staff": [input]])) == nil)
         precondition((try? LAAStaffModelSetting.decode(["staff_settings": [input, input]])) == nil)
-        print("staff settings: capabilities, revision, readback, downgrade and malformed/legacy replies passed")
+        let monetRow: [String: Any] = ["profile": "laa-monet", "choices": choices, "revision": "m",
+                                       "provider": "laa-pi", "model": "gemini-4-neon", "effort": "high", "fast": false]
+        let uncRow: [String: Any] = ["profile": "laa-monet-uncensored", "choices": choices, "revision": "u",
+                                     "provider": "laa-pi", "model": "gemini-4-neon", "effort": "high", "fast": false]
+        let dotsRow: [String: Any] = ["profile": "laa-monet-dots", "choices": choices, "revision": "d",
+                                      "provider": "laa-pi", "model": "gemini-4-neon", "effort": "high", "fast": false]
+        let unknownRow: [String: Any] = ["profile": "laa-soap", "choices": choices, "revision": "s",
+                                         "provider": "laa-pi", "model": "gemini-4-neon", "effort": "high", "fast": false]
+        let unsorted = try LAAStaffModelSetting.decode(["staff_settings": [dotsRow, uncRow, input, monetRow, unknownRow]])
+        let sorted = LAAStaffModelSetting.ordered(unsorted, profileOrder: ["laa-monet", "laa-cto", "laa-monet-uncensored", "laa-monet-dots"])
+        precondition(sorted.map(\.profile) == ["laa-monet", "laa-cto", "laa-monet-uncensored", "laa-monet-dots"])
+        // Identical duplicate choices collapse cleanly.
+        let dupRow: [String: Any] = ["profile": "laa-cto", "choices": [choices[0], choices[0], choices[1]], "revision": "dup",
+                                     "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "max", "fast": true]
+        let decodedDup = try LAAStaffModelSetting.decode(["staff_settings": [dupRow]])[0]
+        precondition(decodedDup.choices.count == 2 && decodedDup.current?.supportsFast == true && decodedDup.params != nil)
+        // Conflicting duplicate capabilities for the same (provider, model) are rejected in BOTH orders.
+        let fastOn: [String: Any] = ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": true]
+        let fastOff: [String: Any] = ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": false]
+        let conflictA: [String: Any] = ["profile": "laa-cto", "choices": [fastOn, fastOff, choices[0]], "revision": "ca",
+                                        "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "max", "fast": true]
+        let conflictB: [String: Any] = ["profile": "laa-cto", "choices": [fastOff, fastOn, choices[0]], "revision": "cb",
+                                        "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "max", "fast": true]
+        let decodedA = try LAAStaffModelSetting.decode(["staff_settings": [conflictA]])[0]
+        let decodedB = try LAAStaffModelSetting.decode(["staff_settings": [conflictB]])[0]
+        precondition(decodedA.choices.count == 1 && decodedB.choices.count == 1)
+        precondition(decodedA.current == nil && decodedB.current == nil)
+        precondition(decodedA.params == nil && decodedB.params == nil)
+        precondition(decodedA.selecting(decodedA.choices[0])?.model == "gemini-4-neon")
+        print("staff settings: capabilities, ordering, duplicate/conflict canonicalization, revision, readback, downgrade and malformed/legacy replies passed")
     }
 }
 #endif

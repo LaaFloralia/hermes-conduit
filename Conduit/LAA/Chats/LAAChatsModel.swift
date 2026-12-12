@@ -123,9 +123,9 @@ enum LAAChatsPlacement {
         people.first { $0.staff == .monet }
     }
 
-    /// Preserve the last position of the uncensored variant regardless of host order.
+    /// Preserve Monet（無検閲） above Dots (派遣社員, strictly last) regardless of host order.
     static func monetVariants(_ people: [LAAChatsPerson]) -> [LAAChatsPerson] {
-        [LAAStaff.monetDots, .monetUncensored].compactMap { variant in
+        [LAAStaff.monetUncensored, .monetDots].compactMap { variant in
             people.first { $0.staff == variant }
         }
     }

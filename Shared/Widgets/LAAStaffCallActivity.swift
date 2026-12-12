@@ -9,15 +9,14 @@ import ActivityKit
 /// app; any other profile has none and the card keeps its status disc.
 enum LAAWidgetStaffArt {
     static let known: Set<String> = [
-        "monet", "monet-uncensored", "cmo", "cfo", "cpo", "cto", "clo", "cso",
+        "monet", "monet-uncensored", "monet-dots", "cmo", "cfo", "cpo", "cto", "clo", "cso",
         "design", "researcher", "reviewer", "argus", "cro", "soap",
     ]
 
     static func imageName(profile: String?) -> String? {
         guard let raw = profile?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               raw.hasPrefix("laa-") else { return nil }
-        var id = String(raw.dropFirst(4))
-        if id == "monet-dots" { id = "monet" }
+        let id = String(raw.dropFirst(4))
         return known.contains(id) ? "LAAStaffAvatar-\(id)" : nil
     }
 

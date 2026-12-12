@@ -484,11 +484,10 @@ final class LAAStaffCallTests: XCTestCase {
             let assets = StaffAssetResolver.bundled.resolve(profile: "laa-\(staff.rawValue)")
             XCTAssertNotNil(assets.avatar, "Missing avatar for \(staff.rawValue)")
             XCTAssertNotNil(assets.hero, "Missing hero for \(staff.rawValue)")
-            XCTAssertEqual(staff.hasAdoptedMascotAssets, staff != .monetDots)
-            if staff == .monetDots { continue }
+            XCTAssertTrue(staff.hasAdoptedMascotAssets, "Expected adopted mascot assets for \(staff.rawValue)")
             XCTAssertNotNil(assets.loop, "Missing loop for \(staff.rawValue)")
             XCTAssertNotNil(assets.turn, "Missing turn for \(staff.rawValue)")
-            if [LAAStaff.cmo, .cpo, .clo].contains(staff) {
+            if [LAAStaff.cmo, .cpo, .clo, .monetDots].contains(staff) {
                 XCTAssertNotNil(assets.thinkingLoop)
                 XCTAssertNotNil(assets.researchLoop)
                 XCTAssertNotNil(assets.callIdleLoop)

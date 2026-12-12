@@ -24,10 +24,32 @@ struct LAAStaffModelSetting: Decodable, Identifiable, Equatable, Sendable {
         struct Listing: Decodable { let staffSettings: [LAAStaffModelSetting] }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let rows = try decoder.decode(Listing.self, from: JSONSerialization.data(withJSONObject: value)).staffSettings
-        guard !rows.isEmpty, Set(rows.map(\.profile)).count == rows.count,
-              rows.allSatisfy({ !$0.revision.isEmpty && !$0.choices.isEmpty }) else { throw CocoaError(.coderReadCorrupt) }
-        return rows
+        let rawRows = try decoder.decode(Listing.self, from: JSONSerialization.data(withJSONObject: value)).staffSettings
+        guard !rawRows.isEmpty, Set(rawRows.map(\.profile)).count == rawRows.count,
+              rawRows.allSatisfy({ !$0.revision.isEmpty && !$0.choices.isEmpty }) else { throw CocoaError(.coderReadCorrupt) }
+        return rawRows.map { $0.canonicalizingChoices() }
+    }
+
+    /// Collapse identical `(provider, model)` choices and drop any conflicting
+    /// `(provider, model)` pairs whose capabilities disagree, so `current`,
+    /// `selecting`, `params`, and UI pickers behave identically regardless of
+    /// server choice ordering.
+    private func canonicalizingChoices() -> Self {
+        var firstByKey: [String: Choice] = [:]
+        var conflicting = Set<String>()
+        var unique: [Choice] = []
+        for choice in choices {
+            let key = choice.provider + "\u{1F}" + choice.model
+            if let existing = firstByKey[key] {
+                if existing != choice { conflicting.insert(key) }
+                continue
+            }
+            firstByKey[key] = choice
+            unique.append(choice)
+        }
+        let clean = unique.filter { !conflicting.contains($0.provider + "\u{1F}" + $0.model) }
+        return Self(profile: profile, revision: revision, choices: clean,
+                    model: model, provider: provider, effort: effort, fast: fast)
     }
 
     func selecting(_ choice: Choice) -> Self? {
@@ -51,6 +73,22 @@ struct LAAStaffModelSetting: Decodable, Identifiable, Equatable, Sendable {
     func confirms(_ requested: Self) -> Bool {
         profile == requested.profile && model == requested.model && provider == requested.provider
             && effort == requested.effort && fast == requested.fast
+    }
+
+    /// Stable canonical ordering matching Employees: Monet first, seated regular employees,
+    /// Monet（無検閲）, then Dots last if present. Unknown profiles are dropped.
+    static func ordered(_ rows: [Self], profileOrder: [String]) -> [Self] {
+        let rank = Dictionary(uniqueKeysWithValues: profileOrder.enumerated().map { ($1.lowercased(), $0) })
+        return rows.enumerated()
+            .compactMap { index, row -> (rank: Int, index: Int, row: Self)? in
+                let key = row.profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard let pos = rank[key] else { return nil }
+                return (pos, index, row)
+            }
+            .sorted { lhs, rhs in
+                lhs.rank != rhs.rank ? lhs.rank < rhs.rank : lhs.index < rhs.index
+            }
+            .map(\.row)
     }
 }
 #endif

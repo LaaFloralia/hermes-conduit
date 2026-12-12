@@ -9,7 +9,7 @@ import UIKit
 
 /// Profile IDs are stable; display names can be changed on the host.
 enum LAAStaff: String, CaseIterable {
-    case monet, monetDots = "monet-dots", monetUncensored = "monet-uncensored", cmo, cfo, cpo, cto, clo, cso, design, researcher, reviewer, argus, cro
+    case monet, cmo, cfo, cpo, cto, clo, cso, design, researcher, reviewer, argus, cro, monetUncensored = "monet-uncensored", monetDots = "monet-dots"
 
     init?(profile: String) {
         let profile = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -39,8 +39,8 @@ enum LAAStaff: String, CaseIterable {
         }
     }
 
-    /// All twelve employees have motion and turn assets. Dots is a text-only channel.
-    var hasAdoptedMascotAssets: Bool { self != .monetDots }
+    /// All seated employees, Monet（無検閲）, and Dots have adopted motion and 360° turn assets.
+    var hasAdoptedMascotAssets: Bool { true }
 
     /// The people of one group, in the list's order.
     static func members(of placement: Placement) -> [LAAStaff] { allCases.filter { $0.placement == placement } }
