@@ -75,9 +75,9 @@ export async function readReviewerStatus(supervisorFile, now) {
   const time = now();
   if (raw?.schema !== 'laa.reviewer-status.v1' || !checked || checked.ms > time
     || !['ready', 'disabled', 'limited', 'unavailable'].includes(raw.gate)
-    || !count(raw.open) || !count(raw.deferred) || raw.deferred > raw.open || !Array.isArray(raw.events)) return missing;
+    || !count(raw.open) || !count(raw.deferred) || raw.deferred > raw.open || !Array.isArray(raw.events ?? [])) return missing;
   const events = [];
-  for (const row of raw.events.slice(0, 8)) {
+  for (const row of (raw.events ?? []).slice(0, 8)) {
     const at = parseTime(row?.at);
     if (!at || at.ms > time || !count(row.count) || !row.count
       || !['started', 'finished', 'archived', 'failed', 'launch_failed', 'timeout'].includes(row.kind)) continue;
@@ -90,7 +90,7 @@ export async function readReviewerStatus(supervisorFile, now) {
   const state = stale ? 'stale' : until ? 'running' : raw.gate !== 'ready' ? raw.gate
     : raw.open === 0 ? 'idle' : raw.open === raw.deferred ? 'deferred' : 'queued';
   return { state, checkedAt: new Date(checked.ms).toISOString(), events,
-    ...(!stale && raw.gate !== 'unavailable' ? { open: raw.open, deferred: raw.deferred } : {}),
+    ...(!stale && ['ready', 'limited'].includes(raw.gate) ? { open: raw.open, deferred: raw.deferred } : {}),
     ...(state === 'running' ? { batchSize: raw.batchSize } : {}),
     ...(archived && archived.ms <= time ? { lastArchivedAt: new Date(archived.ms).toISOString() } : {}) };
 }

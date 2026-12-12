@@ -80,6 +80,7 @@ const manyTaskSeed = () => [
   ...extra,
 }));
 reset();
+const at = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const send = (res, status, data, headers = {}) => { res.writeHead(status, { 'Content-Type': 'application/json', ...headers }); res.end(JSON.stringify({ data, requestId: 'work-fixture' })); };
 
 // Work sessions for the scroll/header tests. Three states on one fixture:
@@ -955,7 +956,6 @@ const api = createLaneFixtureServer(async (req, res) => {
     // Capacity and one AI window: enough for the bars, the tick and the
     // Settings button check on the Usage screen inside Work.
     const gib = 1073741824;
-    const at = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
     const capacity = (id, used, free, total, status, warning, critical) => ({
       id, kind: 'capacity', label: id, value: used, unit: 'bytes', source: 'filesystem',
       observedAt: at(2), availability: 'available', stale: false, estimated: false, expired: false,

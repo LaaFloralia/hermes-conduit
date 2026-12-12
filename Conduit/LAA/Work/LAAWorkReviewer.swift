@@ -25,6 +25,7 @@ struct LAAWorkReviewer: View {
         switch snapshot?.state {
         case "running": .running
         case "stale", "unavailable": .error
+        case nil: loading ? .pending : .error
         case "disabled": .stopped
         case "limited": .decision
         default: .pending
@@ -120,7 +121,7 @@ private struct LAAReviewerEventRow: View {
         switch event.kind {
         case "archived": .done
         case "timeout", "failed", "launch_failed": .error
-        default: .waiting
+        default: .pending
         }
     }
 

@@ -48,6 +48,8 @@ test('Reviewer reports actual work, not just an idle supervisor or a successful 
   save({});
   assert.deepEqual(await read(), { state: 'queued', checkedAt: at, open: 2, deferred: 1,
     events: [{ kind: 'finished', at, count: 1 }] });
+  save({ events: undefined }); // First periodic scan precedes the first worker event.
+  assert.deepEqual(await read(), { state: 'queued', checkedAt: at, open: 2, deferred: 1, events: [] });
   save({ open: 0, deferred: 0 });
   assert.equal((await read()).state, 'idle');
   save({ deferred: 2 });
