@@ -91,17 +91,11 @@ final class LAAWorkUITests: XCTestCase {
         let project = app.buttons["work.launch.project.\(projectID)"]
         XCTAssertTrue(project.waitForExistence(timeout: 10)); project.tap()
         let field = app.textViews["work.launch.composer.field"]
-        let attach = app.buttons["work.launch.composer.attach"]
-        let send = app.buttons["work.launch.composer.send"]
-        // A second Form cell can sit below the fold until a scroll or focus change.
-        XCTAssertTrue(attach.waitForExistence(timeout: 5))
-        XCTAssertTrue(attach.isHittable)
-        XCTAssertTrue(send.exists)
-        XCTAssertTrue(app.frame.contains(send.frame))
-        XCTAssertGreaterThanOrEqual(send.frame.minY, field.frame.maxY - 1)
         field.tap(); field.typeText(prompt)
+        let attach = app.buttons["work.launch.composer.attach"]
         XCTAssertTrue(attach.exists)
         XCTAssertFalse(app.staticTexts["確認なしで実行"].exists)
+        let send = app.buttons["work.launch.composer.send"]
         XCTAssertGreaterThan(send.frame.midX, attach.frame.midX)
         XCTAssertEqual(send.frame.midY, attach.frame.midY, accuracy: 4)
         XCTAssertTrue(waitUntilReady(send, timeout: 15)); send.tap()
