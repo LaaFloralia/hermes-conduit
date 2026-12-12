@@ -23,7 +23,7 @@ test('legacy app display alias honors owner renames and old links', t => {
 });
 
 const projects = ['Hortensia', 'Console', 'Magnolia', 'Trading', 'ハーネス'].map((name, id) => ({ id: `p${id}`, name, instructions: 'private instruction' }));
-const result = (choice, confidence = 0.92) => ({ provider: 'd1', model: 'd1.2-ultra', answers: { project: { choice, confidence } } });
+const result = (choice, confidence = 0.92) => ({ provider: 'd1', model: 'd1.3-ultra', answers: { project: { choice, confidence } } });
 
 test('explicit project, renamed aliases, archived, ambiguous, exact custom names, sensitive and unknown stay local', async () => {
   let called = 0;
@@ -43,7 +43,8 @@ test('decision input is bounded, no request text or company data, no unlisted or
   assert.equal(await suggestProject(prompt, projects, { decide: async (input) => { captured = input; return result('business'); } }), 'p2');
   assert.deepEqual(captured.state, { topics: ['note記事'] });
   assert.doesNotMatch(JSON.stringify(captured), /private|について|Magnolia|p2|Hortensia/);
-  for (const bad of [result('unknown'), result('workspace'), result('business', 0.84), result('business', 2), { ...result('business'), provider: 'other' }]) {
+  for (const bad of [result('unknown'), result('workspace'), result('business', 0.84), result('business', 2),
+    { ...result('business'), model: 'd1.2-ultra' }, { ...result('business'), provider: 'other' }]) {
     assert.equal(await suggestProject(prompt, projects, { decide: () => bad }), null);
   }
   assert.equal(await suggestProject('note記事とチャット履歴', projects, { decide: () => result('business') }), 'p2');
