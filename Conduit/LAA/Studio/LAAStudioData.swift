@@ -90,19 +90,43 @@ enum LAAStudioData {
         #endif
         return bridge.status == .paired && !bridge.studioAuthorizationRevoked
     }
+    enum SnapshotFetch: Equatable {
+        case updated(LAAStudioSnapshot, etag: String?)
+        case notModified(etag: String?)
+    }
+
     @MainActor static func snapshot(_ bridge: LAABridgeSession) async throws -> LAAStudioSnapshot {
+        switch try await snapshot(bridge, ifNoneMatch: nil) {
+        case .updated(let snapshot, _):
+            return snapshot
+        case .notModified:
+            throw LAABridgeError.invalidResponse
+        }
+    }
+
+    @MainActor static func snapshot(_ bridge: LAABridgeSession, ifNoneMatch: String?) async throws -> SnapshotFetch {
         #if DEBUG
         if let fixture {
             let snapshot = try sample(fixture)
-            guard snapshot.supportsAtelier, !fixtureRecords.isEmpty else { return snapshot }
-            return LAAStudioSnapshot(online: snapshot.online, accepting: snapshot.accepting, lastSeen: snapshot.lastSeen,
-                                     projects: snapshot.projects, principles: snapshot.principles,
-                                     requests: snapshot.requests.filter { fixtureRecords[$0.id] == nil } + fixtureRecords.values,
-                                     contract: snapshot.contract, atelier: snapshot.atelier)
+            guard snapshot.supportsAtelier, !fixtureRecords.isEmpty else { return .updated(snapshot, etag: nil) }
+            let merged = LAAStudioSnapshot(online: snapshot.online, accepting: snapshot.accepting, lastSeen: snapshot.lastSeen,
+                                           projects: snapshot.projects, principles: snapshot.principles,
+                                           requests: snapshot.requests.filter { fixtureRecords[$0.id] == nil } + fixtureRecords.values,
+                                           contract: snapshot.contract, atelier: snapshot.atelier)
+            return .updated(merged, etag: nil)
         }
         #endif
-        let result: LAABridgeResponse<LAAStudioSnapshot> = try await bridge.request(method: "GET", path: "/v1/studio/snapshot", timeout: 15)
-        return result.data
+        do {
+            let result: LAABridgeResponse<LAAStudioSnapshot> = try await bridge.request(
+                method: "GET",
+                path: "/v1/studio/snapshot",
+                ifNoneMatch: ifNoneMatch,
+                timeout: 15
+            )
+            return .updated(result.data, etag: result.etag)
+        } catch let error as LAABridgeHTTPError where error.status == 304 {
+            return .notModified(etag: error.currentETag ?? ifNoneMatch)
+        }
     }
     @MainActor static func requestID(_ bridge: LAABridgeSession) async throws -> String {
         #if DEBUG

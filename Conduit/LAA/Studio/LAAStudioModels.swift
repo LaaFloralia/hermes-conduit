@@ -16,15 +16,20 @@ struct LAAStudioSnapshot: Codable, Equatable {
     var supportsV2: Bool { (contract ?? 1) >= 2 }
     var supportsAtelier: Bool { atelier?.version == 1 }
 
-    /// Equal apart from the Bridge's per-read stamps: `fetchedAt` changes on every
-    /// read and `lastSeen` on every Studio heartbeat, and no screen shows either.
-    /// Comparing them made each 8 s poll re-render Studio and rewrite the ~700 KB
-    /// snapshot cache (2.1 GB of writes a day on the Mac mini, 2612082347).
+    /// Equal apart from per-read and heartbeat stamps (`fetchedAt`, `lastSeen`,
+    /// and Atelier readiness/balance `checkedAt`/`balanceAt`), none of which any
+    /// screen displays. Comparing them made each 8 s poll re-render Studio and
+    /// rewrite the snapshot cache on disk.
     func sameContent(as other: LAAStudioSnapshot?) -> Bool {
         guard var other else { return false }
-        other.fetchedAt = fetchedAt
-        other.lastSeen = lastSeen
-        return other == self
+        var lhs = self
+        lhs.fetchedAt = nil
+        lhs.lastSeen = nil
+        lhs.atelier = lhs.atelier?.normalizedForContentComparison()
+        other.fetchedAt = nil
+        other.lastSeen = nil
+        other.atelier = other.atelier?.normalizedForContentComparison()
+        return other == lhs
     }
 
     func atelierRequest(id: String, prompt: String, generate: LAAAtelierGenerate) -> LAAStudioRequest? {
@@ -285,6 +290,44 @@ struct LAAAtelierCapability: Codable, Equatable {
     let aspects: [String]
     let stylePacks: [StylePack]
     var media: [Media]? = nil
+
+    /// Copy with per-read probe timestamps cleared so content equality and
+    /// Bridge's `studioSnapshotEtag` agree on what changed.
+    func normalizedForContentComparison() -> Self {
+        let normalizedProviders = providers.map {
+            Provider(id: $0.id, label: $0.label, kinds: $0.kinds, readiness: $0.readiness, checkedAt: "", note: $0.note)
+        }
+        let normalizedMedia = media?.map { item in
+            Media(
+                kind: item.kind,
+                label: item.label,
+                lane: item.lane,
+                needsSource: item.needsSource,
+                engines: item.engines.map { engine in
+                    let normalizedCost = engine.cost.map {
+                        Engine.Cost(unit: $0.unit, note: $0.note, balance: $0.balance, balanceSource: $0.balanceSource, balanceAt: nil)
+                    }
+                    return Engine(
+                        id: engine.id,
+                        label: engine.label,
+                        readiness: engine.readiness,
+                        checkedAt: "",
+                        note: engine.note,
+                        models: engine.models,
+                        cost: normalizedCost
+                    )
+                }
+            )
+        }
+        return Self(
+            version: version,
+            projectId: projectId,
+            providers: normalizedProviders,
+            aspects: aspects,
+            stylePacks: stylePacks,
+            media: normalizedMedia
+        )
+    }
 
     var mediaOptions: [Media] {
         guard version == 1 else { return [] }

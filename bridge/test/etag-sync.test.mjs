@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { etagForJson, ifNoneMatchMatches } from '../src/routes/etag.mjs';
 import { SESSION_ETAG_BUCKET_MS } from '../src/routes/sessions.mjs';
+import { studioSnapshotEtag } from '../src/routes/studio.mjs';
 import { encodeEventCursor, parseEventCursor } from '../src/sessions/cursor.mjs';
 import { startBridge } from './helpers.mjs';
 
@@ -261,4 +262,107 @@ test('GET /v1/decisions returns ETag and 304 when unchanged', async (t) => {
   assert.equal(second.status, 200);
   assert.equal(second.body.data.items.length, 1);
   assert.notEqual(second.headers.get('etag'), etag1);
+});
+
+test('GET /v1/studio/snapshot returns weak ETag, 304 when only volatile stamps move, and 200 on content or stale changes', async (t) => {
+  let clock = Date.parse('2026-12-12T10:00:00.000Z');
+  let lastSeen = '2026-12-12T10:00:00.000Z';
+  let checkedAt = '2026-12-12T10:00:00.000Z';
+  let balanceAt = '2026-12-12T10:00:00.000Z';
+  let readiness = 'ready';
+  let projectTitle = 'Work A';
+  let failUpstream = false;
+
+  const backend = {
+    async snapshot() {
+      if (failUpstream) {
+        const err = new Error('Studio offline');
+        err.status = 503;
+        err.code = 'studio_not_connected';
+        err.retryable = true;
+        throw err;
+      }
+      return {
+        online: true,
+        accepting: true,
+        lastSeen,
+        contract: 2,
+        projects: [{ id: 'p1', title: projectTitle, revision: 1, pages: [] }],
+        principles: [],
+        requests: [],
+        atelier: {
+          version: 1,
+          projectId: 'atelier-202612',
+          providers: [{ id: 'google-ultra', label: 'Google AI Ultra', kinds: ['image'], readiness, checkedAt }],
+          aspects: ['1:1'],
+          stylePacks: [],
+          media: [{
+            kind: 'image',
+            label: 'Image',
+            lane: 'direct',
+            engines: [{
+              id: 'google-ultra',
+              label: 'Google AI Ultra',
+              readiness,
+              checkedAt,
+              cost: { unit: 'credits', balance: 12, balanceSource: 'live', balanceAt },
+            }],
+          }],
+        },
+      };
+    },
+  };
+
+  const api = await startBridge({ now: () => clock, studio: { backend, snapshotFreshMs: 0 } });
+  t.after(() => api.close());
+  const token = await api.token(['studio:read']);
+
+  const first = await api.request('/v1/studio/snapshot', { token });
+  assert.equal(first.status, 200);
+  const tag1 = first.headers.get('etag');
+  assert.match(tag1 ?? '', /^W\/"[0-9a-f]{24}"$/);
+  assert.equal(tag1, studioSnapshotEtag(first.body.data));
+
+  // Advance fetchedAt, lastSeen, checkedAt, and balanceAt without changing visible content.
+  clock += 8_000;
+  lastSeen = '2026-12-12T10:00:08.000Z';
+  checkedAt = '2026-12-12T10:00:07.500Z';
+  balanceAt = '2026-12-12T10:00:07.500Z';
+  const unchanged = await api.request('/v1/studio/snapshot', { token, headers: { 'if-none-match': tag1 } });
+  assert.equal(unchanged.status, 304, 'volatile fetchedAt/lastSeen/checkedAt/balanceAt alone must return 304');
+  assert.equal(unchanged.body, null);
+  assert.equal(unchanged.headers.get('etag'), tag1);
+
+  // Unconditional read still returns the fresh timestamps in the body.
+  const fullBody = await api.request('/v1/studio/snapshot', { token });
+  assert.equal(fullBody.status, 200);
+  assert.equal(fullBody.body.data.lastSeen, lastSeen);
+  assert.equal(fullBody.body.data.atelier.providers[0].checkedAt, checkedAt);
+
+  // Real readiness change invalidates the ETag.
+  readiness = 'blocked';
+  const readinessChanged = await api.request('/v1/studio/snapshot', { token, headers: { 'if-none-match': tag1 } });
+  assert.equal(readinessChanged.status, 200);
+  const tag2 = readinessChanged.headers.get('etag');
+  assert.notEqual(tag2, tag1);
+  assert.equal(readinessChanged.body.data.atelier.providers[0].readiness, 'blocked');
+
+  // Project content change invalidates the ETag.
+  projectTitle = 'Work B';
+  const projectChanged = await api.request('/v1/studio/snapshot', { token, headers: { 'if-none-match': tag2 } });
+  assert.equal(projectChanged.status, 200);
+  const tag3 = projectChanged.headers.get('etag');
+  assert.notEqual(tag3, tag2);
+
+  // Stale/offline fallback invalidates the ETag so clients observe the offline transition.
+  clock += 8_000;
+  failUpstream = true;
+  const offlineFallback = await api.request('/v1/studio/snapshot', { token, headers: { 'if-none-match': tag3 } });
+  assert.equal(offlineFallback.status, 200);
+  assert.equal(offlineFallback.body.data.stale, true);
+  assert.equal(offlineFallback.body.data.online, false);
+  const tagOffline = offlineFallback.headers.get('etag');
+  assert.notEqual(tagOffline, tag3);
+  const stillOffline = await api.request('/v1/studio/snapshot', { token, headers: { 'if-none-match': tagOffline } });
+  assert.equal(stillOffline.status, 304);
 });

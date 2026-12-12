@@ -16,9 +16,12 @@ struct LAAStudioPollKey: Equatable {
         desktop: Bool,
         scenePhase: ScenePhase,
         isOnScreen: Bool,
+        section: LAAStudioHomeView.Section = .atelier,
+        hasPendingStudioTarget: Bool = false,
         fixtureActive: Bool = false
     ) -> Bool {
         guard isActive else { return false }
+        if section == .drive && !hasPendingStudioTarget { return false }
         if fixtureActive { return true }
         return LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: isOnScreen, desktop: desktop)
     }
@@ -68,7 +71,9 @@ struct LAAStudioHomeView: View {
     let onToggleDriveLayout: (() -> Void)?
     @Binding var requestedLibraryID: String?
     @State private var snapshot: LAAStudioSnapshot?
+    @State private var snapshotETag: String?
     @State private var loading = false
+    @State private var loadInFlight = false
     @State private var reloadAfterCompletion = false
     @State private var error: String?
     @State private var pairing = false
@@ -123,6 +128,29 @@ struct LAAStudioHomeView: View {
         section != .drive
     }
 
+    /// Sends `If-None-Match` only when a live in-memory snapshot matches the
+    /// saved ETag and the caller is not requesting a forced full read.
+    nonisolated static func conditionalRequestETag(
+        hasSnapshot: Bool,
+        etag: String?,
+        forceFresh: Bool = false
+    ) -> String? {
+        guard hasSnapshot, !forceFresh, let etag, !etag.isEmpty else { return nil }
+        return etag
+    }
+
+    /// Visible loading state (`canReload` / Mac menu bar / reconnect spinner):
+    /// true during initial load, error recovery, or explicit user refreshes,
+    /// and false during steady-state 8 s background polls so the Reload button
+    /// and Mac `focusedSceneValue` menu bar do not churn twice every 8 seconds.
+    nonisolated static func showsVisibleLoading(
+        hasSnapshot: Bool,
+        hasError: Bool,
+        userInitiated: Bool
+    ) -> Bool {
+        !hasSnapshot || hasError || userInitiated
+    }
+
     nonisolated static func macCommands(available: Bool, loading: Bool, supportsAtelier: Bool = false,
                                         focusPrompt: @escaping () -> Void = {},
                                         reload: @escaping () -> Void) -> LAAMacSectionCommands {
@@ -151,7 +179,17 @@ struct LAAStudioHomeView: View {
         #else
         let fixtureActive = false
         #endif
+        let hasPendingStudioTarget = !(searchRouter.pendingStudioID?.isEmpty ?? true)
         let foreground = LAAStudioPollKey.isForeground(
+            isActive: isActive,
+            desktop: desktop,
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            section: section,
+            hasPendingStudioTarget: hasPendingStudioTarget,
+            fixtureActive: fixtureActive
+        )
+        let jobForeground = LAAStudioPollKey.isForeground(
             isActive: isActive,
             desktop: desktop,
             scenePhase: scenePhase,
@@ -161,7 +199,7 @@ struct LAAStudioHomeView: View {
         let authorization = currentPresentation
         let pollKey = LAAStudioPollKey(revision: bridge.revision, active: foreground && authorization.authorized)
         let jobID = atelier.storageFailure || atelier.knownMissing ? activeJob?.id : atelier.pendingID ?? activeJob?.id
-        let jobKey = JobPollKey(id: jobID, revision: bridge.revision, active: foreground && canDisplay)
+        let jobKey = JobPollKey(id: jobID, revision: bridge.revision, active: jobForeground && canDisplay)
         let gallery = galleryKey
         Group {
             if desktop {
@@ -226,10 +264,10 @@ struct LAAStudioHomeView: View {
             if let record = notice.object as? LAAStudioRecord, !record.request.fromAtelier { submitted = record }
             Task { await load(refreshReviews: true) }
         }
-        .refreshable { await load(refreshReviews: true) }
+        .refreshable { await load(refreshReviews: true, userInitiated: true) }
         .laaMacSectionCommands(Self.macCommands(available: canDisplay, loading: loading,
                                                supportsAtelier: snapshot?.supportsAtelier == true, focusPrompt: focusPrompt) {
-            Task { await load(refreshReviews: true) }
+            Task { await load(refreshReviews: true, userInitiated: true) }
         }, enabled: Self.publishesMacCommands(for: section))
         .onChange(of: latest?.id, initial: true) { previous, id in
             if section == .atelier && (detail == nil && previous == nil || detail == previous.map(Detail.piece)) {
@@ -361,7 +399,7 @@ struct LAAStudioHomeView: View {
                 if section == .drive {
                     onReloadDrive()
                 } else {
-                    Task { await load(refreshReviews: true) }
+                    Task { await load(refreshReviews: true, userInitiated: true) }
                 }
             }
             if section == .drive {
@@ -379,7 +417,7 @@ struct LAAStudioHomeView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
                                 Button {
-                                    Task { await load(refreshReviews: true) }
+                                    Task { await load(refreshReviews: true, userInitiated: true) }
                                 } label: {
                                     Text(verbatim: LAACopy.Studio.retry)
                                 }
@@ -836,7 +874,7 @@ struct LAAStudioHomeView: View {
     }
 
     private func clearDisplay() {
-        snapshot = nil; submitted = nil; snapshotRevision += 1
+        snapshot = nil; snapshotETag = nil; submitted = nil; snapshotRevision += 1
         hasLoadedLiveSnapshot = false
         pendingSectionDetail = nil
         cachedPieces = []; sourceWorks = []; piecesByID = [:]; reviewed = [:]; reviewChecks = [:]
@@ -888,7 +926,7 @@ struct LAAStudioHomeView: View {
             atelier.connect(nil)
         }
         clearDisplay()
-        error = nil; loading = false; reloadAfterCompletion = false
+        error = nil; loading = false; loadInFlight = false; reloadAfterCompletion = false
         presentation = key
         atelier.connect(key.authorized ? key.scope : nil)
     }
@@ -931,39 +969,47 @@ struct LAAStudioHomeView: View {
         return record
     }
 
-    private func load(refreshReviews: Bool = false, completed: Bool = false) async {
+    private func load(refreshReviews: Bool = false, completed: Bool = false, userInitiated: Bool = false) async {
         guard canDisplay, let authorization = presentation else { return }
-        if loading {
-            if completed { reloadAfterCompletion = true }
+        if loadInFlight {
+            if completed || userInitiated { reloadAfterCompletion = true }
             return
         }
-        loading = true
+        loadInFlight = true
+        let showLoading = Self.showsVisibleLoading(hasSnapshot: snapshot != nil, hasError: error != nil, userInitiated: userInitiated)
+        if showLoading { loading = true }
         defer {
             if presentation == authorization {
-                loading = false
+                loadInFlight = false
+                if showLoading { loading = false }
                 if reloadAfterCompletion {
                     reloadAfterCompletion = false
-                    Task { await load() }
+                    Task { await load(refreshReviews: true) }
                 }
             }
         }
         do {
-            let result = try await LAAStudioData.snapshot(bridge)
+            let requestETag = Self.conditionalRequestETag(hasSnapshot: snapshot != nil, etag: snapshotETag)
+            let fetched = try await LAAStudioData.snapshot(bridge, ifNoneMatch: requestETag)
             guard authorization == currentPresentation, !Task.isCancelled else { return }
-            hasLoadedLiveSnapshot = true
-            atelier.observe(result)
-            if !result.sameContent(as: snapshot) {
-                if snapshot?.projects != result.projects || snapshot?.requests != result.requests { snapshotRevision += 1 }
-                snapshot = result
-                #if DEBUG
-                if LAAStudioData.fixture == nil { LAAStudioCache.saveSnapshot(result, scope: authorization.scope) }
-                #else
-                LAAStudioCache.saveSnapshot(result, scope: authorization.scope)
-                #endif
+            switch fetched {
+            case .notModified(let etag):
+                if let etag, !etag.isEmpty { snapshotETag = etag }
+                guard let current = snapshot else {
+                    snapshotETag = nil
+                    let fresh = try await LAAStudioData.snapshot(bridge, ifNoneMatch: nil)
+                    guard authorization == currentPresentation, !Task.isCancelled else { return }
+                    if case .updated(let result, let freshETag) = fresh {
+                        await applyFetchedSnapshot(result, etag: freshETag, authorization: authorization, refreshReviews: refreshReviews)
+                    }
+                    return
+                }
+                hasLoadedLiveSnapshot = true
+                error = current.online ? nil : LAACopy.Studio.disconnected
+                if current.supportsV2 { await checkReviews(current, authorization: authorization, force: refreshReviews) }
+            case .updated(let result, let etag):
+                await applyFetchedSnapshot(result, etag: etag, authorization: authorization, refreshReviews: refreshReviews)
             }
-            error = result.online ? nil : LAACopy.Studio.disconnected
-            if let submitted, result.requests.contains(where: { $0.id == submitted.id }) { self.submitted = nil }
-            if result.supportsV2 { await checkReviews(result, authorization: authorization, force: refreshReviews) }
         } catch is CancellationError { }
         catch {
             if authorization != currentPresentation { updatePresentation(currentPresentation); return }
@@ -973,9 +1019,30 @@ struct LAAStudioHomeView: View {
                 clearDisplay()
             } else if LAAStudioData.isTransportInterruption(error) || snapshot != nil {
                 snapshot?.stale = true
+                // Local stale flag diverges from the last server ETag; force a full
+                // 200 on reconnect so `stale` clears cleanly.
+                snapshotETag = nil
             }
             self.error = LAAStudioData.message(error)
         }
+    }
+
+    private func applyFetchedSnapshot(_ result: LAAStudioSnapshot, etag: String?, authorization: PresentationKey, refreshReviews: Bool) async {
+        snapshotETag = etag
+        hasLoadedLiveSnapshot = true
+        atelier.observe(result)
+        if !result.sameContent(as: snapshot) {
+            if snapshot?.projects != result.projects || snapshot?.requests != result.requests { snapshotRevision += 1 }
+            snapshot = result
+            #if DEBUG
+            if LAAStudioData.fixture == nil { LAAStudioCache.saveSnapshot(result, scope: authorization.scope) }
+            #else
+            LAAStudioCache.saveSnapshot(result, scope: authorization.scope)
+            #endif
+        }
+        error = result.online ? nil : LAACopy.Studio.disconnected
+        if let submitted, result.requests.contains(where: { $0.id == submitted.id }) { self.submitted = nil }
+        if result.supportsV2 { await checkReviews(result, authorization: authorization, force: refreshReviews) }
     }
 
     private func checkReviews(_ snapshot: LAAStudioSnapshot, authorization: PresentationKey, force: Bool) async {

@@ -109,6 +109,32 @@ final class LAAStudioTests: XCTestCase {
                                         projects: base.projects, principles: base.principles,
                                         requests: base.requests, contract: base.contract, atelier: base.atelier)
         XCTAssertFalse(offline.sameContent(as: base))
+
+        // Atelier provider/engine checkedAt & cost.balanceAt heartbeats move on every poll
+        // without changing rendered content, whereas readiness/balance changes must invalidate.
+        func snapshotWithAtelier(checkedAt: String, balanceAt: String, readiness: String = "ready", balance: Double = 10) -> LAAStudioSnapshot {
+            let atelier = LAAAtelierCapability(
+                version: 1,
+                projectId: "atelier-202612",
+                providers: [.init(id: "google-ultra", label: "Google AI Ultra", kinds: ["image"], readiness: readiness, checkedAt: checkedAt)],
+                aspects: ["1:1"],
+                stylePacks: [],
+                media: [.init(kind: "image", label: "Image", lane: "direct", engines: [
+                    .init(id: "google-ultra", label: "Google AI Ultra", readiness: readiness, checkedAt: checkedAt,
+                          cost: .init(unit: "credits", balance: balance, balanceSource: "live", balanceAt: balanceAt))
+                ])]
+            )
+            return LAAStudioSnapshot(online: true, accepting: true, lastSeen: checkedAt, projects: base.projects,
+                                     principles: base.principles, requests: base.requests, contract: 2, atelier: atelier, fetchedAt: checkedAt)
+        }
+        let at1 = snapshotWithAtelier(checkedAt: "2026-12-12T10:00:00Z", balanceAt: "2026-12-12T10:00:00Z")
+        let at2 = snapshotWithAtelier(checkedAt: "2026-12-12T10:00:08Z", balanceAt: "2026-12-12T10:00:08Z")
+        XCTAssertNotEqual(at1, at2)
+        XCTAssertTrue(at2.sameContent(as: at1), "moving checkedAt/balanceAt alone must not trigger redraw or cache rewrite")
+        let atBlocked = snapshotWithAtelier(checkedAt: "2026-12-12T10:00:08Z", balanceAt: "2026-12-12T10:00:08Z", readiness: "blocked")
+        XCTAssertFalse(atBlocked.sameContent(as: at1))
+        let atBalance = snapshotWithAtelier(checkedAt: "2026-12-12T10:00:08Z", balanceAt: "2026-12-12T10:00:08Z", balance: 9)
+        XCTAssertFalse(atBalance.sameContent(as: at1))
     }
 
     func testKindAndReferencesTravelInTheExactRetryPayload() throws {
@@ -402,6 +428,28 @@ final class LAAStudioTests: XCTestCase {
         XCTAssertTrue(LAAStudioPollKey.isForeground(isActive: true, desktop: false, scenePhase: .active, isOnScreen: true))
         XCTAssertFalse(LAAStudioPollKey.isForeground(isActive: true, desktop: false, scenePhase: .inactive, isOnScreen: true))
         XCTAssertTrue(LAAStudioPollKey.isForeground(isActive: true, desktop: false, scenePhase: .inactive, isOnScreen: false, fixtureActive: true))
+
+        // Astrantia › Drive pauses Studio snapshot polling unless a Quick Search Studio target is pending.
+        XCTAssertTrue(LAAStudioPollKey.isForeground(isActive: true, desktop: true, scenePhase: .active, isOnScreen: true, section: .atelier))
+        XCTAssertTrue(LAAStudioPollKey.isForeground(isActive: true, desktop: true, scenePhase: .active, isOnScreen: true, section: .works))
+        XCTAssertFalse(LAAStudioPollKey.isForeground(isActive: true, desktop: true, scenePhase: .active, isOnScreen: true, section: .drive))
+        XCTAssertFalse(LAAStudioPollKey.isForeground(isActive: true, desktop: false, scenePhase: .active, isOnScreen: true, section: .drive))
+        XCTAssertTrue(LAAStudioPollKey.isForeground(isActive: true, desktop: true, scenePhase: .active, isOnScreen: true, section: .drive, hasPendingStudioTarget: true))
+    }
+
+    func testConditionalRequestETagAndQuietBackgroundPollLoadingState() {
+        XCTAssertEqual(LAAStudioHomeView.conditionalRequestETag(hasSnapshot: true, etag: "W/\"abc123\""), "W/\"abc123\"")
+        XCTAssertNil(LAAStudioHomeView.conditionalRequestETag(hasSnapshot: false, etag: "W/\"abc123\""))
+        XCTAssertNil(LAAStudioHomeView.conditionalRequestETag(hasSnapshot: true, etag: nil))
+        XCTAssertNil(LAAStudioHomeView.conditionalRequestETag(hasSnapshot: true, etag: ""))
+        XCTAssertNil(LAAStudioHomeView.conditionalRequestETag(hasSnapshot: true, etag: "W/\"abc123\"", forceFresh: true))
+
+        // Steady-state 8 s background poll stays quiet so Mac Reload / focusedSceneValue menu bar do not churn.
+        XCTAssertFalse(LAAStudioHomeView.showsVisibleLoading(hasSnapshot: true, hasError: false, userInitiated: false))
+        // Initial load, reconnect recovery, and explicit user reloads still surface loading state.
+        XCTAssertTrue(LAAStudioHomeView.showsVisibleLoading(hasSnapshot: false, hasError: false, userInitiated: false))
+        XCTAssertTrue(LAAStudioHomeView.showsVisibleLoading(hasSnapshot: true, hasError: true, userInitiated: false))
+        XCTAssertTrue(LAAStudioHomeView.showsVisibleLoading(hasSnapshot: true, hasError: false, userInitiated: true))
     }
 
     func testMacCommandsEnableReloadOnlyWhenAvailableAndIdle() {

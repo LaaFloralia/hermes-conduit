@@ -6,6 +6,7 @@ import { BridgeError } from '../errors.mjs';
 import { createStudioBackend } from '../studio/backend.mjs';
 import { createStudioQueue } from '../studio/queue.mjs';
 import { parseBody, validateAction, validateRequest, validateReview } from '../studio/validation.mjs';
+import { conditionalJson, etagForJson } from './etag.mjs';
 
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const mediaPattern = /^\/v1\/studio\/media\/([a-zA-Z0-9-]{1,100})\/([a-f0-9]{64}\.(?:jpg|png|webp|mp4|mp3|glb|pdf|usdz))$/;
@@ -80,6 +81,45 @@ function validateAnswer(action, record) {
       throw new BridgeError(400, 'studio_payload_invalid', 'Answer does not match the question');
     }
   }
+}
+
+// Strip per-read/heartbeat timestamps that move on every Studio poll without
+// changing anything rendered in Hortensia (parity with LAAStudioSnapshot.sameContent).
+function stableAtelierForEtag(atelier) {
+  if (!atelier || typeof atelier !== 'object' || Array.isArray(atelier)) return atelier;
+  const next = { ...atelier };
+  if (Array.isArray(atelier.providers)) {
+    next.providers = atelier.providers.map((provider) => {
+      if (!provider || typeof provider !== 'object' || Array.isArray(provider)) return provider;
+      const { checkedAt: _checkedAt, ...stableProvider } = provider;
+      return stableProvider;
+    });
+  }
+  if (Array.isArray(atelier.media)) {
+    next.media = atelier.media.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item) || !Array.isArray(item.engines)) return item;
+      return {
+        ...item,
+        engines: item.engines.map((engine) => {
+          if (!engine || typeof engine !== 'object' || Array.isArray(engine)) return engine;
+          const { checkedAt: _checkedAt, cost, ...stableEngine } = engine;
+          if (cost && typeof cost === 'object' && !Array.isArray(cost)) {
+            const { balanceAt: _balanceAt, ...stableCost } = cost;
+            return { ...stableEngine, cost: stableCost };
+          }
+          return cost === undefined ? stableEngine : { ...stableEngine, cost };
+        }),
+      };
+    });
+  }
+  return next;
+}
+
+export function studioSnapshotEtag(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return etagForJson(data);
+  const { fetchedAt: _fetchedAt, lastSeen: _lastSeen, atelier, ...rest } = data;
+  const stable = atelier === undefined ? rest : { ...rest, atelier: stableAtelierForEtag(atelier) };
+  return etagForJson(stable);
 }
 
 export function studioRoutes({ store, backend = createStudioBackend(), now = () => Date.now(),
@@ -157,12 +197,13 @@ export function studioRoutes({ store, backend = createStudioBackend(), now = () 
     else if (atelierTimer) { clearInterval(atelierTimer); atelierTimer = null; }
   }
 
-  async function snapshot({ device }) {
+  async function snapshot({ req, device }) {
     const { value, fetchedAt, stale, error } = await snapshots.get();
     // The first answer decides the shape; a cached one is marked, never reshaped.
     const pending = queue.all(device.id);
     if (fetchedAt === null && pending.length) {
-      return { status: 200, data: { online: false, accepting: false, projects: [], principles: [], requests: pending } };
+      const data = { online: false, accepting: false, projects: [], principles: [], requests: pending };
+      return conditionalJson(req, data, { etag: studioSnapshotEtag(data) });
     }
     if (fetchedAt === null) throw new BridgeError(503, 'studio_not_connected', 'Studio is not connected on the Mac', { retryable: true });
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -173,8 +214,9 @@ export function studioRoutes({ store, backend = createStudioBackend(), now = () 
     const ids = new Set(pending.map((entry) => entry.request.id));
     const requests = [...pending, ...remote.filter((entry) => !ids.has(entry?.request?.id)).map(publicRecord)];
     const offline = stale && error?.code === 'studio_not_connected';
-    return { status: 200, data: { ...value, requests, ...(offline ? { online: false, accepting: false } : {}),
-      fetchedAt: iso(fetchedAt), ...(stale ? { stale: true } : {}) } };
+    const data = { ...value, requests, ...(offline ? { online: false, accepting: false } : {}),
+      fetchedAt: iso(fetchedAt), ...(stale ? { stale: true } : {}) };
+    return conditionalJson(req, data, { etag: studioSnapshotEtag(data) });
   }
   async function catalog({ req, res, requestId }) {
     const ifNoneMatch = req.headers['if-none-match'];
