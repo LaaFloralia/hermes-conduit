@@ -153,6 +153,28 @@ export function createSessionStore({
       && event.payload?.phase === event.payload?.previous);
   }
 
+  function needsDaemonTombstoneReconcile(row) {
+    if (!row || row.favorite === true) return false;
+    if (!(row.daemonArchivedAt || row.daemonDeletedAt)) return false;
+    return row.phase === 'awaiting_review' || !row.archivedAt;
+  }
+
+  function reconcileDaemonTombstoneRow(row) {
+    if (!needsDaemonTombstoneReconcile(row)) return false;
+    let changed = false;
+    const tombstoneAt = row.daemonArchivedAt ?? row.daemonDeletedAt;
+    if (!row.archivedAt && tombstoneAt) {
+      row.archivedAt = tombstoneAt;
+      if (!row.archiveSource) row.archiveSource = 'daemon_reconciled';
+      changed = true;
+    }
+    if (row.phase === 'awaiting_review') {
+      row.phase = 'closed';
+      changed = true;
+    }
+    return changed;
+  }
+
   // Read-only check matching `prune(doc)`: lets steady-state unchanged syncs
   // and observations skip `state.mutate()` entirely (avoiding a full multi-MB
   // structuredClone of sessions.json when nothing would change).
@@ -168,6 +190,7 @@ export function createSessionStore({
         const delMs = Date.parse(row.daemonDeletedAt);
         if (Number.isFinite(delMs) && delMs <= deletedCutoff) return true;
       }
+      if (row.phase === 'awaiting_review' && (row.daemonArchivedAt || row.daemonDeletedAt)) return true;
       if (row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt) {
         if (hasNoopPhaseEvents(doc.streams[id])) return true;
         if (compactArchivedAfterMs >= 0) {
@@ -206,6 +229,9 @@ export function createSessionStore({
           pruned = true;
           continue;
         }
+      }
+      if (row.phase === 'awaiting_review' && (row.daemonArchivedAt || row.daemonDeletedAt)) {
+        if (reconcileDaemonTombstoneRow(row)) pruned = true;
       }
       if (row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt) {
         if (dropNoopPhaseEvents(doc.streams[id])) pruned = true;
@@ -251,6 +277,60 @@ export function createSessionStore({
     all() {
       const doc = state.readView();
       return Object.values(doc.sessions ?? {});
+    },
+    // One-shot reconciliation of legacy unpinned rows already archived or deleted in
+    // Paseo/daemon that remained stuck with `phase === 'awaiting_review'` and `archivedAt === null`.
+    // Never touches pinned (`favorite === true`) or live unarchived sessions. Idempotent.
+    reconcileDaemonTombstones() {
+      const view = state.readView();
+      let pending = 0;
+      for (const row of Object.values(view.sessions ?? {})) {
+        if (row && row.favorite !== true && row.phase === 'awaiting_review' && (row.daemonArchivedAt || row.daemonDeletedAt)) {
+          pending += 1;
+        }
+      }
+      if (pending === 0) return { reconciled: 0 };
+      return state.mutate((doc, controls) => {
+        let reconciled = 0;
+        for (const row of Object.values(doc.sessions ?? {})) {
+          if (row && row.favorite !== true && row.phase === 'awaiting_review' && (row.daemonArchivedAt || row.daemonDeletedAt)) {
+            if (reconcileDaemonTombstoneRow(row)) reconciled += 1;
+          }
+        }
+        if (reconciled === 0) controls.skipWrite();
+        return { reconciled };
+      });
+    },
+    // Distinguishes live unarchived `awaiting_review` sessions from legacy daemon tombstones
+    // and pin-protected sessions so backlog metrics never conflate ghost rows with live work.
+    backlogSummary() {
+      const rows = Object.values(state.readView().sessions ?? {});
+      let liveAwaitingReviewUnpinned = 0;
+      let liveAwaitingReviewPinned = 0;
+      let legacyDaemonTombstoneAwaitingReview = 0;
+      let unarchivedStoppedUnpinned = 0;
+      let pinnedProtected = 0;
+      for (const row of rows) {
+        if (!row) continue;
+        const isPinned = row.favorite === true;
+        if (isPinned && !row.archivedAt && !row.daemonArchivedAt && !row.daemonDeletedAt) pinnedProtected += 1;
+        if (row.archivedAt) continue;
+        const isTombstone = Boolean(row.daemonArchivedAt || row.daemonDeletedAt);
+        if (row.phase === 'awaiting_review') {
+          if (isTombstone) legacyDaemonTombstoneAwaitingReview += 1;
+          else if (isPinned) liveAwaitingReviewPinned += 1;
+          else liveAwaitingReviewUnpinned += 1;
+        } else if (row.phase === 'stopped' && !isTombstone && !isPinned) {
+          unarchivedStoppedUnpinned += 1;
+        }
+      }
+      return {
+        liveAwaitingReviewUnpinned,
+        liveAwaitingReviewPinned,
+        legacyDaemonTombstoneAwaitingReview,
+        unarchivedStoppedUnpinned,
+        pinnedProtected,
+      };
     },
     // Create a session and its first events atomically. Returns
     // `{record, created}`; a retried create for the same id returns the record
@@ -400,7 +480,11 @@ export function createSessionStore({
           // alone; only a known value replaces it.
           favorite: row.favorite === undefined ? previous.favorite === true : row.favorite === true,
           // Paseo decides: a session it brought back is back here too.
-          archivedAt: previous.daemonArchivedAt && !row.daemonArchivedAt ? null : previous.archivedAt,
+          archivedAt: ((previous.daemonArchivedAt && !row.daemonArchivedAt)
+            || (previous.archiveSource === 'daemon_reconciled' && !row.daemonArchivedAt))
+            ? null
+            : previous.archivedAt,
+          ...(previous.archiveSource === 'daemon_reconciled' && !row.daemonArchivedAt ? { archiveSource: null } : {}),
           // The agent is in Paseo's directory again, so an earlier "gone from
           // Paseo" mark no longer describes it.
           daemonDeletedAt: null,
@@ -415,6 +499,13 @@ export function createSessionStore({
           projectId: importedProject(row),
         } : { ...row, daemonDeletedAt: row.daemonDeletedAt ?? null, projectId: importedProject(row) };
         if (previous?.stopRequestedAt) current.phase = previous.phase;
+        if (current.favorite !== true && current.daemonArchivedAt && current.phase === 'awaiting_review') {
+          current.phase = 'closed';
+          if (!current.archivedAt) {
+            current.archivedAt = current.daemonArchivedAt;
+            if (!current.archiveSource) current.archiveSource = 'daemon_reconciled';
+          }
+        }
         const changed = previous && (previous.phase !== current.phase || pendingChanged(previous.pending, current.pending) || (current.requiresAttention && previous.attentionTimestamp !== current.attentionTimestamp));
         return { previous, current, changed };
       }

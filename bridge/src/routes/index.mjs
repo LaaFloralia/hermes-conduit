@@ -24,6 +24,7 @@ import { resolveModelsFile, sessionOptionsReader, sharedProviderAvailability } f
 import { createProjectRoutes, createProjectStore, DEFAULT_PROJECT_ID } from './projects.mjs';
 import { assignSessionProject, projectSessionViews } from '../sessions/projects.mjs';
 import { createSessionRoutes } from './sessions.mjs';
+import { createReviewerStateReader } from '../sessions/reviewer-state.mjs';
 import { buildLifecycleContextMap, reconcileSessions, sessionDisposition } from '../sessions/lifecycle.mjs';
 import { isPinnedLabel } from '../sessions/pin-guard.mjs';
 import { createWorkspaceRoutes, createWorkspaceStore, workspaceServiceFromOptions } from './workspaces.mjs';
@@ -632,6 +633,11 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       refs,
       sessionOptions: sessionChoices,
       daemon,
+      reviewerState: monetFlow ? createReviewerStateReader({
+        inbox: monetFlow.inbox,
+        flows: monetFlow.flows,
+        projects: projectStore,
+      }) : null,
       now,
     }),
     {

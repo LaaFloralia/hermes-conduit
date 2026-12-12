@@ -129,6 +129,21 @@ struct LAAEmployeeChatOpeningView: View {
         }
         return nil
     }
+    /// Never borrow the still-active chat's showcase while a different
+    /// employee opens. Resolve only the destination, including offline copies.
+    private var openingAllStaff: LAAGroup? {
+        guard profile == LAAGroup.monet else { return nil }
+        let store = LAAGroupsStore.shared
+        let target: LAAGroup?
+        if let queued = preview.queueTargetSessionID {
+            target = store.group(forSessionIDs: [queued])
+        } else if let ids = preview.presentation?.chatSessionIDs {
+            target = store.group(forSessionIDs: ids)
+        } else {
+            target = nil
+        }
+        return target?.isAllStaff == true ? target : nil
+    }
     private var previewTargets: [ChatMessageScrollTarget] {
         var cache = ChatMessageScrollTargetCache()
         cache.update(for: messages)
@@ -136,13 +151,14 @@ struct LAAEmployeeChatOpeningView: View {
     }
     var body: some View {
         let group = activeGroup
+        let showcase = openingAllStaff
         let isGroupChat = group != nil
         let groupMain = group?.main
         let targets = previewTargets
         VStack(spacing: 0) {
             ScrollView {
             LazyVStack(spacing: LAATranscriptMetrics.rowGap) {
-                if messages.isEmpty {
+                if messages.isEmpty, showcase == nil {
                     VStack(spacing: LAASpace.s8) {
                         StaffAvatarView(profile: profile, name: name, size: 132)
                         Text(verbatim: name).font(LAAType.employeeName)
@@ -218,12 +234,17 @@ struct LAAEmployeeChatOpeningView: View {
             // The same heading, in the same place and size as the connected
             // conversation's, so nothing moves when it takes over.
             .v2EdgeBar(.top) {
-                LAAEmployeeHeader(profile: profile, name: name,
-                    status: status,
-                    compact: dynamicTypeSize.isAccessibilitySize)
+                Group {
+                    if let showcase {
+                        LAAGroupHeader(group: showcase, status: status, compact: dynamicTypeSize.isAccessibilitySize)
+                    } else {
+                        LAAEmployeeHeader(profile: profile, name: name, status: status,
+                                          compact: dynamicTypeSize.isAccessibilitySize)
+                    }
+                }
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, -LAAConversationHeaderLayout.controlHeight)
+                    .padding(.top, -(showcase == nil ? LAAConversationHeaderLayout.controlHeight : LAAConversationHeaderLayout.topLift))
                     #if DEBUG
                     .background { LAAConnectionWaitTestHook(words: preview.failure == nil ? connectingWords : "",
                         identifier: "laa.chats.opening.connecting") }

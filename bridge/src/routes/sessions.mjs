@@ -49,12 +49,14 @@ export function sessionsEtag(data, nowMs) {
   return etagForJson({ body: stable, bucket: Math.floor(nowMs / SESSION_ETAG_BUCKET_MS) });
 }
 
-export function createSessionRoutes({ sessions, sessionOptions, supervisorFile, refs = null, daemon = null, now = () => Date.now() }) {
+export function createSessionRoutes({ sessions, sessionOptions, supervisorFile, refs = null, daemon = null, reviewerState = null, now = () => Date.now() }) {
   function refItem(record) {
     return sessionRefItem(record, refs?.refFor);
   }
-  function decorate(view) {
-    return refs ? { ...view, ref: refs.refFor('session', view.id) } : view;
+  function decorate(view, snap = null) {
+    const withRef = refs ? { ...view, ref: refs.refFor('session', view.id) } : view;
+    const reviewer = snap ? snap.forSession(withRef) : reviewerState?.forSession?.(withRef);
+    return reviewer ? { ...withRef, reviewer } : withRef;
   }
   function assign(record) {
     if (!refs || !record) return;
@@ -84,9 +86,13 @@ export function createSessionRoutes({ sessions, sessionOptions, supervisorFile, 
       scope: url.searchParams.get('scope'),
     });
     observeVisible();
+    const snap = reviewerState?.snapshot?.() ?? null;
+    const decorated = sessions.views(page.items).map((item) => decorate(item, snap));
+    const reviewerSummary = snap ? snap.summarize(decorated) : null;
     const data = {
-      items: sessions.views(page.items).map(decorate),
+      items: decorated,
       nextCursor: page.nextCursor,
+      ...(reviewerSummary ? { reviewerSummary } : {}),
       ...(page.engine ? { engine: page.engine } : {}),
     };
     return conditionalJson(req, data, { etag: sessionsEtag(data, now()) });

@@ -177,6 +177,7 @@ export function createSessionService({
   const creatingSessions = new Map();
   const creatingByRequirement = new Map();
   const startedAt = now();
+  try { sessionStore.reconcileDaemonTombstones?.(); } catch { /* Best-effort legacy tombstone reconcile. */ }
   const switcher = createModelSwitcher({ store: sessionStore, daemon, history, choices, now, sleep, ...modelSwitchOptions });
 
   function sessionIdFor(requestId) {

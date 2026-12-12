@@ -617,13 +617,127 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
     /// Recently delivered follow-up message IDs for deterministic read-only
     /// reconciliation after transport drops. Absent from an older Bridge.
     var recentSentMessageIds: [String]? = nil
+    /// Real-time independent Reviewer (Veritas) inspection state derived by Bridge.
+    /// Absent when unreviewed/running or from an older Bridge.
+    var reviewer: ReviewerState? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, nameSource, delegateSessionId, requestId, parentId, projectId, workspaceId, cwd, profile
         case requested, observed, runtimeVerified, phase, pending, resumedFrom, resumedTo, queued
         case instructionVersion, instructionHash, createdAt, updatedAt, observedAt, events, observation
         case favorite, archivedAt, mode, fast, persistent, worktree, observedFast, harness, account, capabilities
-        case ownerChanged, modelSwitch, ref, modelChange, queue, recentSentMessageIds
+        case ownerChanged, modelSwitch, ref, modelChange, queue, recentSentMessageIds, reviewer
+    }
+
+    struct ReviewerState: Codable, Hashable, Sendable {
+        struct SurfaceTruth: Codable, Hashable, Sendable {
+            let ok: Bool
+            let required: [String]?
+            let failedCodes: [String]?
+
+            enum CodingKeys: String, CodingKey { case ok, required, failedCodes }
+
+            init(ok: Bool, required: [String]? = nil, failedCodes: [String]? = nil) {
+                self.ok = ok
+                self.required = required
+                self.failedCodes = failedCodes
+            }
+
+            init(from decoder: Decoder) throws {
+                let box = try decoder.container(keyedBy: CodingKeys.self)
+                ok = decodeResilientOptional(box, Bool.self, forKey: .ok, context: "LAAWorkSession.ReviewerState.SurfaceTruth") ?? false
+                required = decodeLossyStringArray(box, forKey: .required, context: "LAAWorkSession.ReviewerState.SurfaceTruth")
+                failedCodes = decodeLossyStringArray(box, forKey: .failedCodes, context: "LAAWorkSession.ReviewerState.SurfaceTruth")
+            }
+        }
+
+        let reviewer: String?
+        let profile: String?
+        let status: String
+        let stage: String?
+        let note: String?
+        let evidence: String?
+        let checkedItems: [String]?
+        let surfaceTruth: SurfaceTruth?
+        let verifierBy: String?
+        let reworkCount: Int?
+        let updatedAt: String?
+
+        enum CodingKeys: String, CodingKey {
+            case reviewer, profile, status, stage, note, evidence, checkedItems
+            case surfaceTruth, verifierBy, reworkCount, updatedAt
+        }
+
+        init(
+            reviewer: String? = "Veritas",
+            profile: String? = "laa-reviewer",
+            status: String,
+            stage: String? = nil,
+            note: String? = nil,
+            evidence: String? = nil,
+            checkedItems: [String]? = nil,
+            surfaceTruth: SurfaceTruth? = nil,
+            verifierBy: String? = nil,
+            reworkCount: Int? = nil,
+            updatedAt: String? = nil
+        ) {
+            self.reviewer = reviewer
+            self.profile = profile
+            self.status = status
+            self.stage = stage
+            self.note = note
+            self.evidence = evidence
+            self.checkedItems = checkedItems
+            self.surfaceTruth = surfaceTruth
+            self.verifierBy = verifierBy
+            self.reworkCount = reworkCount
+            self.updatedAt = updatedAt
+        }
+
+        init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            reviewer = decodeResilientOptional(box, String.self, forKey: .reviewer, context: "LAAWorkSession.ReviewerState")
+            profile = decodeResilientOptional(box, String.self, forKey: .profile, context: "LAAWorkSession.ReviewerState")
+            status = decodeResilientString(box, forKey: .status, fallback: "queued", context: "LAAWorkSession.ReviewerState")
+            stage = decodeResilientOptional(box, String.self, forKey: .stage, context: "LAAWorkSession.ReviewerState")
+            note = decodeResilientOptional(box, String.self, forKey: .note, context: "LAAWorkSession.ReviewerState")
+            evidence = decodeResilientOptional(box, String.self, forKey: .evidence, context: "LAAWorkSession.ReviewerState")
+            checkedItems = decodeLossyStringArray(box, forKey: .checkedItems, context: "LAAWorkSession.ReviewerState")
+            surfaceTruth = decodeResilientOptional(box, SurfaceTruth.self, forKey: .surfaceTruth, context: "LAAWorkSession.ReviewerState")
+            verifierBy = decodeResilientOptional(box, String.self, forKey: .verifierBy, context: "LAAWorkSession.ReviewerState")
+            reworkCount = decodeResilientOptional(box, Int.self, forKey: .reworkCount, context: "LAAWorkSession.ReviewerState")
+            updatedAt = decodeResilientOptional(box, String.self, forKey: .updatedAt, context: "LAAWorkSession.ReviewerState")
+        }
+
+        var isActivelyVerifying: Bool { status == "verifying" }
+        var needsAttention: Bool { status == "rework" || status == "needs_owner" }
+
+        var shortLabel: String {
+            switch status {
+            case "verifying": return "Verifying"
+            case "queued": return "Queued"
+            case "verified": return "Verified"
+            case "rework": return "Rework"
+            case "needs_owner": return "Decision"
+            case "archived": return "Archived"
+            default: return status.capitalized
+            }
+        }
+
+        var displaySummary: String? {
+            if let note, !note.isEmpty { return note }
+            if let stage, !stage.isEmpty { return stage }
+            return nil
+        }
+
+        var verifierDisplayName: String? {
+            switch verifierBy {
+            case "reviewer": return "Veritas"
+            case "monet": return "Monet"
+            case "code:laa-verify": return "laa-verify"
+            default: return verifierBy
+            }
+        }
     }
 
     struct ModelChange: Codable, Hashable {
@@ -772,6 +886,7 @@ extension LAAWorkSession {
         modelChange = decodeResilientOptional(box, ModelChange.self, forKey: .modelChange, context: "LAAWorkSession")
         queue = decodeResilientOptional(box, Queue.self, forKey: .queue, context: "LAAWorkSession")
         recentSentMessageIds = decodeLossyStringArray(box, forKey: .recentSentMessageIds, context: "LAAWorkSession")
+        reviewer = decodeResilientOptional(box, ReviewerState.self, forKey: .reviewer, context: "LAAWorkSession")
     }
 }
 

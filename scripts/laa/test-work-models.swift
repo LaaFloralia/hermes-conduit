@@ -13,7 +13,7 @@ import Foundation
         let fixture = #"{"id":"job","name":"fixture","runId":"execution-12345678","scheduledAt":"2026-11-08T00:00:00Z","startedAt":"2026-11-08T00:00:01Z","finishedAt":"2026-11-08T00:01:00Z","businessStatus":"completed","notificationStatus":"accepted"}"#
         var observed = try JSONDecoder().decode(LAAWorkRoutine.self, from: Data(fixture.utf8))
         precondition(observed.runId == "execution-12345678" && observed.startedAt != nil, "same execution")
-        precondition(observed.previousRunSummary().contains("完了") && observed.previousRunSummary().contains("端末受信未確認"), "success is not device receipt")
+        precondition(observed.previousRunSummary().contains("Done") && observed.previousRunSummary().contains("端末受信未確認"), "success is not device receipt")
         observed.businessStatus = "failed"
         precondition(observed.previousRunSummary().contains("業務エラー"), "business failure")
         observed.reasonCode = "schedule_overdue"

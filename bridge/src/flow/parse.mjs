@@ -343,7 +343,7 @@ const VERDICTS = new Set(['verified', 'rework', 'needs_owner', 'not_mine', 'note
 // Monet's verdict on one inbox event. Thrown codes are short and safe to show.
 export function parseVerdict(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !VERDICTS.has(raw.verdict)) throw new Error('verdict_invalid');
-  if (Object.keys(raw).some((key) => !['verdict', 'acceptance', 'note', 'followup', 'decision', 'report', 'stages', 'notifyOwner', 'deliverables', 'by', 'residualDisposition', 'ownerReport', 'knowledge'].includes(key))) throw new Error('verdict_field_unknown');
+  if (Object.keys(raw).some((key) => !['verdict', 'acceptance', 'note', 'followup', 'decision', 'report', 'stages', 'notifyOwner', 'deliverables', 'by', 'residualDisposition', 'ownerReport', 'knowledge', 'surfaceProof', 'autoRework'].includes(key))) throw new Error('verdict_field_unknown');
   const note = raw.note == null ? null : String(raw.note);
   if (note !== null && (!note.trim() || [...note].length > 200 || /[\r\n\u2028\u2029\0]/u.test(note))) throw new Error('verdict_note_invalid');
   const acceptance = (raw.acceptance ?? []).map((item) => {
@@ -396,6 +396,22 @@ export function parseVerdict(raw) {
           throw new Error(`verdict_${name}_invalid`);
         });
       }
+      if (s.surfaceProof !== undefined && s.surfaceProof !== null) {
+        if (!Array.isArray(s.surfaceProof) || s.surfaceProof.length > 12) throw new Error(`verdict_${name}_invalid`);
+        out.surfaceProof = s.surfaceProof.map((entry) => {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error(`verdict_${name}_invalid`);
+          return {
+            surface: str(entry.surface, `verdict_${name}_surface`, 64),
+            ...(entry.route != null ? { route: str(entry.route, `verdict_${name}_route`, 200) } : {}),
+            ...(entry.url != null ? { url: str(entry.url, `verdict_${name}_url`, 400) } : {}),
+            observed: str(entry.observed, `verdict_${name}_observed`, 600),
+            ...(entry.artifact != null ? { artifact: str(entry.artifact, `verdict_${name}_artifact`, 400) } : {}),
+            ...(entry.device != null ? { device: str(entry.device, `verdict_${name}_device`, 64) } : {}),
+            ...(entry.build != null ? { build: str(entry.build, `verdict_${name}_build`, 120) } : {}),
+            ...(entry.verifiedBy != null ? { verifiedBy: str(entry.verifiedBy, `verdict_${name}_verifiedBy`, 64) } : {}),
+          };
+        });
+      }
       return out;
     };
     stages = {
@@ -442,6 +458,28 @@ export function parseVerdict(raw) {
     if (!Array.isArray(raw.knowledge) || raw.knowledge.length > 10) throw new Error('verdict_knowledge_invalid');
     knowledge = raw.knowledge.map((item) => str(item, 'verdict_knowledge_item', 400));
   }
+  let surfaceProof = null;
+  if (raw.surfaceProof !== undefined && raw.surfaceProof !== null) {
+    if (!Array.isArray(raw.surfaceProof) || raw.surfaceProof.length > 12) throw new Error('verdict_surface_proof_invalid');
+    surfaceProof = raw.surfaceProof.map((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('verdict_surface_proof_invalid');
+      return {
+        surface: str(entry.surface, 'verdict_surface_proof_surface', 64),
+        ...(entry.route != null ? { route: str(entry.route, 'verdict_surface_proof_route', 200) } : {}),
+        ...(entry.url != null ? { url: str(entry.url, 'verdict_surface_proof_url', 400) } : {}),
+        observed: str(entry.observed, 'verdict_surface_proof_observed', 600),
+        ...(entry.artifact != null ? { artifact: str(entry.artifact, 'verdict_surface_proof_artifact', 400) } : {}),
+        ...(entry.device != null ? { device: str(entry.device, 'verdict_surface_proof_device', 64) } : {}),
+        ...(entry.build != null ? { build: str(entry.build, 'verdict_surface_proof_build', 120) } : {}),
+        ...(entry.verifiedBy != null ? { verifiedBy: str(entry.verifiedBy, 'verdict_surface_proof_verifiedBy', 64) } : {}),
+      };
+    });
+  }
+  let autoRework = null;
+  if (raw.autoRework !== undefined && raw.autoRework !== null) {
+    if (typeof raw.autoRework !== 'boolean') throw new Error('verdict_auto_rework_invalid');
+    autoRework = raw.autoRework;
+  }
   // Three short lines for the single report to the owner; optional, used on the last verdict.
   const report = raw.report == null ? null : Object.fromEntries(['result', 'verification', 'residual'].map((key) => [key, clip(String(raw.report?.[key] ?? '').replace(/\s+/gu, ' ').trim(), 200)]));
   return {
@@ -458,5 +496,7 @@ export function parseVerdict(raw) {
     ...(residualDisposition && residualDisposition.length ? { residualDisposition } : {}),
     ...(ownerReport ? { ownerReport } : {}),
     ...(knowledge && knowledge.length ? { knowledge } : {}),
+    ...(surfaceProof && surfaceProof.length ? { surfaceProof } : {}),
+    ...(autoRework !== null ? { autoRework } : {}),
   };
 }

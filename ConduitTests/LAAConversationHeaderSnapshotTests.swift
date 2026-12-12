@@ -80,7 +80,7 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
     /// exactly its `LAAStaff.role` (the single source), roles are present and
     /// the roster has no duplicate member; an unresolved profile falls back to
     /// the displayed staff's own role instead of a blank or another member's.
-    func testAllStaffHeaderRolesComeFromLAAStaffForAllNineMembers() {
+    func testAllStaffHeaderRolesComeFromLAAStaffForAllTwelveMembers() {
         XCTAssertEqual(LAAGroup.eligible.count, 12)
         XCTAssertEqual(Set(LAAGroup.eligible).count, 12, "no duplicate staff in All Staff")
         for staff in LAAGroup.eligible {
@@ -97,21 +97,25 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
 
     /// fup_373b92b7bb74 (owner, 2026-12-06): All Staff top 3D showcase defaults
     /// to Shannon (`laa-cro`) even on existing devices with stale `laa-monet`
-    /// stored under the legacy key, preserves the closed 4-member allowlist,
+    /// stored under the legacy key, accepts only the full employee roster,
     /// and never changes All Staff's Monet chair/addressee routing.
     func testAllStaffDefaultShowcaseMigratesLegacyMonetToShannonWithoutChangingChair() {
         let defaults = makeScratchDefaults("AllStaffShannonMigration")
         defaults.set(LAAGroup.monet, forKey: LAAGroupHeader.legacyAllStaffShowcaseStorageKey)
 
-        XCTAssertEqual(LAAGroupHeader.allStaffShowcaseProfiles, ["laa-monet", "laa-cro", "laa-design", "laa-cto"])
+        XCTAssertEqual(LAAGroupHeader.allStaffShowcaseProfiles.count, 12)
+        XCTAssertEqual(Set(LAAGroupHeader.allStaffShowcaseProfiles), Set(LAAGroup.eligible.map(LAAGroup.profile)))
         XCTAssertEqual(LAAGroupHeader.defaultAllStaffShowcaseProfile, "laa-cro")
         XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-cro")
-        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-cro")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-argus")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-soap"), "laa-cro")
         XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile(""), "laa-cro")
 
         defaults.set("laa-design", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
         XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-design")
         defaults.set("laa-cfo", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-cfo")
+        defaults.set("laa-unknown", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
         XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-cro")
 
         let allStaff = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
@@ -121,6 +125,48 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         XCTAssertEqual(allStaff.main, LAAGroup.monet)
         XCTAssertEqual(allStaff.defaultAddressee, LAAGroup.monet)
         XCTAssertEqual(LAAGroupsStore.shared.addressee(in: allStaff), LAAGroup.monet)
+    }
+
+    func testAllStaffCarouselTraversesBundledRosterInBothDirectionsWithoutChangingMention() throws {
+        let roster = LAAGroup.eligible.map(LAAGroup.profile)
+        let group = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff", members: roster,
+                             main: LAAGroup.monet, context: "", sessionID: "showcase")
+        let store = LAAGroupsStore.shared
+        store.pick("laa-cfo", in: group)
+        defer { store.resetAddressee(group) }
+        for direction in [1, -1] {
+            var profile = LAAGroupHeader.defaultAllStaffShowcaseProfile
+            var seen = Set<String>()
+            for _ in roster {
+                XCTAssertTrue(seen.insert(profile).inserted)
+                let slots = LAAAllStaffCarousel.slots(around: profile)
+                XCTAssertEqual(Set(slots.map(\.id)).count, slots.count)
+                XCTAssertEqual(slots.first { $0.offset == 0 }?.id, profile)
+                let art = StaffAssetResolver.bundled.resolve(profile: profile)
+                XCTAssertNotNil(art.avatar, profile)
+                XCTAssertNotNil(art.turn, profile)
+                XCTAssertNotNil(art.thinkingLoop, profile)
+                let next = LAAGroupHeader.nextShowcaseProfile(from: profile, offset: direction)
+                XCTAssertEqual(slots.first { $0.offset == direction }?.id, next)
+                XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: next, offset: -direction), profile)
+                XCTAssertEqual(store.addressee(in: group), "laa-cfo")
+                profile = next
+            }
+            XCTAssertEqual(seen, Set(roster))
+            XCTAssertEqual(profile, LAAGroupHeader.defaultAllStaffShowcaseProfile)
+        }
+    }
+
+    func testAllStaffSwipeRejectsVerticalMotionAndRecognizesFlicksAndLongPulls() {
+        func steps(_ x: CGFloat, _ y: CGFloat, _ projected: CGFloat) -> Int {
+            LAAAllStaffCarousel.steps(translation: CGSize(width: x, height: y), predicted: projected, pitch: 56)
+        }
+        XCTAssertEqual(steps(0, 0, 0), 0)
+        XCTAssertEqual(steps(20, 60, 180), 0)
+        XCTAssertEqual(steps(12, 1, 15), 0)
+        XCTAssertEqual(steps(-12, 1, -60), 1)
+        XCTAssertEqual(steps(60, 1, 110), -1)
+        XCTAssertEqual(steps(-140, 2, -300), 2)
     }
 
     /// All Staff top header displays the currently selected staff member's name
@@ -168,12 +214,11 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         XCTAssertEqual(onCallA11y.value, "On Call")
     }
 
-    /// The All Staff heading as Chat lays it out on iPhone: a bar over the
-    /// content, pulled up over the Back and Call row by `topOverlap`, idle
+    /// The interactive All Staff row below Back/Call, lifting only its margin, idle
     /// (one-line pill) and on a call (status kept), at 375 and 440 pt,
     /// default and accessibility text, light and dark. Pre-seeds the legacy
     /// `laa.allStaff.headerShowcaseProfile = "laa-monet"` key to verify
-    /// existing-device migration renders Shannon (`laa-cio`) by default.
+    /// existing-device migration renders Shannon (`laa-cro`) by default.
     func testAllStaffHeadingRaisedAndOneLineLightAndDark() throws {
         let defaults = makeScratchDefaults("HeaderLiftSnapshots")
         defaults.set(LAAGroup.monet, forKey: LAAGroupHeader.legacyAllStaffShowcaseStorageKey)
@@ -206,9 +251,8 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                                 .safeAreaInset(edge: .top, spacing: 0) {
                                     LAAGroupHeader(group: allStaff, status: status, isObscured: true,
                                                    compact: size.isAccessibilitySize)
-                                        .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: width))
                                         .frame(maxWidth: .infinity)
-                                        .padding(.top, -LAAConversationHeaderLayout.topOverlap)
+                                        .padding(.top, -LAAConversationHeaderLayout.topLift)
                                 }
                         }
                         .defaultAppStorage(defaults)
@@ -237,9 +281,8 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                     .safeAreaInset(edge: .top, spacing: 0) {
                         LAAGroupHeader(group: allStaff, status: "", activity: .lively, motionState: .thinking,
                                        isObscured: true, compact: false)
-                            .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: 440))
                             .frame(maxWidth: .infinity)
-                            .padding(.top, -LAAConversationHeaderLayout.topOverlap)
+                            .padding(.top, -LAAConversationHeaderLayout.topLift)
                     }
             }
             .defaultAppStorage(defaults)

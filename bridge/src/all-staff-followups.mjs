@@ -15,11 +15,13 @@ import { SESSION_ID_PATTERN } from './sessions/store.mjs';
 import {
   MESSAGE_UID,
   createHermesReplyResolver,
+  detectOwnerCorrection,
   extractOwnerSpans,
   isQuestion,
   ownerMessageSha256,
   splitOwnerItems,
 } from './all-staff-intake.mjs';
+import { evaluateSurfaceTruth, formatSurfaceTruthError } from './flow/surface-truth.mjs';
 import {
   FOLLOWUP_ATTENTION_LEVELS,
   FOLLOWUP_COMPLETION_DELIVERIES,
@@ -802,6 +804,10 @@ export function syncTargetRequirementFromFollowup(followup, {
       if (followup.status === 'completed_pending_owner') {
         if (locked) return { synced: false, reason: 'owner_approval_locked' };
         let changed = attachSessions();
+        if (followup.defectLoop && !req.defectLoop) {
+          req.defectLoop = { ...followup.defectLoop };
+          changed = true;
+        }
         if (req.status === 'completed') {
           if (!changed) return { synced: false, reason: 'unchanged' };
           bump();
@@ -809,11 +815,38 @@ export function syncTargetRequirementFromFollowup(followup, {
         }
         const hasOpenAcceptance = Array.isArray(req.acceptance) && req.acceptance.some((a) => a && a.status !== 'passed');
         const flowMissingAcceptance = Boolean(req.flowId) && (!Array.isArray(req.acceptance) || req.acceptance.length === 0);
-        if (!hasOpenAcceptance && !flowMissingAcceptance) {
+        const surfaceCheck = evaluateSurfaceTruth({
+          originalTexts: [
+            req.title,
+            req.details,
+            followup.title,
+            followup.instruction,
+            ...(Array.isArray(followup.ownerItems) ? followup.ownerItems.map((oi) => oi?.text) : []),
+          ],
+          evidenceTexts: [
+            followup.completionSummary,
+            ...(Array.isArray(followup.verifiedArtifacts) ? followup.verifiedArtifacts : []),
+            ...(Array.isArray(followup.ownerItemChecks) ? followup.ownerItemChecks.map((c) => c?.evidence) : []),
+            req.note,
+            req.evidence,
+          ],
+          surfaceProof: followup.surfaceProof ?? req.surfaceProof ?? [],
+          requirement: req,
+        });
+        const dl = followup.defectLoop ?? req.defectLoop ?? null;
+        const defectLoopBlocked = Boolean(
+          dl?.isOwnerCorrection === true
+          && (
+            !(dl.antiRecurrenceRule || dl.regressionTest)
+            || !(dl.independentVerifiedBy || req.verifiedBy === 'reviewer' || req.verifiedBy === 'code:laa-verify')
+          ),
+        );
+        if (!hasOpenAcceptance && !flowMissingAcceptance && surfaceCheck.ok && !defectLoopBlocked) {
           req.status = 'completed';
-          req.verifiedBy = 'monet';
+          req.verifiedBy = dl?.independentVerifiedBy === 'reviewer' ? 'reviewer' : 'monet';
           req.verifiedAt = followup.reportedDoneAt ?? iso;
           req.note = singleLineNote(followup.completionSummary, 'All Staff対応・確認完了');
+          if (Array.isArray(followup.surfaceProof) && followup.surfaceProof.length) req.surfaceProof = followup.surfaceProof;
           bump();
           return { synced: true, action: 'completed', requirementId };
         }
@@ -2234,6 +2267,10 @@ export function createAllStaffFollowupStore({
       quiet = false,
       completionDelivery = undefined,
       attentionLevel = undefined,
+      surfaceProof = null,
+      antiRecurrenceRule = null,
+      regressionTest = null,
+      independentVerifiedBy = null,
       callerKind = 'monet',
       projectsById = null,
     } = {}) {
@@ -2275,9 +2312,62 @@ export function createAllStaffFollowupStore({
         // I2: check ownerItemsGate first — strictly enforced for BOTH quiet and excerpted completions.
         const gate = ownerItemsGate(current, cleanChecks);
         if (!gate.ok) throw ownerItemsUnverified(current, gate);
+        const nextArtifacts = cleanArtifacts ?? (Array.isArray(current.verifiedArtifacts) ? current.verifiedArtifacts : []);
+        const nextSurfaceProof = Array.isArray(surfaceProof)
+          ? surfaceProof
+          : (Array.isArray(current.surfaceProof) ? current.surfaceProof : []);
+        const nextDefectLoop = current.defectLoop
+          ? {
+            ...current.defectLoop,
+            ...(antiRecurrenceRule ? { antiRecurrenceRule } : {}),
+            ...(regressionTest ? { regressionTest } : {}),
+            ...(independentVerifiedBy ? { independentVerifiedBy } : {}),
+          }
+          : null;
         if (callerKind !== 'owner') {
           const recGate = reconciliationCoverageGate(doc.intake, current, projectsById);
           if (!recGate.ok) throw reconciliationUnverifiedError(current, recGate.coverage);
+          const surfaceEval = evaluateSurfaceTruth({
+            originalTexts: [
+              current.title,
+              current.instruction,
+              ...(Array.isArray(current.ownerItems) ? current.ownerItems.map((oi) => oi?.text) : []),
+            ],
+            evidenceTexts: [
+              cleanSummary,
+              ...nextArtifacts,
+              ...cleanChecks.map((c) => c?.evidence),
+            ],
+            surfaceProof: nextSurfaceProof,
+          });
+          if (!surfaceEval.ok) {
+            throw new BridgeError(422, 'surface_truth_mismatch', formatSurfaceTruthError(surfaceEval), {
+              details: { followupId: current.id, surfaceTruth: surfaceEval },
+            });
+          }
+          const isReconciledUmbrella = Boolean(
+            current.intakeMessageUid && doc.intake?.[current.intakeMessageUid]?.reconciliation,
+          );
+          if (nextDefectLoop?.isOwnerCorrection === true && !isReconciledUmbrella) {
+            const hasPrevention = Boolean(
+              (typeof nextDefectLoop.antiRecurrenceRule === 'string' && nextDefectLoop.antiRecurrenceRule.trim())
+              || (typeof nextDefectLoop.regressionTest === 'string' && nextDefectLoop.regressionTest.trim()),
+            );
+            const hasIndependentVerify = Boolean(
+              (typeof nextDefectLoop.independentVerifiedBy === 'string' && nextDefectLoop.independentVerifiedBy.trim())
+              || nextSurfaceProof.some((p) => p?.verifiedBy === 'reviewer' || p?.verifiedBy === 'code:laa-verify'),
+            );
+            if (!hasPrevention || !hasIndependentVerify) {
+              throw new BridgeError(
+                422,
+                !hasPrevention ? 'defect_loop_prevention_required' : 'defect_loop_independent_verify_required',
+                !hasPrevention
+                  ? 'owner-correction item cannot close without an antiRecurrenceRule or regressionTest'
+                  : 'owner-correction item cannot close until independent verification passes',
+                { details: { followupId: current.id, defectLoop: nextDefectLoop } },
+              );
+            }
+          }
         }
 
         const iso = new Date(now()).toISOString();
@@ -2289,7 +2379,6 @@ export function createAllStaffFollowupStore({
           checkedAt: iso,
           checkedBy: callerKind,
         }));
-        const nextArtifacts = cleanArtifacts ?? (Array.isArray(current.verifiedArtifacts) ? current.verifiedArtifacts : []);
 
         // Deferred turn-bound report (--reply-turn): store pendingReport, keep active until sweep binds settled reply.
         if (reply && reply.turn === true) {
@@ -2365,6 +2454,8 @@ export function createAllStaffFollowupStore({
           attentionLevel: nextAttention,
           ownerItemChecks: storedChecks,
           verifiedArtifacts: nextArtifacts,
+          ...(nextSurfaceProof.length ? { surfaceProof: nextSurfaceProof } : {}),
+          ...(nextDefectLoop ? { defectLoop: nextDefectLoop } : {}),
           linkedSessionId: nextLinkedSession,
           linkedSessionIds: mergedSessions,
           linkedRequestId: cleanRequest !== undefined ? cleanRequest : (current.linkedRequestId ?? null),
@@ -2619,6 +2710,14 @@ export function createAllStaffFollowupStore({
         } else {
           entry.reason = cleanSingleLine(raw.reason, 'reason', MAX_CONDITION_CHARS);
           const ownerText = items.find((it) => it.index === index)?.text ?? '';
+          const correction = detectOwnerCorrection(ownerText);
+          if (correction) {
+            throw badRequest(
+              'correction_needs_remediation',
+              `item ${index} is an owner defect/correction (${correction.rootCauseClass}) and cannot be closed as none; open a remediation follow-up/requirement or link an active remediation`,
+              { details: { messageUid: message.uid, itemIndex: index, correction } },
+            );
+          }
           if (isQuestion(ownerText)) {
             throw badRequest(
               'question_needs_answer',
@@ -2665,6 +2764,7 @@ export function createAllStaffFollowupStore({
             const ownerItem = { messageUid: message.uid, itemIndex: item.index, text: item.text || '(画像・添付のみ)' };
             if (entry.action === 'new' || entry.action === 'ask') {
               const isAsk = entry.action === 'ask';
+              const correction = detectOwnerCorrection(ownerItem.text);
               const firstLine = ownerItem.text.split('\n')[0].replace(/^\s*(?:[・•●○◦▪■□◆◇＊*]|[-‐–—]\s|\d{1,2}[.)．）、]|[①-⑳])\s*/u, '');
               const title = entry.title ?? cleanSingleLine([...firstLine].slice(0, 60).join('') || (isAsk ? '社長からの質問' : '社長依頼'), 'title', MAX_TITLE_CHARS);
               const itemStatus = isAsk ? 'in_progress' : status;
@@ -2677,6 +2777,18 @@ export function createAllStaffFollowupStore({
                 source: 'owner',
                 createdAt: iso,
                 updatedAt: iso,
+                ...(correction ? {
+                  defectLoop: {
+                    isOwnerCorrection: true,
+                    rootCauseClass: correction.rootCauseClass,
+                    originalOwnerQuote: correction.originalOwnerQuote,
+                    sourceMessageUid: message.uid,
+                    remediationSessionId: cleanSession,
+                    antiRecurrenceRule: null,
+                    regressionTest: null,
+                    independentVerifiedBy: null,
+                  },
+                } : {}),
                 trigger: normalizeTrigger({
                   type: 'manual',
                   conditionText: isAsk ? '質問への回答待ち（要確認）' : '社長がAll Staffで依頼（原文どおり1項目1件）',

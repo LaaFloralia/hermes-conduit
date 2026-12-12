@@ -20,11 +20,8 @@ extension LAACopy.Groups {
 
 // MARK: - Heading
 
-/// The group's heading: a swipeable 3D mascot stage (the current addressee in
-/// front with neighboring group members peeking faintly on both sides) above
-/// the group's name pill. Swiping horizontally or tapping a side neighbor
-/// switches the addressee; tapping the center mascot or name pill opens the
-/// member sheet (LAAGroupEditor).
+/// All Staff's showcase is presentation-only. Other groups switch the
+/// addressee. The name pill always opens members and group settings.
 struct LAAGroupHeader: View {
     let group: LAAGroup
     var avatarURL: URL? = nil
@@ -75,14 +72,13 @@ struct LAAGroupHeader: View {
         )
     }
 
-    /// All Staff top header cycles strictly among these 4 members (owner, 2026-12-05),
-    /// completely decoupled from the bottom `@mention` addressee selector.
-    static let allStaffShowcaseProfiles: [String] = [
-        LAAGroup.monet,             // Monet
-        LAAGroup.profile(.cro),     // Shannon
-        LAAGroup.profile(.design),  // Iris
-        LAAGroup.profile(.cto),     // Ada
-    ]
+    /// Preserve the familiar opening sequence, but derive membership from
+    /// the full local roster, independent of an offline/stale group listing.
+    static let allStaffShowcaseProfiles: [String] = {
+        let leading: [LAAStaff] = [.monet, .cro, .design, .cto]
+        let roster = LAAGroup.eligible
+        return (leading.filter(roster.contains) + roster.filter { !leading.contains($0) }).map(LAAGroup.profile)
+    }()
 
     /// Default All Staff top 3D showcase character (owner, 2026-12-06: fup_373b92b7bb74).
     /// Presentation-only; All Staff chairing and message addressee routing stay
@@ -147,17 +143,11 @@ struct LAAGroupHeader: View {
         return .thinking
     }
     private var prevProfile: String? {
-        if group.isAllStaff {
-            return Self.nextShowcaseProfile(from: showcaseProfile, offset: -1)
-        }
         guard group.memberStaff.count >= 3 else { return nil }
         return LAAGroupAddresseeSelection.profile(movingFrom: displayedProfile, offset: -1, in: group)
     }
     private var nextProfile: String? {
-        if group.isAllStaff {
-            return Self.nextShowcaseProfile(from: showcaseProfile, offset: 1)
-        }
-        return LAAGroupAddresseeSelection.profile(movingFrom: displayedProfile, offset: 1, in: group)
+        LAAGroupAddresseeSelection.profile(movingFrom: displayedProfile, offset: 1, in: group)
     }
     /// The pill's second line: the connection or call status when there is
     /// one. An idle All Staff shows its name alone on one line (owner,
@@ -186,8 +176,13 @@ struct LAAGroupHeader: View {
 
     var body: some View {
         VStack(spacing: -nameOverlap) {
-            carouselStage
-                .zIndex(0)
+            if group.isAllStaff {
+                LAAAllStaffCarousel(selection: $storedShowcaseProfile, size: mascotSize,
+                                    motionState: resolvedMotionState ?? activity.motionState,
+                                    paused: showEditor || isObscured)
+            } else {
+                carouselStage
+            }
 
             Button { showEditor = true } label: { namePill }
                 .buttonStyle(.plain)
@@ -231,15 +226,7 @@ struct LAAGroupHeader: View {
                 .accessibilityIdentifier("laa.group.header.next")
             }
 
-            Button {
-                if group.isAllStaff {
-                    moveHeaderProfile(1)
-                } else {
-                    showEditor = true
-                }
-            } label: {
-                // Single center slot without `.id(displayedProfile)` so switching
-                // among Monet/Shannon/Iris/Ada reuses the existing player/view.
+            Button { showEditor = true } label: {
                 StaffAvatarView(profile: displayedProfile,
                                 name: displayedStaff.name,
                                 fallbackURL: appState.profileAvatarURL(for: displayedProfile) ?? avatarURL,
@@ -280,10 +267,6 @@ struct LAAGroupHeader: View {
     }
 
     private func moveHeaderProfile(_ offset: Int) {
-        if group.isAllStaff {
-            selectHeaderProfile(Self.nextShowcaseProfile(from: showcaseProfile, offset: offset))
-            return
-        }
         guard let next = LAAGroupAddresseeSelection.profile(movingFrom: current, offset: offset, in: group) else { return }
         selectHeaderProfile(next)
     }
@@ -291,12 +274,7 @@ struct LAAGroupHeader: View {
     private func selectHeaderProfile(_ profile: String) {
         Haptics.selection()
         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-            if group.isAllStaff {
-                // Decoupled: never mutates `groups.addressee(in: group)`.
-                storedShowcaseProfile = Self.normalizedShowcaseProfile(profile)
-            } else {
-                groups.pick(profile, in: group)
-            }
+            groups.pick(profile, in: group)
         }
     }
 
@@ -337,18 +315,13 @@ struct LAAGroupHeader: View {
 /// takes every touch there, so the stage's own buttons never got a tap
 /// (req_63329dfc28ba: the bar's hitTest returned NavigationBarContentView,
 /// and below the bar the transcript's scroll view, never the stage). This
-/// sits in the bar's principal slot over the stage and does what the stage's
-/// buttons do: the side mascots switch, and on All Staff the center does
-/// what its tap does there (the next member). Only touches: VoiceOver keeps
-/// the stage's labelled buttons, so this stays out of accessibility.
+/// sits in the bar's principal slot for custom and routine groups only.
+/// All Staff has its own interactive row, never an invisible proxy.
 struct LAAGroupHeaderSwitchTargets: View {
     let group: LAAGroup
     @ObservedObject private var groups = LAAGroupsStore.shared
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @AppStorage(LAAGroupHeader.allStaffShowcaseStorageKey)
-    private var storedShowcaseProfile = LAAGroupHeader.defaultAllStaffShowcaseProfile
-
     // The stage's own geometry (LAAGroupHeader.carouselStage, not compact:
     // a compact heading takes its own row below the bar).
     private var mascotSize: CGFloat { LAAConversationHeaderLayout.mascotSize }
@@ -361,7 +334,7 @@ struct LAAGroupHeaderSwitchTargets: View {
         if !laaDesktop, !dynamicTypeSize.isAccessibilitySize {
             HStack(spacing: 0) {
                 target(offset: hasPrevious ? -1 : nil).frame(width: sideWidth)
-                target(offset: group.isAllStaff ? 1 : nil).frame(width: mascotSize)
+                Color.clear.frame(width: mascotSize)
                 target(offset: 1).frame(width: sideWidth)
             }
             .frame(width: stageWidth, height: LAAConversationHeaderLayout.controlHeight)
@@ -376,7 +349,7 @@ struct LAAGroupHeaderSwitchTargets: View {
         }
     }
 
-    private var hasPrevious: Bool { group.isAllStaff || group.memberStaff.count >= 3 }
+    private var hasPrevious: Bool { group.memberStaff.count >= 3 }
 
     @ViewBuilder private func target(offset: Int?) -> some View {
         if let offset {
@@ -389,12 +362,6 @@ struct LAAGroupHeaderSwitchTargets: View {
     }
 
     private func move(_ offset: Int) {
-        if group.isAllStaff {
-            let next = LAAGroupHeader.nextShowcaseProfile(from: storedShowcaseProfile, offset: offset)
-            Haptics.selection()
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { storedShowcaseProfile = next }
-            return
-        }
         guard let next = LAAGroupAddresseeSelection.profile(movingFrom: groups.addressee(in: group),
                                                            offset: offset, in: group) else { return }
         Haptics.selection()

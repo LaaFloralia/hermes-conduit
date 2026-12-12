@@ -113,6 +113,55 @@ export function detectUnactionedAdoption(text) {
 
 const URL_RE = /https?:\/\/[^\s<>()]+/giu;
 
+// Strips a leading `[Replying to your/my earlier message]` quote block (`> ...` lines)
+// so owner-intent classifiers analyze only the owner's actual new utterance.
+export function stripReplyQuote(text) {
+  if (typeof text !== 'string') return '';
+  const trimmed = text.trim();
+  if (!/^\[Replying to (?:your|my|an?) earlier message\]/i.test(trimmed)) return trimmed;
+  const lines = trimmed.split(/\r?\n/);
+  const kept = [];
+  let skippingQuote = true;
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (skippingQuote && (line.trim() === '' || /^\s*>/.test(line))) continue;
+    skippingQuote = false;
+    kept.push(line);
+  }
+  return kept.join('\n').trim();
+}
+
+// Deterministic owner-correction / defect-report detector (zero LLM):
+// classifies defect callouts, repeated failures, missed surfaces, conversation drops,
+// and seat-allocation complaints so Chat↔Session self-improvement links them to
+// root-cause classification, remediation, anti-recurrence rule/test, and closure gating.
+const OWNER_CORRECTION_RE = /(?:できてない|出来てない|できていない|出来ていない|抜けてる|抜けている|見えない|ないやん|反映されてない|反映されていない|あり得ない|ありえない|何回いっても|何回言っても|自己改善|スルーされ|認識間違え|認識を間違え|完成せん|完成線|全然違う|間違ってる|間違えている|動いてない|動いていない|壊れてる|壊れている|漏れてる|漏れている|バグだらけ|もったいなさすぎ|無駄に.*使|改善されてない|直ってない|直っていない|なんで.*ない|どうやったらこんなこと)/u;
+const CORRECTION_NEG_RE = /^(?:ありがとう|了解|OK|ok|よろしく|大丈夫|問題ない|完璧|すごい|助かる)[。！!]*$/u;
+
+export function classifyDefectRootCause(text) {
+  const clean = stripReplyQuote(text);
+  if (/会話が抜けて|抜けてる|抜けている|返答が.*ない|返信が.*ない|スルー/u.test(clean)) return 'conversation_drop';
+  if (/ポストカード|3D|トップ|HP|画面|見た目|レビュー|検収|見えない|ないやん|反映されてない|表示も出来てない|表示されてない/u.test(clean)) return 'surface_verification_miss';
+  if (/自己改善|何回いっても|再発|仕組み|chatと?session|chat.*session/iu.test(clean)) return 'self_improvement_gap';
+  if (/音声入力|誤認識|認識間違え|Google\s*translate|TPC/iu.test(clean)) return 'stt_misrecognition';
+  if (/astra.*もったいない|もったいなさすぎ|席配分|モデル.*無駄|max.*もったいない/iu.test(clean)) return 'seat_allocation';
+  return 'general_defect';
+}
+
+export function detectOwnerCorrection(text) {
+  const clean = stripReplyQuote(text).replace(URL_RE, '').trim();
+  if (!clean || CORRECTION_NEG_RE.test(clean)) return null;
+  if (!OWNER_CORRECTION_RE.test(clean)) return null;
+  const rootCauseClass = classifyDefectRootCause(clean);
+  const firstLine = clean.split('\n').map((l) => l.trim()).find(Boolean) ?? clean;
+  return {
+    matched: true,
+    rootCauseClass,
+    excerpt: [...firstLine].slice(0, 200).join(''),
+    originalOwnerQuote: [...clean].slice(0, 800).join(''),
+  };
+}
+
 export function isQuestion(text) {
   const clean = typeof text === 'string' ? text.replace(URL_RE, '').trim() : '';
   if (!clean) return false;

@@ -5,6 +5,8 @@
 //          (selecting between verifier.route and verifier.fallbackRoute; if neither
 //          differs, requiring a deterministic command check stated in the note).
 
+import { evaluateSurfaceTruth, extractRequestedSurfaces } from './surface-truth.mjs';
+
 const clip = (value, max) => {
   const chars = [...String(value ?? '')];
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join('');
@@ -120,7 +122,7 @@ function evaluateStage1({ verdict, event }) {
   return { ok: true, source: 'verdict', reason: 'stage1_recorded', evidence: clip(evidence || command, 200) };
 }
 
-function evaluateStage2({ verdict }) {
+function evaluateStage2({ verdict, flow = null, requirement = null, event = null }) {
   const s2 = verdict?.stages?.stage2 ?? null;
   if (!s2 || s2.status !== 'passed') {
     return { ok: false, reason: 'stage2_not_passed' };
@@ -147,7 +149,26 @@ function evaluateStage2({ verdict }) {
       return { ok: false, reason: 'stage2_checked_item_invalid' };
     }
   }
-  return { ok: true, reason: 'stage2_recorded', checkedCount: checkedItems.length, evidence: clip(evidence, 200) };
+  const originalItems = extractOriginalItems({ flow, requirement, event });
+  const surfaceTruth = evaluateSurfaceTruth({
+    originalTexts: originalItems,
+    verdict,
+    requirement,
+  });
+  if (!surfaceTruth.ok) {
+    return {
+      ok: false,
+      reason: surfaceTruth.failures[0]?.code ?? 'surface_truth_mismatch',
+      surfaceTruth,
+    };
+  }
+  return {
+    ok: true,
+    reason: 'stage2_recorded',
+    checkedCount: checkedItems.length,
+    evidence: clip(evidence, 200),
+    surfaceTruth,
+  };
 }
 
 function evaluateStage3({ verdict, selection, stage1 }) {
@@ -262,10 +283,17 @@ export function formatMultiStageGuidance({ selection, originalItems = [], gate =
   } else {
     stage1Line = '- Stage 1 (laa-verify / automated checks): Record stage1.status="passed" with concrete automated check command/evidence.';
   }
+  const requiredSurfaces = extractRequestedSurfaces(originalItems);
+  const surfaceLines = requiredSurfaces.length
+    ? [
+        `- Surface-Truth Gate (mandatory on requested user-visible surfaces — backend/code/curl-200 or wrong-subpage proof is auto-rejected): ${requiredSurfaces.map((s) => s.label).join('; ')}.`,
+      ]
+    : [];
   const lines = [
     'MULTI-STAGE VERIFICATION (all 3 stages required to accept verdict="verified"; missing any stage returns 422 verification_stages_missing and leaves the event claimed for resubmission):',
     stage1Line,
     '- Stage 2 (original-question match): Verify EACH verbatim owner item below against observed artifacts/outputs, NOT against the session\'s summary. Record stage2.status="passed", checkedItems, and observed evidence.',
+    ...surfaceLines,
     ...(originalItems.length ? originalItems.map((item, i) => `    ${i + 1}. ${item}`) : ['    (check requirement title and every acceptance item against observed artifacts)']),
     selection?.independent
       ? `- Stage 3 (independent lineage): Package implemented by ${selection.implementingProfile} (${selection.implementingFamily}). Use independent verifier route "${selection.route}" (${selection.verifierFamily}) and record stage3.verifierRoute="${selection.route}".`

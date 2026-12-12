@@ -557,6 +557,9 @@ struct LAAWorkSessionDetail: View {
                 Color.clear.frame(height: 0).id("top-start")
                 if let session {
                     if session.modelMismatch { mismatchLabel(session) }
+                    if let reviewer = session.reviewer {
+                        LAAWorkReviewerInspectionCard(reviewer: reviewer, sessionID: session.id)
+                    }
                     if let notice { Label(notice, systemImage: "exclamationmark.triangle.fill").foregroundStyle(LAAColor.attention).workCard() }
                     if let failure {
                         VStack(alignment: .leading) {

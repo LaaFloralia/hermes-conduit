@@ -4,6 +4,7 @@ import SwiftUI
 
 /// Review changes independently of the Sessions list's conditional GET.
 struct LAAWorkReviewer: View {
+    let tally: LAAWorkReviewerTally
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var phase
     @Environment(\.laaDesktop) private var desktop
@@ -14,7 +15,7 @@ struct LAAWorkReviewer: View {
     @State private var showingActivity = false
 
     private var visible: Bool {
-        bridge.status == .paired && tabActive && LAAAppActivityState.shouldPoll(
+        bridge.status == .paired && (desktop || tabActive) && LAAAppActivityState.shouldPoll(
             scenePhase: phase, isOnScreen: onScreen, desktop: desktop)
     }
 
@@ -26,7 +27,7 @@ struct LAAWorkReviewer: View {
         case "stale", "unavailable": .error
         case "disabled": .stopped
         case "limited": .decision
-        default: .waiting
+        default: .pending
         }
     }
 
@@ -48,12 +49,12 @@ struct LAAWorkReviewer: View {
         .accessibilityValue(Text(verbatim: summary))
         .accessibilityIdentifier("work.sessions.reviewer")
         .sheet(isPresented: $showingActivity) {
-            LAAReviewerActivity(snapshot: snapshot, summary: summary).laaSheetSize(.form)
+            LAAReviewerActivity(snapshot: snapshot, summary: summary, tally: tally).laaSheetSize(.form)
         }
         .task(id: "\(bridge.revision)-\(visible)") {
-            snapshot = nil
-            loading = true
+            guard bridge.status == .paired else { snapshot = nil; loading = false; return }
             guard visible else { return }
+            loading = snapshot == nil
             while !Task.isCancelled {
                 let next: LAAReviewerSnapshot? = try? await bridge.read("/v1/sessions/reviewer")
                 guard !Task.isCancelled else { return }
@@ -68,6 +69,7 @@ struct LAAWorkReviewer: View {
 private struct LAAReviewerActivity: View {
     let snapshot: LAAReviewerSnapshot?
     let summary: String
+    let tally: LAAWorkReviewerTally
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -83,6 +85,7 @@ private struct LAAReviewerActivity: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: LAASpace.s12) {
+                    if !tally.isEmpty { LAAWorkReviewerActivityStrip(tally: tally) }
                     if let snapshot {
                         if let checked = snapshot.checkedAt {
                             let counts = snapshot.open.map { " · \($0) open · \(snapshot.deferred ?? 0) deferred" } ?? ""
