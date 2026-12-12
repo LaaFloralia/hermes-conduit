@@ -59,6 +59,7 @@ export function sessionDisposition(session, ctx = {}) {
 
   const blockers = [];
   if (isSessionBusy(session)) blockers.push('running');
+  if (session.stopRequestedAt || session.pausedAt || session.paused || ['paused', 'stopped', 'stop_unconfirmed'].includes(session.phase)) blockers.push('held');
   if (Number(ctx.activeChildren ?? 0) > 0) blockers.push('active_children');
   if (session.favorite === true) blockers.push('favorite');
   if (isPinnedLabel(session.labels) || session.labels?.['laa.owner'] || ctx.isWorkspacePinned || ctx.hasPinnedDescendant) {
@@ -88,6 +89,11 @@ export function sessionDisposition(session, ctx = {}) {
     const ownerReturned = Boolean(
       parsed.result || session.phase === 'awaiting_review' || /^【(?:完了|残件)】/mu.test(slipText),
     );
+    if (session.phase === 'error' || session.daemonStatus === 'error') {
+      return parsed.needsOwner
+        ? { state: 'awaiting_decision', action: 'keep', reason: 'needs_owner', blockers: ['needs_owner'] }
+        : review('owner_session_error');
+    }
     if (!ownerReturned) {
       return { state: 'parked', action: 'keep', reason: 'owner_device', blockers: ['owner_device'] };
     }

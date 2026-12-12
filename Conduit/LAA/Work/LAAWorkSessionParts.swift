@@ -350,36 +350,16 @@ struct LAAWorkReviewerTally: Equatable {
     }
 }
 
-/// Calm hairline-bordered live Veritas activity strip placed beneath the
-/// Sessions tally line (iPhone and Mac).
+/// Breakdown of the visible Session rows in the review activity sheet. These
+/// counts do not establish whether an independent worker is currently running.
 struct LAAWorkReviewerActivityStrip: View {
     let tally: LAAWorkReviewerTally
 
     var body: some View {
-        HStack(alignment: .center, spacing: LAASpacing.x2) {
-            LAAStaffThinkingBadge(
-                profile: "laa-reviewer",
-                state: tally.verifying > 0 ? .thinking : (tally.rework > 0 ? .error : .idle),
-                size: 20
-            )
-            Text(verbatim: "Veritas")
-                .laaTextStyle(.secondary)
-                .fontWeight(.medium)
-                .foregroundStyle(LAAColor.text)
-                .fixedSize(horizontal: true, vertical: false)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: LAASpace.s12) { counts.fixedSize() }
-                VStack(alignment: .leading, spacing: LAASpace.s4) { counts }
-            }
-            Spacer(minLength: 0)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: LAASpace.s12) { counts.fixedSize() }
+            VStack(alignment: .leading, spacing: LAASpace.s4) { counts }
         }
-        .padding(.horizontal, LAASpacing.x3)
-        .padding(.vertical, LAASpacing.x2)
-        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
-                .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
-        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: tally.accessibilityText))
         .accessibilityIdentifier("work.sessions.reviewer.strip")

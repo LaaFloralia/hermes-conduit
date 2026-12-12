@@ -147,6 +147,8 @@ test('live HQ models.json (Astra only via Pi, no Claude, mandatory Pi Google fir
   assert.deepEqual(cfg.implementation.allowedProfiles, [
     'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
   ]);
+  // Keep the flow verifier aligned with the live Veritas seat in either switch state.
+  assert.equal(cfg.verifier.route, liveTable.employees.profiles['laa-reviewer'].profile);
   assert.equal(cfg.verifier.route, 'pi-gpt-6.3-astra-max');
   assert.equal(cfg.verifier.fallbackRoute, 'neon-xhigh');
 

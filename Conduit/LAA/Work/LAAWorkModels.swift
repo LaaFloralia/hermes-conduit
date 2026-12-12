@@ -931,6 +931,32 @@ struct LAAWorkTask: Decodable, Identifiable, Hashable {
     let updatedAt: String?
     let description: String?
 }
+/// A worker exit is activity, not proof that a Session was accepted or archived.
+struct LAAReviewerSnapshot: Decodable, Equatable {
+    struct Event: Decodable, Equatable, Identifiable {
+        let at: String
+        let kind: String
+        let count: Int
+        var id: String { "\(at):\(kind)" }
+    }
+
+    let state: String
+    let open: Int?
+    let deferred: Int?
+    let batchSize: Int?
+    let checkedAt: String?
+    let lastArchivedAt: String?
+    let events: [Event]
+
+    var displayedCount: Int? {
+        switch state {
+        case "running": batchSize
+        case "queued", "deferred": open
+        default: nil
+        }
+    }
+}
+
 enum LAAWorkPresentation {
     static func japanese(_ text: String) -> String { text }
 

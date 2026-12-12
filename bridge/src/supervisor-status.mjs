@@ -1,5 +1,6 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 const MAX_BYTES = 256 * 1024;
 const counts = ['runningAll', 'readyPending', 'stalled', 'needsJudgement', 'reportedUnverified',
@@ -23,8 +24,8 @@ function parseTime(value) {
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 const metric = (value) => Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER;
 
-export async function readSupervisorStatus(file, now) {
-  const missing = { status: 'missing' };
+async function readSnapshot(file) {
+  const missing = null;
   if (!file) return missing;
   let handle;
   try {
@@ -39,7 +40,65 @@ export async function readSupervisorStatus(file, now) {
       size += bytesRead;
     }
     if (size > MAX_BYTES) return missing;
-    const raw = JSON.parse(bytes.toString('utf8', 0, size));
+    return JSON.parse(bytes.toString('utf8', 0, size));
+  } catch {
+    return missing;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+const validLease = (raw, time) => {
+  const until = parseTime(raw?.workerUntil);
+  return until && until.ms > time && until.ms <= time + 20 * 60_000 && count(raw.batchSize) && raw.batchSize > 0;
+};
+
+// Internal join keys only. No dossier, packet or transcript belongs on the wire.
+export async function activeReviewVersions(supervisorFile, now) {
+  const versions = new Map();
+  if (!supervisorFile) return versions;
+  const raw = await readSnapshot(join(dirname(supervisorFile), 'reviewer-status.json'));
+  if (raw?.schema !== 'laa.reviewer-status.v1' || !validLease(raw, now())) return versions;
+  for (const [sid, stamp] of Object.entries(raw.versions ?? {})) {
+    if (parseTime(stamp)) versions.set(sid.toLowerCase(), stamp);
+  }
+  return versions;
+}
+
+// Expose only aggregate activity, never raw worker output, identifiers, or
+// titles. Validate the worker lease separately from the last queue scan.
+export async function readReviewerStatus(supervisorFile, now) {
+  const missing = { state: 'unavailable', events: [] };
+  if (!supervisorFile) return missing;
+  const raw = await readSnapshot(join(dirname(supervisorFile), 'reviewer-status.json'));
+  const checked = parseTime(raw?.checkedAt);
+  const time = now();
+  if (raw?.schema !== 'laa.reviewer-status.v1' || !checked || checked.ms > time
+    || !['ready', 'disabled', 'limited', 'unavailable'].includes(raw.gate)
+    || !count(raw.open) || !count(raw.deferred) || raw.deferred > raw.open || !Array.isArray(raw.events ?? [])) return missing;
+  const events = [];
+  for (const row of (raw.events ?? []).slice(0, 8)) {
+    const at = parseTime(row?.at);
+    if (!at || at.ms > time || !count(row.count) || !row.count
+      || !['started', 'finished', 'archived', 'failed', 'launch_failed', 'timeout'].includes(row.kind)) continue;
+    events.push({ kind: row.kind, count: row.count, at: new Date(at.ms).toISOString() });
+  }
+  const until = parseTime(raw.workerUntil);
+  const expired = raw.workerUntil != null && !validLease(raw, time);
+  const stale = expired || time - checked.ms > 15 * 60_000;
+  const archived = parseTime(raw.lastArchivedAt);
+  const state = stale ? 'stale' : until ? 'running' : raw.gate !== 'ready' ? raw.gate
+    : raw.open === 0 ? 'idle' : raw.open === raw.deferred ? 'deferred' : 'queued';
+  return { state, checkedAt: new Date(checked.ms).toISOString(), events,
+    ...(!stale && ['ready', 'limited'].includes(raw.gate) ? { open: raw.open, deferred: raw.deferred } : {}),
+    ...(state === 'running' ? { batchSize: raw.batchSize } : {}),
+    ...(archived && archived.ms <= time ? { lastArchivedAt: new Date(archived.ms).toISOString() } : {}) };
+}
+
+export async function readSupervisorStatus(file, now) {
+  const missing = { status: 'missing' };
+  try {
+    const raw = await readSnapshot(file);
     if (raw?.schema !== 'laa.supervisor-status.v1' || !['ok', 'degraded', 'stalled'].includes(raw.status)) return missing;
     const checked = parseTime(raw.checkedAt), deadline = parseTime(raw.nextCheckBy);
     if (!checked || !deadline || deadline.ms < checked.ms
@@ -59,7 +118,5 @@ export async function readSupervisorStatus(file, now) {
     };
   } catch {
     return missing;
-  } finally {
-    await handle?.close().catch(() => {});
   }
 }

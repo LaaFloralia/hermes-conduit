@@ -575,9 +575,15 @@ test('Real-time Reviewer (Veritas) state projects queued, verifying, rework, ver
   assert.equal(queued.reviewer, 'Veritas');
   assert.equal(queued.status, 'queued');
 
-  // 2. Event claimed by Veritas -> verifying live.
-  h.inbox.claim({ limit: 1, by: 'reviewer' });
-  const verifying = reader.forSession(row);
+  // 2. A claim alone cannot prove Veritas is running; require a current lease.
+  h.inbox.claim({ limit: 1 });
+  assert.equal(reader.forSession(row).status, 'queued');
+  const leased = { ...row, updatedAt: '2026-11-01T00:00:00Z', delegateSessionId: 'work-1' };
+  const current = reader.snapshot(new Map([['work-1', leased.updatedAt]]));
+  const verifying = current.forSession(leased);
+  assert.equal(current.forSession({ ...leased, updatedAt: '2026-11-01T01:00:00Z' }).status, 'queued');
+  assert.equal(current.forSession({ ...leased, favorite: true }), null);
+  assert.equal(current.forSession({ ...leased, stopRequestedAt: leased.updatedAt }), null);
   assert.equal(verifying.status, 'verifying');
   assert.equal(verifying.stage, 'Veritas検収中');
 
