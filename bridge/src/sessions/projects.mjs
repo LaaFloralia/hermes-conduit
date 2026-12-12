@@ -51,6 +51,7 @@ export function projectSessionViews(sessionStore, projectId, openDecisions = [])
       : row.phase === 'awaiting_decision' || sessionIds.has(row.id) || agentIds.has(row.delegate?.sessionId) ? 'awaiting_decision'
       : ['running', 'created'].includes(row.phase) ? 'running' : 'waiting';
     return { id: row.id, name: row.name, status, model: row.observed?.model ?? row.requested?.model ?? null,
-      updatedAt: row.sourceUpdatedAt ?? row.updatedAt, parentId: row.parentId ?? null, archivedAt };
+      updatedAt: row.sourceUpdatedAt ?? row.updatedAt, parentId: row.parentId ?? null, archivedAt,
+      favorite: row.favorite === true, workSessionId: row.delegate?.sessionId ?? null };
   }).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '') || a.id.localeCompare(b.id));
 }

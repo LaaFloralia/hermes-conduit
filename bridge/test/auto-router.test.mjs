@@ -343,12 +343,13 @@ test('Bridge service and personalAgentAdapter propagate confidential flag and ad
   assert.equal(launched.at(-1).role, 'advisor');
 });
 
-test('generic Google uses Pi first; exhausted explicit Pi never switches back through a stale gate', async (t) => {
+test('generic Google uses Pi first; exhausted or capped Pi Google switches cleanly to matching Antigravity while Astra stays fixed', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'auto-route-pi-mandatory-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const profiles = [
     { id: 'pi-neon-high', provider: 'pi-google', model: 'gemini-4-neon', effort: 'high', manual: true },
     { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    { id: 'pi-gpt-6.3-astra-high', provider: 'pi', model: 'gpt-6.3-astra', effort: 'high', manual: true },
   ];
   const launched = [];
   let piExhausted = false;
@@ -373,6 +374,14 @@ test('generic Google uses Pi first; exhausted explicit Pi never switches back th
           resolved: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', profile: 'neon-high' },
         };
       }
+      if (req.profile === 'pi-gpt-6.3-astra-high') {
+        return {
+          decision: 'substitute',
+          profile: 'neon-high',
+          reason: 'chatgpt_sub_exhausted',
+          resolved: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', profile: 'neon-high' },
+        };
+      }
       return { decision: 'allow', profile: req.profile };
     },
     adapter: {
@@ -393,16 +402,27 @@ test('generic Google uses Pi first; exhausted explicit Pi never switches back th
   assert.equal(s1.session.profile, 'pi-neon-high');
   assert.equal(launched.at(-1), 'pi-neon-high');
 
+  // Exhausted / concurrency-capped pi-neon-high seamlessly substitutes to exact matching Antigravity neon-high.
   piExhausted = true;
-  await assert.rejects(service.createSession({
+  const s2 = await service.createSession({
     body: { requestId: 'fup_pi_exhausted', profile: 'pi-neon-high', prompt: 'Continue task' },
     deviceId: 'test-owner',
     owner: true,
-  }), { code: 'quota_exhausted' });
-  assert.deepEqual(launched, ['pi-neon-high']);
-  await assert.rejects(admitRoute({ profile: 'pi-neon-high', fallback: 'neon-high' }, {
+  });
+  assert.equal(s2.session.profile, 'neon-high');
+  assert.deepEqual(launched, ['pi-neon-high', 'neon-high']);
+  const routed = await admitRoute({ profile: 'pi-neon-high', fallback: 'neon-high' }, {
     offered: id => profiles.find(p => p.id === id), quotaError: quotaBlockedError,
     check: async () => ({ decision: 'substitute', reason: 'pi_google_exhausted', profile: 'neon-high' }),
+  });
+  assert.equal(routed.offered.id, 'neon-high');
+  assert.equal(routed.substitution.reason, 'pi_google_exhausted');
+
+  // Astra (pi ChatGPT Pro) remains strictly fixed and never substitutes.
+  await assert.rejects(service.createSession({
+    body: { requestId: 'fup_astra_exhausted', profile: 'pi-gpt-6.3-astra-high', prompt: 'Continue task' },
+    deviceId: 'test-owner',
+    owner: true,
   }), { code: 'quota_exhausted' });
 });
 
