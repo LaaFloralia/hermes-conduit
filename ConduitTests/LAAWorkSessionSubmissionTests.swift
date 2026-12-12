@@ -164,6 +164,27 @@ final class LAAWorkSessionSubmissionTests: XCTestCase {
         XCTAssertEqual(LAAWorkDrafts.unknownPendingAll(restarted, key: key).map(\.id), [item.id])
     }
 
+    func testLaunchPicturesAndOriginalBodySurviveRestartAndDraftRestoration() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("launch.json")
+        let store = ComposerDraftStore(capacity: .max, fileURL: file)
+        let key = LAAWorkDrafts.key(deviceID: "fixture", target: "launch-session")
+        let picture = Attachment(id: "one", name: "test", uri: "data:image/jpeg;base64,AQID", mimeType: "image/jpeg", kind: .image)
+        let payload = try XCTUnwrap(LAAWorkImagePayload.picture(picture))
+        XCTAssertEqual(payload.data, "AQID")
+        let body = Data(#"{"requestId":"req-pic","prompt":"picture","images":[{"data":"AQID","mimeType":"image/jpeg"}]}"#.utf8)
+        let reserved = try XCTUnwrap(LAAWorkDrafts.reserve(store, key: key, text: "picture", body: body,
+            idempotency: LAABridgeIdempotencyKey(), attachments: [picture], independentLaunch: true))
+        let restarted = ComposerDraftStore(capacity: .max, fileURL: file)
+        let pending = try XCTUnwrap(LAAWorkDrafts.unknownPendingAll(restarted, key: key).first)
+        XCTAssertEqual(pending.id, reserved.id)
+        XCTAssertEqual(LAAWorkDrafts.request(pending)?.0, body)
+        XCTAssertTrue(restarted.finishSubmission(pending.id, restoring: true))
+        XCTAssertEqual(restarted.draft(for: key).attachments, [picture])
+        XCTAssertTrue(restarted.draft(for: LAAWorkDrafts.key(deviceID: "another", target: "launch-session")).isEmpty)
+    }
+
     func testActiveInFlightFollowUpBlocksDuplicateWhileHidingUnknownBanner() throws {
         let store = ComposerDraftStore(capacity: .max)
         let key = LAAWorkDrafts.key(deviceID: "dev-1", target: "message:ses_1660cc6c59459e04")

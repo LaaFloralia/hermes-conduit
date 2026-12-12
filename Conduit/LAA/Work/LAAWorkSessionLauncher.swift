@@ -1,5 +1,6 @@
 #if LAA_BUILD
 import LAAKit
+import PhotosUI
 import SwiftUI
 
 /// A saved model setting the owner reuses ("Opus High Fast").
@@ -23,10 +24,8 @@ enum LAAWorkModelPreferences {
 
 /// New session: structured with the same editorial Form grammar as
 /// `LAAWorkProjectEditor` (grouped sections, surface rows, clean dividers,
-/// generous 180pt request canvas). Start floats as a Liquid Glass bar pinned
-/// above the bottom edge and the keyboard, so it is reachable without
-/// scrolling (owner, 2026-12-10), and a confirmed start closes the sheet by
-/// itself; only a failed start keeps it open with the reason beside Start. Every Session is
+/// generous request canvas). The composer owns the pictures, the round
+/// start button and any failure notice. A confirmed start closes the sheet. Every Session is
 /// started inside a project (owner, 2026-11-23), always runs in /Users/laa,
 /// and defaults to bypass mode unless switched off.
 struct LAAWorkSessionLauncher: View {
@@ -34,6 +33,7 @@ struct LAAWorkSessionLauncher: View {
         let requestId: String
         let profile: String
         let prompt: String
+        let images: [LAAWorkImagePayload]?
         let projectId: String?
         let mode: String
         let fast: Bool
@@ -65,7 +65,9 @@ struct LAAWorkSessionLauncher: View {
     @State private var promptHeight = ComposerPasteTextView.minimumHeight
     @State private var promptEditorIdentity = UUID()
     @State private var fullEditor = false
-    @State private var promptWarning: String?
+    @State private var attachments: [Attachment] = []
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var preview: LAAWorkImagePreview.Request?
     @State private var starting = false
     @State private var error: String?
     @State private var creatingProject = false
@@ -106,11 +108,19 @@ struct LAAWorkSessionLauncher: View {
     private var activePhase: LAAWorkSubmissionPhase? {
         submissions.hasActivePhase(for: activeRequests.map(\.id)) ?? (starting || resolving ? .submitting : nil)
     }
+    private var textOnly: Bool {
+        ["dots", "pi-colab-llm", "pi-local"].contains(selected?.provider ?? "")
+    }
+    private var requestText: String {
+        if !attachments.isEmpty && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "添付画像を確認してください。" }
+        return prompt
+    }
     private var canStart: Bool {
         device != nil && device == bridge.deviceID && selected != nil && selected?.available != false
             && (chosenProject != nil || (projectID.isEmpty && !projects.isEmpty))
             && !starting && !resolving && !drafts.persistenceFailed
-            && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && photos.isEmpty && (attachments.isEmpty || !textOnly)
+            && !requestText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -124,7 +134,6 @@ struct LAAWorkSessionLauncher: View {
                 requestSection.listRowBackground(LAAColor.surface)
             }
             .disabled(starting || resolving || device == nil)
-            .safeAreaInset(edge: .bottom, spacing: 0) { startBar }
             .scrollContentBackground(.hidden)
             .background(LAAColor.background)
             .laaTextStyle(.body)
@@ -138,6 +147,8 @@ struct LAAWorkSessionLauncher: View {
             }
         }
         .onChange(of: prompt) { _, value in saveDraft(value) }
+        .laaImagePreview($preview)
+        .task(id: photos) { await loadPhotos() }
         .sheet(isPresented: $creatingProject, onDismiss: { Task { await adoptCreatedProject() } }) {
             LAAWorkProjectEditor(project: nil, canEditInstructions: true, drafts: drafts).environmentObject(bridge)
         }
@@ -153,17 +164,11 @@ struct LAAWorkSessionLauncher: View {
                 onCollapse: { fullEditor = false },
                 canSubmitFromReturn: canStart,
                 onSubmitFromReturn: { submitFromReturn(closingEditor: true) },
-                attachments: { EmptyView() },
-                dictateButton: { EmptyView() },
-                actionButton: {
-                    Button(LAAWorkPresentation.japanese("開始")) {
-                        fullEditor = false
-                        start()
-                    }
-                    .buttonStyle(.laaPrimary)
-                    .disabled(!canStart)
-                }
+                attachments: { picturesAndNotice.padding(.horizontal, LAASpace.s16) },
+                dictateButton: { photoButton },
+                actionButton: { startButton }
             )
+            .laaImagePreview($preview)
             .tint(LAAColor.link)
         }
         .tint(LAAColor.link)
@@ -176,10 +181,13 @@ struct LAAWorkSessionLauncher: View {
                 device = paired
                 choices = .load(paired)
                 projectID = choices.projectID(openedFrom: openedFrom)
-                if let key { revision &+= 1; prompt = drafts.draft(for: key).text }
+                photos = []; preview = nil
+                if let key { restoreDraft(key) }
                 restoreModel()
             }
-            async let refreshed = try? LAAWorkOptionsStore.read(bridge)
+            // A connector may have recovered since the Work tab prefetched its catalog.
+            let refreshAvailability = options?.profiles.contains { $0.available == false && ["dots", "pi-colab-llm"].contains($0.provider) } == true
+            async let refreshed = try? LAAWorkOptionsStore.read(bridge, force: refreshAvailability)
             if let loaded: [LAAWorkProject] = try? await LAAWorkPaging.all(bridge, "/v1/projects"),
                !Task.isCancelled, device == paired { projects = loaded }
             let configuration = await refreshed
@@ -192,17 +200,10 @@ struct LAAWorkSessionLauncher: View {
         }
     }
 
-    /// Start, pinned under the form above the bottom edge (and the keyboard):
-    /// one full-width tinted Liquid Glass button, the sheet's single primary
-    /// action. Progress and a failed start's reason sit right above it, where
-    /// the owner's finger already is, instead of at the top of a scrolled form.
-    private var startBar: some View {
-        LAAWorkLaunchStartBar(
-            error: error,
-            phase: activePhase,
-            enabled: canStart,
-            action: start
-        )
+    private var startButton: some View {
+        LAAWorkLaunchStartBar(phase: activePhase, enabled: canStart) {
+            _ = submitFromReturn(closingEditor: fullEditor)
+        }
     }
 
     /// Project selector row styled to match `LAAWorkProjectEditor`'s top section.
@@ -315,13 +316,12 @@ struct LAAWorkSessionLauncher: View {
                                     tint: saved ? LAAColor.decorativeTan : LAAColor.secondaryText, action: toggleFavorite)
                     .disabled(selected == nil)
                 LAAChromeIconButton(systemName: bypass ? "lock.open.fill" : "lock.fill",
-                                    label: bypass ? "確認なしで実行" : "操作ごとに確認",
+                                    label: "実行前の確認",
                                     identifier: "work.launch.bypass",
                                     tint: bypass ? LAAColor.link : LAAColor.secondaryText) {
                     choices.bypass.toggle(); saveChoices()
                 }
-                .accessibilityValue(Text(verbatim: bypass ? "オン" : "オフ"))
-                .accessibilityHint(Text(verbatim: bypass ? "操作ごとに確認に切り替えます" : "確認なしで実行に切り替えます"))
+                .accessibilityValue(Text(verbatim: bypass ? "オフ" : "オン"))
             }
 
             if !favorites.isEmpty {
@@ -354,8 +354,8 @@ struct LAAWorkSessionLauncher: View {
                     isFocused: $promptFocused,
                     measuredHeight: $promptHeight,
                     enabled: !starting && !resolving && !drafts.persistenceFailed,
-                    onPastedImage: { _ in promptWarning = "この入力欄では画像を添付できません。" },
-                    onPastedImageError: { _ in promptWarning = "画像を追加できません。" },
+                    onPastedImage: { addPicture($0.data) },
+                    onPastedImageError: { _ in error = "画像を追加できません。" },
                     editorIdentity: promptEditorIdentity,
                     inputTextSize: ChatTypography.inputSize(rawValue: inputSize),
                     programmaticRevision: revision,
@@ -366,11 +366,15 @@ struct LAAWorkSessionLauncher: View {
                 .frame(height: max(180, promptHeight))
                 .accessibilityIdentifier("work.launch.composer.field")
             }
-            if let promptWarning {
-                Text(verbatim: promptWarning)
-                    .laaTextStyle(.secondary)
-                    .foregroundStyle(LAAColor.attention)
+            VStack(alignment: .leading, spacing: LAASpace.s8) {
+                picturesAndNotice
+                HStack(spacing: LAASpace.s8) {
+                    photoButton
+                    Spacer()
+                    startButton
+                }
             }
+            .listRowSeparator(.hidden, edges: .top)
         } header: {
             HStack(spacing: LAASpacing.x1) {
                 Text(verbatim: LAAWorkPresentation.japanese("依頼"))
@@ -402,11 +406,58 @@ struct LAAWorkSessionLauncher: View {
                 .accessibilityLabel(Text(verbatim: LAACopy.WorkTab.fullEditor))
                 .accessibilityIdentifier("work.launch.composer.expand")
             }
-        } footer: {
-            Text(verbatim: "/Users/laa で開始 · " + (bypass ? "確認なしで実行" : "操作ごとに確認"))
-                .laaTextStyle(.secondary)
-                .foregroundStyle(LAAColor.secondaryText)
         }
+    }
+
+    @ViewBuilder private var picturesAndNotice: some View {
+        if !attachments.isEmpty {
+            LAAWorkAttachmentStrip(attachments: attachments, preview: $preview, identifier: "work.launch.composer") { picture in
+                attachments.removeAll { $0.id == picture.id }
+                error = nil
+                saveDraft(prompt)
+            }
+        }
+        if textOnly {
+            Text(verbatim: attachments.isEmpty ? "このモデルはテキスト専用です。" : "画像対応モデルに切り替えるか、画像を外してください。")
+                .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+        }
+        if let error {
+            Text(verbatim: error).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+                .accessibilityIdentifier("work.launch.error")
+        }
+    }
+
+    private var photoButton: some View {
+        let enabled = !textOnly && attachments.count < 4 && photos.isEmpty && !starting && !resolving
+        return PhotosPicker(selection: $photos, maxSelectionCount: max(1, 4 - attachments.count), selectionBehavior: .ordered, matching: .images) {
+            LAAGlassActionFace(systemImage: "photo", enabled: enabled)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(Text(verbatim: "画像を添付"))
+        .accessibilityIdentifier("work.launch.composer.attach")
+    }
+
+    @MainActor private func loadPhotos() async {
+        guard !photos.isEmpty else { return }
+        let destination = key
+        for item in photos {
+            let data = try? await item.loadTransferable(type: Data.self)
+            guard !Task.isCancelled, destination == key, device == bridge.deviceID else { return }
+            addPicture(data)
+        }
+        photos = []
+    }
+
+    private func addPicture(_ data: Data?) {
+        guard !starting, !resolving, !textOnly, device == bridge.deviceID else { return }
+        guard attachments.count < 4 else { error = "画像は4枚までです。"; return }
+        guard let data, let image = UIImage(data: data),
+              let picture = LAAWorkMessageForm.picture(image, number: attachments.count + 1) else {
+            error = "画像を追加できません。"; return
+        }
+        attachments.append(picture)
+        saveDraft(prompt)
     }
 
     private var pendingSection: some View {
@@ -563,9 +614,16 @@ struct LAAWorkSessionLauncher: View {
         favoritesRaw = LAAWorkModelPreferences.encode(favorites.filter { $0 != item })
     }
 
+    private func restoreDraft(_ key: ComposerDraftKey) {
+        let draft = drafts.draft(for: key)
+        revision &+= 1
+        prompt = draft.text
+        attachments = draft.attachments
+    }
+
     private func saveDraft(_ text: String) {
-        guard let key else { return }
-        if !drafts.save(ComposerDraft(text: text, attachments: []), for: key) { error = "下書きを端末に保存できませんでした。" }
+        guard let key, device == bridge.deviceID else { return }
+        if !drafts.save(ComposerDraft(text: text, attachments: attachments), for: key) { error = "下書きを端末に保存できませんでした。" }
     }
 
     private struct Suggestion: Decodable { let projectId: String? }
@@ -575,7 +633,7 @@ struct LAAWorkSessionLauncher: View {
         if let chosenProject { submit(to: chosenProject); return }
         // Resolve once, on Start only. The durable submission includes the
         // resulting ID; retries never ask the classifier a second time.
-        let request = prompt
+        let request = requestText
         resolving = true; error = nil
         resolution = Task { @MainActor in
             defer { resolving = false }
@@ -583,7 +641,7 @@ struct LAAWorkSessionLauncher: View {
                 let body = try JSONEncoder().encode(["prompt": request])
                 let reply: LAABridgeResponse<Suggestion> = try await bridge.request(
                     method: "POST", path: "/v1/projects/suggest", jsonBody: body, timeout: 4)
-                guard !Task.isCancelled, request == prompt, projectID.isEmpty else { return }
+                guard !Task.isCancelled, request == requestText, projectID.isEmpty else { return }
                 guard let id = reply.data.projectId, let match = projects.first(where: { $0.id == id && !$0.isArchived }) else {
                     error = "案件を特定できません。プロジェクトを選んでください。"; return
                 }
@@ -599,17 +657,20 @@ struct LAAWorkSessionLauncher: View {
         guard canStart, let key, let selected else { return }
         error = nil
         lastProject = project.id
-        let request = Request(requestId: UUID().uuidString.lowercased(), profile: selected.id, prompt: prompt,
+        let images = attachments.compactMap(LAAWorkImagePayload.picture)
+        guard images.count == attachments.count else { error = "画像を読み込めません。追加し直してください。"; return }
+        let request = Request(requestId: UUID().uuidString.lowercased(), profile: selected.id, prompt: requestText,
+                              images: images.isEmpty ? nil : images,
                               projectId: project.id,
                               mode: bypass ? "bypass" : "default", fast: fast && selected.fast)
-        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let body = try? encoder.encode(request),
               let item = LAAWorkDrafts.reserve(drafts, key: key, text: prompt, body: body, idempotency: LAABridgeIdempotencyKey(),
-                                               independentLaunch: true) else {
+                                               attachments: attachments, independentLaunch: true) else {
             error = "開始前に依頼を端末へ保存できませんでした。"; return
         }
         starting = true
-        revision &+= 1; prompt = ""
+        revision &+= 1; prompt = ""; attachments = []
         LAASendEffect.trigger(id: item.id, reduceMotion: reduceMotion)
         Task { await perform(item) }
     }
@@ -663,7 +724,7 @@ struct LAAWorkSessionLauncher: View {
             finishCreated(result)
         case .rejected(_, let message, let restoredDraft):
             if restoredDraft, let draftKey = self.key {
-                revision &+= 1; prompt = drafts.draft(for: draftKey).text
+                restoreDraft(draftKey)
             }
             error = message
         case .unconfirmed(_, let message):
@@ -703,13 +764,8 @@ struct LAAWorkLauncherClosing: Equatable {
     }
 }
 
-/// The New Session sheet's pinned Start: a full-width tinted Liquid Glass
-/// glass (DESIGN.md: a floating control, the screen's one tinted primary;
-/// `control.primary` height and label) with the form flowing under it.
-/// While a start is in flight it stays at full strength with a spinner and
-/// ignores taps; a failed start's reason sits on an opaque card above it.
+/// The same round action as a Session, with distinct accessible busy states.
 struct LAAWorkLaunchStartBar: View {
-    let error: String?
     let phase: LAAWorkSubmissionPhase?
     let enabled: Bool
     let action: () -> Void
@@ -723,43 +779,14 @@ struct LAAWorkLaunchStartBar: View {
     }
 
     var body: some View {
-        let size = LAAPlatform.current == .mac ? LAAControl.Mac.primary : LAAControl.IPhone.primary
-        let busy = phase != nil
-        VStack(spacing: LAASpacing.x2) {
-            if let error {
-                Label { Text(verbatim: error) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
-                    .laaTextStyle(.secondary)
-                    .foregroundStyle(LAAColor.attention)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, LAASpacing.x3)
-                    .padding(.vertical, LAASpacing.x2)
-                    .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
-                    .accessibilityIdentifier("work.launch.error")
-            }
-            Button(action: action) {
-                HStack(spacing: LAASpacing.x2) {
-                    if busy {
-                        ProgressView().controlSize(.small).tint(LAAColor.link)
-                    }
-                    Text(verbatim: Self.title(for: phase))
-                }
-                .laaFont(size.label, weight: .semibold)
-                .lineLimit(1)
-                .foregroundStyle(LAAColor.link)
-                .padding(.horizontal, size.paddingH)
-                .frame(maxWidth: .infinity, minHeight: size.height)
-                .contentShape(RoundedRectangle(cornerRadius: size.radius, style: .continuous))
-                .laaInteractiveGlass(in: RoundedRectangle(cornerRadius: size.radius, style: .continuous), tinted: true)
-            }
-            .buttonStyle(LAATactilePressButtonStyle())
-            .disabled(!enabled && !busy)
-            .allowsHitTesting(!busy)
-            .accessibilityLabel(Text(verbatim: Self.title(for: phase)))
-            .accessibilityIdentifier("work.launch.composer.send")
+        if let phase {
+            ProgressView().controlSize(.small)
+                .frame(width: LAAGlassActionButton.touch, height: LAAGlassActionButton.touch)
+                .accessibilityLabel(Text(verbatim: Self.title(for: phase)))
+        } else {
+            LAAGlassActionButton(systemImage: "arrow.up", label: Self.title(for: nil), enabled: enabled,
+                                 identifier: "work.launch.composer.send", action: action)
         }
-        .padding(.horizontal, LAASpacing.horizontal)
-        .padding(.top, LAASpacing.x2)
-        .padding(.bottom, LAASpacing.x3)
     }
 }
 #endif

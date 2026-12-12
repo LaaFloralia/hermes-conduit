@@ -77,7 +77,11 @@ async function workflow(lane, index, other) {
   assert.deepEqual(profiles.map((p) => p.harness ?? p.provider), ['lab']);
   assert.ok(profiles.every((p) => p.metered !== true), 'the lane offers no metered route');
   const prompt = `Lane ${index} original`;
-  const created = await request('/v1/sessions', 'POST', { profile: defaultProfile, requestId: 'same-run-id', prompt }, 'create');
+  const images = [{ mimeType: 'image/png', data: Buffer.alloc(180_000, index).toString('base64') }];
+  const launch = { profile: defaultProfile, requestId: 'same-run-id', prompt, images };
+  const created = await request('/v1/sessions', 'POST', launch, 'create');
+  const retried = await request('/v1/sessions', 'POST', launch, 'retry');
+  assert.equal(retried.id ?? retried.session?.id, created.id ?? created.session?.id);
   const id = created.id ?? created.session?.id;
   assert.match(id, /^ses_[a-f0-9]{16}$/);
   assert.equal((await request('/v1/sessions')).items.length, 1);
@@ -92,6 +96,8 @@ async function workflow(lane, index, other) {
     await sleep(100);
   }
   assert.deepEqual(echoed, [`Lab Echo: ${prompt}`, `Lab Echo: ${followUp}`]);
+  const turns = (await request(`/v1/sessions/${id}/conversation`)).items.filter(({ role }) => role === 'user');
+  assert.deepEqual(turns.map((turn) => turn.images.length), [1, 0]);
   // The harness the selector shows for a running session is the daemon's own, read back.
   const readBack = (await request('/v1/sessions')).items.find((item) => item.id === id);
   assert.equal(readBack?.harness, 'lab');

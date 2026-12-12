@@ -53,7 +53,7 @@ enum LAAStaff: String, CaseIterable {
     var name: String {
         switch self {
         case .monet: return "Monet"
-        case .monetDots: return "Monet（Dots）"
+        case .monetDots: return "Dots"
         case .monetUncensored: return "Monet（無検閲）"
         case .cmo: return "Flora"
         case .cfo: return "Morgan"
@@ -74,7 +74,7 @@ enum LAAStaff: String, CaseIterable {
     var role: String {
         switch self {
         case .monet: return "秘書・統括"
-        case .monetDots: return "テキスト・定期実行"
+        case .monetDots: return "派遣社員"
         case .monetUncensored: return "秘書・統括"
         case .cmo: return "マーケ・広報"
         case .cfo: return "会計・税務"

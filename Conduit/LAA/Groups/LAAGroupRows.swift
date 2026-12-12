@@ -172,7 +172,9 @@ struct LAAChatsAvatar: View {
 
     var body: some View {
         Group {
-            if let image = LAAChatsAvatarCache.image(profile: profile) {
+            if LAAStaff(profile: profile) == .monetDots {
+                LAADotsAvatar(size: size)
+            } else if let image = LAAChatsAvatarCache.image(profile: profile) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Text(verbatim: String(name.prefix(1))).laaTextStyle(.body).foregroundStyle(LAAColor.link)

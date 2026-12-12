@@ -68,12 +68,13 @@ export function laneAdapters(lane, store, now) {
   const refuse = (edge) => () => { throw laneMissing(edge); };
   const adapter = {
     origin: 'lab-work',
-    create: async ({ requestId, profile, cwd, task, title }) => {
+    create: async ({ requestId, profile, cwd, task, title, images }) => {
       if (profile !== LANE_PROFILE.id) throw badRequest('model_choice_invalid', 'only the in-lane Lab Echo profile is available');
       const checkedCwd = lanePath(lane.root, cwd, 'Work cwd');
       const agent = await callWork('create', (client) => client.createAgent({
         idempotencyKey: requestId, provider: LANE_PROFILE.provider, model: LANE_PROFILE.model,
         thinkingOptionId: LANE_PROFILE.effort, cwd: checkedCwd, title, initialPrompt: task.prompt, naming: false,
+        ...(images?.length ? { images } : {}),
       }));
       return { sessionId: agent.id, requested: { profile, ...LANE_PROFILE } };
     },

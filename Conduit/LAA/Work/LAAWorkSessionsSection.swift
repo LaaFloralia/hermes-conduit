@@ -707,6 +707,11 @@ enum LAAWorkSessionStyle {
         if lower.contains("opus") {
             return shortLabel(raw).replacingOccurrences(of: "claude-opus-", with: "Opus ").replacingOccurrences(of: "-", with: ".")
         }
+        // A human Colab label can contain a GPU pair (A100/L4). Only hide actual route paths.
+        if lower.hasPrefix("laa-colab-open-llm") || lower.hasPrefix("colab-") {
+            return LAAModelCapsule.readableName(raw) ?? "Colab"
+        }
+        if lower.contains("（colab") && !lower.hasPrefix("/") && !lower.hasPrefix("laa-") { return shortLabel(raw) }
         if raw.contains("[") || raw.contains("/") || raw.hasPrefix("laa-") { return "AI" }
         return shortLabel(raw)
     }

@@ -65,8 +65,8 @@ struct LAAChatsView: View {
         let people = LAAStaff.allCases.compactMap { staff -> LAAChatsPerson? in
             let expected = "laa-\(staff.rawValue)"
             let found = appState.profiles.first { AppState.profilesMatch($0, expected) }
-            // Monet always has a row; other seated staff show when present in profiles.
-            guard staff == .monet || found != nil else { return nil }
+            // Keep Dots identifiable while profiles reconnect, but never route it to Monet.
+            guard staff == .monet || staff == .monetDots || found != nil else { return nil }
             let profile = found ?? expected
             let name = staff.name
             // Monet's row is its 1:1 (`Monet｜個別`) once the listing names

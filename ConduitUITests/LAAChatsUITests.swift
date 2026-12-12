@@ -29,9 +29,12 @@ final class LAAChatsUITests: XCTestCase {
         closeSelection(app, expected: "person:laa-monet")
         XCTAssertFalse(app.buttons["laa.chats.seeAll.employees"].exists)
         XCTAssertFalse(app.staticTexts["RECENT"].exists)
-        // Dots stays retired; laa-soap (薬用石鹸) is backend-only for Astrantia's Muse
-        // (owner, 2026-12-07) and is not seated in Hortensia Chat.
-        XCTAssertFalse(app.buttons["laa.chats.person.laa-monet-dots"].exists)
+        // Dots has its own text seat. Astrantia's Muse remains backend-only.
+        let dots = app.buttons["laa.chats.person.laa-monet-dots"]
+        XCTAssertTrue(dots.exists)
+        XCTAssertTrue(dots.label.contains("Dots"))
+        dots.tap()
+        closeSelection(app, expected: "person:laa-monet-dots")
         XCTAssertFalse(app.buttons["laa.chats.person.laa-soap"].exists)
         for text in ["Monet（Dots）", "Monet · Dots"] {
             XCTAssertFalse(app.staticTexts[text].exists, text)

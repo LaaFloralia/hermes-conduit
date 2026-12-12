@@ -64,8 +64,9 @@ enum LAAWorkModelSelection {
     /// The profile after switching to `model`: the same effort when it has
     /// it, else High, else the nearest (LAAEffort.carried).
     static func profile(switchingTo model: Model, from current: LAAWorkSessionOptions.Profile?) -> LAAWorkSessionOptions.Profile? {
-        guard let effort = LAAEffort.carried(current?.effort, into: model.efforts) else { return nil }
-        return model.profiles.first { $0.effort == effort }
+        let available = model.profiles.filter { $0.available != false }
+        guard let effort = LAAEffort.carried(current?.effort, into: available.map(\.effort)) else { return nil }
+        return available.first { $0.effort == effort }
     }
 
     /// The profile of the same model at `effort`.

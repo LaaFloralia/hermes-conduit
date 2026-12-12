@@ -45,6 +45,28 @@ test('a device request marks what the owner typed; dispatch does not', async (t)
   assert.equal(createHash('sha256').update(workOriginKey().publicKey).digest('hex').slice(0, 16), owned.ownerSignature.keyId);
 });
 
+test('owner pictures belong to the first turn; reconnects reconcile by content and text-only routes fail closed', async (t) => {
+  const { sessions, creates } = service(t);
+  const image = { mimeType: 'image/jpeg', data: 'AQID' };
+  const body = { requestId: 'req_image_0001', profile: 'neon-high', prompt: '写真です', images: [image] };
+  const create = (values = {}) => sessions.createSession({ deviceId: 'dev_1', owner: true, body: { ...body, ...values } });
+  const [first, retry] = await Promise.all([create(), create()]);
+  assert.equal(first.session.id, retry.session.id);
+  assert.equal((await create()).created, false);
+  assert.equal(creates.length, 1);
+  assert.deepEqual(creates[0].images, [image]);
+  assert.equal(creates[0].plainPrompt, true);
+  assert.equal(creates[0].task.prompt, body.prompt);
+  assert.ok(!JSON.stringify(first.session).includes(image.data));
+  await assert.rejects(create({ images: [{ ...image, data: 'BAUG' }] }), { code: 'request_id_conflict' });
+  await assert.rejects(create({ images: [] }), { code: 'request_id_conflict' });
+  await assert.rejects(create({ requestId: 'req_image_0002', profile: 'dots-max' }), { code: 'model_choice_invalid' });
+  await assert.rejects(create({ images: Array(5).fill(image) }), { code: 'payload_invalid' });
+  await assert.rejects(create({ images: [{ ...image, data: 'X?' }] }), { code: 'payload_invalid' });
+  await assert.rejects(create({ images: [{ ...image, data: Buffer.alloc(4194305).toString('base64') }] }), { code: 'payload_too_large' });
+  assert.equal(creates.length, 1);
+});
+
 test('only a message a device sent to this process is delivered with the owner mark', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'work-origin-send-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
