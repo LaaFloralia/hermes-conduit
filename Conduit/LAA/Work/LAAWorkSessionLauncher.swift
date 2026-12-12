@@ -37,6 +37,7 @@ struct LAAWorkSessionLauncher: View {
         let projectId: String?
         let mode: String
         let fast: Bool
+        let persistent: Bool?
     }
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.dismiss) private var dismiss
@@ -50,6 +51,9 @@ struct LAAWorkSessionLauncher: View {
     @State private var projectID: String
     @State private var profile = ""
     @State private var fast = false
+    // Per creation only: never restore Persistent from favorites or the last launch.
+    @State private var persistent = false
+    private var usesPersistent: Bool { persistent && selected?.supportsPersistent == true }
     /// The section the model was picked in, where two hold the same profile
     /// (DSH's Orchestrator and Worker, D-33); nil: the first that holds it.
     @State private var pickedHarness: String?
@@ -174,6 +178,7 @@ struct LAAWorkSessionLauncher: View {
             if device != paired {
                 if device != nil { projects = []; options = nil }
                 device = paired
+                persistent = false
                 choices = .load(paired)
                 projectID = choices.projectID(openedFrom: openedFrom)
                 if let key { revision &+= 1; prompt = drafts.draft(for: key).text }
@@ -184,8 +189,15 @@ struct LAAWorkSessionLauncher: View {
                !Task.isCancelled, device == paired { projects = loaded }
             let configuration = await refreshed
             guard !Task.isCancelled, device == paired, !starting, !resolving else { return }
+            let previous = profile
+            let keepPersistent = usesPersistent
+            let keepFast = fast
             if let configuration { options = configuration }
             restoreModel()
+            if previous == profile, selected?.supportsPersistent == true {
+                persistent = keepPersistent
+                fast = !keepPersistent && keepFast && selected?.fast == true
+            }
             if let key, !LAAWorkDrafts.unknownPendingAll(drafts, key: key).isEmpty {
                 _ = await submissions.reconcilePersistedLaunches(key: key, drafts: drafts, transport: .live(bridge))
             }
@@ -269,11 +281,12 @@ struct LAAWorkSessionLauncher: View {
                 let chosen = LAAWorkModelSelection.model(of: profile, in: options)
                 LAAModelEffortPickers(
                     harness: running?.harness,
-                    model: selected?.model, provider: selected?.provider, effort: selected?.effort,
+                    model: selected?.model, provider: selected?.provider, effort: usesPersistent ? nil : selected?.effort,
                     name: chosen?.label ?? "Model",
-                    effortFixed: (chosen?.profiles.count ?? 0) == 1,
+                    effortFixed: usesPersistent || (chosen?.profiles.count ?? 0) == 1,
                     identifier: "work.launch",
-                    menuKey: [profile, "\(fast)\(bypass)", String(describing: harnesses), running?.id ?? "", chosen?.id ?? ""]
+                    placeholder: usesPersistent ? "∞" : nil,
+                    menuKey: [profile, "\(fast)\(bypass)\(usesPersistent)", String(describing: harnesses), running?.id ?? "", chosen?.id ?? ""]
                         .joined(separator: "\u{1E}"),
                     sheetBuilder: .init {
                         let notices = options == nil
@@ -303,11 +316,11 @@ struct LAAWorkSessionLauncher: View {
 
                 Spacer(minLength: 0)
 
-                let fastActive = fast && selected?.fast == true
+                let fastActive = !usesPersistent && fast && selected?.fast == true
                 LAAChromeIconButton(systemName: fastActive ? "bolt.fill" : "bolt", label: "Fast Mode", identifier: "work.launch.fast",
                                     tint: fastActive ? LAAColor.link : LAAColor.secondaryText) { fast.toggle(); remember() }
-                    .disabled(selected?.fast != true)
-                    .accessibilityValue(Text(verbatim: fast ? "On" : "Off"))
+                    .disabled(usesPersistent || selected?.fast != true)
+                    .accessibilityValue(Text(verbatim: fastActive ? "On" : "Off"))
 
                 let saved = favorites.contains(current)
                 LAAChromeIconButton(icon: saved ? nil : .favorite, systemName: saved ? "star.fill" : "",
@@ -322,6 +335,16 @@ struct LAAWorkSessionLauncher: View {
                 }
                 .accessibilityValue(Text(verbatim: bypass ? "オン" : "オフ"))
                 .accessibilityHint(Text(verbatim: bypass ? "操作ごとに確認に切り替えます" : "確認なしで実行に切り替えます"))
+            }
+
+            if selected?.supportsPersistent == true {
+                Toggle(isOn: Binding(get: { usesPersistent }, set: { enabled in
+                    persistent = enabled
+                    if enabled { fast = false; remember() }
+                })) {
+                    Label("Persistent", systemImage: "infinity")
+                }
+                .accessibilityIdentifier("work.launch.persistent")
             }
 
             if !favorites.isEmpty {
@@ -458,6 +481,7 @@ struct LAAWorkSessionLauncher: View {
                 ForEach(favorites) { item in
                     let profileItem = options?.profiles.first { $0.id == item.profile }
                     Button {
+                        persistent = false
                         profile = item.profile; fast = item.fast && profileItem?.fast == true; pickedHarness = nil; remember()
                     } label: {
                         Text(verbatim: profileItem.map { LAAWorkSessionStyle.profileLabel($0, fast: item.fast) } ?? item.profile)
@@ -499,13 +523,14 @@ struct LAAWorkSessionLauncher: View {
     }
 
     private func restoreModel() {
+        persistent = false
         guard let options else { profile = ""; return }
         if let model = choices.model {
             guard options.profiles.contains(where: model.matches) else {
                 profile = ""; fast = false
                 error = "前のモデルの利用条件が変わりました。選び直してください。"; return
             }
-            profile = model.id; fast = model.fast; pickedHarness = model.harness
+            profile = model.id; fast = selected?.supportsPersistent != true && model.fast; pickedHarness = model.harness
             return
         }
         if applyProjectDefault() { return }
@@ -514,7 +539,7 @@ struct LAAWorkSessionLauncher: View {
         // they never become New Session's starting default (owner, 2026-11-29 / 2026-12-05).
         let initial = LAAWorkModelSelection.initialDefaultProfile(in: options, last: last)
         profile = initial.profile
-        fast = initial.fast
+        fast = selected?.supportsPersistent != true && initial.fast
     }
 
     @discardableResult private func applyProjectDefault() -> Bool {
@@ -538,7 +563,10 @@ struct LAAWorkSessionLauncher: View {
     }
 
     private func choose(_ id: String) {
+        let enteringAstra = selected?.supportsPersistent != true
         profile = id
+        if selected?.supportsPersistent != true { persistent = false }
+        if enteringAstra && selected?.supportsPersistent == true { fast = false }
         if options?.profiles.first(where: { $0.id == id })?.fast != true { fast = false }
         remember()
     }
@@ -601,7 +629,8 @@ struct LAAWorkSessionLauncher: View {
         lastProject = project.id
         let request = Request(requestId: UUID().uuidString.lowercased(), profile: selected.id, prompt: prompt,
                               projectId: project.id,
-                              mode: bypass ? "bypass" : "default", fast: fast && selected.fast)
+                              mode: bypass ? "bypass" : "default", fast: !usesPersistent && fast && selected.fast,
+                              persistent: usesPersistent ? true : nil)
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         guard let body = try? encoder.encode(request),
               let item = LAAWorkDrafts.reserve(drafts, key: key, text: prompt, body: body, idempotency: LAABridgeIdempotencyKey(),

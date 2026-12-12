@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { resolveWorkClient } from '../config.mjs';
 import { BridgeError, badRequest, conflict } from '../errors.mjs';
-import { fastTarget, fastValue } from './features.mjs';
+import { fastTarget, fastValue, supportsPersistent } from './features.mjs';
 import { PIN_LABEL, isPinnedLabel } from './pin-guard.mjs';
 import { signWorkOrigin } from './work-origin.mjs';
 
@@ -98,6 +98,10 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
   // During the rolling upgrade Work stores the Pi extension's speed on the agent.
   // Never infer support from a requested Bridge profile or mask native features.
   function withPiSpeed(a) {
+    if (serverFeatures.laaWork === true && serverFeatures.piPersistent !== true && a?.engine === 'laa-work'
+        && a.harness === 'pi' && supportsPersistent(a.provider, a.model) && a.labels?.['laa.pi-persistent'] === '1') {
+      return { ...a, features: [{ id: 'persistent', type: 'toggle', label: 'Persistent', value: true, via: 'pi-label' }] };
+    }
     if (serverFeatures.laaWork !== true || serverFeatures.piFast === true || a?.engine !== 'laa-work'
         || a.harness !== 'pi' || a.provider !== 'pi' || !a.model?.startsWith('gpt-')
         || !Array.isArray(a.features) || a.features.length || a.archivedAt) return a;
