@@ -95,7 +95,8 @@ const designExample = (profiles) => JSON.stringify({
 function buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }) {
   const simpleSeat = profiles.includes('hydrogen-high') ? 'hydrogen-high' : (profiles.includes('hydrogen-medium') ? 'hydrogen-medium' : defaultProfile);
   if (profiles.includes('pi-gpt-6.3-astra-high')) {
-    return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Use Neon for orchestration and Japanese writing. Use pi-gpt-6.3-astra-high for implementation, debugging, review, design and Astrantia (3D and video); use its xhigh variant for hard architecture, trading and critical verification. Simple chores -> ${simpleSeat}. Leave delegation entirely to each parent. No Claude, other GPT models or Dots auto-routing.`;
+    const studio = profiles.includes('pi-gpt-6.3-astra-max') ? ' Use pi-gpt-6.3-astra-max for Iris design and critique, Astrantia, 3D and video production or learning.' : '';
+    return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Use Neon for orchestration and Japanese writing. Use pi-gpt-6.3-astra-high for implementation, debugging, review and UI support; use its xhigh variant for hard architecture, trading and critical verification.${studio} Simple chores -> ${simpleSeat}. Leave delegation entirely to each parent. No Claude, other GPT models or Dots auto-routing.`;
   }
   const draftingSeat = defaultProfile;
   const mythosClause = claudeMaxActive

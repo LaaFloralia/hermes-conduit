@@ -28,6 +28,7 @@ import { detectStaffConflicts, parseDesign, parseSlip, parseVerdict } from './pa
 import { advisorRepair, advisorTask, clipBytes, packageTask, reworkPrompt, staffPrompt, synthesizeDesign, verifyPrompt } from './prompts.mjs';
 import { mergeAcceptance } from './requirements.mjs';
 import { routePackageProfile } from './routing.mjs';
+import { isFixedWorkProfile } from '../sessions/assignment.mjs';
 import { pickStaff, readRoster } from './staffing.mjs';
 import { CLOSED_STATES, PACKAGE_ID } from './store.mjs';
 import { evaluateVerificationStages, extractOriginalItems, missingStagesMessage, selectVerifierRoute } from './verify-stages.mjs';
@@ -947,8 +948,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       } catch (error) {
         // A design that named a profile the Session service cannot take now is not a reason to stop
         // the flow (model_choice_invalid was the most common dispatch failure): fall back once to
-        // the configured implementation default before the failure rule applies. Mythos packages
-        // are manual/no-substitute seats and must never be rewritten to another profile.
+        // the configured implementation default before the failure rule applies. A fixed
+        // subscription must wait rather than forwarding its instructions to another provider.
         const code = codeOf(error);
         if (code === 'request_id_conflict' && (ready.launchNonce ?? 0) < 3) {
           flows.setPackage(flow.id, ready.id, (draft) => Object.assign(draft, { launchNonce: (draft.launchNonce ?? 0) + 1 }));
@@ -957,7 +958,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         }
         const fallback = cfg.implementation?.defaultProfile;
         const isMythos = typeof ready.profile === 'string' && ready.profile.startsWith('mythos-');
-        if (!isMythos && ['model_choice_invalid', 'profile_unsupported'].includes(code) && fallback && fallback !== ready.profile && !ready.profileFallback) {
+        if (!isMythos && !isFixedWorkProfile(ready.profile) && ['model_choice_invalid', 'profile_unsupported'].includes(code)
+            && fallback && fallback !== ready.profile && !ready.profileFallback) {
           flows.setPackage(flow.id, ready.id, (draft) => Object.assign(draft, { profile: fallback, profileFallback: { from: ready.profile, code, at: stamp() } }));
           report('flow_package_profile_fallback', { flowId: flow.id, packageId: ready.id, from: ready.profile, to: fallback, code });
           return;

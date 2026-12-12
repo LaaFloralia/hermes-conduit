@@ -145,7 +145,7 @@ test('live HQ models.json (Astra only via Pi, no Claude, mandatory Pi Google fir
   assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-xhigh');
   assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-xhigh' }), 'neon-xhigh');
   assert.deepEqual(cfg.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
   ]);
   assert.equal(cfg.verifier.fallbackRoute, 'neon-high');
 
@@ -341,7 +341,7 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   ]);
   assert.equal(cfgOff.implementation.defaultProfile, 'neon-high');
   assert.deepEqual(cfgOff.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
   ]);
   assert.equal(cfgOff.verifier.route, 'pi-gpt-6.3-astra-high');
   assert.equal(cfgOff.verifier.fallbackRoute, 'neon-high');

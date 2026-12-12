@@ -343,7 +343,7 @@ test('Bridge service and personalAgentAdapter propagate confidential flag and ad
   assert.equal(launched.at(-1).role, 'advisor');
 });
 
-test('mandatory Pi-Google-first forces pinned neon-high to pi-neon-high and falls back pi-neon-high to neon-high only on Pi exhaustion', async (t) => {
+test('generic Google uses Pi first; exhausted explicit Pi never switches back through a stale gate', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'auto-route-pi-mandatory-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const profiles = [
@@ -393,15 +393,17 @@ test('mandatory Pi-Google-first forces pinned neon-high to pi-neon-high and fall
   assert.equal(s1.session.profile, 'pi-neon-high');
   assert.equal(launched.at(-1), 'pi-neon-high');
 
-  // Once both Pi Google seats are exhausted, pi-neon-high falls back seamlessly to Antigravity neon-high.
   piExhausted = true;
-  const s2 = await service.createSession({
+  await assert.rejects(service.createSession({
     body: { requestId: 'fup_pi_exhausted', profile: 'pi-neon-high', prompt: 'Continue task' },
     deviceId: 'test-owner',
     owner: true,
-  });
-  assert.equal(s2.session.profile, 'neon-high');
-  assert.equal(launched.at(-1), 'neon-high');
+  }), { code: 'quota_exhausted' });
+  assert.deepEqual(launched, ['pi-neon-high']);
+  await assert.rejects(admitRoute({ profile: 'pi-neon-high', fallback: 'neon-high' }, {
+    offered: id => profiles.find(p => p.id === id), quotaError: quotaBlockedError,
+    check: async () => ({ decision: 'substitute', reason: 'pi_google_exhausted', profile: 'neon-high' }),
+  }), { code: 'quota_exhausted' });
 });
 
 test('planRoute treats pi-google and laa-pi parents as native Google for child dispatch', () => {

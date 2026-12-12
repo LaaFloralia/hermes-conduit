@@ -890,27 +890,27 @@ test('a package whose profile cannot take a session falls back once to neon-high
   assert.notEqual(current.state, 'failed');
   assert.deepEqual(h.calls.start.filter((call) => call.requestId === `${flow.id}:wp1`).map((call) => call.profile), ['hydrogen-high', 'neon-high']);
 
-  // 2) Mythos package is never rewritten on model_choice_invalid or profile_unsupported: the flow fails and reports it.
-  for (const code of ['model_choice_invalid', 'profile_unsupported']) {
+  // A fixed package fails visibly without forwarding the task to the default provider.
+  for (const fixed of ['mythos-high', 'pi-gpt-6.3-astra-max']) for (const code of ['model_choice_invalid', 'profile_unsupported']) {
     const mh = harness(t, { claudeMax: true, config: {
       advisorProfiles: [{ profile: 'neon-xhigh', enabled: true }],
-      implementation: { allowedProfiles: ['neon-high', 'hydrogen-high', 'mythos-high'], defaultProfile: 'neon-high' },
+      implementation: { allowedProfiles: ['neon-high', 'hydrogen-high', fixed], defaultProfile: 'neon-high' },
     } });
-    mh.failStart.set('mythos-high', code);
-    const { flow: mflow } = await mh.start({ requestId: `r-mythos-${code}`, size: 'M', dryStaff: true });
+    mh.failStart.set(fixed, code);
+    const { flow: mflow } = await mh.start({ requestId: `r-${fixed}-${code}`, size: 'M', dryStaff: true });
     await mh.settle(); await mh.settle();
     const madviser = mh.flows.get(mflow.id).advisor.sessionId;
     mh.returns(madviser, designReply({
-      packages: [{ id: 'wp1', requirement: 0, title: '設計｜重要デザイン', profile: 'mythos-high', repo: '/Users/laa/dev/hermes-conduit', owns: ['docs/x.md'], after: [], purpose: 'p1', completion: 'c1', scope: 's1', prompt: 'design direction' }],
+      packages: [{ id: 'wp1', requirement: 0, title: '設計｜重要デザイン', profile: fixed, repo: '/Users/laa/dev/hermes-conduit', owns: ['docs/x.md'], after: [], purpose: 'p1', completion: 'c1', scope: 's1', prompt: 'design direction' }],
     }));
     await mh.settle(); await mh.settle(); await mh.settle();
     const mcurrent = mh.flows.get(mflow.id);
     const mwp1 = mcurrent.packages.find((item) => item.id === 'wp1');
-    assert.equal(mwp1.profile, 'mythos-high');
+    assert.equal(mwp1.profile, fixed);
     assert.equal(mwp1.profileFallback, undefined);
     assert.equal(mcurrent.state, 'failed');
     assert.deepEqual([mcurrent.failure.step, mcurrent.failure.code], ['dispatch:wp1', code]);
-    assert.deepEqual(mh.calls.start.filter((call) => call.requestId === `${mflow.id}:wp1`).map((call) => call.profile), ['mythos-high']);
+    assert.deepEqual(mh.calls.start.filter((call) => call.requestId === `${mflow.id}:wp1`).map((call) => call.profile), [fixed]);
     assert.deepEqual(mh.inbox.list({ kind: 'flow.step' }).map((ev) => [ev.key, ev.packet.code]), [[`${mflow.id}:failed`, code]]);
   }
 });

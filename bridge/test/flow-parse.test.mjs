@@ -97,7 +97,7 @@ test('config: Astra and Neon advise, only eligible subscription profiles can imp
   assert.equal(pickAdvisor(config, { after: 'neon-xhigh' }), null);
   assert.equal(config.implementation.defaultProfile, 'neon-high');
   assert.deepEqual(config.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
   ]);
   assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api|pi-claude-api|gpt|codex|swe|opus|agy-opus|sonnet)/.test(p)));
   assert.equal(config.verifier.route, 'pi-gpt-6.3-astra-high');
@@ -199,9 +199,10 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
-  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, pi-gpt-6.3-astra-high, pi-gpt-6.3-astra-xhigh, hydrogen-high, hydrogen-medium'));
+  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, pi-gpt-6.3-astra-high, pi-gpt-6.3-astra-xhigh, pi-gpt-6.3-astra-max, hydrogen-high, hydrogen-medium'));
   assert.ok(advisor.prompt.includes('staffSynthesis') && advisor.prompt.includes('NEVER rubber-stamp or concatenate staff opinions verbatim'));
-  assert.ok(advisor.prompt.includes('Use pi-gpt-6.3-astra-high for implementation, debugging, review, design and Astrantia'));
+  assert.ok(advisor.prompt.includes('Use pi-gpt-6.3-astra-high for implementation, debugging, review and UI support'));
+  assert.ok(advisor.prompt.includes('Use pi-gpt-6.3-astra-max for Iris design and critique, Astrantia'));
   assert.ok(advisor.prompt.includes('Use Neon for orchestration and Japanese writing'));
   assert.ok(advisor.prompt.includes('Simple chores -> hydrogen-high'));
   assert.ok(advisor.prompt.includes('Leave delegation entirely to each parent'));
