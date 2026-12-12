@@ -149,24 +149,42 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
   const resolved = resolveRegistryAndSwitch({ claudeMax, registry, modelsFile });
   const seats = seatsFor(resolved);
   const hardTask = TIERS.indexOf(tier) >= 3;
-  if (studio && (!isChild || ['pi', 'antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider))) {
-    if (!hasAstra(resolved.registry, STUDIO_PROFILE)) return { hold: 'studio_route_unavailable' };
-    if (!(isChild && ['reviewer', 'review'].includes(role) && parentProvider === 'pi')) {
-      return { profile: STUDIO_PROFILE, fallback: null, worker: null, advisor: null };
-    }
-  }
+  const nativeGoogleOrPi = ['pi', 'antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider);
   const advising = role === 'advisor' || role === 'adviser';
   const astra = advising || hardTask || domain === 'trading' ? ASTRA_MAX : ASTRA;
-  if (advising && hasAstra(resolved.registry, ASTRA) && !hasAstra(resolved.registry, ASTRA_MAX)) {
-    return { hold: 'advisor_route_unavailable' };
-  }
-  if (hasAstra(resolved.registry, astra) && (!isChild || ['pi', 'antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider))) {
-    const independent = isChild && ['reviewer', 'review'].includes(role) && parentProvider === 'pi';
-    const selected = independent ? 'neon-xhigh'
-      : SPECIALIST.has(domain) || ['advisor', 'adviser', 'reviewer'].includes(role) ? astra
-        : ['writing', 'orchestration', 'japanese'].includes(domain) ? (hardTask ? 'neon-xhigh' : 'neon-high')
-          : domain === 'chore' && !hardTask ? 'hydrogen-high' : null;
-    if (selected) return { profile: selected, fallback: null, worker: null, advisor: null };
+  const astraActive = hasAstra(resolved.registry, ASTRA) || hasAstra(resolved.registry, ASTRA_MAX);
+  if (isChild) {
+    if (studio && nativeGoogleOrPi) {
+      if (!hasAstra(resolved.registry, STUDIO_PROFILE)) return { hold: 'studio_route_unavailable' };
+      if (!(['reviewer', 'review'].includes(role) && parentProvider === 'pi')) {
+        return { profile: STUDIO_PROFILE, fallback: null, worker: null, advisor: null };
+      }
+    }
+    if (advising && hasAstra(resolved.registry, ASTRA) && !hasAstra(resolved.registry, ASTRA_MAX)) {
+      return { hold: 'advisor_route_unavailable' };
+    }
+    if (hasAstra(resolved.registry, astra) && nativeGoogleOrPi) {
+      const independent = ['reviewer', 'review'].includes(role) && parentProvider === 'pi';
+      const selected = independent ? 'neon-xhigh'
+        : SPECIALIST.has(domain) || ['advisor', 'adviser', 'reviewer'].includes(role) ? astra
+          : ['writing', 'orchestration', 'japanese'].includes(domain) ? (hardTask ? 'neon-xhigh' : 'neon-high')
+            : domain === 'chore' && !hardTask ? 'hydrogen-high' : null;
+      if (selected) return { profile: selected, fallback: null, worker: null, advisor: null };
+    }
+  } else if (astraActive && domain !== 'routine') {
+    // Owner 2026-12-12: ALL parent sessions (including Astrantia/Iris, design, trading,
+    // implementation, review, security, orchestration) default to Neon (Pi Google primary:
+    // pi-neon-xhigh for L/XL, pi-neon-high for M; Antigravity fallback). Reserve GPT-6.3 Astra
+    // (strictly 2-choice high/max, Fast OFF) for advisers and high-leverage subagents.
+    const parentProfile = domain === 'chore' && !hardTask
+      ? 'hydrogen-high'
+      : (hardTask || (studio && TIERS.indexOf(tier) >= 2))
+        ? 'neon-xhigh'
+        : 'neon-high';
+    const advisor = (studio || hardTask || domain === 'trading') && hasAstra(resolved.registry, ASTRA_MAX)
+      ? ASTRA_MAX
+      : null;
+    return { profile: parentProfile, fallback: null, worker: null, advisor };
   }
   const [parent, worker, advisor] = cell.split('/');
   if (domain === 'routine' && (parent === 'C' || TIERS.indexOf(tier) >= 3)) {

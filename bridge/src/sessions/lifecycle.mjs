@@ -80,15 +80,19 @@ export function sessionDisposition(session, ctx = {}) {
 
   const slipText = typeof ctx.slipText === 'string' ? ctx.slipText : (typeof session.lastReply === 'string' ? session.lastReply : '');
   const parsed = slipText ? parseSlip(slipText) : { present: false, result: null, hasResidual: false, needsOwner: false };
+  const silentReturn = session.phase === 'awaiting_review' && !slipText.trim();
   const review = (reason) => ({ state: 'returned', action: 'review_required', reason, blockers: [reason] });
   // Device origin is not a pin: keep ordinary unreturned conversations open,
-  // review returned manual tasks, and archive unpinned ones once verified clean.
+  // review returned manual tasks (including silent awaiting_review stops), and archive unpinned ones once verified clean.
   if (ownerDevice) {
     const ownerReturned = Boolean(
       parsed.result || session.phase === 'awaiting_review' || /^【(?:完了|残件)】/mu.test(slipText),
     );
     if (!ownerReturned) {
       return { state: 'parked', action: 'keep', reason: 'owner_device', blockers: ['owner_device'] };
+    }
+    if (silentReturn && !(ctx.hasReviewerVerdict && ctx.hasVerifiedVerdict)) {
+      return review('silent_return_needs_review');
     }
     if (parsed.result === 'partial' || parsed.result === 'blocked') {
       return review(`incomplete_slip:${parsed.result}`);
@@ -100,6 +104,7 @@ export function sessionDisposition(session, ctx = {}) {
       return { state: 'awaiting_decision', action: 'keep', reason: 'needs_owner', blockers: ['needs_owner'] };
     }
     if (ctx.hasReviewerVerdict && ctx.hasVerifiedVerdict
+      && !silentReturn
       && (parsed.result === 'done' || /^【完了】/mu.test(slipText) || (session.phase === 'awaiting_review' && !parsed.present))) {
       if (ctx.hasOpenRequirement && !ctx.ignoreOpenRequirementWhenVerified) {
         return { state: 'parked', action: 'keep', reason: 'open_requirements', blockers: ['open_requirements'] };
@@ -109,7 +114,7 @@ export function sessionDisposition(session, ctx = {}) {
       }
       return { state: 'verified', action: 'archive', reason: 'verified_closure', blockers: [] };
     }
-    return review('owner_session_returned');
+    return review(silentReturn ? 'silent_return_needs_review' : 'owner_session_returned');
   }
   if (parsed.result === 'partial' || parsed.result === 'blocked') return review(`incomplete_slip:${parsed.result}`);
   if (parsed.hasResidual || noteSignalsResidual(ctx.verdictNote)) return review('residual');
@@ -121,6 +126,10 @@ export function sessionDisposition(session, ctx = {}) {
     const attempts = Number(ctx.recoveryAttempts ?? 0);
     if (parsed.result || ctx.hasVerifiedVerdict || ctx.requirementRehomedOrClosed || attempts >= 2) return review('error_returned');
     return { state: 'error', action: 'recover', reason: 'error_needs_recovery', blockers: ['error'] };
+  }
+
+  if (silentReturn) {
+    return review('silent_return_needs_review');
   }
 
   const hasVerifiedClosure = Boolean(
@@ -138,6 +147,10 @@ export function sessionDisposition(session, ctx = {}) {
       return { state: 'parked', action: 'keep', reason: 'open_followups', blockers: ['open_followups'] };
     }
     return { state: 'verified', action: 'archive', reason: 'verified_closure', blockers: [] };
+  }
+
+  if (session.phase === 'awaiting_review' && !parsed.present) {
+    return review('unclassified_unread_finish');
   }
 
   if (ctx.hasOpenRequirement) blockers.push('open_requirements');

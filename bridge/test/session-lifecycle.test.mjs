@@ -152,3 +152,26 @@ test('buildLifecycleContextMap counts only latest verified verdict (not noted/no
   assert.equal(ctxMap.forSession({ id: 'ses_rework' }).hasVerifiedVerdict, false);
   assert.equal(ctxMap.forSession({ id: 'ses_err' }).requirementRehomedOrClosed, true);
 });
+
+test('silent awaiting_review stop routes both manual and staff sessions to review_required', () => {
+  const manualSilent = sessionDisposition(
+    { id: 'ses_5a53cf1a1fee98bc', createdBy: 'dev_aa8f2bf3ec34330b', requestId: '52f8a163-ee18-4cd7-bd2b-a79cf26322ad', phase: 'awaiting_review', daemonStatus: 'idle' },
+    { slipText: '' },
+  );
+  assert.equal(manualSilent.action, 'review_required');
+  assert.equal(manualSilent.reason, 'silent_return_needs_review');
+
+  const staffSilentWithOpenReq = sessionDisposition(
+    { id: 'ses_staff_silent', origin: 'laa-orchestrate', phase: 'awaiting_review', daemonStatus: 'idle' },
+    { slipText: '', hasOpenRequirement: true },
+  );
+  assert.equal(staffSilentWithOpenReq.action, 'review_required');
+  assert.equal(staffSilentWithOpenReq.reason, 'silent_return_needs_review');
+
+  const staffUnclassified = sessionDisposition(
+    { id: 'ses_staff_unclass', origin: 'laa-orchestrate', phase: 'awaiting_review', daemonStatus: 'idle' },
+    { slipText: 'Updated continuation.md and stopped.' },
+  );
+  assert.equal(staffUnclassified.action, 'review_required');
+  assert.equal(staffUnclassified.reason, 'unclassified_unread_finish');
+});

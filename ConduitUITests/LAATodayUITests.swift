@@ -14,9 +14,63 @@ final class LAATodayUITests: XCTestCase {
             shot.name = "today-\(appearance)-iphone16promax"
             shot.lifetime = .keepAlways
             add(shot)
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            verifyCalendarDock(app, appearance: appearance)
+            #endif
             app.terminate()
         }
     }
+
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    private func verifyCalendarDock(_ app: XCUIApplication, appearance: String) {
+        func mode(_ name: String) -> XCUIElement { app.buttons["laa.calendar.mode." + name] }
+        func capture(_ state: String) {
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "plan-dock-\(state)-\(appearance)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let week = mode("week")
+        guard week.waitForExistence(timeout: 5) else { return XCTFail("No calendar rail") }
+        for key in ["list", "day", "week", "month", "year"] {
+            let button = mode(key)
+            XCTAssertTrue(button.isHittable, key)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44, key)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44, key)
+        }
+        let timeline = app.scrollViews["laa.today.timeline.scroll"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(timeline.frame.maxY, week.frame.minY, "Time labels cannot scroll behind the dock")
+        XCTAssertEqual(week.label, "Week")
+        week.tap()
+        XCTAssertTrue(week.isSelected)
+        let anchor = week.frame.midX
+        mode("list").tap()
+        let back = mode("calendar")
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertEqual(back.value as? String, "Agenda")
+        back.tap()
+        XCTAssertTrue(week.isSelected, "Calendar resumes its previous scale")
+        app.buttons["laa.today.calendar.next"].tap()
+        let today = mode("today")
+        XCTAssertTrue(today.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(today.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(today.frame.height, 44)
+        XCTAssertEqual(week.frame.midX, anchor, accuracy: 0.5)
+        capture("away")
+        today.tap()
+        XCTAssertTrue(today.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(week.frame.midX, anchor, accuracy: 0.5)
+        let year = mode("year")
+        let start = week.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = year.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: end.withOffset(CGVector(dx: 0, dy: -80)))
+        XCTAssertTrue(week.isSelected, "Lifting above the rail cancels")
+        start.press(forDuration: 0.1, thenDragTo: end)
+        XCTAssertTrue(year.isSelected, "Scrub commits on release")
+        capture("year")
+    }
+    #endif
 
     func testSettingsSectionsAndDismissal() {
         for appearance in ["light", "dark"] {
