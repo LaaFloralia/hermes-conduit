@@ -24,7 +24,7 @@ const DEFAULT_REALTIME_PORT = 18767;
 const CLI_TIMEOUT_MS = 30_000;
 const STATUS_CLI_TIMEOUT_MS = 6_000;
 const STATUS_CACHE_TTL_MS = 10_000;
-const FAST_STATUS_TIMEOUT_MS = 300;
+const FAST_STATUS_TIMEOUT_MS = 250; // leave room for engine-file reads and response framing
 const STOP_TIMEOUT_MS = 120_000;
 const REALTIME_PROBE_TIMEOUT_MS = 800;
 const CONNECT_FIELDS = new Set(['rotate', 'takeover', 'ttlMinutes', 'voiceSlot', 'strict']);
@@ -234,10 +234,22 @@ export function createHaruCliAdapter({
   realtimePort = DEFAULT_REALTIME_PORT,
   statusCacheTtlMs = STATUS_CACHE_TTL_MS,
   fastStatusTimeoutMs = FAST_STATUS_TIMEOUT_MS,
+  monotonicNow = () => performance.now(),
 } = {}) {
   let cachedStatus = null;
-  let cachedAt = 0;
+  let cachedAt = -Infinity;
   let inFlightStatus = null;
+
+  function recentStatus() {
+    const age = Math.ceil(monotonicNow() - cachedAt);
+    if (!cachedStatus || age >= statusCacheTtlMs) return null;
+    if (!cachedStatus.available) return cachedStatus;
+    const remaining = Math.min(cachedStatus.expiresInMs - age,
+      cachedStatus.expiresAt ? Date.parse(cachedStatus.expiresAt) - Date.now() : Infinity);
+    if (!(remaining > 0)) return { ...cachedStatus, available: false, state: 'expired', expiresInMs: 0, reason: 'session_expired' };
+    // Keep a shorter positive lease than the negative cache. Grants still check busy fresh.
+    return age < 1_000 ? { ...cachedStatus, expiresInMs: remaining } : null;
+  }
 
   async function fetchStatusFresh() {
     const [cli, realtimeBridge] = await Promise.all([
@@ -314,33 +326,52 @@ export function createHaruCliAdapter({
     };
   }
 
+  function invalidateStatus() {
+    cachedStatus = null;
+    inFlightStatus = null;
+  }
+
+  function mutate(args, timeout) {
+    // A read spanning stop/revoke must not repopulate a post-mutation lease.
+    invalidateStatus();
+    return runCliJson(cliPath, args, timeout).finally(invalidateStatus);
+  }
+
   function refreshStatus() {
     if (!inFlightStatus) {
-      inFlightStatus = fetchStatusFresh()
+      const started = monotonicNow();
+      const probe = fetchStatusFresh()
         .then((res) => {
+          if (res.available) {
+            const left = Math.min(res.expiresInMs - Math.ceil(monotonicNow() - started),
+              res.expiresAt ? Date.parse(res.expiresAt) - Date.now() : Infinity);
+            res = left > 0 ? { ...res, expiresInMs: left }
+              : { ...res, available: false, state: 'expired', expiresInMs: 0, reason: 'session_expired' };
+          }
+          if (probe !== inFlightStatus) return { ...res, available: false, state: 'unavailable', expiresInMs: 0, reason: 'superseded' };
           cachedStatus = res;
-          cachedAt = Date.now();
+          cachedAt = monotonicNow();
           return res;
         })
         .finally(() => {
-          inFlightStatus = null;
+          if (probe === inFlightStatus) inFlightStatus = null;
         });
+      inFlightStatus = probe;
     }
     return inFlightStatus;
   }
 
   return {
     async status({ fresh = false } = {}) {
-      if (!fresh && cachedStatus && (Date.now() - cachedAt) < statusCacheTtlMs) {
-        return cachedStatus;
-      }
-      return refreshStatus();
+      // An older fast read might predate another client's connection. Never
+      // reuse it for a mutation's authoritative busy/slot checks.
+      if (fresh) invalidateStatus();
+      return recentStatus() || refreshStatus();
     },
 
     async fastStatus() {
-      if (cachedStatus && (Date.now() - cachedAt) < statusCacheTtlMs) {
-        return cachedStatus;
-      }
+      const recent = recentStatus();
+      if (recent) return recent;
       const pending = refreshStatus();
       let timer;
       try {
@@ -348,7 +379,9 @@ export function createHaruCliAdapter({
           pending,
           new Promise((resolve) => {
             timer = setTimeout(() => {
-              resolve(cachedStatus ?? {
+              // Never resurrect a stale ready snapshot. The single flight can
+              // still replace this negative result when the probe finishes.
+              const unavailable = {
                 available: false,
                 state: 'unavailable',
                 model: null,
@@ -362,7 +395,12 @@ export function createHaruCliAdapter({
                 realtimeBridge: { ready: false, port: realtimePort },
                 voiceSlots: [],
                 reason: 'status_timeout',
-              });
+              };
+              if (pending === inFlightStatus) {
+                cachedStatus = unavailable;
+                cachedAt = monotonicNow();
+              }
+              resolve(unavailable);
             }, fastStatusTimeoutMs);
             timer.unref?.();
           }),
@@ -373,16 +411,14 @@ export function createHaruCliAdapter({
     },
 
     async connectGrant({ rotate = true, kick = false, ttlMinutes = 5 } = {}) {
-      cachedAt = 0;
       const args = ['client-grant', '--ttl-minutes', String(ttlMinutes), '--json'];
       if (kick) args.splice(1, 0, '--kick');
       if (rotate) args.splice(1, 0, '--rotate');
-      return runCliJson(cliPath, args, CLI_TIMEOUT_MS);
+      return mutate(args, CLI_TIMEOUT_MS);
     },
 
     async disconnect() {
-      cachedAt = 0;
-      return runCliJson(cliPath, ['client-revoke', '--json'], CLI_TIMEOUT_MS);
+      return mutate(['client-revoke', '--json'], CLI_TIMEOUT_MS);
     },
 
     async voiceSlots() {
@@ -390,13 +426,11 @@ export function createHaruCliAdapter({
     },
 
     async start() {
-      cachedAt = 0;
-      return runCliJson(cliPath, ['call-up', '--detach', '--json'], CLI_TIMEOUT_MS);
+      return mutate(['call-up', '--detach', '--json'], CLI_TIMEOUT_MS);
     },
 
     async stop() {
-      cachedAt = 0;
-      return runCliJson(cliPath, ['stop', '--json'], STOP_TIMEOUT_MS);
+      return mutate(['stop', '--json'], STOP_TIMEOUT_MS);
     },
   };
 }

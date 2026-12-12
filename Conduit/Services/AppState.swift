@@ -674,6 +674,9 @@ final class AppState: ObservableObject {
             // Nothing left to keep answering pings for off screen, and any
             // in-flight pre-send check cannot keep spinning "Sending" on a drop.
             if oldValue, !isConnected {
+                #if LAA_BUILD
+                invalidateLocalLiveBinding()
+                #endif
                 backgroundConnectionGrace.end()
                 composerSendChecks.removeAll()
             }
@@ -762,6 +765,9 @@ final class AppState: ObservableObject {
         didSet {
             refreshActiveChatScrollSessionIdentity()
             if oldValue != activeProfile {
+                #if LAA_BUILD
+                invalidateLocalLiveBinding()
+                #endif
                 composerNotice = nil
                 restoreDisplayPreferences()
                 dismissChatTakeover()
@@ -781,6 +787,7 @@ final class AppState: ObservableObject {
         didSet {
             if oldValue.activeDashboardID != savedDashboardRegistry.activeDashboardID {
                 #if LAA_BUILD
+                invalidateLocalLiveBinding()
                 LAANotificationPairAll.shared.dashboardChanged(to: savedDashboardRegistry.activeDashboardID)
                 #endif
                 composerNotice = nil
@@ -4046,7 +4053,17 @@ final class AppState: ObservableObject {
     /// The employee identity is independent of the chat's workspace profile.
     /// It belongs to one call, including its pending CallKit activation, and
     /// names the engine/route the call runs on (Haru, Gemini Live, or Local Live).
-    @Published var laaStaffCallPlan: LAAEmployeeCallPlan?
+    @Published var laaStaffCallPlan: LAAEmployeeCallPlan? {
+        didSet {
+            // Covers prepared and direct dials, widget launches and the Haru
+            // handoff (same plan id, different route), before CallKit starts.
+            guard oldValue != laaStaffCallPlan else { return }
+            invalidateLocalLiveBinding()
+            localSpeechWarmup?.cancel()
+            localSpeechWarmup = laaStaffCallPlan.flatMap { LAAStaffCallEngineStore.shared.prewarmLocalSpeech($0) }
+        }
+    }
+    private var localSpeechWarmup: Task<Void, Never>?
     /// True while a Haru verification voice call owns the employee call screen.
     @Published var laaHaruCallShown = false
     /// Non-nil during a synchronous Haru -> standard phone fallback handoff (keeps CallKit alive).
@@ -4142,6 +4159,97 @@ final class AppState: ObservableObject {
         )
     }
 
+    private struct LocalLiveBindingKey: Equatable {
+        let planID: UUID
+        let dashboardID: UUID?
+        let connection: ObjectIdentifier
+        let epoch: UInt64
+        let profile: String
+        let durableSessionID: String
+        let runtimeHint: String
+    }
+
+    /// A single flight shared by dial preparation and the first spoken turn.
+    /// Refresh identity and busy together on later turns: the gateway can
+    /// rotate a runtime and older gateways can steer a running typed turn.
+    private struct LocalLiveBinding {
+        let key: LocalLiveBindingKey
+        let resolution: Task<LocalLiveTurnRunner.Chat, Error>
+        var consumed = false
+        var runtimeID: String?
+        var isRunning: Bool?
+    }
+    private var localLiveBinding: LocalLiveBinding?
+
+    private func invalidateLocalLiveBinding() {
+        localLiveBinding?.resolution.cancel()
+        localLiveBinding = nil
+        laaLocalLivePrewarmTask?.cancel()
+        laaLocalLivePrewarmTask = nil
+        laaLastPrewarmedPlanID = nil
+    }
+
+    private func boundLocalLiveChat(_ thread: VoiceThreadTarget, client: HermesClient,
+                                    plan: LAAEmployeeCallPlan, preparing: Bool = false) async throws -> LocalLiveTurnRunner.Chat {
+        guard plan.activeVoiceEngine == .localLive, plan.dashboardID == activeDashboardID,
+              let profile = effectiveVoiceThreadProfile(thread), Self.profilesMatch(profile, plan.profile) else {
+            throw HermesError.notConnected
+        }
+        let key = LocalLiveBindingKey(planID: plan.id, dashboardID: activeDashboardID,
+                                      connection: ObjectIdentifier(client), epoch: transportAttemptGeneration,
+                                      profile: profile, durableSessionID: thread.storedSessionID ?? thread.runtimeSessionID,
+                                      runtimeHint: thread.runtimeSessionID)
+        if localLiveBinding?.key != key || (!preparing && localLiveBinding?.consumed == true) {
+            localLiveBinding?.resolution.cancel()
+            let resolution = Task { @MainActor [weak self] () throws -> LocalLiveTurnRunner.Chat in
+                guard let self, !Task.isCancelled, self.localLiveBinding?.key == key else { throw CancellationError() }
+                if self.isOpenChat(thread), let id = self.activeSessionId {
+                    return .init(runtimeID: id, profile: profile)
+                }
+                // Failed reads are not evidence that a session is absent.
+                let rows = try await client.activeSessions(inProfile: profile)
+                try Task.checkCancellation()
+                if let row = rows.first(where: { thread.owns(sessionID: $0.runtimeSessionId) || thread.owns(sessionID: $0.storedSessionId) }) {
+                    guard row.storedSessionId.isEmpty || thread.storedSessionID == nil || row.storedSessionId == thread.storedSessionID else {
+                        throw HermesError.invalidResponse
+                    }
+                    return .init(runtimeID: row.runtimeSessionId, profile: profile, isRunning: row.isRunning)
+                }
+                guard self.localLiveBinding?.key == key, self.client === client,
+                      self.transportAttemptGeneration == key.epoch else { throw CancellationError() }
+                let opened = try await client.openSession(key.durableSessionID, profile: profile)
+                if let durable = thread.storedSessionID, let actual = opened.storedSessionId, actual != durable {
+                    throw HermesError.invalidResponse
+                }
+                return .init(runtimeID: opened.sessionId, profile: profile, isRunning: opened.snapshot.running)
+            }
+            localLiveBinding = LocalLiveBinding(key: key, resolution: resolution)
+        }
+        guard let binding = localLiveBinding else { throw CancellationError() }
+        var chat: LocalLiveTurnRunner.Chat
+        do { chat = try await binding.resolution.value }
+        catch {
+            if localLiveBinding?.resolution == binding.resolution { localLiveBinding = nil }
+            throw error
+        }
+        guard !Task.isCancelled, localLiveBinding?.resolution == binding.resolution,
+              self.client === client, transportAttemptGeneration == key.epoch,
+              laaStaffCallPlan == plan, activeDashboardID == key.dashboardID else { throw CancellationError() }
+        if isOpenChat(thread), let id = activeSessionId, id != chat.runtimeID {
+            localLiveBinding = nil
+            return .init(runtimeID: id, profile: profile)
+        }
+        if localLiveBinding?.runtimeID == nil {
+            localLiveBinding?.runtimeID = chat.runtimeID
+            localLiveBinding?.isRunning = chat.isRunning
+        }
+        if !preparing {
+            chat.isRunning = localLiveBinding?.isRunning
+            localLiveBinding?.consumed = true
+        }
+        return chat
+    }
+
     /// Best-effort fire-and-forget prewarm (`laa.voice.prepare`) for a Local Live
     /// staff call whose chat is already attached (`voiceBackgroundJobSupervisor.liveThread`).
     /// Never delays call start or the greeting; skipped for Haru Live, Gemini Live,
@@ -4150,11 +4258,10 @@ final class AppState: ObservableObject {
     @discardableResult
     func scheduleLAALocalLivePrewarmIfNeeded() -> Task<Void, Never>? {
         guard let plan = laaStaffCallPlan,
-              !plan.isIsolatedUncensoredCall,
-              plan.activeVoiceEngine == .localLive,
+              plan.localPrewarmSlot != nil,
               laaLastPrewarmedPlanID != plan.id,
               let thread = voiceBackgroundJobSupervisor.liveThread,
-              client?.laaHasVoicePrepare == true else {
+              let client else {
             return nil
         }
         laaLastPrewarmedPlanID = plan.id
@@ -4164,14 +4271,16 @@ final class AppState: ObservableObject {
             guard let self, !Task.isCancelled else { return }
             guard self.laaStaffCallPlan?.id == planID,
                   self.laaStaffCallPlan?.activeVoiceEngine == .localLive else { return }
-            guard let client = try? await self.clientForVoiceRequest(),
-                  client.laaHasVoicePrepare else { return }
+            guard let client = try? await self.clientForVoiceRequest() else { return }
             do {
-                let runtimeID = try await self.liveVoiceThreadRuntime(thread)
+                let chat = try await self.boundLocalLiveChat(thread, client: client, plan: plan, preparing: true)
+                guard client.laaHasVoicePrepare else { return }
+                let runtimeID = chat.runtimeID
                 guard !Task.isCancelled,
                       self.laaStaffCallPlan?.id == planID,
                       self.laaStaffCallPlan?.activeVoiceEngine == .localLive else { return }
-                if let outcome = try await client.prepareVoiceSession(runtimeID, profile: thread.profile) {
+                if let outcome = try await client.prepareVoiceSession(runtimeID, profile: chat.profile) {
+                    guard !Task.isCancelled, self.laaStaffCallPlan == plan else { return }
                     if outcome.prepared {
                         LiveCallTrace.shared.note("Voice prewarm: prepared")
                     } else {
@@ -4185,7 +4294,9 @@ final class AppState: ObservableObject {
             }
         }
         laaLocalLivePrewarmTask = task
-        return task
+        // Without the optional RPC there is no preparation to await. Runtime
+        // resolution still overlaps the socket handshake.
+        return client.laaHasVoicePrepare ? task : nil
     }
 
     private static func laaSanitizedTraceToken(_ raw: String?) -> String? {
@@ -5162,13 +5273,13 @@ final class AppState: ObservableObject {
                 let threadMatchesIsolated = true
                 #endif
                 if threadMatchesIsolated {
-                    let runtimeID = try await self.liveVoiceThreadRuntime(thread)
                     #if LAA_BUILD
-                    let resolvedProfile = isolatedPlan?.profile ?? self.effectiveVoiceThreadProfile(thread)
-                    #else
-                    let resolvedProfile = self.effectiveVoiceThreadProfile(thread)
+                    if let plan = self.laaStaffCallPlan {
+                        return try await self.boundLocalLiveChat(thread, client: client, plan: plan)
+                    }
                     #endif
-                    return LocalLiveTurnRunner.Chat(runtimeID: runtimeID, profile: resolvedProfile)
+                    return LocalLiveTurnRunner.Chat(runtimeID: try await self.liveVoiceThreadRuntime(thread),
+                                                    profile: self.effectiveVoiceThreadProfile(thread))
                 }
             }
             if let own = self.localLiveOwnChat {
@@ -5183,13 +5294,13 @@ final class AppState: ObservableObject {
                 let ownMatchesIsolated = true
                 #endif
                 if ownMatchesIsolated {
-                    let runtimeID = try await self.liveVoiceThreadRuntime(own)
                     #if LAA_BUILD
-                    let resolvedProfile = isolatedPlan?.profile ?? self.effectiveVoiceThreadProfile(own)
-                    #else
-                    let resolvedProfile = self.effectiveVoiceThreadProfile(own)
+                    if let plan = self.laaStaffCallPlan {
+                        return try await self.boundLocalLiveChat(own, client: client, plan: plan)
+                    }
                     #endif
-                    return LocalLiveTurnRunner.Chat(runtimeID: runtimeID, profile: resolvedProfile)
+                    return LocalLiveTurnRunner.Chat(runtimeID: try await self.liveVoiceThreadRuntime(own),
+                                                    profile: self.effectiveVoiceThreadProfile(own))
                 }
             }
             // A call from Home or Siri has no chat: its first turn makes one,
@@ -5212,7 +5323,7 @@ final class AppState: ObservableObject {
                 title: "",
                 profile: callProfile
             )
-            return LocalLiveTurnRunner.Chat(runtimeID: created.sessionId, profile: callProfile)
+            return LocalLiveTurnRunner.Chat(runtimeID: created.sessionId, profile: callProfile, isRunning: false)
         },
         isBusy: { [weak self] chat in
             guard let self else { return false }
@@ -5228,6 +5339,7 @@ final class AppState: ObservableObject {
                 return true
             }()
             if isOpen { return self.isBusy }
+            if let running = chat.isRunning { return running }
             let client = try await self.clientForVoiceRequest()
             let rows = try await client.activeSessions(inProfile: chat.profile)
             return rows.contains { $0.runtimeSessionId == chat.runtimeID && $0.isRunning }
@@ -5262,12 +5374,13 @@ final class AppState: ObservableObject {
                 throw VoiceAudioError.unavailable(self.callRefusalMessageForOpenChat()
                     ?? AppLocalization.string("Hermes could not send this to the chat."))
             }
-            await self.reportTurnSurface(self.messageTurnSurface(spoken: true), runtimeSessionID: chat.runtimeID, text: text)?.value
+            self.reportLocalLiveSurface(runtimeSessionID: chat.runtimeID, text: text)
             let outcome = try await self.sendCallPromptTakingOver(
                 runtimeID: chat.runtimeID, otherSessionIDs: [], profile: chat.profile,
                 stillWanted: self.localLiveTurns.currentTurnCheck()
             ) {
-                try await client.sendPrompt(chat.runtimeID, text: text, surface: AppState.spokenPromptSurface, voiceTurn: true)
+                LiveCallTrace.shared.mark(.promptSubmitted)
+                return try await client.sendPrompt(chat.runtimeID, text: text, surface: AppState.spokenPromptSurface, voiceTurn: true)
             }
             switch outcome {
             case .accepted:
@@ -5317,7 +5430,10 @@ final class AppState: ObservableObject {
         let tracedOutput = LAALocalLiveTracingOutput(
             wrapping: audio.output,
             onFirstAudio: { LiveCallTrace.shared.note("Local Live first audio") },
-            onFirstReplyAudio: { LiveCallTrace.shared.note("Local Live first reply audio") }
+            onFirstReplyAudio: {
+                LiveCallTrace.shared.mark(.firstSubstantiveReplyAudio)
+                LiveCallTrace.shared.note("Local Live first reply audio")
+            }
         )
         let controller = GeminiLiveConversationController(
             makeSession: { [weak self] in
@@ -5328,13 +5444,16 @@ final class AppState: ObservableObject {
                     client: client,
                     openSocket: { request in
                         LAALocalLiveTracingSocket(wrapping: URLSessionGeminiLiveSocket(request: request)) {
+                            LiveCallTrace.shared.mark(.socketOpen)
                             LiveCallTrace.shared.note("Local Live socket open")
                         }
                     }
                 )
                 #if LAA_BUILD
                 // Dynamic per-staff Local Live voice slot selection on the Mac mini speech proxy.
-                session.voice = { [weak self] in self?.laaStaffCallPlan?.profile }
+                let staffVoice = self?.laaStaffCallPlan?.profile
+                session.voice = { staffVoice }
+                session.onTransportLost = { [weak self] in self?.invalidateLocalLiveBinding() }
                 #endif
                 // The greeting setting, said by the speech server itself:
                 // Hermes isn't asked, so "own words" is a short fixed line.
@@ -5347,23 +5466,35 @@ final class AppState: ObservableObject {
                 // older one can't be answered on this socket.
                 turns.dropTurn()
                 session.onTurn = { turnID, text in
+                    tracedOutput.cancelTurn()
                     if !loggedFirstTranscript {
+                        LiveCallTrace.shared.mark(.transcriptReceived)
                         loggedFirstTranscript = true
                         LiveCallTrace.shared.note("Local Live first transcript")
                     }
                     turns.start(turnID: turnID, text: text)
                 }
-                session.onTurnCancel = { turnID in turns.cancel(turnID: turnID) }
+                session.onTurnCancel = { turnID in
+                    tracedOutput.cancelTurn()
+                    turns.cancel(turnID: turnID)
+                }
+                session.onSpeechInterrupted = { turns.suppressProgress(); tracedOutput.cancelTurn() }
+                session.onSpeechResponseDone = { tracedOutput.responseEnded() }
                 // Live > Local: the host's fast model answers, and its
                 // tool calls run here as Grok Live's do.
                 session.agentSetup = { [weak self] in self?.localLiveAgentSetup() }
                 session.onTurnsDropped = { turns.dropTurn() }
-                turns.onDelta = { [weak session] turnID, text in
+                turns.onProgress = { LiveCallTrace.shared.mark(.progressCue) }
+                turns.onAcknowledgement = { tracedOutput.beginAcknowledgement() }
+                turns.onReplyDelta = {
                     if !loggedFirstReplyDelta {
                         loggedFirstReplyDelta = true
+                        LiveCallTrace.shared.mark(.firstReplyDelta)
                         LiveCallTrace.shared.note("Local Live first reply delta")
-                        tracedOutput.armFirstReplyAudio()
                     }
+                    tracedOutput.armFirstReplyAudio()
+                }
+                turns.onDelta = { [weak session] turnID, text in
                     session?.sendTurnDelta(turnID, text: text)
                 }
                 turns.onDone = { [weak session] turnID in session?.sendTurnDone(turnID) }
@@ -10590,12 +10721,13 @@ final class AppState: ObservableObject {
     private func queueLiveVoiceTurn(_ chat: LocalLiveTurnRunner.Chat, text: String) async throws -> LocalLiveTurnRunner.Queued {
         let client = try await clientForVoiceRequest()
         let target = VoiceThreadTarget(runtimeSessionID: chat.runtimeID, storedSessionID: nil, title: "")
-        await reportTurnSurface(messageTurnSurface(spoken: true), runtimeSessionID: chat.runtimeID, text: text)?.value
+        reportLocalLiveSurface(runtimeSessionID: chat.runtimeID, text: text)
         let outcome = try await sendCallPromptTakingOver(
             runtimeID: chat.runtimeID, otherSessionIDs: [], profile: chat.profile,
             stillWanted: localLiveTurns.currentTurnCheck()
         ) {
-            try await client.sendPrompt(chat.runtimeID, text: text, surface: AppState.spokenPromptSurface, voiceTurn: true, queued: true)
+            LiveCallTrace.shared.mark(.promptSubmitted)
+            return try await client.sendPrompt(chat.runtimeID, text: text, surface: AppState.spokenPromptSurface, voiceTurn: true, queued: true)
         }
         if isOpenChat(target) { appendLocalUserMessage(text) }
         switch outcome {
@@ -28669,7 +28801,13 @@ final class AppState: ObservableObject {
 
     /// The refused chat's takeover offer or progress. The composer shows it
     /// only while that chat is the active one.
-    @Published private(set) var chatTakeover: ChatTakeoverState?
+    @Published private(set) var chatTakeover: ChatTakeoverState? {
+        didSet {
+            #if LAA_BUILD
+            if chatTakeover?.phase == .ready { invalidateLocalLiveBinding() }
+            #endif
+        }
+    }
     private var chatTakeoverTask: Task<Void, Never>?
     private var chatTakeoverReadyCount = 0
     static let chatTakeoverPollInterval: Duration = .seconds(3)
@@ -28973,6 +29111,9 @@ final class AppState: ObservableObject {
         do {
             return try await send()
         } catch let refusal as RpcError where refusal.isSessionNotOwned {
+            #if LAA_BUILD
+            invalidateLocalLiveBinding()
+            #endif
             let bridge = dashboardTicketBridge
             let details = ChatTakeoverState.details(fromRefusal: refusal.message)
             var ids = [runtimeID]
@@ -29260,6 +29401,7 @@ final class AppState: ObservableObject {
         }
         do {
             let outcome: PromptSubmissionOutcome
+            if surface == Self.spokenPromptSurface, isLocalLiveActive { LiveCallTrace.shared.mark(.promptSubmitted) }
             if queued, let sendQueuedPrompt = chatResumeLifecycleOperations.sendQueuedPrompt {
                 outcome = try await sendQueuedPrompt(client, sessionId, promptText)
             } else if let sendPrompt = chatResumeLifecycleOperations.sendPrompt {
@@ -36346,6 +36488,18 @@ final class AppState: ObservableObject {
         // observe every event before the active-session filter below.
         voiceBackgroundJobSupervisor.observe(event)
         // A Local Live call's reply streams back to the speech server.
+        #if LAA_BUILD
+        // Between dial and speech a typed turn can start or finish in the
+        // attached chat. Keep the prepared snapshot current without polling.
+        if let id = localLiveBinding?.runtimeID, localLiveBinding?.consumed == false {
+            switch event {
+            case .messageStart(id): localLiveBinding?.isRunning = true
+            case .messageComplete(id, _, _, _, _), .messageInterrupted(id), .messageError(id, _):
+                localLiveBinding?.isRunning = false
+            default: break
+            }
+        }
+        #endif
         if isLocalLiveActive { localLiveTurns.observe(event) }
         notePresentedCardEvent(event)
         if case .sessionTitle(let runtimeSessionId, let storedSessionId, let title) = event {

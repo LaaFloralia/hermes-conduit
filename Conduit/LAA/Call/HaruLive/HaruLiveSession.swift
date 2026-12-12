@@ -54,6 +54,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
     private let requireStaffVoice: Bool
     private let makeSocket: @MainActor (URL, String) -> HaruRelaySocket
     let handshakeTimeout: Duration
+    let initialConnectBudget: Duration
     private let recoveryBudget: Duration
     private let uplinkInterval: Duration
     private let suppressionSafetyTimeout: Duration
@@ -80,6 +81,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
         requireStaffVoice: Bool = true,
         makeSocket: @escaping @MainActor (URL, String) -> HaruRelaySocket = { URLSessionHaruRelaySocket(url: $0, token: $1) },
         handshakeTimeout: Duration = .seconds(15),
+        grantAllowance: Duration = .seconds(5),
         recoveryBudget: Duration = .seconds(6),
         uplinkInterval: Duration = .milliseconds(20),
         suppressionSafetyTimeout: Duration = .milliseconds(800)
@@ -90,6 +92,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
         self.requireStaffVoice = requireStaffVoice
         self.makeSocket = makeSocket
         self.handshakeTimeout = handshakeTimeout
+        self.initialConnectBudget = handshakeTimeout + grantAllowance
         self.recoveryBudget = recoveryBudget
         self.uplinkInterval = uplinkInterval
         self.suppressionSafetyTimeout = suppressionSafetyTimeout
@@ -187,7 +190,16 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
     // MARK: - Connect & Recovery
 
     private func runConnect(epoch: UInt64, isRecovery: Bool) async {
-        let deadline = ContinuousClock.now + (isRecovery ? recoveryBudget : (handshakeTimeout + .seconds(15)))
+        let deadline = ContinuousClock.now + (isRecovery ? recoveryBudget : initialConnectBudget)
+        // A grant provider may stall before the socket timer even exists. Fail
+        // the epoch independently, including any 401 retry, without waiting for
+        // the provider to cooperate with cancellation.
+        let watchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            self?.fail(.handshakeTimeout, epoch: epoch)
+        }
+        defer { watchdog.cancel() }
         var retriedAuth = false
 
         while !Task.isCancelled, sessionEpoch == epoch {
@@ -206,6 +218,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
                     return
                 }
                 issuedGrant = true
+                guard ContinuousClock.now < deadline else { fail(.handshakeTimeout, epoch: epoch); return }
                 grant = try raw.validated(allowedHosts: allowedRelayHosts())
                 onTrace?("Haru grant received")
             } catch let httpError as LAABridgeHTTPError where httpError.code == "haru_voice_slot_unavailable" {
@@ -271,6 +284,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
                 return
             }
 
+            guard ContinuousClock.now < deadline else { fail(.handshakeTimeout, epoch: epoch); return }
             switch handshakeResult {
             case .ready:
                 // Token is no longer needed after upgrade succeeds.
@@ -324,7 +338,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
     ) async -> HandshakeOutcome {
         let timeoutTask = Task { [handshakeTimeout] in
             let remaining = ContinuousClock.now.duration(to: hardDeadline)
-            let wait = remaining < handshakeTimeout ? max(.milliseconds(100), remaining) : handshakeTimeout
+            let wait = max(.zero, min(remaining, handshakeTimeout))
             try? await Task.sleep(for: wait)
             guard !Task.isCancelled else { return }
             await MainActor.run {

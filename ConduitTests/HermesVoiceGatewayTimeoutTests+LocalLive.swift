@@ -532,6 +532,24 @@ extension HermesVoiceGatewayTimeoutTests {
         XCTAssertNil(SpeechServerVoiceStatus(unavailable: "No key").agentSetupText)
     }
 
+    func testStaffSlotErrorsAreTerminalEvenDuringReadinessOrAnActiveCall() async throws {
+        for (phase, code) in ["staff_voice_slot_unavailable", "voice_slot_unavailable", "uncensored_voice_slot_unavailable"].enumerated() {
+            let (session, sockets) = makeLocalLiveSession()
+            session.voice = { phase == 2 ? "laa-monet-uncensored" : "laa-cto" }
+            session.start()
+            await localLiveSettle(until: { sockets().first?.sent.isEmpty == false })
+            let socket = try XCTUnwrap(sockets().first)
+            if phase > 0 { socket.deliver(["type": "session.updated"]) }
+            if phase == 2 { try await passLocalLiveReadiness(socket, session: session) }
+            socket.deliver(["type": "error", "error": ["code": code, "message": "private proxy detail"]])
+            await localLiveSettle(until: { if case .failed = session.state { return true }; return false })
+            guard case .failed(let message) = session.state else { return XCTFail("expected terminal slot error") }
+            XCTAssertEqual(message, LocalLiveSession.slotUnavailable)
+            XCTAssertEqual(sockets().count, 1)
+            session.stop()
+        }
+    }
+
     func testLocalLiveSessionFailsWhenTheServerRefusesTheSetup() async throws {
         let (session, sockets) = makeLocalLiveSession()
         session.start()
@@ -595,7 +613,7 @@ private final class LocalLiveTurnScript {
     private(set) var approvalAnswers: [String] = []
     var hasScreen = true
 
-    func makeRunner() -> LocalLiveTurnRunner {
+    func makeRunner(progressDelay: Duration = .milliseconds(450)) -> LocalLiveTurnRunner {
         let runner = LocalLiveTurnRunner(backend: LocalLiveTurnRunner.Backend(
             resolveChat: { [unowned self] in self.chat },
             isBusy: { [unowned self] _ in
@@ -620,7 +638,7 @@ private final class LocalLiveTurnScript {
                 self.approvalAnswers.append(choice)
                 return true
             }
-        ), followUpGrace: followUpGrace)
+        ), followUpGrace: followUpGrace, progressDelay: progressDelay)
         runner.onDelta = { [unowned self] id, text in self.spoken.append("\(id):\(text)") }
         runner.onDone = { [unowned self] id in self.done.append(id) }
         runner.onVisual = { [unowned self] markdown in
@@ -633,6 +651,61 @@ private final class LocalLiveTurnScript {
 
 @MainActor
 extension VoiceConversationControllerTests {
+    func testLocalLiveProgressOnceAndCompletionOnlyAnswerStillSpoken() async throws {
+        let script = LocalLiveTurnScript()
+        script.chat.profile = "laa-cto"
+        let runner = script.makeRunner(progressDelay: .milliseconds(15))
+        var realDeltas = 0
+        runner.onReplyDelta = { realDeltas += 1 }
+        runner.start(turnID: "t", text: "test")
+        await localLiveSettle(until: { !script.submitted.isEmpty })
+        runner.observe(.toolStart(sessionId: "rt-1", toolName: "brain_search", toolInput: nil))
+        XCTAssertTrue(script.spoken.isEmpty)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(script.spoken, ["t:\(LocalLiveTurnRunner.progressLine)\n"])
+        XCTAssertEqual(realDeltas, 0)
+        XCTAssertTrue(script.done.isEmpty)
+        runner.observe(.toolStart(sessionId: "rt-1", toolName: "read_file", toolInput: nil))
+        try await Task.sleep(for: .milliseconds(50))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m", content: "Answer.", reasoning: nil))
+        XCTAssertEqual(script.spoken, ["t:\(LocalLiveTurnRunner.progressLine)\n", "t:Answer."])
+        XCTAssertEqual(realDeltas, 1)
+        XCTAssertEqual(script.done, ["t"])
+    }
+
+    func testLocalLiveProgressCancellationAndExclusions() async throws {
+        for reason in ["delta", "finish", "cancel", "barge", "reset", "drop", "redirect", "approval", "clarify", "sensitive", "silent", "isolated"] {
+            let script = LocalLiveTurnScript()
+            script.chat.profile = reason == "isolated" ? "laa-monet-uncensored" : "laa-monet"
+            let runner = script.makeRunner(progressDelay: .milliseconds(10))
+            runner.start(turnID: "t", text: "test")
+            await localLiveSettle(until: { !script.submitted.isEmpty })
+            let name = reason == "sensitive" ? "mail_search" : reason == "silent" ? PresentedCard.toolName : "brain_search"
+            runner.observe(.toolStart(sessionId: "rt-1", toolName: name, toolInput: nil))
+            switch reason {
+            case "delta": runner.observe(.messageDelta(sessionId: "rt-1", text: "Answer."))
+            case "finish": runner.observe(.toolComplete(sessionId: "rt-1", toolName: name, toolOutput: nil))
+            case "cancel": runner.cancel(turnID: "t")
+            case "barge":
+                runner.suppressProgress()
+                runner.observe(.toolStart(sessionId: "rt-1", toolName: name, toolInput: nil))
+            case "clarify":
+                runner.observe(.clarify(sessionId: "rt-1", activity: .init(requestId: "q", question: "Which?", choices: [])))
+            case "reset": runner.reset()
+            case "drop": runner.dropTurn()
+            case "redirect": runner.start(turnID: "new", text: "correction")
+            case "approval":
+                let approval = ApprovalActivity(sessionId: "rt-1", requestId: "req", command: "test", description: "approve?",
+                                                choices: nil, allowPermanent: false, smartDenied: false, status: .pending, choice: nil, error: nil)
+                runner.observe(.approval(sessionId: "rt-1", activity: approval))
+            default: break
+            }
+            try await Task.sleep(for: .milliseconds(30))
+            XCTAssertFalse(script.spoken.contains(where: { $0.contains(LocalLiveTurnRunner.progressLine) }), reason)
+            runner.reset()
+        }
+    }
+
     func testLocalLiveYesAnswersTheApprovalTheReplyWaitsOn() async {
         let script = LocalLiveTurnScript()
         let runner = script.makeRunner()

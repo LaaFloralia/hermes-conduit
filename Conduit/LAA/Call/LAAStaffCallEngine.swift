@@ -160,6 +160,30 @@ final class LAAStaffCallEngineStore {
     private let defaults: UserDefaults
     /// One read from the Bridge. Replaced in tests.
     var read: @MainActor () async throws -> LAAStaffCallEngineConfig
+    struct Prewarm: Encodable, Equatable {
+        let profile: String
+        let voiceSlot: String
+        let callId: UUID
+    }
+
+    var sendLocalPrewarm: @MainActor (Prewarm) async throws -> Void = { hint in
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        let _: LAABridgeResponse<[String: Bool]> = try await LAABridgeSession().request(
+            method: "POST", path: "/v1/calls/local/prewarm", jsonBody: JSONEncoder().encode(hint), timeout: 1)
+    }
+
+    /// The config read has already finished. No second reachability check,
+    /// retries or await on the CallKit path. The hint confers no readiness.
+    func prewarmLocalSpeech(_ plan: LAAEmployeeCallPlan) -> Task<Void, Never>? {
+        guard lastRefreshSucceeded, let slot = plan.localPrewarmSlot else { return nil }
+        let hint = Prewarm(profile: "laa-" + slot, voiceSlot: slot, callId: plan.id)
+        LiveCallTrace.shared.mark(.prewarmFired)
+        return Task { @MainActor [sendLocalPrewarm] in
+            guard !Task.isCancelled else { return }
+            try? await sendLocalPrewarm(hint)
+        }
+    }
+
     /// Off in tests and fixtures, whose answers must not outlive them.
     var persists = true
 
@@ -247,6 +271,7 @@ extension AppState {
     func laaStaffCallRoute(profile: String, surface: LAAStaffCallSurface = .phone) async -> LAAEmployeeCallPlan.Route? {
         let readStart = ContinuousClock.now
         LiveCallTrace.shared.beginPending()
+        LiveCallTrace.shared.mark(.dialStart, at: readStart)
         let config = await LAAStaffCallEngineStore.shared.refresh()
         let elapsed = readStart.duration(to: .now)
         let elapsedMs = max(0, Int(elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000))

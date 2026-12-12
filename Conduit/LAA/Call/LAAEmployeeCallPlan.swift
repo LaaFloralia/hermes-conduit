@@ -41,6 +41,17 @@ struct LAAEmployeeCallPlan: Equatable {
         return nil
     }
 
+    /// A callable profile isn't evidence that its draft WAV is approved. The
+    /// proxy rechecks the actual reference before any synthesis. Never warm
+    /// isolated calls via a shared device's Bridge or infer a default slot.
+    var localPrewarmSlot: String? {
+        guard activeVoiceEngine == .localLive, let staff = LAAStaff(profile: profile) else { return nil }
+        switch staff {
+        case .monet, .argus, .cfo, .cro, .cso, .cto, .researcher, .design, .reviewer, .cmo, .cpo, .clo: return staff.rawValue
+        case .monetDots, .monetUncensored: return nil
+        }
+    }
+
     var haruFallbackEngine: VoiceCallEngine? {
         if case .haru(let fallback) = route { return fallback }
         return nil

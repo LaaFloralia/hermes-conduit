@@ -556,6 +556,40 @@ test('haru start enforces single-flight, disabled, CU cap, no-store, lane exclus
   assert.equal(laneRoutes.some((r) => typeof r.path === 'string' && r.path.startsWith('/v1/calls/haru/')), false);
 });
 
+test('fast status never revives expired or timed-out ready; timeout is cached negative', async (t) => {
+  const cliPath = callFiles(t).file;
+  function probe(lifetime, wait = '', http = 200) {
+    const result = { ok: true, state: { session: 'test' }, relay_http: http,
+      relay: { ok: true, origin_connected: true, expires_in_ms: lifetime } };
+    writeFileSync(cliPath, `#!/bin/sh\n${wait}\necho '${JSON.stringify(result)}'\n`, { mode: 0o700 });
+  }
+  let ms = 0;
+  const monotonicNow = () => ms;
+  probe(120);
+  const adapter = createHaruCliAdapter({ cliPath, realtimePort: 1, monotonicNow });
+  assert.equal((await adapter.status()).available, true);
+  ms += 130;
+  assert.equal((await adapter.fastStatus()).state, 'expired');
+  probe(5000, '', 503);
+  assert.equal((await adapter.status({ fresh: true })).available, false);
+  probe(5000);
+  const short = createHaruCliAdapter({ cliPath, realtimePort: 1, monotonicNow, statusCacheTtlMs: 80 });
+  assert.equal((await short.status()).available, true);
+  probe(5000, 'sleep 0.55');
+  ms += 90;
+  const start = performance.now();
+  assert.equal((await short.fastStatus()).reason, 'status_timeout');
+  assert.ok(performance.now() - start < 300);
+  const again = performance.now();
+  assert.equal((await short.fastStatus()).available, false);
+  assert.ok(performance.now() - again < 100);
+  // A potentially late ready cannot undo a fresh 503 (e.g. after stop).
+  probe(5000, '', 503);
+  assert.equal((await short.status({ fresh: true })).available, false);
+  await new Promise(resolve => setTimeout(resolve, 350));
+  assert.equal((await short.fastStatus()).available, false);
+});
+
 test('createHaruCliAdapter invokes call-up --detach --json and surfaces callUp starting state', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'laa-haru-cli-fake-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

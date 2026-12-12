@@ -15,6 +15,12 @@ extension AppState {
         TurnSurface.message(spoken: spoken, carPlay: isCarPlayVoiceSurfaceActive)
     }
 
+    /// The RPC carries voice_turn and voice-live itself. Device/CarPlay
+    /// attribution is independent and must never gate a spoken submission.
+    func reportLocalLiveSurface(runtimeSessionID: String, text: String) {
+        _ = reportTurnSurface(messageTurnSurface(spoken: true), runtimeSessionID: runtimeSessionID, text: text)
+    }
+
     /// Reports `surface` for the turn of `text` in `runtimeSessionID`. The task
     /// ends once the plugin answered or `TurnSurface.wait` passed, whichever
     /// is first, so awaiting it never holds a send up for long. Nil when the

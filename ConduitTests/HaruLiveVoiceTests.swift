@@ -6,6 +6,7 @@ import XCTest
 @MainActor
 private final class FakeHaruGrantProvider: HaruGrantProviding {
     var grants: [Result<HaruConnectGrant, Error>] = []
+    var grantDelay: Duration?
     var startResults: [Result<HaruStartResult, Error>] = []
     var requests: [(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?, strict: Bool)] = []
     var startCount = 0
@@ -57,6 +58,7 @@ private final class FakeHaruGrantProvider: HaruGrantProviding {
 
     func requestConnectGrant(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?, strict: Bool) async throws -> HaruConnectGrant {
         requests.append((rotate, takeover, ttlMinutes, voiceSlot, strict))
+        if let grantDelay { try await Task.sleep(for: grantDelay) }
         if grants.isEmpty { return Self.sampleGrant(voiceSlot: voiceSlot, strict: strict) }
         return try grants.removeFirst().get()
     }
@@ -799,9 +801,28 @@ final class HaruLiveVoiceTests: XCTestCase {
         XCTAssertFalse(cuCapState.canStop)
     }
 
+    func testInitialDeadlineIncludesStalledGrantBeforeSocketCreation() async throws {
+        let provider = FakeHaruGrantProvider()
+        provider.grantDelay = .seconds(60)
+        let session = HaruLiveSession(grantProvider: provider, makeSocket: { _, _ in
+            XCTFail("A timed-out grant cannot open a socket")
+            return FakeHaruSocket()
+        }, handshakeTimeout: .milliseconds(50), grantAllowance: .milliseconds(20))
+        var failures: [HaruFailureKind] = []
+        session.onFatalFailure = { failures.append($0) }
+        session.start()
+        try await waitUntil { !failures.isEmpty }
+        await Task.yield()
+        XCTAssertEqual(failures, [.handshakeTimeout])
+        XCTAssertEqual(provider.requests.count, 1)
+        XCTAssertEqual(provider.disconnectCount, 0)
+        session.stop()
+    }
+
     func testHaruSessionDefaultsHandshakeTimeoutTo15SecondsAndFailsOnHandshakeTimeout() async throws {
         let defaultSession = HaruLiveSession(grantProvider: FakeHaruGrantProvider())
         XCTAssertEqual(defaultSession.handshakeTimeout, .seconds(15))
+        XCTAssertEqual(defaultSession.initialConnectBudget, .seconds(20))
 
         let stalledSocket = FakeHaruSocket()
         let shortSession = HaruLiveSession(

@@ -57,6 +57,9 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
     /// The connection the open turns came on ended: none of them can be
     /// answered any more.
     var onTurnsDropped: (@MainActor () -> Void)?
+    var onSpeechInterrupted: (@MainActor () -> Void)?
+    var onSpeechResponseDone: (@MainActor () -> Void)?
+    var onTransportLost: (@MainActor () -> Void)?
     /// What the server says once the call is ready, already resolved from
     /// the user's greeting setting; nil or blank says nothing. Spoken as the readiness check's
     /// answer, so it doubles as the cue to start talking. Once per call.
@@ -219,6 +222,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
     /// tell from the audio that follows (#1325). It goes out on the
     /// connection's writer, ahead of the microphone audio after the tap.
     func cancelResponse() {
+        onSpeechInterrupted?()
         guard state == .ready, let text = try? LocalLiveProtocol.encode(LocalLiveProtocol.responseCancel) else { return }
         enqueue([text], onSent: nil, onFailure: nil)
     }
@@ -425,14 +429,32 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
             // Stopped first, so no audio already queued plays on; the
             // check's own response is said by no one.
             if !readinessResponseOpen, LocalLiveProtocol.stopsPlayback(data) {
+                onSpeechInterrupted?()
                 onEvent?(.interrupted)
             }
             for frame in GrokLiveProtocol.decode(data) {
                 // A frame can end this connection.
                 guard id == connectionID else { return }
+                // Grok's generic error decoder prefers the free-form message
+                // over the code. Check the typed code only on error frames.
+                if case .error(let message) = frame, Self.isSlotRefusal(data, message: message) {
+                    fail(Self.slotUnavailable)
+                    return
+                }
                 handle(frame, connection: id)
             }
         }
+    }
+
+    nonisolated static var slotUnavailable: String {
+        AppLocalization.string("This employee's voice is unavailable. No other voice was used.")
+    }
+
+    private nonisolated static func isSlotRefusal(_ data: Data, message: String) -> Bool {
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let error = object?["error"] as? [String: Any]
+        let code = error?["code"] as? String ?? object?["code"] as? String ?? message
+        return ["staff_voice_slot_unavailable", "voice_slot_unavailable", "uncensored_voice_slot_unavailable"].contains(code)
     }
 
     private func handle(_ frame: LocalLiveProtocol.TurnFrame, connection id: UUID) {
@@ -500,6 +522,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
             if readinessResponseOpen { return }
             responseHadTranscript = false
         case .responseDone:
+            onSpeechResponseDone?()
             guard readinessResponseOpen else { return }
             readinessResponseOpen = false
             readinessResponseEnding = true
@@ -528,6 +551,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
                 default: break
                 }
             }
+            if case .interrupted = event { onSpeechInterrupted?() }
             if case .outputTranscription = event { responseHadTranscript = true }
             onEvent?(event)
         }
@@ -585,6 +609,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
         // whose ticket is a credential.
         let nsError = error as NSError
         localLiveLogger.error("Local Live connection lost: domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) closeCode=\(serverClose?.code ?? 0, privacy: .public)")
+        onTransportLost?()
         let pendingSetup = awaitingSetup?.id == id ? awaitingSetup : nil
         socket?.close()
         socket = nil
@@ -638,6 +663,9 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
     }
 
     nonisolated static func refusalMessage(_ close: GeminiLiveServerClose) -> String {
+        if close.code == 1008, close.reason.lowercased().replacingOccurrences(of: "_", with: " ").contains("voice slot unavailable") {
+            return slotUnavailable
+        }
         if close.isHTTPStatus, close.code == 404 {
             return LocalLiveProtocol.pluginMissingReason
         }
