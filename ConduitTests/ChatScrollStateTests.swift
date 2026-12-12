@@ -160,6 +160,20 @@ final class ChatScrollStateTests: XCTestCase {
         XCTAssertEqual(PersistedTranscriptPagination.recentHistoryLimit(coveredRows: cap + 80, heldRows: 40, cap: cap), 0)
     }
 
+    func testRecentHistoryProofKeepsOnlyHeldRowsOutsideTheRefreshedTail() {
+        let held = ["recent", "old-tail", "new-tail", "optimistic"].map {
+            ChatMessage(id: $0, role: .user, content: "Fixture", timestamp: "1")
+        }
+        let prior = PersistedTranscriptWindowState(
+            requestedSessionID: "a", profile: "p", pageSize: 40,
+            resolvedSessionID: "a", runtimeSessionID: "runtime-a", nextOffset: 120,
+            canLoadEarlier: true, hasBackfilledPrefix: true, recentHistoryDurableIDs: ["recent", "evicted"]
+        )
+        XCTAssertEqual(PersistedTranscriptWindow.carryingRecentHistoryProof(
+            from: prior, held: held, previousTailIDs: ["old-tail", "new-tail"], refreshedTailIDs: ["new-tail"]
+        ), ["recent", "old-tail"])
+    }
+
     @MainActor
     func testVisibleTargetsReuseUnchangedTailButApplyNewOrderAndGroupFilter() {
         let older = ChatMessage(id: "old", role: .user, content: "Older", timestamp: "1")

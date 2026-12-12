@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import SwiftUI
 import XCTest
 @testable import Conduit
 
@@ -131,6 +132,40 @@ final class LAABridgeRecoveryTests: XCTestCase {
         let fallback = LAAWorkSessionDetail.eventGapRecovery(from: withoutDetails, fallbackOldestSeq: 22)
         XCTAssertNil(fallback.cursor)
         XCTAssertEqual(fallback.afterSeq, 21)
+    }
+
+    func testWorkSessionDetailObservationGatesOffTabAndCoveredChild() {
+        XCTAssertTrue(LAAWorkSessionDetail.shouldObserve(
+            transcriptVisible: true, scenePhase: .active, isOnScreen: true,
+            desktop: false, tabActive: true, covered: false
+        ))
+        XCTAssertFalse(LAAWorkSessionDetail.shouldObserve(
+            transcriptVisible: false, scenePhase: .active, isOnScreen: true,
+            desktop: false, tabActive: true, covered: false
+        ))
+        // iPhone TabView keeps Work resident when switching tabs; observation must pause.
+        XCTAssertFalse(LAAWorkSessionDetail.shouldObserve(
+            transcriptVisible: true, scenePhase: .active, isOnScreen: true,
+            desktop: false, tabActive: false, covered: false
+        ))
+        // Pushing a child subagent session covers the parent transcript; parent observation must pause.
+        XCTAssertFalse(LAAWorkSessionDetail.shouldObserve(
+            transcriptVisible: true, scenePhase: .active, isOnScreen: true,
+            desktop: false, tabActive: true, covered: true
+        ))
+        XCTAssertFalse(LAAWorkSessionDetail.shouldObserve(
+            transcriptVisible: true, scenePhase: .inactive, isOnScreen: true,
+            desktop: false, tabActive: true, covered: false
+        ))
+        // Desktop side-by-side visible window still observes while unfocused, unless covered by a child.
+        XCTAssertTrue(LAAWorkSessionDetail.shouldObserve(
+            transcriptVisible: true, scenePhase: .inactive, isOnScreen: true,
+            desktop: true, tabActive: true, covered: false
+        ))
+        XCTAssertFalse(LAAWorkSessionDetail.shouldObserve(
+            transcriptVisible: true, scenePhase: .active, isOnScreen: true,
+            desktop: true, tabActive: true, covered: true
+        ))
     }
 }
 #endif
