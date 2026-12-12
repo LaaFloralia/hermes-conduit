@@ -731,7 +731,7 @@ struct LAAWorkSessionDetail: View {
             actionNotice: effortNotice,
             quote: quote,
             restore: restoreRequest,
-            onCheckState: { Task { await refreshSnapshot() } },
+            onCheckState: { Task { await refreshSnapshot(.user, force: true) } },
             onDecision: {
                 _ = scrollController.state.parkOnDecision(explicit: true)
                 syncScrollJump()
@@ -887,15 +887,18 @@ struct LAAWorkSessionDetail: View {
     private func actions(_ session: LAAWorkSession) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
             if let unknownStop = unknownPendingStop {
-                Label(LAAWorkPresentation.japanese("中断要求の結果は未確認です。状態を確認してから同じ要求を再照合できます。"), systemImage: "exclamationmark.triangle.fill")
+                Label(LAAWorkPresentation.japanese("中断要求の結果は未確認です。通知を閉じても中断要求は再送されません。"), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(LAAColor.attention)
-                Button(LAACopy.WorkTab.checkStop) { Task { await refreshSnapshot() } }.disabled(stopping)
-                Button(LAACopy.WorkTab.retryStop) { Task { await performStop(unknownStop) } }
-                    .disabled(stopping)
+                // A later turn may now be running. Never replay a lost stop response.
+                Button(LAACopy.WorkTab.dismissStopNotice) {
+                    if !drafts.finishSubmission(unknownStop.id, restoring: false) {
+                        failure = "中断要求の記録を更新できませんでした。"
+                    }
+                    Task { await refreshSnapshot(.user, force: true) }
+                }.disabled(stopping)
             } else if session.phase == "stop_unconfirmed" {
                 Label(LAAWorkPresentation.japanese("停止はまだ確認できていません。"), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(LAAColor.attention)
-                Button(LAACopy.WorkTab.checkStop) { Task { await refreshSnapshot() } }
             }
         }.workCard()
     }
