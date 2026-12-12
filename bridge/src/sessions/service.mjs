@@ -40,7 +40,7 @@ import { daemonSessionID, snapshot } from './daemon.mjs';
 import { PIN_LABEL, collectPinnedSets, hasPinnedInTree, isManualSession, isPinnedLabel } from './pin-guard.mjs';
 import { pendingChanged } from './store.mjs';
 import { KEEP_SENT, MAX_ATTEMPTS, MAX_QUEUED, nextQueued, outboxEntries, queuedEntries, readiness as outboxReadiness } from './outbox.mjs';
-import { fastAvailable, fastValue } from './features.mjs';
+import { fastAvailable, fastValue, persistentValue, supportsPersistent } from './features.mjs';
 import { attributeReplies, foldModelLog, lastModelChange, markOwnerChange } from './model-log.mjs';
 import { quickReply } from './quick-reply.mjs';
 import { notifyOwner } from '../notify/index.mjs';
@@ -230,6 +230,10 @@ export function createSessionService({
       : body.workspaceId === HOME_WORKSPACE_ID ? HOME_WORKSPACE_ID : parseWorkspaceId(body.workspaceId);
     const mode = parseMode(body.mode);
     const fast = parseFast(body.fast);
+    const persistent = body.persistent === undefined ? false : parseBoolean(body.persistent, 'persistent');
+    if (persistent && (fast || body.effort !== undefined || body.profile == null)) {
+      throw badRequest('persistent_unsupported', 'Persistent requires an explicit Astra profile, Fast off and no effort override');
+    }
     const projectId = body.projectId === undefined || body.projectId === null
       ? null
       : asText(body.projectId, 'projectId', { max: 100 });
@@ -275,6 +279,7 @@ export function createSessionService({
     const requestBody = {
       profile: identityProfile,
       ...(pictures?.length ? { imageDigest: sha(JSON.stringify(pictures)) } : {}),
+      ...(persistent ? { persistent } : {}),
       workspaceId,
       parentId,
       projectId,
@@ -384,6 +389,9 @@ export function createSessionService({
       }
     }
     if (!offered) throw badRequest('model_choice_invalid', 'choose a listed Session profile');
+    if (persistent && !supportsPersistent(offered.provider, offered.model)) {
+      throw badRequest('persistent_unsupported', 'Persistent requires Pi GPT-6.3 Astra');
+    }
     if (offered.available === false) {
       throw badRequest('model_choice_invalid', offered.usageNote ?? offered.unavailableReason ?? 'this provider cannot take a session now');
     }
@@ -466,6 +474,9 @@ export function createSessionService({
     if (pictures?.length && ['dots', 'pi-colab-llm', 'pi-local'].includes(offered.provider)) {
       throw badRequest('model_choice_invalid', 'this provider accepts text only');
     }
+    if (persistent && (effectiveProfile !== profile || !supportsPersistent(offered.provider, offered.model))) {
+      throw conflict('persistent_unsupported', 'Persistent cannot substitute another route');
+    }
     if (parent && adapter.supportsParent === false) {
       throw conflict('child_transport_unavailable', 'use the parent’s native Work subagent entry');
     }
@@ -511,6 +522,7 @@ export function createSessionService({
       ...(pictures?.length ? { images: pictures } : {}),
       ...(mode === 'bypass' ? { mode } : {}),
       ...(fast ? { fast } : {}),
+      ...(persistent ? { persistent } : {}),
       ...(plainPrompt ? { plainPrompt } : {}),
     });
     if (typeof created?.sessionId !== 'string' || created.sessionId === '') {
@@ -537,6 +549,7 @@ export function createSessionService({
       ...(quotaSubstitution ? { quotaSubstitution } : {}),
       mode,
       fast,
+      persistent,
       favorite: false,
       archivedAt: null,
       instructionVersion: instructions?.version ?? null,
@@ -755,6 +768,7 @@ export function createSessionService({
           pending: summarizePending(state.pending), runtimeVerified: state.modelCheck.runtimeVerified,
           permissionLevel: state.permissionLevel ?? previous?.permissionLevel ?? null,
           observedFast: fastValue(state.features), fastAvailable: fastAvailable(state.features),
+          persistent: previous?.persistent === true || persistentValue(state.features),
           harness: state.harness ?? previous?.harness ?? null,
           account: state.account ?? previous?.account ?? null,
           waiting: state.waiting ?? null,
@@ -1544,6 +1558,9 @@ export function createSessionService({
     const effort = body.effort === undefined ? undefined : parseEffort(body.effort);
     const fast = body.fast === undefined ? undefined : parseBoolean(body.fast, 'fast');
     const model = body.model === undefined ? undefined : parseModel(body.model);
+    if (body.persistent !== undefined || (existing.persistent && [model, effort, fast].some(value => value !== undefined))) {
+      throw conflict('persistent_fixed', 'Persistent is a creation setting; its model, reasoning and speed are fixed');
+    }
     if (favorite === undefined && archived === undefined && name === undefined && effort === undefined && fast === undefined
       && model === undefined) {
       throw badRequest('payload_invalid', 'favorite, archived, name, model, effort or fast is required');
@@ -1831,6 +1848,7 @@ export function createSessionService({
         name: original.name,
         mode: MODES.has(original.mode) ? original.mode : 'default',
         fast: original.fast === true,
+        ...(original.persistent ? { persistent: true } : {}),
       },
     });
 
@@ -2065,6 +2083,7 @@ export function createSessionService({
       // leave it alone.
       if (Object.hasOwn(status, 'features')) {
         record.observedFast = fastValue(status.features);
+        if (persistentValue(status.features)) record.persistent = true;
         // A read without a feature list (null) keeps the last confirmed answer.
         if (Array.isArray(status.features)) record.fastAvailable = fastAvailable(status.features);
       }
@@ -2133,6 +2152,7 @@ export function createSessionService({
       profile: record.profile,
       mode: MODES.has(record.mode) ? record.mode : 'default',
       fast: record.fast === true,
+      ...(record.persistent ? { persistent: true } : {}),
       favorite: record.favorite === true,
       archivedAt: record.archivedAt ?? record.daemonArchivedAt ?? null,
       worktree: isWorktree(record),
@@ -2159,13 +2179,13 @@ export function createSessionService({
       // Offered only when the daemon advertises the operation and this session
       // runs through the daemon (the delegation adapter cannot change effort).
       capabilities: {
-        effort: daemon !== null && typeof record.delegate?.sessionId === 'string'
+        effort: !record.persistent && daemon !== null && typeof record.delegate?.sessionId === 'string'
           && daemon.capabilities?.().effortUpdate === true,
         // The provider must have said it has a Fast setting; a session without
         // one is offered no switch rather than a 409 on tap.
-        fast: daemon !== null && typeof record.delegate?.sessionId === 'string' && record.fastAvailable === true,
+        fast: !record.persistent && daemon !== null && typeof record.delegate?.sessionId === 'string' && record.fastAvailable === true,
         // Same-provider and continuation capabilities are advertised separately.
-        model: daemon !== null && typeof record.delegate?.sessionId === 'string'
+        model: !record.persistent && daemon !== null && typeof record.delegate?.sessionId === 'string'
           && daemon.capabilities?.().modelUpdate === true,
         // A continuation starts without approval prompts; a session that asks first is not offered one.
         providerSwitch: daemon !== null && typeof record.delegate?.sessionId === 'string'

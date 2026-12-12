@@ -3,6 +3,14 @@
 // `service_tier` select whose `default` option is the normal speed. Everything
 // here reads those shapes; nothing is derived from the Bridge's own request.
 
+export function supportsPersistent(provider, model) {
+  return provider === 'pi' && model === 'gpt-6.3-astra';
+}
+
+export function persistentValue(features) {
+  return Array.isArray(features) && features.some(f => f?.id === 'persistent' && f.type === 'toggle' && f.value === true);
+}
+
 export function fastOption(feature) {
   const options = Array.isArray(feature?.options) ? feature.options : [];
   return options.find((option) => typeof option?.label === 'string' && /^fast$/i.test(option.label.trim())) ?? null;
@@ -11,7 +19,7 @@ export function fastOption(feature) {
 // Absent or unrecognised means unknown (null): never report "Fast is off" for a
 // provider that does not say.
 export function fastValue(features) {
-  if (!Array.isArray(features)) return null;
+  if (!Array.isArray(features) || persistentValue(features)) return null;
   const toggle = features.find((feature) => feature?.id === 'fast_mode');
   if (toggle && typeof toggle.value === 'boolean') return toggle.value;
   const select = features.find((feature) => feature?.id === 'service_tier');
@@ -36,6 +44,7 @@ export function fastAvailable(features) {
 // the select takes the Fast option id or `default`. Null means the provider has
 // no Fast setting to change.
 export function fastTarget(features) {
+  if (persistentValue(features)) return null;
   const list = Array.isArray(features) ? features : [];
   if (list.some((feature) => feature?.id === 'fast_mode')) return { featureId: 'fast_mode' };
   const select = list.find((feature) => feature?.id === 'service_tier');
