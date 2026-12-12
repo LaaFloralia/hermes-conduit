@@ -17,9 +17,22 @@ struct LAAWorkLaunchChoices: Codable, Equatable {
             onHold = p.onHold == true; self.fast = fast && p.fast; self.harness = harness
         }
 
-        /// Disappearing seats and changed billing/constraints require a new pick.
+        /// Disappearing seats and stricter billing/constraints require a new pick;
+        /// purely descriptive `billing` copy tweaks on the same seat do not invalidate it.
         func matches(_ p: LAAWorkSessionOptions.Profile) -> Bool {
-            p.available != false && self == Self(p, fast: fast, harness: harness)
+            guard p.available != false else { return false }
+            let current = Self(p, fast: fast, harness: harness)
+            guard id == current.id,
+                  provider == current.provider,
+                  model == current.model,
+                  effort == current.effort,
+                  fast == current.fast,
+                  harness == current.harness,
+                  metered == current.metered else { return false }
+            if !nonConfidential && current.nonConfidential { return false }
+            if !nonCommercial && current.nonCommercial { return false }
+            if !onHold && current.onHold { return false }
+            return true
         }
     }
 

@@ -217,21 +217,32 @@ test('haru connect issues short-lived grant without logging token, validates pay
 test('haru_live falls back to local_live when runtime is offline and rejects malformed grants', async (t) => {
   const paths = callFiles(t);
   writeFileSync(paths.file, JSON.stringify({ order: ['haru_live', 'local_live'], haru_live: { enabled: true } }));
+  const offline = fakeAdapter({ available: false });
+  const offlineBridge = await startBridge({ calls: paths, haruCalls: { adapter: offline.adapter } });
+  t.after(() => offlineBridge.close());
+  const offlineToken = await offlineBridge.token(['sessions:read', 'sessions:write']);
+
+  const engineRes = await offlineBridge.request('/v1/calls/engine', { token: offlineToken });
+  assert.equal(engineRes.status, 200);
+  assert.equal(engineRes.body.data.engine, 'local_live');
+  assert.equal(engineRes.body.data.engines.haru_live.enabled, false);
+  assert.equal(engineRes.body.data.engines.haru_live.code, 'runtime_unavailable');
+
+  // Offline runtime fails closed before requesting a connect grant
+  const offlineGrantRes = await offlineBridge.request('/v1/calls/haru/connect', { method: 'POST', token: offlineToken });
+  assert.equal(offlineGrantRes.status, 503);
+  assert.equal(offlineGrantRes.body.error.code, 'haru_unavailable');
+  assert.equal(offline.calls.some((c) => Array.isArray(c) && c[0] === 'connectGrant'), false);
+
+  // Online runtime returning an insecure non-wss or query-string URL grant is rejected fail-closed
   const badGrant = fakeAdapter({
-    available: false,
+    available: true,
     grantOverride: { ok: true, originConnected: true, webSocketUrl: 'http://insecure.example/v1/client?tok=leak', token: VALID_TOKEN, expiresAt: new Date(Date.now() + 60_000).toISOString(), expiresInMs: 60_000 },
   });
   const bridge = await startBridge({ calls: paths, haruCalls: { adapter: badGrant.adapter } });
   t.after(() => bridge.close());
   const token = await bridge.token(['sessions:read', 'sessions:write']);
 
-  const engineRes = await bridge.request('/v1/calls/engine', { token });
-  assert.equal(engineRes.status, 200);
-  assert.equal(engineRes.body.data.engine, 'local_live');
-  assert.equal(engineRes.body.data.engines.haru_live.enabled, false);
-  assert.equal(engineRes.body.data.engines.haru_live.code, 'runtime_unavailable');
-
-  // Insecure non-wss or query-string URL grant is rejected fail-closed
   const grantRes = await bridge.request('/v1/calls/haru/connect', { method: 'POST', token });
   assert.equal(grantRes.status, 503);
   assert.equal(grantRes.body.error.code, 'haru_bad_grant');
@@ -260,6 +271,55 @@ test('haru connect enforces busy guard (409), host pinning, voice slots, and cli
   assert.equal(busyRes.status, 409);
   assert.equal(busyRes.body.error.code, 'haru_busy');
   assert.equal(busy.calls.some((c) => Array.isArray(c) && c[0] === 'connectGrant'), false);
+
+  // Unknown / unreachable status fails closed with 503 haru_unavailable without rotating when takeover is false
+  const unreachableAdapter = fakeAdapter({ available: true });
+  unreachableAdapter.adapter.status = async () => ({ ok: false, available: false, clientConnected: false, reason: 'runtime_unreachable' });
+  const unreachableBridge = await startBridge({ calls: paths, haruCalls: { adapter: unreachableAdapter.adapter } });
+  t.after(() => unreachableBridge.close());
+  const unreachableTok = await unreachableBridge.token(['sessions:read', 'sessions:write']);
+  const unreachableRes = await unreachableBridge.request('/v1/calls/haru/connect', { method: 'POST', token: unreachableTok, body: { voiceSlot: 'cto' } });
+  assert.equal(unreachableRes.status, 503);
+  assert.equal(unreachableRes.body.error.code, 'haru_unavailable');
+  assert.equal(unreachableAdapter.calls.some((c) => Array.isArray(c) && c[0] === 'connectGrant'), false);
+
+  // Unknown relay occupancy (relayOccupancyKnown=false or clientConnected=null) fails closed with 503 haru_unavailable
+  const unknownRelayAdapter = fakeAdapter({ available: false, clientConnected: null });
+  unknownRelayAdapter.adapter.status = async () => ({
+    ok: true, available: false, state: 'unavailable', clientConnected: null, relayOccupancyKnown: false, reason: 'relay_unreachable',
+  });
+  const unknownRelayBridge = await startBridge({ calls: paths, haruCalls: { adapter: unknownRelayAdapter.adapter } });
+  t.after(() => unknownRelayBridge.close());
+  const unknownRelayTok = await unknownRelayBridge.token(['sessions:read', 'sessions:write']);
+  const unknownRelayRes = await unknownRelayBridge.request('/v1/calls/haru/connect', { method: 'POST', token: unknownRelayTok, body: { voiceSlot: 'cto' } });
+  assert.equal(unknownRelayRes.status, 503);
+  assert.equal(unknownRelayRes.body.error.code, 'haru_unavailable');
+  assert.equal(unknownRelayAdapter.calls.some((c) => Array.isArray(c) && c[0] === 'connectGrant'), false);
+
+  // Stale disconnect with mismatched expectedToken does not revoke a newer issued grant
+  const takeTokRes = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token: writeToken, body: { takeover: true, voiceSlot: 'cto' },
+  });
+  assert.equal(takeTokRes.status, 200);
+  const discCallsBefore = busy.calls.filter((c) => c === 'disconnect').length;
+  const staleDisc = await bridge.request('/v1/calls/haru/disconnect', {
+    method: 'POST', token: writeToken, body: { expectedToken: '00000000000000000000000000000000.stale00000000000000000000000000000000000000' },
+  });
+  assert.equal(staleDisc.status, 200);
+  assert.equal(staleDisc.body.data.staleIgnored, true);
+  assert.equal(busy.calls.filter((c) => c === 'disconnect').length, discCallsBefore);
+
+  // Fresh Bridge with unknown grant ownership (lastIssuedGrantTokenHash=null) fails closed on conditional disconnect
+  const freshAdapter = fakeAdapter({ available: true, clientConnected: false });
+  const freshBridge = await startBridge({ calls: paths, haruCalls: { adapter: freshAdapter.adapter } });
+  t.after(() => freshBridge.close());
+  const freshTok = await freshBridge.token(['sessions:read', 'sessions:write']);
+  const freshCondDisc = await freshBridge.request('/v1/calls/haru/disconnect', {
+    method: 'POST', token: freshTok, body: { expectedToken: VALID_TOKEN },
+  });
+  assert.equal(freshCondDisc.status, 200);
+  assert.equal(freshCondDisc.body.data.staleIgnored, true);
+  assert.equal(freshAdapter.calls.filter((c) => c === 'disconnect').length, 0);
 
   // Explicit takeover=true passes kick=true and returns pinned grant with selected custom voiceSlot + strict:true
   const takeRes = await bridge.request('/v1/calls/haru/connect', {
@@ -556,6 +616,40 @@ test('haru start enforces single-flight, disabled, CU cap, no-store, lane exclus
   assert.equal(laneRoutes.some((r) => typeof r.path === 'string' && r.path.startsWith('/v1/calls/haru/')), false);
 });
 
+test('fast status never revives expired or timed-out ready; timeout is cached negative', async (t) => {
+  const cliPath = callFiles(t).file;
+  function probe(lifetime, wait = '', http = 200) {
+    const result = { ok: true, state: { session: 'test' }, relay_http: http,
+      relay: { ok: true, origin_connected: true, expires_in_ms: lifetime } };
+    writeFileSync(cliPath, `#!/bin/sh\n${wait}\necho '${JSON.stringify(result)}'\n`, { mode: 0o700 });
+  }
+  let ms = 0;
+  const monotonicNow = () => ms;
+  probe(120);
+  const adapter = createHaruCliAdapter({ cliPath, realtimePort: 1, monotonicNow });
+  assert.equal((await adapter.status()).available, true);
+  ms += 130;
+  assert.equal((await adapter.fastStatus()).state, 'expired');
+  probe(5000, '', 503);
+  assert.equal((await adapter.status({ fresh: true })).available, false);
+  probe(5000);
+  const short = createHaruCliAdapter({ cliPath, realtimePort: 1, monotonicNow, statusCacheTtlMs: 80 });
+  assert.equal((await short.status()).available, true);
+  probe(5000, 'sleep 0.55');
+  ms += 90;
+  const start = performance.now();
+  assert.equal((await short.fastStatus()).reason, 'status_timeout');
+  assert.ok(performance.now() - start < 300);
+  const again = performance.now();
+  assert.equal((await short.fastStatus()).available, false);
+  assert.ok(performance.now() - again < 100);
+  // A potentially late ready cannot undo a fresh 503 (e.g. after stop).
+  probe(5000, '', 503);
+  assert.equal((await short.status({ fresh: true })).available, false);
+  await new Promise(resolve => setTimeout(resolve, 350));
+  assert.equal((await short.fastStatus()).available, false);
+});
+
 test('createHaruCliAdapter invokes call-up --detach --json and surfaces callUp starting state', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'laa-haru-cli-fake-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -596,4 +690,74 @@ exit 2
   assert.equal(statusRes.voiceSlots.length, 1);
   assert.equal(statusRes.voiceSlots[0].staff, 'cto');
   assert.equal(statusRes.voiceSlots[0].mode, 'custom_slot');
+});
+
+test('createHaruCliAdapter fails closed for missing session, missing boolean, 503 relay, and stopped snapshots with zero grants', async (t) => {
+  const paths = callFiles(t);
+  writeFileSync(paths.file, JSON.stringify({
+    order: ['haru_live', 'local_live'],
+    haru_live: { enabled: true, promoted: false, relayHosts: ['relay.example.test'] },
+  }));
+  const dir = mkdtempSync(join(tmpdir(), 'laa-haru-cli-f06-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fakeCli = join(dir, 'laa-colab-haru');
+  const grantLog = join(dir, 'grants.log');
+  const statusJson = join(dir, 'status.json');
+  writeFileSync(fakeCli, `#!/bin/sh
+cmd="$1"
+shift
+if [ "$cmd" = "status" ]; then
+  cat "${statusJson}"
+  exit 0
+fi
+if [ "$cmd" = "client-grant" ]; then
+  echo "called" >> "${grantLog}"
+  cat <<'JSON'
+{"ok":true,"webSocketUrl":"wss://relay.example.test/v1/client","protocol":"laa-haru.v1","token":"${VALID_TOKEN}","rotated":true,"kicked":false,"expiresAt":"2027-01-01T00:00:00Z","expiresInMs":3600000,"connectExpiresAt":"2027-01-01T00:05:00Z","connectExpiresInMs":300000,"model":"haru-122b","gpu":"A100","voiceLang":"ja","relayRegion":"apac","originConnected":true,"framing":["opus-binary-v1","pcm16-binary-v1"],"audioInputRate":16000,"audioOutputRate":24000,"nonConfidentialOnly":true,"recordingDisabled":true,"voiceSlots":[{"staff":"default","mode":"synthetic","ready":true}]}
+JSON
+  exit 0
+fi
+exit 2
+`);
+  chmodSync(fakeCli, 0o755);
+
+  const adapter = createHaruCliAdapter({ cliPath: fakeCli, realtimePort: 1 });
+  const bridge = await startBridge({ calls: paths, haruCalls: { adapter } });
+  t.after(() => bridge.close());
+  const writeTok = await bridge.token(['sessions:read', 'sessions:write']);
+
+  const cases = [
+    { name: 'missing_session_503', payload: { ok: true, state: {}, relay_http: 503, relay: null } },
+    { name: 'missing_client_connected_bool', payload: { ok: true, state: { session: 's1' }, relay_http: 200, relay: { ok: true, origin_connected: true, expires_in_ms: 5000 } } },
+    { name: 'relay_http_503_active', payload: { ok: true, state: { session: 's1' }, relay_http: 503, relay: null } },
+    { name: 'stopped_snapshot', payload: { ok: true, state: { session: 's1', stopped: true }, relay_http: 200, relay: { ok: true, origin_connected: false, client_connected: false, expires_in_ms: 0 } } },
+  ];
+  for (const tc of cases) {
+    writeFileSync(statusJson, JSON.stringify(tc.payload));
+    const st = await adapter.status({ fresh: true });
+    if (tc.name !== 'stopped_snapshot') {
+      assert.equal(st.relayOccupancyKnown, false, tc.name);
+      assert.equal(st.clientConnected, null, tc.name);
+    }
+    const res = await bridge.request('/v1/calls/haru/connect', {
+      method: 'POST', token: writeTok, body: { voiceSlot: 'default' },
+    });
+    assert.equal(res.status, 503, tc.name);
+    assert.equal(res.body.error.code, 'haru_unavailable', tc.name);
+  }
+  const fsMod = await import('node:fs');
+  assert.equal(fsMod.existsSync(grantLog), false);
+
+  // Positive control: ready + explicitly unoccupied snapshot invokes client-grant and records into grants.log
+  writeFileSync(statusJson, JSON.stringify({
+    ok: true,
+    state: { session: 's1', model: 'haru-122b', gpu: 'A100', voice_lang: 'ja', expires_at_ms: Date.now() + 600_000 },
+    relay_http: 200,
+    relay: { ok: true, origin_connected: true, client_connected: false, expires_in_ms: 600_000 },
+  }));
+  const readyRes = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token: writeTok, body: { voiceSlot: 'default' },
+  });
+  assert.equal(readyRes.status, 200);
+  assert.equal(fsMod.readFileSync(grantLog, 'utf8').trim(), 'called');
 });

@@ -891,6 +891,9 @@ private extension LAAEmployeeVoiceHost {
     ) -> LAACallFailureCause {
         if awaitingConsent != nil { return .consentNeeded }
         if hostIssue == .pluginMissing { return .noEngine }
+        // A missing approved reference is not a transient connection failure.
+        // Don't spend a recovery attempt or move the call to another voice.
+        if isLocalLive, raw == LocalLiveSession.slotUnavailable { return .noEngine }
         return LAACallFailureCause.classify(LAACallFailureInput(
             isAppConnected: isAppConnected,
             pluginMissing: hostIssue == .pluginMissing,

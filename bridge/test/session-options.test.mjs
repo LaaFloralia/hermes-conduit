@@ -694,3 +694,49 @@ test('Pi Google AI Ultra seats (pi-google) are session-only manual nonConfidenti
   assert.equal(piNeon.nonConfidential, true);
   assert.match(piNeon.label, /Googleのサインイン待ち/);
 });
+
+test('mandatory Pi-Google-first routing emits explicit nonConfidential: false and promotes pi-neon-high default', () => {
+  const table = {
+    availability: { piGoogle: { enabled: true } },
+    dispatch: { googleRoute: { parent: 'pi-google', child: 'pi-google', routine: 'pi-google', mandatoryAllRoutes: true } },
+    profiles: {
+      'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high' },
+      'pi-neon-high': { model: 'gemini-4-neon', harness: 'pi-google', effort: 'high', manual: true, gate: true },
+      'pi-hydrogen-high': { model: 'gemini-4-hydrogen', harness: 'pi-google', effort: 'high', manual: true, gate: true },
+    },
+    models: {
+      'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
+      'gemini-4-hydrogen': { label: 'Gemini 4 Hydrogen', modelId: 'gemini-4-hydrogen' },
+    },
+    entrances: [
+      { kind: 'work', status: 'manual', work: { provider: 'pi-google', model: '{{id:gemini-4-neon}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-google', model: '{{id:gemini-4-hydrogen}}', thinking: null } },
+    ],
+    employees: { providers: { 'pi-google': 'laa-pi', antigravity: 'laa-agy' } },
+    picker: {
+      defaultProfile: 'neon-high',
+      harnesses: [
+        { id: 'hermes', name: 'Hermes', order: 0 },
+        { id: 'antigravity', name: 'Antigravity', order: 1 },
+        { id: 'pi', name: 'Pi', order: 3 },
+      ],
+      models: [
+        { harnessId: 'antigravity', model: 'gemini-4-neon', profiles: ['neon-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'gemini-4-neon', profiles: ['pi-neon-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'gemini-4-hydrogen', profiles: ['pi-hydrogen-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+      ],
+    },
+  };
+  const opts = sessionOptionsFrom(table, (provider) => provider === 'pi-google' ? { id: 'pi-google', available: true, modelIds: ['gemini-4-neon', 'gemini-4-hydrogen'] } : null);
+  assert.equal(opts.defaultProfile, 'pi-neon-high');
+  for (const p of opts.profiles.filter((row) => row.provider === 'pi-google')) {
+    assert.equal(p.nonConfidential, false);
+    assert.match(p.billing, /最優先/);
+  }
+  for (const m of opts.models.filter((row) => row.provider === 'pi-google')) {
+    assert.equal(m.nonConfidential, false);
+  }
+  for (const cm of opts.chat.models.filter((row) => row.provider === 'pi-google')) {
+    assert.equal(cm.nonConfidential, false);
+  }
+});

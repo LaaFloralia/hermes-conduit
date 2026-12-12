@@ -195,6 +195,8 @@ struct LAAWorkSessionDetail: View {
     @State private var events: [LAAWorkEvent] = []
     @State private var messages: [LAAWorkConversationMessage] = []
     @State private var historyReady = false
+    /// Preserves expanded/collapsed owner prompt state across LazyVStack recycling.
+    @State private var rowDisclosure = ChatRowDisclosure()
     /// Older pages are offered above the newest one, as in Chat.
     @State private var canLoadOlder = false
     @State private var backfilled = false
@@ -655,6 +657,7 @@ struct LAAWorkSessionDetail: View {
                 } else { LAALoadingDots() }
             }
             .accessibilityIdentifier(historyReady ? "work.session.history.ready" : "work.session.history.loading")
+            .environment(\.chatRowDisclosure, rowDisclosure)
             // The end of the page, outside the lazy transcript. Keeps the working
             // pill's room and bottom margin flush with `bottom-end` so scrolling
             // to `bottom-end` lands cleanly clear of the floating working cluster.

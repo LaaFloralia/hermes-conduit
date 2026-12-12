@@ -108,10 +108,14 @@ struct LAAWorkSentEchoRow: View {
             VStack(alignment: .trailing, spacing: 4) {
                 VStack(alignment: .leading, spacing: LAASpacing.x2) {
                     if !echo.text.isEmpty {
-                        Text(verbatim: echo.text)
-                            .font(.laaReading())
-                            .foregroundStyle(LAAColor.text)
-                            .fixedSize(horizontal: false, vertical: true)
+                        LAAOwnerCollapsiblePlainText(
+                            text: echo.text,
+                            disclosureID: "work-echo:\(echo.id.uuidString)",
+                            font: .laaReading(),
+                            textStyle: .body,
+                            foregroundStyle: LAAColor.text,
+                            accessibilityPrefix: "work.message.echo"
+                        )
                     }
                     let images = echo.attachments.compactMap(LAAWorkAttachmentImage.image)
                     if !images.isEmpty {
@@ -171,10 +175,14 @@ struct LAAWorkHeldMessageRow: View {
     var body: some View {
         LAATranscriptOwnerTurn(continues: false) {
             VStack(alignment: .trailing, spacing: 4) {
-                Text(verbatim: item.text ?? "\(item.chars ?? 0)文字の指示")
-                    .font(.laaReading())
-                    .foregroundStyle(LAAColor.text)
-                    .fixedSize(horizontal: false, vertical: true)
+                LAAOwnerCollapsiblePlainText(
+                    text: item.text ?? "\(item.chars ?? 0)文字の指示",
+                    disclosureID: "work-held:\(item.id)",
+                    font: .laaReading(),
+                    textStyle: .body,
+                    foregroundStyle: LAAColor.text,
+                    accessibilityPrefix: "work.message.held"
+                )
                     .textSelection(.enabled)
                     .laaTranscriptOwnerBubble()
                     .opacity(0.86)

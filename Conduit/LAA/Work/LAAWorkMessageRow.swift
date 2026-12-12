@@ -92,26 +92,35 @@ struct LAAWorkMessageRow: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: LAATranscriptMetrics.rowGap) {
             if !message.text.isEmpty {
-                // A short turn keeps a short bubble, as in the chat.
-                HugsIdealWidth {
+                Group {
                     if isOwner {
                         // The owner's words exactly as sent: every line break
                         // and blank line stays (owner, 2026-11-28); Mac paths
-                        // and web addresses still open.
-                        OwnerVerbatimText(text: message.text, foregroundStyle: LAAColor.text, links: { [cwd] shown in
-                            LAAFileLinks.matches(in: shown).compactMap { match -> OwnerVerbatimText.Link? in
-                                LAAFileLinks.workLink(match.reference, cwd: cwd).map { (range: match.range, url: $0) }
-                            }
-                        })
+                        // and web addresses still open. Long prompts default to
+                        // a 1–2 line preview while full text remains intact.
+                        LAAOwnerCollapsibleText(
+                            text: message.text,
+                            disclosureID: "work:\(sessionID):\(message.id)",
+                            foregroundStyle: LAAColor.text,
+                            links: { [cwd] shown in
+                                LAAFileLinks.matches(in: shown).compactMap { match -> OwnerVerbatimText.Link? in
+                                    LAAFileLinks.workLink(match.reference, cwd: cwd).map { (range: match.range, url: $0) }
+                                }
+                            },
+                            accessibilityPrefix: "work.message.user"
+                        )
                     } else {
-                    // Mac paths become links a tap opens; the AI's `MEDIA:`
-                    // files and `::preview` pages are read from the Mac
-                    // through the Bridge (`LAAWorkFiles`), not from Hermes.
-                    MarkdownText(source: LAAFileLinks.linkified(message.text) { [cwd] in LAAFileLinks.workLink($0, cwd: cwd) },
-                                 foregroundStyle: LAAColor.text,
-                                 gatewayMediaDataURL: isOwner ? nil : { [bridge, sessionID] path in
-                                     await LAAWorkFiles.dataURL(bridge: bridge, sessionID: sessionID, path: path)
-                                 })
+                        // A short turn keeps a short bubble, as in the chat.
+                        // Mac paths become links a tap opens; the AI's `MEDIA:`
+                        // files and `::preview` pages are read from the Mac
+                        // through the Bridge (`LAAWorkFiles`), not from Hermes.
+                        HugsIdealWidth {
+                            MarkdownText(source: LAAFileLinks.linkified(message.text) { [cwd] in LAAFileLinks.workLink($0, cwd: cwd) },
+                                         foregroundStyle: LAAColor.text,
+                                         gatewayMediaDataURL: isOwner ? nil : { [bridge, sessionID] path in
+                                             await LAAWorkFiles.dataURL(bridge: bridge, sessionID: sessionID, path: path)
+                                         })
+                        }
                     }
                 }
                 .environment(\.chatTextSize, LAAReadingStyle.reading(ChatTextAppearance(size: ChatTypography.resolve(rawValue: responseSize), style: .standard)))

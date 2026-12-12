@@ -1,4 +1,6 @@
 import { test } from 'node:test';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,6 +21,48 @@ function files(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return { file: join(dir, 'staff-call-engine.json'), hermesEnvFile: join(dir, 'hermes-personal.env.tpl') };
 }
+
+test('local prewarm is authenticated, strict, loopback-only and does not await the speech server', async (t) => {
+  const calls = [];
+  const server = createServer(async (req, res) => {
+    let json = '';
+    for await (const chunk of req) json += chunk;
+    calls.push({ method: req.method, url: req.url, body: JSON.parse(json), auth: req.headers.authorization });
+    server.emit('received'); // deliberately leave the response pending
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const bridge = await startBridge({ calls: { ...files(t), prewarmPort: server.address().port } });
+  t.after(() => bridge.close());
+  const path = '/v1/calls/local/prewarm';
+  const token = await bridge.token(['sessions:write']);
+  const post = body => bridge.request(path, { method: 'POST', token, body });
+  assert.equal((await bridge.request(path, { method: 'POST', body: {} })).status, 401);
+  const read = await bridge.token(['sessions:read']);
+  assert.equal((await bridge.request(path, { method: 'POST', token: read, body: {} })).status, 403);
+  assert.equal((await bridge.request(endpoint, { token: read })).status, 200);
+  for (const bad of [[], {}, { callId: 'dial-1' }, { profile: 1 }, { profile: 'laa-cos' }, { profile: 'laa-monet-uncensored' },
+    { voiceSlot: 'default' }, { voiceSlot: 'cos' }, { voiceSlot: 'monet-dots' }, { voiceSlot: '../cto' },
+    { profile: 'laa-cto', voiceSlot: 'monet' }, { callId: '/x' }, { callId: 'x'.repeat(65) },
+    { text: 'x' }, { audio: 'x' }, { path: 'x' }, { url: 'http://example.test' }]) {
+    assert.equal((await post(bad)).status, 400);
+  }
+  assert.deepEqual(calls, []);
+  for (const slot of ['cmo', 'cpo', 'clo']) {
+    const warmed = once(server, 'received', { signal: AbortSignal.timeout(2000) });
+    assert.equal((await post({ profile: `laa-${slot}`, voiceSlot: slot, callId: `dial-${slot}` })).status, 202);
+    await warmed;
+  }
+  calls.length = 0;
+  const body = { profile: 'laa-cto', voiceSlot: 'cto', callId: 'dial-12' };
+  const received = once(server, 'received', { signal: AbortSignal.timeout(2000) });
+  const start = performance.now();
+  assert.equal((await post(body)).status, 202);
+  assert.ok(performance.now() - start < 500);
+  await received;
+  assert.deepEqual(calls, [{ method: 'POST', url: '/v1/prewarm', body: { voice: 'laa-cto', generation: 'dial-12' }, auth: undefined }]);
+});
 
 test('call engine needs device auth and sessions:read', async (t) => {
   const bridge = await startBridge({ calls: files(t) });

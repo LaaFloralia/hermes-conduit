@@ -22,6 +22,10 @@ struct LAADriveNativePlayerSurface: UIViewControllerRepresentable {
                 Task { @MainActor in self?.onReady() }
             }
         }
+        func invalidate() {
+            observation?.invalidate()
+            observation = nil
+        }
     }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
@@ -39,6 +43,10 @@ struct LAADriveNativePlayerSurface: UIViewControllerRepresentable {
         if controller.player !== player { controller.player = player }
         controller.delegate = delegate
         context.coordinator.onReady = onReadyForDisplay
+    }
+
+    static func dismantleUIViewController(_ uiViewController: AVPlayerViewController, coordinator: Coordinator) {
+        coordinator.invalidate()
     }
 }
 #endif

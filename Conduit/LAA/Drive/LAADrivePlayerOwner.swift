@@ -144,14 +144,27 @@ final class LAADrivePlayerOwner: NSObject, ObservableObject, @preconcurrency AVP
         }
     }
 
+    private nonisolated static func deliverOnMainActor(_ work: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(work)
+        } else {
+            Task { @MainActor in work() }
+        }
+    }
+
     func playerViewController(
         _ playerViewController: AVPlayerViewController,
         willBeginFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator
     ) {
         beginFullScreenPresentation()
+        // Read `context.isCancelled` synchronously inside the transition completion
+        // callback. AVKit tears down its fullscreen transition context as soon as
+        // this callback returns; capturing `context` into an async `Task` causes
+        // SIGSEGV (`objc_msgSend` on a dangling context) on iOS and Mac Catalyst.
         coordinator.animate(alongsideTransition: nil) { [weak self] context in
-            Task { @MainActor in
-                self?.completeFullScreenPresentation(cancelled: context.isCancelled)
+            let cancelled = context.isCancelled
+            Self.deliverOnMainActor {
+                self?.completeFullScreenPresentation(cancelled: cancelled)
             }
         }
     }
@@ -161,8 +174,9 @@ final class LAADrivePlayerOwner: NSObject, ObservableObject, @preconcurrency AVP
         willEndFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator
     ) {
         coordinator.animate(alongsideTransition: nil) { [weak self] context in
-            Task { @MainActor in
-                self?.completeFullScreenDismissal(cancelled: context.isCancelled)
+            let cancelled = context.isCancelled
+            Self.deliverOnMainActor {
+                self?.completeFullScreenDismissal(cancelled: cancelled)
             }
         }
     }

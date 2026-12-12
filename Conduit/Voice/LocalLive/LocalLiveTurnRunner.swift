@@ -35,6 +35,8 @@ final class LocalLiveTurnRunner {
     struct Chat: Equatable {
         var runtimeID: String
         var profile: String? = nil
+        /// Busy bit from the same active-list row that resolved the runtime.
+        var isRunning: Bool? = nil
     }
 
     enum Submission: Equatable {
@@ -93,6 +95,9 @@ final class LocalLiveTurnRunner {
 
     var onDelta: (@MainActor (_ turnID: String, _ text: String) -> Void)?
     var onDone: (@MainActor (_ turnID: String) -> Void)?
+    var onReplyDelta: (@MainActor () -> Void)?
+    var onProgress: (@MainActor () -> Void)?
+    var onAcknowledgement: (@MainActor (_ text: String) -> Void)?
     /// Puts what a reply wrote to be seen on the call's screen; false when
     /// there's no screen to put it on.
     var onVisual: (@MainActor (_ markdown: String) -> Bool)?
@@ -165,7 +170,17 @@ final class LocalLiveTurnRunner {
     /// Bumped by every new turn and reset, so older work stops at its next step.
     private var generation = 0
 
-    init(backend: Backend, followUpGrace: Duration = .seconds(4)) {
+    private var progressTask: Task<Void, Never>?
+    private var progressSuppressed = false
+    private let progressDelay: Duration
+    static let progressLine = "確認しています、少しお待ちください。"
+    // Deliberately opt in only known read-only tools. Never inspect arguments.
+    private static let progressTools: Set<String> = [
+        "brain_search", "mcp__laa_brain__brain_search", "search_files", "read_file", "web_search", "web_extract"
+    ]
+
+    init(backend: Backend, followUpGrace: Duration = .seconds(4), progressDelay: Duration = .milliseconds(450)) {
+        self.progressDelay = progressDelay
         self.backend = backend
         self.followUpGrace = followUpGrace
     }
@@ -187,6 +202,8 @@ final class LocalLiveTurnRunner {
     func start(turnID: String, text: String) {
         // The plugin cancels a turn before sending the next: whatever is
         // still open here has nobody waiting for it.
+        cancelProgress()
+        progressSuppressed = false
         turn = (turnID, false)
         splitter.reset()
         showedCard = false
@@ -217,12 +234,13 @@ final class LocalLiveTurnRunner {
 
     func cancel(turnID: String) {
         guard turn?.id == turnID else { return }
-        turn = nil
+        dropTurn()
     }
 
     /// The connection the turns came on ended: none can be answered. The
     /// reply Hermes is writing is still followed, for the next turn.
     func dropTurn() {
+        cancelProgress()
         turn = nil
     }
 
@@ -231,7 +249,7 @@ final class LocalLiveTurnRunner {
         generation += 1
         task?.cancel()
         task = nil
-        turn = nil
+        dropTurn()
         reply = nil
         graceTask?.cancel()
         graceTask = nil
@@ -452,8 +470,46 @@ final class LocalLiveTurnRunner {
 
     // MARK: Hermes' events
 
+    /// Server VAD can precede turn.cancel; don't let another tool in that gap
+    /// re-arm a cue after the user has already interrupted.
+    func suppressProgress() {
+        progressSuppressed = true
+        cancelProgress()
+    }
+
+    private func cancelProgress() {
+        progressTask?.cancel()
+        progressTask = nil
+    }
+
+    private func scheduleProgress(tool: String, for current: Reply) {
+        guard Self.progressTools.contains(tool) else { cancelProgress(); return }
+        guard progressTask == nil, !progressSuppressed, let turn, !turn.spoke,
+              !current.correcting, !current.waitsForStart,
+              current.waitingApproval == nil, current.waitingQuestion == nil,
+              let profile = current.profile?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              profile.hasPrefix("laa-"), profile != "laa-monet-uncensored" else { return }
+        let token = current.token, generation = generation, delay = progressDelay
+        progressTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.progressTask = nil
+            guard self.generation == generation, self.turn?.id == turn.id, self.turn?.spoke == false,
+                  !self.progressSuppressed, let reply = self.reply, reply.token == token,
+                  !reply.correcting, !reply.waitsForStart, reply.waitingApproval == nil, reply.waitingQuestion == nil else { return }
+            self.onProgress?()
+            self.acknowledge(Self.progressLine, to: turn.id, generation: generation)
+        }
+    }
+
     func observe(_ event: StreamEvent) {
         guard var current = reply else { return }
+        switch event {
+        case .toolComplete(let id, _, _, _), .messageComplete(let id, _, _, _, _), .messageInterrupted(let id),
+             .messageError(let id, _), .approval(let id, _), .clarify(let id, _), .inputPrompt(let id, _):
+            if id == current.runtimeID { cancelProgress() }
+        default: break
+        }
         if current.waitsForStart {
             if case .messageStart(let id) = event, id == current.runtimeID {
                 // A turn starts after the one the words waited on: theirs
@@ -490,8 +546,9 @@ final class LocalLiveTurnRunner {
                 }
             }
         }
-        if case .toolStart(let id, let name, _, _) = event, id == current.runtimeID, name == PresentedCard.toolName {
-            showedCard = true
+        if case .toolStart(let id, let name, _, _) = event, id == current.runtimeID {
+            if name == PresentedCard.toolName { showedCard = true }
+            scheduleProgress(tool: name, for: current)
         }
         switch event {
         case .messageStart(let id), .reasoningDelta(let id, _), .messageInterim(let id, _, _),
@@ -613,6 +670,7 @@ final class LocalLiveTurnRunner {
     /// silence marker is held until it can't, and a marker is never said.
     private func speak(_ text: String) {
         guard turn != nil, !text.isEmpty else { return }
+        cancelProgress()
         turn?.spoke = true
         guard !releasedSilence else {
             feedSpoken(text)
@@ -631,6 +689,7 @@ final class LocalLiveTurnRunner {
         let spoken = splitter.feed(text)
         if !spoken.isEmpty {
             endedLine = spoken.hasSuffix("\n")
+            if !spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { onReplyDelta?() }
             onDelta?(current.id, spoken)
         }
     }
@@ -665,6 +724,8 @@ final class LocalLiveTurnRunner {
     /// it on the same turn when it comes.
     private func acknowledge(_ text: String, to turnID: String, generation: Int) {
         guard generation == self.generation, turn?.id == turnID else { return }
+        suppressProgress()
+        onAcknowledgement?(text)
         onDelta?(turnID, text + "\n")
         endedLine = true
     }
@@ -676,10 +737,12 @@ final class LocalLiveTurnRunner {
 
     private func finish(_ turnID: String) {
         guard turn?.id == turnID else { return }
+        cancelProgress()
         settleHeldSilence()
         let rest = splitter.finish()
         if !rest.isEmpty {
             endedLine = rest.hasSuffix("\n")
+            if !rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { onReplyDelta?() }
             onDelta?(turnID, rest)
         }
         if splitter.hasVisual, !showedCard, onVisual?(splitter.visualMarkdown) == true {

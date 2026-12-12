@@ -1,6 +1,8 @@
 #if LAA_BUILD
 import XCTest
 import AVFoundation
+import AVKit
+import UIKit
 @testable import Conduit
 
 final class LAADrivePlaybackOptimizationTests: XCTestCase {
@@ -282,6 +284,93 @@ final class LAADrivePlaybackOptimizationTests: XCTestCase {
         owner.completeFullScreenDismissal(cancelled: false)
         try await Task.sleep(for: .milliseconds(120))
         XCTAssertNil(owner.source.player.currentItem)
+    }
+
+    @MainActor
+    func testFullScreenDelegateReadsTransitionContextSynchronouslyWithoutEscaping() async throws {
+        // Regression test for the 2026-12-12 iPhone & Mac Catalyst SIGSEGV in
+        // `LAADrivePlayerOwner.playerViewController(_:willBeginFullScreenPresentationWithAnimationCoordinator:)`:
+        // AVKit invalidates the transition coordinator context immediately after
+        // `animate(alongsideTransition:completion:)` returns. Any async hop that
+        // reads `context.isCancelled` afterwards faults with SIGSEGV.
+        let bridge = LAABridgeSession()
+        let itemData = Data("""
+        {"id":"fullscreen-crash-reg-1","name":"review.mp4","mimeType":"video/mp4","kind":"file","size":8192,"version":"1","downloadable":true}
+        """.utf8)
+        let item = try JSONDecoder().decode(LAADriveItem.self, from: itemData)
+        let owner = LAADrivePlayerOwner(
+            item: item,
+            account: .workspace,
+            bridge: bridge,
+            studioPath: nil,
+            autoPlay: false,
+            fullScreenExitCleanupDelay: .milliseconds(50)
+        )
+        defer { owner.disappear() }
+
+        let playerVC = AVPlayerViewController()
+        playerVC.player = owner.source.player
+        playerVC.delegate = owner
+
+        owner.appear()
+        XCTAssertNotNil(owner.source.player.currentItem)
+
+        // 1. Successful fullscreen presentation: context expires the instant completion returns.
+        let beginCoordinator = EphemeralFullScreenTransitionCoordinator(cancelled: false)
+        owner.playerViewController(playerVC, willBeginFullScreenPresentationWithAnimationCoordinator: beginCoordinator)
+        XCTAssertTrue(owner.isFullScreen)
+        beginCoordinator.completeTransitionAndInvalidateContext()
+        // Allow any stray async Tasks (the old buggy pattern) a chance to run and trip the invalidation trap.
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(beginCoordinator.synchronousReadCount, 1)
+        XCTAssertEqual(beginCoordinator.postInvalidationReadCount, 0,
+                       "Transition context MUST NOT be accessed after animate(alongsideTransition:completion:) returns")
+        XCTAssertTrue(owner.isFullScreen)
+
+        // Inline view disappears while fullscreen is active; playback must remain alive.
+        owner.disappear()
+        XCTAssertNotNil(owner.source.player.currentItem)
+
+        // 2. Cancelled interactive fullscreen dismissal keeps fullscreen active.
+        let cancelledEnd = EphemeralFullScreenTransitionCoordinator(cancelled: true)
+        owner.playerViewController(playerVC, willEndFullScreenPresentationWithAnimationCoordinator: cancelledEnd)
+        cancelledEnd.completeTransitionAndInvalidateContext()
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(cancelledEnd.synchronousReadCount, 1)
+        XCTAssertEqual(cancelledEnd.postInvalidationReadCount, 0)
+        XCTAssertTrue(owner.isFullScreen)
+        XCTAssertNotNil(owner.source.player.currentItem)
+
+        // 3. Completed fullscreen dismissal restores inline when .appear() arrives promptly.
+        let completedEnd = EphemeralFullScreenTransitionCoordinator(cancelled: false)
+        owner.playerViewController(playerVC, willEndFullScreenPresentationWithAnimationCoordinator: completedEnd)
+        completedEnd.completeTransitionAndInvalidateContext()
+        XCTAssertEqual(completedEnd.synchronousReadCount, 1)
+        XCTAssertEqual(completedEnd.postInvalidationReadCount, 0)
+        XCTAssertFalse(owner.isFullScreen)
+        owner.appear()
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertNotNil(owner.source.player.currentItem)
+
+        // 4. Cancelled fullscreen presentation resets isFullScreen cleanly.
+        let cancelledBegin = EphemeralFullScreenTransitionCoordinator(cancelled: true)
+        owner.playerViewController(playerVC, willBeginFullScreenPresentationWithAnimationCoordinator: cancelledBegin)
+        XCTAssertTrue(owner.isFullScreen)
+        cancelledBegin.completeTransitionAndInvalidateContext()
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(cancelledBegin.synchronousReadCount, 1)
+        XCTAssertEqual(cancelledBegin.postInvalidationReadCount, 0)
+        XCTAssertFalse(owner.isFullScreen)
+    }
+
+    @MainActor
+    func testNativePlayerSurfaceCoordinatorInvalidatesOnDismantle() {
+        var readyCalls = 0
+        let controller = AVPlayerViewController()
+        let coordinator = LAADriveNativePlayerSurface.Coordinator { readyCalls += 1 }
+        coordinator.observe(controller)
+        LAADriveNativePlayerSurface.dismantleUIViewController(controller, coordinator: coordinator)
+        XCTAssertEqual(readyCalls, 0)
     }
 
     func testProgressiveFourSlotPipelineWritesThroughLookaheadChunksToCache() async throws {
@@ -637,5 +726,75 @@ private final class SlidingRangeURLProtocol: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
+}
+
+/// Mimics AVKit's ephemeral fullscreen transition coordinator whose context is
+/// only valid synchronously during `animate(alongsideTransition:completion:)`.
+private final class EphemeralFullScreenTransitionCoordinator: NSObject, UIViewControllerTransitionCoordinator {
+    private let cancelledValue: Bool
+    private var completions: [(any UIViewControllerTransitionCoordinatorContext) -> Void] = []
+    private var invalidated = false
+    private(set) var synchronousReadCount = 0
+    private(set) var postInvalidationReadCount = 0
+
+    init(cancelled: Bool) {
+        self.cancelledValue = cancelled
+        super.init()
+    }
+
+    func completeTransitionAndInvalidateContext() {
+        let pending = completions
+        completions.removeAll()
+        for completion in pending {
+            completion(self)
+        }
+        invalidated = true
+    }
+
+    // MARK: - UIViewControllerTransitionCoordinator
+
+    func animate(
+        alongsideTransition animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+        completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)? = nil
+    ) -> Bool {
+        if let completion { completions.append(completion) }
+        return true
+    }
+
+    func animateAlongsideTransition(
+        in view: UIView?,
+        animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+        completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)? = nil
+    ) -> Bool {
+        if let completion { completions.append(completion) }
+        return true
+    }
+
+    func notifyWhenInteractionEnds(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    func notifyWhenInteractionChanges(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+
+    // MARK: - UIViewControllerTransitionCoordinatorContext
+
+    var isAnimated: Bool { true }
+    var presentationStyle: UIModalPresentationStyle { .fullScreen }
+    var initiallyInteractive: Bool { false }
+    var isInterruptible: Bool { false }
+    var isInteractive: Bool { false }
+    var isCancelled: Bool {
+        if invalidated {
+            postInvalidationReadCount += 1
+        } else {
+            synchronousReadCount += 1
+        }
+        return cancelledValue
+    }
+    var transitionDuration: TimeInterval { 0.25 }
+    var percentComplete: CGFloat { 1 }
+    var completionVelocity: CGFloat { 1 }
+    var completionCurve: UIView.AnimationCurve { .easeInOut }
+    func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+    func view(forKey key: UITransitionContextViewKey) -> UIView? { nil }
+    var containerView: UIView { UIView() }
+    var targetTransform: CGAffineTransform { .identity }
 }
 #endif

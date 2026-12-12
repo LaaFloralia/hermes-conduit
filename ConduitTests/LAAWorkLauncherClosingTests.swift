@@ -63,6 +63,16 @@ final class LAAWorkLauncherClosingTests: XCTestCase {
         XCTAssertFalse(reopened.model?.matches(seat) == true)
         seat.metered = false; seat.available = false
         XCTAssertFalse(reopened.model?.matches(seat) == true)
+        seat.available = true
+        // Descriptive billing text changes on the same unmetered seat do not invalidate a saved pick,
+        // while stricter constraints (nonConfidential/nonCommercial/onHold false -> true) still reject.
+        seat.billing = "ChatGPT Pro 定額 · Pi"
+        XCTAssertTrue(reopened.model?.matches(seat) == true)
+        seat.nonConfidential = true
+        XCTAssertFalse(reopened.model?.matches(seat) == true)
+        seat.nonConfidential = false; seat.onHold = true
+        XCTAssertFalse(reopened.model?.matches(seat) == true)
+        seat.onHold = false
         var newer = saved; newer.project = "other"; newer.save("one", in: defaults)
         saved.consume("one", in: defaults)
         XCTAssertEqual(LAAWorkLaunchChoices.load("one", in: defaults), newer)
@@ -71,6 +81,19 @@ final class LAAWorkLauncherClosingTests: XCTestCase {
         XCTAssertTrue(fresh.bypass)
         XCTAssertEqual(fresh.projectID(openedFrom: ""), "")
         XCTAssertNil(fresh.model)
+    }
+
+    func testPromotedPiGoogleDefaultAndExplicitNonConfidentialFalseAreRespected() throws {
+        let json = #"""
+        {"profiles":[
+          {"id":"neon-high","label":"Gemini 4 Neon","provider":"antigravity","model":"gemini-4-neon","effort":"high","fast":false,"billing":"Pro優先 → Ultra · 開始時固定"},
+          {"id":"pi-neon-high","label":"Gemini 4 Neon","provider":"pi-google","model":"gemini-4-neon","effort":"high","fast":false,"manual":true,"metered":false,"nonConfidential":false,"billing":"Google AI Ultra · Pi（最優先・Ultra1→Ultra2自動ローテ・枯渇時Antigravityへ）"}
+        ],"defaultProfile":"pi-neon-high","defaultMode":"bypass"}
+        """#
+        let options = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(json.utf8))
+        let piModel = try XCTUnwrap(LAAWorkModelSelection.model(of: "pi-neon-high", in: options))
+        XCTAssertFalse(piModel.nonConfidential, "explicit nonConfidential=false overrides hardcoded pi-google fallback")
+        XCTAssertEqual(LAAWorkModelSelection.initialDefaultProfile(in: options, last: nil).profile, "pi-neon-high")
     }
 
     func testStartTitleFollowsPhase() {

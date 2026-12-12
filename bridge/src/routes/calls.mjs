@@ -17,6 +17,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { lanePath } from '../lane/guard.mjs';
+import { badRequest } from '../errors.mjs';
 import { enforceHaruExcludedStaff, normalizeRelayHosts } from './calls-haru.mjs';
 
 export const CALL_ENGINES = Object.freeze(['gemini_live', 'local_live', 'haru_live']);
@@ -112,6 +113,42 @@ async function readBounded(file, limit) {
   return readFile(file, 'utf8');
 }
 
+// Only approved regular staff references (never isolated monet-uncensored or draft/unknown slots).
+const LOCAL_SLOTS = new Set(['monet', 'argus', 'cfo', 'cro', 'cso', 'cto', 'researcher', 'design', 'reviewer', 'cmo', 'cpo', 'clo']);
+const WARM_FIELDS = new Set(['profile', 'voiceSlot', 'callId']);
+
+export function localPrewarmRoute({ prewarmPort = process.env.LAA_LOCAL_PREWARM_PORT ?? 18765 } = {}) {
+  // Only the port is configurable. Never follow redirects to another origin.
+  const port = Number(prewarmPort);
+  return {
+    method: 'POST', path: '/v1/calls/local/prewarm', auth: true, scope: 'sessions:write',
+    idempotent: false, bodyLimit: 512,
+    async handler({ rawBody }) {
+      const invalid = () => badRequest('payload_invalid', 'Expected optional local staff identifiers and callId');
+      let body;
+      try { body = JSON.parse(rawBody.toString('utf8')); } catch { throw invalid(); }
+      if (!body || typeof body !== 'object' || Array.isArray(body)
+          || Object.entries(body).some(([key, value]) => !WARM_FIELDS.has(key) || typeof value !== 'string')) throw invalid();
+      const { profile, voiceSlot, callId } = body;
+      if ((profile === undefined && voiceSlot === undefined)
+          || (profile !== undefined && (!profile.startsWith('laa-') || !LOCAL_SLOTS.has(profile.slice(4))))
+          || (voiceSlot !== undefined && (!LOCAL_SLOTS.has(voiceSlot) || (profile && profile !== `laa-${voiceSlot}`)))
+          || (callId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(callId))) throw invalid();
+      if (Number.isInteger(port) && port > 0 && port <= 65535) {
+        // The speech proxy takes a single canonical voice and opaque generation,
+        // not Bridge field names. Never guess a default voice for a slotless hint.
+        const voice = profile ?? (voiceSlot ? `laa-${voiceSlot}` : undefined);
+        void fetch(`http://127.0.0.1:${port}/v1/prewarm`, {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(750),
+          headers: { 'content-type': 'application/json' }, body: JSON.stringify({ voice, generation: callId }),
+        }).then(response => response.body?.cancel()).catch(() => {});
+      }
+      // Acceptance only, not a promise of runtime or slot readiness.
+      return { status: 202, data: { accepted: true } };
+    },
+  };
+}
+
 export function callEngineRoutes({
   file = process.env.LAA_STAFF_CALL_ENGINE_FILE,
   hermesEnvFile = process.env.LAA_HERMES_ENV_TEMPLATE,
@@ -142,7 +179,7 @@ export function callEngineRoutes({
     if (!lane && haruStatus && config?.haru_live?.enabled === true) {
       try {
         const st = await haruStatus();
-        haruReady = st?.available === true;
+        haruReady = st?.available === true && st.state === 'ready' && Number.isFinite(st.expiresInMs) && st.expiresInMs > 0;
         if (typeof st?.state === 'string') haruRuntimeState = st.state;
       } catch {
         haruReady = false;

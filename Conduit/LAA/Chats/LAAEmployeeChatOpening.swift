@@ -40,6 +40,7 @@ struct LAAEmployeeChatOpeningView: View {
     @State private var connectingFired: LAAConnectionWait.Key?
     @State private var connectingStalled: LAAConnectionWait.Key?
     @State private var retries = 0
+    @State private var rowDisclosure = ChatRowDisclosure()
     private var name: String { LAAStaff(profile: profile)?.name ?? "AI社員" }
     /// Exactly the rows the transcript below draws: the avatar shows when
     /// there are none, never a blank body (D-25).
@@ -161,11 +162,14 @@ struct LAAEmployeeChatOpeningView: View {
                         if message.role == .user {
                             let displayed = LAAGroupChatMentions.presenting(message, group: group)
                             LAATranscriptOwnerTurn(continues: continues, timestamp: message.timestamp) {
-                                // Selectable text, as in the conversation: a hold selects it.
-                                HugsIdealWidth {
-                                    OwnerVerbatimText(text: ReplyQuoteEnvelope.parse(displayed.content)?.message ?? displayed.content,
-                                                      foregroundStyle: LAAColor.text)
-                                }
+                                // Selectable text, as in the conversation: a hold selects it,
+                                // and long sent messages start collapsed so hand-over never jumps.
+                                LAAOwnerCollapsibleText(
+                                    text: ReplyQuoteEnvelope.parse(displayed.content)?.message ?? displayed.content,
+                                    disclosureID: message.id,
+                                    foregroundStyle: LAAColor.text,
+                                    accessibilityPrefix: "chat.message.user"
+                                )
                                 .laaTranscriptOwnerBubble()
                             }.laaChatColumn(.trailing)
                         } else if message.role == .assistant || message.role == .partial {
@@ -207,6 +211,7 @@ struct LAAEmployeeChatOpeningView: View {
                     bind(to: draftKey)
                 }
             // The live chat's typography, so the hand-over keeps every line.
+            .environment(\.chatRowDisclosure, rowDisclosure)
             .environment(\.chatTextSize, LAAReadingStyle.reading(ChatTextAppearance(size: ChatTypography.stored(),
                 style: ChatTypography.resolveStyle(rawValue: UserDefaults.standard.string(forKey: ChatTypography.fontStylePreferenceKey)))))
         }
