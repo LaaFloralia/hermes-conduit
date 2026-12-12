@@ -333,7 +333,7 @@ test('R2+R3+R4 flow pipeline: waives archive session, withdraw archives all sess
   await h.pipeline.resolvePackage(f3.id, f3.packages[0].id, { action: 'waive', note: '別案で代替済みのため免除', caller: MONET });
   assert.ok(h.calls.archive.includes(pkg3Sid), 'waive auto-archives stopped package session');
 
-  // R2: reconcileOrphanFlowSessions archives unarchived closed-flow sessions while skipping running/favorite/pending-inbox sessions.
+  // A closed flow alone is not evidence of a reviewed work package.
   const req4 = h.requirements.add(P, { title: '孤立セッション清掃テスト', source: 'owner' }, 'bridge');
   const f4Res = await h.pipeline.start({ projectId: P, requestId: 'req-orphan', requirementId: req4.id, title: '孤立セッション清掃テスト', size: 'S', dryStaff: true });
   await h.settle();
@@ -342,8 +342,8 @@ test('R2+R3+R4 flow pipeline: waives archive session, withdraw archives all sess
   Object.assign(h.rows.get(pkg4Sid), { phase: 'awaiting_review', daemonStatus: 'idle', archivedAt: null });
   h.flows.advance(f4.id, f4.state, 'reported', { reportedAt: h.iso() });
   const archivedCount = await h.pipeline.reconcileOrphanFlowSessions({ force: true });
-  assert.equal(archivedCount, 1);
-  assert.ok(h.calls.archive.includes(pkg4Sid));
+  assert.equal(archivedCount, 0);
+  assert.ok(!h.calls.archive.includes(pkg4Sid));
 });
 
 // --- R4: Session Service In-Flight Coalesce & Active Requirement Guard -------
@@ -419,7 +419,7 @@ test('R4 sessionService coalesces concurrent createSession calls and blocks non-
 
 // --- R2 + R3 + R4: End-to-End HTTP + Transition Hook + Followup/Req Sync -----
 
-test('R2+R3+R4 HTTP integration: daemonArchivedAt transition triggers follow-up, report-done/confirm syncs requirement & auto-archives worker session, ETag reflects project edits, trigger blocks duplicate active calls', async (t) => {
+test('R2+R3+R4 HTTP integration: daemonArchivedAt transition triggers follow-up, report-done/confirm syncs requirement without bypassing review, ETag reflects project edits, trigger blocks duplicate active calls', async (t) => {
   const monet = monetCredentials();
   let archivedViaDaemon = [];
   const bridge = await startBridge({
@@ -517,7 +517,7 @@ test('R2+R3+R4 HTTP integration: daemonArchivedAt transition triggers follow-up,
   assert.equal(list2.status, 200, 'ETag must NOT return stale 304 after project version changes');
   assert.equal(list2.body.data.items[0].linkedProjectName, '同期検証案件（更新）');
 
-  // Report done (quiet) -> R3 syncs requirement to completed, R2 auto-archives idle worker session!
+  // Quiet report updates requirement status but cannot replace Session review.
   const doneRes = await bridge.request(`/v1/monet/all-staff/followups/${fupId}/report-done`, {
     method: 'POST',
     token: monet.token,
@@ -539,10 +539,10 @@ test('R2+R3+R4 HTTP integration: daemonArchivedAt transition triggers follow-up,
   assert.equal(reqDone.status, 'completed');
   assert.equal(reqDone.verifiedBy, 'monet');
 
-  // R2: Worker session was auto-archived, owner-device session was NOT.
+  // R2: Both the worker and owner session are preserved without review.
   const workerAfter = await bridge.request('/v1/sessions/ses_aaaa000000000001', { token: ownerToken });
-  assert.ok(workerAfter.body.data.archivedAt, 'idle worker session auto-archived on followup report-done');
-  assert.ok(archivedViaDaemon.includes('11111111-1111-1111-1111-111111111111'));
+  assert.equal(workerAfter.body.data.archivedAt, null);
+  assert.ok(!archivedViaDaemon.includes('11111111-1111-1111-1111-111111111111'));
 
   // Owner-device session linked to a cancelled followup must NEVER be auto-archived.
   const fupOwner = await bridge.request('/v1/monet/all-staff/followups', {

@@ -542,13 +542,8 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
         try { options.log?.({ level: 'info', event: 'followup_session_auto_archive_blocked', sessionId: row.id, reason, gate: 'pinned' }); } catch { /* ignore */ }
         continue;
       }
-      const ctxForRow = lifecycleCtx.forSession(row);
-      const disp = sessionDisposition(row, {
-        ...ctxForRow,
-        hasVerifiedVerdict: ctxForRow.hasVerifiedVerdict || reason === 'followup_confirmed' || reason === 'followup_reported_done',
-        ignoreOpenFollowupWhenVerified: false,
-        ignoreOpenRequirementWhenVerified: false,
-      });
+      // A follow-up receipt does not certify the Session's deliverables.
+      const disp = sessionDisposition(row, lifecycleCtx.forSession(row));
       if (disp.action !== 'archive') {
         try { options.log?.({ level: 'info', event: 'followup_session_auto_archive_blocked', sessionId: row.id, reason, gate: disp.reason }); } catch { /* ignore */ }
         continue;
