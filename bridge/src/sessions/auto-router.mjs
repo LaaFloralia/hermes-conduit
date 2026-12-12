@@ -4,6 +4,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { BridgeError } from '../errors.mjs';
+import { isFixedWorkProfile, isStudioProduction, STUDIO_PROFILE } from './assignment.mjs';
 import {
   claudeMaxEnabled,
   claudeMaxEnabledFromFile,
@@ -137,16 +138,23 @@ export function gradeSession({ prompt, purpose, completion, scope, requirement, 
   const designFloor = majorDesign ? 3 : 0;
   const criticalFloor = /multi[- ]system outage|全体障害/iu.test(text) || (risk.includes('delete') && surfaces > 3) ? 4 : 0;
   const tier = TIERS[Math.max(score, riskFloor, designFloor, criticalFloor)];
-  return { tier, domain, risk, surfaces: Math.min(surfaces, 9), migration, ambiguous };
+  return { tier, domain, risk, surfaces: Math.min(surfaces, 9), migration, ambiguous,
+    ...(isStudioProduction(text) ? { studio: true } : {}) };
 }
 
-export function planRoute({ tier, domain }, { isChild = false, parentProvider, role, claudeMax, registry, modelsFile } = {}) {
+export function planRoute({ tier, domain, studio = false }, { isChild = false, parentProvider, role, claudeMax, registry, modelsFile } = {}) {
   const baseline = ({ trading: 'architecture', review: 'implementation', orchestration: 'japanese', writing: 'japanese', chore: 'japanese' })[domain] ?? domain;
   const cell = routes[baseline]?.[TIERS.indexOf(tier)];
   if (!cell) throw new TypeError('invalid auto-route grade');
   const resolved = resolveRegistryAndSwitch({ claudeMax, registry, modelsFile });
   const seats = seatsFor(resolved);
   const hardTask = TIERS.indexOf(tier) >= 3;
+  if (studio && (!isChild || ['pi', 'antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider))) {
+    if (!hasAstra(resolved.registry, STUDIO_PROFILE)) return { hold: 'studio_route_unavailable' };
+    if (!(isChild && ['reviewer', 'review'].includes(role) && parentProvider === 'pi')) {
+      return { profile: STUDIO_PROFILE, fallback: null, worker: null, advisor: null };
+    }
+  }
   const astra = hardTask || domain === 'trading' ? ASTRA_X : ASTRA;
   if (hasAstra(resolved.registry, astra) && (!isChild || ['pi', 'antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider))) {
     const independent = isChild && ['reviewer', 'review'].includes(role) && parentProvider === 'pi';
@@ -282,7 +290,7 @@ export function isConfidentialSession({ body = {}, prompt = '', purpose = '', sc
 export function isStandingProfile(id, opts = {}) {
   if (typeof id !== 'string') return false;
   const { claudeMax, registry } = resolveRegistryAndSwitch(opts);
-  if ([ASTRA, ASTRA_X, 'pi-gpt-6.3-astra-max'].includes(id)) return hasAstra(registry, id);
+  if ([ASTRA, ASTRA_X, STUDIO_PROFILE].includes(id)) return hasAstra(registry, id);
   if ((claudeMax ? STANDING_ALL_RE : STANDING_CLAUDE_OFF_RE).test(id)) return true;
   return isPiGooglePrimary(registry) && STANDING_PI_GOOGLE_RE.test(id);
 }
@@ -293,7 +301,7 @@ export async function admitRoute(plan, { check, offered, quotaError }) {
   if (plan.hold) throw new BridgeError(409, plan.hold, 'automatic launch held for parent review');
   const first = offered(plan.profile);
   if (!first) {
-    if (plan.fallback && offered(plan.fallback)) {
+    if (!isFixedWorkProfile(plan.profile) && plan.fallback && offered(plan.fallback)) {
       const alternate = await check(plan.fallback);
       if (alternate?.decision !== 'allow') throw quotaError(alternate ?? {});
       return { offered: offered(plan.fallback), substitution: { requestedProfile: plan.profile, resolvedProfile: plan.fallback, reason: 'primary_not_offered', resetsAt: null } };
@@ -302,8 +310,9 @@ export async function admitRoute(plan, { check, offered, quotaError }) {
   }
   const verdict = await check(plan.profile);
   if (verdict?.decision === 'allow') return { offered: first };
+  if (isFixedWorkProfile(plan.profile)) throw quotaError(verdict ?? {});
   if (verdict?.decision === 'substitute'
-    && (verdict.reason === 'google_route_pi_primary' || verdict.reason === 'pi_google_exhausted' || verdict.reason === 'pi_google_closed')
+    && verdict.reason === 'google_route_pi_primary'
     && verdict.profile && verdict.profile !== plan.profile) {
     const sub = offered(verdict.profile);
     if (sub) {

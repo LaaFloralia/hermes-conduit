@@ -1,22 +1,11 @@
 // Deterministic seat gate for requirement-flow packages (owner policy 2026-12-06).
 // The design adviser proposes a profile per package; this gate is the last word
 // before a package is stored and again right before it is dispatched, so queued
-// packages pick up the rule too. It only ever moves a package to a cheaper or
-// equal tier, never to Mythos, never away from a Mythos seat, and it leaves the
-// temporary Gemini API override and dispatch fallbacks alone.
-//
-//   neon-xhigh   kept only for visual design / Studio / motion, hard optimization
-//                or architecture, or an owner who asked for XHigh in words;
-//                anything else becomes neon-high (the default parent).
-//   opus-*       Claude subscription Opus is asked for as Antigravity 3p Opus
-//                first (agy-opus-*); laa-quota-gate substitutes opus-* back when
-//                3p is closed, so 3p headroom is spent before the Claude plan.
-//   neon-high    a light package (docs, ledger, records, renames, settings) with
-//                no implementation signal goes to agy-opus-medium.
-//   synthesized  a flow small enough to skip the adviser is light by definition
-//                and starts on agy-opus-medium unless it is visual or hard.
+// packages pick up the rule too. Explicit Pi choices, the temporary Gemini API
+// override and recorded dispatch fallbacks are preserved.
 
 import { claudeMaxEnabledFromFile, isClaudeSubscriptionProfile } from '../sessions/options.mjs';
+import { isStudioProduction, STUDIO_PROFILE } from '../sessions/assignment.mjs';
 
 export const XHIGH_REASONS = Object.freeze(['visual-design', 'hard-optimization', 'owner-explicit']);
 
@@ -84,6 +73,7 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
   const simpleTarget = firstAllowed('hydrogen-high', 'hydrogen-medium', 'neon-high');
   if (allowedProfiles?.includes('pi-gpt-6.3-astra-high') && /^(?:neon|hydrogen)-/.test(from)) {
     const work = text(pkg.title, pkg.purpose);
+    if (allowedProfiles.includes(STUDIO_PROFILE) && isStudioProduction(work)) return move(STUDIO_PROFILE, 'studio_production');
     const specialist = /実装|不具合|デバッグ|技術設計|コード|監査|レビュー|デザイン|Astrantia|Studio|動画|映像|3D|トレード|売買|Gazania|Triteleia|\b(?:debug|implementation|implement|review|trading|video|UI|UX)\b/iu;
     if (specialist.test(work) || VISUAL.test(work) || HARD.test(work)) {
       const demanding = ownerXhigh || HARD.test(work) || /トレード|売買|Gazania|Triteleia|動画学習|3D|\btrading\b/iu.test(work);

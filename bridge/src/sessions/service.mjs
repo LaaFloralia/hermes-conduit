@@ -48,6 +48,7 @@ import { assertOwnerSurface, isOwnerSurface } from '../owner-surface.mjs';
 import { createModelSwitcher, joinedHistory, actsFreely } from './model-switch.mjs';
 import { geminiApiOverrideActive, mapGeminiApiProfile } from './gemini-api-override.mjs';
 import { checkQuotaGate, quotaBlockedError } from './quota-gate.mjs';
+import { isFixedWorkProfile } from './assignment.mjs';
 import { sessionOptionsReader } from './options.mjs';
 import { admitRoute, gradeSession, raiseGrade, planRoute, isStandingProfile, isPiGooglePrimary, isPiGoogleMandatory, isConfidentialSession, ROUTE_POLICY } from './auto-router.mjs';
 
@@ -348,7 +349,7 @@ export function createSessionService({
     const piGoogleMandatory = isPiGoogleMandatory(registry);
     const standingProviders = [
       ...(claudeMax === false ? [] : ['claude']),
-      'antigravity',
+      'antigravity', 'pi',
       ...(piGooglePrimary ? ['pi-google'] : []),
     ];
     const standingOffered = (id) => {
@@ -446,10 +447,8 @@ export function createSessionService({
       if (verdict?.decision !== 'allow') {
         const piRouteSub = verdict?.decision === 'substitute' && verdict.reason === 'google_route_pi_primary'
           && (piGoogleMandatory || !pinned);
-        const piExhaustedAgyFallback = verdict?.decision === 'substitute'
-          && offered.provider === 'pi-google' && verdict.resolved?.provider === 'antigravity';
-        const subOffered = verdict?.decision === 'substitute'
-          && (piRouteSub || piExhaustedAgyFallback || (!pinned && !parent))
+        const subOffered = verdict?.decision === 'substitute' && !isFixedWorkProfile(profile)
+          && (piRouteSub || (!pinned && !parent))
           && verdict.profile !== profile
           ? standingOffered(verdict.profile) : null;
         if (!subOffered) throw quotaBlockedError(verdict ?? { reason: 'invalid_verdict' });
