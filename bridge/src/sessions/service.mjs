@@ -1505,7 +1505,7 @@ export function createSessionService({
   // restored agent loads again in Paseo. Owner rename stays Bridge-side and
   // favourites mirror a Paseo workspace pin when one is available. None of
   // these actions stops a turn: the adapter refuses a tree with a turn running.
-  async function updateSession({ id, body = {}, owner = true }) {
+  async function updateSession({ id, body = {}, owner = body.archived === undefined }) {
     switcher.assertUnlocked(id);
     if (body.projectId !== undefined) {
       if (!moveProject || Object.keys(body).length !== 1 || typeof body.projectId !== 'string' || !/^prj_[0-9a-f]{12}$/.test(body.projectId)) {
@@ -1621,6 +1621,10 @@ export function createSessionService({
     const { pinnedWorkspaceIds, pinnedAgentIds } = collectPinnedSets(allRows);
     const archiving = archived !== undefined && Boolean(existing.archivedAt || existing.daemonArchivedAt) !== archived;
     const tree = archived === true ? sessionTree(existing) : [existing];
+    const manualRows = tree.filter((row) => !row.parentId && String(row.createdBy ?? '').startsWith('dev_'));
+    if (archived === true && !owner && manualRows.length) {
+      throw conflict('owner_session', 'a manually created New Session stays open after review');
+    }
     const ownerConfirmedUnpinArchive = owner === true && archived === true && unpinForArchive === true;
     const treeIds = new Set(tree.map((row) => row.id));
     const { pinnedWorkspaceIds: otherPinnedWorkspaceIds, pinnedAgentIds: otherPinnedAgentIds } = ownerConfirmedUnpinArchive
@@ -1648,6 +1652,7 @@ export function createSessionService({
         await daemon.archive(delegateIds, {
           protectedWorkspaceIds: otherPinnedWorkspaceIds,
           protectedAgentIds: otherPinnedAgentIds,
+          ...(owner && manualRows.length ? { ownerArchiveIds: new Set(manualRows.map((row) => row.delegate?.sessionId)) } : {}),
           ...(ownerConfirmedUnpinArchive ? { allowUnpinAgentIds: new Set(delegateIds) } : {}),
         });
       } else if (existing.daemonArchivedAt) {

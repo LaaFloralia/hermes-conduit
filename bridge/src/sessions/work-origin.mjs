@@ -14,7 +14,8 @@ const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const PUBLIC_PEM = publicKey.export({ type: 'spki', format: 'pem' });
 const KEY_ID = createHash('sha256').update(PUBLIC_PEM, 'utf8').digest('hex').slice(0, 16);
 
-export function originPayload({ ts, agentId = null, messageId = null, text = '', create = null }) {
+export function originPayload({ ts, agentId = null, messageId = null, text = '', create = null, archive = false }) {
+  if (archive) return `laa-work-archive/v1\n${ts}\n${agentId}`;
   const digest = createHash('sha256').update(String(text), 'utf8').digest('hex');
   const scope = create ? JSON.stringify([create.provider ?? null, create.model ?? null, create.cwd ?? null, create.callerAgentId ?? null]) : '';
   return `laa-work-origin/v1\n${ts}\n${agentId ?? ''}\n${messageId ?? ''}\n${digest}\n${scope}`;
@@ -26,8 +27,8 @@ export function workOriginKey() {
 
 // `tail`: the signed text is the end of the prompt the engine receives (the delegation wrapper
 // puts its brief before the owner's text), given as its length in UTF-16 units.
-export function signWorkOrigin({ agentId = null, messageId = null, text, create = null, tail = null, now = Date.now() }) {
+export function signWorkOrigin({ agentId = null, messageId = null, text, create = null, tail = null, now = Date.now(), archive = false }) {
   const ts = now;
-  const signature = sign(null, Buffer.from(originPayload({ ts, agentId, messageId, text, create }), 'utf8'), privateKey).toString('base64url');
+  const signature = sign(null, Buffer.from(originPayload({ ts, agentId, messageId, text, create, archive }), 'utf8'), privateKey).toString('base64url');
   return { kind: 'laa-bridge', ts, keyId: KEY_ID, signature, ...(tail === null ? {} : { tail }) };
 }

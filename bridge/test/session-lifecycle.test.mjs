@@ -17,12 +17,15 @@ test('sessionDisposition: never archives on self-report, continuous, residual, o
   assert.equal(unrev.action, 'review_required');
   assert.equal(unrev.reason, 'unreviewed_done_slip');
 
-  // Only a reviewed clean return can close. Device-origin tasks need explicit reviewer action.
+  // Only a reviewed staff return can close. A reviewed manual conversation stays writable.
   const accepted = { slipText: DONE_SLIP, hasVerifiedVerdict: true };
   assert.equal(sessionDisposition(base, accepted).action, 'review_required');
   const reviewed = { ...accepted, hasReviewerVerdict: true };
   const manual = { ...base, createdBy: 'dev_owner' };
   assert.equal(sessionDisposition(manual).action, 'keep');
+  assert.equal(sessionDisposition(manual, reviewed).action, 'keep');
+  assert.equal(sessionDisposition(manual, reviewed).reason, 'owner_session_reviewed');
+  assert.equal(sessionDisposition(manual, { ...reviewed, hasReviewerVerdict: false }).action, 'review_required');
   assert.equal(sessionDisposition(manual, { slipText: '【完了】照合済み' }).action, 'review_required');
   for (const changes of [{ favorite: true }, { queued: 1 }, { phase: 'waiting_capacity' }, { pending: { count: 1 } }]) {
     assert.equal(sessionDisposition({ ...manual, ...changes }, reviewed).action, 'keep');

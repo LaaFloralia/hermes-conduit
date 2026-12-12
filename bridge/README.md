@@ -263,6 +263,7 @@ and no pending decision for the project.
 | `GET /v1/calendar/events?start=&end=` | Bearer + `calendar:read` | RFC3339の42日以内 → `{items:[予定詳細],source,start,end}`。設定・認可・API失敗は503で、空の予定にしない |
 | `POST /v1/_test/echo` | Bearer + `sessions:write` | テスト専用。`LAA_BRIDGE_TEST_ENDPOINTS=1` のときだけ存在 |
 | `GET /v1/projects` | Bearer + `sessions:read` | `{items,nextCursor}`。本文は含めない。`limit`（1–100、既定50）と `cursor` |
+| `POST /v1/projects/suggest` | Bearer + `sessions:write` | 開始時に `{prompt}` → `{projectId: string \| null}`。保存・起動なし。手動指定を優先し、未確定時は選択に戻す。判断AIへ渡すのは固定の分類語だけ。 |
 | `POST /v1/projects` | Bearer + `sessions:write` + `Idempotency-Key` | `{name,nameSource?,instructions?}` → `{id,version,etag,instructions,instructionHash,instructionVersion,…}`（201）。`instructionRef` は 400 `instruction_ref_unsupported` |
 | `GET /v1/projects/{id}` | Bearer + `sessions:read` | Project と `ETag`。`instructions`（保存済み本文）・`instructionVersion`・`instructionHash`。`instructionRef` は旧レコードのメタデータのみ。範囲外・不存在は 404 |
 | `PATCH /v1/projects/{id}` | Bearer + `sessions:write` + `Idempotency-Key` + `If-Match` | 部分更新。`If-Match` 欠落 428、版不一致 412（`error.details.current` に現在の版・hash・ETag・本文）、owner 名への自動改名 409、`instructionRef` 400（`null` は旧メタデータの消去のみ） |

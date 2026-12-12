@@ -83,6 +83,9 @@ export function sessionDisposition(session, ctx = {}) {
   const review = (reason) => ({ state: 'returned', action: 'review_required', reason, blockers: [reason] });
   // Device origin is not a pin: review a returned task, never close an idle conversation.
   if (ownerDevice) {
+    if (ctx.hasReviewerVerdict && ctx.hasVerifiedVerdict) {
+      return { state: 'verified', action: 'keep', reason: 'owner_session_reviewed', blockers: [] };
+    }
     if (parsed.result || session.phase === 'awaiting_review' || /^【(?:完了|残件)】/mu.test(slipText)) return review('owner_session_returned');
     return { state: 'parked', action: 'keep', reason: 'owner_device', blockers: ['owner_device'] };
   }

@@ -29,6 +29,35 @@ final class LAAWorkLauncherClosingTests: XCTestCase {
         XCTAssertTrue(closing.requestClose())
     }
 
+    func testDraftRestoresExplicitModelProjectFastAndModeOnlyForThePairedDevice() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var seat = LAAWorkSessionOptions.Profile(id: "p", label: "A", provider: "pi", model: "a", effort: "max", fast: true)
+        seat.manual = true; seat.metered = false
+        let saved = LAAWorkLaunchChoices(project: "manual", model: .init(seat, fast: true, harness: "pi"), bypass: false)
+        saved.save("one", in: defaults)
+        let reopened = LAAWorkLaunchChoices.load("one", in: defaults)
+        XCTAssertEqual(reopened, saved)
+        XCTAssertEqual(reopened.projectID(openedFrom: ""), "manual")
+        XCTAssertEqual(reopened.projectID(openedFrom: "explicit"), "explicit")
+        XCTAssertTrue(reopened.model?.matches(seat) == true)
+        XCTAssertTrue(LAAWorkLaunchChoices.load("two", in: defaults).bypass)
+        XCTAssertFalse(LAAWorkModelSelection.isAllowedInitialDefault(seat))
+        seat.metered = true
+        XCTAssertFalse(reopened.model?.matches(seat) == true)
+        seat.metered = false; seat.available = false
+        XCTAssertFalse(reopened.model?.matches(seat) == true)
+        var newer = saved; newer.project = "other"; newer.save("one", in: defaults)
+        saved.consume("one", in: defaults)
+        XCTAssertEqual(LAAWorkLaunchChoices.load("one", in: defaults), newer)
+        newer.consume("one", in: defaults)
+        let fresh = LAAWorkLaunchChoices.load("one", in: defaults)
+        XCTAssertTrue(fresh.bypass)
+        XCTAssertEqual(fresh.projectID(openedFrom: ""), "")
+        XCTAssertNil(fresh.model)
+    }
+
     func testStartTitleFollowsPhase() {
         XCTAssertEqual(LAAWorkLaunchStartBar.title(for: nil), "開始")
         XCTAssertEqual(LAAWorkLaunchStartBar.title(for: .submitting), "開始しています…")
