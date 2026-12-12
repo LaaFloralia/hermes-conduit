@@ -752,6 +752,7 @@ extension LAAChatModelCatalog {
     }
 }
 
+import LAAKit
 import SwiftUI
 
 /// LAA owner copy is selected solely from ChatRuntime's machine result.
@@ -886,7 +887,15 @@ struct LAAComposerControlsRow: Layout {
 /// AppState, so a streaming reply does not redraw the composer row.
 struct LAAChatModelPickers: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.laaForceReduceTransparency) private var forceReduceTransparency
+    @Namespace private var runtimeClusterGlass
     let appState: AppState
+
+    private var effectiveReduceMotion: Bool { systemReduceMotion || forceReduceMotion }
+    private var effectiveReduceTransparency: Bool { systemReduceTransparency || forceReduceTransparency }
     @State private var runtime = LAAChatRuntime()
     @State private var activeSessionID: String?
     @State private var identityIDs: Set<String> = []
@@ -964,43 +973,56 @@ struct LAAChatModelPickers: View {
     }
 
     var body: some View {
-        // Model, effort and Fast wrap as whole capsules when the names are
-        // long (LAAWrapRow); none is ever cut.
-        LAAWrapRow {
-            if let fixed {
-                Menu {
-                    if fixed == .dots {
-                        Button("Routines", systemImage: "clock") { showingDotsRoutines = true }
+        // Model, effort and Fast wrap as whole capsules inside one single-level
+        // Liquid Glass cluster so Dynamic changes (Fast/effort/model swaps) morph smoothly.
+        LAAGlassClusterScope(spacing: LAASpace.s8) {
+            LAAWrapRow {
+                if let fixed {
+                    Menu {
+                        if fixed == .dots {
+                            Button("Routines", systemImage: "clock") { showingDotsRoutines = true }
+                        }
+                        LAAMenuReason(text: fixed.reason)
+                    } label: {
+                        LAAModelCapsule(model: fixed.model, provider: fixed.provider, name: fixed.name)
                     }
-                    LAAMenuReason(text: fixed.reason)
-                } label: {
-                    LAAModelCapsule(model: fixed.model, provider: fixed.provider, name: fixed.name)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .modifier(LAAComposerPillGlassMotion(glassID: "composer.runtime.fixed",
+                                                          namespace: runtimeClusterGlass,
+                                                          reduceMotion: effectiveReduceMotion,
+                                                          reduceTransparency: effectiveReduceTransparency))
+                    .accessibilityLabel(Text(verbatim: "モデル"))
+                    .accessibilityHint(Text(verbatim: fixed.reason))
+                    .accessibilityIdentifier("composer.runtime.model")
+                } else {
+                    LAAModelEffortPickers(
+                        harness: .hermes,
+                        model: display.model, provider: display.provider, effort: display.effort, current: display.current,
+                        changingModel: switching, changingEffort: writingEffort, effortFixed: effortChoices.count == 1,
+                        identifier: "composer.runtime",
+                        modelHint: modelLock ?? "この社員のモデルを変更（全グループに反映）",
+                        effortHint: effortLock ?? "この社員の推論の強さを変更（全グループに反映）",
+                        placeholder: display.placeholder,
+                        menuKey: [String(describing: harnessGroups.map { ($0.harness.id, $0.choices) }), currentChoice?.id ?? "",
+                                  modelLock ?? "", effortLock ?? "", display.reason ?? "", "\(connected)\(phase == .failed)",
+                                  shown.effort ?? "", effortChoices.joined(separator: ","), "\(allowListRevision)"].joined(separator: "\u{1E}"),
+                        sheetBuilder: .init { modelPickerSnapshot }
+                    ) {
+                        effortMenu
+                    }
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: "モデル"))
-                .accessibilityHint(Text(verbatim: fixed.reason))
-                .accessibilityIdentifier("composer.runtime.model")
-            } else {
-                LAAModelEffortPickers(
-                    harness: .hermes,
-                    model: display.model, provider: display.provider, effort: display.effort, current: display.current,
-                    changingModel: switching, changingEffort: writingEffort, effortFixed: effortChoices.count == 1,
-                    identifier: "composer.runtime",
-                    modelHint: modelLock ?? "この社員のモデルを変更（全グループに反映）",
-                    effortHint: effortLock ?? "この社員の推論の強さを変更（全グループに反映）",
-                    placeholder: display.placeholder,
-                    menuKey: [String(describing: harnessGroups.map { ($0.harness.id, $0.choices) }), currentChoice?.id ?? "",
-                              modelLock ?? "", effortLock ?? "", display.reason ?? "", "\(connected)\(phase == .failed)",
-                              shown.effort ?? "", effortChoices.joined(separator: ","), "\(allowListRevision)"].joined(separator: "\u{1E}"),
-                    sheetBuilder: .init { modelPickerSnapshot }
-                ) {
-                    effortMenu
+                if let fast {
+                    LAAChatFastCapsule(display: fast, changing: writingSpeed, identifier: "composer.runtime.fast") { changeSpeed($0) }
+                        .modifier(LAAComposerPillGlassMotion(glassID: "composer.runtime.fast",
+                                                              namespace: runtimeClusterGlass,
+                                                              reduceMotion: effectiveReduceMotion,
+                                                              reduceTransparency: effectiveReduceTransparency))
                 }
             }
-            if let fast {
-                LAAChatFastCapsule(display: fast, changing: writingSpeed, identifier: "composer.runtime.fast") { changeSpeed($0) }
-            }
+            .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: fast != nil)
+            .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: display.model ?? "")
+            .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: display.effort ?? "")
         }
         .sheet(isPresented: $showingDotsRoutines) { LAADotsRoutinesView().environmentObject(bridge) }
         .onReceive(appState.$laaChatRuntime.removeDuplicates()) { runtime = $0; readLastConfirmed() }
@@ -1023,6 +1045,23 @@ struct LAAChatModelPickers: View {
             Button(role: .cancel) {} label: { Text(verbatim: LAACopy.cancel) }
         } message: { item in
             Text(verbatim: item.message)
+        }
+    }
+
+    private struct LAAComposerPillGlassMotion: ViewModifier {
+        let glassID: String
+        let namespace: Namespace.ID
+        let reduceMotion: Bool
+        let reduceTransparency: Bool
+
+        @ViewBuilder func body(content: Content) -> some View {
+            if #available(iOS 26.0, *), !reduceTransparency {
+                content
+                    .glassEffectID(reduceMotion ? nil : glassID, in: namespace)
+                    .glassEffectTransition(reduceMotion ? .materialize : .matchedGeometry)
+            } else {
+                content
+            }
         }
     }
 

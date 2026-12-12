@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import AVFAudio
 import AVKit
@@ -10,7 +11,11 @@ struct LAAEmployeeCallView: View {
 
     @ObservedObject var calls: LAAEmployeeCallCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Namespace private var callControlsGlass
     @State private var routeLabel = LAAAudioRouteLabel.current()
+
+    private var effectiveReduceMotion: Bool { reduceMotion || forceReduceMotion }
 
     var body: some View {
         ZStack {
@@ -97,14 +102,18 @@ struct LAAEmployeeCallView: View {
     }
 
     @ViewBuilder private func status(_ snapshot: LAAEmployeeCallSnapshot) -> some View {
+        let label = Self.statusText(snapshot)
         VStack(spacing: 4) {
-            Text(verbatim: Self.statusText(snapshot))
+            Text(verbatim: label)
+                .contentTransition(.interpolate)
             if case .failed(let message) = snapshot.phase {
                 Text(verbatim: snapshot.failure?.message ?? message)
                     .laaTextStyle(.note)
                     .multilineTextAlignment(.center)
+                    .transition(.opacity)
             }
         }
+        .animation(LAAGlassMotion.spring(.soft, reduceMotion: effectiveReduceMotion), value: label)
     }
 
     static func statusText(_ snapshot: LAAEmployeeCallSnapshot) -> String {
@@ -131,12 +140,13 @@ struct LAAEmployeeCallView: View {
     }
 
     private func controls(_ snapshot: LAAEmployeeCallSnapshot) -> some View {
-        // One compositing pass for the row of glass controls.
-        ConduitGlassGroup(spacing: 12) {
+        // One single-level LAAKit Liquid Glass cluster for the call dock.
+        LAAGlassClusterScope(spacing: LAASpace.s12) {
             HStack(alignment: .top, spacing: 16) {
                 CallGlassButton(title: Self.controlTitles[0],
                                 symbol: snapshot.muted ? "mic.slash.fill" : "mic.fill",
                                 identifier: "laa.call.mute", accessibilityTitle: snapshot.muted ? "Unmute" : "Mute", selected: snapshot.muted,
+                                glassID: "call.mute", namespace: callControlsGlass,
                                 action: calls.toggleMute)
                     .disabled(!snapshot.phase.isOngoing)
                 if snapshot.usesSystemRoutePicker {
@@ -144,7 +154,8 @@ struct LAAEmployeeCallView: View {
                     VStack(spacing: LAASpacing.x2) {
                         LAAAudioRoutePicker()
                             .frame(width: visual, height: visual)
-                            .modifier(CallGlassCircle(selected: false, destructive: false))
+                            .modifier(CallGlassCircle(selected: false, destructive: false,
+                                                      glassID: "call.speaker", namespace: callControlsGlass))
                             .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
                         Text(verbatim: Self.controlTitles[1]).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
                             .lineLimit(1).minimumScaleFactor(0.8)
@@ -155,14 +166,20 @@ struct LAAEmployeeCallView: View {
                     CallGlassButton(title: Self.controlTitles[1],
                                     symbol: snapshot.speaker ? "speaker.wave.2.fill" : "speaker.fill",
                                     identifier: "laa.call.speaker", accessibilityTitle: "Speaker, \(routeLabel)",
-                                    selected: snapshot.speaker, action: calls.toggleSpeaker)
+                                    selected: snapshot.speaker,
+                                    glassID: "call.speaker", namespace: callControlsGlass,
+                                    action: calls.toggleSpeaker)
                         .disabled(!snapshot.phase.isOngoing)
                 }
                 CallGlassButton(title: Self.controlTitles[2], symbol: "bubble.left.fill",
-                                identifier: "laa.call.chat", action: calls.showChat)
+                                identifier: "laa.call.chat",
+                                glassID: "call.chat", namespace: callControlsGlass,
+                                action: calls.showChat)
                     .disabled(!snapshot.phase.isOngoing)
                 CallGlassButton(title: Self.controlTitles[3], symbol: "phone.down.fill", identifier: "laa.call.end",
-                                destructive: true, action: calls.end)
+                                destructive: true,
+                                glassID: "call.end", namespace: callControlsGlass,
+                                action: calls.end)
             }
             .frame(maxWidth: .infinity)
         }
@@ -176,7 +193,13 @@ private struct CallGlassButton: View {
     var accessibilityTitle: String? = nil
     var selected = false
     var destructive = false
+    var glassID: String? = nil
+    var namespace: Namespace.ID? = nil
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+
+    private var effectiveReduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     var body: some View {
         let visual = LAAType.iconButton.visual * LAAType.platformScale
@@ -185,8 +208,11 @@ private struct CallGlassButton: View {
             VStack(spacing: LAASpacing.x2) {
                 Image(systemName: symbol)
                     .font(.system(size: iconSize, weight: .regular))
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffectsRemoved(effectiveReduceMotion)
                     .frame(width: visual, height: visual)
-                    .modifier(CallGlassCircle(selected: selected, destructive: destructive))
+                    .modifier(CallGlassCircle(selected: selected, destructive: destructive,
+                                              glassID: glassID, namespace: namespace))
                     .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
                 Text(title).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -238,9 +264,18 @@ private struct LAAAudioRoutePicker: UIViewRepresentable {
 }
 
 private struct CallGlassCircle: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.laaForceReduceTransparency) private var forceReduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     let selected: Bool
     let destructive: Bool
+    var glassID: String? = nil
+    var namespace: Namespace.ID? = nil
+
+    private var reduceTransparency: Bool { systemReduceTransparency || forceReduceTransparency }
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     /// `regular`, not `clear`: the call screen sits on the app's paper, where
     /// clear would leave the symbols floating on a flat colour. Only the
@@ -255,13 +290,24 @@ private struct CallGlassCircle: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *), !reduceTransparency {
-            styled(content)
-                .glassEffect(.regular.tint(tint).interactive(), in: Circle())
-                .overlay(border)
+            if let glassID, let namespace {
+                styled(content)
+                    .glassEffect(.regular.tint(tint).interactive(), in: Circle())
+                    .glassEffectID(reduceMotion ? nil : glassID, in: namespace)
+                    .glassEffectTransition(reduceMotion ? .materialize : .matchedGeometry)
+                    .overlay(border)
+                    .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: selected)
+            } else {
+                styled(content)
+                    .glassEffect(.regular.tint(tint).interactive(), in: Circle())
+                    .overlay(border)
+                    .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: selected)
+            }
         } else {
             styled(content)
                 .background(fill, in: Circle())
                 .overlay(border)
+                .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: selected)
         }
     }
 
@@ -270,8 +316,9 @@ private struct CallGlassCircle: ViewModifier {
     }
 
     private var border: some View {
-        Circle().strokeBorder(destructive ? Color.clear : LAAColor.separator, lineWidth: 1)
+        Circle().strokeBorder(destructive ? Color.clear : (contrast == .increased ? LAAColor.text : LAAColor.separator), lineWidth: 1)
             .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -318,32 +365,46 @@ struct LAAInCallBar: View {
     @ObservedObject var calls: LAAEmployeeCallCoordinator
     let profile: String
     let conversationID: String?
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Namespace private var inCallBarGlass
+
+    private var effectiveReduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     var body: some View {
         if let snapshot = calls.snapshot,
            !calls.isShowingCall,
            snapshot.context.profile == profile,
            snapshot.context.conversationID == conversationID {
-            Button(action: calls.showCall) {
-                HStack(spacing: LAASpacing.x2) {
-                    Image(systemName: "phone.fill")
-                    if case .failed = snapshot.phase {
-                        Text(verbatim: "通話を確認してください")
-                    } else {
-                        Text(verbatim: "\(snapshot.context.name) と通話中")
+            LAAGlassClusterScope(spacing: LAASpace.s8) {
+                Button(action: calls.showCall) {
+                    HStack(spacing: LAASpacing.x2) {
+                        Image(systemName: "phone.fill")
+                            .foregroundStyle(LAAColor.link)
+                        if case .failed = snapshot.phase {
+                            Text(verbatim: "通話を確認してください")
+                        } else {
+                            Text(verbatim: "\(snapshot.context.name) と通話中")
+                        }
+                        Spacer()
+                        Text(verbatim: LAACopy.callReturn)
+                            .foregroundStyle(LAAColor.link)
                     }
-                    Spacer()
-                    Text(verbatim: LAACopy.callReturn)
+                    .laaTextStyle(.secondary).fontWeight(.semibold)
+                    .padding(.horizontal, LAASpacing.x4)
+                    .padding(.vertical, LAASpacing.x2)
+                    .frame(minHeight: LAASpacing.minimumTouchTarget)
+                    .foregroundStyle(LAAColor.text)
+                    .laaInteractiveGlass(in: Capsule(), interactive: true, tinted: true, glassID: effectiveReduceMotion ? nil : "call.in-bar", namespace: inCallBarGlass) // laa-design:allow pill Live active-call return banner uses iOS 26 interactive Liquid Glass capsule.
+                    .contentShape(Capsule()) // laa-design:allow pill Hit shape matches Liquid Glass capsule contour.
                 }
-                .laaTextStyle(.secondary).fontWeight(.semibold)
-                .padding(.horizontal, LAASpacing.x4)
-                .padding(.vertical, LAASpacing.x2)
-                .frame(minHeight: LAASpacing.minimumTouchTarget)
-                .foregroundStyle(LAAColors.ink)
-                .background(LAAColors.surface)
-                .contentShape(Rectangle())
+                .buttonStyle(LAATactilePressButtonStyle())
+                .padding(.horizontal, LAASpacing.horizontal)
+                .padding(.vertical, LAASpacing.x1)
+                .accessibilityIdentifier("laa.call.return")
             }
-            .accessibilityIdentifier("laa.call.return")
+            .transition(effectiveReduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: calls.isShowingCall)
         }
     }
 }

@@ -4,10 +4,15 @@ import LAAKit
 
 struct LAAWorkView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Namespace private var workSegmentGlass
     let onRequestSettings: () -> Void
     let embeddedSection: Int?
     /// The Work hub's search on the phone.
     let query: String
+
+    private var effectiveReduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     init(embeddedSection: Int? = nil, onRequestSettings: @escaping () -> Void, query: String = "") {
         self.embeddedSection = embeddedSection
@@ -93,24 +98,38 @@ struct LAAWorkView: View {
     }
 
     private var segmentPicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: LAASpacing.x2) {
-                ForEach(LAACopy.WorkTab.segments.indices, id: \.self) { index in
-                    Button { section = index } label: {
-                        Text(verbatim: LAACopy.WorkTab.segments[index])
-                            .laaTextStyle(.secondary).fontWeight(section == index ? .semibold : .regular)
-                            .foregroundStyle(section == index ? LAAColor.filledButtonText : LAAColor.secondaryText)
-                            .padding(.horizontal, LAASpacing.x3)
-                            .padding(.vertical, LAASpacing.x2)
-                            .background(section == index ? LAAColor.filledButton : LAAColor.subtleSurface,
-                                        in: RoundedRectangle(cornerRadius: LAARadius.selectionChip))
-                            .frame(minHeight: LAASpacing.minimumTouchTarget)
+        LAAGlassClusterScope(spacing: LAASpace.s4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: LAASpacing.x1) {
+                    ForEach(LAACopy.WorkTab.segments.indices, id: \.self) { index in
+                        let selected = section == index
+                        Button {
+                            LAAGlassMotion.perform(.snappy, reduceMotion: effectiveReduceMotion) {
+                                section = index
+                            }
+                        } label: {
+                            Text(verbatim: LAACopy.WorkTab.segments[index])
+                                .laaTextStyle(.secondary).fontWeight(selected ? .semibold : .regular)
+                                .foregroundStyle(selected ? LAAColor.text : LAAColor.secondaryText)
+                                .padding(.horizontal, LAASpacing.x3)
+                                .padding(.vertical, LAASpacing.x2)
+                                .background {
+                                    if selected {
+                                        LAAGlassTravelingLens(id: "work.segment.active", in: workSegmentGlass)
+                                    }
+                                }
+                                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                        }
+                        .buttonStyle(LAATactilePressButtonStyle())
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(section == index ? .isSelected : [])
                 }
+                .padding(LAASpace.s4)
+                // laa-design:allow pill Work hub segment bar uses shared iOS 26 Liquid Glass capsule container.
+                .laaInteractiveGlass(in: Capsule(), interactive: true)
             }
         }
+        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: section)
         .accessibilityIdentifier("work.segment")
     }
 
