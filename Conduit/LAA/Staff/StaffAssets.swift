@@ -39,15 +39,8 @@ enum LAAStaff: String, CaseIterable {
         }
     }
 
-    /// Whether this role has finalized bundled 3D mascot motion/turn assets
-    /// (`docs/laa/assets/staff/<rawValue>/`). Provisional roles (`cmo`, `cpo`,
-    /// `clo`) use monogram placeholders until owner final adoption.
-    var hasAdoptedMascotAssets: Bool {
-        switch self {
-        case .monetDots, .cmo, .cpo, .clo: return false
-        case .monet, .monetUncensored, .cfo, .cto, .cso, .design, .researcher, .reviewer, .argus, .cro: return true
-        }
-    }
+    /// All twelve employees have motion and turn assets. Dots is a text-only channel.
+    var hasAdoptedMascotAssets: Bool { self != .monetDots }
 
     /// The people of one group, in the list's order.
     static func members(of placement: Placement) -> [LAAStaff] { allCases.filter { $0.placement == placement } }

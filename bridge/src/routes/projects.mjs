@@ -39,6 +39,7 @@ import { conditionalJson } from './etag.mjs';
 import { APPROVAL_FIELDS, assertOwnerApprovalUnlocked, changeRequirement, isOwnerApprovalBlocked, isVerifier, mergeAcceptanceUpdates, parseProgressNote, projectRequirements, REQUIREMENT_ID, validVerificationNote } from './project-requirements.mjs';
 import { monetAuthorizer } from './monet.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
+import { suggestProject } from '../sessions/project-suggestion.mjs';
 
 const PROJECT_SCHEMA = 3;
 export const DEFAULT_PROJECT_ID = 'prj_000000000000';
@@ -75,10 +76,10 @@ export function createProjectStore({ file, now = () => Date.now(), onRequirement
   return {
     file,
     get(id) {
-      return all()[id] ?? null;
+      return displayed(all()[id]) ?? null;
     },
     list() {
-      return Object.values(all());
+      return Object.values(all()).map(displayed);
     },
     ensureDefault() {
       const existing = all()[DEFAULT_PROJECT_ID];
@@ -261,6 +262,16 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
     });
   }
 
+  async function suggest({ rawBody }) {
+    const { prompt } = parseObjectBody(rawBody);
+    if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 128 * 1024) {
+      throw badRequest('payload_invalid', 'expected a non-empty prompt up to 128 KiB');
+    }
+    const projectId = await suggestProject(prompt, projects.list());
+    const current = projectId && projects.get(projectId);
+    return { status: 200, data: { projectId: current && !current.archivedAt ? current.id : null } };
+  }
+
   function list({ req }) {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const limit = parseLimit(url.searchParams.get('limit'));
@@ -325,7 +336,7 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
     let reused = false;
     const project = projects.mutate((all) => {
       if (reuseName) {
-        const matches = Object.values(all).filter((item) => !item.archivedAt && item.name === name);
+        const matches = Object.values(all).filter((item) => !item.archivedAt && (item.name === name || displayed(item).name === name));
         if (matches.length > 1) throw conflict('project_ambiguous', 'several active projects use this name; use the ID');
         if (matches.length === 1) { reused = true; return matches[0]; }
       }
@@ -1125,6 +1136,7 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       handler: monetRequirementBatch,
     },
     { method: 'GET', path: '/v1/projects', auth: true, scope: 'sessions:read', handler: list },
+    { method: 'POST', path: '/v1/projects/suggest', auth: true, scope: 'sessions:write', idempotent: false, handler: suggest },
     {
       method: 'POST',
       pattern: /^\/v1\/projects\/(prj_[0-9a-f]{12})\/files$/,
@@ -1161,6 +1173,13 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
 
 // List view: no instruction body, so a phone listing many projects does not
 // download every shared prompt. `GET /v1/projects/{id}` adds `instructions`.
+// Display compatibility for the renamed app only. The owner's stored title,
+// nameSource and rename protections do not change; custom names still win.
+function displayed(project) {
+  return project?.id === 'prj_683aa8941a91' && project.name === 'Console'
+    ? { ...project, name: 'Alstroemeria' } : project;
+}
+
 function view(project) {
   const requirements = projectRequirements(project);
   const completed = requirements.filter((item) => item.status === 'completed').length;
@@ -1169,7 +1188,7 @@ function view(project) {
     progressNote: project.progressNote ?? null,
     requirementSummary: { completed, total, rate: total ? completed / total : null },
     id: project.id,
-    name: project.name,
+    name: displayed(project).name,
     nameSource: project.nameSource,
     defaultProfile: project.defaultProfile ?? null,
     // Legacy metadata only (see the header). Null for every project written

@@ -53,7 +53,12 @@ struct LAAWorkSessionLauncher: View {
     /// The section the model was picked in, where two hold the same profile
     /// (DSH's Orchestrator and Worker, D-33); nil: the first that holds it.
     @State private var pickedHarness: String?
-    @State private var bypass = true
+    private let openedFrom: String
+    @State private var device: String?
+    @State private var choices = LAAWorkLaunchChoices()
+    @State private var resolving = false
+    @State private var resolution: Task<Void, Never>?
+    private var bypass: Bool { choices.bypass }
     @State private var prompt = ""
     @State private var revision: UInt64 = 0
     @State private var promptFocused = false
@@ -78,28 +83,8 @@ struct LAAWorkSessionLauncher: View {
         self.drafts = drafts; self.onCreated = onCreated
         _projects = State(initialValue: projects)
         _options = State(initialValue: options)
-        let resolvedProjectID = LAAWorkSessionProjects.initialID(
-            given: projectID, last: UserDefaults.standard.string(forKey: LAAWorkSessionProjects.lastKey) ?? "", in: projects)
-        _projectID = State(initialValue: resolvedProjectID)
-        var initialProfile = ""
-        var initialFast = false
-        var initialBypass = true
-        if let options {
-            initialBypass = options.defaultMode != "default"
-            if let projDefault = projects.first(where: { $0.id == resolvedProjectID })?.defaultProfile,
-               options.switchingOptions.profiles.contains(where: { $0.id == projDefault }) {
-                initialProfile = projDefault
-            } else {
-                let rawLast = UserDefaults.standard.string(forKey: LAAWorkModelPreferences.lastKey) ?? ""
-                let last = LAAWorkModelPreferences.decode("[\(rawLast)]").first
-                let initial = LAAWorkModelSelection.initialDefaultProfile(in: options, last: last)
-                initialProfile = initial.profile
-                initialFast = initial.fast
-            }
-        }
-        _profile = State(initialValue: initialProfile)
-        _fast = State(initialValue: initialFast)
-        _bypass = State(initialValue: initialBypass)
+        openedFrom = projectID
+        _projectID = State(initialValue: projectID)
     }
 
     private var chosenProject: LAAWorkProject? {
@@ -119,10 +104,12 @@ struct LAAWorkSessionLauncher: View {
         return LAAWorkDrafts.activePendingAll(drafts, key: key)
     }
     private var activePhase: LAAWorkSubmissionPhase? {
-        submissions.hasActivePhase(for: activeRequests.map(\.id)) ?? (starting ? .submitting : nil)
+        submissions.hasActivePhase(for: activeRequests.map(\.id)) ?? (starting || resolving ? .submitting : nil)
     }
     private var canStart: Bool {
-        selected != nil && selected?.available != false && chosenProject != nil && !starting && !drafts.persistenceFailed
+        device != nil && device == bridge.deviceID && selected != nil && selected?.available != false
+            && (chosenProject != nil || (projectID.isEmpty && !projects.isEmpty))
+            && !starting && !resolving && !drafts.persistenceFailed
             && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -130,27 +117,26 @@ struct LAAWorkSessionLauncher: View {
         NavigationStack {
             Form {
                 if !pendingRequests.isEmpty {
-                    pendingSection
+                    pendingSection.listRowBackground(LAAColor.surface)
                 }
-                projectSection
-                modelSection
-                requestSection
+                projectSection.listRowBackground(LAAColor.surface)
+                modelSection.listRowBackground(LAAColor.surface)
+                requestSection.listRowBackground(LAAColor.surface)
             }
+            .disabled(starting || resolving || device == nil)
             .safeAreaInset(edge: .bottom, spacing: 0) { startBar }
             .scrollContentBackground(.hidden)
             .background(LAAColor.background)
-            .listRowBackground(LAAColor.surface)
             .laaTextStyle(.body)
             .foregroundStyle(LAAColor.text)
             .tint(LAAColor.link)
             .navigationTitle(Text(verbatim: "New Session"))
             .toolbar {
                 LAAChromeToolbarItem {
-                    LAACloseButton { dismiss() }.accessibilityIdentifier("work.session.launcher.close")
+                    LAACloseButton { resolution?.cancel(); dismiss() }.accessibilityIdentifier("work.session.launcher.close")
                 }
             }
         }
-        .onChange(of: projectID) { _, _ in applyProjectDefault() }
         .onChange(of: prompt) { _, value in saveDraft(value) }
         .sheet(isPresented: $creatingProject, onDismiss: { Task { await adoptCreatedProject() } }) {
             LAAWorkProjectEditor(project: nil, canEditInstructions: true, drafts: drafts).environmentObject(bridge)
@@ -162,7 +148,7 @@ struct LAAWorkSessionLauncher: View {
                 placeholder: "Request",
                 programmaticRevision: revision,
                 fieldIdentifier: "work.launch.composer.fullEditor.field",
-                enabled: !starting && !drafts.persistenceFailed,
+                enabled: !starting && !resolving && !drafts.persistenceFailed,
                 onUserEdit: { _ in },
                 onCollapse: { fullEditor = false },
                 canSubmitFromReturn: canStart,
@@ -181,20 +167,25 @@ struct LAAWorkSessionLauncher: View {
             .tint(LAAColor.link)
         }
         .tint(LAAColor.link)
-        .interactiveDismissDisabled(starting)
+        .interactiveDismissDisabled(starting || resolving)
+        .onDisappear { resolution?.cancel() }
         .task(id: bridge.revision) {
-            if let key { revision &+= 1; prompt = drafts.draft(for: key).text }
-            if let refreshed = try? await LAAWorkOptionsStore.read(bridge) { options = refreshed }
-            applyInitialModel()
-            // Opened before the list had its projects: read them here, so the
-            // required choice is never empty for want of a read.
-            if LAAWorkSessionProjects.choices(projects).isEmpty,
-               let loaded: [LAAWorkProject] = try? await LAAWorkPaging.all(bridge, "/v1/projects") {
-                projects = loaded
-                if chosenProject == nil {
-                    projectID = LAAWorkSessionProjects.initialID(given: projectID, last: lastProject, in: loaded)
-                }
+            guard let paired = bridge.deviceID else { device = nil; return }
+            if device != paired {
+                if device != nil { projects = []; options = nil }
+                device = paired
+                choices = .load(paired)
+                projectID = choices.projectID(openedFrom: openedFrom)
+                if let key { revision &+= 1; prompt = drafts.draft(for: key).text }
+                restoreModel()
             }
+            async let refreshed = try? LAAWorkOptionsStore.read(bridge)
+            if let loaded: [LAAWorkProject] = try? await LAAWorkPaging.all(bridge, "/v1/projects"),
+               !Task.isCancelled, device == paired { projects = loaded }
+            let configuration = await refreshed
+            guard !Task.isCancelled, device == paired, !starting, !resolving else { return }
+            if let configuration { options = configuration }
+            restoreModel()
             if let key, !LAAWorkDrafts.unknownPendingAll(drafts, key: key).isEmpty {
                 _ = await submissions.reconcilePersistedLaunches(key: key, drafts: drafts, transport: .live(bridge))
             }
@@ -218,8 +209,12 @@ struct LAAWorkSessionLauncher: View {
     private var projectSection: some View {
         Section {
             Menu {
+                Toggle(isOn: Binding(get: { projectID.isEmpty }, set: { if $0 { chooseProject("") } })) {
+                    Text(verbatim: "自動選択")
+                }
+                .accessibilityIdentifier("work.launch.project.auto")
                 ForEach(LAAWorkSessionProjects.choices(projects)) { item in
-                    Toggle(isOn: Binding(get: { item.id == projectID }, set: { if $0 { projectID = item.id } })) {
+                    Toggle(isOn: Binding(get: { item.id == projectID }, set: { if $0 { chooseProject(item.id) } })) {
                         Text(verbatim: item.name)
                     }
                     .accessibilityIdentifier("work.launch.project.\(item.id)")
@@ -232,10 +227,10 @@ struct LAAWorkSessionLauncher: View {
                 }
             } label: {
                 HStack(spacing: LAASpacing.x2) {
-                    Image(systemName: "folder")
-                        .foregroundStyle(chosenProject == nil ? LAAColor.attention : LAAColor.secondaryText)
-                    Text(verbatim: chosenProject?.name ?? "Choose Project")
-                        .foregroundStyle(chosenProject == nil ? LAAColor.attention : LAAColor.text)
+                    Image(systemName: projectID.isEmpty ? "wand.and.stars" : "folder")
+                        .foregroundStyle(LAAColor.secondaryText)
+                    Text(verbatim: chosenProject?.name ?? (projectID.isEmpty ? "自動選択" : "選び直してください"))
+                        .foregroundStyle(LAAColor.text)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: LAASpacing.x2)
                     Image(systemName: "chevron.up.chevron.down")
@@ -247,13 +242,13 @@ struct LAAWorkSessionLauncher: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(verbatim: "Project"))
-            .accessibilityValue(Text(verbatim: chosenProject?.name ?? "None"))
+            .accessibilityValue(Text(verbatim: chosenProject?.name ?? (projectID.isEmpty ? "自動選択" : "未選択")))
             .accessibilityIdentifier("work.launch.project")
         } header: {
             Text(verbatim: "Project")
         } footer: {
-            if chosenProject == nil {
-                Text(verbatim: "セッションはプロジェクトの中に作ります。プロジェクトを選んでください。")
+            if chosenProject == nil && !projectID.isEmpty {
+                Text(verbatim: "前の案件を選べません。別のプロジェクトを選んでください。")
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.secondaryText)
                     .accessibilityIdentifier("work.launch.project.required")
@@ -319,6 +314,14 @@ struct LAAWorkSessionLauncher: View {
                                     label: saved ? "お気に入りから外す" : "お気に入りに登録", identifier: "work.launch.favorite",
                                     tint: saved ? LAAColor.decorativeTan : LAAColor.secondaryText, action: toggleFavorite)
                     .disabled(selected == nil)
+                LAAChromeIconButton(systemName: bypass ? "lock.open.fill" : "lock.fill",
+                                    label: bypass ? "確認なしで実行" : "操作ごとに確認",
+                                    identifier: "work.launch.bypass",
+                                    tint: bypass ? LAAColor.link : LAAColor.secondaryText) {
+                    choices.bypass.toggle(); saveChoices()
+                }
+                .accessibilityValue(Text(verbatim: bypass ? "オン" : "オフ"))
+                .accessibilityHint(Text(verbatim: bypass ? "操作ごとに確認に切り替えます" : "確認なしで実行に切り替えます"))
             }
 
             if !favorites.isEmpty {
@@ -331,12 +334,6 @@ struct LAAWorkSessionLauncher: View {
                     .foregroundStyle(LAAColor.secondaryText)
                     .accessibilityIdentifier("work.launch.muse.note")
             }
-
-            Toggle(isOn: $bypass) {
-                Text(verbatim: "確認なしで実行")
-            }
-            .toggleStyle(.laaLiquidGlass)
-            .accessibilityIdentifier("work.launch.bypass")
         }
     }
 
@@ -356,7 +353,7 @@ struct LAAWorkSessionLauncher: View {
                     text: $prompt,
                     isFocused: $promptFocused,
                     measuredHeight: $promptHeight,
-                    enabled: !starting && !drafts.persistenceFailed,
+                    enabled: !starting && !resolving && !drafts.persistenceFailed,
                     onPastedImage: { _ in promptWarning = "この入力欄では画像を添付できません。" },
                     onPastedImageError: { _ in promptWarning = "画像を追加できません。" },
                     editorIdentity: promptEditorIdentity,
@@ -452,7 +449,7 @@ struct LAAWorkSessionLauncher: View {
         guard let loaded: [LAAWorkProject] = try? await LAAWorkPaging.all(bridge, "/v1/projects") else { return }
         let made = LAAWorkSessionProjects.created(before: projects, after: loaded)
         projects = loaded
-        if let made { projectID = made.id }
+        if let made { chooseProject(made.id) }
     }
 
     private var favoriteChips: some View {
@@ -461,7 +458,7 @@ struct LAAWorkSessionLauncher: View {
                 ForEach(favorites) { item in
                     let profileItem = options?.profiles.first { $0.id == item.profile }
                     Button {
-                        profile = item.profile; fast = item.fast; remember()
+                        profile = item.profile; fast = item.fast && profileItem?.fast == true; pickedHarness = nil; remember()
                     } label: {
                         Text(verbatim: profileItem.map { LAAWorkSessionStyle.profileLabel($0, fast: item.fast) } ?? item.profile)
                             .laaTextStyle(.secondary).fontWeight(item == current ? .semibold : .regular)
@@ -490,24 +487,39 @@ struct LAAWorkSessionLauncher: View {
         return true
     }
 
-    private func applyInitialModel() {
-        guard profile.isEmpty, let options else { return }
-        if applyProjectDefault() {
-            bypass = options.defaultMode != "default"
+    private func chooseProject(_ id: String) {
+        projectID = id; choices.project = id; error = nil
+        saveChoices()
+        if choices.model == nil { restoreModel() }
+    }
+
+    private func saveChoices() {
+        guard let device, bridge.deviceID == device else { return }
+        choices.save(device)
+    }
+
+    private func restoreModel() {
+        guard let options else { profile = ""; return }
+        if let model = choices.model {
+            guard options.profiles.contains(where: model.matches) else {
+                profile = ""; fast = false
+                error = "前のモデルの利用条件が変わりました。選び直してください。"; return
+            }
+            profile = model.id; fast = model.fast; pickedHarness = model.harness
             return
         }
+        if applyProjectDefault() { return }
         let last = LAAWorkModelPreferences.decode("[\(lastRaw)]").first
         // DeepSeek, On Hold, and API/metered seats are chosen by hand each time:
         // they never become New Session's starting default (owner, 2026-11-29 / 2026-12-05).
         let initial = LAAWorkModelSelection.initialDefaultProfile(in: options, last: last)
         profile = initial.profile
         fast = initial.fast
-        bypass = options.defaultMode != "default"
     }
 
     @discardableResult private func applyProjectDefault() -> Bool {
         guard !starting, let id = projects.first(where: { $0.id == projectID })?.defaultProfile else { return false }
-        guard options?.switchingOptions.profiles.contains(where: { $0.id == id }) == true else {
+        guard options?.profiles.contains(where: { $0.id == id && $0.available != false && !LAAWorkModelSelection.metered($0) && $0.onHold != true }) == true else {
             profile = ""; fast = false
             error = "プロジェクトの既定モデルは現在選べません。別のモデルを選んでください。"
             return true
@@ -520,12 +532,9 @@ struct LAAWorkSessionLauncher: View {
     /// nearest (LAAEffort.carried).
     private func chooseModel(_ model: LAAWorkModelSelection.Model, in group: LAAWorkModelSelection.HarnessGroup? = nil) {
         guard let next = LAAWorkModelSelection.profile(switchingTo: model, from: selected) else { return }
-        choose(next.id)
         pickedHarness = group?.id
-        if let group, next.fastHarness != nil {
-            fast = group.fast && next.fast
-            remember()
-        }
+        if let group, next.fastHarness != nil { fast = group.fast && next.fast }
+        choose(next.id)
     }
 
     private func choose(_ id: String) {
@@ -535,7 +544,11 @@ struct LAAWorkSessionLauncher: View {
     }
 
     private func remember() {
-        guard let selected, LAAWorkModelSelection.isAllowedInitialDefault(selected) else { return }
+        guard let selected else { return }
+        error = nil
+        choices.model = .init(selected, fast: fast, harness: pickedHarness)
+        saveChoices()
+        guard LAAWorkModelSelection.isAllowedInitialDefault(selected) else { return }
         let text = LAAWorkModelPreferences.encode([current])
         lastRaw = String(text.dropFirst().dropLast())
     }
@@ -555,8 +568,35 @@ struct LAAWorkSessionLauncher: View {
         if !drafts.save(ComposerDraft(text: text, attachments: []), for: key) { error = "下書きを端末に保存できませんでした。" }
     }
 
+    private struct Suggestion: Decodable { let projectId: String? }
+
     private func start() {
-        guard canStart, let key, let selected, let project = chosenProject else { return }
+        guard canStart else { return }
+        if let chosenProject { submit(to: chosenProject); return }
+        // Resolve once, on Start only. The durable submission includes the
+        // resulting ID; retries never ask the classifier a second time.
+        let request = prompt
+        resolving = true; error = nil
+        resolution = Task { @MainActor in
+            defer { resolving = false }
+            do {
+                let body = try JSONEncoder().encode(["prompt": request])
+                let reply: LAABridgeResponse<Suggestion> = try await bridge.request(
+                    method: "POST", path: "/v1/projects/suggest", jsonBody: body, timeout: 4)
+                guard !Task.isCancelled, request == prompt, projectID.isEmpty else { return }
+                guard let id = reply.data.projectId, let match = projects.first(where: { $0.id == id && !$0.isArchived }) else {
+                    error = "案件を特定できません。プロジェクトを選んでください。"; return
+                }
+                resolving = false
+                submit(to: match)
+            } catch {
+                if !Task.isCancelled { self.error = "自動選択できません。プロジェクトを選んでください。" }
+            }
+        }
+    }
+
+    private func submit(to project: LAAWorkProject) {
+        guard canStart, let key, let selected else { return }
         error = nil
         lastProject = project.id
         let request = Request(requestId: UUID().uuidString.lowercased(), profile: selected.id, prompt: prompt,
@@ -568,7 +608,7 @@ struct LAAWorkSessionLauncher: View {
                                                independentLaunch: true) else {
             error = "開始前に依頼を端末へ保存できませんでした。"; return
         }
-        remember()
+        starting = true
         revision &+= 1; prompt = ""
         LAASendEffect.trigger(id: item.id, reduceMotion: reduceMotion)
         Task { await perform(item) }
@@ -578,6 +618,7 @@ struct LAAWorkSessionLauncher: View {
         starting = true
         defer { starting = false }
         let outcome = await submissions.submitCreate(item, drafts: drafts, transport: .live(bridge))
+        if case .confirmed = outcome, let device, bridge.deviceID == device { choices.consume(device) }
         applyCreateOutcome(outcome)
     }
 

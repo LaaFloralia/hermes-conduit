@@ -1,6 +1,14 @@
 // Unconditional pin-protection helpers shared across Bridge session, daemon,
 // lifecycle, flow, and task-dispatch layers.
 
+// Tasks launched on the owner's phone also have a device ID. Only a manual
+// New Session is kept after review; legacy staff dispatches have reserved keys.
+export function isManualSession(row) {
+  if (row?.parentId) return false;
+  if (typeof row?.manualSession === 'boolean') return row.manualSession;
+  return String(row?.createdBy ?? '').startsWith('dev_') && !/^(?:task|orch)-/.test(row?.requestId ?? '');
+}
+
 export const PIN_LABEL = 'laa.pinned';
 const FALSEY_PIN_VALUES = new Set(['', '0', 'false', 'no', 'off', 'none']);
 
