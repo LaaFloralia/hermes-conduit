@@ -12,6 +12,7 @@
 // client re-reads instead of assuming it saw everything.
 
 import { sessionRefItem } from '../refs/items.mjs';
+import { readReviewerStatus } from '../supervisor-status.mjs';
 import { conditionalJson, etagForJson } from './etag.mjs';
 import { parseObjectBody } from './state-file.mjs';
 
@@ -48,7 +49,7 @@ export function sessionsEtag(data, nowMs) {
   return etagForJson({ body: stable, bucket: Math.floor(nowMs / SESSION_ETAG_BUCKET_MS) });
 }
 
-export function createSessionRoutes({ sessions, sessionOptions, refs = null, daemon = null, now = () => Date.now() }) {
+export function createSessionRoutes({ sessions, sessionOptions, supervisorFile, refs = null, daemon = null, now = () => Date.now() }) {
   function refItem(record) {
     return sessionRefItem(record, refs?.refFor);
   }
@@ -233,6 +234,9 @@ export function createSessionRoutes({ sessions, sessionOptions, refs = null, dae
     { method: 'POST', pattern: /^\/v1\/sessions\/(ses_[0-9a-f]{16})\/reply$/, auth: true, scope: 'sessions:write', idempotent: true, handler: reply },
     { method: 'POST', pattern: /^\/v1\/sessions\/(ses_[0-9a-f]{16})\/quick-reply$/, auth: true, scope: 'sessions:write', idempotent: true, handler: async ({ params, rawBody }) => ({ status: 200, data: await sessions.quickReply({ id: params[0], body: parseObjectBody(rawBody) }) }) },
     { method: 'GET', path: '/v1/sessions', auth: true, scope: 'sessions:read', handler: list },
+    // Separate from list ETags: a review can start/finish without a row change.
+    { method: 'GET', path: '/v1/sessions/reviewer', auth: true, scope: 'sessions:read',
+      handler: async () => ({ status: 200, data: await readReviewerStatus(supervisorFile, now) }) },
     // The delegation path could not be started at all (wrapper missing, spawn
     // refused, its state lock is busy, or its caller check timed out before any write), so nothing
     // ran: the same request and key may run again. Without the release a

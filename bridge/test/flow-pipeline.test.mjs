@@ -844,6 +844,21 @@ test('onMonetEvent fires once for new monet session.returned events and createSu
   pipeline.onTransition({ previous: 'running', current: session });
   assert.equal(seen.length, 1);
 
+  // The first wake sees a pending Monet inbox item. Only the acknowledged
+  // return may now be triaged by Veritas, once even on verdict replay.
+  await pipeline.applyVerdict(ev1.id, { verdict: 'noted' });
+  await pipeline.applyVerdict(ev1.id, { verdict: 'noted' });
+  assert.deepEqual(seen.slice(1), [{ id: ev1.id, kind: 'review.ready' }]);
+  const digest = { ...session, id: 'ses_0000000000000002', delegate: { origin: 'local-fixture' } };
+  const ev2 = pipeline.onTransition({ previous: 'running', current: digest });
+  assert.equal(ev2.handler, 'digest');
+  assert.equal(ev2.state, 'acked');
+  pipeline.onTransition({ previous: 'running', current: digest });
+  for (const [index, guard] of [{ favorite: true }, { stopRequestedAt: 'now' }, { paused: true }].entries()) {
+    pipeline.onTransition({ previous: 'running', current: { ...digest, id: `ses_000000000000000${index + 3}`, ...guard } });
+  }
+  assert.deepEqual(seen.slice(2), [{ id: ev2.id, kind: 'review.ready' }]);
+
   // createSupervisorWaker invokes monet_supervisor.py fast-wake at most once per minIntervalMs.
   const spawned = [];
   const fakeSpawn = (cmd, args, opts) => {

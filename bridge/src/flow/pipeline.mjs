@@ -1065,6 +1065,17 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     return reqMatch;
   }
 
+  // Before acknowledgement the supervisor must leave this Session alone. A
+  // digest is born acknowledged; otherwise signal only after acceptance. This
+  // is a debounced wake, not another inbox item, verdict or direct dispatch.
+  function wakeReview(event, row) {
+    if (!row || !['session.returned', 'session.error'].includes(event.kind)
+      || row.favorite || isPinnedLabel(row.labels) || row.stopRequestedAt || row.pausedAt || row.paused
+      || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt || row.parentId || row.routine
+      || isSessionBusy(row) || decisions?.hasOpen?.(row)) return;
+    try { onMonetEvent?.({ id: event.id, kind: 'review.ready' }); } catch { /* The periodic sweep remains authoritative. */ }
+  }
+
   // Decide who consumes a session event and attach what links it to a requirement.
   function offerSession(input, row) {
     if (input.kind === 'session.returned' && isSessionCapacityWaiting(row)) return { event: null, created: false };
@@ -1083,6 +1094,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       linked = { requirementId: requirement?.id ?? null, ...(matchedFollowup ? { followupId: matchedFollowup.id } : {}), handler: verify ? 'monet' : 'digest' };
     }
     const { event, created } = inbox.offer({ ...input, ...linked });
+    if (created && event.handler === 'digest') wakeReview(event, row);
     if (hit?.role === 'package' && (hit.pkg.state === 'stopped' || hit.pkg.state === 'waived')) {
       if (created && event.state === 'new') {
         const note = hit.pkg.state === 'waived' ? '免除済みの作業包のため記録のみ' : '停止済みの作業包のため記録のみ';
@@ -1290,6 +1302,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       await archiveSessionSafe(session.id, 'package_verified', { requireCompleteGate: true, flow: freshFlow, pkg: freshPkg, event, verdictNote: patch.note });
       inbox.annotate(id, { handler: 'monet', packet: { verification: summary } });
       inbox.ack(id, { verdict: 'verified', note: chars(`機械検証で全項目合格（${evidence.contentHash.slice(0, 12)}）`, 200) }, { by: CODE_VERIFIER });
+      wakeReview(event, session);
       if (flow) await run(flow.id);
       await settle();
       return;
@@ -1787,6 +1800,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       ...(result.decisionId ? { decisionId: result.decisionId } : {}),
       ...(verdict.residualDisposition ? { residualDisposition: verdict.residualDisposition } : {}),
     }, { by: verdict.by === 'reviewer' ? 'reviewer' : 'monet' });
+    if (isSession && !pkg?.stoppedAt && ['verified', 'noted'].includes(effective) && verdict.by !== 'reviewer') {
+      wakeReview(acked.event, session);
+    }
     if (result.decisionId) { scan(); await consume(); }
     if (flow) await run(flow.id);
     const reports = await settle({ caller });

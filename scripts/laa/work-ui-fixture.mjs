@@ -979,6 +979,11 @@ const api = createLaneFixtureServer(async (req, res) => {
         stale: false, estimated: false, expired: false },
     ], nextCursor: null, fetchedAt: at(1) });
   }
+  if (path === '/v1/sessions/reviewer') return send(res, 200, {
+    state: 'running', open: 3, deferred: 1, batchSize: 1, checkedAt: at(1), lastArchivedAt: at(8),
+    events: [{ kind: 'started', at: at(1), count: 1 }, { kind: 'finished', at: at(7), count: 1 },
+      { kind: 'archived', at: at(8), count: 1 }, { kind: 'started', at: at(9), count: 1 }],
+  });
   if (path === '/v1/sessions') {
     const archived = url.searchParams.get('archived') === 'only';
     return send(res, 200, { items: sessions.filter((s) => Boolean(s.archivedAt) === archived), nextCursor: null });

@@ -48,12 +48,12 @@ function harness(t, { acceptance, gate = 'inline', enabled = true } = {}) {
     : gate;
   const pipeline = createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, runners, config, verifyGate,
     onMonetEvent: (event) => calls.wake.push(event), now });
-  const returns = () => {
+  const returns = ({ resume = true } = {}) => {
     clock.now += 1000;
     const row = rows.get(S);
     Object.assign(row, { phase: 'awaiting_review', attentionTimestamp: iso() });
     const event = pipeline.onTransition({ previous: 'running', current: structuredClone(row) });
-    row.phase = 'running';
+    if (resume) row.phase = 'running';
     return event;
   };
   return { dir, clock, inbox, calls, pipeline, returns, requirement, read: () => projectRequirements(projects.get(P))[0] };
@@ -61,7 +61,7 @@ function harness(t, { acceptance, gate = 'inline', enabled = true } = {}) {
 
 test('all mechanical checks pass: requirement completed by code, no Monet turn, no message', async (t) => {
   const h = harness(t, { acceptance: [{ id: 'a1', text: 'テストが通る', check: 'true' }, { id: 'a2', text: 'ファイルがある', check: 'test -d /' }] });
-  const event = h.returns();
+  const event = h.returns({ resume: false });
   assert.equal(h.inbox.get(event.id).handler, 'verify');
   await h.pipeline.idle();
   const after = h.inbox.get(event.id);
@@ -74,6 +74,14 @@ test('all mechanical checks pass: requirement completed by code, no Monet turn, 
   assert.equal(req.verifiedBy, CODE_VERIFIER);
   assert.deepEqual(req.acceptance.map((item) => item.status), ['passed', 'passed']);
   assert.deepEqual(h.calls.send, []);
+  assert.deepEqual(h.calls.wake, [{ id: event.id, kind: 'review.ready' }]);
+});
+
+test('no review wake if the worker resumed during verification', async (t) => {
+  const h = harness(t, { acceptance: [{ id: 'a1', text: 'OK', check: 'exit 0' }] });
+  const event = h.returns();
+  await h.pipeline.idle();
+  assert.equal(h.inbox.get(event.id).state, 'acked');
   assert.deepEqual(h.calls.wake, []);
 });
 

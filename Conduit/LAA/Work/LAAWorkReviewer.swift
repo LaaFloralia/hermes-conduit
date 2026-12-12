@@ -1,0 +1,136 @@
+#if LAA_BUILD
+import LAAKit
+import SwiftUI
+
+/// Review changes independently of the Sessions list's conditional GET.
+struct LAAWorkReviewer: View {
+    @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.laaDesktop) private var desktop
+    @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaWindowOnScreen) private var onScreen
+    @State private var snapshot: LAAReviewerSnapshot?
+    @State private var loading = true
+    @State private var showingActivity = false
+
+    private var visible: Bool {
+        bridge.status == .paired && tabActive && LAAAppActivityState.shouldPoll(
+            scenePhase: phase, isOnScreen: onScreen, desktop: desktop)
+    }
+
+    private var summary: String { snapshot?.summary ?? (loading ? "Checking…" : "Status unavailable") }
+
+    private var mark: LAAWorkStatus {
+        switch snapshot?.state {
+        case "running": .running
+        case "stale", "unavailable": .error
+        case "disabled": .stopped
+        case "limited": .decision
+        default: .waiting
+        }
+    }
+
+    var body: some View {
+        Button { showingActivity = true } label: {
+            HStack(spacing: LAASpace.s8) {
+                LAAStaffThinkingBadge(profile: "laa-reviewer")
+                Text(verbatim: LAAStaff.reviewer.name).laaTextStyle(.body).foregroundStyle(LAAColor.text)
+                Spacer(minLength: LAASpace.s4)
+                LAAWorkStatusMark(status: mark).accessibilityHidden(true)
+                Text(verbatim: summary).laaTextStyle(.secondary).monospacedDigit()
+                    .foregroundStyle(LAAColor.link).multilineTextAlignment(.trailing)
+            }
+            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: "Veritas · Reviewer activity"))
+        .accessibilityValue(Text(verbatim: summary))
+        .accessibilityIdentifier("work.sessions.reviewer")
+        .sheet(isPresented: $showingActivity) {
+            LAAReviewerActivity(snapshot: snapshot, summary: summary).laaSheetSize(.form)
+        }
+        .task(id: "\(bridge.revision)-\(visible)") {
+            snapshot = nil
+            loading = true
+            guard visible else { return }
+            while !Task.isCancelled {
+                let next: LAAReviewerSnapshot? = try? await bridge.read("/v1/sessions/reviewer")
+                guard !Task.isCancelled else { return }
+                if next != snapshot { snapshot = next }
+                loading = false
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            }
+        }
+    }
+}
+
+private struct LAAReviewerActivity: View {
+    let snapshot: LAAReviewerSnapshot?
+    let summary: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s16) {
+            HStack(spacing: LAASpace.s12) {
+                LAAStaffThinkingBadge(profile: "laa-reviewer", size: LAASpace.s48)
+                VStack(alignment: .leading, spacing: LAASpace.s4) {
+                    Text(verbatim: LAAStaff.reviewer.name).laaTextStyle(.heading).foregroundStyle(LAAColor.text)
+                    Text(verbatim: "Reviewer · \(summary)").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                }
+                Spacer(minLength: 0)
+                LAACloseButton { dismiss() }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: LAASpace.s12) {
+                    if let snapshot {
+                        if let checked = snapshot.checkedAt {
+                            let counts = snapshot.open.map { " · \($0) open · \(snapshot.deferred ?? 0) deferred" } ?? ""
+                            detail("Queue at \(LAAWorkPresentation.date(checked))\(counts)")
+                        }
+                        if let last = snapshot.lastArchivedAt, !snapshot.events.contains(where: { $0.kind == "archived" }) {
+                            detail("Last archive · \(LAAWorkPresentation.date(last))")
+                        }
+                        ForEach(snapshot.events) { event in
+                            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                            LAAReviewerEventRow(event: event)
+                        }
+                        if snapshot.events.isEmpty && snapshot.checkedAt != nil { detail("No recent activity") }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(LAASpace.s24)
+        .background(LAAColor.background)
+    }
+
+    private func detail(_ text: String) -> some View {
+        Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+    }
+}
+
+private struct LAAReviewerEventRow: View {
+    let event: LAAReviewerSnapshot.Event
+
+    private var status: LAAWorkStatus {
+        switch event.kind {
+        case "archived": .done
+        case "timeout", "failed", "launch_failed": .error
+        default: .waiting
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: LAASpace.s12) {
+            LAAWorkStatusMark(status: status).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                Text(verbatim: event.title).laaTextStyle(.body).foregroundStyle(LAAColor.text)
+                Text(verbatim: LAAWorkPresentation.date(event.at)).laaTextStyle(.secondary)
+                    .monospacedDigit().foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+#endif

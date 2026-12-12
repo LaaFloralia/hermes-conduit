@@ -816,6 +816,48 @@ struct LAAWorkTask: Decodable, Identifiable, Hashable {
     let updatedAt: String?
     let description: String?
 }
+/// A worker exit is activity, not proof that a Session was accepted or archived.
+struct LAAReviewerSnapshot: Decodable, Equatable {
+    struct Event: Decodable, Equatable, Identifiable {
+        let at: String
+        let kind: String
+        let count: Int
+        var id: String { "\(at):\(kind)" }
+        var title: String {
+            switch kind {
+            case "started": "Review started · \(count)"
+            case "archived": "Archived · \(count)"
+            case "finished": "Review run ended"
+            case "timeout": "Review timed out"
+            case "launch_failed": "Could not start"
+            case "failed": "Review interrupted"
+            default: "Unknown activity"
+            }
+        }
+    }
+
+    let state: String
+    let open: Int?
+    let deferred: Int?
+    let batchSize: Int?
+    let checkedAt: String?
+    let lastArchivedAt: String?
+    let events: [Event]
+
+    var summary: String {
+        switch state {
+        case "running": batchSize.map { "Reviewing · \($0)" } ?? "Reviewing"
+        case "idle": "Idle"
+        case "queued": open.map { "In queue · \($0)" } ?? "In queue"
+        case "deferred": "Retry pending"
+        case "limited": "At capacity"
+        case "disabled": "Off"
+        case "stale": "Update overdue"
+        default: "Status unavailable"
+        }
+    }
+}
+
 enum LAAWorkPresentation {
     static func japanese(_ text: String) -> String { text }
 

@@ -26,6 +26,12 @@ test('sessionDisposition: never archives on self-report, continuous, residual, o
   assert.equal(sessionDisposition(manual).action, 'keep');
   assert.equal(sessionDisposition(manual, reviewed).action, 'archive');
   assert.equal(sessionDisposition(manual, reviewed).reason, 'verified_closure');
+  const failed = { ...manual, phase: 'error', daemonStatus: 'error' };
+  assert.equal(sessionDisposition(failed).reason, 'owner_session_error');
+  assert.equal(sessionDisposition(failed, reviewed).action, 'review_required');
+  for (const guard of [{ favorite: true }, { stopRequestedAt: 'now' }, { paused: true }]) {
+    assert.equal(sessionDisposition({ ...failed, ...guard }, reviewed).action, 'keep');
+  }
   assert.equal(sessionDisposition(manual, { ...reviewed, hasReviewerVerdict: false }).action, 'review_required');
   assert.equal(sessionDisposition(manual, { slipText: '【完了】照合済み' }).action, 'review_required');
   assert.equal(sessionDisposition(manual, { ...reviewed, slipText: '【完了】照合済み' }).action, 'archive');

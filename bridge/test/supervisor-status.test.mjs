@@ -29,6 +29,54 @@ async function rig(t, now = () => checked) {
   return { api, path: join(api.dir, 'supervisor-status.json') };
 }
 
+test('Reviewer reports actual work, not just an idle supervisor or a successful CLI exit', async (t) => {
+  let now = checked;
+  const { api, path } = await rig(t, () => now);
+  const file = join(api.dir, 'reviewer-status.json');
+  const url = '/v1/sessions/reviewer';
+  const token = await api.token(['sessions:read']);
+  const read = async () => (await api.request(url, { token })).body.data;
+  assert.equal((await api.request(url)).status, 401);
+  assert.equal((await api.request(url, { token: await api.token(['projects:read']) })).status, 403);
+  writeFileSync(path, JSON.stringify(fixture()));
+  assert.deepEqual(await read(), { state: 'unavailable', events: [] });
+  const at = new Date(checked).toISOString();
+  const data = { schema: 'laa.reviewer-status.v1', gate: 'ready', checkedAt: at, open: 2, deferred: 1,
+    packet: secret, events: [{ kind: 'finished', at, count: 1, stdout: secret }, { kind: secret, at, count: 1 }] };
+  const save = (patch) => writeFileSync(file, JSON.stringify({ ...data, ...patch }));
+  save({});
+  assert.deepEqual(await read(), { state: 'queued', checkedAt: at, open: 2, deferred: 1,
+    events: [{ kind: 'finished', at, count: 1 }] });
+  save({ open: 0, deferred: 0 });
+  assert.equal((await read()).state, 'idle');
+  save({ deferred: 2 });
+  assert.equal((await read()).state, 'deferred');
+  for (const gate of ['disabled', 'limited', 'unavailable']) {
+    save({ gate });
+    assert.equal((await read()).state, gate);
+  }
+  save({ workerUntil: new Date(deadline).toISOString(), batchSize: 1, lastArchivedAt: at });
+  const running = await read();
+  assert.equal(running.state, 'running');
+  assert.equal(running.batchSize, 1);
+  assert.equal(running.lastArchivedAt, at);
+  assert.equal(JSON.stringify(running).includes(secret), false);
+  now = deadline;
+  assert.equal((await read()).state, 'stale');
+  assert.equal((await read()).open, undefined);
+  now += 20 * 60_000;
+  save({});
+  assert.equal((await read()).state, 'stale');
+  for (const invalid of [{ checkedAt: secret }, { deferred: 3 }, { gate: secret }, { open: -1 }]) {
+    save(invalid);
+    assert.deepEqual(await read(), { state: 'unavailable', events: [] });
+  }
+  save({});
+  unlinkSync(file);
+  symlinkSync(path, file);
+  assert.equal((await read()).state, 'unavailable');
+});
+
 test('status requires an authorized device and keeps public health unchanged', async (t) => {
   const { api, path } = await rig(t);
   writeFileSync(path, JSON.stringify(fixture()));
