@@ -380,6 +380,10 @@ struct LAAWorkSessionOptions: Decodable {
         let model: String
         let effort: String
         let fast: Bool
+        var persistent: Bool? = nil
+        var supportsPersistent: Bool {
+            persistent == true && provider == "pi" && model == "gpt-6.3-astra"
+        }
         var available: Bool? = nil
         var unavailableReason: String? = nil
         var usageNote: String? = nil
@@ -586,6 +590,8 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
     let archivedAt: String?
     let mode: String?
     let fast: Bool?
+    /// Creation setting, not provider acceptance or a promise of continuous execution.
+    var persistent: Bool? = nil
     let worktree: Bool?
     /// The provider's own Fast value, when it reports one. `fast` is only what
     /// the Bridge requested at start, so it is not shown as the current state.
@@ -616,7 +622,7 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
         case id, name, nameSource, delegateSessionId, requestId, parentId, projectId, workspaceId, cwd, profile
         case requested, observed, runtimeVerified, phase, pending, resumedFrom, resumedTo, queued
         case instructionVersion, instructionHash, createdAt, updatedAt, observedAt, events, observation
-        case favorite, archivedAt, mode, fast, worktree, observedFast, harness, account, capabilities
+        case favorite, archivedAt, mode, fast, persistent, worktree, observedFast, harness, account, capabilities
         case ownerChanged, modelSwitch, ref, modelChange, queue, recentSentMessageIds
     }
 
@@ -754,6 +760,7 @@ extension LAAWorkSession {
         archivedAt = decodeResilientOptional(box, String.self, forKey: .archivedAt, context: "LAAWorkSession")
         mode = decodeResilientOptional(box, String.self, forKey: .mode, context: "LAAWorkSession")
         fast = decodeResilientOptional(box, Bool.self, forKey: .fast, context: "LAAWorkSession")
+        persistent = decodeResilientOptional(box, Bool.self, forKey: .persistent, context: "LAAWorkSession")
         worktree = decodeResilientOptional(box, Bool.self, forKey: .worktree, context: "LAAWorkSession")
         observedFast = decodeResilientOptional(box, Bool.self, forKey: .observedFast, context: "LAAWorkSession")
         harness = decodeResilientOptional(box, String.self, forKey: .harness, context: "LAAWorkSession")
