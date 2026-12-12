@@ -142,10 +142,10 @@ test('live HQ models.json (Astra only via Pi, no Claude, mandatory Pi Google fir
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
-  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-xhigh');
-  assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-xhigh' }), 'neon-xhigh');
+  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-max');
+  assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-max' }), 'neon-xhigh');
   assert.deepEqual(cfg.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
   ]);
   assert.equal(cfg.verifier.fallbackRoute, 'neon-high');
 
@@ -166,7 +166,7 @@ test('live HQ models.json (Astra only via Pi, no Claude, mandatory Pi Google fir
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  for (const [domain, tier, effort] of [['architecture', 'S', 'high'], ['security', 'S', 'high'], ['implementation', 'Hard', 'xhigh']]) {
+  for (const [domain, tier, effort] of [['architecture', 'S', 'high'], ['security', 'S', 'high'], ['implementation', 'Hard', 'max']]) {
     assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable }), { profile: `pi-gpt-6.3-astra-${effort}`, fallback: null, worker: null, advisor: null });
   }
   assert.deepEqual(routePackageProfile({ title: 'Bridge｜テスト', profile: 'neon-xhigh' }, { allowedProfiles: cfg.implementation.allowedProfiles, claudeMax: true }), { profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh' });
@@ -335,13 +335,13 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   const cfgOff = loadFlowConfig({ file: flowOverride, modelsFile, apiOverride: false });
   assert.equal(cfgOff.claudeMax, false);
   assert.deepEqual(cfgOff.problems, []);
-  assert.equal(pickAdvisor(cfgOff), 'pi-gpt-6.3-astra-xhigh');
+  assert.equal(pickAdvisor(cfgOff), 'pi-gpt-6.3-astra-max');
   assert.deepEqual(cfgOff.advisorProfiles.map((a) => [a.profile, a.enabled]), [
-    ['pi-gpt-6.3-astra-xhigh', true], ['neon-xhigh', true],
+    ['pi-gpt-6.3-astra-max', true], ['neon-xhigh', true],
   ]);
   assert.equal(cfgOff.implementation.defaultProfile, 'neon-high');
   assert.deepEqual(cfgOff.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
   ]);
   assert.equal(cfgOff.verifier.route, 'pi-gpt-6.3-astra-high');
   assert.equal(cfgOff.verifier.fallbackRoute, 'neon-high');
@@ -350,7 +350,7 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   // Round-trip through validateFlowConfig works (CONFIG_KEYS accepts claudeMax).
   const roundTripped = validateFlowConfig(JSON.parse(JSON.stringify(cfgOff)), { apiOverride: false, claudeMax: false });
   assert.equal(roundTripped.claudeMax, false);
-  assert.equal(pickAdvisor(roundTripped), 'pi-gpt-6.3-astra-xhigh');
+  assert.equal(pickAdvisor(roundTripped), 'pi-gpt-6.3-astra-max');
 
   // flowConfigReader reloads automatically when models.json switches from ON to OFF.
   const modelsToggle = join(dir, 'models-toggle.json');
@@ -440,7 +440,7 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', modelsFile, apiOverride: false });
   assert.equal(cfg.claudeMax, false);
-  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-xhigh');
+  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-max');
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(cfg)), false);
   const adv = advisorTask({
     flow: { id: 'flw_live_clone', size: 'M', risk: [], request: { title: 'テスト', details: '詳細', repo: null }, staff: [] },

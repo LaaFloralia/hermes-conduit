@@ -3,9 +3,9 @@
   "comment": "Neon coordinates and writes Japanese. Pi ChatGPT Pro uses GPT-6.3 Astra exclusively. Hydrogen handles chores. Delegation is optional.",
   "advisorProfiles": [
     {
-      "profile": "pi-gpt-6.3-astra-xhigh",
+      "profile": "pi-gpt-6.3-astra-max",
       "enabled": true,
-      "note": "Technical and design adviser."
+      "note": "Astra advisers, including Magnolia, use Max. Default implementation uses High."
     },
     {
       "profile": "neon-xhigh",
@@ -30,7 +30,6 @@
       "neon-high",
       "neon-xhigh",
       "pi-gpt-6.3-astra-high",
-      "pi-gpt-6.3-astra-xhigh",
       "pi-gpt-6.3-astra-max",
       "hydrogen-high",
       "hydrogen-medium"

@@ -17,7 +17,7 @@ const PROFILE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 // Routes the owner retired or banned in Sessions (2026-11-28 / 2026-11-29 R1-R2):
 // All GPT routes except exact Pi Astra subscription seats. No automatic Dots, Devin, DSH or API-key seats.
 // During an owner-approved temporary Gemini API override, pi-api-neon-high and pi-api-hydrogen-high are permitted.
-const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|dots|swe|devin|pi-gpt(?!-6\.3-astra-(?:high|xhigh|max)$)|pi-(?:astra|sol|terra|openai|opencode-go|api|gemini-api|claude-api)|deepseek|dsh)|abliterated|uncensored|refuseless|colab|kimi|gemma/i;
+const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|dots|swe|devin|pi-gpt(?!-6\.3-astra-(?:high|max)$)|pi-(?:astra|sol|terra|openai|opencode-go|api|gemini-api|claude-api)|deepseek|dsh)|abliterated|uncensored|refuseless|colab|kimi|gemma/i;
 const CONFIG_KEYS = new Set(['schema', 'comment', 'advisorProfiles', 'advisorWhen', 'implementation', 'session', 'staff',
   'maxRunningPackages', 'maxRework', 'maxVerdictDecisions', 'tickMs', 'retryMs', 'inbox', 'verifier', 'guards', 'problems', 'source', 'claudeMax']);
 const OVERRIDE_ALLOWED_API = new Set(['pi-api-neon-high', 'pi-api-hydrogen-high']);
