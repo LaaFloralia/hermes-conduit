@@ -342,7 +342,7 @@ struct LAAWorkSessionLauncher: View {
                     persistent = enabled
                     if enabled { fast = false; remember() }
                 })) {
-                    Label("Persistent", systemImage: "infinity")
+                    Label { Text(verbatim: "Persistent") } icon: { Image(systemName: "infinity") }
                 }
                 .accessibilityIdentifier("work.launch.persistent")
             }
