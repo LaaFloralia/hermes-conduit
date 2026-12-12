@@ -178,12 +178,12 @@ final class LAAOwnerCollapsibleTextTests: XCTestCase {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 20)
             .padding(.top, 48)
             .environment(\.chatRowDisclosure, disclosure)
             .environment(\.chatTextSize, LAAReadingStyle.reading(.default))
 
-            try capture(chatView, bridge: bridge, style: style, to: outputDir.appendingPathComponent("\(prefix)chat-collapsible-\(suffix).png"))
+            try capture(chatView, bridge: bridge, style: style, name: "\(prefix)chat-collapsible-\(suffix)", to: outputDir.appendingPathComponent("\(prefix)chat-collapsible-\(suffix).png"))
 
             // 2. Work Session preview: short prompt, long default-collapsed prompt, AI reply, long expanded prompt
             let workMessages: [LAAWorkConversationMessage] = [
@@ -209,11 +209,11 @@ final class LAAOwnerCollapsibleTextTests: XCTestCase {
             .padding(.top, 48)
             .environment(\.chatRowDisclosure, disclosure)
 
-            try capture(workView, bridge: bridge, style: style, to: outputDir.appendingPathComponent("\(prefix)work-collapsible-\(suffix).png"))
+            try capture(workView, bridge: bridge, style: style, name: "\(prefix)work-collapsible-\(suffix)", to: outputDir.appendingPathComponent("\(prefix)work-collapsible-\(suffix).png"))
         }
     }
 
-    private func capture<V: View>(_ view: V, bridge: LAABridgeSession, style: UIUserInterfaceStyle, to url: URL) throws {
+    private func capture<V: View>(_ view: V, bridge: LAABridgeSession, style: UIUserInterfaceStyle, name: String, to url: URL) throws {
         let screen = ZStack {
             LAAColor.background.ignoresSafeArea()
             view
@@ -223,25 +223,41 @@ final class LAAOwnerCollapsibleTextTests: XCTestCase {
         .preferredColorScheme(style == .dark ? .dark : .light)
 
         let host = UIHostingController(rootView: screen)
-        host.overrideUserInterfaceStyle = style
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let previous = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
         let size = CGSize(width: 440, height: 956)
-        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
-        window.overrideUserInterfaceStyle = style
+        let window: UIWindow
+        if let scene = previous?.windowScene ?? scenes.first {
+            window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: size)
+        } else {
+            window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        }
+        window.traitOverrides.horizontalSizeClass = .compact
+        window.traitOverrides.verticalSizeClass = .regular
+        window.traitOverrides.userInterfaceStyle = style
         window.rootViewController = host
         window.makeKeyAndVisible()
-        host.view.frame = window.bounds
-        host.view.setNeedsLayout()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+        }
         host.view.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
         host.view.layoutIfNeeded()
 
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
         }
         try XCTUnwrap(image.pngData()).write(to: url)
-        window.isHidden = true
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }
 #endif
