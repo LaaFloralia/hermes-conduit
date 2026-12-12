@@ -220,7 +220,7 @@ export async function raiseGrade(floor, { decider, timeoutMs = 1500, record = re
       new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
     ]);
     if (decision === undefined) suggestion = { tier: null, risk: null, reason: 'timeout' };
-    else if (decision?.provider !== 'd1' || decision.model !== 'd1.2-ultra') suggestion = { tier: null, risk: null, reason: 'provider_mismatch' };
+    else if (decision?.provider !== 'd1' || decision.model !== 'd1.3-ultra') suggestion = { tier: null, risk: null, reason: 'provider_mismatch' };
     else {
       const valid = (item) => typeof item?.confidence === 'number' && item.confidence >= 0.85 && item.confidence <= 1;
       const { tier, risk } = decision.answers ?? {};

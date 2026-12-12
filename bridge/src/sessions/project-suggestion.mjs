@@ -63,7 +63,7 @@ export async function suggestProject(prompt, projects, { decide = gateway, timeo
     ]);
     if (!result) return local;
     const answer = result.answers?.project;
-    if (result.provider !== 'd1' || result.model !== 'd1.2-ultra' || !Number.isFinite(answer?.confidence)
+    if (result.provider !== 'd1' || result.model !== 'd1.3-ultra' || !Number.isFinite(answer?.confidence)
         || answer.confidence < 0.85 || answer.confidence > 1) return null;
     return candidates.get(answer.choice) ?? null;
   } catch {

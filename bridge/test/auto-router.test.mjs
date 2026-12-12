@@ -99,7 +99,7 @@ test('deterministic grading distinguishes risk floor, multi-surface and domain; 
   assert.equal(floor.tier, 'Hard');
   assert.equal(floor.domain, 'security');
   assert.deepEqual(floor.risk, ['auth']);
-  const answer = ({ tier = 'S', risk = 'none', confidence = .9, model = 'd1.2-ultra' } = {}) => ({ provider: 'd1', model,
+  const answer = ({ tier = 'S', risk = 'none', confidence = .9, model = 'd1.3-ultra' } = {}) => ({ provider: 'd1', model,
     answers: { tier: { choice: tier, confidence }, risk: { choice: risk, confidence } } });
   assert.deepEqual(await raiseGrade(floor, { decider: async (input) => {
     assert.deepEqual(input.state, floor);
@@ -117,6 +117,7 @@ test('deterministic grading distinguishes risk floor, multi-surface and domain; 
   assert.doesNotMatch(JSON.stringify(records), /SECRET_PROJECT|credential/);
   for (const [decider, reason] of [[async () => answer({ tier: 'Critical', confidence: .84 }), 'low_confidence'],
     [async () => answer({ tier: 'Critical', model: 'bad' }), 'provider_mismatch'],
+    [async () => answer({ tier: 'Critical', model: 'd1.2-ultra' }), 'provider_mismatch'],
     [async () => { throw new Error('unavailable'); }, 'error'], [() => new Promise(() => {}), 'timeout']]) {
     const seen = [];
     assert.deepEqual(await raiseGrade(floor, { decider, timeoutMs: 15, record: (e) => seen.push(e) }), floor);
@@ -134,7 +135,7 @@ test('LAA_BRIDGE_D1_FLOW_GRADE=1 never overrides tier or risk (record-only shado
     const floor = gradeSession({ prompt: 'patch x.swift' });
     const records = [];
     const result = await raiseGrade(floor, { record: (e) => records.push(e),
-      decider: async () => ({ provider: 'd1', model: 'd1.2-ultra',
+      decider: async () => ({ provider: 'd1', model: 'd1.3-ultra',
         answers: { tier: { choice: 'Critical', confidence: 1 }, risk: { choice: 'trade', confidence: 1 } } }) });
     assert.deepEqual([result.tier, result.risk], ['S', []]);
     assert.equal(records[0].suggestedTier, 'Critical');
