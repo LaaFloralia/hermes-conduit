@@ -42,6 +42,7 @@ const TRANSCRIBE_FIELDS = new Set(['pcm16', 'sampleRate', 'language', 'model', '
 // Speech models the worker can run (D-31: Haas is the default, Hydrogen stays selectable).
 const TRANSCRIBE_MODELS = new Set([
   'haas-ja-v1.0-q8_0', 'gemini-4-hydrogen',
+  'gemini-transcribe-1', 'gemini-transcribe-live-1',
   'mac-haas-local', 'mac-haas',
 ]);
 const RETIRED_TRANSCRIBE_MODELS = new Set(['mac-lfm3', 'mac-whisper']);

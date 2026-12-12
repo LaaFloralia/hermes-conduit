@@ -1233,14 +1233,16 @@ test('transcribe accepts an allowlisted model and vocabulary and passes them to 
   let seen = null;
   const worker = { async request(payload) { seen = payload; return { text: 'ok', model: payload.model ?? 'haas-ja-v1.0-q8_0' }; } };
   const { api, token } = await bridge(t, { worker, scopes: ['voice:transcribe'] });
-  const res = await api.request('/v1/voice/transcribe', {
-    method: 'POST', token,
-    body: { pcm16: pcm(), sampleRate: 16000, model: 'gemini-4-hydrogen', vocabulary: ['Campanula', 'LAA'] },
-  });
-  assert.equal(res.status, 200);
-  assert.equal(seen.model, 'gemini-4-hydrogen');
-  assert.deepEqual(seen.vocabulary, ['Campanula', 'LAA']);
-  assert.equal(res.body.data.model, 'gemini-4-hydrogen');
+  for (const model of ['gemini-4-hydrogen', 'gemini-transcribe-1', 'gemini-transcribe-live-1']) {
+    const res = await api.request('/v1/voice/transcribe', {
+      method: 'POST', token,
+      body: { pcm16: pcm(), sampleRate: 16000, model, vocabulary: ['Campanula', 'LAA'] },
+    });
+    assert.equal(res.status, 200, model);
+    assert.equal(seen.model, model);
+    assert.deepEqual(seen.vocabulary, ['Campanula', 'LAA']);
+    assert.equal(res.body.data.model, model);
+  }
   const omitted = await api.request('/v1/voice/transcribe', { method: 'POST', token, body: { pcm16: pcm(), sampleRate: 16000 } });
   assert.equal(omitted.status, 200);
   assert.equal('model' in seen, false, 'an omitted model is left to the worker default (Haas)');
@@ -1276,7 +1278,7 @@ test('transcribe migrates retired LFM3 and Whisper ids to Haas while rejecting u
     assert.equal(seen.model, 'haas-ja-v1.0-q8_0');
     assert.equal(res.body.data.model, 'haas-ja-v1.0-q8_0');
   }
-  for (const unknown of ['whisper', 'deepseek-v4.1-flash']) {
+  for (const unknown of ['whisper', 'deepseek-v4.1-flash', 'gemini-transcribe-live-1-preview']) {
     const res = await api.request('/v1/voice/transcribe', {
       method: 'POST', token, body: { pcm16: pcm(), sampleRate: 16000, model: unknown },
     });
