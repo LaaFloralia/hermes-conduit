@@ -16,49 +16,80 @@ const registry = {
   pools: { 'chatgpt-sub': { status: 'active' } }, availability: { claudeMax: { enabled: false } },
 };
 
-test('Neon, Hydrogen and Astra are selected for distinct tasks; no implicit Dots', () => {
-  for (const [prompt, expected] of Object.entries({ '実装とデバッグ': profile, 'コードレビュー': profile,
-    '動画学習': 'pi-gpt-6.3-astra-max', '3Dデザイン': 'pi-gpt-6.3-astra-max', 'トレード分析': 'pi-gpt-6.3-astra-max', '原稿の推敲': 'neon-high',
-    '全体の統括': 'neon-high', '台帳整理': 'hydrogen-high' })) {
+test('Parent sessions default to Neon (Astrantia/Iris included); Astra High/Max reserved for subagents; no implicit Dots', () => {
+  // Owner 2026-12-12: ALL parent sessions default to Neon (pi-neon-xhigh / pi-neon-high via Pi Google primary),
+  // never forcing Astra onto the parent; chores stay hydrogen-high.
+  for (const [prompt, expected] of Object.entries({
+    '実装とデバッグ': 'neon-high',
+    'コードレビュー': 'neon-high',
+    '動画学習': 'neon-high',
+    '3Dデザイン': 'neon-xhigh',
+    'Astrantia｜Iris強化とWeb・映像・iPhoneアプリのデザイン刷新 3D': 'neon-xhigh',
+    'トレード分析': 'neon-high',
+    '原稿の推敲': 'neon-high',
+    '全体の統括': 'neon-high',
+    '台帳整理': 'hydrogen-high',
+  })) {
     const route = planRoute(gradeSession({ prompt }), { registry });
     assert.equal(route.profile, expected, prompt);
     assert.equal(route.worker, null);
   }
+  assert.equal(planRoute(gradeSession({ prompt: 'Astrantiaで動画編集' }), { registry }).advisor, 'pi-gpt-6.3-astra-max');
+  // Subagents under native Google/Pi parents use strictly 2-choice Astra High/Max (or independent Neon reviewer for Pi parents).
   for (const [role, level] of [['advisor', 'max'], ['adviser', 'max'], ['worker', 'high']]) {
-    assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { registry, isChild: true, role, parentProvider: 'pi' }).profile, `pi-gpt-6.3-astra-${level}`);
+    assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { registry, isChild: true, role, parentProvider: 'pi-google' }).profile, `pi-gpt-6.3-astra-${level}`);
   }
+  assert.equal(planRoute(gradeSession({ prompt: 'Astrantiaで動画編集' }), { registry, isChild: true, role: 'worker', parentProvider: 'pi-google' }).profile, 'pi-gpt-6.3-astra-max');
+  assert.equal(planRoute(gradeSession({ prompt: 'review' }), { registry, isChild: true, role: 'reviewer', parentProvider: 'pi-google' }).profile, profile);
   assert.equal(planRoute(gradeSession({ prompt: 'review' }), { registry, isChild: true, role: 'reviewer', parentProvider: 'pi' }).profile, 'neon-xhigh');
   assert.notEqual(planRoute(gradeSession({ prompt: 'review' }), { registry: { ...registry, pools: {} } }).profile, profile);
   assert.equal(typeof sessionOptionsFrom, 'function');
 });
 
-test('Astra is admissible end to end and Studio production holds when Max is unavailable', async t => {
+test('Parent Astrantia/Iris launches on Pi Neon while Studio subagent holds when Astra Max is unavailable', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'astra-admission-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const profiles = Object.entries(registry.profiles).map(([id, p]) => ({ id, ...p, provider: 'pi' }));
+  const profiles = [
+    ...Object.entries(registry.profiles).map(([id, p]) => ({ id, ...p, provider: 'pi' })),
+    { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    { id: 'neon-xhigh', provider: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' },
+    { id: 'pi-neon-high', provider: 'pi-google', model: 'gemini-4-neon', effort: 'high' },
+    { id: 'pi-neon-xhigh', provider: 'pi-google', model: 'gemini-4-neon', effort: 'xhigh' },
+  ];
   const launches = [];
+  const piPrimaryRegistry = {
+    ...registry,
+    availability: { ...registry.availability, piGoogle: { enabled: true } },
+    dispatch: { googleRoute: { parent: 'pi-google' } },
+  };
   const service = createSessionService({ homeCwd: dir, sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
-    choices: Object.assign(() => ({ profiles, switchProfiles: profiles }), { registry: () => registry }),
-    quotaGate: async ({ profile }) => ({ decision: 'allow', profile }),
+    choices: Object.assign(() => ({ profiles, switchProfiles: profiles }), { registry: () => piPrimaryRegistry }),
+    quotaGate: async ({ profile: reqProfile }) => (
+      reqProfile === 'neon-high' ? { decision: 'substitute', profile: 'pi-neon-high', reason: 'google_route_pi_primary' }
+        : reqProfile === 'neon-xhigh' ? { decision: 'substitute', profile: 'pi-neon-xhigh', reason: 'google_route_pi_primary' }
+          : { decision: 'allow', profile: reqProfile }
+    ),
     adapter: { create: async ({ profile }) => {
       launches.push(profile);
       return { sessionId: `work-${launches.length}`, requested: { ...profiles.find(p => p.id === profile), profile } };
     } },
   });
-  const max = 'pi-gpt-6.3-astra-max';
-  const allowedProfiles = [...Object.keys(registry.profiles), 'neon-high'];
-  for (const [prompt, expected] of [['実装とデバッグ', profile], ['Astrantiaで動画編集', max]]) {
+  const allowedProfiles = [...Object.keys(registry.profiles), 'neon-high', 'neon-xhigh'];
+  for (const [prompt, expectedLaunch, expectedFlow] of [
+    ['実装とデバッグ', 'pi-neon-high', 'neon-high'],
+    ['Astrantiaで3D動画編集', 'pi-neon-xhigh', 'neon-xhigh'],
+  ]) {
     const result = await service.createSession({ deviceId: 'test-owner', owner: true,
-      body: { requestId: `astra-auto-${launches.length}`, prompt } });
-    assert.equal(result.session.profile, expected);
-    assert.equal(routePackageProfile({ title: prompt, profile: 'neon-high' }, { allowedProfiles, claudeMax: false }).profile, expected);
+      body: { requestId: `neon-parent-${launches.length}`, prompt } });
+    assert.equal(result.session.profile, expectedLaunch);
+    assert.equal(routePackageProfile({ title: prompt, profile: 'neon-high' }, { allowedProfiles, claudeMax: false }).profile, expectedFlow);
   }
-  assert.deepEqual(launches, [profile, max]);
-  profiles.pop();
-  await assert.rejects(service.createSession({ deviceId: 'test-owner', owner: true,
-    body: { requestId: 'astra-hold-3', prompt: '動画生成' } }), { code: 'quota_exhausted' });
-  assert.equal(launches.length, 2);
-  assert.equal(planRoute(gradeSession({ prompt: '動画編集' }), { registry: { ...registry, pools: {} } }).hold, 'studio_route_unavailable');
+  assert.deepEqual(launches, ['pi-neon-high', 'pi-neon-xhigh']);
+  // Studio/Iris subagent still holds when Astra Max is unavailable.
+  assert.equal(
+    planRoute(gradeSession({ prompt: '動画編集' }), { registry: { ...registry, pools: {} }, isChild: true, parentProvider: 'pi-google' }).hold,
+    'studio_route_unavailable',
+  );
 });
 
 test('Dots schedules use Work; no ambient context, duplicates, unrelated job mutation or offline delivery', async () => {
