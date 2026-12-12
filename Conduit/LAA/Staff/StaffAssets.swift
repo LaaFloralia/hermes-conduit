@@ -9,7 +9,7 @@ import UIKit
 
 /// Profile IDs are stable; display names can be changed on the host.
 enum LAAStaff: String, CaseIterable {
-    case monet, monetUncensored = "monet-uncensored", cmo, cfo, cpo, cto, clo, cso, design, researcher, reviewer, argus, cro
+    case monet, monetDots = "monet-dots", monetUncensored = "monet-uncensored", cmo, cfo, cpo, cto, clo, cso, design, researcher, reviewer, argus, cro
 
     init?(profile: String) {
         let profile = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -17,7 +17,7 @@ enum LAAStaff: String, CaseIterable {
         self.init(rawValue: String(profile.dropFirst(4)))
     }
 
-    /// An LAA profile the app seats nowhere (retired/backend-only profiles such as Dots & laa-soap):
+    /// An LAA profile the app seats nowhere (backend-only profiles such as laa-soap):
     /// no Chat list shows it and no link opens it.
     static func isHidden(profile: String) -> Bool {
         let profile = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -34,7 +34,7 @@ enum LAAStaff: String, CaseIterable {
     /// does not pass through the Bridge.
     var placement: Placement {
         switch self {
-        case .monet, .monetUncensored: return .monet
+        case .monet, .monetDots, .monetUncensored: return .monet
         case .cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro: return .employee
         }
     }
@@ -44,7 +44,7 @@ enum LAAStaff: String, CaseIterable {
     /// `clo`) use monogram placeholders until owner final adoption.
     var hasAdoptedMascotAssets: Bool {
         switch self {
-        case .cmo, .cpo, .clo: return false
+        case .monetDots, .cmo, .cpo, .clo: return false
         case .monet, .monetUncensored, .cfo, .cto, .cso, .design, .researcher, .reviewer, .argus, .cro: return true
         }
     }
@@ -55,11 +55,12 @@ enum LAAStaff: String, CaseIterable {
     /// In-app calls (Haru Live / Local Live / Gemini Live): supported by all seated staff
     /// (including Veritas / `laa-reviewer` after J8 `dec_49ef3d65e69531db`) and the isolated
     /// Monet（無検閲） channel.
-    var supportsCalls: Bool { true }
+    var supportsCalls: Bool { self != .monetDots }
 
     var name: String {
         switch self {
         case .monet: return "Monet"
+        case .monetDots: return "Monet（Dots）"
         case .monetUncensored: return "Monet（無検閲）"
         case .cmo: return "Flora"
         case .cfo: return "Morgan"
@@ -80,6 +81,7 @@ enum LAAStaff: String, CaseIterable {
     var role: String {
         switch self {
         case .monet: return "秘書・統括"
+        case .monetDots: return "テキスト・定期実行"
         case .monetUncensored: return "秘書・統括"
         case .cmo: return "マーケ・広報"
         case .cfo: return "会計・税務"
@@ -98,6 +100,7 @@ enum LAAStaff: String, CaseIterable {
     /// Former acronyms/titles preserved for `@mention` resolution and search.
     var legacyRoleAliases: [String] {
         switch self {
+        case .monetDots: return ["Dots"]
         case .monet, .monetUncensored: return ["COO", "Secretary", "社長秘書・総合アドバイザー"]
         case .cmo: return ["CMO", "マーケティング"]
         case .cfo: return ["CFO"]

@@ -20,7 +20,7 @@ enum LAAWatchAskRouting {
         let staff = LAAStaff.allCases
         guard let first = staff.first else { return nil }
         if let profile {
-            guard let selected = LAAStaff(profile: profile) else { return nil }
+            guard let selected = LAAStaff(profile: profile), selected.supportsCalls else { return nil }
             return ("laa-\(selected.rawValue)", text)
         }
         var matches: [(LAAStaff, String.Index)] = []
@@ -68,7 +68,7 @@ final class LAAWatchAskService {
     }
 
     private func start(id: String, profile: String?, audio: Data?, text: String?) {
-        guard UUID(uuidString: id) != nil, profile == nil || LAAStaff(profile: profile!) != nil else {
+        guard UUID(uuidString: id) != nil, profile == nil || LAAStaff(profile: profile!)?.supportsCalls == true else {
             publish(.init(requestID: id, phase: .failed, profile: nil, transcript: nil, reply: nil, failure: "要求を確認できませんでした"))
             return
         }

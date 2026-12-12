@@ -19,18 +19,18 @@ test('the adviser briefs neon-* packages by outcome and keeps explicit steps for
   const on = styleLine(withProfiles(['neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium'], true));
   assert.ok(on.includes('for neon-high / neon-xhigh state the goal, owned scope, hard limits (safety, billing and laa-quota-gate, trading, secrets) and the observable completion and checks only'));
   assert.ok(on.includes('no step-by-step recipe or wording'));
-  assert.ok(on.includes('For hydrogen-high / hydrogen-medium and child-only SWE-2.1 / DSH work keep explicit ordered steps.'));
+  assert.ok(on.includes('For hydrogen-high / hydrogen-medium keep explicit ordered steps.'));
   assert.ok(!on.includes('opus-'), 'retired opus profiles excluded');
   assert.ok(on.endsWith('Every seat keeps its owned files, acceptance checks and the hand-off slip.'));
 
   const off = withProfiles(['neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium'], false);
   const offLine = styleLine(off);
-  assert.ok(offLine.includes('For hydrogen-high / hydrogen-medium and child-only'));
+  assert.ok(offLine.includes('For hydrogen-high / hydrogen-medium keep explicit ordered steps'));
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(advisorTask({ flow, config: off }).prompt), false);
 
   const override = styleLine(withProfiles(['pi-api-neon-high', 'pi-api-hydrogen-high'], false));
   assert.ok(override.includes('for pi-api-neon-high state the goal'));
-  assert.ok(override.includes('For pi-api-hydrogen-high and child-only SWE-2.1 / DSH work keep explicit ordered steps.'));
+  assert.ok(override.includes('For pi-api-hydrogen-high keep explicit ordered steps.'));
 
   assert.equal(styleLine(withProfiles(['hydrogen-high'], false)), undefined, 'no Neon seat, no Neon rule');
 });

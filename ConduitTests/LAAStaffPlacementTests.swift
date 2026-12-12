@@ -3,38 +3,36 @@ import XCTest
 @testable import Conduit
 
 /// Chat's placement (owner, 2026-11-23): Monet at the top, the employees,
-/// then the groups; the contractors (Muse, Monet（Dots）) left Chat on
-/// 2026-11-26. A new Session always goes into a project.
+/// then the groups. Dots has a text-only seat, not a meeting seat.
 final class LAAStaffPlacementTests: XCTestCase {
     private func person(_ staff: LAAStaff, available: Bool = true) -> LAAChatsPerson {
         LAAChatsPerson(profile: "laa-\(staff.rawValue)", name: staff.name, role: staff.role, available: available)
     }
 
     func testEveryPersonHasOnePlaceInTheListsOrder() {
-        XCTAssertEqual(LAAStaff.members(of: .monet), [.monet, .monetUncensored])
+        XCTAssertEqual(LAAStaff.members(of: .monet), [.monet, .monetDots, .monetUncensored])
         XCTAssertEqual(LAAStaff.members(of: .employee), [.cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro])
         XCTAssertEqual(LAAStaff.Placement.allCases.flatMap(LAAStaff.members(of:)).count, LAAStaff.allCases.count)
 
         let people = LAAStaff.allCases.map { person($0) }
         XCTAssertEqual(LAAChatsPlacement.monet(people)?.staff, .monet)
-        XCTAssertEqual(LAAChatsPlacement.monetVariants(people).map(\.staff), [.monetUncensored],
-                       "Dots left Monet's variants; the uncensored Monet stays")
+        XCTAssertEqual(LAAChatsPlacement.monetVariants(people).map(\.staff), [.monetDots, .monetUncensored])
         XCTAssertEqual(LAAChatsPlacement.people(people, in: .employee).map(\.staff), [.cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro])
         XCTAssertEqual(LAAStaff.Placement.allCases, [.monet, .employee])
     }
 
     /// One staff list (owner, 2026-12-07):
     /// Monet first, seated employees, then uncensored Monet last;
-    /// retired/backend-only profiles (Dots, laa-soap) stay out of Chat.
+    /// Dots appears once even if Hermes repeats it; laa-soap stays hidden.
     func testTheStaffListPutsMonetFirstAndTheUncensoredMonetLast() {
         let people = LAAStaff.allCases.reversed().map { person($0) }
             + [LAAChatsPerson(profile: "laa-monet-dots", name: "Monet（Dots）", role: "", available: true),
                LAAChatsPerson(profile: "laa-soap", name: "薬用石鹸", role: "", available: true)]
         XCTAssertEqual(LAAChatsPlacement.staff(people).map(\.staff),
-                       [.monet, .cro, .argus, .reviewer, .researcher, .design, .cso, .clo, .cto, .cpo, .cfo, .cmo, .monetUncensored])
+                       [.monet, .cro, .argus, .reviewer, .researcher, .design, .cso, .clo, .cto, .cpo, .cfo, .cmo, .monetDots, .monetUncensored])
         let ordered = LAAStaff.allCases.map { person($0) }
         XCTAssertEqual(LAAChatsPlacement.staff(ordered).map(\.staff),
-                       [.monet, .cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro, .monetUncensored])
+                       [.monet, .cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro, .monetDots, .monetUncensored])
     }
 
     /// The profile IDs decide the place (Hermes names no group). Soap is removed
@@ -42,7 +40,8 @@ final class LAAStaffPlacementTests: XCTestCase {
     func testTheProfileIDDecidesThePlace() {
         XCTAssertEqual(LAAStaff(profile: "laa-monet")?.placement, .monet)
         XCTAssertEqual(LAAStaff(profile: "laa-cto")?.placement, .employee)
-        for profile in ["laa-monet-dots", "laa-duet", "laa-soap", "laa-cos", "laa-cio"] {
+        XCTAssertEqual(LAAStaff(profile: "laa-monet-dots")?.placement, .monet)
+        for profile in ["laa-duet", "laa-soap", "laa-cos", "laa-cio"] {
             XCTAssertNil(LAAStaff(profile: profile), profile)
             XCTAssertNil(LAAChatsPerson(profile: profile, name: "", role: "", available: true).placement, profile)
             XCTAssertTrue(LAAStaff.isHidden(profile: profile), profile)
@@ -60,6 +59,7 @@ final class LAAStaffPlacementTests: XCTestCase {
                        [LAACopy.groupSelectEmployees, LAACopy.chatsEmployees])
         XCTAssertEqual(LAAGroupCandidates.all, [.monet, .cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro])
         XCTAssertFalse(LAAGroupCandidates.all.contains(.monetUncensored))
+        XCTAssertFalse(LAAGroupCandidates.all.contains(.monetDots))
     }
 
     // MARK: Sessions inside projects

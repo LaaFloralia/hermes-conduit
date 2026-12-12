@@ -381,6 +381,10 @@ export function createSessionService({
     if (offered.available === false) {
       throw badRequest('model_choice_invalid', offered.usageNote ?? offered.unavailableReason ?? 'this provider cannot take a session now');
     }
+    if (offered.provider === 'dots' && (body.profile !== 'dots-max' || automatic || flow || parentId !== null || !owner
+        || files.length > 0 || confidential)) {
+      throw badRequest('model_choice_invalid', 'Dots requires an explicit non-confidential text assignment by the owner');
+    }
     const isDsh = offered.provider === 'dsh';
     const isRefuseless = offered.provider === 'dsh-refuseless' || offered.provider === 'pi-refuseless';
     const isColabLlm = offered.provider === 'pi-colab-llm';
@@ -477,7 +481,7 @@ export function createSessionService({
       completion: asText(body.completion ?? 'Answer the request and leave the result for the Bridge to collect.', 'completion', { max: 2000 }),
       scope: asText(body.scope ?? 'Only the assigned workspace and task; do not touch other conversations.', 'scope', { max: 2000 }),
       returnTo: asText(body.returnTo ?? 'The requesting Bridge device', 'returnTo', { max: 2000 }),
-      prompt: instructions || files.length > 0 ? composePrompt(project.id, instructions, files, prompt) : prompt,
+      prompt: offered.provider !== 'dots' && (instructions || files.length > 0) ? composePrompt(project.id, instructions, files, prompt) : prompt,
     };
 
     // The Paseo agent title: the project is what the owner recognises in the

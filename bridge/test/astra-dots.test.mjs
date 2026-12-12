@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { dotsRoutineRoutes } from '../src/routes/dots-routines.mjs';
+import { gradeSession, planRoute } from '../src/sessions/auto-router.mjs';
+import { sessionOptionsFrom } from '../src/sessions/options.mjs';
+
+const profile = 'pi-gpt-6.3-astra-high';
+const registry = {
+  profiles: Object.fromEntries(['high', 'xhigh'].map(e => [`pi-gpt-6.3-astra-${e}`, { pool: 'chatgpt-sub', harness: 'pi', model: 'gpt-6.3-astra', effort: e }])),
+  pools: { 'chatgpt-sub': { status: 'active' } }, availability: { claudeMax: { enabled: false } },
+};
+
+test('Neon, Hydrogen and Astra are selected for distinct tasks; no implicit Dots', () => {
+  for (const [prompt, expected] of Object.entries({ '実装とデバッグ': profile, 'コードレビュー': profile,
+    '動画学習': profile, '3Dデザイン': 'pi-gpt-6.3-astra-xhigh', 'トレード分析': 'pi-gpt-6.3-astra-xhigh', '原稿の推敲': 'neon-high',
+    '全体の統括': 'neon-high', '台帳整理': 'hydrogen-high' })) {
+    const route = planRoute(gradeSession({ prompt }), { registry });
+    assert.equal(route.profile, expected, prompt);
+    assert.equal(route.worker, null);
+  }
+  assert.equal(planRoute(gradeSession({ prompt: 'review' }), { registry, isChild: true, role: 'reviewer', parentProvider: 'pi' }).profile, 'neon-xhigh');
+  assert.notEqual(planRoute(gradeSession({ prompt: 'review' }), { registry: { ...registry, pools: {} } }).profile, profile);
+  assert.equal(typeof sessionOptionsFrom, 'function');
+});
+
+test('Dots schedules use Work; no ambient context, duplicates, unrelated job mutation or offline delivery', async () => {
+  const store = [{ id: '00000000', name: 'other', prompt: 'protected', target: { config: { provider: 'pi' } } }];
+  let online = true;
+  const engine = { listJobs: async () => store, listProviders: async () => [{ id: 'dots', available: online }],
+    getJob: async id => store.find(j => j.id === id), createJob: async j => store.push({ ...j, status: 'active' }),
+    pauseJob: async id => { store.find(j => j.id === id).status = 'paused'; },
+    resumeJob: async id => { store.find(j => j.id === id).status = 'active'; } };
+  const routes = dotsRoutineRoutes({ connect: async () => ({ engine, close: async () => {} }) });
+  assert.ok(routes.every(r => r.auth));
+  assert.equal(routes[1].scope, 'sessions:write');
+  const post = body => routes[1].handler({ device: { id: 'fixture' }, rawBody: Buffer.from(JSON.stringify(body)) });
+  const request = { name: 'test', prompt: 'Summarize public reports.', time: '09:05', weekdays: true };
+  for (const patch of [{ prompt: '機密' }, { time: '25:20' }, { config: {} }, { id: '00000000' }]) await assert.rejects(post({ ...request, ...patch }));
+  await assert.rejects(post({ id: '00000000', active: false }));
+  await post(request);
+  const reply = await post(request);
+  assert.equal(store.length, 2);
+  assert.equal(store[1].cadence.expression, '5 9 * * 1-5');
+  assert.equal(store[1].target.config.provider, 'dots');
+  assert.equal(store[1].prompt, request.prompt);
+  assert.equal(reply.data.items.length, 1);
+  assert.ok(!JSON.stringify(reply).includes(request.prompt));
+  online = false;
+  const id = store[1].id;
+  await post({ id, active: false });
+  await assert.rejects(post({ id, active: true }));
+  await assert.rejects(post({ ...request, time: '08:00' }));
+  assert.equal(store[1].status, 'paused');
+  assert.equal(store.length, 2);
+});

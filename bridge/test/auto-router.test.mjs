@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { TIERS, planRoute, gradeSession, raiseGrade, admitRoute, isStandingProfile } from '../src/sessions/auto-router.mjs';
+import { TIERS, planRoute as resolvePlan, gradeSession, raiseGrade, admitRoute, isStandingProfile } from '../src/sessions/auto-router.mjs';
+// The Google-only matrix must still work when Astra is not contracted.
+// The mixed subscription matrix is exercised by astra-dots.test.mjs.
+const googleOnly = { availability: { claudeMax: { enabled: false } }, pools: {} };
+const planRoute = (grade, options = {}) => resolvePlan(grade, { registry: googleOnly, ...options });
 import { quotaBlockedError } from '../src/sessions/quota-gate.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
@@ -188,7 +192,7 @@ test('intake honors explicit pins and stored parent identity; automatic retry re
   const service = createSessionService({ homeCwd: dir,
     sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
     findProject: (id) => id === pin.id ? pin : null,
-    choices: () => ({ profiles, switchProfiles: profiles }),
+    choices: Object.assign(() => ({ profiles, switchProfiles: profiles }), { registry: () => googleOnly }),
     quotaGate: async (settings) => { checked.push(settings); return { decision: 'allow' }; },
     adapter: { supportsParent: true, create: async (request) => {
       launched.push(request);

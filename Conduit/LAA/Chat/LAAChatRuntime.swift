@@ -885,6 +885,7 @@ struct LAAComposerControlsRow: Layout {
 /// never before. They listen to the few values they need rather than the whole
 /// AppState, so a streaming reply does not redraw the composer row.
 struct LAAChatModelPickers: View {
+    @EnvironmentObject private var bridge: LAABridgeSession
     let appState: AppState
     @State private var runtime = LAAChatRuntime()
     @State private var activeSessionID: String?
@@ -898,6 +899,7 @@ struct LAAChatModelPickers: View {
     @State private var writingSpeed = false
     @State private var capability: ModelSpeedCapability?
     @State private var fixed: LAAChatFixedRuntime?
+    @State private var showingDotsRoutines = false
     @State private var pending: Pending?
 
     private struct LoadedOptions {
@@ -955,7 +957,7 @@ struct LAAChatModelPickers: View {
 
     /// The Fast capsule: nil for Muse's fixed runtime, else what Hermes reported for this chat.
     private var fast: LAAChatFastControl.Display? {
-        if let fixed { return fixed.model == "muse" ? nil : fixed.fast }
+        if fixed != nil { return nil }
         return LAAChatFastControl.display(
             speed: shown.speed, capability: capability, sessionID: activeSessionID, connected: connected,
             writable: appState.laaChatModelOperations?.setSpeed != nil, writing: writingSpeed)
@@ -965,8 +967,13 @@ struct LAAChatModelPickers: View {
         // Model, effort and Fast wrap as whole capsules when the names are
         // long (LAAWrapRow); none is ever cut.
         LAAWrapRow {
-            if let fixed, fixed.model == "muse" {
-                Menu { LAAMenuReason(text: fixed.reason) } label: {
+            if let fixed {
+                Menu {
+                    if fixed == .dots {
+                        Button("Routines", systemImage: "clock") { showingDotsRoutines = true }
+                    }
+                    LAAMenuReason(text: fixed.reason)
+                } label: {
                     LAAModelCapsule(model: fixed.model, provider: fixed.provider, name: fixed.name)
                 }
                 .menuStyle(.button)
@@ -995,6 +1002,7 @@ struct LAAChatModelPickers: View {
                 LAAChatFastCapsule(display: fast, changing: writingSpeed, identifier: "composer.runtime.fast") { changeSpeed($0) }
             }
         }
+        .sheet(isPresented: $showingDotsRoutines) { LAADotsRoutinesView().environmentObject(bridge) }
         .onReceive(appState.$laaChatRuntime.removeDuplicates()) { runtime = $0; readLastConfirmed() }
         .onReceive(appState.$activeSessionId.removeDuplicates()) { activeSessionID = $0; readLastConfirmed() }
         .onReceive(appState.$activeChatScrollSessionIdentity.map(\.equivalentSessionIDs).removeDuplicates()) {

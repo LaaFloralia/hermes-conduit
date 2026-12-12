@@ -15,9 +15,9 @@ import { claudeMaxEnabledFromFile, isClaudeSubscriptionProfile, resolveModelsFil
 const DEFAULT_FILE = join(dirname(fileURLToPath(import.meta.url)), 'requirement-flow.json');
 const PROFILE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 // Routes the owner retired or banned in Sessions (2026-11-28 / 2026-11-29 R1-R2):
-// GPT in every form, Devin as a parent/flow default, DeepSeek in Sessions, and API-key seats.
+// All GPT routes except exact Pi Astra subscription seats. No automatic Dots, Devin, DSH or API-key seats.
 // During an owner-approved temporary Gemini API override, pi-api-neon-high and pi-api-hydrogen-high are permitted.
-const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|swe|devin|pi-(?:astra|sol|terra|openai|opencode-go|api|gemini-api|claude-api)|deepseek|dsh)|abliterated|uncensored|refuseless|colab|kimi|gemma/i;
+const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|dots|swe|devin|pi-gpt(?!-6\.3-astra-(?:high|xhigh|max)$)|pi-(?:astra|sol|terra|openai|opencode-go|api|gemini-api|claude-api)|deepseek|dsh)|abliterated|uncensored|refuseless|colab|kimi|gemma/i;
 const CONFIG_KEYS = new Set(['schema', 'comment', 'advisorProfiles', 'advisorWhen', 'implementation', 'session', 'staff',
   'maxRunningPackages', 'maxRework', 'maxVerdictDecisions', 'tickMs', 'retryMs', 'inbox', 'verifier', 'guards', 'problems', 'source', 'claudeMax']);
 const OVERRIDE_ALLOWED_API = new Set(['pi-api-neon-high', 'pi-api-hydrogen-high']);
@@ -88,9 +88,9 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
     return { profile: resolvedProfile, enabled, reason: enabled ? null : item.reason.trim(), _rawProfile: item.profile };
   });
   if (!claudeMaxActive) {
-    advisorProfiles = advisorProfiles
-      .filter((item) => !isClaudeSubscriptionProfile(item._rawProfile) && !isClaudeSubscriptionProfile(item.profile))
-      .sort((a, b) => (a._rawProfile === 'neon-xhigh' ? 0 : 1) - (b._rawProfile === 'neon-xhigh' ? 0 : 1));
+    // Preserve the owner's priority order when filtering a cancelled contract.
+    advisorProfiles = advisorProfiles.filter((item) => !isClaudeSubscriptionProfile(item._rawProfile)
+      && !isClaudeSubscriptionProfile(item.profile));
   }
   advisorProfiles = advisorProfiles.map(({ profile, enabled, reason }) => ({ profile, enabled, reason }));
   if (!advisorProfiles.some((item) => item.enabled)) throw new Error('advisorProfiles_none_enabled');

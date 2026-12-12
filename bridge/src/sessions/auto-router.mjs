@@ -12,7 +12,15 @@ import {
 } from './options.mjs';
 
 export const TIERS = Object.freeze(['S', 'M', 'L', 'Hard', 'Critical']);
-export const ROUTE_POLICY = 'bridge-subscriptions-v1';
+export const ROUTE_POLICY = 'bridge-subscriptions-v2';
+const ASTRA = 'pi-gpt-6.3-astra-high';
+const ASTRA_X = 'pi-gpt-6.3-astra-xhigh';
+const SPECIALIST = new Set(['design', 'implementation', 'architecture', 'security', 'review', 'trading']);
+function hasAstra(registry, id) {
+  const entry = registry?.profiles?.[id];
+  return registry?.pools?.['chatgpt-sub']?.status === 'active' && entry?.pool === 'chatgpt-sub'
+    && entry.harness === 'pi' && entry.model === 'gpt-6.3-astra' && !entry.manual;
+}
 const routes = {
   architecture: ['O1/-/-', 'O1/W1/N2', 'N2/W2/O2', 'N3/W3/A1', 'N3/W3/A1'],
   implementation: ['O1/-/-', 'O1/W1/-', 'N2/W2/O2', 'N3/W3/A1', 'N3/W3/A1'],
@@ -92,10 +100,15 @@ function seatsFor({ claudeMax, registry }) {
 const GUARD_SENTENCE = /(?:^|(?<=[.。\n]))\s*(?:do not|don't|never|must not)\b[^.。\n]*[.。]?|[^.。\n]*(?:禁止|しないこと|触らない)[^.。\n]*[.。]?/giu;
 const withoutGuards = (value) => value.replace(GUARD_SENTENCE, ' ');
 const domainSignals = {
+  trading: /\b(?:gazania|triteleia|trading|backtest)\b|トレード|売買|相場分析|取引検証/iu,
   security: /security|threat|credential|permission|セキュリティ|権限|認証|脆弱性/iu,
-  design: /visual|design (?:a |the )?(?:logo|layout|ui)|branding|typography|logo|illustration|見た目|デザイン|ロゴ|配色|ブランド|キービジュアル|\b3d\b/iu,
+  review: /\b(?:review|audit)\b|レビュー|コード監査|検収/iu,
+  orchestration: /\borchestrat\w*|統括|社員調整|タスク分担/iu,
+  design: /Astrantia|動画|モーション|映像|動画学習|\b(?:UI|UX|video|motion|studio)\b|visual|design (?:a |the )?(?:logo|layout|ui)|branding|typography|logo|illustration|見た目|デザイン|ロゴ|配色|ブランド|キービジュアル|\b3d\b/iu,
   architecture: /architecture|architectural|data model|system design|設計|アーキテクチャ/iu,
-  implementation: /code|implement|test|bug|refactor|build|\.swift\b|\.mjs\b|\.py\b|実装|修正|不具合|テスト/iu,
+  writing: /執筆|原稿|推敲|校正|記事作成|文章作成|ライティング|copywriting/iu,
+  implementation: /code|implement|test|bug|refactor|build|\.swift\b|\.mjs\b|\.py\b|実装|不具合|テスト|バグ|デバッグ|リファクタ/iu,
+  chore: /誤字|脱字|ファイル整理|台帳整理|リネーム|\btypos?\b/iu,
   research: /research|investigat|compare|citations?|調査|比較|出典|文献|分析/iu,
   japanese: /japanese|翻訳|文章|原稿|推敲|校正|日本語/iu,
   routine: /\b(?:routine|cron|heartbeat|daily check)\b|定期|日次|巡回/iu,
@@ -128,16 +141,27 @@ export function gradeSession({ prompt, purpose, completion, scope, requirement, 
 }
 
 export function planRoute({ tier, domain }, { isChild = false, parentProvider, role, claudeMax, registry, modelsFile } = {}) {
-  const cell = routes[domain]?.[TIERS.indexOf(tier)];
+  const baseline = ({ trading: 'architecture', review: 'implementation', orchestration: 'japanese', writing: 'japanese', chore: 'japanese' })[domain] ?? domain;
+  const cell = routes[baseline]?.[TIERS.indexOf(tier)];
   if (!cell) throw new TypeError('invalid auto-route grade');
   const resolved = resolveRegistryAndSwitch({ claudeMax, registry, modelsFile });
   const seats = seatsFor(resolved);
+  const hardTask = TIERS.indexOf(tier) >= 3;
+  const astra = hardTask || domain === 'trading' ? ASTRA_X : ASTRA;
+  if (hasAstra(resolved.registry, astra) && (!isChild || ['pi', 'antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider))) {
+    const independent = isChild && ['reviewer', 'review'].includes(role) && parentProvider === 'pi';
+    const selected = independent ? 'neon-xhigh'
+      : SPECIALIST.has(domain) || ['advisor', 'adviser', 'reviewer'].includes(role) ? astra
+        : ['writing', 'orchestration', 'japanese'].includes(domain) ? (hardTask ? 'neon-xhigh' : 'neon-high')
+          : domain === 'chore' && !hardTask ? 'hydrogen-high' : null;
+    if (selected) return { profile: selected, fallback: null, worker: null, advisor: null };
+  }
   const [parent, worker, advisor] = cell.split('/');
   if (domain === 'routine' && (parent === 'C' || TIERS.indexOf(tier) >= 3)) {
     return { hold: parent === 'C' ? 'routine_code_only' : 'routine_parent_review', worker: null, advisor: null };
   }
   if (isChild) {
-    const nativeGoogle = ['antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider);
+    const nativeGoogle = ['pi', 'antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider);
     const visual = domain === 'design';
     // Rule G: Claude/DSH parents cannot auto-spawn Antigravity children (and Claude Opus/Sonnet are retired).
     if (!nativeGoogle || role === 'advisor') return { hold: 'child_transport_unavailable' };
@@ -258,6 +282,7 @@ export function isConfidentialSession({ body = {}, prompt = '', purpose = '', sc
 export function isStandingProfile(id, opts = {}) {
   if (typeof id !== 'string') return false;
   const { claudeMax, registry } = resolveRegistryAndSwitch(opts);
+  if ([ASTRA, ASTRA_X, 'pi-gpt-6.3-astra-max'].includes(id)) return hasAstra(registry, id);
   if ((claudeMax ? STANDING_ALL_RE : STANDING_CLAUDE_OFF_RE).test(id)) return true;
   return isPiGooglePrimary(registry) && STANDING_PI_GOOGLE_RE.test(id);
 }

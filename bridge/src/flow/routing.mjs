@@ -82,6 +82,17 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
   const normSize = typeof size === 'string' ? size.trim().toUpperCase() : null;
   const ownerXhigh = ownerAskedXhigh(request);
   const simpleTarget = firstAllowed('hydrogen-high', 'hydrogen-medium', 'neon-high');
+  if (allowedProfiles?.includes('pi-gpt-6.3-astra-high') && /^(?:neon|hydrogen)-/.test(from)) {
+    const work = text(pkg.title, pkg.purpose);
+    const specialist = /実装|不具合|デバッグ|技術設計|コード|監査|レビュー|デザイン|Astrantia|Studio|動画|映像|3D|トレード|売買|Gazania|Triteleia|\b(?:debug|implementation|implement|review|trading|video|UI|UX)\b/iu;
+    if (specialist.test(work) || VISUAL.test(work) || HARD.test(work)) {
+      const demanding = ownerXhigh || HARD.test(work) || /トレード|売買|Gazania|Triteleia|動画学習|3D|\btrading\b/iu.test(work);
+      return move(firstAllowed(...(demanding ? ['pi-gpt-6.3-astra-xhigh'] : []), 'pi-gpt-6.3-astra-high'), 'astra_specialist');
+    }
+    if (/統括|日本語|文案|執筆|文章|コピーライティング|原稿|orchestrat|copywriting/iu.test(work)) {
+      return move(ownerXhigh ? 'neon-xhigh' : 'neon-high', 'neon_writing_coordination');
+    }
+  }
   if (!claudeMaxActive && from.startsWith('mythos-')) {
     return move(firstAllowed('neon-xhigh', 'neon-high', 'hydrogen-high'), 'claude_max_off');
   }
