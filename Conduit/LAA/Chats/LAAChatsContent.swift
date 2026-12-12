@@ -30,6 +30,7 @@ struct LAAChatsContent: View {
     var searchChanged: () -> Void
     var publishesMacCommands = true
 
+    @EnvironmentObject private var appState: AppState
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @State private var query = ""
@@ -300,7 +301,9 @@ struct LAAChatsContent: View {
                 LAAChromeIconButton(systemName: "slider.horizontal.3", label: LAACopy.staffModels,
                                     identifier: "laa.chats.staffModels") { showingStaffModels = true }
             }
-            .sheet(isPresented: $showingStaffModels) { LAAStaffModelSettings() }
+            .sheet(isPresented: $showingStaffModels) {
+                LAAStaffModelSettings().environmentObject(appState)
+            }
             VStack(spacing: 0) {
                 ForEach(staff) { person in staffRow(person) }
             }
