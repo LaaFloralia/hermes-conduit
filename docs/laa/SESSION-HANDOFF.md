@@ -2,7 +2,9 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
-最終更新: 2026-12-10（Hortensia｜Liquid Glass UIネイティブ統合・画面証跡・Irisデザイン検収・Mac mini／TestFlight配信［製品 `f0cf0ed23`、包含 `2fe8aca0d`・`783732042`・`2d901ba52`＋Iris所見反映 `f0cf0ed23`］：Mac **2612100114**（Developer ID公証・staple・Gatekeeper・DMG SHA-256 `05c3a3f4…`）をMac miniへ導入・冷起動Bridge 200確認済み、iPhone **2612100136**（ASC `6ac7b1e5-7d10-4c70-ad68-b6cb8f10f3a4` `VALID`・LAA Internal `IN_BETA_TESTING`・期限 `2027-03-09T08:49:16-08:00`）、Irisデザイン検収 `PASS`、`laa-app-gate pre`/`post` 通過 `verdict: pass_pending_device`・`releasable: true`（iPhone `phone_unreachable`、MacBook補助同期保留）。前回の配信版は製品 `46b26c49c`、Mac `2612091722`・iPhone `2612091740`）
+最終更新: 2026-12-12（BUS-627）。Chat・Workで最初の40行の表示が落ち着いてから、履歴を最大80行追加する。製品 `f57e8b1e6` のiPhone版 **2612120814**（LAA Internal・VALID、期限 `2027-03-11T17:22:34-08:00`）、Mac版 **2612120844**（公証・staple・Gatekeeper、DMG SHA-256 `40297efa…`）を配信した。BridgeでiPhone・Mac mini・MacBookの起動版を照合し、Mac miniの冷起動後にHTTP 200を確認。端末の描画時間は未計測。
+
+配信前の検査と両OSのビルドは合格。別の作業ツリーの検査が同じSHAの合格記録を上書きし、その後の再検査でモデル構成の変更に伴う旧テスト5件が失敗したため、当時の `post` は未成立。両MacとTestFlightは `stage_release` で別途照合済み。統合版 `9e36d7f0d` の `pre` はBridge 1,648件を含め合格。再発防止はHQ `98b2ba4a`。
 
 ## 位置づけ
 
