@@ -12,7 +12,10 @@ struct LAAWorkMessageForm: View {
             if hasSuccessor { return .successor }
             if stopPending || phase == "stop_unconfirmed" { return .confirmStop }
             if phase == "stopped" { return .resume }
-            if needsDecision || ["awaiting_decision", "awaiting_review", "running"].contains(phase) { return .send }
+            // A failed provider turn is not a stopped conversation. The Bridge
+            // checks the current turn and decision gate again before delivery.
+            if needsDecision || ["created", "running", "waiting_capacity", "awaiting_decision",
+                                 "awaiting_review", "idle", "error"].contains(phase) { return .send }
             return .refresh
         }
 
@@ -277,8 +280,8 @@ struct LAAWorkMessageForm: View {
             }
             if refusedForDecision {
                 Button(LAACopy.WorkTab.openPendingDecision, action: onDecision).foregroundStyle(LAAColor.link)
-            } else if !readiness.canSend && readiness != .successor {
-                Button(LAACopy.WorkTab.checkStop, action: onCheckState).foregroundStyle(LAAColor.link)
+            } else if readiness == .refresh || readiness == .confirmStop {
+                Button(LAACopy.WorkTab.refreshStatus, action: onCheckState).foregroundStyle(LAAColor.link)
             }
             if !attachments.isEmpty { chips }
             if mode == .resume && !attachments.isEmpty {
