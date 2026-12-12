@@ -147,7 +147,8 @@ test('live HQ models.json (Astra only via Pi, no Claude, mandatory Pi Google fir
   assert.deepEqual(cfg.implementation.allowedProfiles, [
     'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
   ]);
-  assert.equal(cfg.verifier.fallbackRoute, 'neon-high');
+  assert.equal(cfg.verifier.route, 'pi-gpt-6.3-astra-max');
+  assert.equal(cfg.verifier.fallbackRoute, 'neon-xhigh');
 
   const flow = { id: 'flw_snap', size: 'M', risk: [], request: { title: 'テスト要件', details: '詳細', repo: null }, staff: [] };
   const adv = advisorTask({ flow, config: cfg });
@@ -347,8 +348,8 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   assert.deepEqual(cfgOff.implementation.allowedProfiles, [
     'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
   ]);
-  assert.equal(cfgOff.verifier.route, 'pi-gpt-6.3-astra-high');
-  assert.equal(cfgOff.verifier.fallbackRoute, 'neon-high');
+  assert.equal(cfgOff.verifier.route, 'pi-gpt-6.3-astra-max');
+  assert.equal(cfgOff.verifier.fallbackRoute, 'neon-xhigh');
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(cfgOff)), false, 'loaded flow config must contain zero Claude-subscription ids');
 
   // Round-trip through validateFlowConfig works (CONFIG_KEYS accepts claudeMax).
