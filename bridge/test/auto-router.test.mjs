@@ -99,7 +99,7 @@ test('deterministic grading distinguishes risk floor, multi-surface and domain; 
   assert.equal(floor.tier, 'Hard');
   assert.equal(floor.domain, 'security');
   assert.deepEqual(floor.risk, ['auth']);
-  const answer = ({ tier = 'S', risk = 'none', confidence = .9, model = 'd1.2-ultra' } = {}) => ({ provider: 'd1', model,
+  const answer = ({ tier = 'S', risk = 'none', confidence = .9, model = 'd1.3-ultra' } = {}) => ({ provider: 'd1', model,
     answers: { tier: { choice: tier, confidence }, risk: { choice: risk, confidence } } });
   assert.deepEqual(await raiseGrade(floor, { decider: async (input) => {
     assert.deepEqual(input.state, floor);
@@ -117,6 +117,7 @@ test('deterministic grading distinguishes risk floor, multi-surface and domain; 
   assert.doesNotMatch(JSON.stringify(records), /SECRET_PROJECT|credential/);
   for (const [decider, reason] of [[async () => answer({ tier: 'Critical', confidence: .84 }), 'low_confidence'],
     [async () => answer({ tier: 'Critical', model: 'bad' }), 'provider_mismatch'],
+    [async () => answer({ tier: 'Critical', model: 'd1.2-ultra' }), 'provider_mismatch'],
     [async () => { throw new Error('unavailable'); }, 'error'], [() => new Promise(() => {}), 'timeout']]) {
     const seen = [];
     assert.deepEqual(await raiseGrade(floor, { decider, timeoutMs: 15, record: (e) => seen.push(e) }), floor);
@@ -134,7 +135,7 @@ test('LAA_BRIDGE_D1_FLOW_GRADE=1 never overrides tier or risk (record-only shado
     const floor = gradeSession({ prompt: 'patch x.swift' });
     const records = [];
     const result = await raiseGrade(floor, { record: (e) => records.push(e),
-      decider: async () => ({ provider: 'd1', model: 'd1.2-ultra',
+      decider: async () => ({ provider: 'd1', model: 'd1.3-ultra',
         answers: { tier: { choice: 'Critical', confidence: 1 }, risk: { choice: 'trade', confidence: 1 } } }) });
     assert.deepEqual([result.tier, result.risk], ['S', []]);
     assert.equal(records[0].suggestedTier, 'Critical');
@@ -342,7 +343,7 @@ test('Bridge service and personalAgentAdapter propagate confidential flag and ad
   assert.equal(launched.at(-1).role, 'advisor');
 });
 
-test('mandatory Pi-Google-first forces pinned neon-high to pi-neon-high and falls back pi-neon-high to neon-high only on Pi exhaustion', async (t) => {
+test('generic Google uses Pi first; exhausted explicit Pi never switches back through a stale gate', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'auto-route-pi-mandatory-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const profiles = [
@@ -392,15 +393,17 @@ test('mandatory Pi-Google-first forces pinned neon-high to pi-neon-high and fall
   assert.equal(s1.session.profile, 'pi-neon-high');
   assert.equal(launched.at(-1), 'pi-neon-high');
 
-  // Once both Pi Google seats are exhausted, pi-neon-high falls back seamlessly to Antigravity neon-high.
   piExhausted = true;
-  const s2 = await service.createSession({
+  await assert.rejects(service.createSession({
     body: { requestId: 'fup_pi_exhausted', profile: 'pi-neon-high', prompt: 'Continue task' },
     deviceId: 'test-owner',
     owner: true,
-  });
-  assert.equal(s2.session.profile, 'neon-high');
-  assert.equal(launched.at(-1), 'neon-high');
+  }), { code: 'quota_exhausted' });
+  assert.deepEqual(launched, ['pi-neon-high']);
+  await assert.rejects(admitRoute({ profile: 'pi-neon-high', fallback: 'neon-high' }, {
+    offered: id => profiles.find(p => p.id === id), quotaError: quotaBlockedError,
+    check: async () => ({ decision: 'substitute', reason: 'pi_google_exhausted', profile: 'neon-high' }),
+  }), { code: 'quota_exhausted' });
 });
 
 test('planRoute treats pi-google and laa-pi parents as native Google for child dispatch', () => {

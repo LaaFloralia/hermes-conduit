@@ -5,6 +5,7 @@ extension LAACopy {
     static let chatsNew = "New Group"
     static let chatsMonet = "Monet"
     static let chatsEmployees = "Employees"
+    static let staffModels = "社員のモデル設定"
     static let chatsGroups = "Groups"
     static let chatsNewGroup = "New Group"
     static let chatsProjects = "Projects"

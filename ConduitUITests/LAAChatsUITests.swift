@@ -175,6 +175,15 @@ final class LAAChatsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["laa.chats.person.laa-monet"].exists)
     }
 
+    func testEmployeeSettingsDoNotOpenOrSendAChat() {
+        let app = launch()
+        let settings = app.buttons["laa.chats.staffModels"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        settings.tap()
+        XCTAssertTrue(app.buttons["再読み込み"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["laa.chats.fixture.selection"].exists)
+    }
+
     func testGroupCreationUsesExistingForm() {
         let app = launch()
         app.buttons["laa.chats.new"].tap()

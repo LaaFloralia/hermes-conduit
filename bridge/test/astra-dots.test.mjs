@@ -3,16 +3,22 @@ import test from 'node:test';
 import { dotsRoutineRoutes } from '../src/routes/dots-routines.mjs';
 import { gradeSession, planRoute } from '../src/sessions/auto-router.mjs';
 import { sessionOptionsFrom } from '../src/sessions/options.mjs';
+import { routePackageProfile } from '../src/flow/routing.mjs';
+import { createSessionService } from '../src/sessions/service.mjs';
+import { createSessionStore } from '../src/sessions/store.mjs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const profile = 'pi-gpt-6.3-astra-high';
 const registry = {
-  profiles: Object.fromEntries(['high', 'xhigh'].map(e => [`pi-gpt-6.3-astra-${e}`, { pool: 'chatgpt-sub', harness: 'pi', model: 'gpt-6.3-astra', effort: e }])),
+  profiles: Object.fromEntries(['high', 'xhigh', 'max'].map(e => [`pi-gpt-6.3-astra-${e}`, { pool: 'chatgpt-sub', harness: 'pi', model: 'gpt-6.3-astra', effort: e }])),
   pools: { 'chatgpt-sub': { status: 'active' } }, availability: { claudeMax: { enabled: false } },
 };
 
 test('Neon, Hydrogen and Astra are selected for distinct tasks; no implicit Dots', () => {
   for (const [prompt, expected] of Object.entries({ '実装とデバッグ': profile, 'コードレビュー': profile,
-    '動画学習': profile, '3Dデザイン': 'pi-gpt-6.3-astra-xhigh', 'トレード分析': 'pi-gpt-6.3-astra-xhigh', '原稿の推敲': 'neon-high',
+    '動画学習': 'pi-gpt-6.3-astra-max', '3Dデザイン': 'pi-gpt-6.3-astra-max', 'トレード分析': 'pi-gpt-6.3-astra-xhigh', '原稿の推敲': 'neon-high',
     '全体の統括': 'neon-high', '台帳整理': 'hydrogen-high' })) {
     const route = planRoute(gradeSession({ prompt }), { registry });
     assert.equal(route.profile, expected, prompt);
@@ -21,6 +27,35 @@ test('Neon, Hydrogen and Astra are selected for distinct tasks; no implicit Dots
   assert.equal(planRoute(gradeSession({ prompt: 'review' }), { registry, isChild: true, role: 'reviewer', parentProvider: 'pi' }).profile, 'neon-xhigh');
   assert.notEqual(planRoute(gradeSession({ prompt: 'review' }), { registry: { ...registry, pools: {} } }).profile, profile);
   assert.equal(typeof sessionOptionsFrom, 'function');
+});
+
+test('Astra is admissible end to end and Studio production holds when Max is unavailable', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'astra-admission-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const profiles = Object.entries(registry.profiles).map(([id, p]) => ({ id, ...p, provider: 'pi' }));
+  const launches = [];
+  const service = createSessionService({ homeCwd: dir, sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
+    choices: Object.assign(() => ({ profiles, switchProfiles: profiles }), { registry: () => registry }),
+    quotaGate: async ({ profile }) => ({ decision: 'allow', profile }),
+    adapter: { create: async ({ profile }) => {
+      launches.push(profile);
+      return { sessionId: `work-${launches.length}`, requested: { ...profiles.find(p => p.id === profile), profile } };
+    } },
+  });
+  const max = 'pi-gpt-6.3-astra-max';
+  const allowedProfiles = [...Object.keys(registry.profiles), 'neon-high'];
+  for (const [prompt, expected] of [['実装とデバッグ', profile], ['Astrantiaで動画編集', max]]) {
+    const result = await service.createSession({ deviceId: 'test-owner', owner: true,
+      body: { requestId: `astra-auto-${launches.length}`, prompt } });
+    assert.equal(result.session.profile, expected);
+    assert.equal(routePackageProfile({ title: prompt, profile: 'neon-high' }, { allowedProfiles, claudeMax: false }).profile, expected);
+  }
+  assert.deepEqual(launches, [profile, max]);
+  profiles.pop();
+  await assert.rejects(service.createSession({ deviceId: 'test-owner', owner: true,
+    body: { requestId: 'astra-hold-3', prompt: '動画生成' } }), { code: 'quota_exhausted' });
+  assert.equal(launches.length, 2);
+  assert.equal(planRoute(gradeSession({ prompt: '動画編集' }), { registry: { ...registry, pools: {} } }).hold, 'studio_route_unavailable');
 });
 
 test('Dots schedules use Work; no ambient context, duplicates, unrelated job mutation or offline delivery', async () => {
