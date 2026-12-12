@@ -483,11 +483,11 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
   assert.equal(opt.models.length, 10);
   const staffChatModels = opt.chat.models.filter((row) => row.chatProvider !== 'laa-monet-uncensored');
   const monetUncChatModels = opt.chat.models.filter((row) => row.chatProvider === 'laa-monet-uncensored');
-  assert.equal(staffChatModels.length, 10, 'every active non-retired Session model must be published in Staff Chat');
+  assert.equal(staffChatModels.length, 9, 'every active non-retired, non-uncensored Session model must be published in ordinary Staff Chat');
   assert.deepEqual(
     monetUncChatModels.map((row) => row.chatModel),
     ['laa-colab-open-llm'],
-    'only uncensored Colab models also publish to laa-monet-uncensored (standard Qwen 4 stays excluded)',
+    'uncensored Colab models isolate strictly to laa-monet-uncensored (standard Qwen 4 stays excluded)',
   );
   assert.ok(opt.chat.models.every((row) => row.harnessId === 'hermes'));
 
@@ -502,9 +502,11 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
   const sessionColab = opt.models.find((m) => m.provider === 'pi-colab-llm' && m.model === 'laa-colab-open-llm');
   assert.deepEqual([sessionColab.uncensored, sessionColab.nonConfidential, sessionColab.manual, sessionColab.billing],
     [true, true, true, 'Colab L4 · Pi（Apache-2.0・公開データ専用・無検閲）']);
-  const chatColab = staffChatModels.find((m) => m.provider === 'pi-colab-llm' && m.chatModel === 'laa-colab-open-llm');
+  assert.equal(staffChatModels.find((m) => m.provider === 'pi-colab-llm' && m.chatModel === 'laa-colab-open-llm'), undefined,
+    'uncensored Colab model must not leak onto laa-pi ordinary staff chat');
+  const chatColab = monetUncChatModels.find((m) => m.provider === 'pi-colab-llm' && m.chatModel === 'laa-colab-open-llm');
   assert.deepEqual([chatColab.chatProvider, chatColab.chatModel, chatColab.uncensored, chatColab.nonConfidential, chatColab.manual],
-    ['laa-pi', 'laa-colab-open-llm', true, true, true]);
+    ['laa-monet-uncensored', 'laa-colab-open-llm', true, true, true]);
   const sessionColabStd = opt.models.find((m) => m.provider === 'pi-colab-llm' && m.model === 'laa-colab-open-llm-qwen4-std');
   assert.deepEqual([sessionColabStd.uncensored, sessionColabStd.nonConfidential, sessionColabStd.manual, sessionColabStd.billing],
     [false, true, true, 'Colab A100/L4 · Pi（Apache-2.0・公開データ専用・通常）']);

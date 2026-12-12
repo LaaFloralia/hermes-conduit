@@ -81,6 +81,7 @@ struct LAAAppSettingsCard: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject private var notifications = PushNotificationService.shared
     @Environment(\.laaPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if showsMac {
@@ -142,9 +143,12 @@ struct LAAAppSettingsCard: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: LAAPlatform.current == .mac ? 13 : 14, weight: .medium))
                         .foregroundStyle(needsAttention ? palette.accent : palette.textMuted)
-                        .rotationEffect(.degrees(appState.isConnecting ? 360 : 0))
-                        .animation(appState.isConnecting ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default,
-                                   value: appState.isConnecting)
+                        .rotationEffect(.degrees(appState.isConnecting && !reduceMotion ? 360 : 0))
+                        .animation(
+                            reduceMotion ? nil
+                            : (appState.isConnecting ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default),
+                            value: appState.isConnecting
+                        )
                         .frame(width: hit, height: hit)
                         .contentShape(Rectangle())
                 }

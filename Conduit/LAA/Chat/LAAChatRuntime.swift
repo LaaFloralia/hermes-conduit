@@ -281,13 +281,22 @@ enum LAAChatModelCatalog {
     }
 
     /// Never offered here (C2, 2026-11-23): GPT's `-900k` variants, even of
-    /// the newest name, and an uncensored model outside the uncensored
-    /// Monet's own chat (laa-dsh lists one for every profile).
+    /// the newest name, and any uncensored/Colab-abliterated model outside the
+    /// uncensored Monet's own chat.
+    static func isUncensoredModelID(_ id: String) -> Bool {
+        let key = LAAChatModelAllowList.key(id)
+        let lower = id.lowercased()
+        return key.contains("uncensored") || key.contains("abliterated")
+            || lower.hasPrefix("laa-colab-open-llm")
+            || lower.hasPrefix("colab-qwen4-35b-a3b-ja")
+            || lower.hasPrefix("colab-gemma-4-26b-a4b")
+    }
+
     static func offered(_ id: String, uncensoredProfile: Bool) -> Bool {
         if LAAModelFilter.isHiddenByPolicy(id) { return false }
         let key = LAAChatModelAllowList.key(id)
         if key.hasSuffix("-900k") { return false }
-        if key.contains("uncensored") || key.contains("abliterated") { return uncensoredProfile }
+        if isUncensoredModelID(id) { return uncensoredProfile }
         return true
     }
 
@@ -334,8 +343,12 @@ enum LAAChatModelCatalog {
                 .filter { !isDedicated(model: $0.id, provider: provider) || ($0.id == runningModel && running) }
                 .filter { allowed?.allows($0.id, provider: provider.name) != false || ($0.id == runningModel && running) }
                 .filter {
-                    let allowUncensored = uncensoredProfile || (allowed?.explicitlyAllows($0.id, provider: provider.name) == true)
-                    return offered($0.id, uncensoredProfile: allowUncensored) || ($0.id == runningModel && running)
+                    let meta = allowed?.meta(for: $0.id, provider: provider.name)
+                    let isUncensored = (meta?.uncensored == true) || isUncensoredModelID($0.id)
+                    if isUncensored && !uncensoredProfile {
+                        return $0.id == runningModel && running
+                    }
+                    return offered($0.id, uncensoredProfile: uncensoredProfile) || ($0.id == runningModel && running)
                 }
                 .map { model in
                     let meta = allowed?.meta(for: model.id, provider: provider.name)

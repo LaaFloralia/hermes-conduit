@@ -489,7 +489,7 @@ test('only GPT-6.3 Astra via Pi is active for Session and Chat', async () => {
   );
 });
 
-test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local uncensored models publish for both laa-pi and laa-monet-uncensored', () => {
+test('on_hold pools emit onHold:true, retired Refuseless is excluded, and uncensored Colab/local models isolate to laa-monet-uncensored', () => {
   const twoTier = {
     pools: {
       'claude-ultra': { status: 'active' },
@@ -623,10 +623,12 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
   assert.equal(monetUncChat.some((m) => m.chatModel === 'laa-colab-open-llm-qwen4-std'), false, 'standard Qwen 4 must never enter laa-monet-uncensored');
   const piChatByModel = Object.fromEntries(opts.chat.models.filter((m) => m.chatProvider === 'laa-pi').map((m) => [m.chatModel, m]));
   assert.equal(piChatByModel['qwen3.5:4b'].chatProvider, 'laa-pi');
-  assert.equal(piChatByModel['laa-colab-open-llm'].chatProvider, 'laa-pi');
-  assert.equal(piChatByModel['laa-colab-open-llm'].uncensored, true);
-  assert.equal(piChatByModel['laa-colab-open-llm-qwen4'].chatProvider, 'laa-pi');
-  assert.equal(piChatByModel['laa-colab-open-llm-qwen4'].uncensored, true);
+  // h1-3b: uncensored Colab/local models stay strictly on laa-monet-uncensored and never leak onto laa-pi.
+  assert.equal(piChatByModel['laa-colab-open-llm'], undefined);
+  assert.equal(piChatByModel['laa-colab-open-llm-qwen4'], undefined);
+  assert.equal(piChatByModel['laa-colab-open-llm-qwen4-ja'], undefined);
+  assert.equal(piChatByModel['qwen3.5-abliterated:4b'], undefined);
+  assert.equal(piChatByModel['qwen3.5-abliterated:9b'], undefined);
   assert.equal(piChatByModel['laa-colab-open-llm-qwen4-std'].uncensored, false);
   assert.equal(piChatByModel['laa-colab-open-llm-qwen4-std'].nonConfidential, true);
   assert.equal(piChatByModel['laa-colab-open-llm-qwen4-std'].manual, true);
@@ -739,4 +741,50 @@ test('mandatory Pi-Google-first routing emits explicit nonConfidential: false an
   for (const cm of opts.chat.models.filter((row) => row.provider === 'pi-google')) {
     assert.equal(cm.nonConfidential, false);
   }
+});
+
+test('h1-3a: active pi-google subscription supersedes earlier metered pi-gemini-api on (laa-pi, gemini-4-neon)', () => {
+  const table = {
+    availability: { piGoogle: { enabled: true }, googleAiUltra: { enabled: true }, piGeminiApi: { enabled: true } },
+    dispatch: { googleRoute: { parent: 'pi-google', child: 'pi-google', routine: 'pi-google', mandatoryAllRoutes: true } },
+    pools: {
+      'gemini-api': { label: 'Gemini API', billing: 'Gemini API（月上限解除・自動チャージOFF）', metered: true },
+      'google-ai-ultra': { label: 'Google AI Ultra', billing: 'Google AI Ultra（Pi 最優先）' },
+    },
+    profiles: {
+      'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high' },
+      'pi-api-neon-high': { model: 'gemini-4-neon', harness: 'pi-gemini-api', effort: 'high', manual: true, pool: 'gemini-api' },
+      'pi-neon-medium': { model: 'gemini-4-neon', harness: 'pi-google', effort: 'medium', manual: true, pool: 'google-ai-ultra' },
+      'pi-neon-high': { model: 'gemini-4-neon', harness: 'pi-google', effort: 'high', manual: true, pool: 'google-ai-ultra' },
+      'pi-neon-xhigh': { model: 'gemini-4-neon', harness: 'pi-google', effort: 'xhigh', manual: true, pool: 'google-ai-ultra' },
+    },
+    models: {
+      'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
+    },
+    entrances: [
+      { kind: 'work', status: 'active', work: { provider: 'antigravity', model: '{{id:gemini-4-neon}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-gemini-api', model: '{{id:gemini-4-neon}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-google', model: '{{id:gemini-4-neon}}', thinking: null } },
+    ],
+    employees: { providers: { antigravity: 'laa-agy', 'pi-gemini-api': 'laa-pi', 'pi-google': 'laa-pi' } },
+    picker: {
+      defaultProfile: 'neon-high',
+      harnesses: [
+        { id: 'hermes', name: 'Hermes', order: 0 },
+        { id: 'antigravity', name: 'Antigravity', order: 1 },
+        { id: 'pi', name: 'Pi', order: 2 },
+      ],
+      models: [
+        { harnessId: 'antigravity', model: 'gemini-4-neon', profiles: ['neon-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'gemini-4-neon', profiles: ['pi-api-neon-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'gemini-4-neon', profiles: ['pi-neon-medium', 'pi-neon-high', 'pi-neon-xhigh'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+      ],
+    },
+  };
+  const opts = sessionOptionsFrom(table, (p) => ({ id: p, available: true, modelIds: ['gemini-4-neon'] }));
+  const row = opts.chat.models.find((m) => m.chatProvider === 'laa-pi' && m.chatModel === 'gemini-4-neon');
+  assert.ok(row);
+  assert.equal(row.provider, 'pi-google');
+  assert.equal(row.metered, undefined);
+  assert.deepEqual(row.efforts, ['medium', 'high', 'xhigh']);
 });

@@ -609,8 +609,8 @@ struct ChatView: View {
                     .allowsHitTesting(false)
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: appState.isOpeningNotificationSession)
-        .animation(.easeInOut(duration: 0.2), value: appState.minimisedLiveVoice)
+        .animation(composerReduceMotion ? nil : .easeInOut(duration: 0.18), value: appState.isOpeningNotificationSession)
+        .animation(composerReduceMotion ? nil : .easeInOut(duration: 0.2), value: appState.minimisedLiveVoice)
         .overlay {
             // Cross-block selection chrome (endpoint handles + copy pill),
             // mounted at screen level so its frame always covers the whole
@@ -874,6 +874,22 @@ struct ChatView: View {
             previous: LAAChatDay.previousDate(before: target.order, in: visibleTargets)
         )
         .id(target.id)
+        .transition(
+            target.message.role == .assistant
+                ? (composerReduceMotion
+                    ? .opacity
+                    : .asymmetric(
+                        insertion: .opacity.combined(with: .offset(y: 6)),
+                        removal: .opacity
+                    ))
+                : .identity
+        )
+        .animation(
+            target.message.role == .assistant
+                ? LAAGlassMotion.spring(.soft, reduceMotion: composerReduceMotion)
+                : nil,
+            value: target.id
+        )
         .background {
             // Measured in the stack's own coordinate space,
             // so the value changes only when layout does,
@@ -3553,6 +3569,7 @@ private struct ReviewSummaryCard: View {
     /// Acted on, not observed (`ChatRowState`).
     private var appState: AppState { rowActions.required }
     @Environment(\.chatRowDisclosure) private var disclosure
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
     private var details: [String] { activity.details?.filter { !$0.isEmpty } ?? [] }
@@ -3562,7 +3579,7 @@ private struct ReviewSummaryCard: View {
             Button {
                 guard !details.isEmpty else { return }
                 disclosure?.willToggle(nil, to: !expanded)
-                withAnimation(ConduitMotion.response) { expanded.toggle() }
+                withAnimation(reduceMotion ? nil : ConduitMotion.response) { expanded.toggle() }
             } label: {
                 HStack(alignment: .center, spacing: 10) {
                     Image(systemName: "internaldrive.fill")
@@ -3779,6 +3796,7 @@ struct SettledThinkingCardContent: View, Equatable {
     /// place of the clock time.
     var grouped = false
     @Environment(\.chatRowDisclosure) private var disclosure
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Nil until tapped here: a rebuilt row (the live card settling, a lazy
     /// row coming back) takes what the reader chose from `disclosure`.
     @State private var expanded: Bool?
@@ -3800,7 +3818,7 @@ struct SettledThinkingCardContent: View, Equatable {
             Button {
                 let opens = !isExpanded
                 disclosure?.willToggle(message.id, to: opens)
-                withAnimation(ConduitMotion.response) {
+                withAnimation(reduceMotion ? nil : ConduitMotion.response) {
                     expanded = opens
                 }
             } label: {
@@ -3978,6 +3996,7 @@ private struct SettledToolCardContent: View, Equatable {
     /// Resolves a picture or audio file a tool made on the Hermes host.
     var gatewayResolver: GatewayMediaDataURLResolver?
     @Environment(\.chatRowDisclosure) private var disclosure
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Nil until tapped here; see SettledThinkingCardContent.
     @State private var tapped: Bool?
     /// Names the teammate a delivery messaged; read, not observed.
@@ -4049,7 +4068,7 @@ private struct SettledToolCardContent: View, Equatable {
                 Button {
                     let opens = !expanded
                     disclosure?.willToggle(message.id, to: opens)
-                    withAnimation(ConduitMotion.response) {
+                    withAnimation(reduceMotion ? nil : ConduitMotion.response) {
                         Haptics.light()
                         tapped = opens
                     }
@@ -5805,12 +5824,17 @@ private struct ConduitBreathing<Content: View>: View {
 /// starts at rest. Timed by system uptime like the backdrop, so a clock
 /// change mid-turn can't jump the phase.
 private struct ConduitBreathingTimeline<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var startedAt = ProcessInfo.processInfo.systemUptime
     @ViewBuilder let content: (CGFloat) -> Content
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / ConduitAgentMark.breathingFramesPerSecond)) { _ in
-            content(ConduitAgentMark.breath(at: ProcessInfo.processInfo.systemUptime - startedAt))
+        if reduceMotion {
+            content(0)
+        } else {
+            TimelineView(.animation(minimumInterval: 1 / ConduitAgentMark.breathingFramesPerSecond)) { _ in
+                content(ConduitAgentMark.breath(at: ProcessInfo.processInfo.systemUptime - startedAt))
+            }
         }
     }
 }

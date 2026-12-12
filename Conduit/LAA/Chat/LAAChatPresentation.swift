@@ -262,18 +262,19 @@ struct LAATypingDots: View {
     var phrase: String? = nil
     /// False for the third and later orbs on one screen; they hold a still frame.
     var animates = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingRecords = false
     var body: some View {
         Button { showingRecords = true } label: {
             HStack(spacing: LAASpacing.x2) {
-                LAAOrbView(state: state, diameter: 24, isOnScreen: animates)
+                LAAOrbView(state: state, diameter: 24, isOnScreen: animates && !reduceMotion)
                 if let phrase {
                     Text(verbatim: phrase)
                         .id(phrase)
                         .laaTextStyle(.secondary).foregroundStyle(LAAColor.text)
                         .lineLimit(1)
                         .contentTransition(.opacity)
-                        .animation(.easeOut(duration: 0.22), value: phrase)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: phrase)
                 }
                 if let startedAt {
                     Spacer(minLength: LAASpacing.x2)

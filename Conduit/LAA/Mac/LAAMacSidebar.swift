@@ -78,6 +78,8 @@ struct LAAMacSidebar: View {
     let onRequestSettings: () -> Void
 
     @AppStorage(LAAWatchAmbientSource.decisionCountKey) private var decisionCount = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var sidebarSelectionGlass
     @State private var hovered: LAAMacSection?
     @FocusState private var focused: LAAMacSection?
 
@@ -166,7 +168,9 @@ struct LAAMacSidebar: View {
         let selected = section == item
         let badgeCount = item == .work ? decisionCount : 0
         return Button {
-            section = item
+            LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                section = item
+            }
         } label: {
             HStack(spacing: LAASpacing.x3) {
                 rowIcon(item)
@@ -183,17 +187,25 @@ struct LAAMacSidebar: View {
             }
             .padding(.horizontal, LAASpacing.x2)
             .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: LAARadius.selection)
-                    .fill(selected ? LAAColor.selectionFill
-                          : (hovered == item ? LAAColor.subtleSurface : Color.clear))
-            )
+            .background {
+                if selected {
+                    LAAGlassTravelingLens(
+                        id: "laa.mac.sidebar.lens",
+                        in: sidebarSelectionGlass
+                    )
+                } else if hovered == item {
+                    RoundedRectangle(cornerRadius: LAARadius.selection)
+                        .fill(LAAColor.subtleSurface)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focused($focused, equals: item)
         .onHover { inside in
-            if inside { hovered = item } else if hovered == item { hovered = nil }
+            LAAGlassMotion.perform(.tactilePress, reduceMotion: reduceMotion) {
+                if inside { hovered = item } else if hovered == item { hovered = nil }
+            }
         }
         .accessibilityLabel(Text(verbatim: item.title))
         .accessibilityValue(badgeCount > 0 ? Text(verbatim: "\(badgeCount)") : Text(""))
@@ -210,7 +222,9 @@ struct LAAMacSidebar: View {
         }
         let next = min(max(index + delta, 0), sections.count - 1)
         focused = sections[next]
-        section = sections[next]
+        LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+            section = sections[next]
+        }
         return .handled
     }
 

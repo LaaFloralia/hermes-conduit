@@ -293,14 +293,16 @@ function pickerOptions(table, availability) {
     // can pick among Qwen 4 ja-fixed [Colab] and local private Ollama without touching Refuseless).
     if (!chatHarness || !surfaces.includes('chat') || isOrchestratorRow) continue;
     const chatProviders = [];
-    const mappedProvider = table.employees?.providers?.[provider] ?? (provider === 'dsh' ? 'laa-dsh' : null);
-    if (typeof mappedProvider === 'string' && mappedProvider) chatProviders.push(mappedProvider);
-    if ((provider === 'pi-local' || provider === 'pi-colab-llm') && anyUncensored && !chatProviders.includes('laa-monet-uncensored')) {
+    if ((provider === 'pi-local' || provider === 'pi-colab-llm') && anyUncensored) {
+      // Uncensored Colab/local models stay strictly isolated to Monet(無検閲) and never leak onto laa-pi.
       chatProviders.push('laa-monet-uncensored');
+    } else {
+      const mappedProvider = table.employees?.providers?.[provider] ?? (provider === 'dsh' ? 'laa-dsh' : null);
+      if (typeof mappedProvider === 'string' && mappedProvider) chatProviders.push(mappedProvider);
     }
     for (const chatProvider of chatProviders) {
       const key = JSON.stringify([chatProvider, modelId]);
-      if (!chatModels.has(key)) chatModels.set(key, { harnessId: chatHarness.id,
+      const candidate = { harnessId: chatHarness.id,
         provider, model: first.model, chatProvider, chatModel: modelId, label: table.models[model].label ?? modelId,
         efforts: [...efforts], defaultEffort,
         ...(first.billing ? { billing: first.billing } : {}),
@@ -308,7 +310,16 @@ function pickerOptions(table, availability) {
         ...(anyNonCommercial ? { nonCommercial: true } : {}),
         ...(anyNonConfidential ? { nonConfidential: true } : (mandatoryPiGoogle && provider === 'pi-google') ? { nonConfidential: false } : {}),
         ...(anyOnHold ? { onHold: true } : first.provider === 'pi' ? { onHold: false } : {}),
-        ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}) });
+        ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}) };
+      const existing = chatModels.get(key);
+      // An active non-metered subscription route (e.g. pi-google) always supersedes a metered/API collision (e.g. pi-gemini-api).
+      const beatsExisting = !existing
+        || (existing.metered === true && candidate.metered !== true)
+        || (existing.metered === candidate.metered && existing.manual === true && candidate.manual !== true)
+        || (existing.provider === 'pi-gemini-api' && candidate.provider === 'pi-google');
+      if (beatsExisting) {
+        chatModels.set(key, candidate);
+      }
     }
   }
   const published = validDefault ? [...profiles.values()] : [];
