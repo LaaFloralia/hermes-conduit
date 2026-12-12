@@ -38,6 +38,9 @@ final class LAATodayUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(button.frame.width, 44, key)
             XCTAssertGreaterThanOrEqual(button.frame.height, 44, key)
         }
+        let timeline = app.scrollViews["laa.today.timeline.scroll"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(timeline.frame.maxY, week.frame.minY, "Time labels cannot scroll behind the dock")
         XCTAssertEqual(week.label, "Week")
         week.tap()
         XCTAssertTrue(week.isSelected)
