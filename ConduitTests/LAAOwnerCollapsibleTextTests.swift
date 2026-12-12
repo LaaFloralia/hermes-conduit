@@ -71,23 +71,37 @@ final class LAAOwnerCollapsibleTextTests: XCTestCase {
     }
 
     func testDynamicTypeIncreasesLineWrappingAndTriggersCollapse() {
-        let sample = "これは通常サイズでは2行に収まる程度の日本語テキストですが文字を大きくすると3行以上に折り返します。"
-        let width: CGFloat = 246
+        let sample = "通常は二行に収まる文ですが文字を大きくすると三行になります。"
 
         let standardFont = ChatTypography.font(
             for: .body,
             appearance: LAAReadingStyle.reading(.default),
             environmentCategory: .large
         )
-        let accessibilityFont = ChatTypography.font(
+        #if targetEnvironment(macCatalyst)
+        let width: CGFloat = 360
+        let scaledFont = ChatTypography.font(
+            for: .body,
+            appearance: LAAReadingStyle.reading(ChatTextAppearance(size: .largest, style: .standard))
+        )
+        #else
+        let width: CGFloat = 275
+        let scaledFont = ChatTypography.font(
             for: .body,
             appearance: LAAReadingStyle.reading(.default),
             environmentCategory: .accessibilityExtraExtraLarge
         )
-        XCTAssertGreaterThan(accessibilityFont.pointSize, standardFont.pointSize)
+        #endif
+        XCTAssertGreaterThan(scaledFont.pointSize, standardFont.pointSize)
 
-        let largeResult = LAAOwnerMessageCollapse.exceedsPreviewLines(text: sample, font: accessibilityFont, maxWidth: width)
-        XCTAssertTrue(largeResult, "Dynamic Type accessibility size must collapse messages that wrap past 2 lines")
+        XCTAssertFalse(
+            LAAOwnerMessageCollapse.exceedsPreviewLines(text: sample, font: standardFont, maxWidth: width),
+            "Message fitting within 2 lines at default size should not collapse"
+        )
+        XCTAssertTrue(
+            LAAOwnerMessageCollapse.exceedsPreviewLines(text: sample, font: scaledFont, maxWidth: width),
+            "Scaled/Dynamic Type size must collapse messages that wrap past 2 lines"
+        )
     }
 
     func testDisclosurePersistenceAndMessageBubbleEquatableUnchanged() {
