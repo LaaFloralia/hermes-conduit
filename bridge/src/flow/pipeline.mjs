@@ -32,6 +32,7 @@ import { isFixedWorkProfile } from '../sessions/assignment.mjs';
 import { pickStaff, readRoster } from './staffing.mjs';
 import { CLOSED_STATES, PACKAGE_ID } from './store.mjs';
 import { evaluateVerificationStages, extractOriginalItems, missingStagesMessage, selectVerifierRoute } from './verify-stages.mjs';
+import { evaluateSurfaceTruth, extractRequestedSurfaces, formatSurfaceTruthError } from './surface-truth.mjs';
 import { FLOW_SETTLED, settledFlowDecisions } from '../decisions/settled.mjs';
 import { collectPinnedSets, hasPinnedInTree, isPinnedLabel } from '../sessions/pin-guard.mjs';
 
@@ -1079,7 +1080,15 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (hit?.role === 'advisor') linked = { flowId: hit.flow.id, projectId: hit.flow.projectId, handler: 'pipeline', packet: { ...input.packet, role: 'advisor' } };
     else if (hit) linked = { flowId: hit.flow.id, projectId: hit.flow.projectId, packageId: hit.pkg.id, requirementId: hit.pkg.requirementId, ...(matchedFollowup ? { followupId: matchedFollowup.id } : {}), handler: 'monet' };
     else {
-      const verify = Boolean(requirement || matchedFollowup || config().inbox.verifyOrigins.includes(input.origin));
+      const sessionTitle = String(row?.name ?? input?.packet?.session?.name ?? '');
+      const isSuccessorSession = /｜後継\b|後継セッション|continuation|successor/iu.test(sessionTitle);
+      const touchesRequestedSurface = extractRequestedSurfaces([sessionTitle]).length > 0;
+      const verify = Boolean(
+        requirement
+        || matchedFollowup
+        || config().inbox.verifyOrigins.includes(input.origin)
+        || (input.kind === 'session.returned' && (isSuccessorSession || touchesRequestedSurface)),
+      );
       linked = { requirementId: requirement?.id ?? null, ...(matchedFollowup ? { followupId: matchedFollowup.id } : {}), handler: verify ? 'monet' : 'digest' };
     }
     const { event, created } = inbox.offer({ ...input, ...linked });
@@ -1316,9 +1325,15 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (!input) return null;
       const offered = offerSession(input, current);
       if (offered.created && offered.event.handler === 'pipeline') track(consume());
-      // Mechanical acceptance runs first; Monet is woken (or not) when it is done.
+      // Mechanical acceptance runs first; Monet/Veritas is woken immediately on any unpinned root session return.
       if (offered.created && offered.event.state === 'new' && offered.event.handler === 'monet' && offered.event.kind === 'session.returned' && startGate(offered.event, current)) return offered.event;
-      if (offered.created && offered.event.state === 'new' && offered.event.handler === 'monet' && (offered.event.kind === 'session.returned' || offered.event.kind === 'session.error')) {
+      const shouldWakeReviewer = offered.created
+        && offered.event.state === 'new'
+        && (
+          (offered.event.handler === 'monet' && (offered.event.kind === 'session.returned' || offered.event.kind === 'session.error'))
+          || (!child && current?.favorite !== true && offered.event.kind === 'session.returned')
+        );
+      if (shouldWakeReviewer) {
         try { onMonetEvent?.(offered.event); } catch { /* Best-effort wakeup never breaks transition handling. */ }
       }
       return offered.event;
@@ -1587,6 +1602,45 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     // A second event for a return that is already verified, stopped or waived changes nothing.
     if (isSession && PACKAGE_SETTLED.includes(pkg?.state)) { effective = 'noted'; result.applied = 'superseded'; }
 
+    // Surface-Truth Verification Gate (always active, independent of multiStageVerify toggle):
+    // A session touching a user-visible surface (live HP `/`, visual/3D/image asset, iPhone
+    // TestFlight build, Mac app, Drive video) CANNOT transition to verified using only backend,
+    // text, commit-SHA, curl-200, or wrong-subpage evidence. Rejects fake completions and
+    // triggers concrete rework when a resumable session is available.
+    let triggeredSurfaceAutoRework = false;
+    if (isSession && effective === 'verified') {
+      const originalTexts = extractOriginalItems({ flow, requirement, event });
+      const surfaceEval = evaluateSurfaceTruth({ originalTexts, verdict, requirement });
+      if (!surfaceEval.ok) {
+        if (session && typeof runners.send === 'function' && verdict.autoRework !== false) {
+          effective = 'rework';
+          triggeredSurfaceAutoRework = true;
+          verdict = {
+            ...verdict,
+            verdict: 'rework',
+            followup: surfaceEval.reworkPrompt,
+            note: '実画面・要求面の証跡不足のため自動差戻し',
+          };
+          result.applied = 'rework';
+          result.rejectedVerified = true;
+          result.reason = 'surface_truth_mismatch';
+          result.surfaceTruth = surfaceEval;
+          report('surface_truth_rejected_to_rework', {
+            eventId,
+            sessionId: session.id,
+            requirementId: requirement?.id ?? null,
+            codes: surfaceEval.failures.map((f) => f.code),
+          });
+        } else {
+          throw new BridgeError(422, 'surface_truth_mismatch', formatSurfaceTruthError(surfaceEval), {
+            details: { surfaceTruth: surfaceEval },
+          });
+        }
+      } else if (surfaceEval.required.length > 0) {
+        result.surfaceTruth = surfaceEval;
+      }
+    }
+
     // Multi-stage verification guard: accept verified ONLY when all 3 stages are recorded.
     // Missing stages are a verifier omission, NEVER a worker implementation failure:
     // reject the verdict with 422 so Monet supplies the missing stages without sending
@@ -1606,7 +1660,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     // or exiting with 0-char empty output (no slip, no assistant reply) must NEVER increment
     // pkg.rework, pollute failure-index, or raise '手直しが収束しません' on the Decision Board.
     let cachedLastText = null;
-    if (isSession && effective === 'rework' && session) {
+    if (isSession && effective === 'rework' && session && !triggeredSurfaceAutoRework) {
       cachedLastText = await runners.lastReply?.(session.id).catch(() => '') ?? '';
       if (isEmptyOrCapacityOnly(cachedLastText)) {
         const observed = typeof runners.observeStatus === 'function'
@@ -1721,7 +1775,18 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         // With several packages on one requirement, only the last one's verdict completes it.
         const others = flow && pkg ? flow.packages.filter((item) => item.requirementId === pkg.requirementId && item.id !== pkg.id && !PACKAGE_DONE.includes(item.state)) : [];
         const complete = others.length === 0;
-        const body = { ...(requirement.acceptance ? { acceptance } : {}), ...(complete ? { status: 'completed', verifiedBy: verifierActor, note: verdict.note } : {}) };
+        const surfaceProof = verdict.surfaceProof ?? verdict.stages?.stage2?.surfaceProof ?? null;
+        const stageEvidence = verdict.stages?.stage2?.evidence ?? null;
+        const body = {
+          ...(requirement.acceptance ? { acceptance } : {}),
+          ...(complete ? {
+            status: 'completed',
+            verifiedBy: verifierActor,
+            note: verdict.note,
+            ...(stageEvidence ? { evidence: stageEvidence } : {}),
+            ...(surfaceProof ? { surfaceProof } : {}),
+          } : {}),
+        };
         // The Bridge flow pipeline is the authorized DESIGN_AUTHORS writer ('monet'); preserve `verifiedBy: verifierActor`.
         if (Object.keys(body).length) requirements.update(projectId, requirement.id, body, 'monet');
         result.requirement = complete ? 'completed' : 'in_progress';
@@ -1782,10 +1847,22 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     }
 
     if (verdict.report && flow) flows.update(flow.id, (draft) => { draft.report = verdict.report; });
+    const surfaceTruthSummary = result.surfaceTruth
+      ? {
+        ok: result.surfaceTruth.ok === true,
+        required: (result.surfaceTruth.required ?? []).map((s) => s.surface),
+        failedCodes: (result.surfaceTruth.failures ?? []).map((f) => f.code),
+      }
+      : null;
+    const verdictEvidence = verdict.stages?.stage2?.evidence ?? null;
+    const verdictCheckedItems = Array.isArray(verdict.stages?.stage2?.checkedItems) ? verdict.stages.stage2.checkedItems : null;
     const acked = inbox.ack(event.id, {
       verdict: effective, note: verdict.note,
       ...(result.decisionId ? { decisionId: result.decisionId } : {}),
       ...(verdict.residualDisposition ? { residualDisposition: verdict.residualDisposition } : {}),
+      ...(verdictEvidence ? { evidence: verdictEvidence } : {}),
+      ...(verdictCheckedItems?.length ? { checkedItems: verdictCheckedItems } : {}),
+      ...(surfaceTruthSummary ? { surfaceTruth: surfaceTruthSummary } : {}),
     }, { by: verdict.by === 'reviewer' ? 'reviewer' : 'monet' });
     if (result.decisionId) { scan(); await consume(); }
     if (flow) await run(flow.id);

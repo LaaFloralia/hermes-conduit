@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import LAATokens
 import SwiftUI
 import UIKit
@@ -298,6 +299,399 @@ extension View {
         sheet(item: request) {
             LAAWorkImagePreview(request: $0).presentationDetents([.large]).presentationDragIndicator(.visible)
         }
+    }
+}
+
+// MARK: - Visual Reviewer (Veritas)
+
+/// Live Reviewer (Veritas) tallies across unarchived sessions so the owner can
+/// see verification running, queued, reworked, or passed at a glance.
+struct LAAWorkReviewerTally: Equatable {
+    var verifying = 0
+    var queued = 0
+    var rework = 0
+    var verified = 0
+    var needsOwner = 0
+
+    var isEmpty: Bool {
+        verifying == 0 && queued == 0 && rework == 0 && verified == 0 && needsOwner == 0
+    }
+
+    init(sessions: [LAAWorkSession]) {
+        for row in sessions where !row.isArchived {
+            guard let status = row.reviewer?.status else { continue }
+            switch status {
+            case "verifying": verifying += 1
+            case "queued": queued += 1
+            case "rework": rework += 1
+            case "verified": verified += 1
+            case "needs_owner": needsOwner += 1
+            default: break
+            }
+        }
+    }
+
+    init(verifying: Int = 0, queued: Int = 0, rework: Int = 0, verified: Int = 0, needsOwner: Int = 0) {
+        self.verifying = verifying
+        self.queued = queued
+        self.rework = rework
+        self.verified = verified
+        self.needsOwner = needsOwner
+    }
+
+    var accessibilityText: String {
+        var parts: [String] = []
+        if verifying > 0 { parts.append("Verifying \(verifying)") }
+        if queued > 0 { parts.append("Queued \(queued)") }
+        if rework > 0 { parts.append("Rework \(rework)") }
+        if needsOwner > 0 { parts.append("Decision \(needsOwner)") }
+        if verified > 0 { parts.append("Verified \(verified)") }
+        return parts.isEmpty ? "Veritas idle" : "Veritas: " + parts.joined(separator: ", ")
+    }
+}
+
+/// Calm hairline-bordered live Veritas activity strip placed beneath the
+/// Sessions tally line (iPhone and Mac).
+struct LAAWorkReviewerActivityStrip: View {
+    let tally: LAAWorkReviewerTally
+
+    var body: some View {
+        HStack(alignment: .center, spacing: LAASpacing.x2) {
+            LAAStaffThinkingBadge(
+                profile: "laa-reviewer",
+                state: tally.verifying > 0 ? .thinking : (tally.rework > 0 ? .error : .idle),
+                size: 20
+            )
+            Text(verbatim: "Veritas")
+                .laaTextStyle(.secondary)
+                .fontWeight(.medium)
+                .foregroundStyle(LAAColor.text)
+                .fixedSize(horizontal: true, vertical: false)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: LAASpace.s12) { counts.fixedSize() }
+                VStack(alignment: .leading, spacing: LAASpace.s4) { counts }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, LAASpacing.x3)
+        .padding(.vertical, LAASpacing.x2)
+        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+                .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: tally.accessibilityText))
+        .accessibilityIdentifier("work.sessions.reviewer.strip")
+    }
+
+    @ViewBuilder private var counts: some View {
+        if tally.verifying > 0 {
+            HStack(spacing: LAASpace.s4) {
+                LAAStatusMark(.running)
+                Text(verbatim: "Verifying \(tally.verifying)")
+                    .laaTextStyle(.note).monospacedDigit()
+                    .foregroundStyle(LAAColor.link)
+            }
+        }
+        if tally.queued > 0 {
+            HStack(spacing: LAASpace.s4) {
+                LAAStatusMark(.waiting)
+                Text(verbatim: "Queued \(tally.queued)")
+                    .laaTextStyle(.note).monospacedDigit()
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+        if tally.rework > 0 {
+            HStack(spacing: LAASpace.s4) {
+                Text(LAAShape.attention)
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.attention)
+                Text(verbatim: "Rework \(tally.rework)")
+                    .laaTextStyle(.note).monospacedDigit()
+                    .foregroundStyle(LAAColor.attention)
+            }
+        }
+        if tally.needsOwner > 0 {
+            HStack(spacing: LAASpace.s4) {
+                Text(LAAShape.attention)
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.attention)
+                Text(verbatim: "Decision \(tally.needsOwner)")
+                    .laaTextStyle(.note).monospacedDigit()
+                    .foregroundStyle(LAAColor.attention)
+            }
+        }
+        if tally.verified > 0 {
+            HStack(spacing: LAASpace.s4) {
+                LAAStatusMark(.done)
+                Text(verbatim: "Verified \(tally.verified)")
+                    .laaTextStyle(.note).monospacedDigit()
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+    }
+}
+
+/// Compact one-line Veritas inspection status inside each Work Session row.
+struct LAAWorkReviewerRowLine: View {
+    let reviewer: LAAWorkSession.ReviewerState
+    let sessionID: String
+
+    private var badgeState: LAAStaffMotionState {
+        switch reviewer.status {
+        case "verifying": .thinking
+        case "verified": .done
+        case "rework": .error
+        default: .idle
+        }
+    }
+
+    private var statusColor: Color {
+        switch reviewer.status {
+        case "verifying", "verified": LAAColor.link
+        case "rework", "needs_owner": LAAColor.attention
+        default: LAAColor.secondaryText
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: LAASpace.s4) {
+            LAAStaffThinkingBadge(
+                profile: reviewer.profile ?? "laa-reviewer",
+                state: badgeState,
+                size: 15
+            )
+            if reviewer.needsAttention {
+                Text(LAAShape.attention)
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.attention)
+                    .accessibilityHidden(true)
+            }
+            Text(verbatim: "\(reviewer.reviewer ?? "Veritas") · \(reviewer.shortLabel)")
+                .laaTextStyle(.note)
+                .fontWeight(.medium)
+                .foregroundStyle(statusColor)
+                .fixedSize(horizontal: true, vertical: false)
+            if let summary = reviewer.displaySummary, !summary.isEmpty {
+                Text(verbatim: summary)
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("work.session.\(sessionID).reviewer")
+    }
+}
+
+/// Expandable Veritas independent inspection card at the top of Session Detail,
+/// surfacing real-time stage, Surface-Truth gate proof, verdict note, evidence,
+/// and checked items.
+struct LAAWorkReviewerInspectionCard: View {
+    let reviewer: LAAWorkSession.ReviewerState
+    let sessionID: String
+
+    @State private var expanded: Bool
+
+    init(reviewer: LAAWorkSession.ReviewerState, sessionID: String) {
+        self.reviewer = reviewer
+        self.sessionID = sessionID
+        _expanded = State(initialValue: reviewer.needsAttention || reviewer.isActivelyVerifying)
+    }
+
+    private var badgeState: LAAStaffMotionState {
+        switch reviewer.status {
+        case "verifying": .thinking
+        case "verified": .done
+        case "rework": .error
+        default: .idle
+        }
+    }
+
+    private var statusColor: Color {
+        switch reviewer.status {
+        case "verifying", "verified": LAAColor.link
+        case "rework", "needs_owner": LAAColor.attention
+        default: LAAColor.secondaryText
+        }
+    }
+
+    private var defaultSubtitle: String {
+        switch reviewer.status {
+        case "verifying": "依頼面と実物を独立検収しています"
+        case "queued": "完了ターンの独立検収を待機しています"
+        case "verified": "実物・依頼面の独立検収を通過しました"
+        case "rework": "実物確認の不足または依頼面不一致のため手直しを指示しました"
+        case "needs_owner": "社長判断が必要な項目を判断ボードへ分離しました"
+        case "archived": "独立検収後にアーカイブされました"
+        default: "独立検収の状態を確認しています"
+        }
+    }
+
+    private var hasDetails: Bool {
+        reviewer.surfaceTruth != nil
+            || !(reviewer.note ?? "").isEmpty
+            || !(reviewer.evidence ?? "").isEmpty
+            || !(reviewer.checkedItems ?? []).isEmpty
+            || reviewer.verifierDisplayName != nil
+            || reviewer.updatedAt != nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                guard hasDetails else { return }
+                withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() }
+            } label: {
+                HStack(alignment: .center, spacing: LAASpacing.x3) {
+                    LAAStaffThinkingBadge(
+                        profile: reviewer.profile ?? "laa-reviewer",
+                        state: badgeState,
+                        size: 28
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: LAASpace.s4) {
+                            Text(verbatim: reviewer.reviewer ?? "Veritas")
+                                .laaTextStyle(.secondary)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(LAAColor.text)
+                            if reviewer.needsAttention {
+                                Text(LAAShape.attention)
+                                    .laaTextStyle(.note)
+                                    .foregroundStyle(LAAColor.attention)
+                            }
+                            Text(verbatim: reviewer.shortLabel)
+                                .laaTextStyle(.note)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(statusColor)
+                            if let reworks = reviewer.reworkCount, reworks > 0 {
+                                Text(verbatim: "· Rework \(reworks)")
+                                    .laaTextStyle(.note).monospacedDigit()
+                                    .foregroundStyle(LAAColor.secondaryText)
+                            }
+                        }
+                        Text(verbatim: reviewer.displaySummary ?? defaultSubtitle)
+                            .laaTextStyle(.note)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .lineLimit(expanded ? nil : 1)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if hasDetails {
+                        Image(systemName: "chevron.down")
+                            .laaTextStyle(.note)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                    }
+                }
+                .padding(LAASpacing.x3)
+                .frame(minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("work.session.\(sessionID).reviewerCard.toggle")
+
+            if expanded && hasDetails {
+                Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                VStack(alignment: .leading, spacing: LAASpacing.x3) {
+                    if let surface = reviewer.surfaceTruth {
+                        surfaceTruthSection(surface)
+                    }
+                    if let note = reviewer.note, !note.isEmpty {
+                        detailBlock(title: "Verdict Note", value: note)
+                    }
+                    if let evidence = reviewer.evidence, !evidence.isEmpty {
+                        detailBlock(title: "Surface Evidence", value: evidence)
+                    }
+                    if let items = reviewer.checkedItems, !items.isEmpty {
+                        VStack(alignment: .leading, spacing: LAASpace.s4) {
+                            Text(verbatim: "Checked Items")
+                                .laaTextStyle(.note).fontWeight(.medium)
+                                .foregroundStyle(LAAColor.secondaryText)
+                            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s4) {
+                                    Text(verbatim: "·")
+                                        .laaTextStyle(.note)
+                                        .foregroundStyle(LAAColor.secondaryText)
+                                    Text(verbatim: item)
+                                        .laaTextStyle(.note)
+                                        .foregroundStyle(LAAColor.text)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                        }
+                    }
+                    if let meta = metadataLine {
+                        Text(verbatim: meta)
+                            .laaTextStyle(.note).monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                    }
+                }
+                .padding(LAASpacing.x3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+                .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work.session.\(sessionID).reviewerCard")
+    }
+
+    @ViewBuilder
+    private func surfaceTruthSection(_ surface: LAAWorkSession.ReviewerState.SurfaceTruth) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s4) {
+            HStack(spacing: LAASpace.s4) {
+                Text(verbatim: "Surface-Truth")
+                    .laaTextStyle(.note).fontWeight(.medium)
+                    .foregroundStyle(LAAColor.secondaryText)
+                if !surface.ok {
+                    Text(LAAShape.attention)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.attention)
+                }
+                Text(verbatim: surface.ok ? "Passed" : "Rework Required")
+                    .laaTextStyle(.note).fontWeight(.semibold)
+                    .foregroundStyle(surface.ok ? LAAColor.link : LAAColor.attention)
+            }
+            if let required = surface.required, !required.isEmpty {
+                Text(verbatim: "対象面: \(required.joined(separator: ", "))")
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.text)
+            }
+            if let failed = surface.failedCodes, !failed.isEmpty {
+                Text(verbatim: "未達項目: \(failed.joined(separator: ", "))")
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.attention)
+            }
+        }
+    }
+
+    private func detailBlock(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s4) {
+            Text(verbatim: title)
+                .laaTextStyle(.note).fontWeight(.medium)
+                .foregroundStyle(LAAColor.secondaryText)
+            Text(verbatim: value)
+                .laaTextStyle(.note)
+                .foregroundStyle(LAAColor.text)
+                .textSelection(.enabled)
+        }
+    }
+
+    private var metadataLine: String? {
+        var parts: [String] = []
+        if let verifier = reviewer.verifierDisplayName, !verifier.isEmpty {
+            parts.append("Verifier: \(verifier)")
+        }
+        if let updated = LAAWorkFreshness.date(reviewer.updatedAt) {
+            parts.append(LAADateText.string(updated, .monthDayTime))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 #endif

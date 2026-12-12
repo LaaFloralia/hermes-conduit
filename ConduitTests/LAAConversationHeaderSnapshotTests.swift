@@ -95,23 +95,29 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         }
     }
 
-    /// fup_373b92b7bb74 (owner, 2026-12-06): All Staff top 3D showcase defaults
-    /// to Shannon (`laa-cro`) even on existing devices with stale `laa-monet`
-    /// stored under the legacy key, preserves the closed 4-member allowlist,
-    /// and never changes All Staff's Monet chair/addressee routing.
+    /// 2026-12-13 owner directive: All Staff top 3D showcase expands to all 12 seated
+    /// staff (including Argus peacock 3D and Veritas), keeps Shannon (`laa-cro`) as default
+    /// even on devices with stale legacy `laa-monet`, and never mutates Monet chair routing.
     func testAllStaffDefaultShowcaseMigratesLegacyMonetToShannonWithoutChangingChair() {
         let defaults = makeScratchDefaults("AllStaffShannonMigration")
         defaults.set(LAAGroup.monet, forKey: LAAGroupHeader.legacyAllStaffShowcaseStorageKey)
 
-        XCTAssertEqual(LAAGroupHeader.allStaffShowcaseProfiles, ["laa-monet", "laa-cro", "laa-design", "laa-cto"])
+        XCTAssertEqual(LAAGroupHeader.allStaffShowcaseProfiles.count, 12)
+        XCTAssertEqual(Set(LAAGroupHeader.allStaffShowcaseProfiles), LAAGroup.eligibleProfiles)
         XCTAssertEqual(LAAGroupHeader.defaultAllStaffShowcaseProfile, "laa-cro")
         XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-cro")
-        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-cro")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-argus")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-reviewer"), "laa-reviewer")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-unknown"), "laa-cro")
         XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile(""), "laa-cro")
 
         defaults.set("laa-design", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
         XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-design")
+        defaults.set("laa-argus", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-argus")
         defaults.set("laa-cfo", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-cfo")
+        defaults.set("laa-soap", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
         XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-cro")
 
         let allStaff = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",

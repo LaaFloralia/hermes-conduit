@@ -1,0 +1,429 @@
+// Deterministic Surface-Truth Verification Gate (zero LLM).
+//
+// Enforces that any task targeting a user-visible surface (live HP `/`, visual/3D/image
+// asset, iPhone TestFlight build, Mac app build, or Drive video deliverable) CANNOT be
+// marked verified or completed using only backend/code/commit/text/HTTP-200 or wrong-subpage
+// evidence. Verification always starts from the owner's original verbatim request — never
+// from a session's self-reported completion slip.
+
+const clip = (value, max = 240) => {
+  const chars = [...String(value ?? '')];
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join('');
+};
+
+// Strips `[Replying to ...]` quoted `> ` blocks so surface extraction analyzes the owner's
+// own directive rather than stale quoted assistant text.
+export function stripQuotedReplyBlock(text) {
+  if (typeof text !== 'string') return '';
+  const trimmed = text.trim();
+  if (!/^\[Replying to (?:your|my|an?) earlier message\]/i.test(trimmed)) return trimmed;
+  const lines = trimmed.split(/\r?\n/);
+  const kept = [];
+  let skippingHeader = true;
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (skippingHeader && (line.trim() === '' || /^\s*>/.test(line))) continue;
+    skippingHeader = false;
+    kept.push(line);
+  }
+  return kept.join('\n').trim() || trimmed;
+}
+
+// --- Surface extraction patterns (from owner's original verbatim request) ---
+
+const HP_SITE_RE = /(?:www\.)?laa-inc\.com|\bHP\b|HP本番|ホームページ|自社サイト|公式サイト|トップページ/iu;
+const HP_ROOT_INTENT_RE = /トップページ|トップ(?:画面|に|へ|の|本体)|ルート\s*\/|ホームページ|(?:www\.)?laa-inc\.com\/(?:\s|$|[」』)、。])|HP本番|HP(?:の|に|へ|を)?(?:ポストカード|3D|アート|ダークモード|更新|刷新|追加)/iu;
+const EXPLICIT_SUBROUTE_RE = /(?:^|[\s(（「『`])(\/(?:design|about|work|works|projects|blog|news|contact|privacy|terms|pricing|journal|studio|preview|staging|lab)(?:\/[a-z0-9_-]+)*)(?=$|[\s)）」』`、。,.])/giu;
+const WEB_VISUAL_RE = /ポストカード|見本画像|実画像|3Dアート|3D(?:表示|表現|セクション|キャンバス)?|WebGL|Awwwards|awwards|ダークモード|ビジュアル|実画面|デザイン刷新|画像を?(?:更新|刷新|差し替え|追加)/iu;
+const IOS_TESTFLIGHT_RE = /\biPhone\b|TestFlight|テストフライト|iOS(?:版|配信|優先|最優先|ビルド)?|iPhone(?:版|優先|最優先|実機|配信)/iu;
+const MAC_APP_RE = /Mac\s*mini|Mac版(?:の|を)?(?:配信|リリース|導入|ビルド)|Developer\s*ID|公証|laa-mac-place/iu;
+const DRIVE_VIDEO_RE = /(?:PR|ブランド|紹介|解説)動画|ブランド映像|(?:動画|映像)(?:.{0,24}(?:Drive|ドライブ|MP4|納品|書き出し|アップロード))|hortensia:\/\/drive|\bMP4\b/iu;
+
+// --- Evidence validation patterns ---
+
+const SUBPAGE_EVIDENCE_RE = /(?:^|[\s(（「『`/:])(\/(?:design|about|work|works|projects|blog|news|contact|studio|preview|staging|lab)(?:\/[a-z0-9_-]+)*)(?=$|[\s)）」』`、。,.])/giu;
+const ROOT_ROUTE_PROOF_RE = /(?:https?:\/\/(?:www\.)?laa-inc\.com\/(?:\s|$|[)）」』`、。,])|route\s*[:=]\s*['"`]?\/['"`]?(?:\s|$|[,;])|トップページ(?:本番|実画面|表示|上|に|で|を|確認)|本番トップ|ルート\s*\/|root\s*route\s*\/|homepage\s*\/|landing\s*page\s*\/)/iu;
+
+// Evidence that indicates actual rendered/live-surface inspection rather than backend/code-only checks.
+const LIVE_RENDERED_VISUAL_PROOF_RE = /実画面|目視|スクリーンショット|screenshot|playwright|dom|canvas|webgl|img\s+src|image\s*(?:src|url|hash|sha|asset|render)|rendered|表示(?:を)?確認|描画(?:を)?確認|ピクセル|pixel|実画像|見本画像(?:を|の)?(?:差し替え|刷新|置換|更新)(?:確認|済み|反映)|新見本|viewport|390x|1440x|desktop.*mobile|pc.*iphone|封蝋を開け/iu;
+
+// Signals that the evidence is strictly backend / engine / text / git / HTTP-status only.
+const BACKEND_OR_CODE_ONLY_RE = /生成エンジン|バックエンド|backend|api(?:のみ|\s+only)?|文言(?:のみ|だけ)?|テキスト(?:のみ|だけ)?|curl\b.*200|http\s*200|status\s*200|git\s*(?:sha|commit|log|push)|master\s*sha|コード(?:マージ|変更)(?:のみ|済み)|unit\s*test|単体テスト/iu;
+
+const IOS_TESTFLIGHT_PROOF_RE = /TestFlight|テストフライト|App\s*Store\s*Connect|\bASC\b|IN_BETA_TESTING|betaTesters|laa-app-gate\s+post|testflight\.sh|ios-testflight\.sh|iPhone(?:実機|導入|配信|ビルド|版).{0,24}(?:確認|済み|VALID|配信|完了|\d{6,})|build\s*(?:#|no\.?|番号)?\s*\d{6,}/iu;
+const MAC_ONLY_EVIDENCE_RE = /\bMac(?:\s*mini|版)?\b.{0,24}(?:のみ|だけ|先行|確認|ビルド|導入)/iu;
+
+const MAC_APP_PROOF_RE = /Mac\s*mini.{0,30}(?:導入|配置|確認|一致|署名|公証|cdhash|BUILD-INFO)|laa-mac-place|verify_mac_release|laa-app-gate\s+post|Developer\s*ID|mac-release\.sh|公証(?:済み|確認)/iu;
+
+const DRIVE_VIDEO_PROOF_RE = /hortensia:\/\/drive\?account=(?:workspace|ultra)&id=[A-Za-z0-9_-]+|drive\.google\.com\/file\/d\/[A-Za-z0-9_-]+|(?:MP4|mp4|実動画|音声).{0,32}(?:直接視聴|再生確認|検収|Drive|アップロード|納品|SHA-256)/iu;
+
+const NEGATIVE_SAMPLE_STILL_OLD_RE = /旧見本|9月13日|未反映|反映されていない|表示されていない|見えない|ないやん/iu;
+
+function normalizeSubroute(raw) {
+  const clean = String(raw ?? '').trim().toLowerCase().replace(/\/+$/, '');
+  return clean || '/';
+}
+
+function uniqueStrings(list) {
+  const out = [];
+  const seen = new Set();
+  for (const item of list ?? []) {
+    const clean = typeof item === 'string' ? item.trim() : '';
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function extractRequestedSurfaces(originalTexts = []) {
+  const cleaned = uniqueStrings((Array.isArray(originalTexts) ? originalTexts : [originalTexts]).map(stripQuotedReplyBlock));
+  const combined = cleaned.join('\n');
+  if (!combined) return [];
+
+  const surfaces = [];
+  const explicitSubroutes = new Set();
+  for (const match of combined.matchAll(EXPLICIT_SUBROUTE_RE)) {
+    const route = normalizeSubroute(match[1]);
+    if (route !== '/') explicitSubroutes.add(route);
+  }
+
+  const mentionsHp = HP_SITE_RE.test(combined);
+  const mentionsRoot = HP_ROOT_INTENT_RE.test(combined);
+  const mentionsVisual = WEB_VISUAL_RE.test(combined);
+
+  // If the owner asked about HP / laa-inc.com / top page without exclusively restricting to a subpage,
+  // require root route `/` verification.
+  if (mentionsRoot || (mentionsHp && explicitSubroutes.size === 0)) {
+    surfaces.push({
+      surface: 'web_top_route',
+      expectedRoute: '/',
+      label: 'Live HP root route (`/`)',
+    });
+  }
+
+  for (const route of explicitSubroutes) {
+    // Only require explicit subroute if the owner explicitly requested work on it (not merely complaining it landed there).
+    if (!/だけ|のみ|に置い|ミス|ではなく|じゃなく/u.test(combined)) {
+      surfaces.push({
+        surface: 'web_explicit_route',
+        expectedRoute: route,
+        label: `Live web route (\`${route}\`)`,
+      });
+    }
+  }
+
+  if ((mentionsHp || mentionsRoot || explicitSubroutes.size > 0) && mentionsVisual) {
+    surfaces.push({
+      surface: 'web_visual_asset',
+      expectedRoute: mentionsRoot || explicitSubroutes.size === 0 ? '/' : [...explicitSubroutes][0],
+      label: 'Rendered live visual / image / 3D asset on requested web surface',
+    });
+  }
+
+  if (IOS_TESTFLIGHT_RE.test(combined) && !/iPhone(?:は)?(?:不要|対象外|除く)/u.test(combined)) {
+    surfaces.push({
+      surface: 'ios_testflight',
+      label: 'iPhone TestFlight build delivery & readback',
+    });
+  }
+
+  if (MAC_APP_RE.test(combined) && !/Mac(?:は)?(?:不要|対象外|除く)/u.test(combined)) {
+    surfaces.push({
+      surface: 'mac_app',
+      label: 'Mac mini signed/notarized app installation & readback',
+    });
+  }
+
+  if (DRIVE_VIDEO_RE.test(combined)) {
+    surfaces.push({
+      surface: 'drive_video',
+      label: 'Rendered MP4 video & verified Drive deliverable link',
+    });
+  }
+
+  return surfaces;
+}
+
+export function normalizeSurfaceProofList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const surface = typeof entry.surface === 'string' ? entry.surface.trim().toLowerCase() : '';
+    if (!surface) continue;
+    out.push({
+      surface,
+      route: typeof entry.route === 'string' ? normalizeSubroute(entry.route) : null,
+      url: typeof entry.url === 'string' ? entry.url.trim() : null,
+      observed: typeof entry.observed === 'string' ? entry.observed.trim() : '',
+      artifact: typeof entry.artifact === 'string' ? entry.artifact.trim() : null,
+      device: typeof entry.device === 'string' ? entry.device.trim().toLowerCase() : null,
+      build: typeof entry.build === 'string' ? entry.build.trim() : null,
+      verifiedBy: typeof entry.verifiedBy === 'string' ? entry.verifiedBy.trim() : null,
+    });
+  }
+  return out;
+}
+
+function proofMatchesStructured(reqSurface, structuredProofs) {
+  for (const p of structuredProofs) {
+    if (!p.observed || NEGATIVE_SAMPLE_STILL_OLD_RE.test(p.observed)) continue;
+    if (reqSurface.surface === 'web_top_route') {
+      if (p.surface === 'web_top_route' || p.surface === 'web_route' || p.surface === 'web_visual_asset') {
+        const routeOk = p.route === '/' || (p.url && /^https?:\/\/(?:www\.)?laa-inc\.com\/?$/i.test(p.url));
+        if (routeOk && !isBackendOnlySnippet(p.observed)) return true;
+      }
+    } else if (reqSurface.surface === 'web_explicit_route') {
+      if ((p.surface === 'web_explicit_route' || p.surface === 'web_route' || p.surface === 'web_visual_asset')
+        && p.route === reqSurface.expectedRoute && !isBackendOnlySnippet(p.observed)) {
+        return true;
+      }
+    } else if (reqSurface.surface === 'web_visual_asset') {
+      if (p.surface === 'web_visual_asset' || (p.surface === 'web_route' && LIVE_RENDERED_VISUAL_PROOF_RE.test(p.observed))) {
+        const routeOk = !reqSurface.expectedRoute || !p.route || p.route === reqSurface.expectedRoute;
+        if (routeOk && (LIVE_RENDERED_VISUAL_PROOF_RE.test(p.observed) || Boolean(p.artifact))) return true;
+      }
+    } else if (reqSurface.surface === 'ios_testflight') {
+      if (p.surface === 'ios_testflight' && (IOS_TESTFLIGHT_PROOF_RE.test(`${p.observed} ${p.build ?? ''}`) || Boolean(p.build))) {
+        return true;
+      }
+    } else if (reqSurface.surface === 'mac_app') {
+      if (p.surface === 'mac_app' && (MAC_APP_PROOF_RE.test(`${p.observed} ${p.build ?? ''}`) || Boolean(p.build))) {
+        return true;
+      }
+    } else if (reqSurface.surface === 'drive_video') {
+      if (p.surface === 'drive_video' && DRIVE_VIDEO_PROOF_RE.test(`${p.observed} ${p.url ?? ''} ${p.artifact ?? ''}`)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isBackendOnlySnippet(text) {
+  if (!text) return true;
+  if (LIVE_RENDERED_VISUAL_PROOF_RE.test(text)) return false;
+  return BACKEND_OR_CODE_ONLY_RE.test(text);
+}
+
+export function evaluateSurfaceTruth({
+  originalTexts = [],
+  evidenceTexts = [],
+  surfaceProof = [],
+  verdict = null,
+  requirement = null,
+} = {}) {
+  const reqOriginals = [
+    ...(Array.isArray(originalTexts) ? originalTexts : [originalTexts]),
+    requirement?.title,
+    requirement?.details,
+    ...(Array.isArray(requirement?.acceptance) ? requirement.acceptance.map((a) => a?.text) : []),
+  ];
+  const required = extractRequestedSurfaces(reqOriginals);
+  if (required.length === 0) {
+    return {
+      ok: true,
+      required: [],
+      passed: [],
+      failures: [],
+      reworkPrompt: null,
+    };
+  }
+
+  const structured = normalizeSurfaceProofList([
+    ...(Array.isArray(surfaceProof) ? surfaceProof : []),
+    ...(Array.isArray(verdict?.surfaceProof) ? verdict.surfaceProof : []),
+    ...(Array.isArray(verdict?.stages?.stage2?.surfaceProof) ? verdict.stages.stage2.surfaceProof : []),
+    ...(Array.isArray(requirement?.surfaceProof) ? requirement.surfaceProof : []),
+  ]);
+
+  const rawEvidence = uniqueStrings([
+    ...(Array.isArray(evidenceTexts) ? evidenceTexts : [evidenceTexts]),
+    verdict?.note,
+    verdict?.stages?.stage2?.evidence,
+    ...(Array.isArray(verdict?.stages?.stage2?.checkedItems)
+      ? verdict.stages.stage2.checkedItems.map((it) => (typeof it === 'string' ? it : it?.item ?? it?.text ?? ''))
+      : []),
+    ...(Array.isArray(verdict?.deliverables) ? verdict.deliverables : []),
+    requirement?.note,
+    requirement?.evidence,
+    ...(Array.isArray(requirement?.deliverables) ? requirement.deliverables : []),
+    ...(Array.isArray(requirement?.acceptance) ? requirement.acceptance.map((a) => a?.note) : []),
+    ...structured.map((p) => [p.surface, p.route, p.url, p.observed, p.artifact, p.build].filter(Boolean).join(' ')),
+  ]);
+  const evidenceBlob = rawEvidence.join('\n');
+
+  const observedSubpages = new Set();
+  for (const match of evidenceBlob.matchAll(SUBPAGE_EVIDENCE_RE)) {
+    const r = normalizeSubroute(match[1]);
+    if (r !== '/') observedSubpages.add(r);
+  }
+  for (const p of structured) {
+    if (p.route && p.route !== '/') observedSubpages.add(p.route);
+  }
+
+  const passed = [];
+  const failures = [];
+
+  for (const reqSurface of required) {
+    if (proofMatchesStructured(reqSurface, structured)) {
+      passed.push({ surface: reqSurface.surface, via: 'structured_proof' });
+      continue;
+    }
+
+    if (reqSurface.surface === 'web_top_route') {
+      const mentionsRoot = ROOT_ROUTE_PROOF_RE.test(evidenceBlob);
+      const hasLiveVisual = LIVE_RENDERED_VISUAL_PROOF_RE.test(evidenceBlob);
+      const hasBackendOnly = BACKEND_OR_CODE_ONLY_RE.test(evidenceBlob);
+      if (observedSubpages.size > 0 && !mentionsRoot) {
+        failures.push({
+          surface: reqSurface.surface,
+          code: 'surface_truth_subpage_only',
+          expected: reqSurface.label,
+          reason: `Evidence only covers subpage(s) [${[...observedSubpages].join(', ')}] and does not verify the requested root route \`/\`.`,
+          observedExcerpt: clip(evidenceBlob, 180),
+        });
+      } else if (!mentionsRoot && hasBackendOnly && !hasLiveVisual) {
+        failures.push({
+          surface: reqSurface.surface,
+          code: 'surface_truth_backend_only',
+          expected: reqSurface.label,
+          reason: 'Evidence only cites backend/code/HTTP-status checks without proving rendered content on the live root route `/`.',
+          observedExcerpt: clip(evidenceBlob, 180),
+        });
+      } else if (!mentionsRoot || (!hasLiveVisual && hasBackendOnly)) {
+        failures.push({
+          surface: reqSurface.surface,
+          code: 'surface_truth_missing_proof',
+          expected: reqSurface.label,
+          reason: 'Missing observed rendered proof on live root route `/` (commit SHA or curl 200 alone is insufficient).',
+          observedExcerpt: clip(evidenceBlob, 180),
+        });
+      } else {
+        passed.push({ surface: reqSurface.surface, via: 'evidence_text' });
+      }
+      continue;
+    }
+
+    if (reqSurface.surface === 'web_explicit_route') {
+      const target = reqSurface.expectedRoute;
+      const mentionsTarget = evidenceBlob.toLowerCase().includes(target.toLowerCase());
+      if (!mentionsTarget) {
+        failures.push({
+          surface: reqSurface.surface,
+          code: 'surface_truth_route_mismatch',
+          expected: reqSurface.label,
+          reason: `Evidence does not verify the requested route \`${target}\`.`,
+          observedExcerpt: clip(evidenceBlob, 180),
+        });
+      } else {
+        passed.push({ surface: reqSurface.surface, via: 'evidence_text' });
+      }
+      continue;
+    }
+
+    if (reqSurface.surface === 'web_visual_asset') {
+      const hasLiveVisual = LIVE_RENDERED_VISUAL_PROOF_RE.test(evidenceBlob);
+      const stillOld = NEGATIVE_SAMPLE_STILL_OLD_RE.test(evidenceBlob);
+      const hasBackendOnly = BACKEND_OR_CODE_ONLY_RE.test(evidenceBlob);
+      if (stillOld || !hasLiveVisual) {
+        failures.push({
+          surface: reqSurface.surface,
+          code: hasBackendOnly ? 'surface_truth_backend_only' : 'surface_truth_visual_unverified',
+          expected: reqSurface.label,
+          reason: stillOld
+            ? 'Observed evidence indicates the live visual/sample asset is still unchanged or unreflected.'
+            : 'Backend/text/code changes alone cannot verify a visual/image/3D surface; attach rendered live-page asset/visual proof.',
+          observedExcerpt: clip(evidenceBlob, 180),
+        });
+      } else if (reqSurface.expectedRoute === '/' && observedSubpages.size > 0 && !ROOT_ROUTE_PROOF_RE.test(evidenceBlob)) {
+        failures.push({
+          surface: reqSurface.surface,
+          code: 'surface_truth_subpage_only',
+          expected: reqSurface.label,
+          reason: `Visual proof only references subpage(s) [${[...observedSubpages].join(', ')}] instead of requested root route \`/\`.`,
+          observedExcerpt: clip(evidenceBlob, 180),
+        });
+      } else {
+        passed.push({ surface: reqSurface.surface, via: 'evidence_text' });
+      }
+      continue;
+    }
+
+    if (reqSurface.surface === 'ios_testflight') {
+      if (!IOS_TESTFLIGHT_PROOF_RE.test(evidenceBlob)) {
+        const macOnly = MAC_ONLY_EVIDENCE_RE.test(evidenceBlob) || MAC_APP_PROOF_RE.test(evidenceBlob);
+        failures.push({
+          surface: reqSurface.surface,
+          code: macOnly ? 'surface_truth_device_mismatch' : 'surface_truth_ios_unverified',
+          expected: reqSurface.label,
+          reason: macOnly
+            ? 'Evidence only covers Mac/local build; iPhone TestFlight delivery & ASC build readback is required first.'
+            : 'Missing iPhone TestFlight build number / ASC status proof (`laa-app-gate post` or `testflight.sh` readback).',
+          observedExcerpt: clip(evidenceBlob, 180),
+        });
+      } else {
+        passed.push({ surface: reqSurface.surface, via: 'evidence_text' });
+      }
+      continue;
+    }
+
+    if (reqSurface.surface === 'mac_app') {
+      if (!MAC_APP_PROOF_RE.test(evidenceBlob)) {
+        failures.push({
+          surface: reqSurface.surface,
+          code: 'surface_truth_mac_unverified',
+          expected: reqSurface.label,
+          reason: 'Missing Mac mini signed/notarized installation readback (`laa-app-gate post` / `verify_mac_release.py`).',
+          observedExcerpt: clip(evidenceBlob, 180),
+        });
+      } else {
+        passed.push({ surface: reqSurface.surface, via: 'evidence_text' });
+      }
+      continue;
+    }
+
+    if (reqSurface.surface === 'drive_video') {
+      if (!DRIVE_VIDEO_PROOF_RE.test(evidenceBlob)) {
+        failures.push({
+          surface: reqSurface.surface,
+          code: 'surface_truth_video_unverified',
+          expected: reqSurface.label,
+          reason: 'Missing rendered MP4 playback verification and `hortensia://drive` deliverable link.',
+          observedExcerpt: clip(evidenceBlob, 180),
+        });
+      } else {
+        passed.push({ surface: reqSurface.surface, via: 'evidence_text' });
+      }
+    }
+  }
+
+  const ok = failures.length === 0;
+  const ownerPreview = clip(uniqueStrings(reqOriginals.map(stripQuotedReplyBlock)).join(' / '), 320);
+  const reworkPrompt = ok
+    ? null
+    : [
+        'SURFACE-TRUTH VERIFICATION REJECTED: Cannot mark this work verified/completed.',
+        ownerPreview ? `Original owner requirement: ${ownerPreview}` : null,
+        'Unmet requested surface checks:',
+        ...failures.map((f, idx) => `${idx + 1}. [${f.code}] ${f.expected}: ${f.reason}`),
+        'Fix the actual requested user-visible surface (not backend-only or a different subpage/device), deploy/deliver it, capture concrete rendered/build readback proof on the exact requested surface, and resubmit.',
+      ].filter(Boolean).join('\n');
+
+  return {
+    ok,
+    required,
+    passed,
+    failures,
+    reworkPrompt,
+  };
+}
+
+export function formatSurfaceTruthError(evaluation) {
+  const summary = (evaluation?.failures ?? [])
+    .map((f) => `${f.surface} (${f.code}: ${f.reason})`)
+    .join('; ');
+  return `Surface-Truth verification failed — cannot accept verified/completed: ${summary}`;
+}

@@ -235,7 +235,13 @@ struct LAAWorkDesktopSessionsView: View {
                         }
                     }
                     // Only running Sessions are 実行中; the rest wait (BUS-508).
-                    if !showArchived && hasLoaded { LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: sessions)) }
+                    if !showArchived && hasLoaded {
+                        LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: sessions))
+                        let reviewerTally = LAAWorkReviewerTally(sessions: sessions)
+                        if !reviewerTally.isEmpty {
+                            LAAWorkReviewerActivityStrip(tally: reviewerTally)
+                        }
+                    }
                     if let failure {
                         LAAWorkFailure(text: failure) { Task { await load() } }
                     }

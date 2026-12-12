@@ -1087,5 +1087,94 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(kept.size.width * kept.scale, 300)
         XCTAssertEqual(kept.size.height * kept.scale, 200)
     }
+
+    func testSessionReviewerStateDecodesAndTalliesUnarchivedSessions() throws {
+        let json = """
+        [
+          {
+            "id": "ses_verifying",
+            "name": "HP｜確認",
+            "phase": "awaiting_review",
+            "reviewer": {
+              "reviewer": "Veritas",
+              "profile": "laa-reviewer",
+              "status": "verifying",
+              "stage": "Veritas が実物・依頼面を検収中",
+              "verifierBy": "reviewer",
+              "reworkCount": 0,
+              "updatedAt": "2026-12-13T06:20:00Z"
+            }
+          },
+          {
+            "id": "ses_rework",
+            "name": "HP｜ハガキ",
+            "phase": "running",
+            "reviewer": {
+              "reviewer": "Veritas",
+              "profile": "laa-reviewer",
+              "status": "rework",
+              "stage": "差し戻し・手直し中",
+              "note": "裏側だけ更新されており本番トップ画像の差し替えが未確認です",
+              "evidence": "GET https://laa-inc.com/ は旧9/13画像のまま",
+              "checkedItems": ["本番 `/` DOM確認", "実画像URL一致確認"],
+              "surfaceTruth": {
+                "ok": false,
+                "required": ["live_hp_root"],
+                "failedCodes": ["live_hp_root_unverified", "backend_only_proof"]
+              },
+              "verifierBy": "reviewer",
+              "reworkCount": 1,
+              "updatedAt": "2026-12-13T06:22:00Z"
+            }
+          },
+          {
+            "id": "ses_verified_archived",
+            "name": "済｜アーカイブ済み",
+            "phase": "closed",
+            "archivedAt": "2026-12-13T06:25:00Z",
+            "reviewer": {
+              "status": "verified",
+              "surfaceTruth": { "ok": true, "required": ["live_hp_root"], "failedCodes": [] }
+            }
+          },
+          {
+            "id": "ses_verified_open",
+            "name": "済｜未アーカイブ",
+            "phase": "awaiting_review",
+            "reviewer": {
+              "status": "verified",
+              "verifierBy": "reviewer",
+              "surfaceTruth": { "ok": true, "required": ["iphone_testflight"] }
+            }
+          }
+        ]
+        """
+        let decoded = try JSONDecoder().decode([LAAWorkSession].self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.count, 4)
+
+        let verifying = try XCTUnwrap(decoded[0].reviewer)
+        XCTAssertTrue(verifying.isActivelyVerifying)
+        XCTAssertFalse(verifying.needsAttention)
+        XCTAssertEqual(verifying.shortLabel, "Verifying")
+        XCTAssertEqual(verifying.verifierDisplayName, "Veritas")
+
+        let rework = try XCTUnwrap(decoded[1].reviewer)
+        XCTAssertTrue(rework.needsAttention)
+        XCTAssertEqual(rework.shortLabel, "Rework")
+        XCTAssertEqual(rework.reworkCount, 1)
+        XCTAssertEqual(rework.checkedItems?.count, 2)
+        XCTAssertEqual(rework.surfaceTruth?.ok, false)
+        XCTAssertEqual(rework.surfaceTruth?.failedCodes, ["live_hp_root_unverified", "backend_only_proof"])
+
+        let tally = LAAWorkReviewerTally(sessions: decoded)
+        XCTAssertEqual(tally.verifying, 1)
+        XCTAssertEqual(tally.rework, 1)
+        XCTAssertEqual(tally.verified, 1, "Archived sessions must not inflate active Veritas tally")
+        XCTAssertEqual(tally.queued, 0)
+        XCTAssertEqual(tally.needsOwner, 0)
+        XCTAssertFalse(tally.isEmpty)
+        XCTAssertTrue(tally.accessibilityText.contains("Verifying 1"))
+        XCTAssertTrue(tally.accessibilityText.contains("Rework 1"))
+    }
 }
 #endif

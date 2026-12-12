@@ -1,7 +1,8 @@
 // C-3 → C-2: only a verified owner request and an authenticated Monet trigger
 // can enqueue a completion report. The default resolver refuses all callers.
 import { dirname, join } from 'node:path';
-import { isRecordedVerifier, projectRequirements, REQUEST_ID_PATTERN, validVerificationNote } from '../routes/project-requirements.mjs';
+import { CODE_VERIFIER, isRecordedVerifier, projectRequirements, REQUEST_ID_PATTERN, validVerificationNote } from '../routes/project-requirements.mjs';
+import { evaluateSurfaceTruth } from '../flow/surface-truth.mjs';
 import { createReportDelivery } from './report-delivery.mjs';
 
 export const REPORT_KIND = 'monet.report';
@@ -9,10 +10,30 @@ const PROJECT_ID = /^prj_[0-9a-f]{12}$/;
 
 const validIso = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
 
-// C-3.1/3.2: verified = completed + verifiedAt + verifiedBy (monet | Work session id) + note ≤200.
+// C-3.1/3.2 + Surface-Truth + Defect-Loop: verified = completed + verifiedAt + verifiedBy + note ≤200,
+// plus requested-surface proof when the requirement targets a user-visible surface and durable
+// prevention + independent verification when closing an owner-correction defect loop.
 export function isVerified(req) {
-  return req?.status === 'completed' && validIso(req.verifiedAt)
-    && isRecordedVerifier(req.verifiedBy) && validVerificationNote(req.note);
+  if (!(req?.status === 'completed' && validIso(req.verifiedAt)
+    && isRecordedVerifier(req.verifiedBy) && validVerificationNote(req.note))) {
+    return false;
+  }
+  if (!evaluateSurfaceTruth({ requirement: req }).ok) return false;
+  const dl = req?.defectLoop;
+  if (dl && dl.isOwnerCorrection === true) {
+    const hasPrevention = Boolean(
+      (typeof dl.antiRecurrenceRule === 'string' && dl.antiRecurrenceRule.trim())
+      || (typeof dl.regressionTest === 'string' && dl.regressionTest.trim()),
+    );
+    const hasIndependentVerify = Boolean(
+      (typeof dl.independentVerifiedBy === 'string' && dl.independentVerifiedBy.trim())
+      || req.verifiedBy === 'reviewer'
+      || req.verifiedBy === CODE_VERIFIER
+      || (Array.isArray(req.surfaceProof) && req.surfaceProof.some((p) => p?.verifiedBy === 'reviewer' || p?.verifiedBy === CODE_VERIFIER)),
+    );
+    if (!hasPrevention || !hasIndependentVerify) return false;
+  }
+  return true;
 }
 
 // Open decisions are linked to a project only through their source session (decision records carry no projectId).

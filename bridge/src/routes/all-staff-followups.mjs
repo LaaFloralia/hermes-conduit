@@ -475,7 +475,7 @@ export function createAllStaffFollowupRoutes({
     const { callerKind } = authorize(req, { scope: 'sessions:write' });
     const id = params[0];
     const body = parseObjectBody(rawBody);
-    const allowed = ['completionSummary', 'verifiedArtifacts', 'linkedSessionId', 'linkedRequestId', 'itemChecks', 'reply', 'quiet', 'completionDelivery', 'attentionLevel'];
+    const allowed = ['completionSummary', 'verifiedArtifacts', 'linkedSessionId', 'linkedRequestId', 'itemChecks', 'reply', 'quiet', 'completionDelivery', 'attentionLevel', 'surfaceProof', 'antiRecurrenceRule', 'regressionTest', 'independentVerifiedBy'];
     if (Object.keys(body).some((key) => !allowed.includes(key))) {
       throw badRequest('payload_invalid', `expected fields: ${allowed.join(', ')}`);
     }
@@ -491,6 +491,10 @@ export function createAllStaffFollowupRoutes({
       ...(body.quiet !== undefined ? { quiet: body.quiet } : {}),
       ...(body.completionDelivery !== undefined ? { completionDelivery: body.completionDelivery } : {}),
       ...(body.attentionLevel !== undefined ? { attentionLevel: body.attentionLevel } : {}),
+      ...(body.surfaceProof !== undefined ? { surfaceProof: body.surfaceProof } : {}),
+      ...(body.antiRecurrenceRule !== undefined ? { antiRecurrenceRule: body.antiRecurrenceRule } : {}),
+      ...(body.regressionTest !== undefined ? { regressionTest: body.regressionTest } : {}),
+      ...(body.independentVerifiedBy !== undefined ? { independentVerifiedBy: body.independentVerifiedBy } : {}),
       callerKind,
       projectsById: context.projectsById,
     });

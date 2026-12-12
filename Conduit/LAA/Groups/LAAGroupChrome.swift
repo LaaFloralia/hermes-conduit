@@ -75,13 +75,23 @@ struct LAAGroupHeader: View {
         )
     }
 
-    /// All Staff top header cycles strictly among these 4 members (owner, 2026-12-05),
-    /// completely decoupled from the bottom `@mention` addressee selector.
+    /// All Staff top 3D showcase cycles across all 12 seated staff members
+    /// (owner, 2026-12-13), completely decoupled from the bottom `@mention`
+    /// addressee selector. Keeps Shannon (`laa-cro`) as default and Iris (`laa-design`)
+    /// immediately next so swipe/tap journeys flow through every 3D mascot seamlessly.
     static let allStaffShowcaseProfiles: [String] = [
-        LAAGroup.monet,             // Monet
-        LAAGroup.profile(.cro),     // Shannon
-        LAAGroup.profile(.design),  // Iris
-        LAAGroup.profile(.cto),     // Ada
+        LAAGroup.monet,                 // Monet
+        LAAGroup.profile(.cro),         // Shannon (default)
+        LAAGroup.profile(.design),      // Iris
+        LAAGroup.profile(.cto),         // Ada
+        LAAGroup.profile(.reviewer),    // Veritas
+        LAAGroup.profile(.argus),       // Argus (peacock 3D)
+        LAAGroup.profile(.cfo),         // Morgan
+        LAAGroup.profile(.cso),         // Talos
+        LAAGroup.profile(.researcher),  // Fermi
+        LAAGroup.profile(.cmo),         // Flora
+        LAAGroup.profile(.cpo),         // Kepler
+        LAAGroup.profile(.clo),         // Solon
     ]
 
     /// Default All Staff top 3D showcase character (owner, 2026-12-06: fup_373b92b7bb74).

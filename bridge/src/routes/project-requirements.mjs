@@ -2,13 +2,14 @@ import { randomBytes } from 'node:crypto';
 import { BridgeError, badRequest, conflict, notFound } from '../errors.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
 import { SESSION_ID_PATTERN } from '../sessions/store.mjs';
+import { evaluateSurfaceTruth, formatSurfaceTruthError } from '../flow/surface-truth.mjs';
 
 export const REQUIREMENT_ID = /^req_[0-9a-f]{12}$/;
 export const MAX_OPEN_REQUIREMENTS = 200;
 const MAX_SESSIONS = 30;
 const STATES = new Set(['not_started', 'in_progress', 'awaiting_decision', 'completed']);
 const SOURCES = new Set(['owner', 'ai']);
-const VERIFY_FIELDS = ['verifiedBy', 'note', 'evidence', 'requestId', 'deliverables', 'recurrence'];
+const VERIFY_FIELDS = ['verifiedBy', 'note', 'evidence', 'requestId', 'deliverables', 'recurrence', 'surfaceProof', 'defectLoop'];
 // Written by the requirement flow (Monet's verdicts and the Bridge pipeline) only: an
 // implementation session must not be able to rewrite what it will be checked against.
 const DESIGN_FIELDS = ['acceptance', 'design', 'flowId'];
@@ -153,6 +154,46 @@ function verification(next, body, iso, author) {
       throw badRequest('payload_invalid', 'recurrence must be a non-negative integer');
     }
     next.recurrence = body.recurrence ?? 0;
+  }
+  if (body.surfaceProof !== undefined) {
+    if (body.surfaceProof === null) {
+      next.surfaceProof = [];
+    } else if (!Array.isArray(body.surfaceProof) || body.surfaceProof.length > 12) {
+      throw badRequest('payload_invalid', 'surfaceProof holds at most 12 entries');
+    } else {
+      next.surfaceProof = body.surfaceProof.map((entry) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw badRequest('payload_invalid', 'invalid surfaceProof entry');
+        return {
+          surface: text(entry.surface, 'surfaceProof.surface', 64, false),
+          ...(entry.route != null ? { route: text(entry.route, 'surfaceProof.route', 200, true) } : {}),
+          ...(entry.url != null ? { url: text(entry.url, 'surfaceProof.url', 400, true) } : {}),
+          observed: text(entry.observed, 'surfaceProof.observed', 600, false),
+          ...(entry.artifact != null ? { artifact: text(entry.artifact, 'surfaceProof.artifact', 400, true) } : {}),
+          ...(entry.device != null ? { device: text(entry.device, 'surfaceProof.device', 64, true) } : {}),
+          ...(entry.build != null ? { build: text(entry.build, 'surfaceProof.build', 120, true) } : {}),
+          ...(entry.verifiedBy != null ? { verifiedBy: text(entry.verifiedBy, 'surfaceProof.verifiedBy', 64, true) } : {}),
+        };
+      });
+    }
+  }
+  if (body.defectLoop !== undefined) {
+    if (body.defectLoop === null) {
+      next.defectLoop = null;
+    } else if (typeof body.defectLoop !== 'object' || Array.isArray(body.defectLoop)) {
+      throw badRequest('payload_invalid', 'defectLoop must be an object or null');
+    } else {
+      const dl = body.defectLoop;
+      next.defectLoop = {
+        isOwnerCorrection: dl.isOwnerCorrection === true,
+        rootCauseClass: dl.rootCauseClass == null ? 'general_defect' : text(dl.rootCauseClass, 'defectLoop.rootCauseClass', 64, false),
+        originalOwnerQuote: dl.originalOwnerQuote == null ? null : text(dl.originalOwnerQuote, 'defectLoop.originalOwnerQuote', 1000, true),
+        sourceMessageUid: dl.sourceMessageUid == null ? null : text(dl.sourceMessageUid, 'defectLoop.sourceMessageUid', 64, true),
+        remediationSessionId: dl.remediationSessionId == null ? null : text(dl.remediationSessionId, 'defectLoop.remediationSessionId', 64, true),
+        antiRecurrenceRule: dl.antiRecurrenceRule == null ? null : text(dl.antiRecurrenceRule, 'defectLoop.antiRecurrenceRule', 600, true),
+        regressionTest: dl.regressionTest == null ? null : text(dl.regressionTest, 'defectLoop.regressionTest', 400, true),
+        independentVerifiedBy: dl.independentVerifiedBy == null ? null : text(dl.independentVerifiedBy, 'defectLoop.independentVerifiedBy', 64, true),
+      };
+    }
   }
   const okVerifier = verifierFor(author);
   if (body.verifiedBy !== undefined && body.verifiedBy !== null && !okVerifier(body.verifiedBy)) {
@@ -307,6 +348,45 @@ function assertAcceptancePassed(acceptance, statusValue, author, flowId = null) 
   if (open.length) throw new BridgeError(422, 'acceptance_open', `acceptance items are not passed: ${open.join(', ')}`, { details: { open } });
 }
 
+function assertSurfaceAndDefectClosure(merged, statusValue, author) {
+  if (author === 'owner' || statusValue !== 'completed') return;
+  const surfaceEval = evaluateSurfaceTruth({ requirement: merged });
+  if (!surfaceEval.ok) {
+    throw new BridgeError(422, 'surface_truth_mismatch', formatSurfaceTruthError(surfaceEval), {
+      details: { requirementId: merged.id ?? null, surfaceTruth: surfaceEval },
+    });
+  }
+  const dl = merged.defectLoop;
+  if (dl && dl.isOwnerCorrection === true) {
+    const hasPrevention = Boolean(
+      (typeof dl.antiRecurrenceRule === 'string' && dl.antiRecurrenceRule.trim())
+      || (typeof dl.regressionTest === 'string' && dl.regressionTest.trim()),
+    );
+    if (!hasPrevention) {
+      throw new BridgeError(
+        422,
+        'defect_loop_prevention_required',
+        'owner-correction requirement cannot close without an antiRecurrenceRule or regressionTest',
+        { details: { requirementId: merged.id ?? null, rootCauseClass: dl.rootCauseClass ?? null } },
+      );
+    }
+    const hasIndependentVerify = Boolean(
+      (typeof dl.independentVerifiedBy === 'string' && dl.independentVerifiedBy.trim())
+      || merged.verifiedBy === 'reviewer'
+      || merged.verifiedBy === CODE_VERIFIER
+      || (Array.isArray(merged.surfaceProof) && merged.surfaceProof.some((p) => p?.verifiedBy === 'reviewer' || p?.verifiedBy === CODE_VERIFIER)),
+    );
+    if (!hasIndependentVerify) {
+      throw new BridgeError(
+        422,
+        'defect_loop_independent_verify_required',
+        'owner-correction requirement cannot close until independent verification passes',
+        { details: { requirementId: merged.id ?? null, rootCauseClass: dl.rootCauseClass ?? null } },
+      );
+    }
+  }
+}
+
 // Withdrawing must not be a way around acceptance or an owner-approval lock: only the owner
 // (or the flow itself for non-locked flow requirements) removes them.
 function assertWithdrawAllowed(item, author) {
@@ -435,6 +515,7 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     if (author !== 'owner' && isOwnerApprovalBlocked(draft) && (nextStatus === 'in_progress' || nextSessions.length > 0)) {
       assertOwnerApprovalUnlocked(draft);
     }
+    assertSurfaceAndDefectClosure(draft, nextStatus, author);
     logDenominator(project, iso, 1, body.reason);
     (project.requirements ??= []).push(draft);
     return true;
@@ -514,6 +595,7 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     if (body.status !== undefined) next.status = status(body.status);
     if (body.sessionIds !== undefined) next.sessionIds = sessionIds(body.sessionIds, belongs);
     const merged = { ...item, ...next };
+    assertSurfaceAndDefectClosure(merged, next.status ?? item.status, author);
     if (author !== 'owner' && isOwnerApprovalBlocked(merged)) {
       if (next.status === 'in_progress' || next.status === 'completed' || next.acceptance !== undefined) assertOwnerApprovalUnlocked(merged);
       if (next.sessionIds !== undefined) {

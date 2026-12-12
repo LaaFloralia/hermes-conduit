@@ -152,7 +152,13 @@ struct LAAWorkSessionsSection: View {
                 }
             }
             // Only running Sessions are 実行中; the rest wait (BUS-508).
-            if !showArchived && hasLoaded { LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: sessions)) }
+            if !showArchived && hasLoaded {
+                LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: sessions))
+                let reviewerTally = LAAWorkReviewerTally(sessions: sessions)
+                if !reviewerTally.isEmpty {
+                    LAAWorkReviewerActivityStrip(tally: reviewerTally)
+                }
+            }
             if let failure { LAAWorkFailure(text: failure) { Task { await load() } } }
             if engineDown && failure == nil { LAAWorkEngineDownLine() }
             if loading && !hasLoaded && sessions.isEmpty { LAALoadingDots() }
@@ -477,6 +483,9 @@ struct LAAWorkSessionRow: View {
                     if session.isFavorite { Image(systemName: "pin.fill").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText) }
                 }
                 Text(verbatim: detail).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+                if let reviewer = session.reviewer {
+                    LAAWorkReviewerRowLine(reviewer: reviewer, sessionID: session.id)
+                }
                 if let lastMessage, !lastMessage.isEmpty {
                     Text(verbatim: lastMessage).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
                 }
