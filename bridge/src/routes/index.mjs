@@ -59,7 +59,7 @@ import { calendarRoutes } from './calendar.mjs';
 import { routineRoutes } from './routines.mjs';
 import { dotsRoutineRoutes } from './dots-routines.mjs';
 import { staffRoutes } from './staff.mjs';
-import { callEngineRoutes } from './calls.mjs';
+import { callEngineRoutes, localPrewarmRoute } from './calls.mjs';
 import { createHaruCliAdapter, haruCallRoutes } from './calls-haru.mjs';
 import { instructionRoutes } from './instructions.mjs';
 import { voiceRoutes } from './voice.mjs';
@@ -595,6 +595,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       log: options.log,
       lane,
     }),
+    ...(!lane ? [localPrewarmRoute(options.calls)] : []),
     ...(!lane ? haruCallRoutes({ file: options.calls?.file, adapter: haruAdapter, log: options.log }) : []),
     ...ownerTaskRoutes({ service: ownerTaskService }),
     ...habitRoutes({ dir: store.dir, now, ...options.habits }),

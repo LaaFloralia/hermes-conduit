@@ -24,8 +24,9 @@ enum LAAWorkModelSelection {
             return nil
         }
         var nonConfidential: Bool {
-            profiles.contains { $0.nonConfidential == true }
-                || ["dsh", "pi-opencode-go", "opencode-go", "pi-colab-llm", "pi-google"].contains(provider.lowercased())
+            if profiles.contains(where: { $0.nonConfidential == true }) { return true }
+            if !profiles.isEmpty && profiles.allSatisfy({ $0.nonConfidential == false }) { return false }
+            return ["dsh", "pi-opencode-go", "opencode-go", "pi-colab-llm", "pi-google"].contains(provider.lowercased())
         }
         var nonCommercial: Bool {
             profiles.contains { $0.nonCommercial == true }
@@ -94,7 +95,7 @@ enum LAAWorkModelSelection {
         switch provider {
         case "dsh-refuseless": "Refuseless"
         case "hermes-claude-api", "claude-api", "pi-claude-api": "Claude API"
-        case "pi-google": "Gemini（Pi・非機密専用）"
+        case "pi-google": "Gemini（Pi）"
         case "pi-gemini-api": "Gemini API"
         case "hermes-openai-api", "pi-openai-api": "GPT API"
         case "antigravity", "antigravity-pro": "Gemini"
@@ -139,6 +140,16 @@ extension LAAWorkModelSelection {
         return true
     }
 
+    /// Bridge explicitly promotes `pi-google` as `defaultProfile` under
+    /// mandatory Pi-Google-first routing (`mandatoryAllRoutes == true`).
+    private static func isAllowedPromotedDefault(_ profile: LAAWorkSessionOptions.Profile) -> Bool {
+        profile.available != false
+            && !metered(profile)
+            && profile.onHold != true
+            && !profile.model.lowercased().hasPrefix("gemini-pro-orchestrator")
+            && profile.provider.lowercased() == "pi-google"
+    }
+
     /// Resolves New Session's starting model: last non-DeepSeek, non-API
     /// choice if still valid, else the Bridge's defaultProfile if allowed,
     /// else the first allowed profile. Never returns DeepSeek or an API seat.
@@ -151,7 +162,7 @@ extension LAAWorkModelSelection {
         }
         if let def = options.defaultProfile,
            let found = options.profiles.first(where: { $0.id == def }),
-           isAllowedInitialDefault(found) {
+           isAllowedInitialDefault(found) || isAllowedPromotedDefault(found) {
             return (found.id, false)
         }
         if let first = options.profiles.first(where: isAllowedInitialDefault) {

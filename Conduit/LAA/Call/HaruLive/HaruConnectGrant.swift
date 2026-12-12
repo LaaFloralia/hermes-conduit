@@ -285,7 +285,14 @@ struct HaruVoicesResponse: Decodable, Equatable {
 protocol HaruGrantProviding: AnyObject {
     func requestConnectGrant(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?, strict: Bool) async throws -> HaruConnectGrant
     func disconnectClient() async
+    func disconnectClient(expectedToken: String?) async
     func requestStart() async throws -> HaruStartResult
+}
+
+extension HaruGrantProviding {
+    func disconnectClient(expectedToken: String?) async {
+        await disconnectClient()
+    }
 }
 
 /// Authenticated Bridge client for Haru connect grants, status, voices, start, client-only disconnect, and VM stop.
@@ -343,11 +350,22 @@ final class HaruBridgeGrantClient: HaruGrantProviding {
     }
 
     func disconnectClient() async {
+        await disconnectClient(expectedToken: nil)
+    }
+
+    func disconnectClient(expectedToken: String?) async {
         let session = makeSession()
+        let body: Data
+        if let expectedToken, !expectedToken.isEmpty,
+           let encoded = try? JSONEncoder().encode(["expectedToken": expectedToken]) {
+            body = encoded
+        } else {
+            body = Data("{}".utf8)
+        }
         let _: LAABridgeResponse<HaruDisconnectResult>? = try? await session.request(
             method: "POST",
             path: Self.disconnectPath,
-            jsonBody: Data("{}".utf8),
+            jsonBody: body,
             timeout: 8
         )
     }

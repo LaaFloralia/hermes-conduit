@@ -57,9 +57,9 @@ final class LAACallVoiceRouteTests: XCTestCase {
                         answered.insert(id)
                         try? socket.reply(req, [
                             "sessions": [[
-                                "session_id": "sess-bg",
-                                "stored_session_id": "stored-bg",
-                                "running": false
+                                "id": "sess-bg",
+                                "session_key": "stored-bg",
+                                "status": "idle"
                             ]]
                         ])
                     case "prompt.submit":
@@ -261,6 +261,88 @@ final class LAACallVoiceRouteTests: XCTestCase {
         }
     }
 
+    func testOffscreenDialAndTurnShareResolutionAndDoNotAwaitSurfaceOrPrepare() async throws {
+        for busy in [false, true] {
+            let suite = "LAACallVoiceRouteTests.binding.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let (client, socket) = try await connect(profile: "laa-cto", capabilities: ["laa_voice_prepare": true])
+            defer { client.disconnect() }
+            let app = makeAppState(defaults: defaults, client: client, profile: "laa-cto", sessionID: "other")
+            app.laaStaffCallPlan = app.laaEmployeeCallPlan(profile: "laa-cto", engine: .localLive)
+            app.voiceBackgroundJobSupervisor.attachLiveThread(.init(runtimeSessionID: "old", storedSessionID: "key", title: "", profile: "laa-cto"))
+            var reports = 0
+            app.turnSurfaceSender = { _ in reports += 1; try await Task.sleep(for: .seconds(5)) }
+            let preparing = try XCTUnwrap(app.scheduleLAALocalLivePrewarmIfNeeded())
+            let active = try await waitForRequest("session.active_list", socket)
+            app.localLiveTurns.start(turnID: "one", text: "test")
+            let start = ContinuousClock.now
+            try socket.reply(active, ["sessions": [["id": "resolved", "session_key": "key", "status": busy ? "working" : "idle"]]])
+            let prepare = try await waitForRequest("laa.voice.prepare", socket)
+            let submit = try await waitForRequest("prompt.submit", socket)
+            XCTAssertLessThan(start.duration(to: .now), .milliseconds(500))
+            XCTAssertEqual(socket.methods.filter { $0 == "session.active_list" }.count, 1)
+            XCTAssertEqual((prepare["params"] as? [String: Any])?["session_id"] as? String, "resolved")
+            let params = try XCTUnwrap(submit["params"] as? [String: Any])
+            XCTAssertEqual(params["session_id"] as? String, "resolved")
+            XCTAssertEqual(params["voice_turn"] as? Bool, true)
+            XCTAssertEqual(params["surface"] as? String, AppState.spokenPromptSurface)
+            XCTAssertEqual(params["queued"] as? Bool ?? false, busy)
+            try await wait { reports == 1 }
+            try socket.reply(prepare, ["prepared": true])
+            try socket.reply(submit, ["status": busy ? "queued" : "streaming"])
+            await preparing.value
+            app.localLiveTurns.reset()
+            // A later turn reads runtime identity AND busy in one fresh RPC,
+            // so rotation cannot send to the old runtime.
+            app.localLiveTurns.start(turnID: "two", text: "again")
+            let refresh = try await waitForRequest("session.active_list", socket, occurrence: 2)
+            try socket.reply(refresh, ["sessions": [["id": "rotated", "session_key": "key", "status": "idle"]]])
+            let rotated = try await waitForRequest("prompt.submit", socket, occurrence: 2)
+            XCTAssertEqual((rotated["params"] as? [String: Any])?["session_id"] as? String, "rotated")
+            XCTAssertEqual(socket.methods.filter { $0 == "session.active_list" }.count, 2)
+            try socket.reply(rotated, ["status": "streaming"])
+            app.localLiveTurns.reset()
+            // A reconnect cannot inherit the old runtime, even under the same plan.
+            app.isConnected = false
+            app.isConnected = true
+            let second = try XCTUnwrap(app.scheduleLAALocalLivePrewarmIfNeeded())
+            let newRead = try await waitForRequest("session.active_list", socket, occurrence: 3)
+            app.laaStaffCallPlan = nil
+            try socket.reply(newRead, ["sessions": [["id": "dead", "session_key": "key", "status": "idle"]]])
+            await second.value
+            XCTAssertEqual(socket.methods.filter { $0 == "laa.voice.prepare" }.count, 1)
+        }
+    }
+
+    func testBridgeHintRequiresLiveReadApprovedSlotAndCommittedLocalRoute() async throws {
+        let store = LAAStaffCallEngineStore(read: { .fallback })
+        store.persists = false
+        var hints: [LAAStaffCallEngineStore.Prewarm] = []
+        store.sendLocalPrewarm = { hints.append($0) }
+        let local = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-cto", engine: .localLive, savedVoice: nil))
+        XCTAssertNil(store.prewarmLocalSpeech(local))
+        await store.refresh()
+        for name in ["monet-dots", "monet-uncensored"] {
+            let plan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-" + name, engine: .localLive, savedVoice: nil))
+            XCTAssertNil(store.prewarmLocalSpeech(plan))
+        }
+        for name in ["cmo", "cpo", "clo"] {
+            let plan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-" + name, engine: .localLive, savedVoice: nil))
+            await store.prewarmLocalSpeech(plan)?.value
+        }
+        XCTAssertEqual(hints.map(\.voiceSlot), ["cmo", "cpo", "clo"])
+        hints.removeAll()
+        let haru = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-cto", route: .haru(fallback: .localLive), savedVoice: nil))
+        XCTAssertNil(store.prewarmLocalSpeech(haru))
+        let fallback = try XCTUnwrap(haru.fallingBackFromHaru(savedVoice: nil))
+        await store.prewarmLocalSpeech(fallback)?.value
+        XCTAssertEqual(hints, [.init(profile: "laa-cto", voiceSlot: "cto", callId: haru.id)])
+        store.read = { throw URLError(.timedOut) }
+        await store.refresh()
+        XCTAssertNil(store.prewarmLocalSpeech(local))
+    }
+
     // MARK: - Prewarm Flag Gating & Engine Exclusions
 
     func testVoicePrepareFlagGatingAndExclusions() async throws {
@@ -320,6 +402,54 @@ final class LAACallVoiceRouteTests: XCTestCase {
     }
 
     // MARK: - Call-Start Trace Marks (No Content)
+
+    func testMonotonicStagesDoNotCountAcknowledgementOrRequireGreeting() throws {
+        let trace = LiveCallTrace()
+        let start = ContinuousClock.now
+        trace.beginPending()
+        trace.mark(.dialStart, at: start)
+        trace.mark(.prewarmFired, at: start + .milliseconds(11))
+        trace.begin("Local Live")
+        trace.mark(.socketOpen, at: start + .milliseconds(29))
+        trace.mark(.socketOpen, at: start + .milliseconds(30))
+        let report = try XCTUnwrap(trace.report)
+        XCTAssertTrue(report.contains("socketOpen +29ms delta=18ms"))
+        XCTAssertEqual(report.components(separatedBy: "socketOpen").count, 2)
+        var count = 0
+        let output = LAALocalLiveTracingOutput(wrapping: RouteTestAudioOutput(), onFirstAudio: {}, onFirstReplyAudio: { count += 1 })
+        output.beginAcknowledgement()
+        output.armFirstReplyAudio()
+        try output.play(Data([1, 0]), sampleRate: 24_000)
+        XCTAssertEqual(count, 0)
+        output.responseEnded()
+        try output.play(Data([1, 0]), sampleRate: 24_000)
+        XCTAssertEqual(count, 1)
+        output.resetForCall()
+        output.armFirstReplyAudio()
+        try output.play(Data([1, 0]), sampleRate: 24_000)
+        XCTAssertEqual(count, 2)
+        // Shared single-response stream: transcript advancing past acknowledgement unblocks substantive audio.
+        output.resetForCall()
+        output.beginAcknowledgement(text: "承知しました。")
+        output.armFirstReplyAudio()
+        output.noteTranscriptDelta("承知しました。")
+        try output.play(Data([1, 0]), sampleRate: 24_000)
+        XCTAssertEqual(count, 2)
+        output.noteTranscriptDelta("結論です。")
+        try output.play(Data([1, 0]), sampleRate: 24_000)
+        XCTAssertEqual(count, 3)
+
+        // Segment-done boundary (output_audio_transcript.done) clears acknowledgement even when deltas matched exactly.
+        output.resetForCall()
+        output.beginAcknowledgement(text: LocalLiveTurnRunner.progressLine)
+        output.armFirstReplyAudio()
+        output.noteTranscriptDelta(LocalLiveTurnRunner.progressLine)
+        try output.play(Data([1, 0]), sampleRate: 24_000)
+        XCTAssertEqual(count, 3)
+        output.noteTranscriptSegmentDone(LocalLiveTurnRunner.progressLine)
+        try output.play(Data([1, 0]), sampleRate: 24_000)
+        XCTAssertEqual(count, 4)
+    }
 
     func testCallStartTraceMarksForHaruAndLocalLiveContainNoContent() async throws {
         // 1) Pending engine-read mark stays hidden before begin, then attaches cleanly on begin
