@@ -75,6 +75,30 @@ struct ChatMessageScrollTargetCache: Equatable {
             return .unchanged
         }
 
+        // A prepend (including a folded tool seam) changes row orders and
+        // may change duplicate occurrences, but it need not re-hash the
+        // large message bodies in the unchanged tail. Appends still take
+        // the existing common-prefix path.
+        if commonPrefix == 0, !targets.isEmpty, messages.count > targets.count {
+            var commonSuffix = 0
+            while commonSuffix < targets.count,
+                  targets[targets.count - 1 - commonSuffix].message == messages[messages.count - 1 - commonSuffix] {
+                commonSuffix += 1
+            }
+            if commonSuffix > 0 {
+                let addedOrChanged = Array(messages.dropLast(commonSuffix))
+                fingerprints = ChatMessageScrollTargets.fingerprints(for: addedOrChanged) + fingerprints.suffix(commonSuffix)
+                TranscriptPerf.lastFingerprintedMessageCount = addedOrChanged.count
+                TranscriptPerf.lastFingerprintedByteCount = Self.fingerprintedBytes(of: addedOrChanged)
+                targets = ChatMessageScrollTargets.make(
+                    for: messages, fingerprints: fingerprints, unchangedTail: targets.suffix(commonSuffix)
+                )
+                placeSteps(from: 0)
+                renderingRevision &+= 1
+                return .semanticsChanged
+            }
+        }
+
         // Hash only the changed suffix.
         let suffixStart = commonPrefix
         let suffixMessages = Array(messages[suffixStart...])
@@ -215,8 +239,10 @@ enum ChatMessageScrollTargets {
     static func make(
         for messages: [ChatMessage],
         fingerprints: [String],
-        baseOrder: Int = 0
+        baseOrder: Int = 0,
+        unchangedTail: ArraySlice<ChatMessageScrollTarget> = []
     ) -> [ChatMessageScrollTarget] {
+        let firstUnchanged = messages.count - unchangedTail.count
         let duplicateCounts = fingerprints.reduce(into: [String: Int]()) { counts, fingerprint in
             counts[fingerprint, default: 0] += 1
         }
@@ -225,6 +251,7 @@ enum ChatMessageScrollTargets {
             let (message, fingerprint) = pair
             let occurrence = occurrences[fingerprint, default: 0]
             occurrences[fingerprint] = occurrence + 1
+            let prior = offset >= firstUnchanged ? unchangedTail[unchangedTail.startIndex + offset - firstUnchanged] : nil
             return ChatMessageScrollTarget(
                 message: message,
                 semanticID: "chat-message-\(fingerprint)-\(occurrence)",
@@ -232,8 +259,8 @@ enum ChatMessageScrollTargets {
                     fingerprint: fingerprint,
                     duplicateCount: duplicateCounts[fingerprint, default: 0]
                 ),
-                isStep: ChatStepGroup.isStep(message),
-                isCronReport: message.isCronReport,
+                isStep: prior?.isStep ?? ChatStepGroup.isStep(message),
+                isCronReport: prior?.isCronReport ?? message.isCronReport,
                 order: baseOrder + offset
             )
         }
