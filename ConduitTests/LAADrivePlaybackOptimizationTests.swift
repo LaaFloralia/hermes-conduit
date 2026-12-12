@@ -122,7 +122,13 @@ final class LAADrivePlaybackOptimizationTests: XCTestCase {
         )
         var received = Data()
         received.reserveCapacity(total)
-        try await LAADriveDirectStream.stream(grant: grant, from: 0, to: Int64(total), session: session) { chunk in
+        try await LAADriveDirectStream.stream(
+            grant: grant,
+            from: 0,
+            to: Int64(total),
+            session: session,
+            policy: .legacyParallel()
+        ) { chunk in
             received.append(chunk)
         }
         XCTAssertEqual(received.count, total)
@@ -309,7 +315,7 @@ final class LAADrivePlaybackOptimizationTests: XCTestCase {
             from: 0,
             to: Int64(totalSize),
             session: session,
-            maxConcurrency: 4,
+            policy: .legacyParallel(chunkBytes: 2 * 1024 * 1024, maxConcurrency: 4),
             onSegmentChunk: { _, chunk in
                 writeThroughBytes.add(Int64(chunk.count))
             }
@@ -320,6 +326,233 @@ final class LAADrivePlaybackOptimizationTests: XCTestCase {
         XCTAssertEqual(received, payload)
         XCTAssertEqual(writeThroughBytes.value, Int64(totalSize))
         XCTAssertEqual(SlidingRangeURLProtocol.recordedRanges.count, 5)
+    }
+
+    func testProgressiveSequentialUsesBoundedRangesWithSingleOverlap() async throws {
+        // 26 MiB payload -> default policy must issue 3 ranges: 8 MiB, 16 MiB, 2 MiB (not 13 x 2 MiB).
+        let totalSize = 26 * 1024 * 1024
+        var payload = Data(count: totalSize)
+        payload.withUnsafeMutableBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            for i in stride(from: 0, to: totalSize, by: 4096) {
+                bytes[i] = UInt8((i >> 12) & 0xFF)
+            }
+        }
+        SlidingRangeURLProtocol.configure(payload: payload)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SlidingRangeURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        let grant = LAADriveStreamGrant(
+            url: try XCTUnwrap(URL(string: "https://www.googleapis.com/drive/v3/files/seq-test?alt=media")),
+            token: "test-token",
+            expiresIn: 3600,
+            size: Int64(totalSize),
+            mimeType: "video/mp4",
+            version: "v3"
+        )
+
+        var received = Data()
+        received.reserveCapacity(totalSize)
+        try await LAADriveDirectStream.stream(
+            grant: grant,
+            from: 0,
+            to: Int64(totalSize),
+            session: session
+        ) { chunk in
+            received.append(chunk)
+        }
+
+        XCTAssertEqual(received, payload)
+        XCTAssertEqual(SlidingRangeURLProtocol.recordedRanges, [
+            "bytes=0-8388607",
+            "bytes=8388608-25165823",
+            "bytes=25165824-27262975",
+        ])
+        XCTAssertLessThanOrEqual(SlidingRangeURLProtocol.maxConcurrentInFlight, 2)
+    }
+
+    func testStreamSingleResumesShortReadAndFailsOnEmptyEOF() async throws {
+        let totalSize = 512 * 1024
+        var payload = Data(count: totalSize)
+        for i in 0..<totalSize { payload[i] = UInt8((i * 13 + 7) & 0xFF) }
+        // Truncate first response to 128 KiB; stream must transparently resume at 128 KiB.
+        SlidingRangeURLProtocol.configure(payload: payload, shortReadBytesOnce: 128 * 1024)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SlidingRangeURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        let grant = LAADriveStreamGrant(
+            url: try XCTUnwrap(URL(string: "https://www.googleapis.com/drive/v3/files/short-read?alt=media")),
+            token: "test-token",
+            expiresIn: 3600,
+            size: Int64(totalSize),
+            mimeType: "video/mp4",
+            version: "v1"
+        )
+
+        var received = Data()
+        try await LAADriveDirectStream.stream(grant: grant, from: 0, to: Int64(totalSize), session: session) { chunk in
+            received.append(chunk)
+        }
+        XCTAssertEqual(received, payload)
+        XCTAssertEqual(SlidingRangeURLProtocol.recordedRanges, [
+            "bytes=0-524287",
+            "bytes=131072-524287",
+        ])
+
+        // Empty 206 EOF must throw transient instead of silently dropping bytes.
+        SlidingRangeURLProtocol.configure(payload: payload, emptyBody: true)
+        do {
+            try await LAADriveDirectStream.stream(grant: grant, from: 0, to: Int64(totalSize), session: session) { _ in }
+            XCTFail("Expected LAADriveDirectError.transient on empty EOF")
+        } catch LAADriveDirectError.transient {
+            // Expected
+        }
+    }
+
+    func testGrantCachePreservesAbsoluteExpiryAndGuardsStaleOverwrite() async throws {
+        let cache = LAADriveStreamGrantCache(capacity: 8)
+        let key = LAADriveStreamGrantCache.Key(revision: 1, account: .workspace, id: "grant-exp")
+        let grantA = LAADriveStreamGrant(
+            url: try XCTUnwrap(URL(string: "https://www.googleapis.com/drive/v3/files/grant-exp?alt=media")),
+            token: "tok-a",
+            expiresIn: 3600,
+            size: 1024,
+            mimeType: "video/mp4",
+            version: "1"
+        )
+        let exactExpiry = Date().addingTimeInterval(600)
+        cache.store(grantA, for: key, expiresAt: exactExpiry)
+        let entry = try XCTUnwrap(cache.grantEntry(for: key))
+        XCTAssertEqual(entry.expiresAt.timeIntervalSince1970, exactExpiry.timeIntervalSince1970, accuracy: 0.5)
+
+        // Start a slow initial fetch, then trigger a faster refresh; stale slow fetch must NOT overwrite refresh.
+        let key2 = LAADriveStreamGrantCache.Key(revision: 1, account: .workspace, id: "grant-race")
+        let staleGrant = LAADriveStreamGrant(
+            url: try XCTUnwrap(URL(string: "https://www.googleapis.com/drive/v3/files/grant-race?alt=media")),
+            token: "stale-tok",
+            expiresIn: 3600,
+            size: 1024,
+            mimeType: "video/mp4",
+            version: "1"
+        )
+        let freshGrant = LAADriveStreamGrant(
+            url: try XCTUnwrap(URL(string: "https://www.googleapis.com/drive/v3/files/grant-race?alt=media")),
+            token: "fresh-tok",
+            expiresIn: 3600,
+            size: 1024,
+            mimeType: "video/mp4",
+            version: "2"
+        )
+        let slowStarted = AsyncStream<Void>.makeStream()
+        let releaseSlow = AsyncStream<Void>.makeStream()
+        let slowTask = Task {
+            try await cache.grantOrFetch(for: key2) {
+                slowStarted.continuation.yield(())
+                var it = releaseSlow.stream.makeAsyncIterator()
+                _ = await it.next()
+                return staleGrant
+            }
+        }
+        var startedIt = slowStarted.stream.makeAsyncIterator()
+        _ = await startedIt.next()
+        let refreshed = try await cache.grantOrFetch(for: key2, refresh: true) {
+            freshGrant
+        }
+        releaseSlow.continuation.yield(())
+        XCTAssertEqual(refreshed.token, "fresh-tok")
+        let slowResult = try await slowTask.value
+        XCTAssertEqual(slowResult.token, "fresh-tok", "stale completion must not return stale grant after refresh")
+        XCTAssertEqual(cache.grant(for: key2)?.token, "fresh-tok", "stale in-flight grant must not overwrite newer refresh")
+
+        // Reverse order (deterministic barrier): obsolete fetch completes BEFORE slow replacement finishes;
+        // active consumer must join replacement, never throw CancellationError.
+        let key3 = LAADriveStreamGrantCache.Key(revision: 1, account: .workspace, id: "rev-race")
+        let obsStarted = AsyncStream<Void>.makeStream()
+        let releaseObs = AsyncStream<Void>.makeStream()
+        let repStarted = AsyncStream<Void>.makeStream()
+        let releaseRep = AsyncStream<Void>.makeStream()
+        let obsoleteTask = Task {
+            try await cache.grantOrFetch(for: key3) {
+                obsStarted.continuation.yield(())
+                var it = releaseObs.stream.makeAsyncIterator()
+                _ = await it.next()
+                return staleGrant
+            }
+        }
+        var obsIt = obsStarted.stream.makeAsyncIterator()
+        _ = await obsIt.next()
+        let slowRefreshTask = Task {
+            try await cache.grantOrFetch(for: key3, refresh: true) {
+                repStarted.continuation.yield(())
+                var it = releaseRep.stream.makeAsyncIterator()
+                _ = await it.next()
+                return freshGrant
+            }
+        }
+        var repIt = repStarted.stream.makeAsyncIterator()
+        _ = await repIt.next()
+        // Release obsolete fetch FIRST while replacement is still running.
+        releaseObs.continuation.yield(())
+        try await Task.sleep(for: .milliseconds(20))
+        releaseRep.continuation.yield(())
+        let obsoleteJoined = try await obsoleteTask.value
+        let slowRefreshDone = try await slowRefreshTask.value
+        XCTAssertEqual(obsoleteJoined.token, "fresh-tok", "superseded consumer must join replacement instead of failing with CancellationError")
+        XCTAssertEqual(slowRefreshDone.token, "fresh-tok")
+
+        // Throwing supersession path: another caller calls invalidate(key) cancelling shared fetch;
+        // uncancelled waiter must receive LAADriveDirectError.transient, NEVER CancellationError.
+        let key4 = LAADriveStreamGrantCache.Key(revision: 1, account: .workspace, id: "inv-cancel")
+        let invStarted = AsyncStream<Void>.makeStream()
+        let waiterTask = Task {
+            try await cache.grantOrFetch(for: key4) {
+                invStarted.continuation.yield(())
+                try await Task.sleep(for: .seconds(5))
+                return staleGrant
+            }
+        }
+        var invIt = invStarted.stream.makeAsyncIterator()
+        _ = await invIt.next()
+        cache.invalidate(key4)
+        do {
+            _ = try await waiterTask.value
+            XCTFail("invalidated shared fetch without replacement must throw .transient")
+        } catch LAADriveDirectError.transient {
+            // Expected: distinct retryable error, never CancellationError for uncancelled consumer.
+        } catch {
+            XCTFail("expected LAADriveDirectError.transient, got \(error)")
+        }
+    }
+
+    func testByteRangeCacheFirstMissingOffsetAndContiguousPlayheadWatchdog() {
+        let cache = LAADriveByteRangeCache(maxTotalBytes: 8 * 1024 * 1024, maxBytesPerFile: 8 * 1024 * 1024)
+        let key = LAADriveByteRangeCache.Key(account: .workspace, id: "partial-head", version: "1")
+        XCTAssertEqual(cache.firstMissingOffset(key: key, in: 0..<(4 * 1024 * 1024)), 0)
+        cache.store(key: key, start: 0, data: Data(repeating: 0xAA, count: 1024 * 1024), fileSize: 10 * 1024 * 1024)
+        XCTAssertEqual(cache.firstMissingOffset(key: key, in: 0..<(4 * 1024 * 1024)), 1024 * 1024)
+        cache.store(key: key, start: 1024 * 1024, data: Data(repeating: 0xBB, count: 3 * 1024 * 1024), fileSize: 10 * 1024 * 1024)
+        XCTAssertNil(cache.firstMissingOffset(key: key, in: 0..<(4 * 1024 * 1024)))
+
+        // Disjoint future loaded range must NOT look like contiguous playhead progress.
+        let disjoint = [CMTimeRange(start: CMTime(seconds: 40, preferredTimescale: 600),
+                                    duration: CMTime(seconds: 10, preferredTimescale: 600))]
+        XCTAssertEqual(LAADrivePlaybackCoordinator.contiguousLoadedEnd(in: disjoint, at: 10), -1)
+        // Touching ranges [5..15] + [15..25] merge to 25 while disjoint [40..50] is ignored.
+        let covering = [
+            CMTimeRange(start: CMTime(seconds: 5, preferredTimescale: 600),
+                        duration: CMTime(seconds: 10, preferredTimescale: 600)),
+            CMTimeRange(start: CMTime(seconds: 15, preferredTimescale: 600),
+                        duration: CMTime(seconds: 10, preferredTimescale: 600)),
+            CMTimeRange(start: CMTime(seconds: 40, preferredTimescale: 600),
+                        duration: CMTime(seconds: 10, preferredTimescale: 600)),
+        ]
+        XCTAssertEqual(LAADrivePlaybackCoordinator.contiguousLoadedEnd(in: covering, at: 10), 25, accuracy: 0.01)
     }
 }
 
@@ -341,20 +574,36 @@ private final class SlidingRangeURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var payload = Data()
     private static var ranges: [String] = []
+    private static var inFlight = 0
+    private static var peakInFlight = 0
+    private static var shortReadBytesOnce: Int? = nil
+    private static var emptyBody = false
     static var recordedRanges: [String] { lock.withLock { ranges } }
-    static func configure(payload: Data) {
+    static var maxConcurrentInFlight: Int { lock.withLock { peakInFlight } }
+    static func configure(payload: Data, shortReadBytesOnce: Int? = nil, emptyBody: Bool = false) {
         lock.withLock {
             self.payload = payload
             self.ranges = []
+            self.inFlight = 0
+            self.peakInFlight = 0
+            self.shortReadBytesOnce = shortReadBytesOnce
+            self.emptyBody = emptyBody
         }
     }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let rangeHeader = request.value(forHTTPHeaderField: "Range") ?? ""
-        let data = Self.lock.withLock { () -> Data in
+        let (data, shortBytes, sendEmpty) = Self.lock.withLock { () -> (Data, Int?, Bool) in
             Self.ranges.append(rangeHeader)
-            return Self.payload
+            Self.inFlight += 1
+            if Self.inFlight > Self.peakInFlight { Self.peakInFlight = Self.inFlight }
+            let sb = Self.shortReadBytesOnce
+            Self.shortReadBytesOnce = nil
+            return (Self.payload, sb, Self.emptyBody)
+        }
+        defer {
+            Self.lock.withLock { Self.inFlight = max(0, Self.inFlight - 1) }
         }
         let cleaned = rangeHeader.replacingOccurrences(of: "bytes=", with: "")
         let parts = cleaned.split(separator: "-")
@@ -363,17 +612,28 @@ private final class SlidingRangeURLProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
-        let slice = data.subdata(in: start..<(end + 1))
+        let actualEnd: Int
+        let slice: Data
+        if sendEmpty {
+            actualEnd = end
+            slice = Data()
+        } else if let shortBytes, shortBytes > 0, start + shortBytes - 1 < end {
+            actualEnd = start + shortBytes - 1
+            slice = data.subdata(in: start..<(actualEnd + 1))
+        } else {
+            actualEnd = end
+            slice = data.subdata(in: start..<(end + 1))
+        }
         let response = HTTPURLResponse(
             url: request.url!, statusCode: 206, httpVersion: nil,
             headerFields: [
-                "Content-Range": "bytes \(start)-\(end)/\(data.count)",
+                "Content-Range": "bytes \(start)-\(actualEnd)/\(data.count)",
                 "Content-Length": "\(slice.count)",
                 "Content-Type": "video/mp4",
             ]
         )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: slice)
+        if !slice.isEmpty { client?.urlProtocol(self, didLoad: slice) }
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}

@@ -210,7 +210,13 @@ final class LAADriveRangeTests: XCTestCase {
         )
         var received = Data()
         received.reserveCapacity(total)
-        try await LAADriveDirectStream.stream(grant: grant, from: 0, to: Int64(total), session: session) { chunk in
+        try await LAADriveDirectStream.stream(
+            grant: grant,
+            from: 0,
+            to: Int64(total),
+            session: session,
+            policy: .legacyParallel()
+        ) { chunk in
             received.append(chunk)
         }
         XCTAssertEqual(received.count, total)

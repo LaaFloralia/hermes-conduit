@@ -35,10 +35,18 @@ enum LAADriveDirectError: Error, Equatable {
 }
 
 extension LAABridgeClient {
-    func driveStreamGrant(id: String, account: LAADriveAccountID, credentials: LAABridgeCredentials) async throws -> LAADriveStreamGrant {
+    func driveStreamGrant(
+        id: String,
+        account: LAADriveAccountID,
+        credentials: LAABridgeCredentials,
+        expectedVersion: String? = nil
+    ) async throws -> LAADriveStreamGrant {
         let path = try LAADrivePaths.stream(id, account: account)
+        let extraHeaders: [String: String] = expectedVersion.flatMap { LAADrivePaths.validVersion($0) ? ["x-laa-drive-version": $0] : nil } ?? [:]
         let response: LAABridgeResponse<LAADriveStreamGrant> = try await request(method: "GET", path: path,
-                                                                                credentials: credentials, timeout: 15)
+                                                                                credentials: credentials,
+                                                                                extraHeaders: extraHeaders,
+                                                                                timeout: 15)
         guard response.data.isValid(for: id) else { throw LAABridgeError.invalidResponse }
         return response.data
     }
@@ -54,10 +62,20 @@ final class LAADriveStreamGrantCache: @unchecked Sendable {
         let id: String
     }
 
+    struct CachedGrant: Equatable, Sendable {
+        let grant: LAADriveStreamGrant
+        let expiresAt: Date
+    }
+
     private struct Entry {
         let grant: LAADriveStreamGrant
         let expiresAt: Date
         var lastUsed: UInt64
+    }
+
+    private struct InflightEntry {
+        let generation: UInt64
+        let task: Task<CachedGrant, Error>
     }
 
     static let shared = LAADriveStreamGrantCache()
@@ -65,81 +83,174 @@ final class LAADriveStreamGrantCache: @unchecked Sendable {
     private let lock = NSLock()
     private let capacity: Int
     private var entries: [Key: Entry] = [:]
-    private var inflight: [Key: Task<LAADriveStreamGrant, Error>] = [:]
+    private var inflight: [Key: InflightEntry] = [:]
+    private var generations: [Key: UInt64] = [:]
+    private var nextGeneration: UInt64 = 0
     private var tick: UInt64 = 0
 
     init(capacity: Int = 64) {
         self.capacity = max(1, capacity)
     }
 
-    func grant(for key: Key, minRemainingSeconds: TimeInterval = 120) -> LAADriveStreamGrant? {
+    private func bumpGenerationLocked(for key: Key) -> UInt64 {
+        nextGeneration &+= 1
+        generations[key] = nextGeneration
+        return nextGeneration
+    }
+
+    private func pruneGenerationsLocked() {
+        let limit = max(32, capacity * 4)
+        guard generations.count > limit else { return }
+        for key in generations.keys where entries[key] == nil && inflight[key] == nil {
+            generations.removeValue(forKey: key)
+            if generations.count <= limit { break }
+        }
+    }
+
+    func grantEntry(for key: Key, minRemainingSeconds: TimeInterval = 120) -> CachedGrant? {
         lock.withLock {
             guard var entry = entries[key] else { return nil }
             guard entry.expiresAt.timeIntervalSinceNow > minRemainingSeconds else {
                 entries.removeValue(forKey: key)
+                pruneGenerationsLocked()
                 return nil
             }
             tick &+= 1
             entry.lastUsed = tick
             entries[key] = entry
-            return entry.grant
+            return CachedGrant(grant: entry.grant, expiresAt: entry.expiresAt)
         }
     }
 
-    func store(_ grant: LAADriveStreamGrant, for key: Key) {
-        let expiry = Date().addingTimeInterval(TimeInterval(grant.expiresIn))
+    func grant(for key: Key, minRemainingSeconds: TimeInterval = 120) -> LAADriveStreamGrant? {
+        grantEntry(for: key, minRemainingSeconds: minRemainingSeconds)?.grant
+    }
+
+    func store(_ grant: LAADriveStreamGrant, for key: Key, expiresAt: Date? = nil) {
+        let expiry = expiresAt ?? Date().addingTimeInterval(TimeInterval(grant.expiresIn))
         lock.withLock {
             tick &+= 1
             entries[key] = Entry(grant: grant, expiresAt: expiry, lastUsed: tick)
             while entries.count > capacity, let oldest = entries.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key {
                 entries.removeValue(forKey: oldest)
             }
+            pruneGenerationsLocked()
         }
     }
 
     /// Coalesces concurrent `/stream` grant requests for the same `(revision, account, id)`
-    /// so speculative UI prefetching (e.g. from Decision preview or Drive detail)
-    /// and player startup share a single Bridge round-trip.
+    /// with a single shared absolute `expiresAt` and a per-key generation counter so a
+    /// stale completion neither overwrites cache nor is returned after a newer refresh.
+    func grantOrFetchEntry(
+        for key: Key,
+        refresh: Bool = false,
+        fetcher: @escaping @Sendable () async throws -> LAADriveStreamGrant
+    ) async throws -> CachedGrant {
+        if !refresh, let cached = grantEntry(for: key) { return cached }
+        var current: (task: Task<CachedGrant, Error>, gen: UInt64) = lock.withLock {
+            if refresh {
+                entries.removeValue(forKey: key)
+                inflight.removeValue(forKey: key)
+                _ = bumpGenerationLocked(for: key)
+            } else if let existing = inflight[key] {
+                return (existing.task, existing.generation)
+            }
+            let gen = bumpGenerationLocked(for: key)
+            let created = Task<CachedGrant, Error> {
+                let fetched = try await fetcher()
+                return CachedGrant(grant: fetched, expiresAt: Date().addingTimeInterval(TimeInterval(fetched.expiresIn)))
+            }
+            inflight[key] = InflightEntry(generation: gen, task: created)
+            pruneGenerationsLocked()
+            return (created, gen)
+        }
+        enum SupersededResolution {
+            case resolved(CachedGrant)
+            case join(Task<CachedGrant, Error>, UInt64)
+            case failed
+        }
+        for _ in 0..<4 {
+            let entryGen = current.gen
+            do {
+                let fetchedEntry = try await current.task.value
+                let resolution: SupersededResolution = lock.withLock {
+                    if inflight[key]?.generation == entryGen { inflight.removeValue(forKey: key) }
+                    if (generations[key] ?? 0) == entryGen {
+                        tick &+= 1
+                        entries[key] = Entry(grant: fetchedEntry.grant, expiresAt: fetchedEntry.expiresAt, lastUsed: tick)
+                        while entries.count > capacity, let oldest = entries.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key {
+                            entries.removeValue(forKey: oldest)
+                        }
+                        pruneGenerationsLocked()
+                        return .resolved(fetchedEntry)
+                    }
+                    if let newer = entries[key], newer.expiresAt.timeIntervalSinceNow > 120 {
+                        return .resolved(CachedGrant(grant: newer.grant, expiresAt: newer.expiresAt))
+                    }
+                    if let replacement = inflight[key], replacement.generation != entryGen {
+                        return .join(replacement.task, replacement.generation)
+                    }
+                    return .failed
+                }
+                switch resolution {
+                case .resolved(let grant):
+                    return grant
+                case .join(let nextTask, let nextGen):
+                    current = (nextTask, nextGen)
+                    continue
+                case .failed:
+                    try Task.checkCancellation()
+                    throw LAADriveDirectError.transient
+                }
+            } catch {
+                let resolution: SupersededResolution? = lock.withLock {
+                    if inflight[key]?.generation == entryGen { inflight.removeValue(forKey: key) }
+                    pruneGenerationsLocked()
+                    guard (generations[key] ?? 0) != entryGen else { return nil }
+                    if let newer = entries[key], newer.expiresAt.timeIntervalSinceNow > 120 {
+                        return .resolved(CachedGrant(grant: newer.grant, expiresAt: newer.expiresAt))
+                    }
+                    if let next = inflight[key], next.generation != entryGen {
+                        return .join(next.task, next.generation)
+                    }
+                    return .failed
+                }
+                guard let resolution else { throw error }
+                switch resolution {
+                case .resolved(let grant):
+                    return grant
+                case .join(let nextTask, let nextGen):
+                    try Task.checkCancellation()
+                    current = (nextTask, nextGen)
+                    continue
+                case .failed:
+                    try Task.checkCancellation()
+                    throw LAADriveDirectError.transient
+                }
+            }
+        }
+        try Task.checkCancellation()
+        throw LAADriveDirectError.transient
+    }
+
     func grantOrFetch(
         for key: Key,
         refresh: Bool = false,
         fetcher: @escaping @Sendable () async throws -> LAADriveStreamGrant
     ) async throws -> LAADriveStreamGrant {
-        if !refresh, let cached = grant(for: key) { return cached }
-        if refresh { invalidate(key) }
-        let task: Task<LAADriveStreamGrant, Error> = lock.withLock {
-            if !refresh, let existing = inflight[key] { return existing }
-            let created = Task<LAADriveStreamGrant, Error> {
-                try await fetcher()
-            }
-            inflight[key] = created
-            return created
-        }
-        do {
-            let fetched = try await task.value
-            lock.withLock {
-                if inflight[key] == task { inflight.removeValue(forKey: key) }
-            }
-            store(fetched, for: key)
-            return fetched
-        } catch {
-            lock.withLock {
-                if inflight[key] == task { inflight.removeValue(forKey: key) }
-            }
-            throw error
-        }
+        try await grantOrFetchEntry(for: key, refresh: refresh, fetcher: fetcher).grant
     }
 
     /// Fire-and-forget grant warmup from UI surfaces that know a Drive media ID
     /// before mounting `LAADrivePlayer`.
     @MainActor
-    func prefetch(id: String, account: LAADriveAccountID, bridge: LAABridgeSession, priority: TaskPriority = .userInitiated) {
+    func prefetch(id: String, account: LAADriveAccountID, bridge: LAABridgeSession, expectedVersion: String? = nil, priority: TaskPriority = .userInitiated) {
         guard LAADriveData.available(bridge) else { return }
         let key = Key(revision: bridge.revision, account: account, id: id)
-        if grant(for: key) != nil { return }
+        if grantEntry(for: key) != nil { return }
         Task(priority: priority) {
             _ = try? await self.grantOrFetch(for: key) {
-                try await bridge.driveStreamGrant(id: id, account: account)
+                try await bridge.driveStreamGrant(id: id, account: account, expectedVersion: expectedVersion)
             }
         }
     }
@@ -151,7 +262,7 @@ final class LAADriveStreamGrantCache: @unchecked Sendable {
         guard LAADriveData.available(bridge), limit > 0 else { return }
         var count = 0
         for item in items where item.isMedia && item.downloadable == true && (item.size ?? 0) > 0 {
-            prefetch(id: item.id, account: account, bridge: bridge, priority: .utility)
+            prefetch(id: item.id, account: account, bridge: bridge, expectedVersion: item.version, priority: .utility)
             count += 1
             if count >= limit { break }
         }
@@ -159,16 +270,20 @@ final class LAADriveStreamGrantCache: @unchecked Sendable {
 
     func invalidate(_ key: Key) {
         lock.withLock {
+            _ = bumpGenerationLocked(for: key)
             _ = entries.removeValue(forKey: key)
-            _ = inflight.removeValue(forKey: key)
+            inflight.removeValue(forKey: key)?.task.cancel()
+            pruneGenerationsLocked()
         }
     }
 
     func removeAll() {
         lock.withLock {
             entries.removeAll()
-            inflight.values.forEach { $0.cancel() }
+            inflight.values.forEach { $0.task.cancel() }
             inflight.removeAll()
+            generations.removeAll()
+            nextGeneration &+= 1
         }
     }
 }
@@ -374,6 +489,34 @@ final class LAADriveByteRangeCache: @unchecked Sendable {
             }
             files[key] = entry
             return assembled.isEmpty ? nil : assembled
+        }
+    }
+
+    /// Returns the earliest byte offset in `range` that is not currently cached,
+    /// or `nil` if the entire `range` is already covered contiguously in RAM.
+    func firstMissingOffset(key: Key, in range: Range<Int64>) -> Int64? {
+        guard range.lowerBound < range.upperBound else { return nil }
+        return lock.withLock {
+            guard let entry = files[key], !entry.segments.isEmpty else { return range.lowerBound }
+            var cursor = range.lowerBound
+            var low = 0
+            var high = entry.segments.count
+            while low < high {
+                let mid = (low + high) / 2
+                if entry.segments[mid].end <= cursor {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
+            }
+            var index = low
+            while index < entry.segments.count, cursor < range.upperBound {
+                let seg = entry.segments[index]
+                if seg.start > cursor { return cursor }
+                if seg.end > cursor { cursor = min(range.upperBound, seg.end) }
+                index += 1
+            }
+            return cursor < range.upperBound ? cursor : nil
         }
     }
 
@@ -723,141 +866,275 @@ enum LAADriveDirectStream {
         }
     }
 
+    /// Selectable range transport policy. `.progressiveSequential` is the default
+    /// for production playback (fewer, longer ranges with demand-aware single-successor
+    /// overlap to amortize Google Drive's 1.1-1.8s Range TTFB without 4-slot contention).
+    /// `.legacyParallel` preserves the previous 2 MiB x N-slot sliding pipeline for
+    /// A/B benchmarking and regression tests.
+    enum TransportPolicy: Equatable, Sendable {
+        case progressiveSequential(
+            initialRangeBytes: Int64 = 8 * 1024 * 1024,
+            steadyRangeBytes: Int64 = 16 * 1024 * 1024,
+            overlapTriggerRatio: Double = 0.75,
+            assumesHTTP3Capable: Bool = false
+        )
+        case legacyParallel(
+            chunkBytes: Int64 = 2 * 1024 * 1024,
+            maxConcurrency: Int = 4,
+            assumesHTTP3Capable: Bool = true
+        )
+
+        static let `default`: TransportPolicy = .progressiveSequential()
+    }
+
+    static let maxShortReadResumes: Int = 3
+
     /// Streams bytes `from..<to` of the grant's media into `deliver`, in order.
     /// Runs completely off the main actor; returns early without throwing on cancellation.
-    /// Ranges above `parallelThresholdBytes` use a 4-slot progressive sliding pipeline:
-    /// every segment streams progressively as packets arrive (zero full-chunk blocking),
-    /// and optional `onSegmentChunk` writes lookahead bytes straight into the byte-range
-    /// cache as they arrive so AVFoundation cancellations never waste downloaded bytes.
+    /// Optional `onSegmentChunk` writes received bytes into the byte-range cache as
+    /// packets arrive so AVFoundation cancellations never waste downloaded bytes.
     static func stream(grant: LAADriveStreamGrant, from: Int64, to: Int64,
                        session: URLSession = Self.session,
-                       maxConcurrency: Int = Self.parallelConcurrency,
+                       policy: TransportPolicy = .default,
+                       maxConcurrency: Int? = nil,
                        onSegmentChunk: (@Sendable (Int64, Data) -> Void)? = nil,
                        deliver: (Data) -> Void) async throws {
         guard from >= 0, from < to, to <= grant.size else { throw LAADriveDirectError.unavailable }
-        if to - from <= parallelThresholdBytes {
-            var cursor = from
-            try await streamSingle(grant: grant, from: from, to: to, session: session) { chunk in
-                let chunkStart = cursor
-                cursor += Int64(chunk.count)
-                onSegmentChunk?(chunkStart, chunk)
-                deliver(chunk)
-            }
-            return
+        let effectivePolicy: TransportPolicy
+        if let maxConcurrency, case .legacyParallel(let chunkBytes, _, let h3) = policy {
+            effectivePolicy = .legacyParallel(chunkBytes: chunkBytes, maxConcurrency: max(1, maxConcurrency), assumesHTTP3Capable: h3)
+        } else {
+            effectivePolicy = policy
         }
 
-        let chunkSize = parallelChunkBytes
-        let slots = max(1, maxConcurrency)
-        var nextStart = from
-        var window: [ProgressiveSegment] = []
-        window.reserveCapacity(slots)
+        switch effectivePolicy {
+        case .progressiveSequential(let initialRangeBytes, let steadyRangeBytes, let overlapTriggerRatio, let assumesH3):
+            let firstSpan = max(Int64(512 * 1024), initialRangeBytes)
+            let steadySpan = max(firstSpan, steadyRangeBytes)
+            let totalBytes = to - from
+            if totalBytes <= firstSpan {
+                var cursor = from
+                try await streamSingle(grant: grant, from: from, to: to, session: session, assumesHTTP3Capable: assumesH3) { chunk in
+                    let chunkStart = cursor
+                    cursor += Int64(chunk.count)
+                    onSegmentChunk?(chunkStart, chunk)
+                    deliver(chunk)
+                }
+                return
+            }
 
-        func launchNext() -> ProgressiveSegment? {
-            guard nextStart < to, !Task.isCancelled else { return nil }
-            let segStart = nextStart
-            let segEnd = min(to, segStart + chunkSize)
-            nextStart = segEnd
-            let seg = ProgressiveSegment(start: segStart, end: segEnd)
-            seg.startTask { target in
-                var segCursor = segStart
-                do {
-                    try await streamSingle(grant: grant, from: segStart, to: segEnd, session: session) { chunk in
-                        let offset = segCursor
-                        segCursor += Int64(chunk.count)
-                        onSegmentChunk?(offset, chunk)
-                        target.push(chunk)
+            var nextStart = from
+            var segmentIndex = 0
+            func launchNext() -> ProgressiveSegment? {
+                guard nextStart < to, !Task.isCancelled else { return nil }
+                let span = segmentIndex == 0 ? firstSpan : steadySpan
+                segmentIndex += 1
+                let segStart = nextStart
+                let segEnd = min(to, segStart + span)
+                nextStart = segEnd
+                let seg = ProgressiveSegment(start: segStart, end: segEnd)
+                seg.startTask { target in
+                    var segCursor = segStart
+                    do {
+                        try await streamSingle(grant: grant, from: segStart, to: segEnd, session: session, assumesHTTP3Capable: assumesH3) { chunk in
+                            let offset = segCursor
+                            segCursor += Int64(chunk.count)
+                            onSegmentChunk?(offset, chunk)
+                            target.push(chunk)
+                        }
+                        target.finish()
+                    } catch {
+                        target.finish(error: error)
                     }
-                    target.finish()
+                }
+                return seg
+            }
+
+            var current = launchNext()
+            var successor: ProgressiveSegment?
+            defer {
+                current?.cancel()
+                successor?.cancel()
+            }
+
+            let clampedRatio = min(0.95, max(0.25, overlapTriggerRatio))
+            while let active = current {
+                if Task.isCancelled { return }
+                let expectedCount = active.end - active.start
+                let overlapThreshold = max(Int64(1), Int64(Double(expectedCount) * clampedRatio))
+                var activeDelivered: Int64 = 0
+                let delivered: Int64
+                do {
+                    delivered = try await withTaskCancellationHandler {
+                        try await active.drain { chunk in
+                            deliver(chunk)
+                            activeDelivered += Int64(chunk.count)
+                            if successor == nil, activeDelivered >= overlapThreshold {
+                                successor = launchNext()
+                            }
+                        }
+                    } onCancel: {
+                        // Cancel only the immutable `active` handle here (zero data race on `successor`);
+                        // unwinding the owning task runs `defer { current?.cancel(); successor?.cancel() }`.
+                        active.cancel()
+                    }
                 } catch {
-                    target.finish(error: error)
+                    active.cancel()
+                    successor?.cancel()
+                    throw error
                 }
+                if Task.isCancelled { return }
+                guard delivered >= expectedCount else { throw LAADriveDirectError.transient }
+                current = successor ?? launchNext()
+                successor = nil
             }
-            return seg
-        }
 
-        for _ in 0..<slots {
-            guard let seg = launchNext() else { break }
-            window.append(seg)
-        }
-        defer {
-            for seg in window { seg.cancel() }
-        }
+        case .legacyParallel(let chunkBytes, let maxSlots, let assumesH3):
+            if to - from <= max(parallelThresholdBytes, chunkBytes) {
+                var cursor = from
+                try await streamSingle(grant: grant, from: from, to: to, session: session, assumesHTTP3Capable: assumesH3) { chunk in
+                    let chunkStart = cursor
+                    cursor += Int64(chunk.count)
+                    onSegmentChunk?(chunkStart, chunk)
+                    deliver(chunk)
+                }
+                return
+            }
 
-        while !window.isEmpty {
-            if Task.isCancelled { return }
-            let current = window.removeFirst()
-            let delivered: Int64
-            do {
-                delivered = try await withTaskCancellationHandler {
-                    try await current.drain(deliver: deliver)
-                } onCancel: {
+            let chunkSize = max(Int64(256 * 1024), chunkBytes)
+            let slots = max(1, maxSlots)
+            var nextStart = from
+            var window: [ProgressiveSegment] = []
+            window.reserveCapacity(slots)
+
+            func launchNext() -> ProgressiveSegment? {
+                guard nextStart < to, !Task.isCancelled else { return nil }
+                let segStart = nextStart
+                let segEnd = min(to, segStart + chunkSize)
+                nextStart = segEnd
+                let seg = ProgressiveSegment(start: segStart, end: segEnd)
+                seg.startTask { target in
+                    var segCursor = segStart
+                    do {
+                        try await streamSingle(grant: grant, from: segStart, to: segEnd, session: session, assumesHTTP3Capable: assumesH3) { chunk in
+                            let offset = segCursor
+                            segCursor += Int64(chunk.count)
+                            onSegmentChunk?(offset, chunk)
+                            target.push(chunk)
+                        }
+                        target.finish()
+                    } catch {
+                        target.finish(error: error)
+                    }
+                }
+                return seg
+            }
+
+            for _ in 0..<slots {
+                guard let seg = launchNext() else { break }
+                window.append(seg)
+            }
+            defer {
+                for seg in window { seg.cancel() }
+            }
+
+            while !window.isEmpty {
+                if Task.isCancelled { return }
+                let current = window.removeFirst()
+                let delivered: Int64
+                do {
+                    delivered = try await withTaskCancellationHandler {
+                        try await current.drain(deliver: deliver)
+                    } onCancel: {
+                        current.cancel()
+                    }
+                } catch {
                     current.cancel()
+                    throw error
                 }
-            } catch {
-                current.cancel()
-                throw error
-            }
-            if Task.isCancelled { return }
-            let expectedCount = current.end - current.start
-            guard delivered >= expectedCount else { return }
-            if let next = launchNext() {
-                window.append(next)
+                if Task.isCancelled { return }
+                let expectedCount = current.end - current.start
+                guard delivered >= expectedCount else { throw LAADriveDirectError.transient }
+                if let next = launchNext() {
+                    window.append(next)
+                }
             }
         }
     }
 
+    /// Streams exact byte interval `from..<to`, resuming legitimate short reads
+    /// from the next missing byte and failing closed on empty EOF or invalid range.
     private static func streamSingle(grant: LAADriveStreamGrant, from: Int64, to: Int64,
-                                     session: URLSession, deliver: (Data) -> Void) async throws {
+                                     session: URLSession, assumesHTTP3Capable: Bool,
+                                     deliver: (Data) -> Void) async throws {
         guard from >= 0, from < to, to <= grant.size else { throw LAADriveDirectError.unavailable }
-        var request = URLRequest(url: grant.url)
-        request.setValue("Bearer \(grant.token)", forHTTPHeaderField: "Authorization")
-        request.setValue("bytes=\(from)-\(to - 1)", forHTTPHeaderField: "Range")
-        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        request.assumesHTTP3Capable = true
-        let events = AsyncThrowingStream<Event, Error> { continuation in
-            let loader = Loader(continuation, requestedLength: to - from)
-            let task = session.dataTask(with: request)
-            task.delegate = loader
-            continuation.onTermination = { _ in task.cancel() }
-            task.resume()
-        }
-        var expected = from
-        var validated = false
-        do {
-            for try await event in events {
-                if Task.isCancelled { return }
-                switch event {
-                case .response(let http):
-                    switch http.statusCode {
-                    case 206:
-                        guard let header = http.value(forHTTPHeaderField: "Content-Range"),
-                              let range = LAABridgeClient.parseDriveRange(header), range.start == from,
-                              range.total == grant.size, range.end < to else { throw LAADriveDirectError.unavailable }
-                    case 200 where from == 0 && to == grant.size:
-                        break
-                    case 401, 403:
-                        throw LAADriveDirectError.unauthorized
-                    case 408, 429, 500...599:
-                        throw LAADriveDirectError.transient
-                    default:
-                        throw LAADriveDirectError.unavailable
-                    }
-                    validated = true
-                case .data(let chunk):
-                    guard validated else { throw LAADriveDirectError.unavailable }
-                    let room = to - expected
-                    let piece = Int64(chunk.count) > room ? chunk.prefix(Int(room)) : chunk
-                    if !piece.isEmpty { deliver(piece) }
-                    expected += Int64(piece.count)
-                    if expected >= to { return }
-                }
+        var cursor = from
+        var shortReads = 0
+        while cursor < to {
+            if Task.isCancelled { return }
+            let attemptStart = cursor
+            var request = URLRequest(url: grant.url)
+            request.setValue("Bearer \(grant.token)", forHTTPHeaderField: "Authorization")
+            request.setValue("bytes=\(attemptStart)-\(to - 1)", forHTTPHeaderField: "Range")
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+            request.assumesHTTP3Capable = assumesHTTP3Capable
+            let events = AsyncThrowingStream<Event, Error> { continuation in
+                let loader = Loader(continuation, requestedLength: to - attemptStart)
+                let task = session.dataTask(with: request)
+                task.delegate = loader
+                continuation.onTermination = { _ in task.cancel() }
+                task.resume()
             }
-        } catch let error as URLError {
-            if error.code == .cancelled || Task.isCancelled { return }
-            throw LAADriveDirectError.transient
+            var validated = false
+            var responseEnd = to
+            do {
+                for try await event in events {
+                    if Task.isCancelled { return }
+                    switch event {
+                    case .response(let http):
+                        switch http.statusCode {
+                        case 206:
+                            guard let header = http.value(forHTTPHeaderField: "Content-Range"),
+                                  let range = LAABridgeClient.parseDriveRange(header),
+                                  range.start == attemptStart,
+                                  range.total == grant.size,
+                                  range.end >= attemptStart,
+                                  range.end < to else { throw LAADriveDirectError.unavailable }
+                            responseEnd = range.end + 1
+                        case 200 where attemptStart == 0 && to == grant.size:
+                            responseEnd = grant.size
+                        case 401, 403:
+                            throw LAADriveDirectError.unauthorized
+                        case 408, 429, 500...599:
+                            throw LAADriveDirectError.transient
+                        default:
+                            throw LAADriveDirectError.unavailable
+                        }
+                        validated = true
+                    case .data(let chunk):
+                        guard validated else { throw LAADriveDirectError.unavailable }
+                        let limit = min(to, responseEnd)
+                        let room = limit - cursor
+                        if room <= 0 { break }
+                        let piece = Int64(chunk.count) > room ? chunk.prefix(Int(room)) : chunk
+                        if !piece.isEmpty { deliver(piece) }
+                        cursor += Int64(piece.count)
+                        if cursor >= to { return }
+                    }
+                }
+            } catch let error as URLError {
+                if error.code == .cancelled || Task.isCancelled { return }
+                throw LAADriveDirectError.transient
+            }
+            if Task.isCancelled { return }
+            guard validated else { throw LAADriveDirectError.unavailable }
+            if cursor >= to { return }
+            let advanced = cursor - attemptStart
+            guard advanced > 0, shortReads < maxShortReadResumes else {
+                throw LAADriveDirectError.transient
+            }
+            shortReads += 1
         }
-        if Task.isCancelled { return }
-        guard validated else { throw LAADriveDirectError.unavailable }
     }
 }
 #endif

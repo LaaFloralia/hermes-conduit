@@ -82,10 +82,10 @@ final class LAABridgeSession: ObservableObject {
         }
     }
 
-    func driveStreamGrant(id: String, account: LAADriveAccountID) async throws -> LAADriveStreamGrant {
+    func driveStreamGrant(id: String, account: LAADriveAccountID, expectedVersion: String? = nil) async throws -> LAADriveStreamGrant {
         guard let current = credentials, status == .paired else { throw LAABridgeError.unauthorized }
         do {
-            let result = try await client.driveStreamGrant(id: id, account: account, credentials: current)
+            let result = try await client.driveStreamGrant(id: id, account: account, credentials: current, expectedVersion: expectedVersion)
             guard current == credentials, status == .paired else { throw CancellationError() }
             return result
         } catch let error as LAABridgeHTTPError {
