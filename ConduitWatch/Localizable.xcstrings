@@ -13102,6 +13102,88 @@
           }
         }
       }
+    },
+    "This employee's voice is unavailable. No other voice was used." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Stimme dieses Mitarbeiters ist nicht verfügbar. Es wurde keine andere Stimme verwendet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La voz de este empleado no está disponible. No se usó ninguna otra voz."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La voix de cet employé n’est pas disponible. Aucune autre voix n’a été utilisée."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suara karyawan ini tidak tersedia. Tidak ada suara lain yang digunakan."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La voce di questo dipendente non è disponibile. Non è stata usata nessun'altra voce."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この社員の音声は利用できません。他の音声は使用されませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 직원의 음성을 사용할 수 없습니다. 다른 음성은 사용되지 않았습니다."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Głos tego pracownika jest niedostępny. Nie użyto żadnego innego głosu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A voz deste funcionário não está disponível. Nenhuma outra voz foi usada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Голос этого сотрудника недоступен. Другой голос не использовался."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu çalışanın sesi kullanılamıyor. Başka bir ses kullanılmadı."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该员工的语音不可用，未使用其他语音。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此員工的語音無法使用，未使用其他語音。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
