@@ -402,7 +402,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       // A Work engine session queues the answer behind its running turn (once per
       // message id) instead of refusing it, so a parent that never idles still
       // gets it at its next turn and the answer leaves the board (2026-11-26).
-      const sent = await daemon.send(targetAgent, { text: message, messageId: record.delivery.messageId, queue: true });
+      const sent = await daemon.send(targetAgent, { text: message, messageId: record.delivery.messageId, queue: true, force: false });
       queued = sent?.queued === true;
       const after = queued ? null : await daemon.status(targetAgent);
       if (!queued && !after.activeTurn && after.daemonStatus !== 'running' && !(Date.parse(after.updatedAt) > sentAt && Date.parse(after.updatedAt) > Date.parse(before.updatedAt))) throw new Error('delivery_unconfirmed');
