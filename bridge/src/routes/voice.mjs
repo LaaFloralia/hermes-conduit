@@ -34,13 +34,19 @@ const RETIRED_POLISH_MODELS = new Set([
 ]);
 const REPLY_MODEL = /^[a-z0-9.\-]{1,40}$/;
 const LANGUAGES = new Set(['ja', 'zh', 'en', 'auto']);
+const TRANSLATE_LANGUAGES = new Set(['en', 'ja', 'zh', 'zh-Hant', 'ko', 'es', 'fr', 'de', 'ru', 'pt', 'it', 'ar']);
+const TRANSLATE_PROVIDERS = new Set(['google-translate']);
+const DEFAULT_TRANSLATE_PROVIDER = 'google-translate';
+const DEFAULT_TRANSLATE_MODEL = 'google-translate-v3';
+const TRANSLATE_FIELDS = new Set(['text', 'targetLanguage', 'sourceLanguage', 'provider', 'consentGranted']);
+const DETECTED_LANG = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
 // The recogniser is Japanese-only; accepting another language would silently
 // transcribe with the wrong model.
 const TRANSCRIBE_LANGUAGES = new Set(['ja']);
 const POLISH_FIELDS = new Set(['text', 'language', 'model']);
 const SUMMARY_FIELDS = new Set([...POLISH_FIELDS, 'publicSummary']);
 const TRANSCRIBE_FIELDS = new Set(['pcm16', 'sampleRate', 'language', 'model', 'vocabulary']);
-// Speech models the worker can run (D-31: Haas is the default, Hydrogen stays selectable).
+// Speech models the worker can run (Haas default + Gemini Transcribe 1 / Live 1; legacy Hydrogen IDs stay wire-accepted and map to local Haas in worker).
 const TRANSCRIBE_MODELS = new Set([
   'haas-ja-v1.0-q8_0', 'gemini-4-hydrogen',
   'gemini-transcribe-1', 'gemini-transcribe-live-1',
@@ -106,6 +112,39 @@ function validatePolish(payload, maxChars, summary = false) {
     throw badRequest('payload_invalid', 'language must be one of ja, zh, en, auto');
   }
   return { text, language, ...(model !== undefined ? { model } : {}), ...(publicSummary === true ? { publicSummary } : {}) };
+}
+
+function validateTranslate(payload, maxChars) {
+  const { text, targetLanguage, sourceLanguage, provider, consentGranted } = payload;
+  if (consentGranted !== true) {
+    throw badRequest('consent_required', 'explicit Google Translate consent is required');
+  }
+  if (provider !== undefined && (typeof provider !== 'string' || !TRANSLATE_PROVIDERS.has(provider))) {
+    throw badRequest('payload_invalid', 'provider is not supported');
+  }
+  if (typeof text !== 'string') {
+    throw badRequest('payload_invalid', 'text must be a string');
+  }
+  if (text.trim().length === 0) {
+    throw badRequest('payload_invalid', 'text must not be empty');
+  }
+  if (text.length > maxChars) {
+    throw badRequest('text_too_long', `text must be at most ${maxChars} characters`);
+  }
+  if (typeof targetLanguage !== 'string' || !TRANSLATE_LANGUAGES.has(targetLanguage)) {
+    throw badRequest('payload_invalid', 'targetLanguage is not supported');
+  }
+  const normalizedSource = sourceLanguage ?? 'auto';
+  if (typeof normalizedSource !== 'string' || (normalizedSource !== 'auto' && !TRANSLATE_LANGUAGES.has(normalizedSource))) {
+    throw badRequest('payload_invalid', 'sourceLanguage is not supported');
+  }
+  return {
+    text,
+    targetLanguage,
+    sourceLanguage: normalizedSource,
+    provider: provider ?? DEFAULT_TRANSLATE_PROVIDER,
+    consentGranted: true,
+  };
 }
 
 function validateCandidates({ reading, candidates = [] }) {
@@ -504,6 +543,14 @@ function syncDictionaries(dataDir, incoming) {
 
 function failure(error) {
   if (error instanceof VoiceWorkerError) {
+    if (error.kind === 'consent_required') {
+      return badRequest('consent_required', 'explicit Google Translate consent is required');
+    }
+    if (error.kind === 'quota_exceeded') {
+      return new BridgeError(429, 'translate_quota_exceeded', 'Google Translate monthly free-tier safety limit reached', {
+        retryable: false,
+      });
+    }
     if (error.kind === 'busy') {
       return new BridgeError(429, 'voice_busy', 'the on-device model is still working on another request', {
         retryable: true,
@@ -630,6 +677,45 @@ export function voiceRoutes({
         const text = typeof result?.text === 'string' ? result.text.trim() : '';
         if (result?.nothing === true || text === '' || text.length > maxOutputChars) throw badReply();
         return { status: 200, data: { text, model: replyModel(result.model, DEFAULT_SUMMARY_MODEL) } };
+      },
+    },
+    {
+      method: 'POST',
+      path: '/v1/voice/translate',
+      auth: true,
+      scope: 'voice:polish',
+      idempotent: false,
+      async handler({ rawBody, res }) {
+        const payload = validateTranslate(parseObject(rawBody, TRANSLATE_FIELDS), maxChars);
+        if (!worker) {
+          throw new BridgeError(503, 'translate_unavailable', 'voice translation is not configured on this Mac');
+        }
+        let result;
+        try {
+          result = await run(worker, { kind: 'translate', ...payload }, { res, timeoutMs });
+        } catch (error) {
+          if (error instanceof BridgeError && error.code === 'voice_unavailable') {
+            throw new BridgeError(503, 'translate_unavailable', 'Google Translate is not available on this Mac', { retryable: true });
+          }
+          if (error instanceof BridgeError && error.code === 'voice_timeout') {
+            throw new BridgeError(504, 'translate_timeout', 'Google Translate did not answer in time', { retryable: true });
+          }
+          throw error;
+        }
+        const text = typeof result?.text === 'string' ? result.text.trim() : '';
+        if (result?.nothing === true || text === '' || text.length > maxOutputChars || text.includes('\u0000')) {
+          throw badReply();
+        }
+        const provider = result?.provider === DEFAULT_TRANSLATE_PROVIDER ? result.provider : DEFAULT_TRANSLATE_PROVIDER;
+        const model = replyModel(result?.model, DEFAULT_TRANSLATE_MODEL);
+        const targetLanguage = typeof result?.targetLanguage === 'string' && TRANSLATE_LANGUAGES.has(result.targetLanguage)
+          ? result.targetLanguage
+          : payload.targetLanguage;
+        const data = { text, provider, model, targetLanguage };
+        if (typeof result?.detectedSourceLanguage === 'string' && DETECTED_LANG.test(result.detectedSourceLanguage)) {
+          data.detectedSourceLanguage = result.detectedSourceLanguage;
+        }
+        return { status: 200, data };
       },
     },
     {
