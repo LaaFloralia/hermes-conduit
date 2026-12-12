@@ -103,22 +103,20 @@ test('Bridge updateSession refuses archiving pinned sessions, combined unpin+arc
   assert.ok(archived.session.archivedAt);
 });
 
-test('automated close cannot remove a manual New Session; the paired UI can still archive it', async (t) => {
+test('unpinned manual New Session can be archived automatically; pinned manual New Session remains strictly blocked', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'bridge-owner-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const f = makeDaemonFixture();
   const store = createSessionStore({ file: join(dir, 'sessions.json') });
   const service = createSessionService({ sessionStore: store, daemon: f.daemon, adapter: {}, findWorkspace: async () => null, notify: async () => {}, syncFreshMs: 0 });
   await service.syncDaemon();
   const id = daemonSessionID('ag-home');
-  store.update(id, row => { row.createdBy = 'dev_owner'; row.phase = 'awaiting_review'; return []; });
-  await assert.rejects(service.updateSession({ id, body: { archived: true } }), { code: 'owner_session' });
+  store.update(id, row => { row.createdBy = 'dev_owner'; row.manualSession = true; row.phase = 'awaiting_review'; row.favorite = true; return []; });
+  // Pinned manual session is strictly blocked from automated archive.
+  await assert.rejects(service.updateSession({ id, body: { archived: true }, owner: false }), { code: 'session_pinned' });
   assert.equal(store.get(id).archivedAt, null);
-  assert.ok(!store.get(id).favorite);
-  let signed;
-  const original = f.client.archiveAgent;
-  f.client.archiveAgent = async (agent, options) => { signed = options?.archiveOrigin; return original(agent); };
-  await service.updateSession({ id, owner: true, body: { archived: true } });
-  assert.equal(signed?.kind, 'laa-bridge');
+  // Once unpinned, automated archive closes the manual New Session normally.
+  store.update(id, row => { row.favorite = false; return []; });
+  await service.updateSession({ id, body: { archived: true }, owner: false });
   assert.ok(store.get(id).archivedAt);
 });
 

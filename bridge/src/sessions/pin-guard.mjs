@@ -1,8 +1,8 @@
 // Unconditional pin-protection helpers shared across Bridge session, daemon,
 // lifecycle, flow, and task-dispatch layers.
 
-// Tasks launched on the owner's phone also have a device ID. Only a manual
-// New Session is kept after review; legacy staff dispatches have reserved keys.
+// Distinguish manual New Sessions from mobile staff dispatches (legacy staff
+// dispatches carry task-/orch- keys). Manual provenance is not a pin.
 export function isManualSession(row) {
   if (row?.parentId) return false;
   if (typeof row?.manualSession === 'boolean') return row.manualSession;
