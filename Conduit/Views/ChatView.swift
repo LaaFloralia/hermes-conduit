@@ -71,6 +71,12 @@ struct ChatView: View {
     @State private var latestAnimationTask: Task<Void, Never>?
 #if LAA_BUILD
     @State private var laaBottomSettleTask: Task<Void, Never>?
+    private struct RecentHistoryPresentation: Equatable {
+        let dashboardID: UUID?
+        let session: ChatScrollSessionKey
+    }
+    @State private var recentHistoryLayout: RecentHistoryPresentation?
+    @State private var recentHistoryAttempt: RecentHistoryPresentation?
 #endif
     /// The overview of every pinned reply, from the pinned bar (#918).
     @State private var showsPinnedReplies = false
@@ -308,6 +314,45 @@ struct ChatView: View {
             }
         }
     }
+
+#if LAA_BUILD
+    private var recentHistoryTaskID: RecentHistoryPresentation? {
+        guard scenePhase == .active, !appState.showSidebar, appState.isConnected,
+              !appState.isBusy, !appState.activeChatScrollSessionIdentity.isReconciling,
+              appState.chatResumeRestorationRequest == nil, !showsOfflineCopy,
+              let recentHistoryLayout, recentHistoryLayout.dashboardID == appState.activeDashboardID,
+              appState.activeChatScrollSessionIdentity.areEquivalent(recentHistoryLayout.session, activeScrollSessionKey)
+        else { return nil }
+        return recentHistoryLayout
+    }
+
+    private func noteRecentHistoryLayout(_ scope: ChatRenderedScrollScope) {
+        guard scope.transcriptRevision == appState.chatTranscriptRevision,
+              scope.viewportTransitionGeneration == appState.chatViewportTransitionGeneration,
+              let key = activeScrollSessionKey,
+              appState.activeChatScrollSessionIdentity.areEquivalent(scope.sessionKey, key) else { return }
+        let layout = RecentHistoryPresentation(dashboardID: appState.activeDashboardID, session: key)
+        guard recentHistoryLayout != layout else { return }
+        if recentHistoryLayout?.dashboardID != layout.dashboardID
+            || !appState.activeChatScrollSessionIdentity.areEquivalent(recentHistoryLayout?.session, key) {
+            recentHistoryAttempt = nil
+        }
+        recentHistoryLayout = layout
+    }
+
+    private func prefetchRecentHistory(afterLayout presentation: RecentHistoryPresentation?) async {
+        guard let presentation, recentHistoryAttempt == nil else { return }
+        // Give the laid-out latest rows time to paint and settle before doing
+        // any additional history work. This task does not follow scroll ticks.
+        do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+        guard !Task.isCancelled, recentHistoryTaskID == presentation, recentHistoryAttempt == nil,
+              appState.canPrefetchRecentChatHistory(for: presentation.session) else { return }
+        recentHistoryAttempt = presentation
+        await appState.prefetchRecentChatHistory(for: presentation.session) {
+            scrollEngine.prepareRecentHistoryPrepend(sessionKey: presentation.session)
+        }
+    }
+#endif
 
     /// The minimised call bar and the composer, below the transcript.
     @ViewBuilder
@@ -922,6 +967,11 @@ struct ChatView: View {
                     try? await Task.sleep(for: .seconds(5))
                 }
             }
+#if LAA_BUILD
+            .task(id: recentHistoryTaskID, priority: .utility) { [presentation = recentHistoryTaskID] in
+                await prefetchRecentHistory(afterLayout: presentation)
+            }
+#endif
             .onPreferenceChange(ChatRenderedScrollContentPreferenceKey.self) { value in
                 guard let value else { return }
                 appState.chatViewportLayoutDidSettle(
@@ -931,6 +981,9 @@ struct ChatView: View {
                     renderRevision: value.scope.cacheRevision,
                     receivedScopedPreference: true
                 )
+#if LAA_BUILD
+                noteRecentHistoryLayout(value.scope)
+#endif
             }
             .onPreferenceChange(ChatScrollRowFramesPreferenceKey.self) { frames in
                 scrollEngine.rowFramesChanged(frames)

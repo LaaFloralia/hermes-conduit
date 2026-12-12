@@ -969,6 +969,19 @@ final class ChatScrollEngine: ObservableObject {
 
     // MARK: - Older-page backfill
 
+    #if LAA_BUILD
+    /// A speculative prepend must not take over a drag, an explicit page
+    /// landing or a restore. If it can land, capture the browsing anchor now
+    /// (not before the fetch, when the reader might be somewhere else).
+    func prepareRecentHistoryPrepend(sessionKey: ChatScrollSessionKey) -> Bool {
+        guard surface != nil, !isPaused, !isUserScrolling, mode != .restoring,
+              !latestAnimationInFlight, prependAnchor == nil,
+              identity.areEquivalent(renderedSessionKey, sessionKey) else { return false }
+        olderPageBackfillRequested(sessionKey: sessionKey)
+        return true
+    }
+    #endif
+
     /// "Load earlier messages" was tapped. Following needs nothing (content
     /// added above cannot move a bottom-pinned viewport); a reader in the
     /// middle keeps their distance from the content bottom.
