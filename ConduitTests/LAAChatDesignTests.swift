@@ -11,7 +11,7 @@ final class LAAChatDesignTests: XCTestCase {
     func testPeopleRolesAndParentheses() {
         XCTAssertEqual(LAAChatPerson.name("Morgan（CFO）"), "Morgan")
         XCTAssertEqual(LAAChatPerson.role(profile: "laa-monet"), "秘書・統括")
-        XCTAssertNil(LAAChatPerson.role(profile: "laa-monet-dots"), "the contractors left Chat")
+        XCTAssertEqual(LAAChatPerson.role(profile: "laa-monet-dots"), LAAStaff.monetDots.role)
         XCTAssertEqual(LAAChatPerson.role(profile: "laa-argus"), "トレード")
         XCTAssertEqual(LAAChatPerson.role(profile: nil, name: "Ada"), "Dev / Infra")
         XCTAssertEqual(LAAChatPerson.role(profile: "laa-cfo", existingRole: "Finance"), "Finance")

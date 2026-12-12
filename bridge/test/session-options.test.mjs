@@ -278,7 +278,7 @@ test('new sessions forward explicit Colab (all 4) and Pi Google profile keys unc
   }
 });
 
-test('Monet (Dots) is not a Work choice: it did not answer a live turn (2026-11-23)', () => {
+test('Monet (Dots) is an explicit non-confidential text Session choice only', () => {
   const withDots = {
     ...table,
     profiles: { ...table.profiles, 'dots-max': { model: 'dots', harness: 'dots', effort: 'max', manual: true } },
@@ -287,7 +287,8 @@ test('Monet (Dots) is not a Work choice: it did not answer a live turn (2026-11-
     dispatch: { manual_profiles: ['dots-max'] },
   };
   const options = sessionOptionsFrom(withDots, () => ({ available: true }));
-  assert.ok(!options.profiles.some((item) => item.provider === 'dots'));
+  assert.ok(options.profiles.some((item) => item.id === 'dots-max' && item.provider === 'dots'));
+  assert.notEqual(options.defaultProfile, 'dots-max');
   assert.ok(!options.switchProfiles.some((item) => item.provider === 'dots'));
 });
 
@@ -467,7 +468,7 @@ test('Claude Code and Pi API routes are manual, metered choices behind an exact 
   assert.ok(!sessionOptionsFrom(auto).profiles.some((p) => p.id === 'opus-api-high'));
 });
 
-test('restored ChatGPT Pro subscription GPT models (GPT-6.3 Astra/6.2 Sol/6.1 Terra) publish under Pi harness for Session and Chat as active', async () => {
+test('only GPT-6.3 Astra via Pi is active for Session and Chat', async () => {
   const { readFileSync } = await import('node:fs');
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
   const options = sessionOptionsFrom(liveTable);
@@ -476,8 +477,6 @@ test('restored ChatGPT Pro subscription GPT models (GPT-6.3 Astra/6.2 Sol/6.1 Te
     piGptModels.map((m) => [m.harnessId, m.model, m.billing, m.metered ?? false, m.onHold]),
     [
       ['pi', 'gpt-6.3-astra', 'ChatGPT Pro 定額 · Pi', false, false],
-      ['pi', 'gpt-6.2-sol', 'ChatGPT Pro 定額 · Pi', false, false],
-      ['pi', 'gpt-6.1-terra', 'ChatGPT Pro 定額 · Pi', false, false],
     ],
   );
   assert.ok(!options.models.some((m) => m.provider === 'codex' || m.model === 'gpt-6-luna' || m.model === 'gpt-6.2-astra'));
@@ -486,8 +485,6 @@ test('restored ChatGPT Pro subscription GPT models (GPT-6.3 Astra/6.2 Sol/6.1 Te
     chatPiGpt.map((m) => [m.chatProvider, m.chatModel, m.onHold]),
     [
       ['laa-pi', 'gpt-6.3-astra', false],
-      ['laa-pi', 'gpt-6.2-sol', false],
-      ['laa-pi', 'gpt-6.1-terra', false],
     ],
   );
 });
@@ -613,9 +610,8 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
   assert.equal(opts.profiles.some((p) => p.id === 'pi-colab-qwen36-medium'), false);
   assert.equal(byModel['laa-colab-open-llm-heavy'], undefined, 'retired Colab Qwen 3.5 122B must not appear');
   assert.equal(opts.profiles.some((p) => p.id === 'pi-colab-heavy-medium'), false);
-  for (const held of ['gpt-6.2-sol', 'minimax-m4']) {
-    assert.equal(byModel[held].onHold, true, held);
-  }
+  assert.equal(byModel['gpt-6.2-sol'], undefined);
+  assert.equal(byModel['minimax-m4'].onHold, true);
   const monetUncChat = opts.chat.models.filter((m) => m.chatProvider === 'laa-monet-uncensored');
   assert.deepEqual(
     monetUncChat.map((m) => m.chatModel).sort(),
@@ -636,7 +632,7 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
   assert.equal(piChatByModel['laa-colab-open-llm-qwen4-std'].manual, true);
   assert.equal(piChatByModel['laa-colab-open-llm-qwen36'], undefined);
   assert.equal(piChatByModel['laa-colab-open-llm-heavy'], undefined);
-  assert.equal(piChatByModel['gpt-6.2-sol'].onHold, true);
+  assert.equal(piChatByModel['gpt-6.2-sol'], undefined);
   assert.equal(piChatByModel['minimax-m4'].onHold, true);
   assert.equal(piChatByModel['kimi-k3.1-pro-abliterated'], undefined);
 });

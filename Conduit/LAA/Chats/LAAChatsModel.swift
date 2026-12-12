@@ -123,9 +123,11 @@ enum LAAChatsPlacement {
         people.first { $0.staff == .monet }
     }
 
-    /// Monet's own variants under it: only the uncensored one.
+    /// Preserve the last position of the uncensored variant regardless of host order.
     static func monetVariants(_ people: [LAAChatsPerson]) -> [LAAChatsPerson] {
-        people.filter { $0.staff != .monet && $0.placement == .monet }
+        [LAAStaff.monetDots, .monetUncensored].compactMap { variant in
+            people.first { $0.staff == variant }
+        }
     }
 
     static func people(_ people: [LAAChatsPerson], in placement: LAAStaff.Placement) -> [LAAChatsPerson] {
@@ -133,7 +135,7 @@ enum LAAChatsPlacement {
     }
 
     /// The one staff list (owner, 2026-12-07): Monet first, seated employees, then uncensored Monet last.
-    /// Retired/backend-only profiles (Dots, laa-soap) stay out of Hortensia Chat.
+    /// Backend-only profiles such as laa-soap stay out of Hortensia Chat.
     static func staff(_ people: [LAAChatsPerson]) -> [LAAChatsPerson] {
         [monet(people)].compactMap { $0 }
             + Self.people(people, in: .employee)

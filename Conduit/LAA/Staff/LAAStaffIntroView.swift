@@ -17,6 +17,7 @@ extension LAACopy {
 
     static func staffMotto(_ staff: LAAStaff) -> String {
         switch staff {
+        case .monetDots: return "依頼した文章の調査や整理を担当する"
         case .monet, .monetUncensored: return "社長の相談相手として、計画から実行までを支える"
         case .cmo: return "読者価値と一次証跡からブランドを育てる"
         case .cfo: return "差異を説明できる数字を返す"
@@ -34,6 +35,8 @@ extension LAACopy {
 
     static func staffDuty(_ staff: LAAStaff) -> String {
         switch staff {
+        case .monetDots:
+            return "ChatGPTのDotsにテキストで依頼できます。機密情報や認証情報は入力しないでください。"
         case .monet, .monetUncensored:
             return "予定・タスク、健康・習慣・学習、各部門の統括を支えます。Hortensia専任の窓口です。"
         case .cmo: return "Magnolia、SNS・記事発信、ブランド成長と反応計測の企画・運用を担います。"

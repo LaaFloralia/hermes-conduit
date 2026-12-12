@@ -21,10 +21,11 @@ function service(t) {
     },
     async status() { return { phase: 'awaiting_review', daemonStatus: 'idle', pending: [] }; },
   };
-  const choices = () => ({ profiles: [{ id: 'dots-max', label: 'Monet（Dots）', provider: 'dots', model: 'dots', effort: 'max', fast: false }],
-    switchProfiles: [], defaultProfile: 'dots-max', defaultMode: 'bypass' });
+  const choices = () => ({ profiles: [{ id: 'dots-max', label: 'Monet（Dots）', provider: 'dots', model: 'dots', effort: 'max', fast: false },
+    { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', fast: false }],
+    switchProfiles: [], defaultProfile: 'neon-high', defaultMode: 'bypass' });
   const sessions = createSessionService({ sessionStore: createSessionStore({ file: join(dir, 'sessions.json'), now: Date.now }), adapter,
-    notify: null, now: Date.now, homeCwd: '/Users/laa', findWorkspace: () => null, choices });
+    notify: null, now: Date.now, homeCwd: '/Users/laa', findWorkspace: () => null, choices, quotaGate: async () => ({ decision: 'allow' }) });
   return { sessions, creates };
 }
 
@@ -34,7 +35,8 @@ const verifies = (mark, text) => verify(null, Buffer.from(originPayload({ ts: ma
 test('a device request marks what the owner typed; dispatch does not', async (t) => {
   const { sessions, creates } = service(t);
   await sessions.createSession({ deviceId: 'dev_1', owner: true, body: { requestId: 'req_owner_000001', profile: 'dots-max', prompt: '資料を作って' } });
-  await sessions.createSession({ deviceId: 'dev_1', body: { requestId: 'req_dispatch_0001', profile: 'dots-max', prompt: 'タスクを進めて' } });
+  await assert.rejects(sessions.createSession({ deviceId: 'dev_1', body: { requestId: 'req_dispatch_0001', profile: 'dots-max', prompt: 'タスクを進めて' } }), { code: 'model_choice_invalid' });
+  await sessions.createSession({ deviceId: 'dev_1', body: { requestId: 'req_dispatch_0002', profile: 'neon-high', prompt: 'タスクを進めて' } });
   const [owned, dispatched] = creates;
   assert.equal(owned.ownerSignature.kind, 'laa-bridge');
   assert.equal(owned.ownerSignature.tail, '資料を作って'.length);

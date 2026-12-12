@@ -124,7 +124,7 @@ function makeRegistry({ claudeMax = true, keepPickerClaudeRows = false, includeA
   };
 }
 
-test('live HQ models.json (non-agy-Opus Claude on hold, mandatory Pi Google first, Devin removed, 4 Colab models): flow config, routing, and picker invariants', () => {
+test('live HQ models.json (Astra only via Pi, no Claude, mandatory Pi Google first, 4 Colab models): flow config, routing, and picker invariants', () => {
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
   assert.equal(claudeMaxEnabled(liveTable), false);
   const opts = sessionOptionsFrom(liveTable);
@@ -132,27 +132,29 @@ test('live HQ models.json (non-agy-Opus Claude on hold, mandatory Pi Google firs
   assert.ok(!opts.profiles.some((p) => p.provider === 'devin'));
   assert.ok(!opts.harnesses.some((h) => h.id === 'devin' || h.id === 'claude'));
   assert.ok(!opts.profiles.some((p) => p.provider === 'claude' || p.provider === 'pi-claude-api'));
-  assert.ok(!opts.profiles.some((p) => p.id.startsWith('agy-sonnet-')));
-  assert.ok(opts.profiles.some((p) => p.id === 'agy-opus-high'));
+  assert.ok(!opts.profiles.some((p) => p.id.startsWith('agy-sonnet-') || p.id.startsWith('agy-opus-')));
+  assert.ok(opts.profiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
+  assert.ok(opts.profiles.some((p) => p.id === 'dots-max' && p.manual && p.nonConfidential));
+  assert.ok(!opts.switchProfiles.some((p) => p.id === 'dots-max'));
   for (const colabId of ['pi-colab-qwen4-ja-medium', 'pi-colab-qwen4-huihui-medium', 'pi-colab-qwen4-std-medium', 'pi-colab-llm-medium']) {
     assert.ok(opts.profiles.some((p) => p.id === colabId), `missing Colab picker profile ${colabId}`);
   }
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
-  assert.equal(pickAdvisor(cfg), 'neon-xhigh');
-  assert.equal(pickAdvisor(cfg, { after: 'neon-xhigh' }), 'neon-high');
+  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-xhigh');
+  assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-xhigh' }), 'neon-xhigh');
   assert.deepEqual(cfg.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'hydrogen-high', 'hydrogen-medium',
   ]);
-  assert.equal(cfg.verifier.fallbackRoute, 'hydrogen-high');
+  assert.equal(cfg.verifier.fallbackRoute, 'neon-high');
 
   const flow = { id: 'flw_snap', size: 'M', risk: [], request: { title: 'テスト要件', details: '詳細', repo: null }, staff: [] };
   const adv = advisorTask({ flow, config: cfg });
   const ruleLine = adv.prompt.split('\n').find((line) => line.startsWith('- "profile" is one of:'));
-  assert.ok(ruleLine.includes('neon-high, neon-xhigh, hydrogen-high, hydrogen-medium'));
+  assert.ok(ruleLine.includes(cfg.implementation.allowedProfiles.join(', ')));
   assert.ok(!/\b(?:agy-)?opus-(?:low|medium|high|xhigh|max)\b/.test(ruleLine));
-  assert.ok(ruleLine.includes('mythos-high'));
+  assert.ok(!ruleLine.includes('mythos-high'));
 
   const brief = packageTask({
     pkg: { id: 'wp1', profile: 'neon-high', title: 'テスト', prompt: 'do', repo: null, owns: [], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'v' },
@@ -164,9 +166,9 @@ test('live HQ models.json (non-agy-Opus Claude on hold, mandatory Pi Google firs
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { claudeMax: true }), { profile: 'hydrogen-high', fallback: 'hydrogen-medium', worker: null, advisor: null });
-  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { claudeMax: true }), { profile: 'hydrogen-medium', fallback: null, worker: null, advisor: null });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { claudeMax: true }), { profile: 'neon-xhigh', fallback: 'hydrogen-high', worker: 'W3', advisor: 'neon-xhigh' });
+  for (const [domain, tier, effort] of [['architecture', 'S', 'high'], ['security', 'S', 'high'], ['implementation', 'Hard', 'xhigh']]) {
+    assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable }), { profile: `pi-gpt-6.3-astra-${effort}`, fallback: null, worker: null, advisor: null });
+  }
   assert.deepEqual(routePackageProfile({ title: 'Bridge｜テスト', profile: 'neon-xhigh' }, { allowedProfiles: cfg.implementation.allowedProfiles, claudeMax: true }), { profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh' });
 });
 
@@ -333,23 +335,22 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   const cfgOff = loadFlowConfig({ file: flowOverride, modelsFile, apiOverride: false });
   assert.equal(cfgOff.claudeMax, false);
   assert.deepEqual(cfgOff.problems, []);
-  assert.equal(pickAdvisor(cfgOff), 'neon-xhigh');
+  assert.equal(pickAdvisor(cfgOff), 'pi-gpt-6.3-astra-xhigh');
   assert.deepEqual(cfgOff.advisorProfiles.map((a) => [a.profile, a.enabled]), [
-    ['neon-xhigh', true],
-    ['neon-high', true],
+    ['pi-gpt-6.3-astra-xhigh', true], ['neon-xhigh', true],
   ]);
   assert.equal(cfgOff.implementation.defaultProfile, 'neon-high');
   assert.deepEqual(cfgOff.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'hydrogen-high', 'hydrogen-medium',
   ]);
-  assert.equal(cfgOff.verifier.route, 'neon-high');
-  assert.equal(cfgOff.verifier.fallbackRoute, 'hydrogen-high');
+  assert.equal(cfgOff.verifier.route, 'pi-gpt-6.3-astra-high');
+  assert.equal(cfgOff.verifier.fallbackRoute, 'neon-high');
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(cfgOff)), false, 'loaded flow config must contain zero Claude-subscription ids');
 
   // Round-trip through validateFlowConfig works (CONFIG_KEYS accepts claudeMax).
   const roundTripped = validateFlowConfig(JSON.parse(JSON.stringify(cfgOff)), { apiOverride: false, claudeMax: false });
   assert.equal(roundTripped.claudeMax, false);
-  assert.equal(pickAdvisor(roundTripped), 'neon-xhigh');
+  assert.equal(pickAdvisor(roundTripped), 'pi-gpt-6.3-astra-xhigh');
 
   // flowConfigReader reloads automatically when models.json switches from ON to OFF.
   const modelsToggle = join(dir, 'models-toggle.json');
@@ -368,9 +369,9 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   const offAllowed = cfgOff.implementation.allowedProfiles;
   const offNo3p = ['neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium'];
   assert.deepEqual(routePackageProfile({ title: 'Bridge｜実装と検証', profile: 'neon-xhigh' }, { allowedProfiles: offAllowed, claudeMax: false }), {
-    profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh',
+    profile: 'pi-gpt-6.3-astra-high', rule: 'astra_specialist', from: 'neon-xhigh',
   });
-  assert.equal(routePackageProfile({ title: 'HP｜ブランド配色デザイン刷新', profile: 'neon-xhigh' }, { allowedProfiles: offAllowed, claudeMax: false }).profile, 'neon-xhigh');
+  assert.equal(routePackageProfile({ title: 'HP｜ブランド配色デザイン刷新', profile: 'neon-xhigh' }, { allowedProfiles: offAllowed, claudeMax: false }).profile, 'pi-gpt-6.3-astra-high');
   assert.deepEqual(routePackageProfile({ title: 'HQ文書｜記録整理', profile: 'neon-high' }, { allowedProfiles: offAllowed, claudeMax: false }), {
     profile: 'hydrogen-high', rule: 'light_to_hydrogen', from: 'neon-high',
   });
@@ -394,8 +395,8 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   const flow = { id: 'flw_off', size: 'M', risk: [], request: { title: 'テスト要件', details: '詳細', repo: null }, staff: [] };
   const advOff = advisorTask({ flow, config: cfgOff });
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(advOff.prompt), false, `advisorTask off prompt leaked Claude id:\n${advOff.prompt}`);
-  assert.ok(advOff.prompt.includes('neon-high, neon-xhigh, hydrogen-high, hydrogen-medium'));
-  assert.ok(advOff.prompt.includes('the Bridge seat gate moves an unjustified neon-xhigh to neon-high'));
+  assert.ok(advOff.prompt.includes(offAllowed.join(', ')));
+  assert.ok(advOff.prompt.includes('Leave delegation entirely to each parent'));
   assert.ok(!advOff.prompt.includes('agy-opus-'));
   assert.ok(advOff.prompt.includes('hydrogen-high'));
 
@@ -434,12 +435,12 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
   assert.ok(!opts.profiles.some((p) => p.provider === 'claude' || isClaudeSubscriptionProfile(p.id, off)));
   assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
   assert.ok(!opts.chat.models.some((m) => m.provider === 'claude'));
-  assert.ok(opts.profiles.some((p) => p.id === 'agy-opus-medium'));
-  assert.ok(opts.profiles.some((p) => p.id === 'agy-opus-high'));
+  assert.ok(!opts.profiles.some((p) => p.id.startsWith('agy-opus-')));
+  assert.ok(opts.profiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', modelsFile, apiOverride: false });
   assert.equal(cfg.claudeMax, false);
-  assert.equal(pickAdvisor(cfg), 'neon-xhigh');
+  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-xhigh');
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(cfg)), false);
   const adv = advisorTask({
     flow: { id: 'flw_live_clone', size: 'M', risk: [], request: { title: 'テスト', details: '詳細', repo: null }, staff: [] },

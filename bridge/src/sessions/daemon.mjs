@@ -482,7 +482,9 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       if (a.pendingPermissions?.length) throw conflict('pending_decision_requires_reply', 'answer the pending decision first');
       const waitingCapacity = isWaitingCapacity(a);
       let busy = waitingCapacity ? false : isBusy(a);
-      if (busy && force) {
+      // Work persists and prioritizes an interrupt in agents/send. A separate
+      // cancel would discard previously accepted messages, even on a retry.
+      if (busy && force && a.engine !== 'laa-work') {
         await c.cancelAgent(id);
         const delays = [15, 30, 60, 100, 150];
         for (const delay of delays) {
@@ -496,7 +498,7 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
           if (a.pendingPermissions?.length) throw conflict('pending_decision_requires_reply', 'answer the pending decision first');
         }
         busy = isBusy(a);
-      } else if (busy && !(queue && a.engine === 'laa-work')) {
+      } else if (busy && !force && !(queue && a.engine === 'laa-work')) {
         throw conflict('session_busy', 'the session is still working; the message waits for the turn to end');
       }
       try {

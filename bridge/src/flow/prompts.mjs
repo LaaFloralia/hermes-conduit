@@ -94,9 +94,10 @@ const designExample = (profiles) => JSON.stringify({
 
 function buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }) {
   const simpleSeat = profiles.includes('hydrogen-high') ? 'hydrogen-high' : (profiles.includes('hydrogen-medium') ? 'hydrogen-medium' : defaultProfile);
-  const draftingSeat = profiles.includes('hydrogen-high')
-    ? 'hydrogen-high'
-    : (profiles.includes('hydrogen-medium') ? 'hydrogen-medium' : defaultProfile);
+  if (profiles.includes('pi-gpt-6.3-astra-high')) {
+    return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Use Neon for orchestration and Japanese writing. Use pi-gpt-6.3-astra-high for implementation, debugging, review, design and Astrantia (3D and video); use its xhigh variant for hard architecture, trading and critical verification. Simple chores -> ${simpleSeat}. Leave delegation entirely to each parent. No Claude, other GPT models or Dots auto-routing.`;
+  }
+  const draftingSeat = defaultProfile;
   const mythosClause = claudeMaxActive
     ? ', mythos-high only when explicitly requested as a manual single-shot adviser on non-confidential high-stakes design/architecture (CVP boundary, no substitute)'
     : '';
@@ -111,7 +112,7 @@ function buildPackagePromptStyleLine(profiles) {
   const neon = profiles.filter((id) => /^(?:pi-api-)?neon-/.test(id));
   if (!neon.length) return null;
   const limited = profiles.filter((id) => /^(?:hydrogen-|pi-api-hydrogen-)/.test(id));
-  return `- Package "prompt" by seat (owner 2026-12-09): for ${neon.join(' / ')} state the goal, owned scope, hard limits (safety, billing and laa-quota-gate, trading, secrets) and the observable completion and checks only; no step-by-step recipe or wording, the concrete design and steps are Neon's.${limited.length ? ` For ${limited.join(' / ')} and child-only SWE-2.1 / DSH work keep explicit ordered steps.` : ''} Every seat keeps its owned files, acceptance checks and the hand-off slip.`;
+  return `- Package "prompt" by seat (owner 2026-12-09): for ${neon.join(' / ')} state the goal, owned scope, hard limits (safety, billing and laa-quota-gate, trading, secrets) and the observable completion and checks only; no step-by-step recipe or wording, the concrete design and steps are Neon's.${limited.length ? ` For ${limited.join(' / ')} keep explicit ordered steps.` : ''} Every seat keeps its owned files, acceptance checks and the hand-off slip.`;
 }
 
 // Unhobbling (2026-12-10): frontier high-effort models receive goals, reasons, hard boundaries,
@@ -119,7 +120,7 @@ function buildPackagePromptStyleLine(profiles) {
 // forced sub-agent splits. Built strictly from `profiles` so claudeMax=off never names a
 // Claude-subscription id.
 function buildUnhobblingRuleLine(profiles) {
-  const frontier = profiles.filter((id) => /^(?:(?:pi-api-)?neon-|mythos-)/.test(id));
+  const frontier = profiles.filter((id) => /^(?:(?:pi-api-)?neon-|pi-gpt-6\.3-astra-|mythos-)/.test(id));
   if (!frontier.length) return null;
   return `- Harness unhobbling (${frontier.join(' / ')}): avoid micro-step recipes, effort boosters (IMPORTANT/MUST/CRITICAL), scripted reasoning tags, forced sub-agent splits, or intermediate review loops; state goals, reasons, hard limits, and completion checks, letting seat effort drive rigor.`;
 }
