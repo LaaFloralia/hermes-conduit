@@ -1,21 +1,16 @@
 {
   "schema": "laa.requirement-flow.v1",
-  "comment": "Requirement flow routing (mandatory Pi-Google-first 2026-12-11 fup_675d6eef7740 / req_81fb0a8ef3b0; Devin removed & non-Antigravity-Opus Claude on hold 2026-12-12 req_43a7b3687314). The Bridge ships this file as its defaults; hq/harness/requirement-flow.json (or LAA_BRIDGE_FLOW_CONFIG) overrides key by key. ALL Google routes resolve through Pi Google AI Ultra first (Antigravity fallback only on Pi exhaustion).",
+  "comment": "Neon coordinates and writes Japanese. Pi ChatGPT Pro uses GPT-6.3 Astra exclusively. Hydrogen handles chores. Delegation is optional.",
   "advisorProfiles": [
+    {
+      "profile": "pi-gpt-6.3-astra-xhigh",
+      "enabled": true,
+      "note": "Technical and design adviser."
+    },
     {
       "profile": "neon-xhigh",
       "enabled": true,
-      "note": "Primary read-only design adviser (Pi Google AI Ultra first -> pi-neon-xhigh; Antigravity fallback on Pi exhaustion)."
-    },
-    {
-      "profile": "neon-high",
-      "enabled": true,
-      "note": "Fallback design adviser and standing default parent (Pi Google AI Ultra first -> pi-neon-high; Antigravity fallback on Pi exhaustion)."
-    },
-    {
-      "profile": "mythos-high",
-      "enabled": false,
-      "reason": "on_hold (owner 2026-12-12 00:16 JST req_43a7b3687314): all Claude models except Antigravity Opus moved to On Hold; adviser uses Neon XHigh via Pi Google first."
+      "note": "Coordination and alternate perspective."
     }
   ],
   "advisorWhen": {
@@ -34,10 +29,12 @@
     "allowedProfiles": [
       "neon-high",
       "neon-xhigh",
+      "pi-gpt-6.3-astra-high",
+      "pi-gpt-6.3-astra-xhigh",
       "hydrogen-high",
       "hydrogen-medium"
     ],
-    "comment": "2026-12-11/12 owner directives: mandatory Pi Google AI Ultra first (Antigravity fallback only on Pi exhaustion); Devin removed; non-agy-Opus Claude on hold. Default parent Gemini 4 Neon High (neon-high -> pi-neon-high); heavy/design/architecture/optimization/adviser seats use neon-xhigh -> pi-neon-xhigh; light/simple/drafting/subagent packages use Gemini 4 Hydrogen High/Medium (hydrogen-high -> pi-hydrogen-high); Claude Opus/Sonnet/Mythos, GPT, Devin, DeepSeek/OpenCode Go, Colab and metered API stay out of automatic routing; all launches require quota preflight."
+    "comment": "Specialist implementation, design, review, video and trading: Astra. General work: Neon. Simple operations: Hydrogen."
   },
   "session": {
     "mode": "bypass"
@@ -66,8 +63,8 @@
   },
   "verifier": {
     "profile": "laa-reviewer",
-    "route": "neon-high",
-    "fallbackRoute": "hydrogen-high"
+    "route": "pi-gpt-6.3-astra-high",
+    "fallbackRoute": "neon-high"
   },
   "guards": {
     "failureIndex": {

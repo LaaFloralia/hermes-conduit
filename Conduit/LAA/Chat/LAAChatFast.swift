@@ -72,12 +72,110 @@ struct LAAChatFixedRuntime: Equatable {
         speed: .normal, reason: "薬用石鹸はMuseで動きます。モデルは選べません。"
     )
 
+    static let dots = LAAChatFixedRuntime(
+        model: "dots", provider: "custom:laa-dots", name: "Dots", effort: "",
+        speed: .normal, reason: "ChatGPTのDotsにテキストを送ります。機密情報は入力しないでください。"
+    )
+
     static func of(profile: String) -> LAAChatFixedRuntime? {
-        // Muse relay is strictly reserved for Astrantia backend (owner, 2026-12-07); no Chat profile uses a fixed Muse runtime.
-        return nil
+        LAAStaff(profile: profile) == .monetDots ? .dots : nil
     }
 
     var fast: LAAChatFastControl.Display { .init(speed: speed, choices: [], lock: reason) }
+}
+
+/// Dedicated text jobs; changing this list never migrates an employee's existing schedule.
+struct LAADotsRoutinesView: View {
+    private struct Snapshot: Decodable {
+        struct Row: Identifiable, Decodable {
+            let id, name, cron: String
+            let active: Bool
+            let lastStatus, result: String?
+            var schedule: String {
+                let parts = cron.split(separator: " ")
+                guard parts.count == 5, let minute = Int(parts[0]), let hour = Int(parts[1]) else { return cron }
+                return (parts[4] == "1-5" ? "平日 " : "毎日 ") + String(format: "%02d:%02d JST", hour, minute)
+            }
+        }
+        let connected: Bool
+        let items: [Row]
+    }
+
+    @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var snapshot: Snapshot?
+    @State private var busy = false
+    @State private var title = ""
+    @State private var prompt = ""
+    @State private var weekdays = false
+    @State private var time = Date()
+    @State private var issue: String?
+    private let path = "/v1/routines/dots"
+    private var jst: TimeZone { TimeZone(identifier: "Asia/Tokyo") ?? .current }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let issue { Text(verbatim: issue) }
+                if let snapshot {
+                    if !snapshot.connected { Text(verbatim: "Dotsは未接続です。新規登録と再開は接続後に使えます。") }
+                    Section {
+                        TextField("Title", text: $title)
+                        TextField("Task", text: $prompt, axis: .vertical)
+                        DatePicker("Time · JST", selection: $time, displayedComponents: .hourAndMinute)
+                            .environment(\.timeZone, jst)
+                        Toggle(isOn: $weekdays) { Text(verbatim: "平日のみ") }
+                        Text(verbatim: "毎日または平日の指定時刻に、入力した本文をChatGPTのDotsに送ります。機密情報は含めないでください。")
+                        Button("Schedule") {
+                            var calendar = Calendar(identifier: .gregorian)
+                            calendar.timeZone = jst
+                            let value = String(format: "%02d:%02d", calendar.component(.hour, from: time), calendar.component(.minute, from: time))
+                            Task { await update(["name": title, "prompt": prompt, "time": value, "weekdays": weekdays]) }
+                        }
+                        .disabled(!snapshot.connected || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    ForEach(snapshot.items) { row in
+                        Section {
+                            Text(verbatim: row.schedule)
+                            if let last = row.lastStatus { Text(verbatim: last) }
+                            if let result = row.result { Text(verbatim: result).textSelection(.enabled) }
+                            Button(row.active ? AppLocalization.string("Pause") : AppLocalization.string("Resume")) {
+                                Task { await update(["id": row.id, "active": !row.active]) }
+                            }.disabled(!row.active && !snapshot.connected)
+                        } header: { Text(verbatim: row.name) }
+                    }
+                } else if busy { ProgressView() }
+            }
+            .disabled(busy)
+            .navigationTitle(Text(verbatim: "Dots · Routines"))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { Button("Refresh") { Task { await update() } }.disabled(busy) }
+            }
+            .task { await update() }
+        }
+    }
+
+    @MainActor private func update(_ fields: [String: Any]? = nil) async {
+        guard !busy else { return }
+        busy = true
+        issue = nil
+        defer { busy = false }
+        do {
+            if let fields {
+                let response: LAABridgeResponse<Snapshot> = try await bridge.request(method: "POST", path: path,
+                    jsonBody: JSONSerialization.data(withJSONObject: fields), idempotencyKey: .init())
+                snapshot = response.data
+                if fields["prompt"] != nil { title = ""; prompt = "" }
+            } else {
+                let fresh: Snapshot = try await bridge.read(path)
+                snapshot = fresh
+            }
+        } catch {
+            issue = "登録状態を確認できません。再送せず、Refreshで一覧を確認してください。"
+        }
+    }
 }
 
 /// The Fast capsule's face, shared by Work's session row and Chat's composer:

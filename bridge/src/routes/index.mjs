@@ -57,6 +57,7 @@ import { createGoogleCalendar } from '../calendar/google.mjs';
 import { createCalendarReminders } from '../calendar/reminders.mjs';
 import { calendarRoutes } from './calendar.mjs';
 import { routineRoutes } from './routines.mjs';
+import { dotsRoutineRoutes } from './dots-routines.mjs';
 import { staffRoutes } from './staff.mjs';
 import { callEngineRoutes } from './calls.mjs';
 import { createHaruCliAdapter, haruCallRoutes } from './calls-haru.mjs';
@@ -671,6 +672,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
         ...options.studio,
       }),
       ...routineRoutes({ ...(options.routines ?? {}), refs }),
+      ...(!lane && sessionOptions.live === true ? dotsRoutineRoutes() : []),
       ...calendarRoutes({ ...calendarOptions, service: calendarService }),
       // Disabled in production pending independent review; explicit injection is for tests.
       ...(options.instructions?.enabled === true

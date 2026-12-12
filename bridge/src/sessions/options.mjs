@@ -82,7 +82,7 @@ export function claudeMaxEnabledFromFile({ file = resolveModelsFile() } = {}) {
 // a metered key; HQ's delegation entry runs them (personal_agent_bridge.mjs) when a manual Work
 // entrance names the exact route (2026-11-26, the harness selector).
 const WORK_HARNESSES = ['claude', 'pi', 'codex', 'dsh', 'hermes-claude-api', 'hermes-openai-api', 'antigravity',
-  'claude-api', 'pi-openai-api'];
+  'claude-api', 'pi-openai-api', 'dots'];
 // Metered API routes: offered only by hand, with the route in the label, and marked `metered`
 // so a client can say so without keeping its own list.
 const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（API）' },
@@ -91,9 +91,9 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
 const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'pi-refuseless']);
 const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api']);
-const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-colab-llm', 'pi-local', 'pi-google']);
+const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-colab-llm', 'pi-local', 'pi-google', 'dots']);
 const UNCENSORED_ROUTES = new Set();
-const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'opencode-go', 'pi-colab-llm', 'pi-google']);
+const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'opencode-go', 'pi-colab-llm', 'pi-google', 'dots']);
 const NON_DEFAULT_PROVIDERS = new Set([...RETIRED_PROVIDERS, ...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'pi-local', 'dsh']);
 const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
@@ -102,6 +102,7 @@ const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'pi', 'codex', 'antigravity', 
 function billingLabel(provider, model, { mandatoryPiGoogle = false } = {}) {
   switch (provider) {
     case 'claude': return 'Claude 定額';
+    case 'dots': return 'ChatGPT Dots・明示割当（テキスト専用）';
     case 'pi': return 'ChatGPT Pro 定額 · Pi';
     case 'antigravity': return ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b'].includes(model)
       ? 'Pro優先 → Ultra · Claude & GPT別枠'
@@ -224,6 +225,7 @@ function pickerOptions(table, availability) {
       const profile = table.profiles?.[id];
       if (profile?.model !== model || Object.hasOwn(table.aliases ?? {}, id) || typeof profile.effort !== 'string') continue;
       const { harness: provider, effort } = profile;
+      if ((provider === 'pi' && modelId !== 'gpt-6.3-astra') || (provider === 'dots' && id !== 'dots-max')) continue;
       if (RETIRED_PROVIDERS.has(provider) || disabledHarnesses.has(provider)
         || ['retired', 'stopped'].includes(table.pools?.[profile.pool]?.status)) continue;
       const first = choices[0];
@@ -316,7 +318,7 @@ function pickerOptions(table, availability) {
         ? 'pi-neon-high'
         : defaultProfile))
     : null;
-  return { profiles: published, switchProfiles: published,
+  return { profiles: published, switchProfiles: published.filter((p) => p.provider !== 'dots'),
     defaultProfile: effectiveDefault, defaultMode: 'bypass',
     harnesses: validDefault ? harnesses.filter((row) => usedHarnesses.has(row.id)) : [], models: validDefault ? models : [],
     chat: { harnesses: validDefault && chatModels.size ? [chatHarness] : [], models: validDefault ? [...chatModels.values()] : [] } };
@@ -360,7 +362,7 @@ export function sessionOptionsFrom(table, availability = null) {
   ].find((id) => typeof id === 'string' && automaticIds.includes(id));
   return {
     profiles,
-    switchProfiles: entranceProfiles(table, profiles),
+    switchProfiles: entranceProfiles(table, profiles).filter((p) => p.provider !== 'dots'),
     defaultProfile: registryDefault ?? (automaticIds[0] ?? null),
     defaultMode: 'bypass',
   };

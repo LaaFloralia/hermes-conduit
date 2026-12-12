@@ -66,9 +66,8 @@ struct LAAChatsFixtureView: View {
                                : ($0 == .cto ? "資料を更新しました。公開前に見出しを確認してください。" : nil),
                            lastMessageAt: $0 == .cto ? Date().addingTimeInterval(-180) : nil)
         }
-        // Retired contractor profiles still on the host (Dots):
-        // the list must not show them. Soap (薬用石鹸) is included via LAAStaff.allCases.
-        + [("laa-monet-dots", "Monet（Dots）")].map {
+        // A backend-only profile is not a Chat seat.
+        + [("laa-soap", "薬用石鹸")].map {
             LAAChatsPerson(profile: $0.0, name: $0.1, role: "", available: mode != "offline")
         }
         return LAAChatsSnapshot(people: people, rooms: [], groupsState: state,

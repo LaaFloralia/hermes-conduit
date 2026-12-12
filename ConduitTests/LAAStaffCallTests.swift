@@ -72,7 +72,7 @@ final class LAAStaffCallTests: XCTestCase {
         XCTAssertNil(LAAStaff(profile: "default"))
         XCTAssertNil(LAAStaff(profile: "laa-other"))
         // Retired / backend-only profiles stay hidden from Chat.
-        for retired in ["laa-ciel", "laa-ciel-uncensored", "laa-cos", "laa-cio", "laa-monet-dots", "laa-duet", "laa-soap"] {
+        for retired in ["laa-ciel", "laa-ciel-uncensored", "laa-cos", "laa-cio", "laa-duet", "laa-soap"] {
             XCTAssertNil(LAAStaff(profile: retired))
         }
     }
@@ -91,14 +91,14 @@ final class LAAStaffCallTests: XCTestCase {
         }
     }
 
-    /// Retired Dots stays completely hidden; restored contractor Soap supports chat/task
-    /// links but never in-app calls or employee widgets.
-    func testContractorProfilesHaveNoChatOrCallLink() {
+    /// Dots has only an app chat link, never a call or employee widget.
+    func testDotsChatOnlyAndSoapBackendOnly() {
         let dots = WidgetWorkspaceID(dashboardID: UUID(), profile: "laa-monet-dots")
-        XCTAssertNil(WidgetLaunchLink(action: .employeeChat, workspace: dots, reference: nil))
+        XCTAssertNotNil(WidgetLaunchLink(action: .employeeChat, workspace: dots, reference: nil))
+        XCTAssertFalse(LAAStaff.monetDots.supportsCalls)
         XCTAssertNil(LAAWidgetEmployee.forProfile("laa-monet-dots"))
         XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-dots", engine: .localLive, savedVoice: nil))
-        XCTAssertTrue(LAAStaff.isHidden(profile: "laa-monet-dots"))
+        XCTAssertFalse(LAAStaff.isHidden(profile: "laa-monet-dots"))
 
         let soap = WidgetWorkspaceID(dashboardID: UUID(), profile: "laa-soap")
         XCTAssertNil(WidgetLaunchLink(action: .employeeChat, workspace: soap, reference: nil))
@@ -484,7 +484,8 @@ final class LAAStaffCallTests: XCTestCase {
             let assets = StaffAssetResolver.bundled.resolve(profile: "laa-\(staff.rawValue)")
             XCTAssertNotNil(assets.avatar, "Missing avatar for \(staff.rawValue)")
             XCTAssertNotNil(assets.hero, "Missing hero for \(staff.rawValue)")
-            XCTAssertTrue(staff.hasAdoptedMascotAssets)
+            XCTAssertEqual(staff.hasAdoptedMascotAssets, staff != .monetDots)
+            if staff == .monetDots { continue }
             XCTAssertNotNil(assets.loop, "Missing loop for \(staff.rawValue)")
             XCTAssertNotNil(assets.turn, "Missing turn for \(staff.rawValue)")
             if [LAAStaff.cmo, .cpo, .clo].contains(staff) {

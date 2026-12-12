@@ -87,21 +87,21 @@ test('verdict: each kind carries what applying it needs', () => {
   assert.deepEqual(parseVerdict({ verdict: 'noted', report: { result: '完了  です', verification: 'x' } }).report, { result: '完了 です', verification: 'x', residual: '' });
 });
 
-test('config: Neon XHigh and Neon High advise (Opus retired, Mythos manual-only disabled); implementation allows R3 Gemini seats only', () => {
+test('config: Astra and Neon advise, only eligible subscription profiles can implement', () => {
   const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.deepEqual(config.advisorProfiles.map((item) => [item.profile, item.enabled]), [
-    ['neon-xhigh', true], ['neon-high', true], ['mythos-high', false],
+    ['pi-gpt-6.3-astra-xhigh', true], ['neon-xhigh', true],
   ]);
-  assert.equal(pickAdvisor(config), 'neon-xhigh');
-  assert.equal(pickAdvisor(config, { after: 'neon-xhigh' }), 'neon-high');
-  assert.equal(pickAdvisor(config, { after: 'neon-high' }), null);
+  assert.equal(pickAdvisor(config), 'pi-gpt-6.3-astra-xhigh');
+  assert.equal(pickAdvisor(config, { after: 'pi-gpt-6.3-astra-xhigh' }), 'neon-xhigh');
+  assert.equal(pickAdvisor(config, { after: 'neon-xhigh' }), null);
   assert.equal(config.implementation.defaultProfile, 'neon-high');
   assert.deepEqual(config.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'hydrogen-high', 'hydrogen-medium',
   ]);
   assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api|pi-claude-api|gpt|codex|swe|opus|agy-opus|sonnet)/.test(p)));
-  assert.equal(config.verifier.route, 'neon-high');
-  assert.equal(config.verifier.fallbackRoute, 'hydrogen-high');
+  assert.equal(config.verifier.route, 'pi-gpt-6.3-astra-high');
+  assert.equal(config.verifier.fallbackRoute, 'neon-high');
   assert.equal(needsAdvisor(config, { size: 'S', risk: [] }), false);
   assert.equal(needsAdvisor(config, { size: 'S', risk: ['money'] }), true);
   assert.equal(needsAdvisor(config, { size: 'M', risk: [] }), true);
@@ -199,16 +199,13 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
-  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, hydrogen-high, hydrogen-medium'));
+  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, pi-gpt-6.3-astra-high, pi-gpt-6.3-astra-xhigh, hydrogen-high, hydrogen-medium'));
   assert.ok(advisor.prompt.includes('staffSynthesis') && advisor.prompt.includes('NEVER rubber-stamp or concatenate staff opinions verbatim'));
-  assert.ok(advisor.prompt.includes('UI implementation from an existing spec, verification, ops and large multi-part work -> neon-high (default)'));
-  assert.ok(advisor.prompt.includes('neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words'));
-  assert.ok(advisor.prompt.includes('"xhighReason" to one of visual-design, hard-optimization, owner-explicit'));
-  assert.ok(advisor.prompt.includes('simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> hydrogen-high'));
-  assert.ok(advisor.prompt.includes('Japanese drafting -> hydrogen-high'));
-  assert.ok(advisor.prompt.includes('mythos-high only when explicitly requested as a manual single-shot adviser on non-confidential high-stakes design/architecture (CVP boundary, no substitute)'));
-  assert.ok(advisor.prompt.includes('child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high'));
-  assert.ok(!/sol-|astra|\bgpt\b/i.test(advisor.prompt));
+  assert.ok(advisor.prompt.includes('Use pi-gpt-6.3-astra-high for implementation, debugging, review, design and Astrantia'));
+  assert.ok(advisor.prompt.includes('Use Neon for orchestration and Japanese writing'));
+  assert.ok(advisor.prompt.includes('Simple chores -> hydrogen-high'));
+  assert.ok(advisor.prompt.includes('Leave delegation entirely to each parent'));
+  assert.doesNotMatch(advisor.prompt, /sol-|pi-gpt-(?!6\.3-astra-)|mythos-high|child-only SWE/iu);
   for (const needle of [
     '【必ず社長：本人の物理操作】',
     '【必ず社長：本人認証】',

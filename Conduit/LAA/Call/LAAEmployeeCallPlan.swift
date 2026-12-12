@@ -173,7 +173,7 @@ extension LAAStaff {
         // Google's prebuilt voices (GeminiLiveVoice.all).
         switch self {
         case .monet: return "Leda"
-        case .monetUncensored: return nil
+        case .monetUncensored, .monetDots: return nil
         case .cmo: return "Laomedeia"
         case .cfo: return "Schedar"
         case .cpo: return "Achird"
