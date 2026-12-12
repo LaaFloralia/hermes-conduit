@@ -22,6 +22,9 @@ final class LAAChatsUITests: XCTestCase {
     /// has no Recent section.
     func testEmployeeGroupAndNewChatRoutes() {
         let app = launch()
+        let host = app.images["laa.chats.host.monet"]
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        XCTAssertEqual(host.label, "Hortensia · Monet")
         app.buttons["laa.chats.person.laa-monet"].tap()
         closeSelection(app, expected: "person:laa-monet")
         XCTAssertFalse(app.buttons["laa.chats.seeAll.employees"].exists)

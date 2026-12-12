@@ -218,7 +218,7 @@ campaign-hunt が自分で決められなかった物を、Workの区分 `Campai
 
 アイコンは社長が選んだB「のぞくモネ」（2026-11-26）。`Conduit/Resources/AppIcon-LAA.icon` は4層SVG（`01-body`〜`04-ribbon`）、iOS 26未満は `Conduit/Resources/Assets.xcassets/AppIcon-LAA.appiconset` と `Conduit/Resources/AlternateIcons` を使う。3D版への差替え（2026-11-30、社長未承認）は社長の指示で戻した。図柄の変更は社長が選んでから行う。LAA用署名overlayで `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon-LAA` を指定し、上流のアイコン設定は維持する。既存の `ictool`・`actool` 検証は実機表示の確認を意味しない。
 
-社員像は2026-11-29拡張後の10体＋2026-12-07に派遣社員として復旧した薬用石鹸（2026-11-15採用）の計11体を使う（Ada `cto-turn.heic` は2026-11-29社長判断J1で既存の羊毛フェルト360度回転を維持）。原本・検証結果は [assets/staff/README.md](assets/staff/README.md)。周りに円・縁・白い下地を付けない（社長の指摘 2026-11-06）。チャット上部のマスコットは54ptで、名前のガラスの外に置く。
+社員像は現役12名を使う。派遣社員の薬用石鹸とMonetの別窓口は別枠。Chat一覧の右上にはHortensia担当のMonetを、会話中の相手と区別して静止画で表示する。Ada `cto-turn.heic` は2026-11-29社長判断J1で既存の羊毛フェルト360度回転を維持。原本・検証結果は [assets/staff/README.md](assets/staff/README.md)。周りに円・縁・白い下地を付けない（社長の指摘 2026-11-06）。チャット上部のマスコットは54ptで、名前のガラスの外に置く。
 
 | ファイル | 用途 |
 |---|---|
