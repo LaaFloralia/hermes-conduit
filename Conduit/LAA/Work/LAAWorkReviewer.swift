@@ -19,7 +19,19 @@ struct LAAWorkReviewer: View {
             scenePhase: phase, isOnScreen: onScreen, desktop: desktop)
     }
 
-    private var summary: String { snapshot?.summary ?? (loading ? "Checking…" : "Status unavailable") }
+    private var summary: String {
+        let label = switch snapshot?.state {
+        case "running": AppLocalization.string("Running")
+        case "idle": AppLocalization.string("waiting")
+        case "queued": AppLocalization.string("Queued")
+        case "deferred": AppLocalization.string("Retry") + " · " + AppLocalization.string("waiting")
+        case "limited": AppLocalization.string("Limited")
+        case "disabled": AppLocalization.string("Off")
+        case "stale": AppLocalization.string("Last synced \(LAAWorkPresentation.date(snapshot?.checkedAt))")
+        default: loading ? AppLocalization.string("Checking…") : AppLocalization.string("Unavailable")
+        }
+        return label + (snapshot?.displayedCount.map { " · \($0)" } ?? "")
+    }
 
     private var mark: LAAWorkStatus {
         switch snapshot?.state {
@@ -46,7 +58,7 @@ struct LAAWorkReviewer: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: "Veritas · Reviewer activity"))
+        .accessibilityLabel(Text(verbatim: "Veritas · " + AppLocalization.string("Activity")))
         .accessibilityValue(Text(verbatim: summary))
         .accessibilityIdentifier("work.sessions.reviewer")
         .sheet(isPresented: $showingActivity) {
@@ -79,7 +91,8 @@ private struct LAAReviewerActivity: View {
                 LAAStaffThinkingBadge(profile: "laa-reviewer", size: LAASpace.s48)
                 VStack(alignment: .leading, spacing: LAASpace.s4) {
                     Text(verbatim: LAAStaff.reviewer.name).laaTextStyle(.heading).foregroundStyle(LAAColor.text)
-                    Text(verbatim: "Reviewer · \(summary)").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                    Text(verbatim: AppLocalization.string("Review") + " · " + summary)
+                        .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                 }
                 Spacer(minLength: 0)
                 LAACloseButton { dismiss() }
@@ -89,17 +102,20 @@ private struct LAAReviewerActivity: View {
                     if !tally.isEmpty { LAAWorkReviewerActivityStrip(tally: tally) }
                     if let snapshot {
                         if let checked = snapshot.checkedAt {
-                            let counts = snapshot.open.map { " · \($0) open · \(snapshot.deferred ?? 0) deferred" } ?? ""
-                            detail("Queue at \(LAAWorkPresentation.date(checked))\(counts)")
+                            detail(AppLocalization.string("Status") + " · " + LAAWorkPresentation.date(checked))
+                            if let open = snapshot.open {
+                                let retry = AppLocalization.string("Retry") + " · \(snapshot.deferred ?? 0)"
+                                detail(AppLocalization.string("Queue") + " · \(open)   " + retry)
+                            }
                         }
                         if let last = snapshot.lastArchivedAt, !snapshot.events.contains(where: { $0.kind == "archived" }) {
-                            detail("Last archive · \(LAAWorkPresentation.date(last))")
+                            detail(AppLocalization.string("Archived") + " · " + LAAWorkPresentation.date(last))
                         }
                         ForEach(snapshot.events) { event in
                             Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
                             LAAReviewerEventRow(event: event)
                         }
-                        if snapshot.events.isEmpty && snapshot.checkedAt != nil { detail("No recent activity") }
+                        if snapshot.events.isEmpty && snapshot.checkedAt != nil { detail(AppLocalization.string("Waiting for activity…")) }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -117,6 +133,18 @@ private struct LAAReviewerActivity: View {
 private struct LAAReviewerEventRow: View {
     let event: LAAReviewerSnapshot.Event
 
+    private var title: String {
+        switch event.kind {
+        case "started": AppLocalization.string("Worker started") + " · \(event.count)"
+        case "archived": AppLocalization.string("Archived") + " · \(event.count)"
+        case "finished": AppLocalization.string("Run") + " · " + AppLocalization.string("Finished")
+        case "timeout": AppLocalization.string("Delegate timeout")
+        case "launch_failed": AppLocalization.string("Start") + " · " + AppLocalization.string("Failed")
+        case "failed": AppLocalization.string("Interrupted")
+        default: AppLocalization.string("Unknown")
+        }
+    }
+
     private var status: LAAWorkStatus {
         switch event.kind {
         case "archived": .done
@@ -129,7 +157,7 @@ private struct LAAReviewerEventRow: View {
         HStack(spacing: LAASpace.s12) {
             LAAWorkStatusMark(status: status).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: LAASpace.s4) {
-                Text(verbatim: event.title).laaTextStyle(.body).foregroundStyle(LAAColor.text)
+                Text(verbatim: title).laaTextStyle(.body).foregroundStyle(LAAColor.text)
                 Text(verbatim: LAAWorkPresentation.date(event.at)).laaTextStyle(.secondary)
                     .monospacedDigit().foregroundStyle(LAAColor.secondaryText)
             }

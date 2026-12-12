@@ -938,17 +938,6 @@ struct LAAReviewerSnapshot: Decodable, Equatable {
         let kind: String
         let count: Int
         var id: String { "\(at):\(kind)" }
-        var title: String {
-            switch kind {
-            case "started": "Review started · \(count)"
-            case "archived": "Archived · \(count)"
-            case "finished": "Review run ended"
-            case "timeout": "Review timed out"
-            case "launch_failed": "Could not start"
-            case "failed": "Review interrupted"
-            default: "Unknown activity"
-            }
-        }
     }
 
     let state: String
@@ -959,16 +948,11 @@ struct LAAReviewerSnapshot: Decodable, Equatable {
     let lastArchivedAt: String?
     let events: [Event]
 
-    var summary: String {
+    var displayedCount: Int? {
         switch state {
-        case "running": batchSize.map { "Reviewing · \($0)" } ?? "Reviewing"
-        case "idle": "Idle"
-        case "queued": open.map { "In queue · \($0)" } ?? "In queue"
-        case "deferred": "Retry pending"
-        case "limited": "At capacity"
-        case "disabled": "Off"
-        case "stale": "Update overdue"
-        default: "Status unavailable"
+        case "running": batchSize
+        case "queued", "deferred": open
+        default: nil
         }
     }
 }

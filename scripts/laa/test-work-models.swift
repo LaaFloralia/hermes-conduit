@@ -28,11 +28,11 @@ import Foundation
             try JSONDecoder().decode(LAAReviewerSnapshot.self, from: Data(json.utf8))
         }
         let started = try review(#"{"state":"running","open":3,"batchSize":1,"events":[]}"#)
-        precondition(started.summary == "Reviewing · 1", "use active batch, not backlog")
+        precondition(started.state == "running" && started.displayedCount == 1, "use active batch, not backlog")
         let stale = try review(#"{"state":"stale","events":[{"kind":"finished","count":1,"at":"2026-11-08T00:00:00Z"}]}"#)
-        precondition(stale.summary == "Update overdue" && stale.lastArchivedAt == nil, "exit never implies archive")
+        precondition(stale.state == "stale" && stale.lastArchivedAt == nil && stale.displayedCount == nil, "exit never implies archive")
         let unknown = try review(#"{"state":"future","events":[]}"#)
-        precondition(unknown.summary == "Status unavailable" && unknown.open == nil, "unknown never means idle")
+        precondition(unknown.state != "idle" && unknown.open == nil && unknown.displayedCount == nil, "unknown never means idle")
         print("Work model tests: 13 passed")
     }
 }
