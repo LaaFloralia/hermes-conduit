@@ -14,6 +14,7 @@ struct LAALinearTasksView: View {
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var taskRoute = LAALinearTaskRoute.shared
     @ObservedObject private var searchRouter = LAASearchRouter.shared
@@ -153,14 +154,13 @@ struct LAALinearTasksView: View {
             editor = Editor(id: UUID().uuidString.lowercased(), task: nil)
             onCreateConsumed()
         }
-        .task(id: "\(bridge.revision)-\(reloadID)-\(LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop))-\(archivedOnly)") {
-            let canPoll = LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop)
-            guard canPoll else { return }
-            await load()
+        .task(id: "\(bridge.revision)-\(reloadID)-\(shouldPoll)-\(archivedOnly)") {
+            guard shouldPoll else { return }
+            await load(quiet: loaded && loadedDevice == bridge.deviceID && loadedArchive == archivedOnly)
             // Only a task a staff member is still working on changes quickly;
             // leave the list quiet otherwise. The task ends with the view, so
-            // another Work section, an off-screen Mac window, or the background
-            // stops the loop.
+            // another Work section, an inactive iPhone tab, a covering sheet,
+            // an off-screen Mac window, or the background stops the loop.
             guard !archivedOnly else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
@@ -815,6 +815,16 @@ struct LAALinearTasksView: View {
                 failure = "保存結果を確認できません。接続を確認して、もう一度お試しください。"
             }
         }
+    }
+
+    private var shouldPoll: Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: tabActive,
+            covered: !laaDesktop && (detail != nil || taskRoute.target != nil || editor != nil)
+        )
     }
 
     private func load(quiet: Bool = false) async {

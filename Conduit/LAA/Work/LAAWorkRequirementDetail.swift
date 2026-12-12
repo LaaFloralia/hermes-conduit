@@ -32,6 +32,7 @@ struct LAAWorkRequirementDetail<SessionView: View>: View {
         .navigationTitle(Text(verbatim: ""))
         .navigationBarTitleDisplayMode(.inline)
         .tint(LAAColor.link)
+        .laaHidesTabBar()
         .accessibilityIdentifier("laa.work.requirement.detail")
         .navigationDestination(item: $openedSession) { id in session(id) }
         .onChange(of: requirement == nil) { _, gone in if gone { dismiss() } }

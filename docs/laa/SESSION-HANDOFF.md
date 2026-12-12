@@ -2,7 +2,9 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
-最終更新: 2026-12-10（Hortensia｜Liquid Glass UIネイティブ統合・画面証跡・Irisデザイン検収・Mac mini／TestFlight配信［製品 `f0cf0ed23`、包含 `2fe8aca0d`・`783732042`・`2d901ba52`＋Iris所見反映 `f0cf0ed23`］：Mac **2612100114**（Developer ID公証・staple・Gatekeeper・DMG SHA-256 `05c3a3f4…`）をMac miniへ導入・冷起動Bridge 200確認済み、iPhone **2612100136**（ASC `6ac7b1e5-7d10-4c70-ad68-b6cb8f10f3a4` `VALID`・LAA Internal `IN_BETA_TESTING`・期限 `2027-03-09T08:49:16-08:00`）、Irisデザイン検収 `PASS`、`laa-app-gate pre`/`post` 通過 `verdict: pass_pending_device`・`releasable: true`（iPhone `phone_unreachable`、MacBook補助同期保留）。前回の配信版は製品 `46b26c49c`、Mac `2612091722`・iPhone `2612091740`）
+最終更新: 2026-12-12（BUS-627）。Chat・Workはまず40行を読み、表示が落ち着いてから最大80行を追加する。初回配信 `f57e8b1e6` のiPhone版 **2612120814** とMac版 **2612120844** は3台で起動を照合し、Mac miniの冷起動後にBridgeのHTTP 200を確認した。端末の描画時間は未計測。
+
+履歴の変更を含む後続版 `c7850d002`（iPhone・Mac **2612121105**）は `pre` と `post` の配信照合に合格。実機画面の記録は保留（`pass_pending_device`）。BridgeではiPhoneとMac miniの起動を確認した。初回版の検査記録の上書きと対策はBUS-627とHQ `98b2ba4a` を参照。
 
 ## 位置づけ
 
