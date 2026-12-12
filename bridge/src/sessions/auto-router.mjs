@@ -15,7 +15,7 @@ import {
 export const TIERS = Object.freeze(['S', 'M', 'L', 'Hard', 'Critical']);
 export const ROUTE_POLICY = 'bridge-subscriptions-v2';
 const ASTRA = 'pi-gpt-6.3-astra-high';
-const ASTRA_X = 'pi-gpt-6.3-astra-xhigh';
+const ASTRA_MAX = 'pi-gpt-6.3-astra-max';
 const SPECIALIST = new Set(['design', 'implementation', 'architecture', 'security', 'review', 'trading']);
 function hasAstra(registry, id) {
   const entry = registry?.profiles?.[id];
@@ -155,7 +155,11 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
       return { profile: STUDIO_PROFILE, fallback: null, worker: null, advisor: null };
     }
   }
-  const astra = hardTask || domain === 'trading' ? ASTRA_X : ASTRA;
+  const advising = role === 'advisor' || role === 'adviser';
+  const astra = advising || hardTask || domain === 'trading' ? ASTRA_MAX : ASTRA;
+  if (advising && hasAstra(resolved.registry, ASTRA) && !hasAstra(resolved.registry, ASTRA_MAX)) {
+    return { hold: 'advisor_route_unavailable' };
+  }
   if (hasAstra(resolved.registry, astra) && (!isChild || ['pi', 'antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider))) {
     const independent = isChild && ['reviewer', 'review'].includes(role) && parentProvider === 'pi';
     const selected = independent ? 'neon-xhigh'
@@ -290,7 +294,7 @@ export function isConfidentialSession({ body = {}, prompt = '', purpose = '', sc
 export function isStandingProfile(id, opts = {}) {
   if (typeof id !== 'string') return false;
   const { claudeMax, registry } = resolveRegistryAndSwitch(opts);
-  if ([ASTRA, ASTRA_X, STUDIO_PROFILE].includes(id)) return hasAstra(registry, id);
+  if ([ASTRA, ASTRA_MAX].includes(id)) return hasAstra(registry, id);
   if ((claudeMax ? STANDING_ALL_RE : STANDING_CLAUDE_OFF_RE).test(id)) return true;
   return isPiGooglePrimary(registry) && STANDING_PI_GOOGLE_RE.test(id);
 }

@@ -225,7 +225,9 @@ function pickerOptions(table, availability) {
       const profile = table.profiles?.[id];
       if (profile?.model !== model || Object.hasOwn(table.aliases ?? {}, id) || typeof profile.effort !== 'string') continue;
       const { harness: provider, effort } = profile;
-      if ((provider === 'pi' && modelId !== 'gpt-6.3-astra') || (provider === 'dots' && id !== 'dots-max')) continue;
+      if (provider === 'pi' && (modelId !== 'gpt-6.3-astra' || !['high', 'max'].includes(effort)
+        || id !== `pi-${modelId}-${effort}`)) continue;
+      if (provider === 'dots' && id !== 'dots-max') continue;
       if (RETIRED_PROVIDERS.has(provider) || disabledHarnesses.has(provider)
         || ['retired', 'stopped'].includes(table.pools?.[profile.pool]?.status)) continue;
       const first = choices[0];

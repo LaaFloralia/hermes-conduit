@@ -12,17 +12,20 @@ import { join } from 'node:path';
 
 const profile = 'pi-gpt-6.3-astra-high';
 const registry = {
-  profiles: Object.fromEntries(['high', 'xhigh', 'max'].map(e => [`pi-gpt-6.3-astra-${e}`, { pool: 'chatgpt-sub', harness: 'pi', model: 'gpt-6.3-astra', effort: e }])),
+  profiles: Object.fromEntries(['high', 'max'].map(e => [`pi-gpt-6.3-astra-${e}`, { pool: 'chatgpt-sub', harness: 'pi', model: 'gpt-6.3-astra', effort: e }])),
   pools: { 'chatgpt-sub': { status: 'active' } }, availability: { claudeMax: { enabled: false } },
 };
 
 test('Neon, Hydrogen and Astra are selected for distinct tasks; no implicit Dots', () => {
   for (const [prompt, expected] of Object.entries({ '実装とデバッグ': profile, 'コードレビュー': profile,
-    '動画学習': 'pi-gpt-6.3-astra-max', '3Dデザイン': 'pi-gpt-6.3-astra-max', 'トレード分析': 'pi-gpt-6.3-astra-xhigh', '原稿の推敲': 'neon-high',
+    '動画学習': 'pi-gpt-6.3-astra-max', '3Dデザイン': 'pi-gpt-6.3-astra-max', 'トレード分析': 'pi-gpt-6.3-astra-max', '原稿の推敲': 'neon-high',
     '全体の統括': 'neon-high', '台帳整理': 'hydrogen-high' })) {
     const route = planRoute(gradeSession({ prompt }), { registry });
     assert.equal(route.profile, expected, prompt);
     assert.equal(route.worker, null);
+  }
+  for (const [role, level] of [['advisor', 'max'], ['adviser', 'max'], ['worker', 'high']]) {
+    assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { registry, isChild: true, role, parentProvider: 'pi' }).profile, `pi-gpt-6.3-astra-${level}`);
   }
   assert.equal(planRoute(gradeSession({ prompt: 'review' }), { registry, isChild: true, role: 'reviewer', parentProvider: 'pi' }).profile, 'neon-xhigh');
   assert.notEqual(planRoute(gradeSession({ prompt: 'review' }), { registry: { ...registry, pools: {} } }).profile, profile);

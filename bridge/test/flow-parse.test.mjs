@@ -90,14 +90,14 @@ test('verdict: each kind carries what applying it needs', () => {
 test('config: Astra and Neon advise, only eligible subscription profiles can implement', () => {
   const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.deepEqual(config.advisorProfiles.map((item) => [item.profile, item.enabled]), [
-    ['pi-gpt-6.3-astra-xhigh', true], ['neon-xhigh', true],
+    ['pi-gpt-6.3-astra-max', true], ['neon-xhigh', true],
   ]);
-  assert.equal(pickAdvisor(config), 'pi-gpt-6.3-astra-xhigh');
-  assert.equal(pickAdvisor(config, { after: 'pi-gpt-6.3-astra-xhigh' }), 'neon-xhigh');
+  assert.equal(pickAdvisor(config), 'pi-gpt-6.3-astra-max');
+  assert.equal(pickAdvisor(config, { after: 'pi-gpt-6.3-astra-max' }), 'neon-xhigh');
   assert.equal(pickAdvisor(config, { after: 'neon-xhigh' }), null);
   assert.equal(config.implementation.defaultProfile, 'neon-high');
   assert.deepEqual(config.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
   ]);
   assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api|pi-claude-api|gpt|codex|swe|opus|agy-opus|sonnet)/.test(p)));
   assert.equal(config.verifier.route, 'pi-gpt-6.3-astra-high');
@@ -110,7 +110,7 @@ test('config: Astra and Neon advise, only eligible subscription profiles can imp
 test('config: retired/R1/R2 routes and unexplained switches are refused; a broken override keeps the defaults', () => {
   const base = JSON.parse(JSON.stringify(loadFlowConfig({ file: '/nonexistent', apiOverride: false })));
   const raw = (over) => ({ ...base, advisorProfiles: base.advisorProfiles.map((item) => ({ ...item })), ...over });
-  for (const profile of ['swe-high', 'sol-high', 'astra-xhigh', 'gpt-6.2-sol-api-high', 'devin-neon-high', 'terra-fast', 'luna-high', 'deepseek-flash-high', 'deepseek-flash-max', 'pi-api-neon-high', 'pi-gemini-api-neon', 'pi-claude-api-opus', 'pi-astra-xhigh', 'pi-sol-high', 'pi-terra-low', 'pi-kimi-abliterated-high', 'pi-colab-llm', 'pi-refuseless', 'pi-opencode-go', 'other-uncensored']) {
+  for (const profile of ['pi-gpt-6.3-astra-xhigh', 'pi-gpt-6.3-astra-medium', 'pi-gpt-6.3-astra-low', 'swe-high', 'sol-high', 'astra-xhigh', 'gpt-6.2-sol-api-high', 'devin-neon-high', 'terra-fast', 'luna-high', 'deepseek-flash-high', 'deepseek-flash-max', 'pi-api-neon-high', 'pi-gemini-api-neon', 'pi-claude-api-opus', 'pi-astra-xhigh', 'pi-sol-high', 'pi-terra-low', 'pi-kimi-abliterated-high', 'pi-colab-llm', 'pi-refuseless', 'pi-opencode-go', 'other-uncensored']) {
     assert.throws(() => validateFlowConfig(raw({ implementation: { defaultProfile: profile, allowedProfiles: [profile] } }), { apiOverride: false }), /allowedProfiles_invalid/);
     assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile, enabled: true }] }), { apiOverride: false }), /advisorProfile_invalid/);
   }
@@ -199,10 +199,11 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
-  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, pi-gpt-6.3-astra-high, pi-gpt-6.3-astra-xhigh, pi-gpt-6.3-astra-max, hydrogen-high, hydrogen-medium'));
+  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, pi-gpt-6.3-astra-high, pi-gpt-6.3-astra-max, hydrogen-high, hydrogen-medium'));
   assert.ok(advisor.prompt.includes('staffSynthesis') && advisor.prompt.includes('NEVER rubber-stamp or concatenate staff opinions verbatim'));
   assert.ok(advisor.prompt.includes('Use pi-gpt-6.3-astra-high for implementation, debugging, review and UI support'));
-  assert.ok(advisor.prompt.includes('Use pi-gpt-6.3-astra-max for Iris design and critique, Astrantia'));
+  assert.ok(advisor.prompt.includes('Use pi-gpt-6.3-astra-max for advisers (including Magnolia)'));
+  assert.ok(advisor.prompt.includes('Iris design and critique, Astrantia'));
   assert.ok(advisor.prompt.includes('Use Neon for orchestration and Japanese writing'));
   assert.ok(advisor.prompt.includes('Simple chores -> hydrogen-high'));
   assert.ok(advisor.prompt.includes('Leave delegation entirely to each parent'));

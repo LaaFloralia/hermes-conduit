@@ -224,7 +224,7 @@ test('the same request starts one flow; a different title under its requestId is
   await assert.rejects(h.pipeline.start({ projectId: 'prj_bbbbbbbbbbbb', requestId: 'r2', title: '要件' }), (error) => error.status === 404);
 });
 
-test('M: Astra XHigh advises in a session, auto-archives on design, packages run in order and auto-archive on verify', async (t) => {
+test('M: Astra Max advises in a session, auto-archives on design, packages run in order and auto-archive on verify', async (t) => {
   const h = harness(t);
   const { flow } = await h.start({ size: 'M', risk: ['money'] });
   await h.settle();
@@ -237,7 +237,7 @@ test('M: Astra XHigh advises in a session, auto-archives on design, packages run
   current = h.flows.get(flow.id);
   assert.equal(current.advisor.state, 'running');
   const advise = h.calls.start.at(-1);
-  const expectedAdvisor = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'pi-gpt-6.3-astra-xhigh';
+  const expectedAdvisor = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'pi-gpt-6.3-astra-max';
   assert.equal(advise.profile, expectedAdvisor);
   assert.equal(advise.requestId, `${flow.id}:advise`);
   assert.match(advise.name, /^設計｜/);
