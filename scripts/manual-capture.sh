@@ -59,6 +59,9 @@ with TemporaryDirectory(prefix='.capture.', dir=out) as temp:
     target = root / '.deriveddata-macdev/Build/Products/Debug-maccatalyst/Hortensia.app'
     subprocess.run(['/usr/bin/ditto', app, target], check=True)
     subprocess.run(['/usr/bin/codesign', '--verify', target], check=True)
+    # Some Catalyst sessions restore a 901x672 frame even on a wide display.
+    # Use only the observed geometry; a launch or fixture failure must still fail.
+    compact = False
     files = []
     with lab['fixtures'](stage) as ports:
         port = ports['normal']
@@ -67,14 +70,25 @@ with TemporaryDirectory(prefix='.capture.', dir=out) as temp:
         chat = ' -LAA_MAC_CHAT_FIXTURE -LAA_V2_CHAT_FIXTURE rich -LAA_CAPTURE_SURFACE chat'
         for screen in ids:
             section = 'chats' if screen == 'chats-narrow' else screen
-            size = '902x602' if screen == 'chats-narrow' else '1280x820'
+            narrow = screen == 'chats-narrow'
+            fallback_size = '901x648' if narrow else '901x672'
+            size = fallback_size if compact else ('902x602' if narrow else '1280x820')
             extra = ' -LAA_UI_TEST_CHATS' if screen == 'chats-narrow' else chat if section == 'chats' else ' -laa-brain-fixture normal' if section == 'brain' else ''
             render_flags = ['--self-render'] if screen == 'chats-narrow' else []
-            subprocess.run(['/usr/bin/lockf', '-k', sys.argv[4], mac, '--skip-build', *render_flags, '--out', stage,
-                            '--owner', screen, '--sections', section, '--sizes', size, '--schemes', 'light,dark',
-                            '--settle', '1.5', '--lab-fixture-mode', 'normal', '--app-args', common + extra,
-                            '--app-env', f'CONDUIT_UITEST=1 LAA_BRIDGE_DEFAULT_ADDRESS=http://127.0.0.1:{port}'],
-                           env=lab['safe_env'](), check=True)
+            def photograph(geometry):
+                result = subprocess.run(['/usr/bin/lockf', '-k', sys.argv[4], mac, '--skip-build', *render_flags, '--out', stage,
+                                        '--owner', screen, '--sections', section, '--sizes', geometry, '--schemes', 'light,dark',
+                                        '--settle', '1.5', '--lab-fixture-mode', 'normal', '--app-args', common + extra,
+                                        '--app-env', f'CONDUIT_UITEST=1 LAA_BRIDGE_DEFAULT_ADDRESS=http://127.0.0.1:{port}'],
+                                       env=lab['safe_env'](), stderr=subprocess.PIPE, text=True)
+                sys.stderr.write(result.stderr)
+                return result
+            shot = photograph(size)
+            if not compact and 'last WindowServer size: 901x672' in shot.stderr:
+                compact = True
+                size = fallback_size
+                shot = photograph(size)
+            shot.check_returncode()
             for variant in ('light', 'dark'):
                 path = stage / screen / f'{section}-{size}-{variant}.png'
                 name = f'{screen}-{variant}.png'
