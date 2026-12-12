@@ -122,18 +122,6 @@ function wireMessage(id, entry) {
     if (entry.vocabulary !== undefined) message.vocabulary = entry.vocabulary;
     return message;
   }
-  if (entry.kind === 'translate') {
-    const message = {
-      id,
-      kind: 'translate',
-      text: entry.text,
-      targetLanguage: entry.targetLanguage,
-      provider: entry.provider ?? 'google-translate',
-      consentGranted: entry.consentGranted === true,
-    };
-    if (entry.sourceLanguage !== undefined) message.sourceLanguage = entry.sourceLanguage;
-    return message;
-  }
   if (entry.kind === 'candidates') {
     return { id, kind: 'candidates', reading: entry.reading, candidates: entry.candidates };
   }
@@ -256,17 +244,6 @@ export function createVoiceWorker({
         if (message.text === undefined && message.nothing === undefined && validCandidateItems(message.items)) {
           result = { items: message.items, ...metadata };
         }
-      } else if (entry.kind === 'translate') {
-        if (message.items === undefined && message.nothing === undefined && typeof message.text === 'string') {
-          result = {
-            text: message.text,
-            ...metadata,
-            ...(typeof message.provider === 'string' ? { provider: message.provider } : {}),
-            ...(typeof message.targetLanguage === 'string' ? { targetLanguage: message.targetLanguage } : {}),
-            ...(typeof message.detectedSourceLanguage === 'string' && message.detectedSourceLanguage !== ''
-              ? { detectedSourceLanguage: message.detectedSourceLanguage } : {}),
-          };
-        }
       } else if (message.items === undefined) {
         // No-op polish must not carry text; an empty transcript is valid silence.
         if (message.nothing === true) {
@@ -292,14 +269,6 @@ export function createVoiceWorker({
           // content outcome, not a protocol fault: keep the warm child.
           warm = true;
           entry.reject(new VoiceWorkerError('empty'));
-          return;
-        case 'consent_required':
-          warm = true;
-          entry.reject(new VoiceWorkerError('consent_required'));
-          return;
-        case 'quota_exceeded':
-          warm = true;
-          entry.reject(new VoiceWorkerError('quota_exceeded'));
           return;
         case 'unavailable':
           // The worker cannot run the model. Retire it like any other dead

@@ -1475,98 +1475,12 @@ test('dictionary sync rejects malformed rows before touching storage', async (t)
   assert.deepEqual(after.body.data.keyboardEntries, []);
 });
 
-// --- Google Translate (/v1/voice/translate) --------------------------------
-
-test('translate enforces auth, scope, explicit consent, allowlisted provider/languages, and never logs body', async (t) => {
-  const logs = [];
-  const { api, token } = await bridge(t, { worker: stubWorker(), log: (entry) => logs.push(entry) });
-  const path = '/v1/voice/translate';
-
-  // Auth & scope
-  assert.equal((await api.request(path, {
+test('unrequested /v1/voice/translate route is not mounted and returns 404', async (t) => {
+  const { api, token } = await bridge(t, { worker: stubWorker() });
+  const res = await api.request('/v1/voice/translate', {
     method: 'POST',
+    token,
     body: { text: 'こんにちは', targetLanguage: 'en', consentGranted: true },
-  })).status, 401);
-  const noScope = await api.token([]);
-  assert.equal((await api.request(path, {
-    method: 'POST',
-    token: noScope,
-    body: { text: 'こんにちは', targetLanguage: 'en', consentGranted: true },
-  })).status, 403);
-
-  // Explicit consent required
-  const noConsent = await api.request(path, {
-    method: 'POST',
-    token,
-    body: { text: 'こんにちは', targetLanguage: 'en', consentGranted: false },
   });
-  assert.equal(noConsent.status, 400);
-  assert.equal(noConsent.body.error.code, 'consent_required');
-
-  const missingConsent = await api.request(path, {
-    method: 'POST',
-    token,
-    body: { text: 'こんにちは', targetLanguage: 'en' },
-  });
-  assert.equal(missingConsent.status, 400);
-  assert.equal(missingConsent.body.error.code, 'consent_required');
-
-  // Invalid provider / language / unknown field / length rejected
-  for (const body of [
-    { text: 'こんにちは', targetLanguage: 'en', provider: 'deepseek', consentGranted: true },
-    { text: 'こんにちは', targetLanguage: 'xx', consentGranted: true },
-    { text: 'こんにちは', targetLanguage: 'en', sourceLanguage: 'xx', consentGranted: true },
-    { text: '   ', targetLanguage: 'en', consentGranted: true },
-    { text: 'a'.repeat(4001), targetLanguage: 'en', consentGranted: true },
-    { text: 'こんにちは', targetLanguage: 'en', consentGranted: true, extraField: 1 },
-  ]) {
-    const bad = await api.request(path, { method: 'POST', token, body });
-    assert.equal(bad.status, 400, JSON.stringify(body));
-  }
-
-  // Happy path multilingual fixture (distinct from polish/transcription)
-  const secretMarker = 'SYNTHETIC_TRANSLATE_FIXTURE_9194';
-  const ok = await api.request(path, {
-    method: 'POST',
-    token,
-    body: { text: secretMarker, targetLanguage: 'en', sourceLanguage: 'auto', provider: 'google-translate', consentGranted: true },
-  });
-  assert.equal(ok.status, 200);
-  assert.equal(ok.body.data.text, `google-translated[auto->en]: ${secretMarker}`);
-  assert.equal(ok.body.data.provider, 'google-translate');
-  assert.equal(ok.body.data.model, 'google-translate-v3');
-  assert.equal(ok.body.data.targetLanguage, 'en');
-  assert.equal(ok.body.data.detectedSourceLanguage, 'ja');
-  assert.deepEqual(api.store.read().idempotency, {});
-  assert.equal(JSON.stringify(logs).includes(secretMarker), false);
-});
-
-test('translate surfaces quota_exceeded and unavailable explicitly without silent fallback', async (t) => {
-  const dir = markerDir(t);
-  const quotaWorker = stubWorker({ STUB_ONCE: 'quota_exceeded', STUB_ONCE_FILE: join(dir, 'q') });
-  const { api: apiQuota, token: tokenQuota } = await bridge(t, { worker: quotaWorker });
-  const quotaRes = await apiQuota.request('/v1/voice/translate', {
-    method: 'POST',
-    token: tokenQuota,
-    body: { text: 'Hello world', targetLanguage: 'ja', sourceLanguage: 'en', consentGranted: true },
-  });
-  assert.equal(quotaRes.status, 429);
-  assert.equal(quotaRes.body.error.code, 'translate_quota_exceeded');
-  // Warm child remains usable for the next request after quota_exceeded
-  const followUp = await apiQuota.request('/v1/voice/translate', {
-    method: 'POST',
-    token: tokenQuota,
-    body: { text: 'Hello world', targetLanguage: 'ja', sourceLanguage: 'en', consentGranted: true },
-  });
-  assert.equal(followUp.status, 200);
-
-  const unavailWorker = stubWorker({ STUB_ONCE: 'unavailable', STUB_ONCE_FILE: join(dir, 'u') });
-  const { api: apiUnavail, token: tokenUnavail } = await bridge(t, { worker: unavailWorker });
-  const unavailRes = await apiUnavail.request('/v1/voice/translate', {
-    method: 'POST',
-    token: tokenUnavail,
-    body: { text: 'Hello world', targetLanguage: 'ja', sourceLanguage: 'en', consentGranted: true },
-  });
-  assert.equal(unavailRes.status, 503);
-  assert.equal(unavailRes.body.error.code, 'translate_unavailable');
+  assert.equal(res.status, 404);
 });

@@ -70,14 +70,6 @@ lines.on('line', (line) => {
     process.stdout.write(`${JSON.stringify({ id: message.id, ok: false, error: 'unavailable' })}\n`);
     return;
   }
-  if (first && onceMode === 'quota_exceeded') {
-    process.stdout.write(`${JSON.stringify({ id: message.id, ok: false, error: 'quota_exceeded' })}\n`);
-    return;
-  }
-  if (first && onceMode === 'consent_required') {
-    process.stdout.write(`${JSON.stringify({ id: message.id, ok: false, error: 'consent_required' })}\n`);
-    return;
-  }
   if (first && onceMode === 'huge_utf8') {
     process.stdout.write(`${'あ'.repeat(100000)}\n`);
     return;
@@ -146,24 +138,6 @@ lines.on('line', (line) => {
   if (message.kind === 'candidates') {
     const items = [message.reading, ...message.candidates.slice(-4)];
     process.stdout.write(`${JSON.stringify({ id: message.id, ok: true, items, model: 'deepseek-v4.1-flash' })}\n`);
-    return;
-  }
-  if (message.kind === 'translate') {
-    if (message.consentGranted !== true) {
-      process.stdout.write(`${JSON.stringify({ id: message.id, ok: false, error: 'consent_required' })}\n`);
-      return;
-    }
-    setTimeout(() => {
-      process.stdout.write(`${JSON.stringify({
-        id: message.id,
-        ok: true,
-        text: `google-translated[${message.sourceLanguage ?? 'auto'}->${message.targetLanguage}]: ${message.text}`,
-        provider: message.provider ?? 'google-translate',
-        model: 'google-translate-v3',
-        targetLanguage: message.targetLanguage,
-        detectedSourceLanguage: message.sourceLanguage === 'auto' || !message.sourceLanguage ? 'ja' : message.sourceLanguage,
-      })}\n`);
-    }, delayMs);
     return;
   }
   // A missing `kind` is a polish request, as in the text-only worker.
