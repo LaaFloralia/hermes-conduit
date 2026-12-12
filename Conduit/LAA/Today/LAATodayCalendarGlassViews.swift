@@ -144,7 +144,8 @@ struct LAATodayCalendarHeaderCard: View {
 
             Spacer(minLength: LAASpace.s4)
 
-            todayIndicatorSlot
+            // On iPhone the same status and return action live at thumb height.
+            if desktop { todayIndicatorSlot }
 
             HStack(alignment: .center, spacing: 0) {
                 LAAChromeIconButton(icon: .back, label: "Previous", identifier: "laa.today.calendar.previous",
@@ -376,11 +377,9 @@ struct LAATodayCalendarHeaderCard: View {
 
 // MARK: - CollectUI Floating Liquid Glass Calendar Mode Dock
 
-/// CollectUI-inspired floating Liquid Glass bar holding:
-/// 1. `[Agenda | Calendar]` layout toggle capsule
-/// 2. `[D | W | M | Y]` mode selector capsule
-/// 3. Contextual `[Today]` jump capsule when navigated away from today
-/// Hosted in `.safeAreaInset(edge: .bottom)` so it always clears `LAAGlassTabBar`.
+/// The phone keeps the period rail stationary between two actions. Changing the
+/// date turns the Today status into a return button, never moving a thumb target.
+/// Catalyst retains its two-way layout switch and contextual jump.
 struct LAATodayCalendarModeDock: View {
     enum DockGlassSlot: String, CaseIterable, Sendable {
         case agenda = "dock.agenda"
@@ -410,7 +409,7 @@ struct LAATodayCalendarModeDock: View {
         return LAAGlassTravelingLens.index(atX: x, count: count, itemWidth: step, inset: effectiveInset)
     }
 
-    /// Computes the rubber-banded horizontal center of the lifted clear-glass lens across `[D | W | M | Y]`.
+    /// Computes the rubber-banded horizontal center of the selection lens.
     static func periodLensCenterX(
         atX x: CGFloat,
         slotWidth: CGFloat,
@@ -423,10 +422,34 @@ struct LAATodayCalendarModeDock: View {
         return LAAGlassTravelingLens.clampedCenterX(x, count: count, itemWidth: step, inset: effectiveInset)
     }
 
+    /// Width inside the screen margins. The narrowest phone offers 288 pt:
+    /// six 44 pt targets, two 8 pt gaps and 4 pt inside each end of the rail.
+    struct PhoneLayout {
+        let slot: CGFloat
+        let today: CGFloat
+
+        init(available: CGFloat) {
+            let hit = LAAControl.IPhone.hitArea
+            let controls = available - hit - 2 * LAASpace.s8 - 2 * LAASpace.s4
+            today = min(hit + LAASpace.s24, max(hit, controls - 4 * hit))
+            slot = min(hit + LAASpace.s12, max(hit, (controls - today) / 4))
+        }
+    }
+
+    /// A vertical scroll or a lift outside the rail cancels rather than choosing
+    /// the first/last period. Small thumb drift just beyond the ends is fine.
+    static func scrubX(location: CGPoint, translation: CGSize, size: CGSize, rtl: Bool) -> CGFloat? {
+        let slop = CGFloat(LAASpace.s12)
+        guard abs(translation.width) > abs(translation.height),
+              CGRect(origin: .zero, size: size).insetBy(dx: -slop, dy: -slop).contains(location) else { return nil }
+        return rtl ? size.width - location.x : location.x
+    }
+
     @ObservedObject var calendar: LAATodayCalendar
     let onSelectMode: (LAACalendarMode) -> Void
     let onToggleAgenda: () -> Void
     let onJumpToday: () -> Void
+    var availableWidth: CGFloat = 0
 
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -434,34 +457,34 @@ struct LAATodayCalendarModeDock: View {
     @Namespace private var modeHighlight
     @Namespace private var dockGlass
 
-    @State private var periodDragX: CGFloat? = nil
-    @State private var periodDragHoverIndex: Int? = nil
-    @State private var suppressPeriodTap = false
+    @Environment(\.layoutDirection) private var layoutDirection
+    @ScaledMetric(relativeTo: .footnote) private var scaledLineHeight = 18.0
     @State private var todayJumpFeedback = 0
-    @GestureState private var periodFingerDown = false
+    @GestureState private var periodDragX: CGFloat?
 
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
-    private var isSlidingPeriod: Bool { !desktop && periodDragX != nil }
-
+    private var phone: PhoneLayout { PhoneLayout(available: availableWidth) }
     private var capsuleHeight: CGFloat {
-        desktop ? 32 * LAAType.platformScale : LAATodayLayoutMetrics.modeDockVisualHeight
+        desktop ? 32 * LAAType.platformScale : max(LAATodayLayoutMetrics.modeDockVisualHeight, scaledLineHeight + LAASpace.s8)
     }
 
     private var hitHeight: CGFloat {
-        desktop ? LAAControl.Mac.hitArea * LAAType.platformScale : LAATodayLayoutMetrics.modeDockHeight
+        desktop ? LAAControl.Mac.hitArea * LAAType.platformScale : max(LAATodayLayoutMetrics.modeDockHeight, capsuleHeight)
     }
 
     private var periodSlotWidth: CGFloat {
-        desktop ? 30 * LAAType.platformScale : 34
+        desktop ? 30 * LAAType.platformScale : phone.slot
     }
 
     var body: some View {
         let isViewingToday = calendar.isViewingToday()
         LAAGlassClusterScope(spacing: LAASpace.s8) {
             HStack(spacing: LAASpace.s8) {
-                agendaToggleCapsule
+                if desktop { agendaToggleCapsule } else { phoneLayoutAction }
                 periodModeCapsule
-                if !isViewingToday {
+                if !desktop {
+                    phoneToday(current: isViewingToday)
+                } else if !isViewingToday {
                     todayJumpCapsule
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
                 }
@@ -469,8 +492,68 @@ struct LAATodayCalendarModeDock: View {
             .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: isViewingToday)
         }
         .sensoryFeedback(.selection, trigger: calendar.mode)
+        // The Today button disappears on activation. Keep feedback on the dock;
+        // the week strip already handles date feedback in Day and Agenda.
+        .sensoryFeedback(.selection, trigger: todayJumpFeedback) { _, _ in
+            calendar.mode != .day && calendar.mode != .list
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.calendar.dock")
+    }
+
+    private var phoneLayoutAction: some View {
+        let inAgenda = calendar.mode == .list
+        let title = inAgenda ? "Calendar" : LAACalendarMode.list.title
+        return Button {
+            animate { onToggleAgenda() }
+        } label: {
+            LAAChromeIconSurface(icon: inAgenda ? .calendar : .menu,
+                                 interactive: !reduceMotion,
+                                 glassID: Self.glassEffectID(for: .agenda), namespace: dockGlass)
+        }
+        .buttonStyle(LAATactilePressButtonStyle())
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityValue(Text(verbatim: calendar.mode.title))
+        .accessibilityHint(Text(verbatim: inAgenda ? "Return to \(calendar.lastCalendarMode.title)" : ""))
+        .accessibilityIdentifier(inAgenda ? "laa.calendar.mode.calendar" : "laa.calendar.mode.list")
+        .accessibilityShowsLargeContentViewer { Text(verbatim: title) }
+    }
+
+    @ViewBuilder private func phoneToday(current: Bool) -> some View {
+        let title = LAACopy.Today.jumpToToday
+        let label = ViewThatFits(in: .horizontal) {
+            Text(verbatim: title)
+                .laaTextStyle(.secondary)
+                .fontWeight(.semibold)
+                .fixedSize()
+                .padding(.horizontal, LAASpace.s4)
+            LAAIconImage(.today, size: LAAIconSize.row, selected: !current)
+        }
+        .frame(width: phone.today, height: capsuleHeight)
+        if current {
+            label.foregroundStyle(LAAColor.secondaryText)
+                // laa-design:allow pill Today status occupies the same space as the return action.
+                .laaInteractiveGlass(in: Capsule(), interactive: false,
+                                     glassID: Self.glassEffectID(for: .today), namespace: dockGlass)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: title))
+                .accessibilityIdentifier("laa.today.indicator.today")
+        } else {
+            Button {
+                todayJumpFeedback &+= 1
+                animate { onJumpToday() }
+            } label: {
+                label.foregroundStyle(LAAColor.filledButtonText)
+                    // laa-design:allow pill Same return treatment as the calendar header, at thumb height.
+                    .background(LAAColor.filledButton, in: Capsule())
+                    .frame(minHeight: hitHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(LAATactilePressButtonStyle())
+            .accessibilityLabel(Text(verbatim: title))
+            .accessibilityIdentifier("laa.calendar.mode.today")
+            .accessibilityShowsLargeContentViewer { Text(verbatim: title) }
+        }
     }
 
     private var agendaToggleCapsule: some View {
@@ -521,100 +604,90 @@ struct LAATodayCalendarModeDock: View {
         let modes = LAACalendarMode.calendarModes
         let slotWidth = periodSlotWidth
         let pillHeight = capsuleHeight - LAASpace.s8
-        let activeMode = (isSlidingPeriod ? periodDragHoverIndex.flatMap { modes.indices.contains($0) ? modes[$0] : nil } : nil) ?? calendar.mode
-        return HStack(spacing: Self.periodSlotSpacing) {
-            ForEach(Array(modes.enumerated()), id: \.element.id) { _, mode in
+        let active = periodDragX.map { Self.periodSlotIndex(atX: $0, slotWidth: slotWidth, spacing: 0) }
+            ?? modes.firstIndex(of: calendar.mode)
+        return HStack(spacing: desktop ? Self.periodSlotSpacing : 0) {
+            ForEach(Array(modes.enumerated()), id: \.element.id) { index, mode in
                 let selected = calendar.mode == mode
-                let lit = activeMode == mode
+                let lit = active == index
                 Button {
-                    guard !suppressPeriodTap else {
-                        suppressPeriodTap = false
-                        return
-                    }
-                    animate { onSelectMode(mode) }
+                    if !selected { animate { onSelectMode(mode) } }
                 } label: {
-                    Text(verbatim: mode.shortLabel)
-                        .laaTextStyle(.secondary)
-                        .fontWeight(lit ? .semibold : .medium)
-                        .foregroundStyle(lit ? LAAColor.link : LAAColor.text)
-                        .frame(width: slotWidth, height: pillHeight)
-                        .background {
-                            if selected && !isSlidingPeriod {
-                                LAAGlassTravelingLens(id: "calendar.mode.pill", in: modeHighlight)
-                            }
+                    ViewThatFits(in: .horizontal) {
+                        if lit && !desktop {
+                            Text(verbatim: mode.title).fixedSize().padding(.horizontal, LAASpace.s4)
                         }
-                        .frame(minHeight: hitHeight)
-                        .contentShape(Rectangle())
+                        Text(verbatim: mode.shortLabel)
+                    }
+                    .laaTextStyle(.secondary)
+                    .fontWeight(lit ? .semibold : .medium)
+                    .foregroundStyle(lit ? LAAColor.link : LAAColor.text)
+                    .frame(width: slotWidth, height: pillHeight)
+                    .background {
+                        if desktop && selected {
+                            LAAGlassTravelingLens(id: "calendar.mode.pill", in: modeHighlight)
+                        }
+                    }
+                    .frame(minHeight: hitHeight)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: mode.title))
+                .accessibilityInputLabels([Text(verbatim: mode.title), Text(verbatim: mode.shortLabel)])
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("laa.calendar.mode." + mode.rawValue)
+                .accessibilityShowsLargeContentViewer { Text(verbatim: mode.title) }
             }
         }
-        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: calendar.mode)
         .padding(.horizontal, LAASpace.s4)
         .frame(height: capsuleHeight)
         .background(alignment: .leading) {
-            if !desktop, let x = periodDragX, modes.count > 1 {
-                let center = Self.periodLensCenterX(atX: x, slotWidth: slotWidth, count: modes.count)
-                LAAGlassTravelingLens(lifted: true)
+            if !desktop, let active {
+                // Keep a single lens alive across tap, scrub, release and cancellation.
+                // Reduced motion previews discrete slots without following the finger.
+                let resting = LAAGlassTravelingLens.centerX(ofIndex: active, itemWidth: slotWidth)
+                let x = reduceMotion ? resting : periodDragX.map {
+                    Self.periodLensCenterX(atX: $0, slotWidth: slotWidth, spacing: 0)
+                } ?? resting
+                LAAGlassTravelingLens()
                     .frame(width: slotWidth, height: pillHeight)
-                    .offset(x: center - slotWidth / 2)
-                    .animation(LAAGlassMotion.follow(reduceMotion: reduceMotion), value: periodDragX)
+                    .offset(x: (layoutDirection == .rightToLeft ? -1 : 1) * (x - slotWidth / 2))
+                    .animation(periodDragX == nil ? LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion)
+                               : LAAGlassMotion.follow(reduceMotion: reduceMotion), value: x)
             }
         }
         .laaInteractiveGlass(
             // laa-design:allow pill Interactive Liquid Glass D/W/M/Y period capsule follows OS glass capsule geometry.
             in: Capsule(),
-            interactive: true,
+            interactive: !reduceMotion,
             glassID: Self.glassEffectID(for: .period),
             namespace: dockGlass
         )
+        .frame(minHeight: hitHeight)
         .coordinateSpace(.named(Self.periodTrackSpace))
         .laaSwipeNavigationExcluded()
-        .simultaneousGesture(periodSlideGesture(modes: modes, slotWidth: slotWidth))
-        .sensoryFeedback(.selection, trigger: periodDragHoverIndex) { old, new in
-            old != nil && new != nil && old != new
-        }
-        .onChange(of: periodFingerDown) { _, down in
-            guard !down else { return }
-            Task { @MainActor in
-                if !periodFingerDown, periodDragX != nil { endPeriodSlide() }
-            }
-        }
+        .highPriorityGesture(periodSlideGesture(modes: modes, slotWidth: slotWidth), including: desktop ? .subviews : .all)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.calendar.mode")
     }
 
     private func periodSlideGesture(modes: [LAACalendarMode], slotWidth: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.periodTrackSpace))
-            .updating($periodFingerDown) { _, down, _ in down = true }
-            .onChanged { value in
-                guard !desktop, modes.count > 1 else { return }
-                if periodDragX == nil, abs(value.translation.height) > abs(value.translation.width) {
-                    return
-                }
-                let x = value.location.x
-                let hover = Self.periodSlotIndex(atX: x, slotWidth: slotWidth, count: modes.count)
-                periodDragX = x
-                if hover != periodDragHoverIndex { periodDragHoverIndex = hover }
-            }
+        let size = CGSize(width: CGFloat(modes.count) * slotWidth + 2 * LAASpace.s4, height: hitHeight)
+        let rtl = layoutDirection == .rightToLeft
+        func position(_ value: DragGesture.Value) -> CGFloat? {
+            Self.scrubX(location: value.location, translation: value.translation, size: size, rtl: rtl)
+        }
+        // The drag wins only after recognition. A simple tap remains a real
+        // Button action; interruption resets GestureState without a deferred tap.
+        return DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.periodTrackSpace))
+            .updating($periodDragX) { value, x, _ in x = position(value) }
             .onEnded { value in
-                guard !desktop, periodDragX != nil else { return }
-                let targetIndex = Self.periodSlotIndex(atX: value.location.x, slotWidth: slotWidth, count: modes.count)
-                endPeriodSlide()
-                suppressPeriodTap = true
-                Task { @MainActor in suppressPeriodTap = false }
-                if modes.indices.contains(targetIndex), modes[targetIndex] != calendar.mode {
-                    animate { onSelectMode(modes[targetIndex]) }
+                guard let x = position(value) else { return }
+                let index = Self.periodSlotIndex(atX: x, slotWidth: slotWidth, spacing: 0, count: modes.count)
+                if modes.indices.contains(index), modes[index] != calendar.mode {
+                    animate { onSelectMode(modes[index]) }
                 }
             }
-    }
-
-    private func endPeriodSlide() {
-        periodDragX = nil
-        periodDragHoverIndex = nil
     }
 
     private var todayJumpCapsule: some View {
@@ -640,15 +713,16 @@ struct LAATodayCalendarModeDock: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(LAATactilePressButtonStyle())
-        .sensoryFeedback(.selection, trigger: todayJumpFeedback) { _, _ in
-            calendar.mode != .day && calendar.mode != .list
-        }
         .accessibilityLabel(Text(verbatim: LAACopy.Today.jumpToToday))
         .accessibilityIdentifier("laa.calendar.mode.today")
     }
 
     private func animate(_ work: () -> Void) {
-        LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion, work)
+        if desktop {
+            LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion, work)
+        } else {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: LAAMotionToken.quick), work)
+        }
     }
 }
 

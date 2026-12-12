@@ -260,7 +260,25 @@ struct LAATodayView: View {
             Group {
                 switch section {
                 case .schedule:
-                    phoneScheduleContent
+                    // Scroll views draw under a safe-area inset even when the last
+                    // row is reachable. Give the rail its own row so the time
+                    // gutter and event titles never pass behind the controls.
+                    VStack(spacing: 0) {
+                        phoneScheduleContent
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .clipped()
+                        LAATodayCalendarModeDock(
+                            calendar: calendar,
+                            onSelectMode: { mode in calendar.selectMode(mode) },
+                            onToggleAgenda: { calendar.toggleAgendaList() },
+                            onJumpToday: { calendar.jumpToToday() },
+                            availableWidth: phoneContainerWidth - 2 * LAASpacing.horizontal
+                        )
+                        .padding(.horizontal, LAASpacing.horizontal)
+                        .padding(.top, LAATodayLayoutMetrics.modeDockTopSpacing)
+                        .padding(.bottom, LAATodayLayoutMetrics.modeDockBottomSpacing)
+                        .layoutPriority(1)
+                    }
                 case .payments:
                     LAATodayPaymentsView(
                         store: payments,
@@ -291,22 +309,6 @@ struct LAATodayView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if abs(phoneContainerWidth - width) > 0.5 { phoneContainerWidth = width }
-        }
-        // Apply tab-bar clearance inside NavigationStack (mirroring LAAStudioHome) and stack
-        // the floating CollectUI mode dock directly above it, so the dock never collides with
-        // or hides LAAGlassTabBar on any iPhone geometry.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if section == .schedule {
-                LAATodayCalendarModeDock(
-                    calendar: calendar,
-                    onSelectMode: { mode in calendar.selectMode(mode) },
-                    onToggleAgenda: { calendar.toggleAgendaList() },
-                    onJumpToday: { calendar.jumpToToday() }
-                )
-                .padding(.horizontal, LAASpacing.horizontal)
-                .padding(.top, LAATodayLayoutMetrics.modeDockTopSpacing)
-                .padding(.bottom, LAATodayLayoutMetrics.modeDockBottomSpacing)
-            }
         }
         .laaTabBarClearance(tabBarVisible)
     }
