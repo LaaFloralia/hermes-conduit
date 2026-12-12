@@ -194,6 +194,21 @@ struct LAAWorkMessageForm: View {
     /// 2026-11-12: a name alone could not be checked, and a tap removed it).
     /// A tap opens the picture; only the small × takes it off.
     private var chips: some View {
+        LAAWorkAttachmentStrip(attachments: attachments, preview: $preview) { attachment in
+            attachments.removeAll { $0.id == attachment.id }
+            saveDraft(text)
+        }
+    }
+}
+
+/// Shared by New Session and the follow-up composer.
+struct LAAWorkAttachmentStrip: View {
+    let attachments: [Attachment]
+    @Binding var preview: LAAWorkImagePreview.Request?
+    var identifier = "work.composer"
+    let remove: (Attachment) -> Void
+
+    var body: some View {
         HStack(spacing: LAASpacing.x3) {
             ForEach(Array(attachments.enumerated()), id: \.element.id) { index, attachment in
                 thumbnail(attachment, index: index)
@@ -202,7 +217,7 @@ struct LAAWorkMessageForm: View {
         }
         .padding(.top, LAASpace.s8)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("work.composer.attachments")
+        .accessibilityIdentifier("\(identifier).attachments")
     }
 
     private func thumbnail(_ attachment: Attachment, index: Int) -> some View {
@@ -218,12 +233,9 @@ struct LAAWorkMessageForm: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: attachment.name))
         .accessibilityHint(Text(verbatim: "Open Fullscreen"))
-        .accessibilityIdentifier("work.composer.attachment.\(index)")
+        .accessibilityIdentifier("\(identifier).attachment.\(index)")
         .overlay(alignment: .topTrailing) {
-            Button {
-                attachments.removeAll { $0.id == attachment.id }
-                saveDraft(text)
-            } label: {
+            Button { remove(attachment) } label: {
                 Image(systemName: "xmark")
                     .laaTextStyle(.note).fontWeight(.semibold)
                     .foregroundStyle(LAAColor.text)
@@ -236,10 +248,12 @@ struct LAAWorkMessageForm: View {
             .buttonStyle(.plain)
             .offset(x: LAASpace.s12, y: -LAASpace.s12)
             .accessibilityLabel(Text(verbatim: attachment.name + "を外す"))
-            .accessibilityIdentifier("work.composer.attachment.\(index).remove")
+            .accessibilityIdentifier("\(identifier).attachment.\(index).remove")
         }
     }
+}
 
+extension LAAWorkMessageForm {
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
             if mode == .resume {
@@ -411,10 +425,15 @@ struct LAAWorkMessageForm: View {
         return nil
     }
 
+    static func picture(_ image: UIImage, number: Int) -> Attachment? {
+        guard let data = attachmentJPEG(image) else { return nil }
+        return Attachment(id: UUID().uuidString, name: "画像\(number)", uri: "data:image/jpeg;base64," + data.base64EncodedString(), mimeType: "image/jpeg", kind: .image)
+    }
+
     private func addImage(_ image: UIImage) {
         guard attachments.count < 4 else { error = "画像は4枚までです。"; return }
-        guard let data = Self.attachmentJPEG(image) else { error = "画像を小さくして再追加してください。"; return }
-        attachments.append(Attachment(id: UUID().uuidString, name: "画像\(attachments.count + 1)", uri: "data:image/jpeg;base64," + data.base64EncodedString(), mimeType: "image/jpeg", kind: .image))
+        guard let picture = Self.picture(image, number: attachments.count + 1) else { error = "画像を小さくして再追加してください。"; return }
+        attachments.append(picture)
         saveDraft(text)
     }
 
@@ -460,10 +479,8 @@ struct LAAWorkMessageForm: View {
         guard let key = draftKey, canSubmit else { return }
         error = nil; held = nil; refusedForDecision = false
         let message = text
-        let images = attachments.compactMap { attachment -> LAAWorkImagePayload? in
-            guard let value = attachment.uri.components(separatedBy: ",").last else { return nil }
-            return LAAWorkImagePayload(data: value, mimeType: attachment.mimeType ?? "image/jpeg")
-        }
+        let images = attachments.compactMap(LAAWorkImagePayload.picture)
+        guard images.count == attachments.count else { error = "画像を読み込めません。追加し直してください。"; return }
         let idempotency = LAABridgeIdempotencyKey()
         let payload = Payload(message: message, requestId: mode == .resume ? UUID().uuidString.lowercased() : nil, images: images.isEmpty ? nil : images,
                               delivery: Self.delivery(mode: mode),

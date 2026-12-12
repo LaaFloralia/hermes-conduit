@@ -1,7 +1,18 @@
 #if LAA_BUILD
 import SwiftUI
 
-struct LAAWorkImagePayload: Codable { let data: String; let mimeType: String }
+struct LAAWorkImagePayload: Codable {
+    let data: String
+    let mimeType: String
+
+    static func picture(_ attachment: Attachment) -> Self? {
+        guard attachment.kind == .image, attachment.uri.hasPrefix("data:image/"),
+              let comma = attachment.uri.firstIndex(of: ",") else { return nil }
+        let data = String(attachment.uri[attachment.uri.index(after: comma)...])
+        guard !data.isEmpty else { return nil }
+        return Self(data: data, mimeType: attachment.mimeType ?? "image/jpeg")
+    }
+}
 
 /// A picture of the conversation, read from the Bridge, as a thumbnail of one
 /// fixed height: the same frame before and after it loads, so the transcript

@@ -437,6 +437,9 @@ struct LAAModelCapsule: View {
         if lower == "laa-colab-open-llm-qwen4-ja" || lower == "colab-qwen4-35b-a3b-ja-fixed" {
             return "Qwen 4 35B-A3B Uncensored ja-fixed"
         }
+        if lower == "laa-colab-open-llm-qwen4-huihui" || lower == "colab-qwen4-35b-a3b-abliterated" {
+            return "Huihui Qwen 4 35B-A3B Abliterated"
+        }
         if lower == "laa-colab-open-llm-qwen4-std" || lower == "colab-qwen4-35b-a3b-std" {
             return "Qwen 4 35B-A3B"
         }

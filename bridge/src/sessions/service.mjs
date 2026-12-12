@@ -219,6 +219,10 @@ export function createSessionService({
   async function createSession({ deviceId, body = {}, resumedFrom = null, owner = false, ownerName = owner, flow = false, launchRole = null }) {
     const requestId = parseRequestId(body.requestId);
     const prompt = asText(body.prompt, 'prompt', { verbatim: true });
+    const pictures = parseImages(body.images);
+    if (pictures?.length && (!owner || flow || resumedFrom || body.parentId != null)) {
+      throw badRequest('payload_invalid', 'initial images require an owner-created Session');
+    }
     const parentId = body.parentId == null ? null : parseSessionId(body.parentId);
     const parent = parentId ? sessionStore.get(parentId) : null;
     if (parentId && !parent) throw notFound('parent session not found');
@@ -270,6 +274,7 @@ export function createSessionService({
     // still reconcile instead of turning into a 409.
     const requestBody = {
       profile: identityProfile,
+      ...(pictures?.length ? { imageDigest: sha(JSON.stringify(pictures)) } : {}),
       workspaceId,
       parentId,
       projectId,
@@ -458,6 +463,9 @@ export function createSessionService({
           reason: verdict.reason ?? null, detail: verdict.detail ?? null, resetsAt: verdict.resetsAt ?? null };
       }
     }
+    if (pictures?.length && ['dots', 'pi-colab-llm', 'pi-local'].includes(offered.provider)) {
+      throw badRequest('model_choice_invalid', 'this provider accepts text only');
+    }
     if (parent && adapter.supportsParent === false) {
       throw conflict('child_transport_unavailable', 'use the parent’s native Work subagent entry');
     }
@@ -500,6 +508,7 @@ export function createSessionService({
       ...(confidential ? { confidential: true } : {}),
       ...(offered.provider === 'dsh' ? { env: { LAA_DSH_TOOLS_PROFILE: 'worker' } } : {}),
       ...(owner ? { ownerSignature: ownerSignatureFor(offered, task.prompt, prompt) } : {}),
+      ...(pictures?.length ? { images: pictures } : {}),
       ...(mode === 'bypass' ? { mode } : {}),
       ...(fast ? { fast } : {}),
       ...(plainPrompt ? { plainPrompt } : {}),
@@ -556,6 +565,8 @@ export function createSessionService({
       manualSession: Boolean(owner && !parentId && !flow && !resumedFrom && !/^orch-/.test(requestId)),
     };
 
+    // Work gives the first turn this stable client message id. Never send a separate follow-up.
+    if (pictures?.length) images.stage(id, `initial-${created.sessionId}`, pictures);
     const stored = sessionStore.create({
       record,
       events: [{
@@ -2572,7 +2583,7 @@ function parseImages(images) {
   let bytes = 0;
   return images.map((image) => {
     if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(image?.mimeType)
-      || typeof image.data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) throw badRequest('payload_invalid', 'invalid image');
+      || typeof image.data !== 'string' || !image.data || Buffer.from(image.data, 'base64').toString('base64') !== image.data) throw badRequest('payload_invalid', 'invalid image');
     bytes += Buffer.byteLength(image.data, 'base64');
     if (bytes > 4 * 1024 * 1024) throw badRequest('payload_too_large', 'images must fit in four MiB');
     return { data: image.data, mimeType: image.mimeType };

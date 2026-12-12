@@ -1,6 +1,7 @@
 #if LAA_BUILD
 import AVFoundation
 import ImageIO
+import LAAKit
 import SwiftUI
 import UIKit
 
@@ -322,6 +323,20 @@ struct LAAStaffThinkingView: View {
     }
 }
 
+struct LAADotsAvatar: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: "ellipsis.message.fill")
+            .resizable().scaledToFit()
+            .foregroundStyle(LAAColor.link)
+            .padding(size / 6)
+            .frame(width: size, height: size)
+            .background(LAAColor.subtleSurface, in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
 /// Each visible avatar owns its own muted looper; the idle audio policy above
 /// keeps it from taking another app's audio. The still shows until the video's
 /// first frame is on screen, and is also the Reduce Motion fallback.
@@ -337,16 +352,20 @@ struct StaffAvatarView: View {
     var allowsSilentAtelierClips = false
 
     var body: some View {
-        LAAStaffThinkingView(
-            profile: profile,
-            name: name,
-            fallbackURL: fallbackURL,
-            size: size,
-            scrolling: scrolling,
-            state: motionState ?? activity.motionState,
-            surface: surface,
-            allowsSilentAtelierClips: allowsSilentAtelierClips
-        )
+        if LAAStaff(profile: profile) == .monetDots {
+            LAADotsAvatar(size: size)
+        } else {
+            LAAStaffThinkingView(
+                profile: profile,
+                name: name,
+                fallbackURL: fallbackURL,
+                size: size,
+                scrolling: scrolling,
+                state: motionState ?? activity.motionState,
+                surface: surface,
+                allowsSilentAtelierClips: allowsSilentAtelierClips
+            )
+        }
     }
 }
 

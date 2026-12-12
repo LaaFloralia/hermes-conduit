@@ -35,6 +35,8 @@ const ERROR_MAP = new Map(Object.entries({
   task_returnTo_required: [400, 'payload_invalid'],
   task_prompt_required: [400, 'payload_invalid'],
   text_required: [400, 'payload_invalid'],
+  images_invalid: [400, 'payload_invalid'],
+  images_not_allowed: [400, 'model_choice_invalid'],
   message_id_required: [400, 'payload_invalid'],
   request_id_required: [400, 'payload_invalid'],
   origin_required: [400, 'payload_invalid'],
@@ -180,7 +182,7 @@ export function personalAgentAdapter({
     // names its own sessions so the daemon does not show "laa-bridge" as the
     // owner. The wrapper leaves it out of the request digest, so a title change
     // is not a different request.
-    create({ requestId, profile, cwd, task, title, mode, fast, plainPrompt, ownerSignature = null, confidential = false, role = null }) {
+    create({ requestId, profile, cwd, task, title, mode, fast, plainPrompt, ownerSignature = null, confidential = false, role = null, images }) {
       return call('create', {
         requestId,
         profile,
@@ -189,6 +191,7 @@ export function personalAgentAdapter({
         ...(ownerSignature ? { ownerSignature } : {}),
         ...(title === undefined || title === null ? {} : { title }),
         ...(plainPrompt ? { plainPrompt } : {}),
+        ...(images?.length ? { images } : {}),
         ...(mode === undefined ? {} : { mode }),
         ...(fast === true ? { fast } : {}),
         ...(confidential === true ? { confidential: true } : {}),

@@ -34,6 +34,14 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertNil(LAAEffort.carried("high", into: []), "no effort offered, none chosen")
     }
 
+    func testColabDisplayNamesKeepHardwareAndDistinguishWireIDsFromPaths() {
+        let label = "Huihui Qwen 4 35B-A3B Abliterated（Colab A100/L4・商用可）"
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel(label), label)
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("laa-colab-open-llm-qwen4-huihui"), "Huihui Qwen 4 35B-A3B Abliterated")
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("laa-colab-open-llm-qwen4-std"), "Qwen 4 35B-A3B")
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("/private/not-a-model"), "AI")
+    }
+
     func testModelsGroupTheProfilesInTableOrder() {
         let models = LAAWorkModelSelection.models(options)
         XCTAssertEqual(models.map(\.label), ["Opus 5.5", "Mythos 5.2", "GPT-6 Astra", "DeepSeek V4.1 Flash"])

@@ -242,6 +242,7 @@ export function createSessionRoutes({ sessions, sessionOptions, refs = null, dae
     // session store and by the delegation path, so a second run returns the
     // same session rather than starting another.
     { method: 'POST', path: '/v1/sessions', auth: true, scope: 'sessions:write', idempotent: true, handler: create,
+      bodyLimit: 6 * 1024 * 1024, // Four MiB of first-turn pictures, base64-encoded, plus the request.
       // A refusal (4xx: invalid choice, exhausted lane) or a delegation failure frees the key so the
       // app's retry runs again instead of meeting 409 idempotency_key_in_flight for a minute; the
       // requestId dedupe above keeps a re-run from starting a second session.

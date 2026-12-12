@@ -92,7 +92,12 @@ final class LAAWorkUITests: XCTestCase {
         XCTAssertTrue(project.waitForExistence(timeout: 10)); project.tap()
         let field = app.textViews["work.launch.composer.field"]
         field.tap(); field.typeText(prompt)
+        let attach = app.buttons["work.launch.composer.attach"]
+        XCTAssertTrue(attach.exists)
+        XCTAssertFalse(app.staticTexts["確認なしで実行"].exists)
         let send = app.buttons["work.launch.composer.send"]
+        XCTAssertGreaterThan(send.frame.midX, attach.frame.midX)
+        XCTAssertEqual(send.frame.midY, attach.frame.midY, accuracy: 4)
         XCTAssertTrue(waitUntilReady(send, timeout: 15)); send.tap()
         XCTAssertTrue(transcript("Lab Echo: \(prompt)", in: app).waitForExistence(timeout: 40))
         return app

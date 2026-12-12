@@ -264,14 +264,15 @@ final class LAAModelEffortSnapshotTests: XCTestCase {
         }
     }
 
-    /// New Session's pinned Liquid Glass Start (owner, 2026-12-10) in each
-    /// state: ready, not ready, starting, and a refused start with its reason.
+    /// New Session's round action: ready, not ready, starting and reconciling.
     func testLauncherStartBarStatesLightAndDark() throws {
         let board = VStack(spacing: LAASpacing.x5) {
-            LAAWorkLaunchStartBar(error: nil, phase: nil, enabled: true) {}
-            LAAWorkLaunchStartBar(error: nil, phase: nil, enabled: false) {}
-            LAAWorkLaunchStartBar(error: nil, phase: .submitting, enabled: false) {}
-            LAAWorkLaunchStartBar(error: "利用枠を使い切っています。別のモデルを選んでください。", phase: nil, enabled: true) {}
+            LAAWorkLaunchStartBar(phase: nil, enabled: true) {}
+            LAAWorkLaunchStartBar(phase: nil, enabled: false) {}
+            LAAWorkLaunchStartBar(phase: .submitting, enabled: false) {}
+            LAAWorkLaunchStartBar(phase: .reconciling, enabled: false) {}
+            Text(verbatim: "利用枠を使い切っています。別のモデルを選んでください。")
+                .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(LAAColor.background.ignoresSafeArea())
