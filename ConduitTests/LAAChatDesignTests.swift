@@ -611,8 +611,14 @@ final class LAAChatDesignTests: XCTestCase {
         }
         XCTAssertEqual(resolve("awaiting_decision"), .send)
         XCTAssertEqual(resolve("running", decision: true), .send)
-        XCTAssertEqual(resolve("awaiting_review"), .send)
-        XCTAssertEqual(resolve("running", stopping: true), .confirmStop)
+        for phase in ["created", "running", "idle", "waiting_capacity", "awaiting_review", "error"] {
+            XCTAssertEqual(resolve(phase), .send, phase)
+            XCTAssertEqual(resolve(phase, stopping: true), .confirmStop, phase)
+        }
+        XCTAssertEqual(resolve("error", successor: true), .successor)
+        XCTAssertEqual(LAACopy.WorkTab.refreshStatus, "Refresh Status")
+        XCTAssertEqual(resolve("stop_unconfirmed", decision: true), .confirmStop)
+        XCTAssertFalse(resolve("closed").canSend)
         XCTAssertEqual(resolve("stop_unconfirmed"), .confirmStop)
         XCTAssertEqual(resolve("stopped"), .resume)
         XCTAssertEqual(resolve("stopped", successor: true), .successor)
