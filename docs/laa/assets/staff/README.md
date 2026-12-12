@@ -19,10 +19,13 @@
 |---|---|---|---:|---:|---:|---:|---:|---:|---|
 | monet-uncensored | Monet（無検閲） | 紫の花 | 306 KB | 420 KB | 360 KB | 213 KB | 189 KB | 883 KB | 採用済み |
 | argus | Argus | 孔雀 | 261 KB | 336 KB | 487 KB | 299 KB | 181 KB | 838 KB | 採用済み |
-| cfo | Morgan | サフラン色の丸屋根 | 243 KB | 298 KB | 362 KB | 210 KB | 182 KB | 848 KB | 採用済み |
-| cio | Shannon | テラコッタの卵 | 365 KB | 399 KB | 610 KB | 336 KB | 206 KB | 911 KB | 採用済み |
+| cfo | Morgan | 黄土色のフェルトのがま口・真鍮の口金と深緑の革印 | 221 KB | 235 KB | 837 KB | 218 KB | 228 KB | 905 KB | 採用済み（J6 `dec_da21488b64701748`） |
+| cmo | Flora | マグノリアのつぼみ | 264 KB | 269 KB | 348 KB | 252 KB | 118 KB | 390 KB | 採用済み（J13） |
+| cpo | Kepler | セージ色のポケット羅針盤 | 350 KB | 349 KB | 466 KB | 335 KB | 155 KB | 525 KB | 採用済み（J14） |
+| clo | Solon | 栗茶色の天秤台座と両皿 | 377 KB | 407 KB | 517 KB | 376 KB | 114 KB | 386 KB | 採用済み（J52） |
+| cro | Shannon | テラコッタの卵 | 365 KB | 399 KB | 610 KB | 336 KB | 206 KB | 911 KB | 採用済み |
 | monet | Monet | 藤色の花 | 342 KB | 332 KB | 635 KB | 377 KB | 182 KB | 829 KB | 採用済み（2026-12-02口除去済み） |
-| cos | Euler | すもも色の帽子と巻き髭 | 319 KB | 328 KB | 362 KB | 222 KB | 160 KB | 684 KB | 採用済み |
+| cos | Merlin | すもも色の帽子と巻き髭 | 319 KB | 328 KB | 362 KB | 222 KB | 160 KB | 684 KB | 退役・過去素材 |
 | cso | Talos | 錫色の盾 | 262 KB | 294 KB | 609 KB | 280 KB | 195 KB | 892 KB | 採用済み |
 | cto | Ada | 青緑のクッション | 386 KB | 431 KB | 519 KB | 303 KB | 209 KB | 1022 KB | 採用済み |
 | researcher | Fermi | 濃紺アーカイブ洋書 | 276 KB | 299 KB | 848 KB | 390 KB | 244 KB | 929 KB | 採用済み |
@@ -30,7 +33,8 @@
 | reviewer | Veritas | 深松色の封蝋検印（クルミ木柄・真鍮リング） | 400 KB | 351 KB | 425 KB | 261 KB | 144 KB | 585 KB | 採用済み（2026-12-10 J8 `dec_49ef3d65e69531db`・Flow Omni 1.2 Flash） |
 | soap | 薬用石鹸 | 白いフェルト石鹸と泡 | — | — | — | 353 KB | 122 KB | 557 KB | 会話専用の既存素材 |
 
-- `<id>-turn.heic` はKling 2.6の周回動画から作った（背面はAIの推定。MonetとTalosの裏の飾りも生成物）。Monet（無検閲）は2026-11-08採用素材。
+- 2026-12-12の4体（cfo・cmo・cpo・clo）は採用画の部位を動かした待機・思考・調査ループと、Flow Omni 1.2 Flashの周回動画を使った60コマ。背面は推定。
+- 旧版の `<id>-turn.heic` はKling 2.6の周回動画から作った（背面はAIの推定。MonetとTalosの裏の飾りも生成物）。Monet（無検閲）は2026-11-08採用素材。
 - 元の動画と採用画はStudio作品「LAAアプリ｜社員マスコット」（`cf51462f-250f-413b-9f6e-b41540841fec`）にある。
 
 ## 薬用石鹸（soap）の採用素材

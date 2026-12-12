@@ -117,17 +117,16 @@ struct LAAWorkSessionLauncher: View {
         NavigationStack {
             Form {
                 if !pendingRequests.isEmpty {
-                    pendingSection
+                    pendingSection.listRowBackground(LAAColor.surface)
                 }
-                projectSection
-                modelSection
-                requestSection
+                projectSection.listRowBackground(LAAColor.surface)
+                modelSection.listRowBackground(LAAColor.surface)
+                requestSection.listRowBackground(LAAColor.surface)
             }
             .disabled(starting || resolving || device == nil)
             .safeAreaInset(edge: .bottom, spacing: 0) { startBar }
             .scrollContentBackground(.hidden)
             .background(LAAColor.background)
-            .listRowBackground(LAAColor.surface)
             .laaTextStyle(.body)
             .foregroundStyle(LAAColor.text)
             .tint(LAAColor.link)
