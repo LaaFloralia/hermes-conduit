@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { resolvePaseoBin } from '../config.mjs';
 import { BridgeError } from '../errors.mjs';
+import { supportsPersistent } from './features.mjs';
 import { providerAvailability, withAvailability } from './availability.mjs';
 import { entranceProfiles, workRoute } from './entrance-profiles.mjs';
 import { geminiApiOverrideActive } from './gemini-api-override.mjs';
@@ -249,6 +250,7 @@ function pickerOptions(table, availability) {
       const onHold = table.pools?.[profile.pool]?.status === 'on_hold';
       choices.push(withAvailability({ id, label: table.models[model].label ?? modelId, provider,
         model: wire, effort, fast: fastSupported(provider, modelId),
+        ...(supportsPersistent(provider, wire) ? { persistent: true } : {}),
         ...(billing ? { billing } : {}),
         ...(uncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
         ...(declaredNonCommercial ? { nonCommercial: true } : {}),
@@ -353,6 +355,7 @@ export function sessionOptionsFrom(table, availability = null) {
         model: wireModel(profile.harness, model.modelId ?? profile.model),
         effort: profile.effort,
         fast: fastSupported(profile.harness, model.modelId),
+        ...(supportsPersistent(profile.harness, model.modelId) ? { persistent: true } : {}),
         ...(paidRoute(profile) ? { metered: true } : {}),
       }, availability?.(profile.harness) ?? null);
     });
