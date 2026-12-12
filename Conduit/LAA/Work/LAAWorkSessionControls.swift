@@ -154,11 +154,13 @@ struct LAAWorkSessionControls: View {
     private func pickers(_ modelText: String, name: String, effort: String) -> some View {
         LAAModelEffortPickers(
             harness: harness,
-            model: currentModel, provider: session.observed?.provider, effort: effort, name: name,
+            model: currentModel, provider: session.observed?.provider, effort: session.persistent == true ? nil : effort,
+            name: name,
             current: observing, attention: mismatch != nil, changingModel: (changing && changingWhat == .model) || session.modelSwitch != nil,
-            changingEffort: changing && changingWhat != .model, effortFixed: choices.count < 2, identifier: "work.session",
+            changingEffort: changing && changingWhat != .model, effortFixed: session.persistent == true || choices.count < 2, identifier: "work.session",
             modelValueSuffix: mismatch.map { "、依頼 " + $0.requested },
             modelHint: modelLock ?? "Change Model", effortHint: effortLock ?? "Change Effort",
+            placeholder: session.persistent == true ? "∞" : nil,
             menuKey: [String(describing: harnessGroups), chosen?.id ?? "", currentGroup?.id ?? "", currentEffort ?? "",
                       String(describing: choices), "\(canChangeEffort)", mismatch?.requested ?? "", mismatch?.running ?? "",
                       String(describing: choices.map(offered)), String(describing: harnessGroups.flatMap(\.models).map { targetProfile($0)?.id ?? "" })]

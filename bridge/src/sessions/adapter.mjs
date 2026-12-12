@@ -68,6 +68,7 @@ const ERROR_MAP = new Map(Object.entries({
   operation_failed: [503, 'delegation_failed', true],
   unsupported_mode: [400, 'profile_unsupported'],
   fast_unsupported: [400, 'profile_unsupported'],
+  persistent_unsupported: [400, 'profile_unsupported'],
   // The engine cannot run this provider now (a Dot whose contract ended, Muse before its
   // contract, or a newly added model not yet loaded by the running engine); the model list
   // carries the reason, so the app should refresh instead of looping on a generic 503.
@@ -182,7 +183,7 @@ export function personalAgentAdapter({
     // names its own sessions so the daemon does not show "laa-bridge" as the
     // owner. The wrapper leaves it out of the request digest, so a title change
     // is not a different request.
-    create({ requestId, profile, cwd, task, title, mode, fast, plainPrompt, ownerSignature = null, confidential = false, role = null, images }) {
+    create({ requestId, profile, cwd, task, title, mode, fast, persistent, plainPrompt, ownerSignature = null, confidential = false, role = null, images }) {
       return call('create', {
         requestId,
         profile,
@@ -194,6 +195,7 @@ export function personalAgentAdapter({
         ...(images?.length ? { images } : {}),
         ...(mode === undefined ? {} : { mode }),
         ...(fast === true ? { fast } : {}),
+        ...(persistent === true ? { persistent } : {}),
         ...(confidential === true ? { confidential: true } : {}),
         ...(typeof role === 'string' && role ? { role } : {}),
       });

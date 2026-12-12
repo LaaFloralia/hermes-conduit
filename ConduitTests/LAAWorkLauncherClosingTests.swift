@@ -4,6 +4,21 @@ import XCTest
 
 /// New Session closes itself after a confirmed start (owner, 2026-12-10).
 final class LAAWorkLauncherClosingTests: XCTestCase {
+    func testPersistentRequiresBothExactAstraAndCapablePiBridge() throws {
+        func supports(_ provider: String, _ model: String, advertised: Bool = true) throws -> Bool {
+            var fields: [String: Any] = ["id": "p", "label": "A", "provider": provider, "model": model,
+                                         "effort": "high", "fast": true]
+            if advertised { fields["persistent"] = true }
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            return try JSONDecoder().decode(LAAWorkSessionOptions.Profile.self, from: data).supportsPersistent
+        }
+        XCTAssertTrue(try supports("pi", "gpt-6.3-astra"))
+        XCTAssertFalse(try supports("pi", "gpt-6.3-astra", advertised: false))
+        XCTAssertFalse(try supports("pi", "gpt-6.2-astra"))
+        XCTAssertFalse(try supports("pi-openai-api", "gpt-6.3-astra"))
+        XCTAssertFalse(try supports("pi-google", "gemini-4-neon"))
+    }
+
     func testConfirmedStartClosesAtOnceAndOnlyOnce() {
         var closing = LAAWorkLauncherClosing()
         XCTAssertTrue(closing.requestClose())

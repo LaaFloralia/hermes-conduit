@@ -659,6 +659,45 @@ test('fastValue reads the Claude toggle and the Codex speed select, and nothing 
   assert.equal(fastValue(undefined), null);
 });
 
+test('Pi Persistent is fixed on both legacy and native engines, never inferred for a different model', async () => {
+  for (const native of [true, false]) {
+    const f = fixture({ serverFeatures: { laaWork: true, piPersistent: native } });
+    Object.assign(f.rows[0], { provider: 'pi', harness: 'pi', model: 'gpt-6.3-astra', engine: 'laa-work',
+      features: native ? [{ type: 'toggle', id: 'persistent', value: true }] : [], labels: { 'laa.pi-persistent': '1' } });
+    const row = (await f.daemon.list())[0];
+    assert.equal(row.features[0].id, 'persistent');
+    assert.equal(fastValue(row.features), null);
+    await assert.rejects(f.daemon.setFast('parent', true), { code: 'fast_unsupported' });
+    f.rows[0].model = 'gpt-6.2-astra'; f.rows[0].features = [];
+    assert.equal((await f.daemon.list())[0].features.some(x => x.id === 'persistent'), false);
+  }
+});
+
+test('Persistent is opt in, participates in the request identity and rejects conflicting settings', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'astra-launch-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const calls = [];
+  const current = { id: 'astra-high', provider: 'pi', model: 'gpt-6.3-astra', effort: 'high', fast: true, persistent: true };
+  const profiles = [current, { ...current, id: 'old-high', model: 'gpt-6.2-astra' }];
+  const adapter = { origin: 'laa-bridge', async create(params) {
+    calls.push(params); return { sessionId: 'agent-' + calls.length, requested: { ...current, profile: current.id } };
+  } };
+  const service = createSessionService({ sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }), adapter,
+    choices: () => ({ profiles, defaultProfile: current.id }), findWorkspace: async () => null, notify: async () => {}, outboxPollMs: 0 });
+  t.after(() => service.close());
+  const launch = patch => service.createSession({ deviceId: 'dev_1', owner: true,
+    body: { requestId: 'req-astra', profile: current.id, prompt: 'hello', persistent: true, ...patch } });
+  for (const bad of [{ fast: true }, { effort: 'max' }, { profile: 'old-high' }, { persistent: 'true' }]) {
+    await assert.rejects(launch(bad), error => error.status === 400 || ['persistent_unsupported','payload_invalid'].includes(error.code));
+  }
+  assert.equal(calls.length, 0);
+  const { session } = await launch({});
+  assert.equal(session.persistent, true); assert.equal(calls[0].persistent, true);
+  await assert.rejects(launch({ persistent: false }));
+  await assert.rejects(service.updateSession({ id: session.id, body: { effort: 'max' } }), { code: 'persistent_fixed' });
+  await launch({ persistent: undefined, requestId: 'req-astra-off' });
+  assert.equal(calls.length, 2); assert.equal(calls[1].persistent, undefined);
+});
+
 test('Pi on a rolling Work upgrade: list, detail and change agree without retry or interruption', async () => {
   const f = fixture({ serverFeatures: { laaWork: true } });
   Object.assign(f.rows[0], { provider: 'pi', harness: 'pi', model: 'gpt-6.3-astra', engine: 'laa-work', features: [], labels: { 'laa.pi-fast': '1' } });
