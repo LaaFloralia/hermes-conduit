@@ -42,7 +42,7 @@ test('local prewarm is authenticated, strict, loopback-only and does not await t
   const read = await bridge.token(['sessions:read']);
   assert.equal((await bridge.request(path, { method: 'POST', token: read, body: {} })).status, 403);
   assert.equal((await bridge.request(endpoint, { token: read })).status, 200);
-  for (const bad of [[], { profile: 1 }, { profile: 'laa-cos' }, { profile: 'laa-monet-uncensored' },
+  for (const bad of [[], {}, { callId: 'dial-1' }, { profile: 1 }, { profile: 'laa-cos' }, { profile: 'laa-monet-uncensored' },
     { voiceSlot: 'default' }, { voiceSlot: 'cos' }, { voiceSlot: 'monet-dots' }, { voiceSlot: '../cto' },
     { profile: 'laa-cto', voiceSlot: 'monet' }, { callId: '/x' }, { callId: 'x'.repeat(65) },
     { text: 'x' }, { audio: 'x' }, { path: 'x' }, { url: 'http://example.test' }]) {

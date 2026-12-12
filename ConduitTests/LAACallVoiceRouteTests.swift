@@ -428,6 +428,16 @@ final class LAACallVoiceRouteTests: XCTestCase {
         output.armFirstReplyAudio()
         try output.play(Data([1, 0]), sampleRate: 24_000)
         XCTAssertEqual(count, 2)
+        // Shared single-response stream: transcript advancing past acknowledgement unblocks substantive audio.
+        output.resetForCall()
+        output.beginAcknowledgement(text: "承知しました。")
+        output.armFirstReplyAudio()
+        output.noteTranscriptDelta("承知しました。")
+        try output.play(Data([1, 0]), sampleRate: 24_000)
+        XCTAssertEqual(count, 2)
+        output.noteTranscriptDelta("結論です。")
+        try output.play(Data([1, 0]), sampleRate: 24_000)
+        XCTAssertEqual(count, 3)
     }
 
     func testCallStartTraceMarksForHaruAndLocalLiveContainNoContent() async throws {

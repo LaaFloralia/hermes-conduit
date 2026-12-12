@@ -73,6 +73,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
     private var expiryTask: Task<Void, Never>?
     private var suppressionTask: Task<Void, Never>?
     private var sessionEpoch: UInt64 = 0
+    private var latestConnectEpoch: UInt64 = 0
 
     init(
         grantProvider: HaruGrantProviding,
@@ -107,6 +108,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
         guard state == .idle || state == .stopped else { return }
         sessionEpoch &+= 1
         let epoch = sessionEpoch
+        latestConnectEpoch = epoch
         hasAttemptedMidCallRecovery = false
         hasLoggedFirstAudio = false
         issuedGrant = false
@@ -214,7 +216,9 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
                     strict: requestStrict
                 )
                 guard !Task.isCancelled, sessionEpoch == epoch else {
-                    triggerBestEffortDisconnect()
+                    if latestConnectEpoch == epoch {
+                        triggerBestEffortDisconnect()
+                    }
                     return
                 }
                 issuedGrant = true

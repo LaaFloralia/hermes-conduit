@@ -59,6 +59,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
     var onTurnsDropped: (@MainActor () -> Void)?
     var onSpeechInterrupted: (@MainActor () -> Void)?
     var onSpeechResponseDone: (@MainActor () -> Void)?
+    var onSpeechTranscriptDelta: (@MainActor (_ text: String) -> Void)?
     var onTransportLost: (@MainActor () -> Void)?
     /// What the server says once the call is ready, already resolved from
     /// the user's greeting setting; nil or blank says nothing. Spoken as the readiness check's
@@ -522,7 +523,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
             if readinessResponseOpen { return }
             responseHadTranscript = false
         case .responseDone:
-            onSpeechResponseDone?()
+            if !readinessResponseOpen { onSpeechResponseDone?() }
             guard readinessResponseOpen else { return }
             readinessResponseOpen = false
             readinessResponseEnding = true
@@ -536,7 +537,10 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
             break
         case .outputTranscriptDone(let text):
             if readinessResponseOpen { return }
-            if !responseHadTranscript { onEvent?(.outputTranscription(text)) }
+            if !responseHadTranscript {
+                onSpeechTranscriptDelta?(text)
+                onEvent?(.outputTranscription(text))
+            }
         case .inputTranscriptSnapshot(_, let text, let stage):
             // The server sends each utterance's transcript once, when it is
             // done; a draft one marks in progress is replaced by it.
@@ -552,7 +556,10 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
                 }
             }
             if case .interrupted = event { onSpeechInterrupted?() }
-            if case .outputTranscription = event { responseHadTranscript = true }
+            if case .outputTranscription(let text) = event {
+                responseHadTranscript = true
+                onSpeechTranscriptDelta?(text)
+            }
             onEvent?(event)
         }
     }

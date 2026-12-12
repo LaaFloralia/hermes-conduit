@@ -839,6 +839,29 @@ final class HaruLiveVoiceTests: XCTestCase {
         XCTAssertTrue(stalledSocket.closed)
     }
 
+    func testDelayedStaleGrantAfterReplacementStartDoesNotRevokeNewGrant() async throws {
+        let provider = FakeHaruGrantProvider()
+        provider.grantDelay = .milliseconds(160)
+        let session = HaruLiveSession(
+            grantProvider: provider,
+            allowedRelayHosts: { ["relay.example.test"] },
+            makeSocket: { _, _ in FakeHaruSocket() },
+            handshakeTimeout: .milliseconds(40),
+            grantAllowance: .milliseconds(10)
+        )
+        var failures: [HaruFailureKind] = []
+        session.onFatalFailure = { failures.append($0) }
+        session.start()
+        try await waitUntil { failures == [.handshakeTimeout] }
+        session.stop()
+        // Replacement call starts before the first call's slow grant request finishes.
+        provider.grantDelay = .seconds(5)
+        session.start()
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(provider.disconnectCount, 0)
+        session.stop()
+    }
+
     private func waitUntil(timeout: Duration = .seconds(2), _ predicate: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {

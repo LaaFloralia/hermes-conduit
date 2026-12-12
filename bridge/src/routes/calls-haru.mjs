@@ -711,7 +711,10 @@ export function haruCallRoutes({
           // Busy guard (B5): never silently rotate out an active call unless takeover === true.
           if (!takeover) {
             const liveStatus = await adapter.status({ fresh: true }).catch(() => null);
-            if (liveStatus?.clientConnected === true) {
+            if (!liveStatus || liveStatus.reason === 'runtime_unreachable') {
+              throw new BridgeError(503, 'haru_unavailable', 'Haru voice runtime status is unavailable', { retryable: true });
+            }
+            if (liveStatus.clientConnected === true) {
               throw new BridgeError(409, 'haru_busy', 'Another Haru voice call is already active', { retryable: false });
             }
           }

@@ -4299,16 +4299,17 @@ final class AppState: ObservableObject {
         return client.laaHasVoicePrepare ? task : nil
     }
 
+    private static let laaAllowedPrewarmTraceReasons: Set<String> = [
+        "running", "in_flight", "session_not_found", "history_changed", "images", "mcp",
+        "context_too_large", "model_switch_pending", "voice_route_not_laa_agy",
+        "provider_not_configured", "prepare_unsupported", "unsupported_request",
+        "no_ready_account", "busy", "not_ready", "closed", "timeout", "failed",
+    ]
+
     private static func laaSanitizedTraceToken(_ raw: String?) -> String? {
         guard let raw else { return nil }
-        let allowed = raw.unicodeScalars.filter {
-            ($0.value >= 0x30 && $0.value <= 0x39)
-                || ($0.value >= 0x41 && $0.value <= 0x5A)
-                || ($0.value >= 0x61 && $0.value <= 0x7A)
-                || $0 == "_" || $0 == "-"
-        }
-        let token = String(String.UnicodeScalarView(allowed.prefix(40)))
-        return token.isEmpty ? nil : token
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return laaAllowedPrewarmTraceReasons.contains(normalized) ? normalized : "skipped"
     }
     #endif
 
@@ -5480,12 +5481,13 @@ final class AppState: ObservableObject {
                 }
                 session.onSpeechInterrupted = { turns.suppressProgress(); tracedOutput.cancelTurn() }
                 session.onSpeechResponseDone = { tracedOutput.responseEnded() }
+                session.onSpeechTranscriptDelta = { tracedOutput.noteTranscriptDelta($0) }
                 // Live > Local: the host's fast model answers, and its
                 // tool calls run here as Grok Live's do.
                 session.agentSetup = { [weak self] in self?.localLiveAgentSetup() }
                 session.onTurnsDropped = { turns.dropTurn() }
                 turns.onProgress = { LiveCallTrace.shared.mark(.progressCue) }
-                turns.onAcknowledgement = { tracedOutput.beginAcknowledgement() }
+                turns.onAcknowledgement = { text in tracedOutput.beginAcknowledgement(text: text) }
                 turns.onReplyDelta = {
                     if !loggedFirstReplyDelta {
                         loggedFirstReplyDelta = true

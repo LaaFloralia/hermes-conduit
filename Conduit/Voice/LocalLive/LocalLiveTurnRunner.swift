@@ -97,7 +97,7 @@ final class LocalLiveTurnRunner {
     var onDone: (@MainActor (_ turnID: String) -> Void)?
     var onReplyDelta: (@MainActor () -> Void)?
     var onProgress: (@MainActor () -> Void)?
-    var onAcknowledgement: (@MainActor () -> Void)?
+    var onAcknowledgement: (@MainActor (_ text: String) -> Void)?
     /// Puts what a reply wrote to be seen on the call's screen; false when
     /// there's no screen to put it on.
     var onVisual: (@MainActor (_ markdown: String) -> Bool)?
@@ -725,7 +725,7 @@ final class LocalLiveTurnRunner {
     private func acknowledge(_ text: String, to turnID: String, generation: Int) {
         guard generation == self.generation, turn?.id == turnID else { return }
         suppressProgress()
-        onAcknowledgement?()
+        onAcknowledgement?(text)
         onDelta?(turnID, text + "\n")
         endedLine = true
     }

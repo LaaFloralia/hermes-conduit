@@ -261,6 +261,17 @@ test('haru connect enforces busy guard (409), host pinning, voice slots, and cli
   assert.equal(busyRes.body.error.code, 'haru_busy');
   assert.equal(busy.calls.some((c) => Array.isArray(c) && c[0] === 'connectGrant'), false);
 
+  // Unknown / unreachable status fails closed with 503 haru_unavailable without rotating when takeover is false
+  const unreachableAdapter = fakeAdapter({ available: true });
+  unreachableAdapter.adapter.status = async () => ({ ok: false, available: false, clientConnected: false, reason: 'runtime_unreachable' });
+  const unreachableBridge = await startBridge({ calls: paths, haruCalls: { adapter: unreachableAdapter.adapter } });
+  t.after(() => unreachableBridge.close());
+  const unreachableTok = await unreachableBridge.token(['sessions:read', 'sessions:write']);
+  const unreachableRes = await unreachableBridge.request('/v1/calls/haru/connect', { method: 'POST', token: unreachableTok, body: { voiceSlot: 'cto' } });
+  assert.equal(unreachableRes.status, 503);
+  assert.equal(unreachableRes.body.error.code, 'haru_unavailable');
+  assert.equal(unreachableAdapter.calls.some((c) => Array.isArray(c) && c[0] === 'connectGrant'), false);
+
   // Explicit takeover=true passes kick=true and returns pinned grant with selected custom voiceSlot + strict:true
   const takeRes = await bridge.request('/v1/calls/haru/connect', {
     method: 'POST', token: writeToken, body: { takeover: true, voiceSlot: 'cto' },

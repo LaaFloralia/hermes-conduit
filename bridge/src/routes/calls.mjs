@@ -130,7 +130,8 @@ export function localPrewarmRoute({ prewarmPort = process.env.LAA_LOCAL_PREWARM_
       if (!body || typeof body !== 'object' || Array.isArray(body)
           || Object.entries(body).some(([key, value]) => !WARM_FIELDS.has(key) || typeof value !== 'string')) throw invalid();
       const { profile, voiceSlot, callId } = body;
-      if ((profile !== undefined && (!profile.startsWith('laa-') || !LOCAL_SLOTS.has(profile.slice(4))))
+      if ((profile === undefined && voiceSlot === undefined)
+          || (profile !== undefined && (!profile.startsWith('laa-') || !LOCAL_SLOTS.has(profile.slice(4))))
           || (voiceSlot !== undefined && (!LOCAL_SLOTS.has(voiceSlot) || (profile && profile !== `laa-${voiceSlot}`)))
           || (callId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(callId))) throw invalid();
       if (Number.isInteger(port) && port > 0 && port <= 65535) {

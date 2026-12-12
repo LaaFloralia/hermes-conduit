@@ -188,6 +188,7 @@ final class LAALocalLiveTracingOutput: GeminiLiveAudioOutput {
     private var replyAudioArmed = false
     private var loggedFirstReplyAudio = false
     private var awaitingAcknowledgementEnd = false
+    private var acknowledgementRemainingChars: Int?
 
     init(
         wrapping wrapped: GeminiLiveAudioOutput,
@@ -206,13 +207,39 @@ final class LAALocalLiveTracingOutput: GeminiLiveAudioOutput {
         replyAudioArmed = false
         loggedFirstReplyAudio = false
         awaitingAcknowledgementEnd = false
+        acknowledgementRemainingChars = nil
     }
 
-    func beginAcknowledgement() { awaitingAcknowledgementEnd = true }
-    func responseEnded() { awaitingAcknowledgementEnd = false }
+    func beginAcknowledgement(text: String? = nil) {
+        awaitingAcknowledgementEnd = true
+        if let text {
+            let count = text.filter { !$0.isWhitespace }.count
+            acknowledgementRemainingChars = count > 0 ? count : nil
+        } else {
+            acknowledgementRemainingChars = nil
+        }
+    }
+
+    func noteTranscriptDelta(_ delta: String) {
+        guard awaitingAcknowledgementEnd, let remaining = acknowledgementRemainingChars else { return }
+        let next = remaining - delta.filter { !$0.isWhitespace }.count
+        if next < 0 {
+            awaitingAcknowledgementEnd = false
+            acknowledgementRemainingChars = nil
+        } else {
+            acknowledgementRemainingChars = next
+        }
+    }
+
+    func responseEnded() {
+        awaitingAcknowledgementEnd = false
+        acknowledgementRemainingChars = nil
+    }
+
     func cancelTurn() {
         replyAudioArmed = false
         awaitingAcknowledgementEnd = false
+        acknowledgementRemainingChars = nil
     }
 
     func armFirstReplyAudio() {
