@@ -37,7 +37,7 @@ import { ownerText, readConversation } from './history.mjs';
 import { readFirstPrompt } from './first-prompt.mjs';
 import { settleLocalImages } from './local-images.mjs';
 import { daemonSessionID, snapshot } from './daemon.mjs';
-import { PIN_LABEL, collectPinnedSets, hasPinnedInTree, isManualSession, isPinnedLabel } from './pin-guard.mjs';
+import { PIN_LABEL, collectPinnedSets, hasPinnedInTree, isPinnedLabel } from './pin-guard.mjs';
 import { pendingChanged } from './store.mjs';
 import { KEEP_SENT, MAX_ATTEMPTS, MAX_QUEUED, nextQueued, outboxEntries, queuedEntries, readiness as outboxReadiness } from './outbox.mjs';
 import { fastAvailable, fastValue, persistentValue, supportsPersistent } from './features.mjs';
@@ -1654,10 +1654,6 @@ export function createSessionService({
     const { pinnedWorkspaceIds, pinnedAgentIds } = collectPinnedSets(allRows);
     const archiving = archived !== undefined && Boolean(existing.archivedAt || existing.daemonArchivedAt) !== archived;
     const tree = archived === true ? sessionTree(existing) : [existing];
-    const manualRows = tree.filter(isManualSession);
-    if (archived === true && !owner && manualRows.length) {
-      throw conflict('owner_session', 'a manually created New Session stays open after review');
-    }
     const ownerConfirmedUnpinArchive = owner === true && archived === true && unpinForArchive === true;
     const treeIds = new Set(tree.map((row) => row.id));
     const { pinnedWorkspaceIds: otherPinnedWorkspaceIds, pinnedAgentIds: otherPinnedAgentIds } = ownerConfirmedUnpinArchive
@@ -1685,7 +1681,6 @@ export function createSessionService({
         await daemon.archive(delegateIds, {
           protectedWorkspaceIds: otherPinnedWorkspaceIds,
           protectedAgentIds: otherPinnedAgentIds,
-          ...(owner && manualRows.length ? { ownerArchiveIds: new Set(manualRows.map((row) => row.delegate?.sessionId)) } : {}),
           ...(ownerConfirmedUnpinArchive ? { allowUnpinAgentIds: new Set(delegateIds) } : {}),
         });
       } else if (existing.daemonArchivedAt) {

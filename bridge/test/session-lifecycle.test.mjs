@@ -17,24 +17,27 @@ test('sessionDisposition: never archives on self-report, continuous, residual, o
   assert.equal(unrev.action, 'review_required');
   assert.equal(unrev.reason, 'unreviewed_done_slip');
 
-  // Only a reviewed staff return can close. A reviewed manual conversation stays writable.
+  // Both staff and unpinned manual sessions archive after independent Veritas verification;
+  // ordinary unreturned manual conversations stay open, and pinned/busy sessions stay protected.
   const accepted = { slipText: DONE_SLIP, hasVerifiedVerdict: true };
   assert.equal(sessionDisposition(base, accepted).action, 'review_required');
   const reviewed = { ...accepted, hasReviewerVerdict: true };
   const manual = { ...base, createdBy: 'dev_owner' };
   assert.equal(sessionDisposition(manual).action, 'keep');
-  assert.equal(sessionDisposition(manual, reviewed).action, 'keep');
-  assert.equal(sessionDisposition(manual, reviewed).reason, 'owner_session_reviewed');
+  assert.equal(sessionDisposition(manual, reviewed).action, 'archive');
+  assert.equal(sessionDisposition(manual, reviewed).reason, 'verified_closure');
   assert.equal(sessionDisposition(manual, { ...reviewed, hasReviewerVerdict: false }).action, 'review_required');
   assert.equal(sessionDisposition(manual, { slipText: '【完了】照合済み' }).action, 'review_required');
-  for (const changes of [{ favorite: true }, { queued: 1 }, { phase: 'waiting_capacity' }, { pending: { count: 1 } }]) {
+  assert.equal(sessionDisposition(manual, { ...reviewed, slipText: '【完了】照合済み' }).action, 'archive');
+  assert.equal(sessionDisposition(manual, { ...reviewed, slipText: '【残件】未確認あり' }).action, 'review_required');
+  for (const changes of [{ favorite: true }, { labels: { 'laa.pinned': 'true' } }, { queued: 1 }, { phase: 'waiting_capacity' }, { pending: { count: 1 } }]) {
     assert.equal(sessionDisposition({ ...manual, ...changes }, reviewed).action, 'keep');
   }
   for (const requestId of ['task-123', 'orch-123']) {
     assert.equal(sessionDisposition({ ...manual, requestId }, reviewed).action, 'archive');
   }
   assert.equal(sessionDisposition({ ...manual, manualSession: false }, reviewed).action, 'archive');
-  assert.equal(sessionDisposition({ ...base, manualSession: true }, reviewed).action, 'keep');
+  assert.equal(sessionDisposition({ ...base, manualSession: true }, reviewed).action, 'archive');
   const verified = sessionDisposition(base, reviewed);
   assert.equal(verified.action, 'archive');
   assert.equal(verified.reason, 'verified_closure');

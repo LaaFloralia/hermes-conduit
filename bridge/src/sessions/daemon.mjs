@@ -7,7 +7,6 @@ import { resolveWorkClient } from '../config.mjs';
 import { BridgeError, badRequest, conflict } from '../errors.mjs';
 import { fastTarget, fastValue, supportsPersistent } from './features.mjs';
 import { PIN_LABEL, isPinnedLabel } from './pin-guard.mjs';
-import { signWorkOrigin } from './work-origin.mjs';
 
 export async function connectDaemon() {
   const { connectToDaemon } = await import(pathToFileURL(resolveWorkClient()).href);
@@ -248,7 +247,7 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
     /// and archiving this exact tree (`allowUnpinAgentIds`). Even then, running
     /// checks run BEFORE any pin is cleared, and workspaces shared with another
     /// pinned session outside the tree are never unpinned or archived.
-    archive: (ids, { protectedWorkspaceIds = null, protectedAgentIds = null, allowUnpinAgentIds = null, ownerArchiveIds = null } = {}) => call(async (c) => {
+    archive: (ids, { protectedWorkspaceIds = null, protectedAgentIds = null, allowUnpinAgentIds = null } = {}) => call(async (c) => {
       const agents = await directory(c);
       const workspaces = await activeWorkspaces(c);
       const pinnedWorkspaceIds = new Set(workspaces
@@ -306,9 +305,7 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       }
       for (const a of rows) {
         if (!a.archivedAt && !(await agent(c, a.id)).archivedAt) {
-          if (ownerArchiveIds?.has(a.id)) {
-            await c.archiveAgent(a.id, { archiveOrigin: signWorkOrigin({ agentId: a.id, archive: true }) });
-          } else await c.archiveAgent(a.id);
+          await c.archiveAgent(a.id);
         }
       }
       const remaining = await directory(c);
