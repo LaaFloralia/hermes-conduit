@@ -1,5 +1,6 @@
 // Local operator commands use the same locked records and validators as HTTP.
 // No app token, project body or attachment path is carried in argv.
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { resolveStateDir } from './config.mjs';
@@ -20,6 +21,9 @@ export const PROJECTS_USAGE = `laa-bridge projects assign <project name|id> <Wor
   laa-bridge projects lock <project name|id> <req_id> [--reason <text>] [--json]
   laa-bridge projects approve <project name|id> <req_id> --owner-instruction <text> [--unlock] [--json]  trusted Monet runner only
   laa-bridge projects unlock <project name|id> <req_id> --owner-instruction <text> [--json]  trusted Monet runner only
+  laa-bridge projects accept <project name|id> <req_id> [--file <json|->] [--accept-all] [--complete] [--note <text>] [--verified-by <id>] [--json]  trusted Monet runner only
+  laa-bridge projects withdraw <project name|id> <req_id> [--reason <text>] [--file <json|->] [--json]  trusted Monet runner only
+  laa-bridge projects batch <project name|id> [--file <json|->] [--json]  trusted Monet runner only
   laa-bridge projects sessions [--json]      export Work session project membership
   laa-bridge projects report <project-id> --request-id <id> [--json]  trusted Monet runner only
   laa-bridge projects rpc                 read an internal project-tool request from stdin`;
@@ -54,10 +58,23 @@ async function readInput() {
   throw badRequest('payload_invalid', 'expected a JSON object');
 }
 
+async function readJsonFileOrStdin(filePath, input) {
+  if (filePath === undefined || filePath === '-') return await input();
+  let raw;
+  try { raw = readFileSync(filePath); } catch { throw badRequest('input_unreadable', 'the input file cannot be read'); }
+  if (raw.length > 65_536) throw badRequest('payload_oversize', 'project input exceeds 64 KiB');
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch { /* Error contains no input. */ }
+  throw badRequest('payload_invalid', 'expected a JSON object');
+}
+
 export async function projectsCommand(positional, flags, { stateDir = resolveStateDir(), input = readInput, post = monetPost } = {}) {
-  const [command, target, sessionId] = positional;
+  const [command, target, sessionId, extra] = positional;
   try {
     if (flags.help) { console.log(PROJECTS_USAGE); return 0; }
+    if (extra !== undefined) throw badRequest('project_operation_invalid', PROJECTS_USAGE);
     if (command === 'report') {
       if (sessionId !== undefined || !/^prj_[0-9a-f]{12}$/.test(target ?? '') || typeof flags['request-id'] !== 'string'
         || Object.keys(flags).some((flag) => !['request-id', 'json'].includes(flag))) throw badRequest('project_operation_invalid', PROJECTS_USAGE);
@@ -75,6 +92,52 @@ export async function projectsCommand(positional, flags, { stateDir = resolveSta
         action,
         ownerInstruction: flags['owner-instruction'],
       });
+      console.log(JSON.stringify({ ok: true, data }));
+      return 0;
+    }
+    if (command === 'accept') {
+      const allowed = ['file', 'accept-all', 'complete', 'note', 'verified-by', 'reason', 'json'];
+      if (!target || !REQUIREMENT_ID.test(sessionId ?? '') || Object.keys(flags).some((flag) => !allowed.includes(flag))) {
+        throw badRequest('project_operation_invalid', PROJECTS_USAGE);
+      }
+      const projects = createProjectStore({ file: join(stateDir, 'projects.json') });
+      const project = resolveProject(projects, target);
+      const body = flags.file !== undefined
+        ? await readJsonFileOrStdin(flags.file, input)
+        : {
+          ...(flags['accept-all'] === true ? { acceptAll: true } : {}),
+          ...(flags.complete === true ? { complete: true } : {}),
+          ...(flags.note !== undefined ? { note: flags.note } : {}),
+          ...(flags['verified-by'] !== undefined ? { verifiedBy: flags['verified-by'] } : {}),
+          ...(flags.reason !== undefined ? { reason: flags.reason } : {}),
+        };
+      const data = await post(`/v1/monet/projects/${project.id}/requirements/${sessionId}/acceptance`, body);
+      console.log(JSON.stringify({ ok: true, data }));
+      return 0;
+    }
+    if (command === 'withdraw') {
+      const allowed = ['file', 'reason', 'json'];
+      if (!target || !REQUIREMENT_ID.test(sessionId ?? '') || Object.keys(flags).some((flag) => !allowed.includes(flag))) {
+        throw badRequest('project_operation_invalid', PROJECTS_USAGE);
+      }
+      const projects = createProjectStore({ file: join(stateDir, 'projects.json') });
+      const project = resolveProject(projects, target);
+      const body = flags.file !== undefined
+        ? await readJsonFileOrStdin(flags.file, input)
+        : { ...(flags.reason !== undefined ? { reason: flags.reason } : {}) };
+      const data = await post(`/v1/monet/projects/${project.id}/requirements/${sessionId}/withdraw`, body);
+      console.log(JSON.stringify({ ok: true, data }));
+      return 0;
+    }
+    if (command === 'batch') {
+      const allowed = ['file', 'json'];
+      if (!target || sessionId !== undefined || Object.keys(flags).some((flag) => !allowed.includes(flag))) {
+        throw badRequest('project_operation_invalid', PROJECTS_USAGE);
+      }
+      const projects = createProjectStore({ file: join(stateDir, 'projects.json') });
+      const project = resolveProject(projects, target);
+      const body = await readJsonFileOrStdin(flags.file, input);
+      const data = await post(`/v1/monet/projects/${project.id}/requirements/batch`, body);
       console.log(JSON.stringify({ ok: true, data }));
       return 0;
     }

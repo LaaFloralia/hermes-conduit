@@ -15,7 +15,7 @@ const DESIGN_FIELDS = ['acceptance', 'design', 'flowId'];
 const DESIGN_AUTHORS = new Set(['monet', 'bridge']);
 // Owner-approval start lock: a locked & unapproved requirement cannot start a Session
 // or requirement flow. AI/agent callers may lock a requirement, never unlock or approve it.
-const APPROVAL_FIELDS = ['requiresOwnerApproval', 'ownerApprovalState', 'ownerApprovedAt', 'ownerApprovedBy', 'ownerApprovalNote', 'approvalReason'];
+export const APPROVAL_FIELDS = ['requiresOwnerApproval', 'ownerApprovalState', 'ownerApprovedAt', 'ownerApprovedBy', 'ownerApprovalNote', 'approvalReason'];
 const OWNER_APPROVAL_STATES = new Set(['none', 'pending', 'approved']);
 const APPROVAL_AUTHORS = new Set(['owner', 'owner_instruction']);
 export const FLOW_ID = /^flw_[0-9a-f]{12}$/;
@@ -188,6 +188,63 @@ export function parseAcceptance(raw) {
   });
   if (new Set(items.map((item) => item.id)).size !== items.length) throw badRequest('payload_invalid', 'acceptance ids must be distinct');
   return items;
+}
+
+// Merge Monet status updates into a requirement's existing acceptance items, preserving each item's
+// text, check, and origin verbatim. Unknown IDs fail closed instead of inventing criteria.
+export function mergeAcceptanceUpdates(current = [], { acceptance, acceptAll = false, defaultNote = null, iso } = {}) {
+  const list = Array.isArray(current) ? current : [];
+  if (acceptAll !== undefined && typeof acceptAll !== 'boolean') {
+    throw badRequest('payload_invalid', 'acceptAll must be a boolean');
+  }
+  if (acceptAll && acceptance !== undefined) {
+    throw badRequest('payload_invalid', 'specify either acceptance or acceptAll, not both');
+  }
+  if (defaultNote !== null && defaultNote !== undefined && !oneLine(defaultNote, 200)) {
+    throw new BridgeError(422, 'requirement_note_invalid', 'note must be a single line of at most 200 characters');
+  }
+  if (acceptAll) {
+    if (!list.length) return null;
+    return list.map((item) => ({
+      ...item,
+      status: 'passed',
+      note: defaultNote ?? item.note ?? null,
+      checkedAt: iso,
+    }));
+  }
+  if (!Array.isArray(acceptance) || !acceptance.length || acceptance.length > MAX_ACCEPTANCE) {
+    throw badRequest('payload_invalid', `acceptance must be a non-empty array of at most ${MAX_ACCEPTANCE} updates`);
+  }
+  const byId = new Map();
+  for (const entry of acceptance) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw badRequest('payload_invalid', 'each acceptance update must be an object');
+    }
+    if (Object.keys(entry).some((key) => !['id', 'status', 'note'].includes(key))) {
+      throw badRequest('payload_invalid', 'acceptance updates only accept id, status and note');
+    }
+    if (typeof entry.id !== 'string' || !/^[A-Za-z0-9_-]{1,24}$/.test(entry.id)) {
+      throw badRequest('payload_invalid', 'each acceptance update needs an id of 1-24 letters, digits, _ or -');
+    }
+    if (byId.has(entry.id)) throw badRequest('payload_invalid', 'acceptance update ids must be distinct');
+    const st = entry.status ?? 'passed';
+    if (!ACCEPTANCE_STATES.has(st)) throw badRequest('payload_invalid', 'acceptance status is open, passed or failed');
+    if (entry.note !== undefined && entry.note !== null && !oneLine(entry.note, 200)) {
+      throw new BridgeError(422, 'requirement_note_invalid', 'acceptance note must be a single line of at most 200 characters');
+    }
+    byId.set(entry.id, { status: st, note: entry.note });
+  }
+  const known = new Set(list.map((item) => item.id));
+  const unknown = [...byId.keys()].filter((id) => !known.has(id));
+  if (unknown.length) {
+    throw new BridgeError(400, 'acceptance_id_unknown', `unknown acceptance ids: ${unknown.join(', ')}`, { details: { unknown } });
+  }
+  return list.map((item) => {
+    const update = byId.get(item.id);
+    if (!update) return item;
+    const nextNote = update.note !== undefined ? update.note : (defaultNote ?? item.note ?? null);
+    return { ...item, status: update.status, note: nextNote, checkedAt: iso };
+  });
 }
 
 function parseDesign(raw) {
@@ -458,7 +515,7 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     if (body.sessionIds !== undefined) next.sessionIds = sessionIds(body.sessionIds, belongs);
     const merged = { ...item, ...next };
     if (author !== 'owner' && isOwnerApprovalBlocked(merged)) {
-      if (next.status === 'in_progress') assertOwnerApprovalUnlocked(merged);
+      if (next.status === 'in_progress' || next.status === 'completed' || next.acceptance !== undefined) assertOwnerApprovalUnlocked(merged);
       if (next.sessionIds !== undefined) {
         const existingSessions = new Set(item.sessionIds ?? []);
         if (next.sessionIds.some((sid) => !existingSessions.has(sid))) assertOwnerApprovalUnlocked(merged);

@@ -16,6 +16,13 @@ export async function monetPost(path, body) {
   const response = await send(path, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const result = await response.json();
-  if (!response.ok) throw new BridgeError(response.status, result.error?.code ?? 'monet_operation_failed', result.error?.message ?? 'Monet operation failed');
+  if (!response.ok) {
+    throw new BridgeError(
+      response.status,
+      result.error?.code ?? 'monet_operation_failed',
+      result.error?.message ?? 'Monet operation failed',
+      result.error?.details ? { details: result.error.details } : {},
+    );
+  }
   return result.data;
 }

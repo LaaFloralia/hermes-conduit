@@ -36,7 +36,7 @@ import { createStateFile } from '../store/sqlite-store.mjs';
 import { projectRefItem } from '../refs/items.mjs';
 import { conditionalJson } from './etag.mjs';
 
-import { changeRequirement, isOwnerApprovalBlocked, parseProgressNote, projectRequirements } from './project-requirements.mjs';
+import { APPROVAL_FIELDS, assertOwnerApprovalUnlocked, changeRequirement, isOwnerApprovalBlocked, isVerifier, mergeAcceptanceUpdates, parseProgressNote, projectRequirements, REQUIREMENT_ID, validVerificationNote } from './project-requirements.mjs';
 import { monetAuthorizer } from './monet.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
 
@@ -170,14 +170,28 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
   const releasesReservation = (error) => error?.writeStarted === false;
   const authorizeMonet = monetAuthorizer(monetTokenHash);
   const auditFile = projects.file ? join(dirname(projects.file), 'owner-approval-audit.jsonl') : null;
-  function writeApprovalAudit(entry) {
-    if (!auditFile) return;
+  const monetAuditFile = projects.file ? join(dirname(projects.file), 'monet-requirement-audit.jsonl') : null;
+  function writeAuditLine(file, entry) {
+    if (!file) return;
     try {
-      mkdirSync(dirname(auditFile), { recursive: true, mode: 0o700 });
-      appendFileSync(auditFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
-      chmodSync(auditFile, 0o600);
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+      chmodSync(file, 0o600);
     } catch { /* Best effort; state write already committed. */ }
   }
+  const writeApprovalAudit = (entry) => writeAuditLine(auditFile, entry);
+  const writeMonetRequirementAudit = (entry) => writeAuditLine(monetAuditFile, entry);
+  const requirementSnapshot = (row) => row ? {
+    status: row.status ?? null,
+    flowId: row.flowId ?? null,
+    requiresOwnerApproval: row.requiresOwnerApproval === true,
+    ownerApprovalState: row.ownerApprovalState ?? (row.requiresOwnerApproval === true ? 'pending' : 'none'),
+    acceptance: Array.isArray(row.acceptance)
+      ? row.acceptance.map((item) => ({ id: item.id, status: item.status }))
+      : [],
+    verifiedBy: row.verifiedBy ?? null,
+    verifiedAt: row.verifiedAt ?? null,
+  } : null;
   const approvalSnapshot = (row) => row ? {
     requiresOwnerApproval: row.requiresOwnerApproval === true,
     ownerApprovalState: row.ownerApprovalState ?? (row.requiresOwnerApproval === true ? 'pending' : 'none'),
@@ -615,6 +629,380 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
     };
   }
 
+  function rejectApprovalLockFields(body) {
+    if (body && typeof body === 'object' && APPROVAL_FIELDS.some((key) => body[key] !== undefined)) {
+      throw new BridgeError(
+        403,
+        'owner_approval_unlock_forbidden',
+        'only the owner or an explicit owner-authorized approval path may approve or unlock a locked requirement',
+      );
+    }
+  }
+
+  function applyMonetAcceptOp(record, { requirementId, body, iso, membership }) {
+    rejectApprovalLockFields(body);
+    const allowedKeys = ['acceptance', 'acceptAll', 'complete', 'verifiedBy', 'note', 'details', 'evidence', 'deliverables', 'requestId', 'reason'];
+    if (!Object.keys(body).length || Object.keys(body).some((key) => !allowedKeys.includes(key))) {
+      throw badRequest('payload_invalid', `expected fields: ${allowedKeys.join(', ')}`);
+    }
+    if (body.acceptAll !== true && body.acceptance === undefined) {
+      throw badRequest('payload_invalid', 'acceptance or acceptAll:true is required');
+    }
+    if (body.complete !== undefined && typeof body.complete !== 'boolean') {
+      throw badRequest('payload_invalid', 'complete must be a boolean');
+    }
+    if (body.reason !== undefined && body.reason !== null) {
+      if (typeof body.reason !== 'string' || !body.reason.trim() || Buffer.byteLength(body.reason, 'utf8') > 600 || body.reason.includes('\0')) {
+        throw badRequest('payload_invalid', 'reason must be text up to 600 bytes');
+      }
+    }
+    if (body.note !== undefined && body.note !== null) {
+      if (!validVerificationNote(body.note)) {
+        throw new BridgeError(422, 'requirement_note_invalid', 'note must be a single line of at most 200 characters');
+      }
+      assertOwnerSurface(body.note, 'note');
+    }
+    if (Array.isArray(body.acceptance)) {
+      for (const entry of body.acceptance) {
+        if (entry && typeof entry === 'object' && typeof entry.note === 'string' && entry.note.trim()) {
+          assertOwnerSurface(entry.note, 'note');
+        }
+      }
+    }
+    if (typeof body.details === 'string' && body.details.trim()) {
+      assertOwnerSurface(body.details, 'details');
+    }
+    const beforeRow = projectRequirements(record).find((row) => row.id === requirementId);
+    if (!beforeRow) throw notFound('requirement not found');
+    assertOwnerApprovalUnlocked(beforeRow);
+    const before = requirementSnapshot(beforeRow);
+    const mergedAcceptance = mergeAcceptanceUpdates(beforeRow.acceptance, {
+      acceptance: body.acceptance,
+      acceptAll: body.acceptAll === true,
+      defaultNote: body.note ?? null,
+      iso,
+    });
+    if (mergedAcceptance === null) {
+      if (beforeRow.flowId) {
+        throw new BridgeError(422, 'acceptance_missing', 'flow requirements need acceptance items before completion');
+      }
+      throw badRequest('acceptance_empty', 'requirement has no acceptance items to pass');
+    }
+    const updateBody = { acceptance: mergedAcceptance };
+    if (body.complete === true) {
+      const verifiedBy = body.verifiedBy ?? 'monet';
+      if (!isVerifier(verifiedBy)) {
+        throw new BridgeError(422, 'requirement_verifier_invalid', 'verifiedBy must be monet, reviewer or a Bridge session ID');
+      }
+      if (!validVerificationNote(body.note)) {
+        throw new BridgeError(422, 'requirement_verification_required', 'completed requires verifiedBy and note');
+      }
+      updateBody.status = 'completed';
+      updateBody.verifiedBy = verifiedBy;
+      updateBody.note = body.note;
+    } else {
+      if (body.verifiedBy !== undefined) updateBody.verifiedBy = body.verifiedBy;
+      if (body.note !== undefined) updateBody.note = body.note;
+    }
+    for (const key of ['details', 'evidence', 'deliverables', 'requestId']) {
+      if (body[key] !== undefined) updateBody[key] = body[key];
+    }
+    const changed = changeRequirement(record, {
+      action: 'update',
+      id: requirementId,
+      body: updateBody,
+      iso,
+      author: 'monet',
+      belongs: (id) => membership.get(id) === record.id,
+    });
+    const afterRow = projectRequirements(record).find((row) => row.id === requirementId);
+    return {
+      changed,
+      requirement: structuredClone(afterRow),
+      audit: {
+        at: iso,
+        projectId: record.id,
+        requirementId,
+        route: 'monet_requirement_acceptance',
+        author: 'monet',
+        complete: body.complete === true,
+        reason: typeof body.reason === 'string' ? body.reason.trim() : null,
+        before,
+        after: requirementSnapshot(afterRow),
+      },
+    };
+  }
+
+  function applyMonetWithdrawOp(record, { requirementId, body, iso, membership }) {
+    rejectApprovalLockFields(body);
+    const allowedKeys = ['reason'];
+    if (!Object.keys(body).length || Object.keys(body).some((key) => !allowedKeys.includes(key))) {
+      throw badRequest('payload_invalid', 'expected field: reason');
+    }
+    if (typeof body.reason !== 'string' || !body.reason.trim() || Buffer.byteLength(body.reason, 'utf8') > 800 || body.reason.includes('\0')) {
+      throw badRequest('payload_invalid', 'reason must be non-empty text up to 800 bytes');
+    }
+    const reason = body.reason.trim();
+    assertOwnerSurface(reason, 'reason');
+    const beforeRow = projectRequirements(record).find((row) => row.id === requirementId);
+    if (!beforeRow) throw notFound('requirement not found');
+    const before = requirementSnapshot(beforeRow);
+    const changed = changeRequirement(record, {
+      action: 'withdraw',
+      id: requirementId,
+      body: { reason },
+      iso,
+      author: 'monet',
+      belongs: (id) => membership.get(id) === record.id,
+    });
+    return {
+      changed,
+      requirementId,
+      withdrawnAt: iso,
+      audit: {
+        at: iso,
+        projectId: record.id,
+        requirementId,
+        route: 'monet_requirement_withdraw',
+        author: 'monet',
+        reason,
+        before,
+        after: { status: 'withdrawn', withdrawnAt: iso },
+      },
+    };
+  }
+
+  // Trusted Monet-only single acceptance pass/completion route.
+  function monetRequirementAcceptance({ req, rawBody, params }) {
+    authorizeMonet(req);
+    let updated;
+    let outcome;
+    try {
+      const current = requireProject(params[0]);
+      const body = parseObjectBody(rawBody);
+      const iso = new Date(now()).toISOString();
+      const membership = sessionMembership();
+      updated = projects.mutate((all) => {
+        const record = all[current.id];
+        if (!record) throw notFound('project not found');
+        if (record.archivedAt) throw conflict('project_archived', 'restore the project before changing requirements');
+        outcome = applyMonetAcceptOp(record, { requirementId: params[1], body, iso, membership });
+        if (outcome.changed) {
+          record.version += 1;
+          record.updatedAt = iso;
+          record.updatedBy = 'monet';
+        }
+        return record;
+      });
+    } catch (error) {
+      if (error instanceof BridgeError) throw markBeforeWrite(error);
+      throw error;
+    }
+    writeMonetRequirementAudit(outcome.audit);
+    return {
+      status: 200,
+      data: {
+        project: decorate(detail(updated)),
+        requirement: outcome.requirement,
+        changed: outcome.changed,
+        auditLogged: true,
+      },
+      headers: { etag: etagFor(updated.version) },
+    };
+  }
+
+  // Trusted Monet-only single non-locked duplicate/flow/acceptance withdrawal route.
+  function monetRequirementWithdraw({ req, rawBody, params }) {
+    authorizeMonet(req);
+    let updated;
+    let outcome;
+    try {
+      const current = requireProject(params[0]);
+      const body = parseObjectBody(rawBody);
+      const iso = new Date(now()).toISOString();
+      const membership = sessionMembership();
+      updated = projects.mutate((all) => {
+        const record = all[current.id];
+        if (!record) throw notFound('project not found');
+        if (record.archivedAt) throw conflict('project_archived', 'restore the project before changing requirements');
+        outcome = applyMonetWithdrawOp(record, { requirementId: params[1], body, iso, membership });
+        if (outcome.changed) {
+          record.version += 1;
+          record.updatedAt = iso;
+          record.updatedBy = 'monet';
+        }
+        return record;
+      });
+    } catch (error) {
+      if (error instanceof BridgeError) throw markBeforeWrite(error);
+      throw error;
+    }
+    writeMonetRequirementAudit(outcome.audit);
+    return {
+      status: 200,
+      data: {
+        project: decorate(detail(updated)),
+        requirementId: outcome.requirementId,
+        withdrawnAt: outcome.withdrawnAt,
+        changed: outcome.changed,
+        auditLogged: true,
+      },
+      headers: { etag: etagFor(updated.version) },
+    };
+  }
+
+  // Trusted Monet-only batch acceptance/withdrawal route (atomic by default).
+  function monetRequirementBatch({ req, rawBody, params }) {
+    authorizeMonet(req);
+    let updated;
+    let batchId;
+    let atomic;
+    let results = [];
+    const auditEntries = [];
+    try {
+      const current = requireProject(params[0]);
+      const body = parseObjectBody(rawBody);
+      rejectApprovalLockFields(body);
+      const allowedTop = ['operations', 'atomic'];
+      if (!Object.keys(body).length || Object.keys(body).some((key) => !allowedTop.includes(key))) {
+        throw badRequest('payload_invalid', 'expected fields: operations, optional atomic');
+      }
+      atomic = body.atomic === undefined ? true : body.atomic;
+      if (typeof atomic !== 'boolean') throw badRequest('payload_invalid', 'atomic must be a boolean');
+      if (!Array.isArray(body.operations) || !body.operations.length || body.operations.length > 50) {
+        throw badRequest('payload_invalid', 'operations must be a non-empty array of 1-50 items');
+      }
+      const seenReqIds = new Set();
+      const normalized = body.operations.map((rawOp, index) => {
+        if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) {
+          throw badRequest('payload_invalid', `operation[${index}] must be an object`);
+        }
+        rejectApprovalLockFields(rawOp);
+        const { op, requirementId, ...opBody } = rawOp;
+        if (!['accept', 'withdraw'].includes(op)) {
+          throw badRequest('payload_invalid', `operation[${index}].op must be accept or withdraw`);
+        }
+        if (typeof requirementId !== 'string' || !REQUIREMENT_ID.test(requirementId)) {
+          throw badRequest('payload_invalid', `operation[${index}].requirementId is invalid`);
+        }
+        if (seenReqIds.has(requirementId)) {
+          throw badRequest('payload_invalid', `duplicate requirementId in batch: ${requirementId}`);
+        }
+        seenReqIds.add(requirementId);
+        return { index, op, requirementId, body: opBody };
+      });
+
+      const iso = new Date(now()).toISOString();
+      batchId = `bat_${randomBytes(6).toString('hex')}`;
+      const membership = sessionMembership();
+      updated = projects.mutate((all) => {
+        const record = all[current.id];
+        if (!record) throw notFound('project not found');
+        if (record.archivedAt) throw conflict('project_archived', 'restore the project before changing requirements');
+        let anyChanged = false;
+        if (atomic) {
+          const working = structuredClone(record);
+          const stagedResults = [];
+          const stagedAudits = [];
+          for (const item of normalized) {
+            try {
+              const out = item.op === 'accept'
+                ? applyMonetAcceptOp(working, { requirementId: item.requirementId, body: item.body, iso, membership })
+                : applyMonetWithdrawOp(working, { requirementId: item.requirementId, body: item.body, iso, membership });
+              if (out.changed) anyChanged = true;
+              stagedAudits.push({ ...out.audit, batchId, batchIndex: item.index, atomic: true });
+              stagedResults.push({
+                index: item.index,
+                op: item.op,
+                requirementId: item.requirementId,
+                ok: true,
+                changed: out.changed,
+                ...(item.op === 'accept' ? { status: out.requirement?.status ?? null } : { withdrawnAt: out.withdrawnAt }),
+              });
+            } catch (error) {
+              if (error instanceof BridgeError) {
+                throw new BridgeError(error.status, error.code, error.message, {
+                  retryable: error.retryable,
+                  details: { ...(error.details ?? {}), index: item.index, op: item.op, requirementId: item.requirementId },
+                });
+              }
+              throw error;
+            }
+          }
+          record.requirements = working.requirements;
+          if (working.requirementDenominatorLog !== undefined) {
+            record.requirementDenominatorLog = working.requirementDenominatorLog;
+          }
+          results = stagedResults;
+          auditEntries.push(...stagedAudits);
+        } else {
+          for (const item of normalized) {
+            const working = structuredClone(record);
+            try {
+              const out = item.op === 'accept'
+                ? applyMonetAcceptOp(working, { requirementId: item.requirementId, body: item.body, iso, membership })
+                : applyMonetWithdrawOp(working, { requirementId: item.requirementId, body: item.body, iso, membership });
+              record.requirements = working.requirements;
+              if (working.requirementDenominatorLog !== undefined) {
+                record.requirementDenominatorLog = working.requirementDenominatorLog;
+              }
+              if (out.changed) anyChanged = true;
+              auditEntries.push({ ...out.audit, batchId, batchIndex: item.index, atomic: false });
+              results.push({
+                index: item.index,
+                op: item.op,
+                requirementId: item.requirementId,
+                ok: true,
+                changed: out.changed,
+                ...(item.op === 'accept' ? { status: out.requirement?.status ?? null } : { withdrawnAt: out.withdrawnAt }),
+              });
+            } catch (error) {
+              if (!(error instanceof BridgeError)) throw error;
+              results.push({
+                index: item.index,
+                op: item.op,
+                requirementId: item.requirementId,
+                ok: false,
+                status: error.status,
+                error: error.code,
+                message: error.message,
+                ...(error.details ? { details: error.details } : {}),
+              });
+            }
+          }
+        }
+        if (anyChanged) {
+          record.version += 1;
+          record.updatedAt = iso;
+          record.updatedBy = 'monet';
+        }
+        return record;
+      });
+    } catch (error) {
+      if (error instanceof BridgeError) throw markBeforeWrite(error);
+      throw error;
+    }
+    for (const entry of auditEntries) writeMonetRequirementAudit(entry);
+    const succeededCount = results.filter((row) => row.ok).length;
+    const failedCount = results.length - succeededCount;
+    const changedCount = results.filter((row) => row.ok && row.changed).length;
+    return {
+      status: 200,
+      data: {
+        project: decorate(detail(updated)),
+        batchId,
+        atomic,
+        total: results.length,
+        succeededCount,
+        failedCount,
+        changedCount,
+        results,
+        auditLogged: auditEntries.length > 0,
+      },
+      headers: { etag: etagFor(updated.version) },
+    };
+  }
+
   function addFile({ device, rawBody, params }) {
     let current;
     let name;
@@ -714,6 +1102,27 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       auth: false,
       bodyLimit: 8192,
       handler: monetOwnerApproval,
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/monet\/projects\/(prj_[0-9a-f]{12})\/requirements\/(req_[0-9a-f]{12})\/acceptance$/,
+      auth: false,
+      bodyLimit: 16384,
+      handler: monetRequirementAcceptance,
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/monet\/projects\/(prj_[0-9a-f]{12})\/requirements\/(req_[0-9a-f]{12})\/withdraw$/,
+      auth: false,
+      bodyLimit: 8192,
+      handler: monetRequirementWithdraw,
+    },
+    {
+      method: 'POST',
+      pattern: /^\/v1\/monet\/projects\/(prj_[0-9a-f]{12})\/requirements\/batch$/,
+      auth: false,
+      bodyLimit: 65536,
+      handler: monetRequirementBatch,
     },
     { method: 'GET', path: '/v1/projects', auth: true, scope: 'sessions:read', handler: list },
     {
