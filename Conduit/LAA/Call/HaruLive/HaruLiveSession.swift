@@ -136,7 +136,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
         issuedGrantToken = nil
         purgeLocalState()
         state = .stopped
-        if shouldDisconnect {
+        if shouldDisconnect, Self.latestConnectIDByScope[connectScopeKey] == connectInstanceID {
             triggerBestEffortDisconnect(expectedToken: disconnectToken)
         }
     }
@@ -536,11 +536,13 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
         guard sessionEpoch == epoch else { return }
         sessionEpoch &+= 1
         let shouldDisconnect = issuedGrant
+        let disconnectToken = issuedGrantToken
+        issuedGrantToken = nil
         purgeLocalState()
         onFatalFailure?(kind)
         state = .failed(kind.rawValue)
-        if shouldDisconnect {
-            triggerBestEffortDisconnect()
+        if shouldDisconnect, Self.latestConnectIDByScope[connectScopeKey] == connectInstanceID {
+            triggerBestEffortDisconnect(expectedToken: disconnectToken)
         }
     }
 

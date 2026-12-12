@@ -283,7 +283,7 @@ export function createHaruCliAdapter({
     const stopped = !st.session || st.stopped === true;
     const relayOk = cli.relay_http === 200 && relay?.ok === true;
     const hasClientConnected = typeof relay?.client_connected === 'boolean';
-    const relayOccupancyKnown = stopped ? true : (relayOk && hasClientConnected);
+    const relayOccupancyKnown = relayOk && hasClientConnected;
     const originConnected = !stopped && relayOk && relay?.origin_connected === true;
     const expiresAtMs = Number(st.expires_at_ms || 0);
     const expiresAt = expiresAtMs > 0 ? new Date(expiresAtMs).toISOString() : null;
@@ -325,7 +325,7 @@ export function createHaruCliAdapter({
       gpu,
       voiceLang,
       originConnected,
-      clientConnected: stopped ? false : (relayOccupancyKnown ? relay.client_connected : null),
+      clientConnected: relayOccupancyKnown ? relay.client_connected : null,
       relayOccupancyKnown,
       relayRegion,
       expiresAt,
@@ -723,7 +723,7 @@ export function haruCallRoutes({
           // Busy guard (B5): never silently rotate out an active call unless takeover === true.
           if (!takeover) {
             const liveStatus = await adapter.status({ fresh: true }).catch(() => null);
-            if (!liveStatus || liveStatus.reason === 'runtime_unreachable' || liveStatus.reason === 'relay_unreachable'
+            if (!liveStatus || liveStatus.state !== 'ready' || liveStatus.reason === 'runtime_unreachable' || liveStatus.reason === 'relay_unreachable'
                 || liveStatus.relayOccupancyKnown === false || typeof liveStatus.clientConnected !== 'boolean') {
               throw new BridgeError(503, 'haru_unavailable', 'Haru voice runtime status is unavailable', { retryable: true });
             }
@@ -793,17 +793,17 @@ export function haruCallRoutes({
           throw badRequest('invalid_haru_disconnect_request', 'expectedToken must be a non-empty string');
         }
         return serializeMutation(async () => {
-          if (body.expectedToken !== undefined && lastIssuedGrantTokenHash && hashToken(body.expectedToken) !== lastIssuedGrantTokenHash) {
-            log?.({ level: 'info', event: 'haru_stale_disconnect_ignored' });
+          if (body.expectedToken !== undefined && (!lastIssuedGrantTokenHash || hashToken(body.expectedToken) !== lastIssuedGrantTokenHash)) {
+            log?.({ level: 'info', event: 'haru_stale_disconnect_ignored', knownOwner: Boolean(lastIssuedGrantTokenHash) });
             return {
               status: 200,
               headers: { 'cache-control': 'no-store' },
               data: {
                 ok: true,
-                active: true,
+                active: Boolean(lastIssuedGrantTokenHash),
                 rotated: false,
                 kicked: false,
-                originConnected: true,
+                originConnected: Boolean(lastIssuedGrantTokenHash),
                 staleIgnored: true,
               },
             };

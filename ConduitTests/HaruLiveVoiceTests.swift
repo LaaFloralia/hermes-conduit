@@ -926,6 +926,68 @@ final class HaruLiveVoiceTests: XCTestCase {
         sessionB.stop()
     }
 
+    func testHandshakeFailureCleanupPassesIssuedTokenAndDoesNotRevokeReplacement() async throws {
+        let tokenA = String(repeating: "e", count: 32) + "." + String(repeating: "F", count: 43)
+        let providerA = FakeHaruGrantProvider()
+        providerA.grants = [.success(FakeHaruGrantProvider.sampleGrant(token: tokenA, voiceSlot: "default", strict: false))]
+        let scope = "fail-scope-\(UUID().uuidString)"
+        let socketA = FakeHaruSocket()
+        let sessionA = HaruLiveSession(
+            grantProvider: providerA,
+            allowedRelayHosts: { ["relay.example.test"] },
+            connectScopeKey: scope,
+            makeSocket: { _, _ in socketA },
+            handshakeTimeout: .milliseconds(50),
+            grantAllowance: .milliseconds(10)
+        )
+        var failuresA: [HaruFailureKind] = []
+        sessionA.onFatalFailure = { failuresA.append($0) }
+        sessionA.start()
+        try await waitUntil { failuresA == [.handshakeTimeout] }
+        try await waitUntil { providerA.disconnectCount == 1 }
+        XCTAssertEqual(providerA.disconnectTokens, [tokenA])
+        sessionA.stop()
+
+        // If replacement session B already claimed the scope before A fails, A does not even issue disconnect.
+        let providerA2 = FakeHaruGrantProvider()
+        providerA2.grants = [.success(FakeHaruGrantProvider.sampleGrant(token: tokenA, voiceSlot: "default", strict: false))]
+        let sessionA2 = HaruLiveSession(
+            grantProvider: providerA2,
+            allowedRelayHosts: { ["relay.example.test"] },
+            connectScopeKey: scope,
+            makeSocket: { _, _ in FakeHaruSocket() },
+            handshakeTimeout: .milliseconds(70),
+            grantAllowance: .milliseconds(10)
+        )
+        let providerB = FakeHaruGrantProvider()
+        let socketB = FakeHaruSocket()
+        socketB.incomingQueue.append(.success(Data(try JSONSerialization.data(withJSONObject: [
+            "type": "setup_ack",
+            "protocol": "laa-haru.v1",
+            "audioInputRate": 16_000,
+            "audioOutputRate": 24_000,
+            "voiceSlot": "default",
+            "strict": false,
+        ]))))
+        let sessionB = HaruLiveSession(
+            grantProvider: providerB,
+            allowedRelayHosts: { ["relay.example.test"] },
+            connectScopeKey: scope,
+            makeSocket: { _, _ in socketB }
+        )
+        var failuresA2: [HaruFailureKind] = []
+        sessionA2.onFatalFailure = { failuresA2.append($0) }
+        sessionA2.start()
+        try await Task.sleep(for: .milliseconds(25))
+        sessionB.start()
+        try await waitUntil { sessionB.state == .ready }
+        try await waitUntil { failuresA2 == [.handshakeTimeout] }
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(providerA2.disconnectCount, 0)
+        XCTAssertEqual(providerB.disconnectCount, 0)
+        sessionB.stop()
+    }
+
     private func waitUntil(timeout: Duration = .seconds(2), _ predicate: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
