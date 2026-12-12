@@ -267,7 +267,8 @@ test('Pre-limit stop enforces Ultra1 90% and Ultra2 80% with zero cross-account 
   assert.equal(blocked.body.error.details.autoFailover, false);
   assert.equal(calls.length, 0);
 
-  // Ultra2 async delegation STILL works cleanly because accounts are statically partitioned!
+  // Ultra2 async delegation STILL works cleanly because accounts are statically partitioned,
+  // and omitting `model` defaults to Gemini 4 Carbon (Task 4 Carbon) on Ultra2!
   const dlg = await bridge.request('/v1/gemini-web/delegations', {
     method: 'POST',
     token,
@@ -275,7 +276,6 @@ test('Pre-limit stop enforces Ultra1 90% and Ultra2 80% with zero cross-account 
     body: {
       kind: 'session-subtask',
       surface: 'task',
-      model: 'carbon',
       dataClass: 'public',
       prompt: 'Benchmark Python 3.11 vs 3.12 public release notes.',
       sessionId: 'ses_parent_01',
@@ -284,10 +284,14 @@ test('Pre-limit stop enforces Ultra1 90% and Ultra2 80% with zero cross-account 
   assert.equal(dlg.status, 202);
   assert.equal(dlg.body.data.delegation.accountId, 'ultra2');
   assert.equal(dlg.body.data.delegation.role, 'routines_and_session_delegation');
+  assert.equal(dlg.body.data.delegation.surface, 'task');
+  assert.equal(dlg.body.data.delegation.model, 'carbon');
+  assert.equal(dlg.body.data.delegation.thinking, null);
   assert.equal(dlg.body.data.delegation.unverified, true);
   assert.equal(dlg.body.data.delegation.writebackAllowed, false);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].account, 'ultra2');
+  assert.equal(calls[0].model, 'carbon');
 
   // Refuses trying to force ultra1 on delegations or ultra2 on chat projects
   const badAcct1 = await bridge.request('/v1/gemini-web/delegations', {
@@ -360,7 +364,7 @@ test('Real laa-gemini-task CLI subprocess contract: enqueue writes valid queue f
   assert.equal(statusRes.status, 200);
   assert.equal(statusRes.body.data.queue.queued, 1);
 
-  // Real CLI also handles Ultra2 async delegation cleanly
+  // Real CLI also handles Ultra2 async delegation cleanly and defaults omitted model to carbon
   const dlg = await bridge.request('/v1/gemini-web/delegations', {
     method: 'POST',
     token,
@@ -368,7 +372,6 @@ test('Real laa-gemini-task CLI subprocess contract: enqueue writes valid queue f
     body: {
       kind: 'session-subtask',
       surface: 'task',
-      model: 'carbon',
       dataClass: 'public',
       prompt: 'Check Debian 12 Python version and list standard library json module docs.',
       sessionId: 'ses_cli_verify',
@@ -376,6 +379,8 @@ test('Real laa-gemini-task CLI subprocess contract: enqueue writes valid queue f
   });
   assert.equal(dlg.status, 202, JSON.stringify(dlg.body));
   assert.equal(dlg.body.data.delegation.accountId, 'ultra2');
+  assert.equal(dlg.body.data.delegation.model, 'carbon');
+  assert.equal(dlg.body.data.delegation.thinking, null);
   const statusRes2 = await bridge.request('/v1/gemini-web/status', { token });
   assert.equal(statusRes2.body.data.queue.queued, 2);
 });
