@@ -77,7 +77,7 @@ export { sessionReadiness as readiness };
 
 export const CHILD_NAME_PREFIX = '子｜';
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
-const PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const PROFILE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const MAX_TEXT_BYTES = 16_384;
 const MAX_NAME_LENGTH = 100;
 const TITLE_MAX_BYTES = 200;
