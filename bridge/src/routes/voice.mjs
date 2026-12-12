@@ -22,13 +22,14 @@ import {
 } from '../voice/worker.mjs';
 
 const DEFAULT_POLISH_MODEL = 'cf-gemma-4-26b-a4b';
-const DEFAULT_SUMMARY_MODEL = 'cf-deepseek-v4.1-flash';
-const TIDY_MODELS = new Set([DEFAULT_POLISH_MODEL, DEFAULT_SUMMARY_MODEL]);
+const DEFAULT_SUMMARY_MODEL = 'cf-gemma-4-26b-a4b';
+const TIDY_MODELS = new Set([DEFAULT_POLISH_MODEL]);
 const SUMMARY_MAX_CHARS = 2000;
 const TRANSCRIBE_MODEL = 'haas-ja-v1.0-q8_0';
 const COLAB_SUMMARY_MODEL = 'colab-gemma-4-26b-a4b';
 const RETIRED_POLISH_MODELS = new Set([
   'gemini-4-hydrogen',
+  'cf-deepseek-v4.1-flash',
   'deepseek-v4.1-flash', 'mac-deepseek', 'mac-haas', 'gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3',
 ]);
 const REPLY_MODEL = /^[a-z0-9.\-]{1,40}$/;

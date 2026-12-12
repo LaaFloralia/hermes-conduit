@@ -79,7 +79,7 @@ test('summary is scoped, bounded, text-only and reaches the summary worker', asy
   const res = await api.request(path, { method: 'POST', token, body: { text: '本文', language: 'ja' } });
   assert.equal(res.status, 200);
   assert.equal(res.body.data.text, 'summary: 本文');
-  assert.equal(res.body.data.model, 'cf-deepseek-v4.1-flash');
+  assert.equal(res.body.data.model, 'cf-gemma-4-26b-a4b');
   assert.deepEqual(api.store.read().idempotency, {});
   for (const body of [{ text: 'あ'.repeat(2001) }, { text: '本文', language: 'en' },
                       { text: '本文', messages: [] }]) {
@@ -141,15 +141,15 @@ test('Colab reaches the worker only for explicitly public summaries', async (t) 
   assert.equal((await submit('polish', {})).status, 400);
   assert.equal((await submit('polish', { publicSummary: true })).status, 400);
   assert.equal((await submit('summarize', { publicSummary: 'true' })).status, 400);
-  assert.equal((await submit('summarize', {})).body.data.model, 'cf-deepseek-v4.1-flash');
+  assert.equal((await submit('summarize', {})).body.data.model, 'cf-gemma-4-26b-a4b');
   assert.equal((await submit('summarize', { publicSummary: true })).body.data.model, model);
-  assert.deepEqual(seen.map(({ model, publicSummary }) => [model, publicSummary]), [['cf-deepseek-v4.1-flash', undefined], [model, true]]);
+  assert.deepEqual(seen.map(({ model, publicSummary }) => [model, publicSummary]), [['cf-gemma-4-26b-a4b', undefined], [model, true]]);
 });
 
 test('explicit Cloudflare ZDR models are accepted on polish and summarize', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker() });
   for (const kind of ['polish', 'summarize']) {
-    for (const model of ['cf-gemma-4-26b-a4b', 'cf-deepseek-v4.1-flash']) {
+    for (const model of ['cf-gemma-4-26b-a4b']) {
       const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
       assert.equal(res.status, 200, `${kind}:${model}`);
       assert.equal(res.body.data.model, model);
@@ -159,8 +159,8 @@ test('explicit Cloudflare ZDR models are accepted on polish and summarize', asyn
 
 test('the retired polish model ids from installed apps reach the worker as the standard engine', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker() });
-  for (const [kind, expected] of [['polish', 'cf-gemma-4-26b-a4b'], ['summarize', 'cf-deepseek-v4.1-flash']]) {
-    for (const model of ['gemini-4-hydrogen', 'gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3', 'deepseek-v4.1-flash', 'mac-haas', 'mac-deepseek']) {
+  for (const [kind, expected] of [['polish', 'cf-gemma-4-26b-a4b'], ['summarize', 'cf-gemma-4-26b-a4b']]) {
+    for (const model of ['gemini-4-hydrogen', 'cf-deepseek-v4.1-flash', 'gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3', 'deepseek-v4.1-flash', 'mac-haas', 'mac-deepseek']) {
       const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
       assert.equal(res.status, 200);
       assert.equal(res.body.data.model, expected);
@@ -221,7 +221,7 @@ test('text routes preserve legacy model labels for missing or malformed reply mo
   const { api, token } = await bridge(t, { worker: withReply({ text: 'sample' }), scopes: ['voice:polish', 'voice:transcribe'] });
   const eachRoute = [
     ['polish', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'cf-gemma-4-26b-a4b'],
-    ['summarize', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'cf-deepseek-v4.1-flash'],
+    ['summarize', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'cf-gemma-4-26b-a4b'],
     ['transcribe', { pcm16: pcm(), sampleRate: 16000 }, 'haas-ja-v1.0-q8_0'],
   ];
   for (const [kind, body, fallback] of eachRoute) {
