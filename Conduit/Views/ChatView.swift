@@ -2167,11 +2167,29 @@ struct SteerMessageContent: View, Equatable {
                 VStack(alignment: .leading, spacing: 8) {
                     ReplyReferenceQuoteCard(quote: reply.quote, onAccentSurface: false,
                                             authorName: reply.isOwnMessage ? AppLocalization.string("You") : nil)
+#if LAA_BUILD
+                    LAAOwnerCollapsibleText(
+                        text: reply.message,
+                        disclosureID: "steer:\(message.id)",
+                        foregroundStyle: LAAColor.text,
+                        accessibilityPrefix: "chat.message.steer"
+                    )
+#else
                     OwnerVerbatimText(text: reply.message)
+#endif
                 }
             } else {
                 // A steer is the owner's words: shown exactly as sent.
+#if LAA_BUILD
+                LAAOwnerCollapsibleText(
+                    text: message.content,
+                    disclosureID: "steer:\(message.id)",
+                    foregroundStyle: LAAColor.text,
+                    accessibilityPrefix: "chat.message.steer"
+                )
+#else
                 OwnerVerbatimText(text: message.content)
+#endif
             }
         }
         .padding(.horizontal, 15)
@@ -2263,6 +2281,17 @@ struct UserMessageContent: View, Equatable {
             if let voice {
                 attachmentViews
                 if !voice.transcript.isEmpty {
+#if LAA_BUILD
+                    LAAOwnerCollapsiblePlainText(
+                        text: voice.transcript,
+                        disclosureID: "voice:\(message.id)",
+                        font: .subheadline,
+                        textStyle: .subheadline,
+                        foregroundStyle: Self.onAccent ? LAAColor.ownBubbleText : Self.ink,
+                        accessibilityPrefix: "chat.message.user"
+                    )
+                    .accessibilityLabel(AppLocalization.string("Transcript: \(voice.transcript)"))
+#else
                     HugsIdealWidth {
                         Text(verbatim: voice.transcript)
                             .font(.subheadline)
@@ -2270,16 +2299,29 @@ struct UserMessageContent: View, Equatable {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .accessibilityLabel(AppLocalization.string("Transcript: \(voice.transcript)"))
+#endif
                 }
             } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 // The text fills the column for its own layout; a sent
                 // bubble fits a short message instead.
                 // The owner's words exactly as sent: every line break and
-                // blank line stays (owner, 2026-11-28).
+                // blank line stays (owner, 2026-11-28). In Hortensia, long
+                // sent messages default to a 1–2 line collapsed preview while
+                // full text remains intact in storage, copy, search, and APIs.
+#if LAA_BUILD
+                LAAOwnerCollapsibleText(
+                    text: text,
+                    disclosureID: message.id,
+                    foregroundStyle: Self.onAccent ? .white : Self.ink,
+                    usesAccentSurface: Self.onAccent,
+                    accessibilityPrefix: "chat.message.user"
+                )
+#else
                 HugsIdealWidth {
                     OwnerVerbatimText(text: text, foregroundStyle: Self.onAccent ? .white : Self.ink,
                                       usesAccentSurface: Self.onAccent)
                 }
+#endif
             }
 
             if voice == nil {

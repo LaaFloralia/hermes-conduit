@@ -49,6 +49,21 @@ enum LAATranscriptMetrics {
         max(1, (column * ownerBubbleShare).rounded(.down))
         #endif
     }
+
+    /// Text width available inside an owner bubble for a given transcript column width.
+    static func ownerBubbleTextWidth(column: CGFloat) -> CGFloat {
+        max(120, ownerBubbleMaxWidth(column: column) - ownerBubblePaddingH * 2)
+    }
+
+    /// Pixel-accurate initial bubble text width before geometry reports, avoiding
+    /// any first-frame flash for default-collapsed sent messages.
+    static var defaultOwnerBubbleTextWidth: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        ownerBubbleTextWidth(column: LAAReadingStyle.macMeasure)
+        #else
+        ownerBubbleTextWidth(column: 357)
+        #endif
+    }
 }
 
 /// Offers its content at most the owner's share of the width it is offered
@@ -254,6 +269,7 @@ struct LAATranscriptOwnerTurn<Content: View>: View {
     var continues = false
     var timestamp: String? = nil
     @ViewBuilder let content: Content
+    @State private var bubbleTextWidth: CGFloat = LAATranscriptMetrics.defaultOwnerBubbleTextWidth
 
     var body: some View {
         VStack(alignment: .trailing, spacing: LAATranscriptMetrics.speakerToProse) {
@@ -266,11 +282,37 @@ struct LAATranscriptOwnerTurn<Content: View>: View {
                 .accessibilityLabel(Text(verbatim: LAAOwnerIdentity.spokenHeader))
                 .accessibilityIdentifier("chat.sender.owner")
             }
-            LAAOwnerBubbleWidth { content }
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            LAAOwnerBubbleWidth {
+                content
+                    .environment(\.laaOwnerBubbleMaxTextWidth, bubbleTextWidth)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.top, continues ? 0 : LAATranscriptMetrics.turnGap - LAATranscriptMetrics.rowGap)
         .frame(maxWidth: .infinity, alignment: .trailing)
+        .modifier(LAAOwnerColumnWidthReader { column in
+            let next = LAATranscriptMetrics.ownerBubbleTextWidth(column: column).rounded(.down)
+            if abs(next - bubbleTextWidth) >= 2 {
+                bubbleTextWidth = next
+            }
+        })
+    }
+}
+
+private struct LAAOwnerColumnWidthReader: ViewModifier {
+    let onChange: (CGFloat) -> Void
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width.rounded(.down)
+            } action: { _, width in
+                guard width > 0, width.isFinite else { return }
+                onChange(width)
+            }
+        } else {
+            content
+        }
     }
 }
 

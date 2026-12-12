@@ -38,6 +38,10 @@ struct GroupChatView: View {
     /// Bumped to build the transcript's scroll view again when SwiftUI left
     /// it blank (GroupRoomFollow.isBlank).
     @State private var transcriptScrollID = 0
+#if LAA_BUILD
+    /// Keeps expanded/collapsed sent message state across LazyVStack recycling.
+    @State private var rowDisclosure = ChatRowDisclosure()
+#endif
     /// The chat text size and style, and a wide window's steps
     /// (`readableChatColumn`): the room's messages draw as a chat's do.
     @AppStorage(ChatTypography.preferenceKey) private var chatTextSizeRaw = ChatTypography.defaultSize.rawValue
@@ -90,6 +94,7 @@ struct GroupChatView: View {
         .laaConversationBackground()
 #if LAA_BUILD
         .environment(\.laaChatDesign, true)
+        .environment(\.chatRowDisclosure, rowDisclosure)
 #endif
         .animation(.easeInOut(duration: 0.2), value: appState.minimisedLiveVoice)
         // Each bot's color, for its name, bubble, tags and "To" chip.
@@ -824,7 +829,7 @@ struct GroupEventRow: View {
         if event.isUserMessage {
 #if LAA_BUILD
             GroupUserBubble(text: event.messageText ?? "", members: members, timestamp: event.createdAt,
-                            continuesRun: continuesRun) {
+                            continuesRun: continuesRun, disclosureID: "room:\(event.id)") {
                 LAAGroupDelivery(eventID: event.id)
             }
 #else
@@ -933,6 +938,8 @@ struct GroupUserBubble<Footer: View>: View {
 #if LAA_BUILD
     /// The previous row is also the owner's: no picture or name again.
     var continuesRun = false
+    /// Stable key for default-collapsed sent message expansion state.
+    var disclosureID: String? = nil
 #endif
     @ViewBuilder let footer: Footer
 
@@ -989,6 +996,15 @@ struct GroupUserBubble<Footer: View>: View {
                     if !ownText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         // The owner's words exactly as sent: every line break
                         // and blank line stays (owner, 2026-11-28).
+#if LAA_BUILD
+                        LAAOwnerCollapsibleText(
+                            text: GroupRoomMentions.refanged(ownText),
+                            disclosureID: disclosureID ?? "room-msg:\(timestamp ?? 0):\(ownText.prefix(32))",
+                            foregroundStyle: Self.ink,
+                            usesAccentSurface: Self.onAccent,
+                            accessibilityPrefix: "room.message.user"
+                        )
+#else
                         HugsIdealWidth {
                             OwnerVerbatimText(
                                 text: GroupRoomMentions.refanged(ownText),
@@ -996,6 +1012,7 @@ struct GroupUserBubble<Footer: View>: View {
                                 usesAccentSurface: Self.onAccent
                             )
                         }
+#endif
                     }
                 }
 #if LAA_BUILD
