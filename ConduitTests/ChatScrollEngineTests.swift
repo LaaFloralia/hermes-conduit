@@ -966,6 +966,25 @@ final class ChatScrollEngineTests: XCTestCase {
 
     // MARK: - Load earlier
 
+    #if LAA_BUILD
+    func testRecentHistoryCapturesTheCurrentBrowsingOffsetAndRefusesAnActiveDrag() {
+        let (engine, surface) = makeEngine()
+        surface.userScroll(to: 500)
+        XCTAssertFalse(engine.prepareRecentHistoryPrepend(sessionKey: keyB))
+        engine.userDragBegan()
+        XCTAssertFalse(engine.prepareRecentHistoryPrepend(sessionKey: keyA))
+        XCTAssertNil(engine.prependAnchor)
+        engine.userDragEnded()
+
+        surface.userScroll(to: 800)
+        XCTAssertTrue(engine.prepareRecentHistoryPrepend(sessionKey: keyA))
+        XCTAssertFalse(engine.prepareRecentHistoryPrepend(sessionKey: keyA), "Do not replace an armed anchor")
+        engine.transcriptChanged(messages: Self.messages(-5..<10), transcriptRevision: 2, viewportTransitionGeneration: 1)
+        surface.layOut(contentHeight: 4600)
+        XCTAssertEqual(surface.contentOffsetY, 1400)
+    }
+    #endif
+
     func testPrependKeepsTheReaderOnTheSameRow() {
         let (engine, surface) = makeEngine()
         surface.userScroll(to: 500)

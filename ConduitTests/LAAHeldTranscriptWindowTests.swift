@@ -17,6 +17,125 @@ final class LAAHeldTranscriptWindowTests: XCTestCase {
     private static let tailSize = 120
     private static let pageSize = 40
 
+    // MARK: - Recent history after layout
+
+    func testRecentHistoryAddsVisibleAllStaffAndRegularRowsAndSurvivesReconnect() async throws {
+        let fixture = RecentHistoryFixture()
+        let refreshedTail = Flag()
+        let harness = try makeHarness(cap: nil, refreshedTail: refreshedTail, recent: fixture)
+        let state = harness.appState
+        let key = try await openForRecentHistory(state)
+        let initialQuery = PersistedTranscriptPagination.tailQuery(offset: 0)
+        XCTAssertEqual(fixture.queries, [initialQuery], "Opening still requests just the 40-row tail")
+        XCTAssertEqual(state.messages.count, 40)
+        let initialIDs = state.messages.map(\.id)
+
+        let allStaff = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
+                               members: [LAAGroup.monet], main: LAAGroup.monet, context: "", sessionID: "stored-a")
+        func visibleRows(in group: LAAGroup?) -> Int {
+            let memo = LAAChatVisibleTargetsMemo()
+            return memo.visibleTargets(revision: state.chatTranscriptRevision, group: group) {
+                ChatMessageScrollTargets.make(for: state.messages)
+            }.count
+        }
+        let staffBefore = visibleRows(in: allStaff)
+        let regularBefore = visibleRows(in: nil)
+        var capturedAnchor = false
+        let landed = await state.prefetchRecentChatHistory(for: key) {
+            capturedAnchor = true
+            XCTAssertEqual(state.messages.map(\.id), initialIDs, "Capture before swapping rows")
+            return true
+        }
+        XCTAssertTrue(landed)
+        XCTAssertTrue(capturedAnchor)
+        XCTAssertEqual(fixture.queries, [initialQuery, PersistedTranscriptPagination.tailQuery(offset: 40, limit: 80)])
+        XCTAssertEqual(state.messages.count, 120)
+        XCTAssertEqual(visibleRows(in: allStaff), staffBefore * 3)
+        XCTAssertEqual(visibleRows(in: nil), regularBefore * 3)
+        XCTAssertEqual(Array(state.messages.suffix(40).map(\.id)), initialIDs)
+        let recentWindow = try XCTUnwrap(state.persistedTranscriptWindow)
+        XCTAssertEqual(recentWindow.nextOffset, 120)
+        XCTAssertEqual(recentWindow.recentHistoryDurableIDs.count, 80)
+        XCTAssertTrue(state.canLoadEarlierMessagesForActiveConversation)
+        XCTAssertFalse(state.canPrefetchRecentChatHistory(for: key))
+
+        refreshedTail.isOn = true
+        harness.coordinator.rememberSession(.dashboard(profile: "default", sessionID: "stored-a"), for: "default")
+        await state.connect(with: HermesConnection(baseUrl: "https://one.example", ticket: "reconcile-ticket"))
+        XCTAssertEqual(fixture.queries, [initialQuery, PersistedTranscriptPagination.tailQuery(offset: 40, limit: 80), initialQuery])
+        XCTAssertEqual(state.messages.map(\.id), (1880..<2020).map(String.init))
+        XCTAssertEqual(state.persistedTranscriptWindow?.recentHistoryDurableIDs.count, 100)
+
+        let explicit = await state.loadEarlierMessages()
+        XCTAssertTrue(explicit, "One manual tap retraces duplicate pages after reconnect and still prepends")
+        XCTAssertEqual(fixture.manualOffsets, [40, 80, 120])
+        XCTAssertEqual(state.messages.map(\.id), (1860..<2020).map(String.init))
+        let didSend = await state.sendMessage("Offline fixture send")
+        XCTAssertTrue(didSend)
+        XCTAssertEqual(fixture.sent, ["runtime-a:Offline fixture send"])
+        XCTAssertEqual(state.messages.last?.content, "Offline fixture send")
+    }
+
+    func testRecentHistoryVetoAndOutOfBudgetResponseLeaveManualPagingAvailable() async throws {
+        let fixture = RecentHistoryFixture()
+        let harness = try makeHarness(recent: fixture)
+        let state = harness.appState
+        let key = try await openForRecentHistory(state)
+        for oversized in [false, true] {
+            fixture.overfull = oversized
+            let landed = await state.prefetchRecentChatHistory(for: key) {
+                XCTAssertFalse(oversized, "Overfull pages must stop before reaching the viewport")
+                return false
+            }
+            XCTAssertFalse(landed)
+            XCTAssertEqual(state.messages.count, 40)
+            XCTAssertEqual(state.persistedTranscriptWindow?.nextOffset, 40)
+            XCTAssertEqual(state.persistedTranscriptWindow?.isLoadingEarlier, false)
+            XCTAssertTrue(state.canLoadEarlierMessagesForActiveConversation)
+        }
+        let manual = await state.loadEarlierMessages()
+        XCTAssertTrue(manual)
+        XCTAssertEqual(fixture.manualOffsets, [40])
+        XCTAssertEqual(state.messages.count, 80)
+    }
+
+    func testRecentHistoryDiscardsResponseAfterTranscriptChangesInFlight() async throws {
+        let fixture = RecentHistoryFixture()
+        let harness = try makeHarness(recent: fixture)
+        let state = harness.appState
+        let key = try await openForRecentHistory(state)
+        fixture.beforeRecentResponse = {
+            // Simulate the optimistic transcript publication of a send while
+            // the speculative history request is suspended.
+            state.messages += [ChatMessage(id: "local-send", role: .user, content: "Sent", timestamp: "now")]
+        }
+        let landed = await state.prefetchRecentChatHistory(for: key) {
+            XCTFail("An obsolete page must not arm the viewport")
+            return true
+        }
+        XCTAssertFalse(landed)
+        XCTAssertEqual(state.messages.count, 41)
+        XCTAssertEqual(state.messages.last?.id, "local-send")
+        XCTAssertEqual(state.persistedTranscriptWindow?.nextOffset, 40)
+        XCTAssertEqual(state.persistedTranscriptWindow?.isLoadingEarlier, false)
+        XCTAssertTrue(state.canLoadEarlierMessagesForActiveConversation)
+    }
+
+    private func openForRecentHistory(_ state: AppState) async throws -> ChatScrollSessionKey {
+        state.isConnected = true
+        let opened = await state.openSession("stored-a")
+        XCTAssertTrue(opened)
+        let key = try XCTUnwrap(state.activeChatScrollSessionIdentity.canonicalSessionKey)
+        state.chatViewportLayoutDidSettle(sessionKey: key, transitionGeneration: state.chatViewportTransitionGeneration,
+                                          transcriptRevision: state.chatTranscriptRevision, renderRevision: 1,
+                                          receivedScopedPreference: true)
+        if let restore = state.chatResumeRestorationRequest {
+            state.completeChatResumeRestoration(generation: restore.generation)
+        }
+        XCTAssertTrue(state.canPrefetchRecentChatHistory(for: key))
+        return key
+    }
+
     // MARK: - 1. Ten older pages stay bounded
 
     func testTenOlderPagesStayBoundedAndKeepTheNewestFetchedPage() async throws {
@@ -214,11 +333,20 @@ final class LAAHeldTranscriptWindowTests: XCTestCase {
         var isOn = false
     }
 
+    private final class RecentHistoryFixture {
+        var queries: [String] = []
+        var manualOffsets: [Int] = []
+        var sent: [String] = []
+        var overfull = false
+        var beforeRecentResponse: (() -> Void)?
+    }
+
     private func makeHarness(
         cap: Int? = PersistedTranscriptPagination.maxHeldRows,
         refreshedTail: Flag? = nil,
         registry: SavedDashboardRegistry? = nil,
-        offlineChatCache: OfflineChatCacheStore? = nil
+        offlineChatCache: OfflineChatCacheStore? = nil,
+        recent: RecentHistoryFixture? = nil
     ) throws -> (appState: AppState, coordinator: ChatResumeCoordinator) {
         let suite = "LAAHeldTranscriptWindowTests.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite),
@@ -238,18 +366,36 @@ final class LAAHeldTranscriptWindowTests: XCTestCase {
                     snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)])
                 )
             },
-            persistedTranscript: { sessionId, _, _ in
+            persistedTranscript: { sessionId, _, query in
                 if sessionId == "stored-b" {
                     return Self.payload(sessionId: "stored-b", rows: Self.rows(5001..<5003), offset: 0, limit: Self.tailSize)
                 }
                 let newest = refreshedTail?.isOn == true ? Self.newestRow + 20 : Self.newestRow
+                if let recent {
+                    recent.queries.append(query)
+                    let items = URLComponents(string: query)?.queryItems ?? []
+                    let limit = Int(items.first { $0.name == "limit" }?.value ?? "") ?? 0
+                    let offset = Int(items.first { $0.name == "offset" }?.value ?? "") ?? 0
+                    let end = newest - offset
+                    let count = limit + (offset > 0 && recent.overfull ? 1 : 0)
+                    if offset > 0 { recent.beforeRecentResponse?() }
+                    return Self.payload(sessionId: sessionId, rows: Self.rows((end - count)..<end, mixed: true),
+                                        offset: offset, limit: limit)
+                }
                 return Self.payload(sessionId: "stored-a", rows: Self.rows((newest - Self.tailSize)..<newest), offset: 0, limit: Self.tailSize)
             },
             loadEarlierTranscriptPage: { _, _, offset in
-                let upper = Self.newestRow - offset
-                return Self.payload(sessionId: "stored-a", rows: Self.rows(max(1, upper - Self.pageSize)..<upper), offset: offset, limit: Self.pageSize)
+                recent?.manualOffsets.append(offset)
+                let newest = recent != nil && refreshedTail?.isOn == true ? Self.newestRow + 20 : Self.newestRow
+                let upper = newest - offset
+                return Self.payload(sessionId: "stored-a", rows: Self.rows(max(1, upper - Self.pageSize)..<upper, mixed: recent != nil),
+                                    offset: offset, limit: Self.pageSize)
             }
         )
+        operations.sendPrompt = { _, id, text in
+            recent?.sent.append("\(id):\(text)")
+            return .accepted
+        }
         operations.connectClient = { _ in }
         operations.loadCatalog = { _, _ in sessions }
         operations.loadProfiles = {}
@@ -291,14 +437,18 @@ final class LAAHeldTranscriptWindowTests: XCTestCase {
         )
     }
 
-    private static func rows(_ range: Range<Int>) -> [[String: Any]] {
+    private static func rows(_ range: Range<Int>, mixed: Bool = false) -> [[String: Any]] {
         range.map { index in
-            [
+            let role = mixed && index % 4 == 2 ? "system" : (index.isMultiple(of: 2) ? "user" : "assistant")
+            var row: [String: Any] = [
                 "id": index,
-                "role": index.isMultiple(of: 2) ? "user" : "assistant",
+                "role": role,
                 "content": "Row \(index)",
                 "timestamp": String(format: "2026-09-01T%02d:%02d:00Z", 10 + (index / 60) % 10, index % 60)
             ]
+            if mixed { row["id"] = String(index) }
+            if mixed && index % 4 == 3 { row["audience"] = "internal" }
+            return row
         }
     }
 

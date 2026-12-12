@@ -727,7 +727,7 @@ test('one turn seen twice (a late or stale row) is not a second return', async (
   assert.equal(h.flows.get(flow.id).packages[0].state, 'running');
 
   // The real second return, reported twice under two keys (e.g., arriving while the first is claimed):
-  // when verified, the package session is auto-archived and the duplicate event is reconciled closed
+  // Monet verifies acceptance; the package waits for Veritas, but the duplicate is still reconciled
   // without wasting a second Monet turn (or returns `superseded` if still live/pinned).
   h.returns(sessionId, SLIP);
   const claimedFirst = (await h.pipeline.claim({ limit: 5, caller: MONET })).events;
@@ -736,7 +736,7 @@ test('one turn seen twice (a late or stale row) is not a second return', async (
   assert.notEqual(dup, null);
   const first = await h.pipeline.applyVerdict(claimedFirst[0].id, verified(['a1']), { caller: MONET });
   assert.equal(first.requirement, 'completed');
-  assert.ok(h.calls.archive.includes(sessionId), 'verified package session must be auto-archived');
+  assert.ok(!h.calls.archive.includes(sessionId), 'Monet verification does not replace independent review');
   const claimedSecond = (await h.pipeline.claim({ limit: 5, caller: MONET })).events;
   assert.equal(claimedSecond.length, 0);
   assert.equal(h.inbox.get(dup.id).state, 'acked');
@@ -1625,15 +1625,21 @@ test('auto-archive gate on inbox verified ack: blocks partial, residual, open re
   };
 
   // Helper: trigger standalone return -> claim -> applyVerdict('verified')
-  const returnAndVerify = async (sid, replyText, note = '実物確認済み') => {
+  const returnAndVerify = async (sid, replyText, note = '実物確認済み', by = 'reviewer') => {
     const ev = h.returns(sid, replyText, { through: pipeline });
     assert.ok(ev, `return event expected for ${sid}`);
     const [claimed] = (await pipeline.claim({ caller: MONET, ids: [ev.id] })).events;
     assert.ok(claimed, `claimed event expected for ${sid}`);
-    await pipeline.applyVerdict(claimed.id, { verdict: 'verified', note }, { caller: MONET });
+    await pipeline.applyVerdict(claimed.id, { verdict: 'verified', note, by }, { caller: MONET });
     return h.inbox.get(ev.id);
   };
   const blockGateFor = (sid) => logs.find((entry) => entry.event === 'flow_session_auto_archive_blocked' && entry.sessionId === sid)?.gate;
+
+  const monetOnly = 'ses_00000000000000fc';
+  addStandalone(monetOnly);
+  await returnAndVerify(monetOnly, SLIP, '受入確認済み', 'monet');
+  assert.equal(blockGateFor(monetOnly), 'review_required');
+  assert.ok(!h.calls.archive.includes(monetOnly));
 
   // (a) RESULT: partial with RESIDUAL -> must NOT archive on verified ack.
   const sidPartial = 'ses_0000000000000001';
@@ -1772,6 +1778,7 @@ test('Veritas (verdict.by="reviewer") completes a flow requirement with verified
   const reqAfter = h.requirementsOf()[0];
   assert.equal(reqAfter.status, 'completed');
   assert.equal(reqAfter.verifiedBy, 'reviewer');
+  assert.equal(h.inbox.get(turn.id).verdict.by, 'reviewer');
   assert.equal(h.flows.get(flow.id).packages[0].state, 'verified');
   assert.ok(h.calls.archive.includes(pkg.sessionId));
 });

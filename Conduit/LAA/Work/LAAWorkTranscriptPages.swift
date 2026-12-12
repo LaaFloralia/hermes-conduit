@@ -13,9 +13,9 @@ enum LAAWorkTranscriptPages {
                                  query: [URLQueryItem(name: "limit", value: String(pageSize))])
     }
 
-    static func olderPath(_ id: String, before: String) -> String {
+    static func olderPath(_ id: String, before: String, limit: Int = pageSize) -> String {
         LAAWorkPresentation.path("/v1/sessions/\(id)/conversation",
-                                 query: [URLQueryItem(name: "limit", value: String(pageSize)),
+                                 query: [URLQueryItem(name: "limit", value: String(limit)),
                                          URLQueryItem(name: "before", value: before)])
     }
 
@@ -26,6 +26,27 @@ enum LAAWorkTranscriptPages {
         /// True once the owner loaded an older page, so the next latest page
         /// is grafted under it rather than replacing it.
         var backfilled: Bool
+        /// A reader's explicit pages must not slide away when a new reply arrives.
+        var automatic = false
+    }
+
+    /// One idle extension, never the foreground fetch or a poll. A stale cursor,
+    /// oversized page or older non-paging server leaves the manual control intact.
+    static func recent(_ page: LAAWorkConversationPage, before anchor: String, onto shown: Shown) -> Shown? {
+        guard shown.canLoadOlder, !shown.backfilled, shown.messages.first?.id == anchor,
+              !shown.messages.isEmpty, shown.messages.count <= pageSize,
+              page.hasOlder != nil, page.compacting != true,
+              page.items.count <= PersistedTranscriptPagination.recentHistoryExtraRows else { return nil }
+        var remaining = PersistedTranscriptPagination.recentHistoryMaxResponseBytes
+        for row in page.items {
+            remaining -= row.text.utf8.count
+            for image in row.images ?? [] { remaining -= image.utf8.count }
+            if remaining < 0 { return nil }
+        }
+        var result = prepend(page.items.filter { $0.role != "tool" }, hasOlder: page.hasOlder, onto: shown)
+        guard result.messages.count > shown.messages.count else { return nil }
+        result.automatic = true
+        return result
     }
 
     /// Lays a freshly read latest page onto what is shown. Older pages the
@@ -40,8 +61,13 @@ enum LAAWorkTranscriptPages {
         }
         if shown.backfilled, let first = page.first,
            let anchor = shown.messages.firstIndex(where: { $0.id == first.id }), anchor > 0 {
-            return Shown(messages: Array(shown.messages[..<anchor]) + page,
-                         canLoadOlder: shown.canLoadOlder, backfilled: true)
+            let limit = pageSize + PersistedTranscriptPagination.recentHistoryExtraRows
+            let start = shown.automatic ? max(0, anchor + page.count - limit) : 0
+            guard start < anchor else {
+                return Shown(messages: page, canLoadOlder: hasOlder, backfilled: false)
+            }
+            return Shown(messages: Array(shown.messages[start..<anchor]) + page,
+                         canLoadOlder: start > 0 || shown.canLoadOlder, backfilled: true, automatic: shown.automatic)
         }
         return Shown(messages: page, canLoadOlder: hasOlder, backfilled: false)
     }

@@ -22,6 +22,17 @@ enum PersistedTranscriptPagination {
     /// Older rows stay available through explicit backfill.
     static let pageSize = 40
 
+    /// LAA Chat can extend the initial 40 rows to 120 after layout, with one
+    /// optional request. Keep these budgets separate from foreground checks,
+    /// delivery verification and manual pagination.
+    static let recentHistoryExtraRows = 80
+    static let recentHistoryMaxResponseBytes = 512 * 1024
+    static let recentHistoryTimeoutMilliseconds = 1_500
+
+    static func recentHistoryLimit(coveredRows: Int, heldRows: Int, cap: Int) -> Int {
+        min(recentHistoryExtraRows, max(0, cap - max(coveredRows, heldRows)))
+    }
+
     /// Most transcript rows held for display at once: the live transcript
     /// plus any detached earlier history. Older rows beyond it stay on the
     /// server and come back through backfill.
@@ -137,7 +148,10 @@ struct PersistedTranscriptWindowState: Equatable {
     /// transcript contains.
     var nextOffset: Int
     var canLoadEarlier: Bool
-    var isLoadingEarlier = false
+    // Identifies the specific in-flight request, including A → B → A with
+    // the same IDs and offset. A replaced window must never accept its page.
+    var earlierRequestID: UUID?
+    var isLoadingEarlier: Bool { earlierRequestID != nil }
     /// The visible transcript starts with rows loaded through backfill.
     /// Explicit state because the reconnect graft must keep preserving that
     /// prefix across REPEATED reconciles, while the network coverage reset
@@ -145,6 +159,9 @@ struct PersistedTranscriptWindowState: Equatable {
     /// backfill prepends; kept by a reconcile that grafts onto the prefix;
     /// cleared when a refreshed tail is authoritative (no safe anchor).
     var hasBackfilledPrefix = false
+    /// Proven persisted IDs retained by the automatic prefix, separate from
+    /// the latest tail's ordering frontier. They are not unconfirmed sends.
+    var recentHistoryDurableIDs: Set<String> = []
     /// Earlier history shown above the live transcript once backfill passed
     /// `maxHeldRows`: chronological, older than every live row (its newest
     /// rows are evicted first, so a gap can sit between it and the live
@@ -223,6 +240,20 @@ enum PersistedTranscriptWindow {
             ids.insert(candidate)
         }
         return ids
+    }
+
+    /// Keep delivery proof for rows actually retained by a refresh, without
+    /// promoting old rows into the newest tail's ordering frontier.
+    static func carryingRecentHistoryProof(
+        from window: PersistedTranscriptWindowState?,
+        held: [ChatMessage],
+        previousTailIDs: Set<String>,
+        refreshedTailIDs: Set<String>
+    ) -> Set<String> {
+        guard let recent = window?.recentHistoryDurableIDs, !recent.isEmpty else { return [] }
+        return Set(held.suffix(PersistedTranscriptPagination.maxHeldRows).lazy.map(\.id).filter { id in
+            !refreshedTailIDs.contains(id) && (recent.contains(id) || previousTailIDs.contains(id))
+        })
     }
 
     /// Prepends an older page onto the loaded transcript, dropping rows the

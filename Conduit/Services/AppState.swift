@@ -83,8 +83,9 @@ struct ChatResumeLifecycleOperations {
     var openSessionWithProfile: (@MainActor (HermesClient, String, Bool, String?) async throws -> SessionResumeResult)?
     /// Seam for the initial persisted-history fetch. Receives the session id,
     /// profile, AND the exact query the production path builder built —
-    /// `order=latest offset=0` for the bounded tail page, the legacy one-shot
-    /// request for the re-read — so callables can observe the request shape,
+    /// `order=latest offset=0` for the bounded tail page, a nonzero offset
+    /// for LAA's deferred recent history, or the legacy one-shot re-read.
+    /// Callables can observe the request shape,
     /// not just the call order (bounded first, one-shot re-read second, at
     /// most once).
     var persistedTranscript: (@MainActor (
@@ -18749,7 +18750,13 @@ final class AppState: ObservableObject {
                     runtimeSessionID: result.sessionId,
                     nextOffset: page.rawReturned,
                     canLoadEarlier: page.mayHaveOlderRows(fetchedRowCount: page.rawReturned),
-                    hasBackfilledPrefix: graftedBackfilledPrefix
+                    hasBackfilledPrefix: graftedBackfilledPrefix,
+                    recentHistoryDurableIDs: graftedBackfilledPrefix ? PersistedTranscriptWindow.carryingRecentHistoryProof(
+                        from: priorWindowForGraft,
+                        held: presentationResult.messages,
+                        previousTailIDs: savedDurablePersistedRowIDs,
+                        refreshedTailIDs: transcript.durableRowIDs
+                    ) : []
                 )
             } else {
                 persistedTranscriptWindow = nil
@@ -22856,6 +22863,7 @@ final class AppState: ObservableObject {
         // durable ids as the frontier (same per-hydration replacement
         // semantics as reconcile) so the next freshness check anchors
         // against the rows this merge added.
+        let previousTailIDs = durablePersistedRowIDs
         durablePersistedRowIDs = transcript.durableRowIDs
         let priorOwned: PersistedTranscriptWindowState? = priorWindowOwnsThisConversation(
             persistedTranscriptWindow,
@@ -22873,7 +22881,11 @@ final class AppState: ObservableObject {
                 runtimeSessionID: runtimeSessionID,
                 nextOffset: page.rawReturned,
                 canLoadEarlier: page.mayHaveOlderRows(fetchedRowCount: page.rawReturned),
-                hasBackfilledPrefix: priorOwned?.hasBackfilledPrefix ?? false
+                hasBackfilledPrefix: priorOwned?.hasBackfilledPrefix ?? false,
+                recentHistoryDurableIDs: PersistedTranscriptWindow.carryingRecentHistoryProof(
+                    from: priorOwned, held: messages, previousTailIDs: previousTailIDs,
+                    refreshedTailIDs: transcript.durableRowIDs
+                )
             )
             // Append-only: detached earlier history still sits right above
             // the live rows, so it and the coverage reaching past it stay.
@@ -29075,9 +29087,12 @@ final class AppState: ObservableObject {
         // identity is unproven, so a later bounded tail read can decide
         // whether the submitted turn landed even when the registry has gone
         // idle/absent.
+        let recentHistoryIDs = persistedTranscriptWindow?.recentHistoryDurableIDs ?? []
         let submissionBaseline = PromptTranscriptBaseline(
             durableIDs: durablePersistedRowIDs,
-            holdsUnprovenRows: messages.contains { !durablePersistedRowIDs.contains($0.id) }
+            holdsUnprovenRows: messages.contains {
+                !durablePersistedRowIDs.contains($0.id) && !recentHistoryIDs.contains($0.id)
+            }
         )
         // The locally-owned turn marker's ordering baseline, frozen BEFORE
         // the optimistic append changes the transcript below: the persisted
@@ -32831,7 +32846,8 @@ final class AppState: ObservableObject {
         profile: String,
         query: String,
         using bridge: DashboardTicketBridge?,
-        timeoutMilliseconds: Int = 12_000
+        timeoutMilliseconds: Int = 12_000,
+        maxResponseBytes: Int = DataURLLimits.maxJSONResponseBytes
     ) async -> PersistedTranscriptFetchOutcome {
         if let persistedTranscript = chatResumeLifecycleOperations.persistedTranscript {
             return await persistedTranscript(sessionId, profile, query)
@@ -32840,7 +32856,8 @@ final class AppState: ObservableObject {
         do {
             return .payload(try await bridge.requestJSON(
                 path: Self.sessionMessagesPath(sessionId: sessionId, profile: profile, query: query),
-                timeoutMilliseconds: timeoutMilliseconds
+                timeoutMilliseconds: timeoutMilliseconds,
+                maxResponseBytes: maxResponseBytes
             ))
         } catch {
             // requestJSON's readiness poll is the bounded wait for a cold
@@ -32873,13 +32890,30 @@ final class AppState: ObservableObject {
     /// Chats list is drawing its first frames.
     private static func normalizeTranscriptRows(
         _ rows: [Any],
-        imageScope: TranscriptImageScope?
+        imageScope: TranscriptImageScope?,
+        preparingRecentHistory: Bool = false
     ) async -> [ChatMessage] {
         // Detached, so the hop off the main actor never depends on how a
         // nonisolated async function is scheduled.
-        await Task.detached(priority: .userInitiated) {
-            MessageNormalizer.normalizeMessages(rows.map(AnyCodable.from), imageScope: imageScope)
-        }.value
+        let normalization = Task.detached(priority: preparingRecentHistory ? .utility : .userInitiated) {
+            let messages = MessageNormalizer.normalizeMessages(rows.map(AnyCodable.from), imageScope: imageScope)
+            #if LAA_BUILD
+            if preparingRecentHistory {
+                // Prime the same content-checked cache the branded row filter
+                // consults; scanning a large cold page on layout can hitch.
+                for message in messages {
+                    guard !Task.isCancelled else { return [] as [ChatMessage] }
+                    _ = LAAChatVisibility.isInternal(message)
+                }
+            }
+            #endif
+            return messages
+        }
+        return await withTaskCancellationHandler {
+            await normalization.value
+        } onCancel: {
+            if preparingRecentHistory { normalization.cancel() }
+        }
     }
 
     /// The dashboard server returns `messages`; the API-server variant
@@ -33011,7 +33045,16 @@ final class AppState: ObservableObject {
         // Under the display cap a page can dedup to nothing (offset drift,
         // a trimmed or detached head) while older rows remain: the same tap
         // fetches on, a bounded number of pages, so it never does nothing.
-        let pageBound = heldTranscriptRowCap == nil ? 1 : Self.earlierPagesPerTap
+        #if LAA_BUILD
+        // A reconnect may deliberately reset raw coverage to 40 while
+        // grafting a larger prefix. Walk past duplicates on the same tap in
+        // regular Chat too, not only on the employee attachment route.
+        let mayRetracePrefix = persistedTranscriptWindow?.recentHistoryDurableIDs.isEmpty == false
+            && persistedTranscriptWindow?.hasBackfilledPrefix == true
+        #else
+        let mayRetracePrefix = false
+        #endif
+        let pageBound = heldTranscriptRowCap != nil || mayRetracePrefix ? Self.earlierPagesPerTap : 1
         for _ in 0..<pageBound {
             switch await loadEarlierMessagesPage() {
             case .published: return true
@@ -33026,8 +33069,49 @@ final class AppState: ObservableObject {
 
     private enum EarlierPageLanding { case published, dedupedNothing, stopped }
 
-    private func loadEarlierMessagesPage() async -> EarlierPageLanding {
-        guard let window = persistedTranscriptWindow,
+    #if LAA_BUILD
+    /// Same paged window for All Staff, 1:1 and regular LAA Chat. The view
+    /// calls this only after that conversation's live transcript lays out.
+    func canPrefetchRecentChatHistory(for key: ChatScrollSessionKey) -> Bool {
+        recentChatHistoryLimit(for: key) != nil
+    }
+
+    @discardableResult
+    func prefetchRecentChatHistory(
+        for key: ChatScrollSessionKey,
+        prepareToPrepend: () -> Bool
+    ) async -> Bool {
+        guard let limit = recentChatHistoryLimit(for: key) else { return false }
+        return await loadEarlierMessagesPage(recentLimit: limit, prepareToPrepend: prepareToPrepend) == .published
+    }
+
+    private func recentChatHistoryLimit(for key: ChatScrollSessionKey) -> Int? {
+        guard canLandRecentChatHistory,
+              activeChatScrollSessionIdentity.areEquivalent(key, currentChatScrollSessionKey),
+              let window = persistedTranscriptWindow, window.canLoadEarlier,
+              !window.isLoadingEarlier, !window.hasBackfilledPrefix, window.detachedEarlier.isEmpty,
+              !messages.isEmpty, persistedTranscriptWindowOwnershipIsCurrent(window) else { return nil }
+        let limit = PersistedTranscriptPagination.recentHistoryLimit(
+            coveredRows: window.nextOffset,
+            heldRows: messages.count,
+            cap: heldTranscriptRowCap ?? PersistedTranscriptPagination.maxHeldRows
+        )
+        return limit > 0 ? limit : nil
+    }
+    #endif
+
+    var canLandRecentChatHistory: Bool {
+        isSceneActive && isConnected && !showSidebar && turnState == .idle
+            && composerSendChecks.isEmpty && pendingComposerSend == nil
+            && chatViewportTransition == nil && chatResumeRestorationRequest == nil
+            && !activeChatScrollSessionIdentity.isReconciling
+    }
+
+    private func loadEarlierMessagesPage(
+        recentLimit: Int? = nil,
+        prepareToPrepend: () -> Bool = { true }
+    ) async -> EarlierPageLanding {
+        guard !Task.isCancelled, let window = persistedTranscriptWindow,
               window.canLoadEarlier,
               !window.isLoadingEarlier else {
             return .stopped
@@ -33054,45 +33138,56 @@ final class AppState: ObservableObject {
         // `BackfillRequest.storedSessionId` contract) — never the runtime
         // WebSocket ID, and never re-derived from a later catalog refresh.
         let wireSessionId = window.resolvedSessionID ?? window.requestedSessionID
-        let requestedSessionId = window.requestedSessionID
         let profile = window.profile
         let offset = window.nextOffset
+        let requestID = UUID()
+        let transcriptRevision = chatTranscriptRevision
+        let viewportGeneration = chatViewportTransitionGeneration
         var arming = window
-        arming.isLoadingEarlier = true
+        arming.earlierRequestID = requestID
         persistedTranscriptWindow = arming
 
-        let outcome = await fetchOlderTranscriptPage(
-            sessionId: wireSessionId,
-            profile: profile,
-            offset: offset
-        )
-
-        // Stale-response guard: the window must still be this exact
-        // request's window (same session, same profile, still loading, and
-        // no other fetch advanced it meanwhile). Anything else — session
-        // switch, profile switch, disconnect re-home — discards the page.
-        // The first four conditions identify THIS armed window; only then
-        // may the bookkeeping below touch it.
-        guard var current = persistedTranscriptWindow,
-              current.requestedSessionID == requestedSessionId,
-              current.profile == profile,
-              current.nextOffset == offset,
-              current.isLoadingEarlier else {
-            return .stopped
+        let outcome: PersistedTranscriptFetchOutcome
+        if let recentLimit {
+            outcome = await fetchPersistedHistoryPayload(
+                sessionId: wireSessionId,
+                profile: profile,
+                query: PersistedTranscriptPagination.tailQuery(offset: offset, limit: recentLimit),
+                using: dashboardTicketBridge,
+                timeoutMilliseconds: PersistedTranscriptPagination.recentHistoryTimeoutMilliseconds,
+                maxResponseBytes: PersistedTranscriptPagination.recentHistoryMaxResponseBytes
+            )
+        } else {
+            outcome = await fetchOlderTranscriptPage(sessionId: wireSessionId, profile: profile, offset: offset)
         }
+
+        // A session switch, reconnect or replacement window invalidates the
+        // exact request even when it reuses the same session ID and offset.
+        guard var current = persistedTranscriptWindow,
+              current.earlierRequestID == requestID else { return .stopped }
+        current.earlierRequestID = nil
+        defer {
+            if persistedTranscriptWindow?.earlierRequestID == requestID { persistedTranscriptWindow = current }
+        }
+        guard !Task.isCancelled else { return .stopped }
         guard persistedTranscriptWindowOwnershipIsCurrent(current) else {
             // The armed window survived untouched but the conversation
             // moved on underneath it (e.g. activeSessionId cleared by a
             // disconnect). Discard the response whole AND release the
             // single-flight flag so the affordance can re-arm later — a
             // replaced window never reaches this branch.
-            current.isLoadingEarlier = false
             current.detachedEarlier = []
-            persistedTranscriptWindow = current
             return .stopped
         }
-        current.isLoadingEarlier = false
-        defer { persistedTranscriptWindow = current }
+        // A speculative read never changes the affordance on failure, nor
+        // merges into a transcript that changed because of a send/refresh.
+        func stillOwnsRecentPage() -> Bool {
+            !Task.isCancelled && canLandRecentChatHistory
+                && chatTranscriptRevision == transcriptRevision
+                && chatViewportTransitionGeneration == viewportGeneration
+                && persistedTranscriptWindow?.earlierRequestID == requestID
+        }
+        if recentLimit != nil, !stillOwnsRecentPage() { return .stopped }
 
         switch outcome {
         case .payload(let response):
@@ -33101,7 +33196,7 @@ final class AppState: ObservableObject {
                 // failure: stop offering older pages rather than erroring
                 // the already-hydrated conversation.
                 sessionCatalogLog.debug("Older-page backfill for \(wireSessionId, privacy: .private(mask: .hash)) returned a malformed payload; retiring the affordance")
-                current.canLoadEarlier = false
+                if recentLimit == nil { current.canLoadEarlier = false }
                 return .stopped
             }
             // Response ownership: the page must still describe THIS
@@ -33122,10 +33217,11 @@ final class AppState: ObservableObject {
                  conversationAliasIds: knownSessionIDs(for: returnedId)
                ) {
                 sessionCatalogLog.debug("Older-page backfill for \(wireSessionId, privacy: .private(mask: .hash)) returned foreign session \(returnedId, privacy: .private(mask: .hash)); discarding and retiring the affordance")
-                current.canLoadEarlier = false
+                if recentLimit == nil { current.canLoadEarlier = false }
                 return .stopped
             }
             let fetchedRowCount = rawRows.count
+            if let recentLimit, fetchedRowCount > recentLimit { return .stopped }
             let page = PersistedTranscriptPagination.parse(response, rawRowCount: fetchedRowCount)
             // Only pages still answering under the tail contract may splice
             // into the transcript: a response whose echo lost `order=latest`
@@ -33134,27 +33230,33 @@ final class AppState: ObservableObject {
             // retires the affordance instead.
             guard let page, page.honorsTailContract else {
                 sessionCatalogLog.debug("Older-page backfill for \(wireSessionId, privacy: .private(mask: .hash)) lost the tail contract; retiring the affordance")
-                current.canLoadEarlier = false
+                if recentLimit == nil { current.canLoadEarlier = false }
                 return .stopped
             }
+            if recentLimit != nil, let echoedOffset = page.offset, echoedOffset != offset { return .stopped }
             // Overlap dedup keys on the durable persisted row ID. A page
             // whose rows lack one would normalize to page-local positional
             // IDs that cannot survive across pages — refuse it before it can
             // silently corrupt dedup.
             guard PersistedTranscriptWindow.rowsHaveDurableIdentity(rawRows) else {
                 sessionCatalogLog.debug("Older-page backfill for \(wireSessionId, privacy: .private(mask: .hash)) returned rows without durable IDs; retiring the affordance")
-                current.canLoadEarlier = false
+                if recentLimit == nil { current.canLoadEarlier = false }
                 return .stopped
             }
             var didPrepend = false
             if fetchedRowCount > 0 {
+                let imageScope = Self.transcriptImageScope(in: response, sessionId: wireSessionId, profile: profile)
+                let normalized: [ChatMessage]
+                if recentLimit != nil {
+                    normalized = await Self.normalizeTranscriptRows(rawRows, imageScope: imageScope, preparingRecentHistory: true)
+                    guard stillOwnsRecentPage() else { return .stopped }
+                } else {
+                    normalized = MessageNormalizer.normalizeMessages(rawRows.map(AnyCodable.from), imageScope: imageScope)
+                }
                 // A report already held (the newer copy) is not shown again
                 // above it; raw counts and offsets stay as fetched.
                 let normalizedPage = PersistedTranscriptWindow.droppingDuplicateCronReports(
-                    MessageNormalizer.normalizeMessages(
-                        rawRows.map(AnyCodable.from),
-                        imageScope: Self.transcriptImageScope(in: response, sessionId: wireSessionId, profile: profile)
-                    ),
+                    normalized,
                     heldKeys: PersistedTranscriptWindow.cronReportKeys(messages + current.detachedEarlier)
                 )
                 // A page boundary can split a tool call from its result row:
@@ -33169,8 +33271,15 @@ final class AppState: ObservableObject {
                     normalizedPage,
                     live: messages,
                     detached: current.detachedEarlier,
-                    cap: heldTranscriptRowCap
+                    cap: recentLimit == nil ? heldTranscriptRowCap : nil
                 ) {
+                    if recentLimit != nil {
+                        // Do not detach or evict on an unsolicited prepend.
+                        // Capture the *current* viewport only when committing.
+                        guard landed.live.count <= (heldTranscriptRowCap ?? PersistedTranscriptPagination.maxHeldRows),
+                              prepareToPrepend() else { return .stopped }
+                        current.recentHistoryDurableIDs = Set(rawRows.compactMap(Self.durablePersistedRowID(from:)))
+                    }
                     if landed.live != messages { messages = landed.live }
                     current.detachedEarlier = landed.detached
                     didPrepend = true
@@ -33198,7 +33307,7 @@ final class AppState: ObservableObject {
         case .unavailable:
             // The history source went away mid-conversation; there is no
             // older page to offer.
-            current.canLoadEarlier = false
+            if recentLimit == nil { current.canLoadEarlier = false }
             return .stopped
         case .failed(let error):
             // Only a structurally gone history source retires the
@@ -33207,7 +33316,7 @@ final class AppState: ObservableObject {
             // another explicit tap. A failed backfill never loops on its
             // own.
             sessionCatalogLog.debug("Older-page backfill failed for \(wireSessionId, privacy: .private(mask: .hash)): \(LogRedaction.message(error), privacy: .public)")
-            current.canLoadEarlier = !Self.historySourceIsUnavailable(error)
+            if recentLimit == nil { current.canLoadEarlier = !Self.historySourceIsUnavailable(error) }
             return .stopped
         }
     }
@@ -33308,7 +33417,7 @@ final class AppState: ObservableObject {
         window.detachedEarlier = []
         window.nextOffset = min(window.nextOffset, liveTranscriptPersistedCoverage)
         window.canLoadEarlier = true
-        window.isLoadingEarlier = false
+        window.earlierRequestID = nil
         persistedTranscriptWindow = window
     }
 

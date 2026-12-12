@@ -122,6 +122,65 @@ final class ChatScrollStateTests: XCTestCase {
         )
     }
 
+    #if DEBUG
+    @MainActor
+    func testPrependDoesNotRefingerprintHeavyTailAndPreservesRebuiltIdentity() {
+        let body = String(repeating: "## Existing code and prose\n```swift\nlet x = 1\n```\n", count: 3_000)
+        let tail = (80..<120).map { id in
+            ChatMessage(id: String(id), role: .assistant, content: body + String(id), timestamp: "1")
+        }
+        let older = (0..<80).map { id in
+            // Duplicate the first tail fingerprint once. The incremental
+            // path must still recompute occurrences and duplicate counts.
+            ChatMessage(id: String(id), role: .assistant, content: id == 79 ? tail[0].content : "Older \(id)", timestamp: "1")
+        }
+        var cache = ChatMessageScrollTargetCache()
+        cache.update(for: tail)
+        XCTAssertEqual(TranscriptPerf.lastFingerprintedMessageCount, 40)
+        XCTAssertEqual(cache.update(for: older + tail), .semanticsChanged)
+        XCTAssertEqual(TranscriptPerf.lastFingerprintedMessageCount, 80)
+        XCTAssertEqual(TranscriptPerf.lastFingerprintedByteCount, older.reduce(0) { $0 + $1.content.utf8.count })
+        XCTAssertEqual(cache.targets, ChatMessageScrollTargets.make(for: older + tail))
+        XCTAssertEqual(cache.targets.suffix(40).map(\.id), tail.map(\.id))
+
+        let next = ChatMessage(id: "120", role: .user, content: "New turn", timestamp: "1")
+        cache.update(for: older + tail + [next])
+        XCTAssertEqual(TranscriptPerf.lastFingerprintedMessageCount, 1)
+        XCTAssertEqual(cache.update(for: older + tail + [next]), .unchanged)
+        XCTAssertEqual(TranscriptPerf.lastFingerprintedMessageCount, 0)
+    }
+    #endif
+
+    #if LAA_BUILD
+    func testRecentHistoryAllowanceRespectsCoverageAndAlreadyExpandedRows() {
+        let cap = PersistedTranscriptPagination.maxHeldRows
+        XCTAssertEqual(PersistedTranscriptPagination.recentHistoryLimit(coveredRows: 40, heldRows: 40, cap: cap), 80)
+        XCTAssertEqual(PersistedTranscriptPagination.recentHistoryLimit(coveredRows: cap - 5, heldRows: 40, cap: cap), 5)
+        XCTAssertEqual(PersistedTranscriptPagination.recentHistoryLimit(coveredRows: 40, heldRows: cap - 3, cap: cap), 3)
+        XCTAssertEqual(PersistedTranscriptPagination.recentHistoryLimit(coveredRows: cap + 80, heldRows: 40, cap: cap), 0)
+    }
+
+    @MainActor
+    func testVisibleTargetsReuseUnchangedTailButApplyNewOrderAndGroupFilter() {
+        let older = ChatMessage(id: "old", role: .user, content: "Older", timestamp: "1")
+        let tail = [
+            ChatMessage(id: "system", role: .system, content: "Notice", timestamp: "1"),
+            ChatMessage(id: "reply", role: .assistant, content: "Reply", timestamp: "1")
+        ]
+        let group = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
+                             members: [LAAGroup.monet], main: LAAGroup.monet, context: "", sessionID: "fixture")
+        let memo = LAAChatVisibleTargetsMemo()
+        XCTAssertEqual(memo.visibleTargets(revision: 1, group: group) { ChatMessageScrollTargets.make(for: tail) }.map(\.id), ["reply"])
+        let wider = ChatMessageScrollTargets.make(for: [older] + tail)
+        let projected = memo.visibleTargets(revision: 2, group: group) { wider }
+        XCTAssertEqual(projected.map(\.id), ["old", "reply"])
+        XCTAssertEqual(projected.map(\.order), [0, 2])
+        XCTAssertEqual(memo.lastEvaluatedRows, 1)
+        XCTAssertEqual(memo.visibleTargets(revision: 2, group: nil) { wider }.map(\.id), ["old", "system", "reply"])
+        XCTAssertEqual(memo.lastEvaluatedRows, 3)
+    }
+    #endif
+
     func testDuplicateSemanticRowsReceiveDistinctOccurrenceQualifiedAnchors() {
         let firstProjection = [
             ChatMessage(id: "live-1", role: .assistant, content: "Repeated", timestamp: "now"),

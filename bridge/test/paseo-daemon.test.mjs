@@ -658,6 +658,27 @@ test('fastValue reads the Claude toggle and the Codex speed select, and nothing 
   assert.equal(fastValue(undefined), null);
 });
 
+test('Pi on a rolling Work upgrade: list, detail and change agree without retry or interruption', async () => {
+  const f = fixture({ serverFeatures: { laaWork: true } });
+  Object.assign(f.rows[0], { provider: 'pi', harness: 'pi', model: 'gpt-6.3-astra', engine: 'laa-work', features: [], labels: { 'laa.pi-fast': '1' } });
+  const writes = [];
+  f.client.updateAgent = async (id, { labels }) => { writes.push(id); Object.assign(f.rows[0].labels, labels); };
+  assert.equal(fastValue((await f.daemon.list())[0].features), true);
+  for (const on of [false, true]) {
+    assert.equal(fastValue((await f.daemon.setFast('parent', on)).features), on);
+    assert.equal(fastValue((await f.daemon.list())[0].features), on);
+  }
+  assert.deepEqual(writes, ['parent', 'parent']);
+  assert.ok(!f.calls.some(([kind]) => ['feature', 'cancel', 'send'].includes(kind)));
+  f.client.updateAgent = async () => {};
+  await assert.rejects(f.daemon.setFast('parent', false), { code: 'fast_not_applied' });
+  f.rows[0].harness = 'pi-google';
+  assert.equal(fastValue((await f.daemon.list())[0].features), null);
+  f.rows[0].harness = 'pi';
+  f.rows[0].features = [{ id: 'service_tier', value: 'default', options: [{ id: 'fast', label: 'Fast' }] }];
+  assert.equal(fastValue((await f.daemon.list())[0].features), false);
+});
+
 test('Fast switches through the provider feature and is verified by read-back', async (t) => {
   const make = async (options = {}, { features, withDaemon = true } = {}) => {
     const dir = mkdtempSync(join(tmpdir(), 'paseo-fast-switch-'));

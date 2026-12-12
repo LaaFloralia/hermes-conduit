@@ -18,6 +18,7 @@ import { assertOwnerApprovalUnlocked, isOwnerApprovalBlocked, projectRequirement
 import { isVerified } from '../notify/completion-report.mjs';
 import { decisionEvents, findingEvents, sessionEvent } from '../monet/events.mjs';
 import { monetDigest } from '../monet/inbox.mjs';
+import { isContinuousSessionRow, noteSignalsResidual, isSessionBusy } from '../sessions/lifecycle.mjs';
 import { packetFor } from '../monet/evidence.mjs';
 import { CODE_VERIFIER, GATE_HANDLER, gateChecks, MAX_CODE_REWORK, reworkText, verificationSummary } from '../verify/gate.mjs';
 import { acceptancePatch, MECHANICAL } from '../verify/laa-verify.mjs';
@@ -47,30 +48,7 @@ const ORPHAN_ARCHIVE_INTERVAL_MS = 5 * 60_000;
 const MISSING_SESSION_GRACE_MS = 60_000;
 const CAPACITY_NOTICE_RE = /^\s*\[Notice\]\s*Waiting for Mac mini capacity\b/i;
 const MAX_EMPTY_RETRIES = 2;
-const CONTINUOUS_DIRECTIVE_RE = /\b(?:continuous(?:ly)?\s+(?:session|loop|run|mode|execution|monitoring|hunt|search|research|accumulation|operation|work|task)|mode\s*[:=]\s*continuous|continuous\s*[:=]\s*true|run\s+continuously|keep\s+running|keep[- _]open|until[- ]?(?:complete|completed|done|finished|resolved)|until\s+all\s+\S+(?:\s+\S+){0,3}\s+(?:complete|completed|done|finished)|24\s*\/\s*7|24x7|do\s+not\s+(?:auto[- ]?)?archive|never\s+(?:auto[- ]?)?archive|no[- _]auto[- _]archive|don'?t\s+stop\s+until|never\s+stop)\b|(?:24時間(?:RSI|稼働|運用|監視|探索|継続|本完遂)?|継続セッション|継続実行|継続運用|継続監視|継続探索|常時稼働|常駐稼働|完了まで継続|完遂まで|終わるまで継続|自動アーカイブ禁止|自動保管禁止|アーカイブ禁止|止めずに続け)/iu;
-const NEGATED_RESIDUAL_NOTE_RE = /残件(?:は|も)?(?:なし|ゼロ|0件?|ありません)|問題(?:は|も)?(?:なし|ありません)|エラー(?:は|も)?(?:なし|ゼロ|0件?)|未確認(?:は|も)?(?:なし|0件?)|ブロッカー(?:は)?なし|\bno\s+(?:residuals?|blockers?|caveats?|issues?|errors?)\b/giu;
-const RESIDUAL_NOTE_RE = /残件|一部完了|保留|未反映|未解決|未完|未達|継続中|要再確認|ブロッカー|【残件】|\b(?:partial|blocked|residual|caveat|milestone)\b/iu;
 const CLOSED_FOLLOWUP_STATUSES = new Set(['completed', 'cancelled', 'completed_pending_owner']);
-const isContinuousSessionRow = (row, extras = []) => {
-  if (!row) return false;
-  const labels = row.labels && typeof row.labels === 'object' ? row.labels : null;
-  if (
-    row.continuous === true
-    || row.keepOpen === true
-    || labels?.['laa.continuous']
-    || labels?.continuous
-    || labels?.['laa.until_complete']
-    || labels?.['laa.keep_open']
-    || labels?.['laa.no_auto_archive']
-  ) return true;
-  const initText = typeof row.initialInstruction === 'string' ? row.initialInstruction : row.initialInstruction?.text;
-  const fields = [row.name, row.workspaceTitle, row.requestId, initText, ...extras];
-  return fields.some((value) => typeof value === 'string' && value.trim() && CONTINUOUS_DIRECTIVE_RE.test(value));
-};
-const noteSignalsResidual = (note) => {
-  if (typeof note !== 'string' || !note.trim()) return false;
-  return RESIDUAL_NOTE_RE.test(note.replace(NEGATED_RESIDUAL_NOTE_RE, ' '));
-};
 const isEmptyOrCapacityOnly = (text) => typeof text !== 'string' || !text.trim() || CAPACITY_NOTICE_RE.test(text.trim());
 const isSessionCapacityWaiting = (row) => Boolean(row && (row.waiting || (Number(row.queued) > 0 && row.phase !== 'error')));
 const chars = (value, max) => { const all = [...String(value ?? '')]; return all.length > max ? `${all.slice(0, max - 1).join('')}…` : all.join(''); };
@@ -298,7 +276,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   async function archiveSessionSafe(
     sessionId,
     reason,
-    { afterStop = false, pendingSessionIds = null, requireCompleteGate = false, checkSlipIfPresent = false, flow = null, pkg = null, event = null, verdictNote = null, lastText = null } = {},
+    { afterStop = false, pendingSessionIds = null, requireCompleteGate = false, checkSlipIfPresent = false, flow = null, pkg = null, event = null, verifier = null, verdictNote = null, lastText = null } = {},
   ) {
     if (!sessionId || typeof runners.archive !== 'function') return false;
     const row = sessionStore.get(sessionId);
@@ -322,11 +300,18 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         report('flow_session_auto_archive_blocked', { sessionId, reason, gate: 'pinned_tree' });
         return false;
       }
+      if (tree.some((child) => child !== row && !child.archivedAt && isSessionBusy(child))) return false;
     }
-    if (!afterStop && (['running', 'starting', 'working', 'created'].includes(row.phase) || row.daemonStatus === 'running')) return false;
+    if (!afterStop && isSessionBusy(row)) return false;
     if (decisions?.hasOpen?.(row)) return false;
     if (pendingSessionIds && pendingSessionIds.has(sessionId)) return false;
     if (requireCompleteGate || checkSlipIfPresent) {
+      // Acceptance (including a mechanical pass) is not a post-Session review.
+      // An orphan sweep must not race Veritas after the parent flow is reported.
+      if (verifier !== 'reviewer') {
+        report('flow_session_auto_archive_blocked', { sessionId, reason, gate: 'review_required' });
+        return false;
+      }
       const workSid = row.delegate?.sessionId ?? null;
       if (isContinuousSessionRow(row, [pkg?.title, pkg?.purpose, pkg?.completion])) {
         report('flow_session_auto_archive_blocked', { sessionId, reason, gate: 'continuous_session' });
@@ -1356,6 +1341,15 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         }
         : null,
     });
+    // A duplicate may arrive while the real return is claimed. Closing that
+    // event must not depend on the (now independently reviewed) archive.
+    for (const ev of inbox.list({ state: 'new', handler: 'monet', kind: 'session.returned', limit: 200 })) {
+      if (!ev.flowId || !ev.packageId || !ev.sessionId) continue;
+      const pkg = flows.get(ev.flowId)?.packages.find((item) => item.id === ev.packageId);
+      if (pkg?.state === 'verified' && pkg.sessionId === ev.sessionId) {
+        inbox.ack(ev.id, { verdict: 'noted', note: '照合済みの同一作業包の返却' }, { by: 'bridge' });
+      }
+    }
     if (followupStore && typeof followupStore.all === 'function') {
       for (const event of inbox.list({ state: 'new', handler: 'monet', limit: 200 })) {
         if (event.followupId || !event.sessionId || !['session.returned', 'session.error'].includes(event.kind)) continue;
@@ -1736,7 +1730,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         const freshFlow = flow ? (flows.get(flow.id) ?? flow) : null;
         const freshPkg = freshFlow && pkg ? (freshFlow.packages.find((item) => item.id === pkg.id) ?? pkg) : pkg;
         await archiveSessionSafe(session.id, freshPkg ? 'package_verified' : 'inbox_verified', {
-          requireCompleteGate: true, flow: freshFlow, pkg: freshPkg, event, verdictNote: verdict.note, lastText: cachedLastText,
+          requireCompleteGate: true, flow: freshFlow, pkg: freshPkg, event, verifier: verifierActor, verdictNote: verdict.note, lastText: cachedLastText,
         });
       }
     } else if (isSession && effective === 'rework') {
@@ -1786,7 +1780,11 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     }
 
     if (verdict.report && flow) flows.update(flow.id, (draft) => { draft.report = verdict.report; });
-    const acked = inbox.ack(event.id, { verdict: effective, note: verdict.note, ...(result.decisionId ? { decisionId: result.decisionId } : {}) }, { by: 'monet' });
+    const acked = inbox.ack(event.id, {
+      verdict: effective, note: verdict.note,
+      ...(result.decisionId ? { decisionId: result.decisionId } : {}),
+      ...(verdict.residualDisposition ? { residualDisposition: verdict.residualDisposition } : {}),
+    }, { by: verdict.by === 'reviewer' ? 'reviewer' : 'monet' });
     if (result.decisionId) { scan(); await consume(); }
     if (flow) await run(flow.id);
     const reports = await settle({ caller });

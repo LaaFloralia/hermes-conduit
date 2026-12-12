@@ -9,7 +9,11 @@ export const CONTINUOUS_DIRECTIVE_RE = /\b(?:continuous(?:ly)?\s+(?:session|loop
 const NEGATED_RESIDUAL_NOTE_RE = /残件(?:は|も)?(?:なし|ゼロ|0件?|ありません)|問題(?:は|も)?(?:なし|ありません)|エラー(?:は|も)?(?:なし|ゼロ|0件?)|未確認(?:は|も)?(?:なし|0件?)|ブロッカー(?:は)?なし|\bno\s+(?:residuals?|blockers?|caveats?|issues?|errors?)\b/giu;
 const RESIDUAL_NOTE_RE = /残件|一部完了|保留|未反映|未解決|未完|未達|継続中|要再確認|ブロッカー|【残件】|\b(?:partial|blocked|residual|caveat|milestone)\b/iu;
 
-const ACTIVE_PHASES = new Set(['running', 'starting', 'working', 'created']);
+const ACTIVE_PHASES = new Set(['running', 'starting', 'working', 'created', 'queued', 'waiting_capacity', 'pending']);
+export function isSessionBusy(row) {
+  return ACTIVE_PHASES.has(row.phase) || ACTIVE_PHASES.has(row.daemonStatus)
+    || Boolean(row.waiting) || Number(row.queued) > 0 || Number(row.pending?.count) > 0;
+}
 const OPEN_FOLLOWUP_STATUSES = new Set(['waiting', 'ready', 'in_progress', 'triggered']);
 const CLOSED_FLOW_STATES = new Set(['reported', 'completed', 'withdrawn', 'cancelled']);
 const DONE_PACKAGE_STATES = new Set(['verified', 'waived', 'done']);
@@ -28,7 +32,9 @@ export function isContinuousSessionRow(row, extras = []) {
   ) return true;
   const initText = typeof row.initialInstruction === 'string' ? row.initialInstruction : row.initialInstruction?.text;
   const fields = [row.name, row.workspaceTitle, row.requestId, initText, ...extras];
-  return fields.some((value) => typeof value === 'string' && value.trim() && CONTINUOUS_DIRECTIVE_RE.test(value));
+  // Do not mistake the monitoring hours of a listed employee for a keep-open instruction.
+  const dutyHours = /^(C[A-Z]{1,3}(?:\([^\n)]*\))?[:：][^\n]*?[（(][^\n）)]*)24時間(?=[^\n）)]*[）)]\s*$)/gmu;
+  return fields.some((value) => typeof value === 'string' && CONTINUOUS_DIRECTIVE_RE.test(value.replace(dutyHours, '$1')));
 }
 
 export function noteSignalsResidual(note) {
@@ -52,13 +58,13 @@ export function sessionDisposition(session, ctx = {}) {
   }
 
   const blockers = [];
-  if (ACTIVE_PHASES.has(session.phase) || session.daemonStatus === 'running') blockers.push('running');
+  if (isSessionBusy(session)) blockers.push('running');
   if (Number(ctx.activeChildren ?? 0) > 0) blockers.push('active_children');
   if (session.favorite === true) blockers.push('favorite');
   if (isPinnedLabel(session.labels) || session.labels?.['laa.owner'] || ctx.isWorkspacePinned || ctx.hasPinnedDescendant) {
     blockers.push('pinned');
   }
-  if (String(session.createdBy ?? '').startsWith('dev_')) blockers.push('owner_device');
+  const ownerDevice = String(session.createdBy ?? '').startsWith('dev_');
   if (isContinuousSessionRow(session, ctx.extraContinuousTexts ?? [])) blockers.push('continuous');
   if (ctx.hasOpenDecision) blockers.push('open_decision');
   if (ctx.hasUnackedInbox) blockers.push('unacked_inbox');
@@ -74,25 +80,22 @@ export function sessionDisposition(session, ctx = {}) {
 
   const slipText = typeof ctx.slipText === 'string' ? ctx.slipText : (typeof session.lastReply === 'string' ? session.lastReply : '');
   const parsed = slipText ? parseSlip(slipText) : { present: false, result: null, hasResidual: false, needsOwner: false };
-  if (parsed.present && (parsed.result === 'partial' || parsed.result === 'blocked')) {
-    return { state: 'parked', action: 'keep', reason: `incomplete_slip:${parsed.result}`, blockers: [`incomplete_slip:${parsed.result}`] };
+  const review = (reason) => ({ state: 'returned', action: 'review_required', reason, blockers: [reason] });
+  // Device origin is not a pin: review a returned task, never close an idle conversation.
+  if (ownerDevice) {
+    if (parsed.result || session.phase === 'awaiting_review' || /^【(?:完了|残件)】/mu.test(slipText)) return review('owner_session_returned');
+    return { state: 'parked', action: 'keep', reason: 'owner_device', blockers: ['owner_device'] };
   }
-  if (parsed.hasResidual || noteSignalsResidual(ctx.verdictNote)) {
-    return { state: 'parked', action: 'keep', reason: 'residual', blockers: ['residual'] };
-  }
+  if (parsed.result === 'partial' || parsed.result === 'blocked') return review(`incomplete_slip:${parsed.result}`);
+  if (parsed.hasResidual || noteSignalsResidual(ctx.verdictNote)) return review('residual');
   if (parsed.needsOwner) {
     return { state: 'awaiting_decision', action: 'keep', reason: 'needs_owner', blockers: ['needs_owner'] };
   }
 
   if (session.phase === 'error' || session.daemonStatus === 'error') {
     const attempts = Number(ctx.recoveryAttempts ?? 0);
-    if (attempts < 2) {
-      return { state: 'error', action: 'recover', reason: 'error_needs_recovery', blockers: ['error'] };
-    }
-    if (ctx.requirementRehomedOrClosed === true && !ctx.hasOpenRequirement && !ctx.hasOpenFollowup) {
-      return { state: 'error_terminal', action: 'archive', reason: 'error_rehomed_terminal', blockers: [] };
-    }
-    return { state: 'error', action: 'escalate', reason: 'recovery_exhausted', blockers: ['recovery_exhausted'] };
+    if (parsed.result || ctx.hasVerifiedVerdict || ctx.requirementRehomedOrClosed || attempts >= 2) return review('error_returned');
+    return { state: 'error', action: 'recover', reason: 'error_needs_recovery', blockers: ['error'] };
   }
 
   const hasVerifiedClosure = Boolean(
@@ -102,9 +105,7 @@ export function sessionDisposition(session, ctx = {}) {
   );
 
   if (hasVerifiedClosure) {
-    if (parsed.present && parsed.result !== 'done') {
-      return { state: 'parked', action: 'keep', reason: 'slip_not_done', blockers: ['slip_not_done'] };
-    }
+    if (!ctx.hasReviewerVerdict || parsed.result !== 'done') return review('review_required');
     if (ctx.hasOpenRequirement && !ctx.ignoreOpenRequirementWhenVerified) {
       return { state: 'parked', action: 'keep', reason: 'open_requirements', blockers: ['open_requirements'] };
     }
@@ -174,11 +175,11 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
     const sid = typeof ev?.sessionId === 'string' ? ev.sessionId.toLowerCase() : '';
     if (!sid) continue;
     if (ev.state === 'new' || ev.state === 'claimed') unackedInboxSids.add(sid);
-    if (ev.state === 'acked') {
+    if (ev.state === 'acked' && (!ev.kind || ['session.returned', 'session.error'].includes(ev.kind))) {
       const ts = Date.parse(ev.ackedAt ?? ev.at ?? '') || 0;
       const prev = latestAckedBySid.get(sid);
       if (!prev || ts >= prev.ts) {
-        latestAckedBySid.set(sid, { ts, verdict: ev.verdict?.verdict ?? null, note: typeof ev.verdict?.note === 'string' ? ev.verdict.note : null });
+        latestAckedBySid.set(sid, { ts, reviewer: ev.verdict?.by === 'reviewer', verdict: ev.verdict?.verdict ?? null, note: typeof ev.verdict?.note === 'string' ? ev.verdict.note : null });
       }
     }
   }
@@ -197,8 +198,12 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
   const activeChildrenByParent = new Map();
   for (const row of allSessions) {
     if (!row?.parentId || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt) continue;
-    if (ACTIVE_PHASES.has(row.phase) || row.daemonStatus === 'running') {
-      activeChildrenByParent.set(row.parentId, (activeChildrenByParent.get(row.parentId) ?? 0) + 1);
+    if (isSessionBusy(row)) {
+      const seen = new Set();
+      for (let p = row.parentId; p && !seen.has(p); p = byId.get(p)?.parentId) {
+        seen.add(p);
+        activeChildrenByParent.set(p, (activeChildrenByParent.get(p) ?? 0) + 1);
+      }
     }
     if (row.favorite === true || isPinnedLabel(row.labels) || row.labels?.['laa.owner']) {
       let cur = row.parentId;
@@ -215,6 +220,7 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
       const keys = [row.id, row.delegate?.sessionId].filter(Boolean).map((v) => String(v).toLowerCase());
       const hasAny = (set) => keys.some((k) => set.has(k));
       const firstMap = (map) => { for (const k of keys) if (map.has(k)) return map.get(k); return null; };
+      const latest = firstMap(latestAckedBySid);
       return {
         activeChildren: activeChildrenByParent.get(row.id) ?? 0,
         isWorkspacePinned: Boolean(isDaemonWorkspaceId(row.workspaceId) && pinnedWorkspaceIds.has(row.workspaceId)),
@@ -226,6 +232,8 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
         requirementRehomedOrClosed: hasAny(rehomedOrClosedSids),
         hasOpenFollowup: hasAny(openFollowupSids),
         hasVerifiedVerdict: hasAny(verifiedInboxSids),
+        hasReviewerVerdict: latest?.reviewer === true && latest.verdict === 'verified'
+          && latest.ts >= (Date.parse(row.sourceUpdatedAt ?? row.updatedAt) || 0),
         flowState: firstMap(flowStateBySid),
         packageState: firstMap(pkgStateBySid),
         verdictNote: firstMap(verdictNoteBySid),

@@ -94,6 +94,16 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       if (inflight === 0 && pooled) keepConnection();
     }
   }
+  // During the rolling upgrade Work stores the Pi extension's speed on the agent.
+  // Never infer support from a requested Bridge profile or mask native features.
+  function withPiSpeed(a) {
+    if (serverFeatures.laaWork !== true || serverFeatures.piFast === true || a?.engine !== 'laa-work'
+        || a.harness !== 'pi' || a.provider !== 'pi' || !a.model?.startsWith('gpt-')
+        || !Array.isArray(a.features) || a.features.length || a.archivedAt) return a;
+    return { ...a, features: [{ id: 'service_tier', type: 'select', label: 'Speed', via: 'pi-label',
+      value: a.labels?.['laa.pi-fast'] === '1' ? 'fast' : 'default',
+      options: [{ id: 'default', label: 'Default' }, { id: 'fast', label: 'Fast' }] }] };
+  }
   async function agent(client, id) {
     let fetched;
     try {
@@ -109,7 +119,7 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
     }
     const a = fetched?.agent;
     if (!a || a.id !== id) throw new BridgeError(404, 'not_found', 'Paseo agent not found');
-    return a;
+    return withPiSpeed(a);
   }
   async function directory(c) {
     const items = [], seen = new Set();
@@ -117,7 +127,7 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
     do {
       const page = await c.fetchAgents({ filter: { includeArchived: true }, page: { limit: 200, ...(cursor ? { cursor } : {}) } });
       if (!Array.isArray(page.entries)) throw new Error('invalid directory');
-      items.push(...page.entries.map((e) => e.agent));
+      items.push(...page.entries.map((e) => withPiSpeed(e.agent)));
       cursor = page.pageInfo?.nextCursor;
       if (cursor && seen.has(cursor)) throw new Error('repeated directory cursor');
       if (cursor) seen.add(cursor);
@@ -453,7 +463,11 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       if (!target) throw new BridgeError(409, 'fast_unsupported', 'this provider has no Fast setting');
       const next = target.featureId === 'service_tier' ? (value ? target.fastId : 'default') : value;
       try {
-        await c.setAgentFeature(id, target.featureId, next);
+        if (before.features.some((f) => f?.id === target.featureId && f.via === 'pi-label')) {
+          await c.updateAgent(id, { labels: { 'laa.pi-fast': value ? '1' : '0' } });
+        } else {
+          await c.setAgentFeature(id, target.featureId, next);
+        }
       } catch (error) {
         if (error instanceof BridgeError) throw error;
         throw new BridgeError(409, 'fast_rejected', 'Paseo rejected the Fast change');

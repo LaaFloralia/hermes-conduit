@@ -17,14 +17,23 @@ test('sessionDisposition: never archives on self-report, continuous, residual, o
   assert.equal(unrev.action, 'review_required');
   assert.equal(unrev.reason, 'unreviewed_done_slip');
 
-  // Verified closure with clean slip -> archive
-  const verified = sessionDisposition(base, { slipText: DONE_SLIP, hasVerifiedVerdict: true });
+  // Only a reviewed clean return can close. Device-origin tasks need explicit reviewer action.
+  const accepted = { slipText: DONE_SLIP, hasVerifiedVerdict: true };
+  assert.equal(sessionDisposition(base, accepted).action, 'review_required');
+  const reviewed = { ...accepted, hasReviewerVerdict: true };
+  const manual = { ...base, createdBy: 'dev_owner' };
+  assert.equal(sessionDisposition(manual).action, 'keep');
+  assert.equal(sessionDisposition(manual, { slipText: '【完了】照合済み' }).action, 'review_required');
+  for (const changes of [{ favorite: true }, { queued: 1 }, { phase: 'waiting_capacity' }, { pending: { count: 1 } }]) {
+    assert.equal(sessionDisposition({ ...manual, ...changes }, reviewed).action, 'keep');
+  }
+  const verified = sessionDisposition(base, reviewed);
   assert.equal(verified.action, 'archive');
   assert.equal(verified.reason, 'verified_closure');
 
   // Residual or partial slip blocks archive even with verified verdict
-  assert.equal(sessionDisposition(base, { slipText: RESIDUAL_SLIP, hasVerifiedVerdict: true }).action, 'keep');
-  assert.equal(sessionDisposition(base, { slipText: PARTIAL_SLIP, hasVerifiedVerdict: true }).action, 'keep');
+  assert.equal(sessionDisposition(base, { ...reviewed, slipText: RESIDUAL_SLIP }).action, 'review_required');
+  assert.equal(sessionDisposition(base, { ...reviewed, slipText: PARTIAL_SLIP }).action, 'review_required');
 
   // Continuous directive blocks archive
   assert.equal(
@@ -34,11 +43,24 @@ test('sessionDisposition: never archives on self-report, continuous, residual, o
 
   // Error session enters bounded recovery before escalation, never silent archive
   assert.equal(sessionDisposition({ ...base, phase: 'error' }, { recoveryAttempts: 0 }).action, 'recover');
-  assert.equal(sessionDisposition({ ...base, phase: 'error' }, { recoveryAttempts: 2 }).action, 'escalate');
-  assert.equal(
-    sessionDisposition({ ...base, phase: 'error' }, { recoveryAttempts: 2, requirementRehomedOrClosed: true }).action,
-    'archive',
-  );
+  assert.equal(sessionDisposition({ ...base, phase: 'error' }, { recoveryAttempts: 2 }).action, 'review_required');
+  assert.equal(sessionDisposition({ ...base, phase: 'error' }, accepted).action, 'review_required');
+  assert.equal(sessionDisposition({ ...base, phase: 'error' }, { requirementRehomedOrClosed: true }).action, 'review_required');
+});
+
+test('review cannot cover a later return or queued descendant', () => {
+  const base = { id: 'root', phase: 'idle', lastReply: DONE_SLIP, updatedAt: '2026-12-09T00:00:00Z' };
+  const events = [{ sessionId: 'root', kind: 'session.returned', state: 'acked', ackedAt: '2026-12-10T00:00:00Z', verdict: { verdict: 'verified', by: 'reviewer' } }];
+  const rows = [base, { id: 'sub', parentId: 'root' }];
+  const check = () => sessionDisposition(base, buildLifecycleContextMap({ sessionStore: { all: () => rows }, inbox: { list: () => events } }).forSession(base));
+  assert.equal(check().action, 'archive');
+  rows.push({ id: 'child', parentId: 'sub', queued: 1 });
+  assert.equal(check().action, 'keep');
+  rows.pop();
+  base.updatedAt = '2026-12-11T00:00:00Z';
+  assert.equal(check().action, 'review_required');
+  events.push({ sessionId: 'root', kind: 'session.returned', state: 'acked', ackedAt: '2026-12-12T00:00:00Z', verdict: { verdict: 'verified', by: 'monet' } });
+  assert.equal(check().action, 'review_required');
 });
 
 test('GET /v1/sessions/reconcile exposes derived lifecycle states without mutating sessions', async (t) => {

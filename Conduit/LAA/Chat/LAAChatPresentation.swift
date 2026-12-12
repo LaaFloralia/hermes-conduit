@@ -209,8 +209,11 @@ enum LAAChatVisibility {
 final class LAAChatVisibleTargetsMemo {
     private var revision: UInt64?
     private var group: LAAGroup?
+    private var previous: [ChatMessageScrollTarget] = []
+    private var visibility: [Bool] = []
     private var visible: [ChatMessageScrollTarget] = []
     private(set) var computations = 0
+    private(set) var lastEvaluatedRows = 0
 
     func visibleTargets(
         revision: UInt64,
@@ -219,9 +222,28 @@ final class LAAChatVisibleTargetsMemo {
     ) -> [ChatMessageScrollTarget] {
         if self.revision == revision, self.group == group { return visible }
         let all = targets()
-        visible = all.contains(where: { !LAAChatVisibility.shows($0.message, inGroup: group) })
-            ? all.filter { LAAChatVisibility.shows($0.message, inGroup: group) }
-            : all
+        // A prepend or append updates target order and step placement, but
+        // unchanged message content does not need another rich-card/clarify
+        // parse. Reuse visibility, never the previous targets themselves.
+        var prefix = 0
+        var suffix = 0
+        if self.group == group {
+            let sharedCount = min(previous.count, all.count)
+            while prefix < sharedCount, previous[prefix].message == all[prefix].message { prefix += 1 }
+            while suffix < sharedCount - prefix,
+                  previous[previous.count - 1 - suffix].message == all[all.count - 1 - suffix].message {
+                suffix += 1
+            }
+        }
+        let changed = all[prefix..<(all.count - suffix)]
+        lastEvaluatedRows = changed.count
+        var next = Array(visibility.prefix(prefix))
+        next.reserveCapacity(all.count)
+        next.append(contentsOf: changed.lazy.map { LAAChatVisibility.shows($0.message, inGroup: group) })
+        next.append(contentsOf: visibility.suffix(suffix))
+        visibility = next
+        previous = all
+        visible = visibility.contains(false) ? zip(all, visibility).compactMap { $0.1 ? $0.0 : nil } : all
         self.revision = revision
         self.group = group
         computations += 1

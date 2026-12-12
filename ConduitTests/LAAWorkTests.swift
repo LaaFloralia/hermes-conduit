@@ -784,6 +784,32 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(muse.usageNote, "公開情報のみ・道具なし・直列・履歴分離未対応")
     }
 
+    func testWorkRecentHistoryStaysBoundedAndYieldsToExplicitPaging() throws {
+        func rows(_ range: Range<Int>) -> [LAAWorkConversationMessage] {
+            range.map { LAAWorkConversationMessage(id: "m\($0)", role: "user", text: "x", timestamp: nil) }
+        }
+        typealias Pages = LAAWorkTranscriptPages
+        XCTAssertTrue(Pages.latestPath("s").hasSuffix("?limit=40"))
+        XCTAssertTrue(Pages.olderPath("s", before: "m80", limit: 80).contains("limit=80"))
+        let tail = Pages.Shown(messages: rows(80..<120), canLoadOlder: true, backfilled: false)
+        let prefix = LAAWorkConversationPage(items: rows(0..<80), hasOlder: false)
+        let landed = try XCTUnwrap(Pages.recent(prefix, before: "m80", onto: tail))
+        XCTAssertEqual(landed.messages.count, 120)
+        XCTAssertFalse(landed.canLoadOlder)
+        let shifted = Pages.latest(rows(81..<121), hasOlder: true, onto: landed)
+        XCTAssertEqual(shifted.messages.map(\.id), rows(1..<121).map(\.id))
+        XCTAssertTrue(shifted.canLoadOlder)
+        let manual = Pages.prepend(rows(0..<1), hasOlder: false, onto: shifted)
+        XCTAssertFalse(manual.automatic)
+        XCTAssertEqual(Pages.latest(rows(82..<122), hasOlder: true, onto: manual).messages.count, 122)
+        XCTAssertNil(Pages.recent(prefix, before: "m79", onto: tail))
+        XCTAssertNil(Pages.recent(prefix, before: "m0", onto: manual))
+        XCTAssertNil(Pages.recent(.init(items: rows(0..<81), hasOlder: true), before: "m80", onto: tail))
+        XCTAssertNil(Pages.recent(.init(items: rows(0..<10)), before: "m80", onto: tail))
+        let huge = LAAWorkConversationMessage(id: "x", role: "user", text: String(repeating: "字", count: 180_000), timestamp: nil)
+        XCTAssertNil(Pages.recent(.init(items: [huge], hasOlder: true), before: "m80", onto: tail))
+    }
+
     /// Work opens on the latest page; older pages land above it and stay
     /// there while the latest page keeps refreshing.
     func testTranscriptPagesKeepLoadedOlderPagesUnderRefreshes() {
