@@ -142,7 +142,7 @@ final class LAAChatsUITests: XCTestCase {
         let header = app.buttons["laa.group.header"]
         XCTAssertTrue(header.waitForExistence(timeout: 25))
         XCTAssertTrue(header.label.contains("Shannon"), "Expected Shannon in header label, got: \(header.label)")
-        XCTAssertTrue(header.label.contains("市場・情報"), "Expected role in header label, got: \(header.label)")
+        XCTAssertTrue(header.label.contains("市場リスク・検証"), "Expected role in header label, got: \(header.label)")
         XCTAssertFalse(header.label.contains("All Staff"), "Header must not show fixed All Staff: \(header.label)")
 
         let call = app.descendants(matching: .any).matching(identifier: "laa.group.call").firstMatch
@@ -163,6 +163,38 @@ final class LAAChatsUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed,
                        "Expected header to update to Iris (Design) after switch, got: \(updated.label); "
                        + "hit at switch: \(hitBeforeTap)")
+
+        // Exercise the actual pan surface, not just storage or an invisible toolbar proxy.
+        let center = app.buttons["laa.group.header.intro"]
+        XCTAssertTrue(center.isHittable)
+        let start = center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -52, dy: 0)))
+        func expectStaff(_ name: String) {
+            let hasName = NSPredicate(format: "label BEGINSWITH %@", name)
+            let change = XCTNSPredicateExpectation(predicate: hasName, object: header)
+            XCTAssertEqual(XCTWaiter.wait(for: [change], timeout: 5), .completed, "\(name): \(header.label)")
+            XCTAssertTrue(call.exists)
+        }
+        expectStaff("Ada")
+        for name in ["Flora", "Morgan", "Kepler", "Solon", "Talos", "Fermi", "Veritas", "Argus", "Monet", "Shannon"] {
+            next.tap()
+            expectStaff(name)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "all-staff-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        app.buttons["laa.group.header.prev"].tap()
+        expectStaff("Monet")
+        center.tap()
+        let closeIntro = app.buttons["laa.staff.intro.close"]
+        XCTAssertTrue(closeIntro.waitForExistence(timeout: 5))
+        closeIntro.tap()
+        header.tap()
+        let closeGroup = app.buttons["laa.group.editor.close"]
+        XCTAssertTrue(closeGroup.waitForExistence(timeout: 5))
+        closeGroup.tap()
+        expectStaff("Monet")
     }
 
     private func assertCircle(_ app: XCUIApplication, id: String, file: StaticString = #filePath, line: UInt = #line) {
