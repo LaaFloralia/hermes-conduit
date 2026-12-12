@@ -155,9 +155,11 @@ export function resolveModelsFile(env = process.env) {
   return env.LAA_BRIDGE_MODELS_FILE || join(homedir(), 'hq', 'harness', 'models.json');
 }
 
-// Mirrors the wrapper's fast mapping: Claude Opus and Codex have a fast tier.
+// Mirrors the wrapper's fast mapping: Claude Opus, Codex, and ChatGPT Pro GPT on Pi have a fast tier.
 export function fastSupported(harness, modelId) {
-  return (harness === 'claude' && typeof modelId === 'string' && modelId.startsWith('claude-opus')) || harness === 'codex';
+  return (harness === 'claude' && typeof modelId === 'string' && modelId.startsWith('claude-opus'))
+    || harness === 'codex'
+    || (harness === 'pi' && typeof modelId === 'string' && modelId.startsWith('gpt-'));
 }
 
 // HQ writes a wire id as {{id:<model key>}} and expands it on each read
