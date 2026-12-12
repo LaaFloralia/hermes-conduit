@@ -370,6 +370,22 @@ final class LAATabModelTests: XCTestCase {
         visibility.show(detail)
         XCTAssertFalse(visibility.isHidden(for: .work))
     }
+
+    /// Pushing a nested Work detail (e.g. LAAWorkRequirementDetail from LAAWorkProjectHome)
+    /// must keep the floating glass tab bar hidden when the parent's onDisappear releases its token.
+    @MainActor
+    func testTabBarStaysHiddenAcrossNestedWorkDetailPush() {
+        let visibility = LAATabBarVisibility()
+        let projectHome = UUID(), requirementDetail = UUID()
+        visibility.hide(projectHome, scope: .work)
+        XCTAssertTrue(visibility.isHidden(for: .work))
+        visibility.hide(requirementDetail, scope: .work)
+        visibility.show(projectHome)
+        XCTAssertTrue(visibility.isHidden(for: .work))
+        XCTAssertFalse(visibility.isHidden(for: .chats))
+        visibility.show(requirementDetail)
+        XCTAssertFalse(visibility.isHidden(for: .work))
+    }
 }
 /// Opt-in cleanup for the dedicated live-Bridge simulator only.
 final class LAABridgeSimulatorCleanupTests: XCTestCase {

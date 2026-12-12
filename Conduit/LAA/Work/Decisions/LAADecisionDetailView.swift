@@ -11,6 +11,7 @@ struct LAADecisionDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
     @Environment(\.displayScale) private var displayScale
     @ObservedObject var board: LAADecisionBoard
     @ObservedObject var drafts: ComposerDraftStore
@@ -81,9 +82,8 @@ struct LAADecisionDetailView: View {
                 }
             }
         }
-        .task(id: "\(item.id)|\(LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop))") {
-            guard item.kind == .board,
-                  LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop) else { return }
+        .task(id: "\(item.id)|\(shouldPoll)") {
+            guard item.kind == .board, shouldPoll else { return }
             while !Task.isCancelled {
                 if let record = await board.refreshRecord(item.id, bridge: bridge) { reconcile(record) }
                 guard item.delivery?.state != "delivered", item.delivery?.state != "stored",
@@ -115,6 +115,16 @@ struct LAADecisionDetailView: View {
         .onChange(of: viewer != nil || drivePreview != nil) { _, open in viewerOpen?.wrappedValue = open }
         .sensoryFeedback(.selection, trigger: choice)
         .sensoryFeedback(.warning, trigger: undelivered) { old, new in old == nil && new != nil }
+    }
+
+    private var shouldPoll: Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: tabActive,
+            covered: viewer != nil || browser != nil || drivePreview != nil
+        )
     }
 
     private var scrollBody: some View {

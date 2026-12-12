@@ -83,6 +83,7 @@ private struct LAAWorkPositionedScroll<Content: View>: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView { content() }
+                .scrollDismissesKeyboard(.interactively)
                 .onScrollGeometryChange(for: LAAWorkTranscriptGeometry.self) { value in
                     LAAWorkTranscriptGeometry(
                         contentHeight: value.contentSize.height,
@@ -243,6 +244,7 @@ struct LAAWorkSessionDetail: View {
     @State private var appliedObservationEpoch = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
     @State private var transcriptVisible = false
     @State private var poll = LAAWorkTranscriptPoll()
     @State private var snapshotInFlight = false
@@ -508,8 +510,32 @@ struct LAAWorkSessionDetail: View {
         }
     }
 
+    static func shouldObserve(
+        transcriptVisible: Bool,
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        tabActive: Bool = true,
+        covered: Bool = false
+    ) -> Bool {
+        transcriptVisible && LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive,
+            covered: covered
+        )
+    }
+
     private var canObserve: Bool {
-        transcriptVisible && LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop)
+        Self.shouldObserve(
+            transcriptVisible: transcriptVisible,
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: tabActive,
+            covered: openedChildID != nil
+        )
     }
 
     /// What restarts the observation. Built outside `body`: inside the long
@@ -762,6 +788,7 @@ struct LAAWorkSessionDetail: View {
                         syncScrollJump()
                     })
             }
+                .scrollDismissesKeyboard(.interactively)
                 .modifier(LAAWorkScrollHeightReader { height in
                     // Only growth matters here: a late image or a freshly
                     // measured lazy row must still reach the bottom.

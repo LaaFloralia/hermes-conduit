@@ -125,11 +125,23 @@ private final class LAADriveResourceLoaderBridge: NSObject, AVAssetResourceLoade
         let id = ObjectIdentifier(request)
         let snapshot = RequestSnapshot(
             hasContentInformationRequest: request.contentInformationRequest != nil,
-            dataRequest: request.dataRequest.map {
-                DataRequestSnapshot(
-                    requestedOffset: max($0.requestedOffset, $0.currentOffset),
-                    requestedLength: $0.requestedLength,
-                    requestsAllDataToEndOfResource: $0.requestsAllDataToEndOfResource
+            dataRequest: request.dataRequest.map { dataReq in
+                let start = max(dataReq.requestedOffset, dataReq.currentOffset)
+                let remainingLength: Int
+                if dataReq.requestsAllDataToEndOfResource {
+                    remainingLength = dataReq.requestedLength
+                } else {
+                    let (originalEnd, overflow) = dataReq.requestedOffset.addingReportingOverflow(Int64(max(0, dataReq.requestedLength)))
+                    if overflow {
+                        remainingLength = max(0, dataReq.requestedLength)
+                    } else {
+                        remainingLength = Int(min(Int64(Int.max), max(Int64(0), originalEnd - start)))
+                    }
+                }
+                return DataRequestSnapshot(
+                    requestedOffset: start,
+                    requestedLength: remainingLength,
+                    requestsAllDataToEndOfResource: dataReq.requestsAllDataToEndOfResource
                 )
             }
         )
@@ -177,6 +189,7 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
     private let lock = NSLock()
     private var resolvedVersion: String?
     private var directGrant: LAADriveStreamGrant?
+    private var directGrantRevision: Int?
     private var directGrantExpiry = Date.distantPast
     private var directPermanentRefusal = false
     private var directBlockedUntil: Date?
@@ -200,6 +213,8 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
     private var continuationPrefetchGeneration: UInt64 = 0
     private var continuationWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
+    private var demandGeneration: UInt64 = 0
+    private var lastSequentialEnd: Int64?
     private var closed = false
 
     init(item: LAADriveItem, account: LAADriveAccountID, bridge: LAABridgeSession, studioPath: String?) {
@@ -221,6 +236,8 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
             Task<Void, Never>?, [CheckedContinuation<Void, Never>]
         ) = lock.withLock {
             if closing { closed = true }
+            demandGeneration &+= 1
+            lastSequentialEnd = nil
             headPrefetchGeneration &+= 1
             headPrefetchActive = false
             let ht = headPrefetchTask
@@ -253,6 +270,25 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
         for cont in contWaiters { cont.resume() }
     }
 
+    /// Signals an explicit seek or scrub so stale continuation prefetch is aborted
+    /// and any cancelled in-flight read does not launch speculative continuation traffic.
+    func noteSeek() {
+        let (contTask, contWaiters): (Task<Void, Never>?, [CheckedContinuation<Void, Never>]) = lock.withLock {
+            demandGeneration &+= 1
+            lastSequentialEnd = nil
+            continuationPrefetchGeneration &+= 1
+            continuationPrefetchActive = false
+            continuationPrefetchRange = nil
+            let ct = continuationPrefetchTask
+            continuationPrefetchTask = nil
+            let cw = Array(continuationWaiters.values)
+            continuationWaiters.removeAll()
+            return (ct, cw)
+        }
+        contTask?.cancel()
+        for cont in contWaiters { cont.resume() }
+    }
+
     /// Resets sticky refusal/circuit-breaker latches and stale cached grant on explicit Retry.
     func resetForRetry(bridgeRevision: Int) {
         cancelWarmup(closing: false)
@@ -264,6 +300,7 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
             directBlockedUntil = nil
             directFailures = 0
             directGrant = nil
+            directGrantRevision = nil
             directGrantExpiry = Date.distantPast
         }
     }
@@ -281,7 +318,7 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
         oldHead?.cancel()
         let task = Task(priority: .userInitiated) { [weak self] in
             defer { self?.finishHeadPrefetch(generation: gen) }
-            guard let self, let grant = await self.directPlaybackGrant(), !Task.isCancelled else { return }
+            guard let self, let grant = try? await self.directPlaybackGrant(), !Task.isCancelled else { return }
             let version = grant.version ?? self.lock.withLock { self.resolvedVersion }
             let key = self.byteCacheKey(version: version)
             let headEnd = min(grant.size, LAADriveDirectStream.initialWarmupBytes)
@@ -290,33 +327,40 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
                 if self.headPrefetchGeneration == gen { self.headPrefetchEnd = headEnd }
             }
 
-            if let cachedHead = LAADriveByteRangeCache.shared.read(key: key, offset: 0, maxLength: Int(headEnd)),
-               Int64(cachedHead.count) >= headEnd {
-                self.maybeStartTailMoovPrefetch(headData: cachedHead, grant: grant, cacheKey: key)
+            guard let missingStart = LAADriveByteRangeCache.shared.firstMissingOffset(key: key, in: 0..<headEnd) else {
+                if let cachedHead = LAADriveByteRangeCache.shared.read(key: key, offset: 0, maxLength: Int(min(headEnd, 64 * 1024))) {
+                    self.maybeStartTailMoovPrefetch(headData: cachedHead, grant: grant, cacheKey: key)
+                }
                 return
             }
 
-            var cursor: Int64 = 0
-            var headSample = Data()
-            headSample.reserveCapacity(min(Int(headEnd), 64 * 1024))
+            var headSample = missingStart > 0
+                ? (LAADriveByteRangeCache.shared.read(key: key, offset: 0, maxLength: Int(min(missingStart, 64 * 1024))) ?? Data())
+                : Data()
+            if headSample.count < min(Int(headEnd), 64 * 1024) {
+                headSample.reserveCapacity(min(Int(headEnd), 64 * 1024))
+            }
             var inspectedTail = false
-            // Warm `0..<4 MiB` with 2-way concurrency so `0..<2 MiB` gets full
-            // first-byte priority for instant TTFF while `2..<4 MiB` prefetches
-            // concurrently with zero second-request TTFB gap.
+            if headSample.count >= 32 {
+                let layout = LAAMP4BoxScanner.inspect(headData: headSample, fileSize: grant.size)
+                if layout != .unknown {
+                    inspectedTail = true
+                    self.maybeStartTailMoovPrefetch(layout: layout, grant: grant, cacheKey: key)
+                }
+            }
+            // Warm missing portion of `0..<4 MiB` with a single progressive request
+            // (zero second-slot contention) and a single cache writer.
             try? await LAADriveDirectStream.stream(
                 grant: grant,
-                from: 0,
+                from: missingStart,
                 to: headEnd,
-                maxConcurrency: 2,
-                onSegmentChunk: { segStart, segChunk in
+                onSegmentChunk: { [weak self] segStart, segChunk in
                     LAADriveByteRangeCache.shared.store(key: key, start: segStart, data: segChunk, fileSize: grant.size)
+                    self?.notifyHeadProgress()
                 }
             ) { [weak self] chunk in
                 guard let self else { return }
-                LAADriveByteRangeCache.shared.store(key: key, start: cursor, data: chunk, fileSize: grant.size)
-                cursor += Int64(chunk.count)
-                self.notifyHeadProgress()
-                if !inspectedTail {
+                if !inspectedTail, missingStart == 0 || headSample.count < 64 * 1024 {
                     let room = (64 * 1024) - headSample.count
                     if room > 0 { headSample.append(chunk.prefix(room)) }
                     if headSample.count >= 32 {
@@ -363,20 +407,15 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
         let task = Task(priority: .userInitiated) { [weak self] in
             defer { self?.finishTailPrefetch(generation: gen) }
             guard let self, !Task.isCancelled else { return }
-            var cursor = alignedStart
             try? await LAADriveDirectStream.stream(
                 grant: grant,
                 from: alignedStart,
                 to: tailEnd,
-                onSegmentChunk: { segStart, segChunk in
+                onSegmentChunk: { [weak self] segStart, segChunk in
                     LAADriveByteRangeCache.shared.store(key: cacheKey, start: segStart, data: segChunk, fileSize: grant.size)
+                    self?.notifyTailProgress()
                 }
-            ) { [weak self] chunk in
-                guard let self else { return }
-                LAADriveByteRangeCache.shared.store(key: cacheKey, start: cursor, data: chunk, fileSize: grant.size)
-                cursor += Int64(chunk.count)
-                self.notifyTailProgress()
-            }
+            ) { _ in }
         }
         lock.withLock {
             if tailPrefetchGeneration == gen { tailPrefetchTask = task } else { task.cancel() }
@@ -386,12 +425,17 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
     /// Keeps a bounded 4 MiB continuation window warming when AVFoundation cancels a
     /// `toEnd` request after filling its forward buffer, eliminating the ~1s Google
     /// Drive TTFB stall when AVFoundation opens its next sequential read.
-    private func startContinuationPrefetch(from startOffset: Int64, grant: LAADriveStreamGrant, cacheKey: LAADriveByteRangeCache.Key) {
+    private func startContinuationPrefetch(
+        from startOffset: Int64,
+        grant: LAADriveStreamGrant,
+        cacheKey: LAADriveByteRangeCache.Key,
+        expectedDemandGeneration: UInt64
+    ) {
         let prefetchEnd = min(grant.size, startOffset + LAADriveDirectStream.continuationReadAheadBytes)
         guard startOffset > 0, startOffset < prefetchEnd else { return }
         if LAADriveByteRangeCache.shared.read(key: cacheKey, offset: startOffset, maxLength: 64 * 1024) != nil { return }
         let (shouldStart, oldTask, gen): (Bool, Task<Void, Never>?, UInt64) = lock.withLock {
-            guard !closed else { return (false, nil, 0) }
+            guard !closed, demandGeneration == expectedDemandGeneration else { return (false, nil, 0) }
             if continuationPrefetchActive, let existing = continuationPrefetchRange,
                startOffset >= existing.lowerBound && startOffset < existing.upperBound {
                 return (false, nil, 0)
@@ -407,21 +451,15 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
         let task = Task(priority: .utility) { [weak self] in
             defer { self?.finishContinuationPrefetch(generation: gen) }
             guard let self, !Task.isCancelled else { return }
-            var cursor = startOffset
             try? await LAADriveDirectStream.stream(
                 grant: grant,
                 from: startOffset,
                 to: prefetchEnd,
-                maxConcurrency: 2,
-                onSegmentChunk: { segStart, segChunk in
+                onSegmentChunk: { [weak self] segStart, segChunk in
                     LAADriveByteRangeCache.shared.store(key: cacheKey, start: segStart, data: segChunk, fileSize: grant.size)
+                    self?.notifyContinuationProgress()
                 }
-            ) { [weak self] chunk in
-                guard let self else { return }
-                LAADriveByteRangeCache.shared.store(key: cacheKey, start: cursor, data: chunk, fileSize: grant.size)
-                cursor += Int64(chunk.count)
-                self.notifyContinuationProgress()
-            }
+            ) { _ in }
         }
         lock.withLock {
             if !closed && continuationPrefetchGeneration == gen { continuationPrefetchTask = task } else { task.cancel() }
@@ -557,47 +595,104 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
         try Task.checkCancellation()
     }
 
-    private func directPlaybackGrant(refresh: Bool = false) async -> LAADriveStreamGrant? {
+    private func directPlaybackGrant(refresh: Bool = false) async throws -> LAADriveStreamGrant? {
         guard studioPath == nil else { return nil }
-        let (permanentlyRefused, blockedUntil, existingGrant, existingExpiry) = lock.withLock {
-            (directPermanentRefusal, directBlockedUntil, directGrant, directGrantExpiry)
+        let revision = await MainActor.run { bridge.revision }
+        let (permanentlyRefused, blockedUntil, existingGrant, existingRev, existingExpiry, expectedVersion) = lock.withLock {
+            (directPermanentRefusal, directBlockedUntil, directGrant, directGrantRevision, directGrantExpiry, resolvedVersion)
         }
         if permanentlyRefused { return nil }
         if let blockedUntil, Date() < blockedUntil { return nil }
-        if !refresh, let existingGrant, existingExpiry.timeIntervalSinceNow > 120 { return existingGrant }
-
-        let revision = await MainActor.run { bridge.revision }
-        let cacheKey = LAADriveStreamGrantCache.Key(revision: revision, account: account, id: item.id)
-        if !refresh, let cached = LAADriveStreamGrantCache.shared.grant(for: cacheKey) {
-            lock.withLock {
-                directGrant = cached
-                directGrantExpiry = Date().addingTimeInterval(TimeInterval(cached.expiresIn))
+        if !refresh, let existingGrant, existingRev == revision, existingExpiry.timeIntervalSinceNow > 120 {
+            if let expectedVersion, existingGrant.version != expectedVersion {
+                // Fall through to refresh and validate against server version.
+            } else {
+                return existingGrant
             }
-            return cached
+        }
+
+        let cacheKey = LAADriveStreamGrantCache.Key(revision: revision, account: account, id: item.id)
+        if !refresh, let cachedEntry = LAADriveStreamGrantCache.shared.grantEntry(for: cacheKey) {
+            let versionMatches: Bool = {
+                guard let expectedVersion else { return true }
+                return cachedEntry.grant.version == expectedVersion
+            }()
+            if versionMatches {
+                lock.withLock {
+                    directGrant = cachedEntry.grant
+                    directGrantRevision = revision
+                    directGrantExpiry = cachedEntry.expiresAt
+                    if resolvedVersion == nil, let version = cachedEntry.grant.version, LAADrivePaths.validVersion(version) {
+                        resolvedVersion = version
+                    }
+                }
+                return cachedEntry.grant
+            }
+            // Cached grant does not match expected version: invalidate and ask Bridge explicitly.
+            LAADriveStreamGrantCache.shared.invalidate(cacheKey)
         }
 
         let itemID = item.id
         let driveAccount = account
         let session = bridge
         do {
-            let grant = try await LAADriveStreamGrantCache.shared.grantOrFetch(for: cacheKey, refresh: refresh) {
-                try await session.driveStreamGrant(id: itemID, account: driveAccount)
+            let entry = try await LAADriveStreamGrantCache.shared.grantOrFetchEntry(for: cacheKey, refresh: refresh) {
+                try await session.driveStreamGrant(id: itemID, account: driveAccount, expectedVersion: expectedVersion)
             }
-            lock.withLock {
-                directGrant = grant
-                directGrantExpiry = Date().addingTimeInterval(TimeInterval(grant.expiresIn))
+            // Validate grant version against any established version BEFORE mutating local state.
+            try lock.withLock {
+                if let expected = resolvedVersion {
+                    guard entry.grant.version == expected else {
+                        LAADriveStreamGrantCache.shared.invalidate(cacheKey)
+                        directGrant = nil
+                        directGrantRevision = nil
+                        directGrantExpiry = Date.distantPast
+                        throw LAADriveRangeError.versionChanged
+                    }
+                } else if let version = entry.grant.version, LAADrivePaths.validVersion(version) {
+                    resolvedVersion = version
+                }
+                directGrant = entry.grant
+                directGrantRevision = revision
+                directGrantExpiry = entry.expiresAt
                 directBlockedUntil = nil
                 directFailures = 0
             }
-            return grant
-        } catch is LAABridgeHTTPError {
-            lock.withLock { directPermanentRefusal = true }
+            return entry.grant
+        } catch LAADriveRangeError.versionChanged {
+            throw LAADriveRangeError.versionChanged
+        } catch let http as LAABridgeHTTPError {
+            if http.status == 409 && http.code == "version_changed" {
+                LAADriveStreamGrantCache.shared.invalidate(cacheKey)
+                lock.withLock {
+                    directGrant = nil
+                    directGrantRevision = nil
+                    directGrantExpiry = Date.distantPast
+                }
+                throw LAADriveRangeError.versionChanged
+            }
+            let retryable = http.status == 408 || http.status == 429 || (500...599).contains(http.status)
+            lock.withLock {
+                if retryable {
+                    directFailures += 1
+                    directBlockedUntil = Date().addingTimeInterval(min(30, TimeInterval(directFailures * 5)))
+                } else {
+                    directPermanentRefusal = true
+                }
+                directGrant = nil
+                directGrantRevision = nil
+                directGrantExpiry = Date.distantPast
+            }
             return nil
         } catch LAABridgeError.invalidResponse {
             lock.withLock { directPermanentRefusal = true }
             return nil
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
-            if let existingGrant, existingExpiry.timeIntervalSinceNow > 0 { return existingGrant }
+            if let existingGrant, existingRev == revision, existingExpiry.timeIntervalSinceNow > 0 {
+                if expectedVersion == nil || existingGrant.version == expectedVersion { return existingGrant }
+            }
             return nil
         }
     }
@@ -612,7 +707,7 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
             return
         }
         var currentOffset = dataRequest?.requestedOffset ?? 0
-        if let grant = await directPlaybackGrant() {
+        if let grant = try await directPlaybackGrant() {
             do {
                 try await fillDirect(snapshot, handle: handle, grant: grant, offset: &currentOffset)
                 lock.withLock {
@@ -644,9 +739,10 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
         offset: inout Int64
     ) async throws {
         var grant = first
-        if let version = grant.version {
-            try lock.withLock {
-                guard resolvedVersion == nil || resolvedVersion == version else { throw LAADriveRangeError.versionChanged }
+        try lock.withLock {
+            if let expected = resolvedVersion {
+                guard grant.version == expected else { throw LAADriveRangeError.versionChanged }
+            } else if let version = grant.version, LAADrivePaths.validVersion(version) {
                 resolvedVersion = version
             }
         }
@@ -741,10 +837,14 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
                 if await handle.isCancelledOnLoaderQueue() { return }
             }
 
-            let isSmallProbe = !dataRequest.requestsAllDataToEndOfResource && (end - offset) < LAADriveDirectStream.probeWindowBytes
-            let fetchEnd = isSmallProbe
-                ? min(grant.size, max(end, offset + LAADriveDirectStream.probeWindowBytes))
-                : end
+            let requestDemandGen: UInt64 = lock.withLock {
+                if let prevEnd = lastSequentialEnd, abs(offset - prevEnd) > 256 * 1024, offset > LAADriveDirectStream.initialWarmupBytes {
+                    demandGeneration &+= 1
+                }
+                return demandGeneration
+            }
+            // Fetch the exact finite probe interval without speculative tail blocking
+            // so AVFoundation probes complete immediately with zero byte duplication risk.
             let startOffset = offset
             var deliveredInPass: Int64 = 0
 
@@ -753,10 +853,8 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
                 try await LAADriveDirectStream.stream(
                     grant: grant,
                     from: startOffset,
-                    to: fetchEnd,
+                    to: end,
                     onSegmentChunk: { segStart, segChunk in
-                        // Write through all 4 concurrent lookahead segments into RAM cache as
-                        // chunks arrive so AVFoundation cancellations never waste downloaded bytes.
                         LAADriveByteRangeCache.shared.store(key: cacheKey, start: segStart, data: segChunk, fileSize: grant.size)
                     }
                 ) { chunk in
@@ -772,17 +870,19 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
                     }
                 }
                 offset = startOffset + deliveredInPass
-                if Task.isCancelled, dataRequest.requestsAllDataToEndOfResource, offset > 0, offset < grant.size {
-                    startContinuationPrefetch(from: offset, grant: grant, cacheKey: cacheKey)
+                lock.withLock { lastSequentialEnd = offset }
+                if Task.isCancelled, dataRequest.requestsAllDataToEndOfResource,
+                   deliveredInPass > 0, offset > 0, offset < grant.size {
+                    startContinuationPrefetch(from: offset, grant: grant, cacheKey: cacheKey, expectedDemandGeneration: requestDemandGen)
                 }
             } catch LAADriveDirectError.unauthorized where !refreshed {
                 offset = startOffset + deliveredInPass
                 refreshed = true
-                guard let next = await directPlaybackGrant(refresh: true), next.size == grant.size else {
+                guard let next = try await directPlaybackGrant(refresh: true), next.size == grant.size else {
                     throw LAADriveDirectError.unavailable
                 }
                 let expectedVersion = lock.withLock { resolvedVersion }
-                if let version = next.version, let expectedVersion, version != expectedVersion {
+                if let expectedVersion, next.version != expectedVersion {
                     throw LAADriveRangeError.versionChanged
                 }
                 grant = next
@@ -795,8 +895,8 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
                 continue
             } catch is CancellationError {
                 offset = startOffset + deliveredInPass
-                if dataRequest.requestsAllDataToEndOfResource, offset > 0, offset < grant.size {
-                    startContinuationPrefetch(from: offset, grant: grant, cacheKey: cacheKey)
+                if dataRequest.requestsAllDataToEndOfResource, deliveredInPass > 0, offset > 0, offset < grant.size {
+                    startContinuationPrefetch(from: offset, grant: grant, cacheKey: cacheKey, expectedDemandGeneration: requestDemandGen)
                 }
                 throw CancellationError()
             } catch {
@@ -826,6 +926,7 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
             let (end, overflow) = dataRequest.requestedOffset.addingReportingOverflow(Int64(dataRequest.requestedLength))
             guard !overflow else { throw LAADriveRangeError.invalidRange }
             requestedEnd = end
+            if !snapshot.hasContentInformationRequest && offset >= requestedEnd { return }
         } else {
             requestedEnd = Int64.max
         }
@@ -844,16 +945,19 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
 
         repeat {
             try Task.checkCancellation()
+            let needsData = dataRequest != nil && offset < requestedEnd
+            let probeOnly = !needsData
+            let fetchOffset: Int64 = probeOnly ? 0 : offset
             let maximumPart = expectedTotal == nil ? min(256 * 1024, LAADriveContent.chunkSize) : LAADriveContent.chunkSize
-            let remaining = requestedEnd == Int64.max ? maximumPart :
-                Int(min(Int64(maximumPart), max(1, requestedEnd - offset)))
+            let remaining = probeOnly ? 1 : (requestedEnd == Int64.max ? maximumPart :
+                Int(min(Int64(maximumPart), max(1, requestedEnd - offset))))
             let result: LAADriveRangeResponse
-            if let task = pending[offset] {
+            if !probeOnly, let task = pending[offset] {
                 result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
                 pending.removeValue(forKey: offset)
             } else {
                 let currentVersion = lock.withLock { resolvedVersion }
-                result = try await fetch(offset, remaining, currentVersion)
+                result = try await fetch(fetchOffset, remaining, currentVersion)
             }
             try Task.checkCancellation()
             if studioPath == nil {
@@ -872,7 +976,7 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
                 let uti = UTType(mimeType: result.mimeType ?? item.mimeType)?.identifier ?? UTType.data.identifier
                 handle.setContentInfo(contentType: uti, contentLength: result.total)
             }
-            guard dataRequest != nil else { return }
+            guard dataRequest != nil, offset < requestedEnd else { return }
             handle.respond(result.data)
             offset += Int64(result.data.count)
             let end = min(requestedEnd, result.total)
@@ -990,6 +1094,7 @@ final class LAADrivePlayer: NSObject, ObservableObject {
         let clamped = max(0, seconds)
         seekGeneration &+= 1
         let expected = seekGeneration
+        engine.noteSeek()
         player.currentItem?.cancelPendingSeeks()
         if localURL == nil {
             player.currentItem?.preferredForwardBufferDuration = 3

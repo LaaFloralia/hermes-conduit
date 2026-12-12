@@ -323,13 +323,41 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
         bufferRampTask = nil
     }
 
+    /// Computes the furthest contiguous loaded media end covering `position`,
+    /// merging touching/overlapping ranges and ignoring disjoint future ranges.
+    nonisolated static func contiguousLoadedEnd(in ranges: [CMTimeRange], at position: Double) -> Double {
+        let clampedPos = position.isFinite && position >= 0 ? position : 0
+        let sorted: [(Double, Double)] = ranges.compactMap { range in
+            let start = range.start.seconds
+            let dur = range.duration.seconds
+            guard start.isFinite, dur.isFinite, dur > 0 else { return nil }
+            return (start, start + dur)
+        }.sorted { $0.0 < $1.0 }
+        var merged: [(Double, Double)] = []
+        for (start, end) in sorted {
+            if let last = merged.last, start <= last.1 + 0.05 {
+                merged[merged.count - 1].1 = max(last.1, end)
+            } else {
+                merged.append((start, end))
+            }
+        }
+        var best: Double = -1
+        for (start, end) in merged where start <= clampedPos + 0.25 && end >= clampedPos {
+            best = max(best, end)
+        }
+        return best
+    }
+
     private func noteBufferProgress(_ item: AVPlayerItem) {
-        let maxEnd = item.loadedTimeRanges.compactMap { value -> Double? in
-            let end = CMTimeRangeGetEnd(value.timeRangeValue).seconds
-            return end.isFinite ? end : nil
-        }.max() ?? -1
-        if maxEnd > lastObservedBufferEnd + 0.1 {
-            lastObservedBufferEnd = maxEnd
+        let pos = player.currentTime().seconds
+        let contiguousEnd = Self.contiguousLoadedEnd(in: item.loadedTimeRanges.map(\.timeRangeValue), at: pos)
+        if contiguousEnd < 0 || (pos.isFinite && pos + 0.5 < lastObservedBufferEnd && contiguousEnd < lastObservedBufferEnd - 0.5) {
+            // Reset watermark on backward seek / discontinuity so stall watchdog tracks the new position.
+            lastObservedBufferEnd = contiguousEnd
+            return
+        }
+        if contiguousEnd > lastObservedBufferEnd + 0.1 {
+            lastObservedBufferEnd = contiguousEnd
             if stallWatchdogTask != nil {
                 cancelStallWatchdog()
                 armStallWatchdogIfNeeded(for: item)
