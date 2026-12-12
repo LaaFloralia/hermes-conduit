@@ -300,7 +300,8 @@ struct LAATodayView: View {
                     calendar: calendar,
                     onSelectMode: { mode in calendar.selectMode(mode) },
                     onToggleAgenda: { calendar.toggleAgendaList() },
-                    onJumpToday: { calendar.jumpToToday() }
+                    onJumpToday: { calendar.jumpToToday() },
+                    availableWidth: phoneContainerWidth - 2 * LAASpacing.horizontal
                 )
                 .padding(.horizontal, LAASpacing.horizontal)
                 .padding(.top, LAATodayLayoutMetrics.modeDockTopSpacing)

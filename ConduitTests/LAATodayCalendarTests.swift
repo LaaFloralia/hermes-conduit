@@ -109,7 +109,7 @@ final class LAATodayCalendarTests: XCTestCase {
         XCTAssertEqual(LAATodayCalendarModeDock.glassEffectID(for: .period), "dock.period")
         XCTAssertEqual(LAATodayCalendarModeDock.glassEffectID(for: .today), "dock.today")
 
-        // iPhone D/W/M/Y geometry: 4 slots of 34pt, 2pt spacing, 4pt inset -> centers 21, 57, 93, 129.
+        // Spaced-track regression: 4 slots of 34pt, 2pt spacing, 4pt inset -> centers 21, 57, 93, 129.
         let slotWidth: CGFloat = 34
         let centers: [CGFloat] = [21, 57, 93, 129]
         for (expectedIndex, center) in centers.enumerated() {
@@ -139,6 +139,72 @@ final class LAATodayCalendarTests: XCTestCase {
         XCTAssertGreaterThan(rightEdge, centers[3])
         XCTAssertLessThan(rightEdge, centers[3] + maxGive)
     }
+
+    @MainActor func testPhoneDockFitsWithoutShrinkingAnyTargetAndScrubsEverySlot() throws {
+        typealias Dock = LAATodayCalendarModeDock
+        for width: CGFloat in [320, 375, 390, 440] {
+            let available = width - 2 * LAACanvas.iphone.marginCompact
+            let layout = Dock.PhoneLayout(available: available)
+            let track = CGSize(width: 4 * layout.slot + 2 * LAASpace.s4, height: LAAControl.IPhone.hitArea)
+            XCTAssertGreaterThanOrEqual(layout.slot, 44)
+            XCTAssertGreaterThanOrEqual(layout.today, 44)
+            XCTAssertLessThanOrEqual(track.width + 2 * LAASpace.s8 + layout.today + LAAControl.IPhone.hitArea, available)
+            for index in 0..<4 {
+                let center = LAAGlassTravelingLens.centerX(ofIndex: index, itemWidth: layout.slot)
+                for rtl in [false, true] {
+                    let point = CGPoint(x: rtl ? track.width - center : center, y: track.height / 2)
+                    let x = try XCTUnwrap(Dock.scrubX(location: point, translation: CGSize(width: 50, height: 7),
+                                                      size: track, rtl: rtl))
+                    XCTAssertEqual(Dock.periodSlotIndex(atX: x, slotWidth: layout.slot, spacing: 0), index)
+                    XCTAssertEqual(Dock.periodLensCenterX(atX: x, slotWidth: layout.slot, spacing: 0), center, accuracy: 0.01)
+                }
+            }
+        }
+    }
+
+    @MainActor func testPhoneDockCancelsVerticalAndOffTrackReleases() {
+        let size = CGSize(width: 184, height: 44)
+        let horizontal = CGSize(width: 120, height: 6)
+        func x(_ point: CGPoint, translation: CGSize) -> CGFloat? {
+            LAATodayCalendarModeDock.scrubX(location: point, translation: translation, size: size, rtl: false)
+        }
+        XCTAssertNil(x(CGPoint(x: 85, y: 36), translation: CGSize(width: 10, height: 15)))
+        XCTAssertNil(x(CGPoint(x: 85, y: -24), translation: horizontal))
+        XCTAssertNil(x(CGPoint(x: 222, y: 20), translation: horizontal))
+        XCTAssertNil(x(CGPoint(x: -40, y: 20), translation: horizontal))
+        XCTAssertEqual(x(CGPoint(x: 187, y: 20), translation: horizontal), 187)
+    }
+
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @MainActor func testCalendarRailFitsAX5AndReducedAppearanceWithAndWithoutReturnButton() {
+        for width: CGFloat in [320, 440] {
+            let available = width - 2 * LAACanvas.iphone.marginCompact
+            for size: DynamicTypeSize in [.large, .accessibility5] {
+                for reduced in [false, true] {
+                    let calendar = LAATodayCalendar()
+                    calendar.selectMode(.day)
+                    var bounds: [CGSize] = []
+                    for date in [Date(), Date.distantFuture] {
+                        calendar.selectedDate = date
+                        let dock = LAATodayCalendarModeDock(calendar: calendar, onSelectMode: { _ in },
+                            onToggleAgenda: {}, onJumpToday: {}, availableWidth: available)
+                            .environment(\.laaDesktop, false)
+                            .environment(\.colorScheme, reduced ? .dark : .light)
+                            .dynamicTypeSize(size)
+                            .laaAccessibility(reduceMotion: reduced, reduceTransparency: reduced)
+                        let host = UIHostingController(rootView: dock)
+                        let measured = host.sizeThatFits(in: CGSize(width: available, height: 200))
+                        XCTAssertLessThanOrEqual(measured.width, available + 0.5)
+                        XCTAssertGreaterThanOrEqual(measured.height, 44)
+                        bounds.append(measured)
+                    }
+                    XCTAssertEqual(bounds[0].width, bounds[1].width, accuracy: 0.5)
+                    XCTAssertEqual(bounds[0].height, bounds[1].height, accuracy: 0.5)
+                }
+            }
+        }
+    }
+    #endif
 
     func testCalendarHeaderSwipeAndDesktopColumnChromeHelpers() {
         // Horizontal week-swipe requires horizontal dominance and threshold > 36pt.
