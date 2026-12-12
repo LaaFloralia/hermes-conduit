@@ -13,6 +13,7 @@ import {
 } from '../src/all-staff-followups.mjs';
 import { followupsCommand } from '../src/cli-followups.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
+import { ownerMessageSha256 } from '../src/all-staff-intake.mjs';
 
 function makeMonetToken() {
   const token = randomBytes(32).toString('base64url');
@@ -1419,4 +1420,261 @@ test('owner confirmation trigger/reopen clears requiresOwnerApproval and list su
   assert.equal(reopened.body.data.item.requiresOwnerApproval, false);
   assert.equal(reopened.body.data.item.ownerApprovalBlocked, false);
   assert.equal(reopened.body.data.item.status, 'in_progress');
+});
+
+test('HTTP authorized intake reconciliation: dual auth, 1-item migration, idempotent replay, concurrency conflict, mid-flight atomicity, unverified completion block, and restart persistence', async (t) => {
+  const monet = makeMonetToken();
+  const nowMs = Date.parse('2026-12-12T14:00:00Z');
+  const receiptUid = '919473ec1fc64295b182399d6575d6a9';
+  const msg10 = [
+    'https://x.com/example/status/1',
+    'CampanulaのGoogle TranslateとTPC撤去を直してください。',
+    'チャットの自己改善を直してください。',
+    'NeonとAstra最大エフォート100並列とコンソール反映をお願いします。',
+    'Sessionの大量残留を整理してください。',
+    '無限閲覧モデル接続を直してください。',
+    'Gazaniaを完成させてください。\n対象アプリのアイコンをリキッドガラス対応で判断ボードへ上げてください。',
+    '動画も参考リンクを学習して高クオリティにしてください。\nHortensiaにリキッドガラスのアニメーションを加えてください。',
+    'X・YouTube・Reddit・Noteを深層リサーチしてHarnessを組み替えてください。',
+    'チャット・Session・HQ・Brain・AGENTS・スキル定期実行・モデルフォート・電話・Campanulaを整えてください。\nxcode cloud・colab・dots・gemini taskで並行高速化してください。',
+  ].join('\n\n');
+  const sha = ownerMessageSha256(msg10);
+
+  const bridge = await startBridge({
+    now: () => nowMs,
+    monet: { tokenHash: monet.hash },
+    followups: {
+      replyResolver: ({ noteKey }) => (noteKey === 'laa-owner-note:evt_all_done'
+        ? { kind: 'note', messageUid: 'a'.repeat(32), noteKey, at: '2026-12-12T14:05:00Z' }
+        : null),
+    },
+  });
+  t.after(() => bridge.close());
+
+  // Seed existing 1-item intake receipt + linked follow-up with existing links & checks inside bridge.stateDir.
+  const seededFollowups = createAllStaffFollowupStore({
+    file: join(bridge.stateDir, 'all-staff-followups.json'),
+    now: () => nowMs,
+  });
+  const seededRec = seededFollowups.recordIntake(
+    { uid: receiptUid, rowId: 147104, receivedAt: '2026-12-12T13:19:01.454Z', text: msg10 },
+    [{ index: 1, action: 'new', title: '既存1件受付タイトル' }],
+    { status: 'in_progress', linkedSessionId: '01a26a76-aa93-8102-bca2-be715a8ae26e' },
+  );
+  const fupId = seededRec.created[0].id;
+  seededFollowups.mutate((doc) => {
+    const it = doc.items.find((row) => row.id === fupId);
+    it.ownerItemChecks = [{ index: 1, evidence: 'existing owner check preserved', checkedAt: '2026-12-12T13:40:00Z', checkedBy: 'monet' }];
+    it.requiresOwnerApproval = true;
+    it.target = { projectId: 'prj_edfcedd0785c', requirementId: 'req_d04a0de03823', assignTo: null };
+  });
+
+  // Seed Projects with both legacy & integrated requirements (one owner-approval locked, one AC still open).
+  const seededProjects = createProjectStore({ file: join(bridge.stateDir, 'projects.json'), now: () => nowMs });
+  const iso = new Date(nowMs).toISOString();
+  seededProjects.mutate((all) => {
+    all.prj_edfcedd0785c = {
+      id: 'prj_edfcedd0785c',
+      name: 'ハーネス',
+      version: 1,
+      createdAt: iso,
+      updatedAt: iso,
+      requirements: [
+        {
+          id: 'req_d04a0de03823',
+          title: '既存統合受付要件',
+          status: 'in_progress',
+          order: 0,
+          acceptance: [{ id: 'ac_1', text: '既存受入', status: 'open', origin: 'owner' }],
+          createdAt: iso,
+          updatedAt: iso,
+        },
+        {
+          id: 'req_8b6183d4c969',
+          title: '受付整合',
+          status: 'in_progress',
+          order: 1,
+          acceptance: [
+            { id: 'a1', text: 'a1', status: 'passed' },
+            { id: 'a2', text: 'a2', status: 'open' },
+          ],
+          createdAt: iso,
+          updatedAt: iso,
+        },
+        {
+          id: 'req_4bdde8877aff',
+          title: 'アイコンと映像（承認ロック中）',
+          status: 'not_started',
+          order: 2,
+          requiresOwnerApproval: true,
+          ownerApprovalState: 'pending',
+          approvalReason: '最終見た目承認待ち',
+          acceptance: [
+            { id: 'i1', text: 'icons', status: 'passed' },
+            { id: 'v1', text: 'video', status: 'passed' },
+          ],
+          createdAt: iso,
+          updatedAt: iso,
+        },
+      ],
+    };
+  });
+  await bridge.restart();
+
+  const ownerReadToken = await bridge.token(['sessions:read']);
+  const ownerWriteToken = await bridge.token(['sessions:read', 'sessions:write']);
+
+  // Auth boundaries: 401 unauth, 403 read-only scope on reconcile.
+  assert.equal((await bridge.request(`/v1/monet/all-staff/intake/${receiptUid}`)).status, 401);
+  assert.equal((await bridge.request(`/v1/monet/all-staff/intake/${receiptUid}/reconcile`, {
+    method: 'POST', token: ownerReadToken, body: {},
+  })).status, 403);
+
+  const mkSpans = (noteSuffix = '') => ({
+    1: [{ refId: '1a', clause: `Video ref link${noteSuffix}`, projectId: 'prj_edfcedd0785c', requirementId: 'req_4bdde8877aff', acceptanceIds: ['v1'], owner: 'wp8:film' }],
+    2: [{ refId: '2a', clause: 'Campanula translate + TPC', projectId: 'prj_edfcedd0785c', requirementId: 'req_8b6183d4c969', acceptanceIds: ['a1'], owner: 'wp1:bridge' }],
+    3: [{ refId: '3a', clause: 'Chat self-improvement', projectId: 'prj_edfcedd0785c', requirementId: 'req_8b6183d4c969', acceptanceIds: ['a1'], owner: 'wp1:bridge' }],
+    4: [{ refId: '4a', clause: 'Max effort + console', projectId: 'prj_edfcedd0785c', requirementId: 'req_8b6183d4c969', acceptanceIds: ['a1'], owner: 'wp1:bridge' }],
+    5: [{ refId: '5a', clause: 'Session cleanup', projectId: 'prj_edfcedd0785c', requirementId: 'req_8b6183d4c969', acceptanceIds: ['a2'], existingRequirementIds: ['req_d04a0de03823'], owner: 'wp1:bridge' }],
+    6: [{ refId: '6a', clause: 'Uncensored model route', projectId: 'prj_edfcedd0785c', requirementId: 'req_8b6183d4c969', acceptanceIds: ['a1'], owner: 'wp1:bridge' }],
+    7: [
+      { refId: '7a', clause: 'Gazania trading', verbatimExcerpt: 'Gazaniaを完成させてください。', projectId: 'prj_edfcedd0785c', requirementId: 'req_8b6183d4c969', acceptanceIds: ['a1'], owner: 'wp1:bridge' },
+      { refId: '7b', clause: 'Liquid Glass app icons', verbatimExcerpt: '対象アプリのアイコンをリキッドガラス対応で判断ボードへ上げてください。', projectId: 'prj_edfcedd0785c', requirementId: 'req_4bdde8877aff', acceptanceIds: ['i1'], owner: 'wp7:icons' },
+    ],
+    8: [
+      { refId: '8a', clause: 'Reference video upgrade', verbatimExcerpt: '動画も参考リンクを学習して高クオリティにしてください。', projectId: 'prj_edfcedd0785c', requirementId: 'req_4bdde8877aff', acceptanceIds: ['v1'], owner: 'wp8:film' },
+      { refId: '8b', clause: 'Hortensia Liquid Glass motion', verbatimExcerpt: 'Hortensiaにリキッドガラスのアニメーションを加えてください。', projectId: 'prj_edfcedd0785c', requirementId: 'req_8b6183d4c969', acceptanceIds: ['a1'], owner: 'wp1:bridge' },
+    ],
+    9: [{ refId: '9a', clause: 'Deep research + Harness rebuild', projectId: 'prj_edfcedd0785c', requirementId: 'req_8b6183d4c969', acceptanceIds: ['a1'], owner: 'wp1:bridge' }],
+    10: [
+      { refId: '10a', clause: 'Chat/Session/HQ/Brain/AGENTS/Skills/ModelFort/Voice/Campanula', projectId: 'prj_edfcedd0785c', requirementId: 'req_8b6183d4c969', acceptanceIds: ['a1'], owner: 'wp1:bridge' },
+      { refId: '10b', clause: 'Offload compute paths', verbatimExcerpt: 'xcode cloud・colab・dots・gemini taskで並行高速化してください。', projectId: 'prj_edfcedd0785c', requirementId: 'req_8b6183d4c969', acceptanceIds: ['a2'], owner: 'wp1:bridge' },
+    ],
+  });
+
+  const payload1 = {
+    uid: receiptUid,
+    sha256: sha,
+    primaryFollowupId: fupId,
+    legacyProjectId: 'prj_edfcedd0785c',
+    legacyRequirementId: 'req_d04a0de03823',
+    flowId: 'flw_ee7a26b868a6',
+    nightCutoffAt: '2026-12-12T23:59:59+09:00',
+    spans: mkSpans(),
+  };
+
+  // Initial reconcile via Monet token.
+  const first = await bridge.request(`/v1/monet/all-staff/intake/${receiptUid}/reconcile`, {
+    method: 'POST', token: monet.token, body: payload1,
+  });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.data.created, true);
+  assert.equal(first.body.data.changed, true);
+  assert.equal(first.body.data.revision, 1);
+  assert.equal(first.body.data.coverage.spanCount, 10);
+  assert.equal(first.body.data.coverage.complete, false);
+  assert.equal(first.body.data.coverage.unverifiedCount, 2); // 5a and 10b both depend on open AC a2
+
+  // Verify original receipt, existing owner checks, links, and approval locks are intact.
+  const fupAfter = await bridge.request(`/v1/monet/all-staff/followups/${fupId}`, { token: ownerReadToken });
+  assert.equal(fupAfter.status, 200);
+  assert.equal(fupAfter.body.data.item.ownerItems.length, 1);
+  assert.equal(fupAfter.body.data.item.ownerItemChecks.length, 1);
+  assert.equal(fupAfter.body.data.item.linkedSessionId, '01a26a76-aa93-8102-bca2-be715a8ae26e');
+  assert.equal(fupAfter.body.data.item.requiresOwnerApproval, true);
+  assert.equal(fupAfter.body.data.item.intakeReconciliation.revision, 1);
+  assert.equal(fupAfter.body.data.item.intakeReconciliation.complete, false);
+
+  // Idempotent replay: identical payload returns 200 idempotent=true, changed=false, same revision, 1 history entry.
+  const replay = await bridge.request(`/v1/monet/all-staff/intake/${receiptUid}/reconcile`, {
+    method: 'POST', token: monet.token, body: payload1,
+  });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.data.idempotent, true);
+  assert.equal(replay.body.data.changed, false);
+  assert.equal(replay.body.data.revision, 1);
+  assert.equal(replay.body.data.reconciliation.history.length, 1);
+
+  // Concurrent / conflicting update without expectedRevision fails with 409 reconciliation_conflict.
+  const payload2 = { ...payload1, spans: mkSpans(' (v2)') };
+  const conflictNoRev = await bridge.request(`/v1/monet/all-staff/intake/${receiptUid}/reconcile`, {
+    method: 'POST', token: monet.token, body: payload2,
+  });
+  assert.equal(conflictNoRev.status, 409);
+  assert.equal(conflictNoRev.body.error.code, 'reconciliation_conflict');
+
+  // Update with matching If-Match: "1" advances revision to 2; stale rival with If-Match: "1" then fails with 409.
+  const updated = await bridge.request(`/v1/monet/all-staff/intake/${receiptUid}/reconcile`, {
+    method: 'POST', token: ownerWriteToken, headers: { 'if-match': '"1"' }, body: payload2,
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.data.revision, 2);
+  const staleRival = await bridge.request(`/v1/monet/all-staff/intake/${receiptUid}/reconcile`, {
+    method: 'POST', token: monet.token, headers: { 'if-match': '"1"' }, body: { ...payload1, spans: mkSpans(' (rival)') },
+  });
+  assert.equal(staleRival.status, 409);
+  assert.equal(staleRival.body.error.code, 'reconciliation_conflict');
+
+  // Mid-flight failure (unknown AC) leaves revision=2 untouched.
+  const badPayload = structuredClone(payload2);
+  badPayload.spans[1][0].acceptanceIds = ['nonexistent_ac'];
+  const badRes = await bridge.request(`/v1/monet/all-staff/intake/${receiptUid}/reconcile`, {
+    method: 'POST', token: monet.token, headers: { 'if-match': '"2"' }, body: badPayload,
+  });
+  assert.equal(badRes.status, 400);
+  assert.equal(badRes.body.error.code, 'acceptance_id_unknown');
+
+  // Persist across Bridge restart.
+  await bridge.restart();
+  const afterRestart = await bridge.request(`/v1/monet/all-staff/intake/${receiptUid}`, { token: ownerReadToken });
+  assert.equal(afterRestart.status, 200);
+  assert.equal(afterRestart.body.data.sha256, sha);
+  assert.equal(afterRestart.body.data.spanCount, 10);
+  assert.equal(afterRestart.body.data.reconciliation.revision, 2);
+  assert.equal(afterRestart.body.data.reconciliation.history.length, 2);
+  assert.equal(afterRestart.body.data.coverage.complete, false);
+
+  // Cannot report-done or PATCH to completed_pending_owner while 1 AC (a2) remains open.
+  const blockedDone = await bridge.request(`/v1/monet/all-staff/followups/${fupId}/report-done`, {
+    method: 'POST',
+    token: monet.token,
+    body: {
+      completionSummary: '一括完了試行',
+      itemChecks: [{ index: 1, evidence: 'verified 10 spans check' }],
+      reply: { noteKey: 'laa-owner-note:evt_all_done' },
+    },
+  });
+  assert.equal(blockedDone.status, 409);
+  assert.equal(blockedDone.body.error.code, 'reconciliation_unverified');
+
+  const blockedPatch = await bridge.request(`/v1/monet/all-staff/followups/${fupId}`, {
+    method: 'PATCH',
+    token: monet.token,
+    body: { status: 'completed_pending_owner' },
+  });
+  assert.equal(blockedPatch.status, 409);
+  assert.equal(blockedPatch.body.error.code, 'reconciliation_unverified');
+
+  // Pass a2 on project requirement -> now report-done succeeds!
+  const prjGet = await bridge.request('/v1/projects/prj_edfcedd0785c', { token: ownerReadToken });
+  const reqEtag = prjGet.body.data.etag ?? prjGet.headers.get('etag');
+  const acceptRes = await bridge.request('/v1/monet/projects/prj_edfcedd0785c/requirements/req_8b6183d4c969/acceptance', {
+    method: 'POST',
+    token: monet.token,
+    headers: { 'if-match': reqEtag },
+    body: { acceptance: [{ id: 'a2', status: 'passed', note: '独立検収済み' }] },
+  });
+  assert.equal(acceptRes.status, 200, JSON.stringify(acceptRes.body));
+
+  const doneOk = await bridge.request(`/v1/monet/all-staff/followups/${fupId}/report-done`, {
+    method: 'POST',
+    token: monet.token,
+    body: {
+      completionSummary: '全10段落・複合項目の独立検収完了',
+      itemChecks: [{ index: 1, evidence: 'all 10 spans and compound items verified' }],
+      reply: { noteKey: 'laa-owner-note:evt_all_done' },
+    },
+  });
+  assert.equal(doneOk.status, 200, JSON.stringify(doneOk.body));
+  assert.equal(doneOk.body.data.item.status, 'completed_pending_owner');
 });

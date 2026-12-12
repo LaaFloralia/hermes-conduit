@@ -9,6 +9,7 @@
 // text comes from the earliest row carrying that uid (the original, before the
 // group prefix and multimodal re-encoding added by compaction).
 
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -227,6 +228,72 @@ export function splitOwnerItems(text) {
     return head.map((item, i) => ({ index: i + 1, text: truncateBytes(item, MAX_ITEM_BYTES) }));
   }
   return texts.map((item, i) => ({ index: i + 1, text: truncateBytes(item, MAX_ITEM_BYTES) }));
+}
+
+export function ownerMessageSha256(text) {
+  return createHash('sha256').update(typeof text === 'string' ? text : '', 'utf8').digest('hex');
+}
+
+// Lossless paragraph evidence spans from an owner's verbatim message. Unlike
+// `splitOwnerItems`, prose without bullets is NOT turned into automatic follow-up
+// jobs: spans are exact immutable slices (`text.slice(start, end) === span.text`)
+// used for auditable receipt reconciliation and compound-request tracking.
+export function extractOwnerSpans(text) {
+  if (typeof text !== 'string' || !text.length) return [];
+  const spans = [];
+  const separator = /\r?\n[ \t]*\r?\n+/g;
+  let segStart = 0;
+  const pushSegment = (rawStart, rawEnd) => {
+    let start = rawStart;
+    let end = rawEnd;
+    while (start < end && /\s/.test(text[start])) start += 1;
+    while (end > start && /\s/.test(text[end - 1])) end -= 1;
+    if (start >= end) return;
+    const spanText = text.slice(start, end);
+    const lines = spanText.split(/\r?\n/);
+    const index = spans.length + 1;
+    spans.push({
+      index,
+      key: String(index),
+      start,
+      end,
+      chars: [...spanText].length,
+      bytes: Buffer.byteLength(spanText, 'utf8'),
+      sha256: ownerMessageSha256(spanText),
+      lineCount: lines.length,
+      lines,
+      text: spanText,
+    });
+  };
+  for (const match of text.matchAll(separator)) {
+    const idx = match.index ?? 0;
+    pushSegment(segStart, idx);
+    segStart = idx + match[0].length;
+  }
+  pushSegment(segStart, text.length);
+  return spans;
+}
+
+export function verifyOwnerSpans(text, { sha256 = null, expectedCount = null } = {}) {
+  const raw = typeof text === 'string' ? text : '';
+  const actualSha256 = ownerMessageSha256(raw);
+  const spans = extractOwnerSpans(raw);
+  const slicesExact = spans.every((span) => raw.slice(span.start, span.end) === span.text);
+  let mismatch = null;
+  if (sha256 !== null && sha256 !== undefined && actualSha256 !== sha256) {
+    mismatch = 'sha256_mismatch';
+  } else if (expectedCount !== null && expectedCount !== undefined && spans.length !== expectedCount) {
+    mismatch = 'span_count_mismatch';
+  } else if (!slicesExact) {
+    mismatch = 'slice_mismatch';
+  }
+  return {
+    ok: mismatch === null,
+    sha256: actualSha256,
+    spanCount: spans.length,
+    spans,
+    mismatch,
+  };
 }
 
 export function allStaffSessionId(root) {

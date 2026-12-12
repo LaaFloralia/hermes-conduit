@@ -22,10 +22,16 @@ import {
   compactFollowupProjection,
   computeFollowupCounts,
   decorateFollowup,
+  evaluateReconciliationCoverage,
   indexSessions,
   syncTargetRequirementFromFollowup,
 } from '../all-staff-followups.mjs';
-import { latestAllStaffRowId } from '../all-staff-intake.mjs';
+import {
+  MESSAGE_UID,
+  extractOwnerSpans,
+  latestAllStaffRowId,
+  ownerMessageSha256,
+} from '../all-staff-intake.mjs';
 
 function makeDualAuthorizer({ deviceStore, tokenHash, onDeviceAuth = null }) {
   const checkMonet = monetAuthorizer(tokenHash);
@@ -116,7 +122,8 @@ export function createAllStaffFollowupRoutes({
     // Build the session lookup index once per request instead of rebuilding it
     // inside `decorateFollowup` for every follow-up item (O(F * N) -> O(N + F)).
     const sessionIndex = indexSessions(sessionsById);
-    return { projectsById, sessionsById, sessionIndex };
+    const intake = typeof followups.intakeState === 'function' ? followups.intakeState().intake : {};
+    return { projectsById, sessionsById, sessionIndex, intake };
   }
 
   function currentCounts() {
@@ -193,7 +200,13 @@ export function createAllStaffFollowupRoutes({
         sessionVer = matched.join(',');
       }
     }
-    return `${key}|${itemsSig}|${JSON.stringify(counts)}|${projectVer}|${sessionVer}`;
+    const intake = typeof followups.intakeState === 'function' ? followups.intakeState().intake : {};
+    const reconSig = Object.entries(intake)
+      .filter(([, rec]) => rec?.reconciliation)
+      .map(([uid, rec]) => `${uid}:${rec.reconciliation.revision ?? 0}:${rec.reconciliation.contentHash ?? ''}`)
+      .sort()
+      .join(',');
+    return `${key}|${itemsSig}|${JSON.stringify(counts)}|${projectVer}|${sessionVer}|${reconSig}`;
   }
 
   function syncReq(item, callerKind) {
@@ -479,6 +492,7 @@ export function createAllStaffFollowupRoutes({
       ...(body.completionDelivery !== undefined ? { completionDelivery: body.completionDelivery } : {}),
       ...(body.attentionLevel !== undefined ? { attentionLevel: body.attentionLevel } : {}),
       callerKind,
+      projectsById: context.projectsById,
     });
     const synced = syncReq(updated, callerKind);
     const archived = updated.status === 'completed_pending_owner'
@@ -563,12 +577,85 @@ export function createAllStaffFollowupRoutes({
     };
   }
 
+  function parseExpectedRevision(req, body) {
+    if (body && body.expectedRevision !== undefined && body.expectedRevision !== null) {
+      if (!Number.isInteger(body.expectedRevision) || body.expectedRevision < 0) {
+        throw badRequest('payload_invalid', 'expectedRevision must be a non-negative integer');
+      }
+      return body.expectedRevision;
+    }
+    const ifMatch = req?.headers?.['if-match'];
+    if (typeof ifMatch === 'string' && ifMatch.trim()) {
+      const stripped = ifMatch.trim().replace(/^W\//i, '').replace(/^"(.*)"$/, '$1').trim();
+      if (!/^\d+$/.test(stripped)) {
+        throw badRequest('payload_invalid', 'if-match header must be a non-negative revision integer');
+      }
+      return Number.parseInt(stripped, 10);
+    }
+    return undefined;
+  }
+
+  function getIntake({ req, params }) {
+    authorize(req, { scope: 'sessions:read' });
+    const uid = params[0];
+    if (!MESSAGE_UID.test(uid ?? '')) throw notFound('intake record not found');
+    const { intake } = followups.intakeState();
+    const record = intake[uid];
+    if (!record) throw notFound('intake record not found');
+    const context = readContext();
+    const text = typeof record.text === 'string' ? record.text : '';
+    const sha256 = ownerMessageSha256(text);
+    const spans = extractOwnerSpans(text);
+    const reconciliation = record.reconciliation ?? null;
+    const coverage = reconciliation ? evaluateReconciliationCoverage(reconciliation, context.projectsById) : null;
+    const etag = `"${reconciliation?.revision ?? 0}"`;
+    return {
+      status: 200,
+      headers: { etag },
+      data: {
+        uid,
+        sha256,
+        spanCount: spans.length,
+        spans,
+        record,
+        reconciliation,
+        coverage,
+      },
+    };
+  }
+
+  function reconcileIntake({ req, rawBody, params }) {
+    const { callerKind } = authorize(req, { scope: 'sessions:write' });
+    const uid = params[0];
+    if (!MESSAGE_UID.test(uid ?? '')) throw notFound('intake record not found');
+    const body = parseObjectBody(rawBody);
+    const expectedRevision = parseExpectedRevision(req, body);
+    const context = readContext();
+    const result = followups.reconcileIntake(uid, body, {
+      callerKind,
+      expectedRevision,
+      projectsById: context.projectsById,
+    });
+    if (result.changed) listCache = null;
+    const etag = `"${result.revision}"`;
+    return {
+      status: 200,
+      headers: { etag },
+      data: {
+        ...result,
+        counts: currentCounts(),
+      },
+    };
+  }
+
   return [
     { method: 'GET', path: '/v1/monet/all-staff/followups', auth: false, handler: list },
     { method: 'GET', path: '/v1/monet/all-staff/followups/debt', auth: false, handler: debt },
     { method: 'POST', path: '/v1/monet/all-staff/followups', auth: false, bodyLimit: 16_384, handler: create },
     { method: 'POST', path: '/v1/monet/all-staff/followups/evaluate', auth: false, bodyLimit: 16_384, handler: evaluate },
     { method: 'POST', path: '/v1/monet/all-staff/followups/confirm-bulk', auth: false, bodyLimit: 8192, handler: confirmBulk },
+    { method: 'GET', pattern: /^\/v1\/monet\/all-staff\/intake\/([0-9a-f]{32})$/, auth: false, handler: getIntake },
+    { method: 'POST', pattern: /^\/v1\/monet\/all-staff\/intake\/([0-9a-f]{32})\/reconcile$/, auth: false, bodyLimit: 65_536, handler: reconcileIntake },
     { method: 'GET', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, handler: get },
     { method: 'PATCH', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, bodyLimit: 16_384, handler: update },
     { method: 'DELETE', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, handler: remove },

@@ -5,14 +5,21 @@
 // (`monet_supervisor.py` / Bridge session transition hooks) share one canonical
 // state machine and NEVER auto-start a requirement locked for owner approval.
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BridgeError, badRequest, conflict, notFound } from './errors.mjs';
 import { createStateFile } from './store/sqlite-store.mjs';
 import { REQUIREMENT_ID, isOwnerApprovalBlocked, projectRequirements } from './routes/project-requirements.mjs';
 import { SESSION_ID_PATTERN } from './sessions/store.mjs';
-import { MESSAGE_UID, createHermesReplyResolver, isQuestion, splitOwnerItems } from './all-staff-intake.mjs';
+import {
+  MESSAGE_UID,
+  createHermesReplyResolver,
+  extractOwnerSpans,
+  isQuestion,
+  ownerMessageSha256,
+  splitOwnerItems,
+} from './all-staff-intake.mjs';
 import {
   FOLLOWUP_ATTENTION_LEVELS,
   FOLLOWUP_COMPLETION_DELIVERIES,
@@ -136,6 +143,69 @@ const MAX_ADOPTION_RECORDS = 2000;
 const MAX_INTAKE_TEXT_BYTES = 8192;
 const INTAKE_ACTIONS = Object.freeze(['new', 'link', 'none', 'answer', 'ask']);
 const DEBT_STALE_WRITE_MS = 10 * 60 * 1000;
+
+export const RECONCILIATION_SCHEMA = 'laa.intake-reconciliation.v1';
+export const RECONCILIATION_STAGES = Object.freeze([
+  'not_started',
+  'in_progress',
+  'implemented',
+  'deployed',
+  'installed',
+  'verified',
+  'partial',
+  'blocked',
+  'deferred',
+]);
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const REF_ID_PATTERN = /^[A-Za-z0-9._:-]{1,48}$/;
+const ACCEPTANCE_ID_PATTERN = /^[A-Za-z0-9_-]{1,24}$/;
+const FLOW_ID_PATTERN = /^flw_[0-9a-f]{12}$/;
+const MAX_RECONCILIATION_REFS_PER_SPAN = 16;
+const MAX_RECONCILIATION_HISTORY = 32;
+const RECONCILIATION_REF_KEYS = new Set([
+  'refId',
+  'clause',
+  'verbatimExcerpt',
+  'projectId',
+  'requirementId',
+  'acceptanceIds',
+  'existingRequirementIds',
+  'owner',
+  'workPackageId',
+  'flowId',
+  'followupId',
+  'sessionIds',
+  'stage',
+  'nightCutoffAt',
+  'verifiedAt',
+  'unmetReason',
+  'continuationRef',
+  'postCutoffFollowup',
+  'ownerApprovalLocked',
+]);
+const RECONCILIATION_TOP_KEYS = new Set([
+  '$schema',
+  'schema',
+  'uid',
+  'sha256',
+  'text',
+  'receivedAt',
+  'rowId',
+  'chars',
+  'bytes',
+  'spanCount',
+  'primaryFollowupId',
+  'legacyProjectId',
+  'legacyRequirementId',
+  'flowId',
+  'nightCutoffAt',
+  'note',
+  'expectedRevision',
+  'spans',
+  'evidenceMeta',
+  'generatedAt',
+  'summary',
+]);
 
 const TERMINAL_SESSION_PHASES = new Set(['closed', 'completed']);
 const TERMINAL_SESSION_STATUSES = new Set(['completed', 'done', 'closed']);
@@ -518,11 +588,41 @@ export function indexSessions(sessionsById) {
 const IDLE_SESSION_PHASES = new Set(['awaiting_review', 'stopped']);
 
 function isIdleSession(session) {
-  if (session.phase === 'running' || session.daemonStatus === 'running') return false;
+  if (
+    session.phase === 'running'
+    || session.daemonStatus === 'running'
+    || session.phase === 'waiting_capacity'
+    || session.daemonStatus === 'waiting_capacity'
+    || session.waiting === true
+    || Number(session.queued) > 0
+    || Number(session.pending?.count) > 0
+  ) {
+    return false;
+  }
   return session.daemonStatus === 'idle' || IDLE_SESSION_PHASES.has(session.phase);
 }
 
-function isSessionCompleted(sessionId, { sessionIndex, completedSet, verifiedSet = new Set(), treatAwaitingReviewAsCompleted }) {
+function verdictCoversSessionVersion(session, info) {
+  if (!info || info.verified !== true) return false;
+  const updatedAt = session?.sourceUpdatedAt ?? session?.updatedAt ?? null;
+  if (!updatedAt) return true;
+  const updatedMs = Date.parse(updatedAt);
+  if (!Number.isFinite(updatedMs)) return true;
+  if (info.reviewedUpdate) {
+    if (info.reviewedUpdate !== updatedAt) return false;
+  }
+  const verifiedMs = Date.parse(info.at ?? '');
+  if (!Number.isFinite(verifiedMs) || verifiedMs < updatedMs) return false;
+  return true;
+}
+
+function isSessionCompleted(sessionId, {
+  sessionIndex,
+  completedSet,
+  verifiedSet = new Set(),
+  verifiedVersions = null,
+  treatAwaitingReviewAsCompleted,
+}) {
   const lookupKey = UUID_PATTERN.test(sessionId) ? sessionId.toLowerCase() : sessionId;
   if (completedSet.has(sessionId) || completedSet.has(lookupKey)) return true;
   const session = sessionIndex.get(sessionId) ?? sessionIndex.get(lookupKey) ?? null;
@@ -530,34 +630,92 @@ function isSessionCompleted(sessionId, { sessionIndex, completedSet, verifiedSet
   if (session.archivedAt || session.daemonArchivedAt || session.daemonDeletedAt) return true;
   if (TERMINAL_SESSION_PHASES.has(session.phase)) return true;
   if (TERMINAL_SESSION_STATUSES.has(session.status)) return true;
-  if (treatAwaitingReviewAsCompleted === true && session.phase === 'awaiting_review') return true;
-  if (verifiedSet.size && isIdleSession(session)) {
+  if (treatAwaitingReviewAsCompleted === true && session.phase === 'awaiting_review' && isIdleSession(session)) return true;
+  if (isIdleSession(session)) {
     const delegateId = typeof session.delegate?.sessionId === 'string' ? session.delegate.sessionId.toLowerCase() : null;
-    if ([sessionId, lookupKey, session.id, delegateId].some((id) => id && verifiedSet.has(id))) return true;
+    const keys = [sessionId, lookupKey, session.id, delegateId].filter(Boolean);
+    if (verifiedVersions && verifiedVersions.size > 0) {
+      for (const id of keys) {
+        const info = verifiedVersions.get(id);
+        if (info) {
+          return verdictCoversSessionVersion(session, info);
+        }
+      }
+    }
+    if (verifiedSet.size && keys.some((id) => verifiedSet.has(id))) return true;
   }
   return false;
 }
 
-// Session IDs whose latest return was verified: Monet inbox `session.returned`
-// events acked with verdict `verified`, and laa-verify evidence that passed.
-// A later `rework` verdict for the same session withdraws the verification.
-export function collectVerifiedSessionIds({ inboxEvents = [], evidence = [] } = {}) {
+function hasUnresolvedVerdictResidual(verdictObj) {
+  if (!verdictObj || typeof verdictObj !== 'object') return false;
+  const rawResid = verdictObj.residual ?? verdictObj.report?.residual ?? null;
+  if (rawResid === null || rawResid === undefined) return false;
+  const clean = String(rawResid).trim().toLowerCase();
+  if (!clean || clean === 'none' || clean === 'なし' || clean === 'n/a' || clean === '0') return false;
+  const disp = verdictObj.residualDisposition;
+  return !(Array.isArray(disp) && disp.length > 0);
+}
+
+// Detailed per-session latest verification versions from inbox events and laa-verify evidence.
+// A later `rework` verdict, unresolved residual without disposition, or stale verdict predating
+// a session update withdraws verification.
+export function collectVerifiedSessionVersions({ inboxEvents = [], evidence = [], requireReviewer = false } = {}) {
   const latest = new Map();
   for (const event of Array.isArray(inboxEvents) ? inboxEvents : []) {
     if (event?.kind !== 'session.returned' || event.state !== 'acked' || typeof event.sessionId !== 'string') continue;
     const verdict = event.verdict?.verdict;
     if (!['verified', 'rework'].includes(verdict)) continue;
+    const by = typeof event.verdict?.by === 'string' ? event.verdict.by : null;
     const at = String(event.ackedAt ?? event.at ?? '');
+    const reviewedUpdate = typeof event.verdict?.reviewedUpdate === 'string' && event.verdict.reviewedUpdate.trim()
+      ? event.verdict.reviewedUpdate.trim()
+      : null;
+    const reviewerOk = !requireReviewer || by === 'reviewer';
+    const ok = verdict === 'verified' && reviewerOk && !hasUnresolvedVerdictResidual(event.verdict);
     const prev = latest.get(event.sessionId);
-    if (!prev || prev.at <= at) latest.set(event.sessionId, { at, verified: verdict === 'verified' });
+    if (!prev || prev.at <= at) {
+      latest.set(event.sessionId, { at, by, reviewedUpdate, verified: ok });
+    }
   }
   for (const item of Array.isArray(evidence) ? evidence : []) {
     if (item?.verifiedBy !== 'code:laa-verify' || typeof item.sessionId !== 'string') continue;
     const at = String(item.finishedAt ?? '');
     const prev = latest.get(item.sessionId);
-    if (!prev || prev.at <= at) latest.set(item.sessionId, { at, verified: item.verdict === 'passed' });
+    if (!prev || prev.at <= at) {
+      latest.set(item.sessionId, { at, by: 'code:laa-verify', reviewedUpdate: null, verified: item.verdict === 'passed' });
+    }
   }
-  return [...latest].filter(([, value]) => value.verified).map(([id]) => id);
+  return latest;
+}
+
+// Session IDs whose latest return was verified: Monet inbox `session.returned`
+// events acked with verdict `verified`, and laa-verify evidence that passed.
+// A later `rework` verdict for the same session withdraws the verification.
+// When `sessionsById` is supplied, stale verifications predating the session's
+// latest update (or mismatched `reviewedUpdate`) and busy/waiting sessions are excluded.
+export function collectVerifiedSessionIds({
+  inboxEvents = [],
+  evidence = [],
+  sessionsById = null,
+  requireReviewer = false,
+} = {}) {
+  const latest = collectVerifiedSessionVersions({ inboxEvents, evidence, requireReviewer });
+  const sessionIndex = sessionsById ? indexSessions(sessionsById) : null;
+  const out = [];
+  for (const [id, value] of latest.entries()) {
+    if (!value.verified) continue;
+    if (sessionIndex) {
+      const lookupKey = UUID_PATTERN.test(id) ? id.toLowerCase() : id;
+      const session = sessionIndex.get(id) ?? sessionIndex.get(lookupKey) ?? null;
+      if (session) {
+        if (!isIdleSession(session)) continue;
+        if (!verdictCoversSessionVersion(session, value)) continue;
+      }
+    }
+    out.push(id);
+  }
+  return out;
 }
 
 // Cross-checks both the follow-up's own `requiresOwnerApproval` flag AND any
@@ -739,7 +897,7 @@ export function resolveOwnerApprovalLock(item, projectsById = null) {
   };
 }
 
-function evaluateSingleTrigger(item, { nowMs, sessionIndex, completedSet, verifiedSet, projects, treatAwaitingReviewAsCompleted }) {
+function evaluateSingleTrigger(item, { nowMs, sessionIndex, completedSet, verifiedSet, verifiedVersions, projects, treatAwaitingReviewAsCompleted }) {
   const trigger = item.trigger ?? { type: 'manual' };
   switch (trigger.type) {
     case 'session_completed': {
@@ -748,7 +906,7 @@ function evaluateSingleTrigger(item, { nowMs, sessionIndex, completedSet, verifi
       const completed = [];
       const pending = [];
       for (const id of ids) {
-        if (isSessionCompleted(id, { sessionIndex, completedSet, verifiedSet, treatAwaitingReviewAsCompleted })) {
+        if (isSessionCompleted(id, { sessionIndex, completedSet, verifiedSet, verifiedVersions, treatAwaitingReviewAsCompleted })) {
           completed.push(id);
         } else {
           pending.push(id);
@@ -876,6 +1034,24 @@ export function evaluateFollowupTriggers(followups, context = {}) {
       if (UUID_PATTERN.test(clean)) verifiedSet.add(clean.toLowerCase());
     }
   }
+  let verifiedVersions = null;
+  if (context.verifiedVersions instanceof Map) {
+    verifiedVersions = new Map();
+    for (const [id, info] of context.verifiedVersions.entries()) {
+      if (typeof id !== 'string' || !id.trim()) continue;
+      const clean = id.trim();
+      verifiedVersions.set(clean, info);
+      if (UUID_PATTERN.test(clean)) verifiedVersions.set(clean.toLowerCase(), info);
+    }
+  } else if (context.verifiedVersions && typeof context.verifiedVersions === 'object') {
+    verifiedVersions = new Map();
+    for (const [id, info] of Object.entries(context.verifiedVersions)) {
+      if (typeof id !== 'string' || !id.trim()) continue;
+      const clean = id.trim();
+      verifiedVersions.set(clean, info);
+      if (UUID_PATTERN.test(clean)) verifiedVersions.set(clean.toLowerCase(), info);
+    }
+  }
   const treatAwaitingReviewAsCompleted = context.treatAwaitingReviewAsCompleted === true;
 
   const transitions = [];
@@ -907,6 +1083,7 @@ export function evaluateFollowupTriggers(followups, context = {}) {
       sessionIndex,
       completedSet,
       verifiedSet,
+      verifiedVersions,
       projects,
       treatAwaitingReviewAsCompleted,
     });
@@ -950,12 +1127,515 @@ export function evaluateFollowupTriggers(followups, context = {}) {
   };
 }
 
+// --- Receipt Reconciliation & Coverage Gate ----------------------------------
+
+function normalizeAcceptanceIdList(raw, field) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw badRequest('payload_invalid', `${field} must be an array`);
+  if (raw.length > 16) throw badRequest('payload_invalid', `${field} holds at most 16 items`);
+  const out = [];
+  const seen = new Set();
+  for (const entry of raw) {
+    if (typeof entry !== 'string' || !ACCEPTANCE_ID_PATTERN.test(entry.trim())) {
+      throw badRequest('payload_invalid', `${field} entries must be valid acceptance IDs`);
+    }
+    const clean = entry.trim();
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function normalizeOptionalFlowId(raw, field) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string' || !FLOW_ID_PATTERN.test(raw.trim())) {
+    throw badRequest('payload_invalid', `${field} must be a flw_... ID`);
+  }
+  return raw.trim();
+}
+
+function normalizeOptionalFollowupId(raw, field) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string' || !FOLLOWUP_ID.test(raw.trim())) {
+    throw badRequest('payload_invalid', `${field} must be a fup_... ID`);
+  }
+  return raw.trim();
+}
+
+function indexActiveRequirements(projectsMap) {
+  const byProject = new Map();
+  const byReqId = new Map();
+  for (const [projectId, project] of projectsMap.entries()) {
+    if (!project || typeof project !== 'object') continue;
+    const reqs = projectRequirements(project);
+    const reqMap = new Map();
+    for (const req of reqs) {
+      reqMap.set(req.id, req);
+      byReqId.set(req.id, { projectId, req });
+    }
+    byProject.set(projectId, { project, reqs: reqMap });
+  }
+  return { byProject, byReqId };
+}
+
+function followupMatchesReceipt(item, record) {
+  if (!item || !record) return false;
+  const uid = record.messageUid;
+  if (item.intakeMessageUid === uid) return true;
+  if (Array.isArray(item.ownerItems) && item.ownerItems.some((oi) => oi?.messageUid === uid)) return true;
+  if (Array.isArray(record.dispositions) && record.dispositions.some((d) => d?.followupId === item.id)) return true;
+  return false;
+}
+
+export function normalizeReconciliationPayload(record, input, { projectsById = null, existingItems = [] } = {}) {
+  if (!record || typeof record !== 'object' || !MESSAGE_UID.test(String(record.messageUid ?? ''))) {
+    throw notFound('intake record not found');
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw badRequest('payload_invalid', 'reconciliation payload must be an object');
+  }
+  const unknownTop = Object.keys(input).filter((k) => !RECONCILIATION_TOP_KEYS.has(k));
+  if (unknownTop.length) {
+    throw badRequest('payload_invalid', `unexpected reconciliation fields: ${unknownTop.join(', ')}`);
+  }
+  if (input.uid !== undefined && input.uid !== null && String(input.uid).trim() !== record.messageUid) {
+    throw badRequest('payload_invalid', 'reconciliation uid does not match target intake message uid');
+  }
+  const verbatimText = typeof record.text === 'string' ? record.text : '';
+  const actualSha256 = ownerMessageSha256(verbatimText);
+  if (input.sha256 !== undefined && input.sha256 !== null) {
+    const suppliedSha = String(input.sha256).trim().toLowerCase();
+    if (!SHA256_HEX.test(suppliedSha)) {
+      throw badRequest('payload_invalid', 'sha256 must be a 64-character lowercase hex digest');
+    }
+    if (suppliedSha !== actualSha256) {
+      throw conflict('intake_hash_mismatch', 'sha256 does not match the immutable verbatim intake text', {
+        details: { messageUid: record.messageUid, expectedSha256: actualSha256, suppliedSha256: suppliedSha },
+      });
+    }
+  }
+  if (input.text !== undefined && input.text !== null) {
+    if (typeof input.text !== 'string' || ownerMessageSha256(input.text) !== actualSha256) {
+      throw conflict('intake_text_mismatch', 'verbatim intake text cannot be altered during reconciliation', {
+        details: { messageUid: record.messageUid, expectedSha256: actualSha256 },
+      });
+    }
+  }
+
+  const extractedSpans = extractOwnerSpans(verbatimText);
+  if (extractedSpans.length === 0) {
+    throw badRequest('payload_invalid', 'intake record has no extractable text spans');
+  }
+  if (!input.spans || typeof input.spans !== 'object' || Array.isArray(input.spans)) {
+    throw badRequest('payload_invalid', 'spans must be an object keyed by 1-based span index');
+  }
+
+  const itemsById = new Map((Array.isArray(existingItems) ? existingItems : []).filter(Boolean).map((it) => [it.id, it]));
+  const defaultFollowupId = Array.isArray(record.dispositions)
+    ? (record.dispositions.find((d) => typeof d?.followupId === 'string' && FOLLOWUP_ID.test(d.followupId))?.followupId ?? null)
+    : null;
+  const primaryFollowupId = input.primaryFollowupId !== undefined
+    ? normalizeOptionalFollowupId(input.primaryFollowupId, 'primaryFollowupId')
+    : defaultFollowupId;
+  if (primaryFollowupId) {
+    const fup = itemsById.get(primaryFollowupId);
+    if (!fup) throw notFound(`follow-up ${primaryFollowupId} not found`);
+    if (!followupMatchesReceipt(fup, record)) {
+      throw conflict('followup_receipt_mismatch', `follow-up ${primaryFollowupId} does not belong to receipt ${record.messageUid}`);
+    }
+  }
+
+  const legacyProjectId = normalizeOptionalProjectId(input.legacyProjectId, 'legacyProjectId');
+  const legacyRequirementId = normalizeOptionalRequirementId(input.legacyRequirementId, 'legacyRequirementId');
+  if (legacyRequirementId && !legacyProjectId) {
+    throw badRequest('payload_invalid', 'legacyProjectId is required when legacyRequirementId is set');
+  }
+  const flowId = normalizeOptionalFlowId(input.flowId, 'flowId');
+  const nightCutoffAt = normalizeIsoTime(input.nightCutoffAt, 'nightCutoffAt');
+  const note = cleanSingleLine(input.note, 'note', MAX_CONDITION_CHARS, { optional: true });
+
+  const projects = asMap(projectsById);
+  const validateLiveProjects = projects.size > 0;
+  const { byProject, byReqId } = validateLiveProjects ? indexActiveRequirements(projects) : { byProject: new Map(), byReqId: new Map() };
+
+  if (validateLiveProjects && legacyProjectId && legacyRequirementId) {
+    const pEntry = byProject.get(legacyProjectId);
+    if (!pEntry || !pEntry.reqs.has(legacyRequirementId)) {
+      throw notFound(`legacy requirement ${legacyRequirementId} not found in project ${legacyProjectId}`);
+    }
+  }
+
+  const expectedKeys = extractedSpans.map((s) => s.key);
+  const expectedKeySet = new Set(expectedKeys);
+  const suppliedKeys = Object.keys(input.spans);
+  const unexpectedKeys = suppliedKeys.filter((k) => !expectedKeySet.has(k));
+  if (unexpectedKeys.length) {
+    throw badRequest('payload_invalid', `unknown span keys: ${unexpectedKeys.join(', ')} (expected 1-${extractedSpans.length})`);
+  }
+
+  const missingSpans = [];
+  for (const span of extractedSpans) {
+    const rawEntry = input.spans[span.key];
+    const list = Array.isArray(rawEntry)
+      ? rawEntry
+      : (rawEntry && typeof rawEntry === 'object' && Array.isArray(rawEntry.refs) ? rawEntry.refs : null);
+    if (!list || list.length === 0) missingSpans.push(span.index);
+  }
+  if (missingSpans.length) {
+    throw new BridgeError(
+      400,
+      'intake_spans_uncovered',
+      `every evidence span 1-${extractedSpans.length} requires at least one coverage reference (missing: ${missingSpans.join(', ')})`,
+      { details: { messageUid: record.messageUid, missingSpans, expectedSpanCount: extractedSpans.length } },
+    );
+  }
+
+  const normalizedSpans = {};
+  const seenRefIds = new Set();
+  const ownerByTarget = new Map();
+  let refCount = 0;
+
+  for (const span of extractedSpans) {
+    const rawEntry = input.spans[span.key];
+    const rawList = Array.isArray(rawEntry) ? rawEntry : rawEntry.refs;
+    if (rawList.length > MAX_RECONCILIATION_REFS_PER_SPAN) {
+      throw badRequest('payload_invalid', `span ${span.key} holds at most ${MAX_RECONCILIATION_REFS_PER_SPAN} references`);
+    }
+    const cleanList = [];
+    for (let i = 0; i < rawList.length; i += 1) {
+      const rawRef = rawList[i];
+      if (!rawRef || typeof rawRef !== 'object' || Array.isArray(rawRef)) {
+        throw badRequest('payload_invalid', `span ${span.key}[${i}] must be an object`);
+      }
+      const badRefKeys = Object.keys(rawRef).filter((k) => !RECONCILIATION_REF_KEYS.has(k));
+      if (badRefKeys.length) {
+        throw badRequest('payload_invalid', `span ${span.key}[${i}] unexpected fields: ${badRefKeys.join(', ')}`);
+      }
+      const refId = cleanSingleLine(rawRef.refId, `spans.${span.key}[${i}].refId`, 48);
+      if (!REF_ID_PATTERN.test(refId)) {
+        throw badRequest('payload_invalid', `invalid refId: ${refId}`);
+      }
+      if (seenRefIds.has(refId)) {
+        throw badRequest('payload_invalid', `duplicate refId across spans: ${refId}`);
+      }
+      seenRefIds.add(refId);
+
+      const clause = cleanMultiLine(rawRef.clause, `spans.${span.key}[${i}].clause`, 600);
+      const verbatimExcerpt = cleanMultiLine(rawRef.verbatimExcerpt, `spans.${span.key}[${i}].verbatimExcerpt`, 1024, { optional: true });
+      if (verbatimExcerpt && !span.text.includes(verbatimExcerpt)) {
+        throw badRequest('span_excerpt_mismatch', `span ${span.key} (${refId}) verbatimExcerpt is not a verbatim substring of span ${span.key}`, {
+          details: { messageUid: record.messageUid, spanIndex: span.index, refId },
+        });
+      }
+      const projectId = normalizeOptionalProjectId(rawRef.projectId, `spans.${span.key}[${i}].projectId`);
+      if (!projectId) throw badRequest('payload_invalid', `spans.${span.key}[${i}].projectId is required`);
+      const requirementId = normalizeOptionalRequirementId(rawRef.requirementId, `spans.${span.key}[${i}].requirementId`);
+      if (!requirementId) throw badRequest('payload_invalid', `spans.${span.key}[${i}].requirementId is required`);
+      const acceptanceIds = normalizeAcceptanceIdList(rawRef.acceptanceIds, `spans.${span.key}[${i}].acceptanceIds`);
+      const existingRequirementIds = normalizeRequirementIds(rawRef.existingRequirementIds);
+      const owner = cleanSingleLine(rawRef.owner, `spans.${span.key}[${i}].owner`, 80);
+      const workPackageId = cleanSingleLine(rawRef.workPackageId, `spans.${span.key}[${i}].workPackageId`, 32, { optional: true });
+      const refFlowId = normalizeOptionalFlowId(rawRef.flowId, `spans.${span.key}[${i}].flowId`);
+      const refFollowupId = normalizeOptionalFollowupId(rawRef.followupId, `spans.${span.key}[${i}].followupId`);
+      if (refFollowupId && !itemsById.has(refFollowupId)) {
+        throw notFound(`follow-up ${refFollowupId} not found`);
+      }
+      const sessionIds = normalizeSessionIds(rawRef.sessionIds);
+      let stage = null;
+      if (rawRef.stage !== undefined && rawRef.stage !== null && rawRef.stage !== '') {
+        if (typeof rawRef.stage !== 'string' || !RECONCILIATION_STAGES.includes(rawRef.stage.trim())) {
+          throw badRequest('payload_invalid', `spans.${span.key}[${i}].stage must be one of: ${RECONCILIATION_STAGES.join(', ')}`);
+        }
+        stage = rawRef.stage.trim();
+      }
+      const refNightCutoffAt = normalizeIsoTime(rawRef.nightCutoffAt, `spans.${span.key}[${i}].nightCutoffAt`);
+      const verifiedAt = normalizeIsoTime(rawRef.verifiedAt, `spans.${span.key}[${i}].verifiedAt`);
+      const unmetReason = cleanSingleLine(rawRef.unmetReason, `spans.${span.key}[${i}].unmetReason`, MAX_CONDITION_CHARS, { optional: true });
+      const continuationRef = cleanSingleLine(rawRef.continuationRef, `spans.${span.key}[${i}].continuationRef`, 200, { optional: true });
+      if (rawRef.postCutoffFollowup !== undefined && typeof rawRef.postCutoffFollowup !== 'boolean') {
+        throw badRequest('payload_invalid', `spans.${span.key}[${i}].postCutoffFollowup must be a boolean`);
+      }
+      const postCutoffFollowup = rawRef.postCutoffFollowup === true;
+
+      let ownerApprovalLocked = false;
+      if (validateLiveProjects) {
+        const projEntry = byProject.get(projectId);
+        if (!projEntry) throw notFound(`project ${projectId} not found`);
+        const req = projEntry.reqs.get(requirementId);
+        if (!req) throw notFound(`requirement ${requirementId} not found in project ${projectId}`);
+        ownerApprovalLocked = isOwnerApprovalBlocked(req);
+        const reqAcceptance = Array.isArray(req.acceptance) ? req.acceptance : [];
+        if (reqAcceptance.length > 0) {
+          if (acceptanceIds.length === 0) {
+            throw badRequest('acceptance_id_required', `span ${span.key} (${refId}): requirement ${requirementId} has acceptance items; reference at least one acceptanceId`);
+          }
+          const knownAc = new Set(reqAcceptance.map((a) => a?.id).filter(Boolean));
+          const unknownAc = acceptanceIds.filter((acId) => !knownAc.has(acId));
+          if (unknownAc.length) {
+            throw new BridgeError(400, 'acceptance_id_unknown', `unknown acceptance ids on ${requirementId}: ${unknownAc.join(', ')}`, {
+              details: { requirementId, unknown: unknownAc, spanIndex: span.index, refId },
+            });
+          }
+        }
+        for (const existingReqId of existingRequirementIds) {
+          if (!byReqId.has(existingReqId)) {
+            throw notFound(`existing requirement ${existingReqId} not found`);
+          }
+        }
+      }
+
+      const targets = acceptanceIds.length
+        ? acceptanceIds.map((acId) => `${requirementId}:${acId}`)
+        : [`${requirementId}:*`];
+      for (const targetKey of targets) {
+        const prev = ownerByTarget.get(targetKey);
+        if (prev && prev.owner !== owner) {
+          throw conflict('duplicate_owner_assignment', `conflicting owners for ${targetKey}: ${prev.owner} vs ${owner}`, {
+            details: { targetKey, owners: [prev.owner, owner], refs: [prev.refId, refId] },
+          });
+        }
+        if (!prev) ownerByTarget.set(targetKey, { owner, refId });
+      }
+
+      cleanList.push({
+        refId,
+        clause,
+        ...(verbatimExcerpt ? { verbatimExcerpt } : {}),
+        projectId,
+        requirementId,
+        acceptanceIds,
+        existingRequirementIds,
+        owner,
+        ...(workPackageId ? { workPackageId } : {}),
+        ...(refFlowId ? { flowId: refFlowId } : {}),
+        ...(refFollowupId ? { followupId: refFollowupId } : {}),
+        ...(sessionIds.length ? { sessionIds } : {}),
+        ...(stage ? { stage } : {}),
+        ...(refNightCutoffAt ? { nightCutoffAt: refNightCutoffAt } : {}),
+        ...(verifiedAt ? { verifiedAt } : {}),
+        ...(unmetReason ? { unmetReason } : {}),
+        ...(continuationRef ? { continuationRef } : {}),
+        ...(postCutoffFollowup ? { postCutoffFollowup: true } : {}),
+        ...(ownerApprovalLocked ? { ownerApprovalLocked: true } : {}),
+      });
+      refCount += 1;
+    }
+    normalizedSpans[span.key] = cleanList;
+  }
+
+  const canonical = {
+    uid: record.messageUid,
+    sha256: actualSha256,
+    primaryFollowupId,
+    legacyProjectId,
+    legacyRequirementId,
+    flowId,
+    nightCutoffAt,
+    spanCount: extractedSpans.length,
+    spans: normalizedSpans,
+  };
+  const contentHash = createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex');
+
+  return {
+    ...canonical,
+    refCount,
+    spanDigests: extractedSpans.map((s) => ({
+      index: s.index,
+      key: s.key,
+      start: s.start,
+      end: s.end,
+      chars: s.chars,
+      bytes: s.bytes,
+      sha256: s.sha256,
+      lineCount: s.lineCount,
+    })),
+    contentHash,
+    note,
+  };
+}
+
+export function evaluateReconciliationCoverage(reconciliation, projectsById = null) {
+  if (!reconciliation || typeof reconciliation !== 'object' || !reconciliation.spans) {
+    return null;
+  }
+  const projects = asMap(projectsById);
+  const hasProjects = projects.size > 0;
+  const { byProject } = hasProjects ? indexActiveRequirements(projects) : { byProject: new Map() };
+
+  const bySpan = {};
+  const unverified = [];
+  let totalRefs = 0;
+  let verifiedRefs = 0;
+  let ownerApprovalBlockedCount = 0;
+
+  const spanKeys = Object.keys(reconciliation.spans).sort((a, b) => Number(a) - Number(b));
+  for (const key of spanKeys) {
+    const refs = Array.isArray(reconciliation.spans[key]) ? reconciliation.spans[key] : [];
+    let spanVerified = 0;
+    for (const ref of refs) {
+      totalRefs += 1;
+      if (!hasProjects) {
+        unverified.push({
+          spanIndex: Number(key),
+          refId: ref.refId,
+          projectId: ref.projectId,
+          requirementId: ref.requirementId,
+          owner: ref.owner,
+          reason: 'projects_unavailable',
+          openAcceptanceIds: [...(ref.acceptanceIds ?? [])],
+          failedAcceptanceIds: [],
+          missingAcceptanceIds: [],
+        });
+        continue;
+      }
+      const projEntry = byProject.get(ref.projectId);
+      const req = projEntry?.reqs?.get(ref.requirementId) ?? null;
+      if (!req) {
+        unverified.push({
+          spanIndex: Number(key),
+          refId: ref.refId,
+          projectId: ref.projectId,
+          requirementId: ref.requirementId,
+          owner: ref.owner,
+          reason: 'requirement_missing',
+          openAcceptanceIds: [],
+          failedAcceptanceIds: [],
+          missingAcceptanceIds: [...(ref.acceptanceIds ?? [])],
+        });
+        continue;
+      }
+      const locked = isOwnerApprovalBlocked(req);
+      if (locked) ownerApprovalBlockedCount += 1;
+
+      const reqAcceptance = Array.isArray(req.acceptance) ? req.acceptance : [];
+      const refAcIds = Array.isArray(ref.acceptanceIds) ? ref.acceptanceIds : [];
+      if (refAcIds.length > 0) {
+        const acById = new Map(reqAcceptance.filter(Boolean).map((a) => [a.id, a]));
+        const openIds = [];
+        const failedIds = [];
+        const missingIds = [];
+        for (const acId of refAcIds) {
+          const row = acById.get(acId);
+          if (!row) missingIds.push(acId);
+          else if (row.status === 'failed') failedIds.push(acId);
+          else if (row.status !== 'passed') openIds.push(acId);
+        }
+        if (openIds.length === 0 && failedIds.length === 0 && missingIds.length === 0) {
+          verifiedRefs += 1;
+          spanVerified += 1;
+        } else {
+          const reason = missingIds.length
+            ? 'acceptance_missing'
+            : failedIds.length
+              ? 'acceptance_failed'
+              : 'acceptance_open';
+          unverified.push({
+            spanIndex: Number(key),
+            refId: ref.refId,
+            projectId: ref.projectId,
+            requirementId: ref.requirementId,
+            owner: ref.owner,
+            reason,
+            ownerApprovalBlocked: locked,
+            openAcceptanceIds: openIds,
+            failedAcceptanceIds: failedIds,
+            missingAcceptanceIds: missingIds,
+          });
+        }
+      } else {
+        const openReqAc = reqAcceptance.filter((a) => a && a.status !== 'passed').map((a) => a.id);
+        const passed = req.status === 'completed' && openReqAc.length === 0 && Boolean(req.verifiedBy);
+        if (passed) {
+          verifiedRefs += 1;
+          spanVerified += 1;
+        } else {
+          unverified.push({
+            spanIndex: Number(key),
+            refId: ref.refId,
+            projectId: ref.projectId,
+            requirementId: ref.requirementId,
+            owner: ref.owner,
+            reason: openReqAc.length ? 'acceptance_open' : 'requirement_incomplete',
+            ownerApprovalBlocked: locked,
+            openAcceptanceIds: openReqAc,
+            failedAcceptanceIds: [],
+            missingAcceptanceIds: [],
+          });
+        }
+      }
+    }
+    bySpan[key] = {
+      total: refs.length,
+      verified: spanVerified,
+      unverified: refs.length - spanVerified,
+      complete: refs.length > 0 && spanVerified === refs.length,
+    };
+  }
+
+  return {
+    complete: totalRefs > 0 && unverified.length === 0,
+    uid: reconciliation.uid,
+    sha256: reconciliation.sha256,
+    revision: reconciliation.revision ?? 0,
+    spanCount: reconciliation.spanCount ?? spanKeys.length,
+    totalRefs,
+    verifiedRefs,
+    unverifiedCount: unverified.length,
+    ownerApprovalBlockedCount,
+    bySpan,
+    unverified,
+  };
+}
+
+function findReconciliationForFollowup(intake, item) {
+  if (!intake || typeof intake !== 'object' || !item || typeof item !== 'object') return null;
+  const uids = new Set();
+  if (typeof item.intakeMessageUid === 'string' && MESSAGE_UID.test(item.intakeMessageUid)) {
+    uids.add(item.intakeMessageUid);
+  }
+  if (Array.isArray(item.ownerItems)) {
+    for (const oi of item.ownerItems) {
+      if (typeof oi?.messageUid === 'string' && MESSAGE_UID.test(oi.messageUid)) uids.add(oi.messageUid);
+    }
+  }
+  for (const uid of uids) {
+    const rec = intake[uid]?.reconciliation;
+    if (!rec || typeof rec !== 'object') continue;
+    if (rec.primaryFollowupId === item.id) return rec;
+    const refs = Object.values(rec.spans ?? {}).flat();
+    if (refs.some((ref) => ref?.followupId === item.id)) return rec;
+  }
+  return null;
+}
+
+export function reconciliationCoverageGate(intake, item, projectsById = null) {
+  const rec = findReconciliationForFollowup(intake, item);
+  if (!rec) return { ok: true, reconciliation: null, coverage: null };
+  const coverage = evaluateReconciliationCoverage(rec, projectsById);
+  return { ok: Boolean(coverage?.complete), reconciliation: rec, coverage };
+}
+
+function reconciliationUnverifiedError(item, coverage) {
+  return new BridgeError(
+    409,
+    'reconciliation_unverified',
+    `cannot mark follow-up done while ${coverage.unverifiedCount} reconciled intake reference(s) remain unverified`,
+    { details: { followupId: item.id, ...coverage } },
+  );
+}
+
 // Decorate a stored follow-up with live linked Project/Requirement/Session names
 // and real-time server-side owner-approval lock state.
-export function decorateFollowup(item, { projectsById = null, sessionsById = null, sessionIndex: prebuiltSessionIndex = null } = {}) {
+export function decorateFollowup(item, { projectsById = null, sessionsById = null, sessionIndex: prebuiltSessionIndex = null, intake = null } = {}) {
   const projects = asMap(projectsById);
   const sessionIndex = prebuiltSessionIndex instanceof Map ? prebuiltSessionIndex : indexSessions(sessionsById);
   const lock = resolveOwnerApprovalLock(item, projects);
+  const matchedReconciliation = findReconciliationForFollowup(intake, item);
+  const intakeReconciliation = matchedReconciliation
+    ? evaluateReconciliationCoverage(matchedReconciliation, projects)
+    : null;
 
   const projectId = item.target?.projectId ?? item.trigger?.projectId ?? null;
   const project = projectId ? projects.get(projectId) ?? null : null;
@@ -1019,6 +1699,7 @@ export function decorateFollowup(item, { projectsById = null, sessionsById = nul
     linkedRequirementTitle: targetRequirement?.title ?? (linkedRequirementTitles[0] ?? null),
     linkedRequirementTitles,
     linkedSessionNames,
+    ...(intakeReconciliation ? { intakeReconciliation } : {}),
   };
 }
 
@@ -1463,6 +2144,8 @@ export function createAllStaffFollowupStore({
           if (body.status === 'completed_pending_owner' && callerKind !== 'owner' && current.status !== 'completed_pending_owner') {
             const gate = ownerItemsGate(current, Array.isArray(current.ownerItemChecks) ? current.ownerItemChecks : []);
             if (!gate.ok) throw ownerItemsUnverified(current, gate);
+            const recGate = reconciliationCoverageGate(doc.intake, current, projectsById);
+            if (!recGate.ok) throw reconciliationUnverifiedError(current, recGate.coverage);
             if (!hasValidOwnerReply(current)) throw ownerReplyMissing(current);
           }
           next.status = body.status;
@@ -1552,6 +2235,7 @@ export function createAllStaffFollowupStore({
       completionDelivery = undefined,
       attentionLevel = undefined,
       callerKind = 'monet',
+      projectsById = null,
     } = {}) {
       if (!FOLLOWUP_ID.test(id ?? '')) throw notFound('follow-up item not found');
       if (typeof quiet !== 'boolean') throw badRequest('payload_invalid', 'quiet must be a boolean');
@@ -1591,6 +2275,10 @@ export function createAllStaffFollowupStore({
         // I2: check ownerItemsGate first — strictly enforced for BOTH quiet and excerpted completions.
         const gate = ownerItemsGate(current, cleanChecks);
         if (!gate.ok) throw ownerItemsUnverified(current, gate);
+        if (callerKind !== 'owner') {
+          const recGate = reconciliationCoverageGate(doc.intake, current, projectsById);
+          if (!recGate.ok) throw reconciliationUnverifiedError(current, recGate.coverage);
+        }
 
         const iso = new Date(now()).toISOString();
         const nextLinkedSession = cleanSession !== undefined ? cleanSession : (current.linkedSessionId ?? null);
@@ -2078,12 +2766,148 @@ export function createAllStaffFollowupStore({
         };
         const keys = Object.keys(doc.intake);
         if (keys.length > MAX_INTAKE_RECORDS) {
-          keys
-            .sort((a, b) => String(doc.intake[a].triagedAt).localeCompare(String(doc.intake[b].triagedAt)))
-            .slice(0, keys.length - MAX_INTAKE_RECORDS)
+          const activeFupIds = new Set(
+            doc.items
+              .filter((it) => it && ACTIVE_FOLLOWUP_STATUSES.includes(it.status))
+              .map((it) => it.id),
+          );
+          const evictable = keys
+            .filter((key) => {
+              const rec = doc.intake[key];
+              const pfid = rec?.reconciliation?.primaryFollowupId;
+              return !(pfid && activeFupIds.has(pfid));
+            })
+            .sort((a, b) => String(doc.intake[a].triagedAt).localeCompare(String(doc.intake[b].triagedAt)));
+          evictable
+            .slice(0, Math.max(0, keys.length - MAX_INTAKE_RECORDS))
             .forEach((key) => { delete doc.intake[key]; });
         }
         return { record: structuredClone(doc.intake[message.uid]), created, linked };
+      });
+    },
+    // Idempotent, concurrency-controlled reconciliation of an existing intake receipt:
+    // preserves the verbatim owner message, existing follow-ups, owner checks, links,
+    // and approval locks while attaching complete auditable span-to-requirement and
+    // acceptance coverage (including compound spans).
+    reconcileIntake(uid, payload, {
+      callerKind = 'monet',
+      expectedRevision = undefined,
+      projectsById = null,
+    } = {}) {
+      if (!MESSAGE_UID.test(String(uid ?? ''))) {
+        throw badRequest('payload_invalid', 'a 32-hex Hermes message uid is required');
+      }
+      if (expectedRevision !== undefined && expectedRevision !== null
+        && (!Number.isInteger(expectedRevision) || expectedRevision < 0)) {
+        throw badRequest('payload_invalid', 'expectedRevision must be a non-negative integer');
+      }
+      const wantedRevision = expectedRevision === null ? undefined : expectedRevision;
+      return state.mutate((doc, { skipWrite }) => {
+        doc.items ??= [];
+        if (!doc.intake || typeof doc.intake !== 'object' || Array.isArray(doc.intake)) doc.intake = {};
+        const record = doc.intake[uid];
+        if (!record) throw notFound(`intake record ${uid} not found`);
+
+        const normalized = normalizeReconciliationPayload(record, payload, {
+          projectsById,
+          existingItems: doc.items,
+        });
+        const current = record.reconciliation && typeof record.reconciliation === 'object'
+          ? record.reconciliation
+          : null;
+        const currentRevision = Number.isInteger(current?.revision) ? current.revision : 0;
+
+        // Idempotent replay of the exact canonical coverage: zero writes, zero revision bump, zero duplicates.
+        if (current && current.contentHash === normalized.contentHash) {
+          const prevRevision = Number.isInteger(current.previousRevision) ? current.previousRevision : 0;
+          if (wantedRevision !== undefined && wantedRevision !== currentRevision && wantedRevision !== prevRevision) {
+            throw conflict('reconciliation_conflict', 'expectedRevision does not match current reconciliation revision', {
+              details: {
+                messageUid: uid,
+                currentRevision,
+                expectedRevision: wantedRevision,
+                currentContentHash: current.contentHash,
+              },
+            });
+          }
+          skipWrite();
+          const coverage = evaluateReconciliationCoverage(current, projectsById);
+          return {
+            idempotent: true,
+            changed: false,
+            created: false,
+            revision: currentRevision,
+            record: structuredClone(record),
+            reconciliation: structuredClone(current),
+            coverage,
+          };
+        }
+
+        // Non-identical change requires exact optimistic concurrency match.
+        if (current) {
+          if (wantedRevision === undefined || wantedRevision !== currentRevision) {
+            throw conflict('reconciliation_conflict', 'reconciliation changed concurrently; supply current expectedRevision to update', {
+              details: {
+                messageUid: uid,
+                currentRevision,
+                expectedRevision: wantedRevision ?? null,
+                currentContentHash: current.contentHash,
+              },
+            });
+          }
+        } else if (wantedRevision !== undefined && wantedRevision !== 0) {
+          throw conflict('reconciliation_conflict', 'no reconciliation exists yet; expectedRevision must be 0 or omitted', {
+            details: {
+              messageUid: uid,
+              currentRevision: 0,
+              expectedRevision: wantedRevision,
+            },
+          });
+        }
+
+        const iso = new Date(now()).toISOString();
+        const nextRevision = currentRevision + 1;
+        const prevHistory = Array.isArray(current?.history) ? current.history : [];
+        const historyEntry = {
+          revision: nextRevision,
+          at: iso,
+          by: callerKind,
+          contentHash: normalized.contentHash,
+          spanCount: normalized.spanCount,
+          refCount: normalized.refCount,
+          ...(normalized.note ? { note: normalized.note } : {}),
+        };
+        const reconciliation = {
+          schema: RECONCILIATION_SCHEMA,
+          uid: normalized.uid,
+          sha256: normalized.sha256,
+          primaryFollowupId: normalized.primaryFollowupId,
+          legacyProjectId: normalized.legacyProjectId,
+          legacyRequirementId: normalized.legacyRequirementId,
+          flowId: normalized.flowId,
+          nightCutoffAt: normalized.nightCutoffAt,
+          spanCount: normalized.spanCount,
+          refCount: normalized.refCount,
+          spanDigests: normalized.spanDigests,
+          spans: normalized.spans,
+          contentHash: normalized.contentHash,
+          revision: nextRevision,
+          previousRevision: currentRevision,
+          reconciledAt: iso,
+          reconciledBy: callerKind,
+          history: [...prevHistory, historyEntry].slice(-MAX_RECONCILIATION_HISTORY),
+        };
+        record.reconciliation = reconciliation;
+        const coverage = evaluateReconciliationCoverage(reconciliation, projectsById);
+        return {
+          idempotent: false,
+          changed: true,
+          created: !current,
+          revision: nextRevision,
+          record: structuredClone(record),
+          reconciliation: structuredClone(reconciliation),
+          coverage,
+        };
       });
     },
     remove(id) {
@@ -2238,7 +3062,8 @@ export function createAllStaffFollowupStore({
             Object.assign(next, { status: 'completed', completedAt: iso, completedBy: 'reply', ownerConfirmedAt: null });
           } else if (p.pendingReport?.completionSummary) {
             const gate = ownerItemsGate(current, Array.isArray(p.pendingReport.itemChecks) ? p.pendingReport.itemChecks : (current.ownerItemChecks ?? []));
-            if (gate.ok && hasValidOwnerReply(next)) {
+            const recGate = reconciliationCoverageGate(doc.intake, current, projectsById);
+            if (gate.ok && recGate.ok && hasValidOwnerReply(next)) {
               Object.assign(next, {
                 status: 'completed_pending_owner',
                 completionSummary: p.pendingReport.completionSummary,

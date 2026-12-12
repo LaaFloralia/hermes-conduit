@@ -21,10 +21,14 @@ import { createDecisionService } from '../src/decisions/service.mjs';
 import { createMonetInbox } from '../src/monet/inbox.mjs';
 import { createCompletionReporter } from '../src/notify/completion-report.mjs';
 import {
+  collectVerifiedSessionIds,
+  collectVerifiedSessionVersions,
   createAllStaffFollowupStore,
   evaluateFollowupTriggers,
   syncTargetRequirementFromFollowup,
 } from '../src/all-staff-followups.mjs';
+import { ownerMessageSha256 } from '../src/all-staff-intake.mjs';
+import { buildLifecycleContextMap, sessionDisposition } from '../src/sessions/lifecycle.mjs';
 import { detectReportDebt } from '../src/all-staff-report-debt.mjs';
 import { followupsCommand } from '../src/cli-followups.mjs';
 
@@ -724,5 +728,173 @@ test('R3 routes/index evaluateFollowupsOnTransition unpacks {previous,current} t
   const afterFup = await bridge.request(`/v1/monet/all-staff/followups/${fupId}`, { token: monet.token });
   assert.equal(afterFup.status, 200);
   assert.equal(afterFup.body.data.item.status, 'ready', 'onTransition({previous,current}) must evaluate waiting followups to ready');
+});
+
+test('a5 exact-version independent review and archival boundaries: stale review after update, waiting/queued, silent stop, manual creation, pinned, and unresolved residual', () => {
+  const cleanSlip = 'RESULT: done\nREQUEST: ok\nCHANGED: a.mjs\nVERIFIED: npm test\nRESIDUAL: none\nNEEDS_OWNER: none\n';
+  const t1 = '2026-12-12T13:00:00.000Z';
+  const t2 = '2026-12-12T13:10:00.000Z';
+  const t3 = '2026-12-12T13:20:00.000Z';
+
+  const sessStale = { id: 'ses_0000000000000a01', phase: 'awaiting_review', daemonStatus: 'idle', sourceUpdatedAt: t3, updatedAt: t3, lastReply: cleanSlip };
+  const sessExact = { id: 'ses_0000000000000a02', phase: 'awaiting_review', daemonStatus: 'idle', sourceUpdatedAt: t1, updatedAt: t1, lastReply: cleanSlip };
+  const sessWaiting = { id: 'ses_0000000000000a03', phase: 'waiting_capacity', daemonStatus: 'waiting_capacity', sourceUpdatedAt: t1, updatedAt: t1, lastReply: cleanSlip };
+  const sessQueued = { id: 'ses_0000000000000a04', phase: 'awaiting_review', daemonStatus: 'idle', queued: 1, sourceUpdatedAt: t1, updatedAt: t1, lastReply: cleanSlip };
+  const sessSilent = { id: 'ses_0000000000000a05', phase: 'awaiting_review', daemonStatus: 'idle', sourceUpdatedAt: t1, updatedAt: t1, lastReply: '' };
+  const sessManualOpen = { id: 'ses_0000000000000a06', phase: 'idle', daemonStatus: 'idle', createdBy: 'dev_owner1', sourceUpdatedAt: t1, updatedAt: t1, lastReply: '了解しました' };
+  const sessManualDoneMonet = { id: 'ses_0000000000000a07', phase: 'awaiting_review', daemonStatus: 'idle', createdBy: 'dev_owner1', sourceUpdatedAt: t1, updatedAt: t1, lastReply: cleanSlip };
+  const sessManualDoneReviewer = { id: 'ses_0000000000000a08', phase: 'awaiting_review', daemonStatus: 'idle', createdBy: 'dev_owner1', sourceUpdatedAt: t1, updatedAt: t1, lastReply: cleanSlip };
+  const sessPinnedFav = { id: 'ses_0000000000000a09', phase: 'awaiting_review', daemonStatus: 'idle', favorite: true, sourceUpdatedAt: t1, updatedAt: t1, lastReply: cleanSlip };
+  const sessPinnedLabel = { id: 'ses_0000000000000a10', phase: 'awaiting_review', daemonStatus: 'idle', labels: { 'laa.pinned': 'true' }, sourceUpdatedAt: t1, updatedAt: t1, lastReply: cleanSlip };
+  const sessPinnedParent = { id: 'ses_0000000000000a11', phase: 'awaiting_review', daemonStatus: 'idle', sourceUpdatedAt: t1, updatedAt: t1, lastReply: cleanSlip };
+  const sessPinnedChild = { id: 'ses_0000000000000a12', parentId: sessPinnedParent.id, phase: 'idle', labels: { 'laa.pinned': 'true' } };
+  const sessResidual = { id: 'ses_0000000000000a13', phase: 'awaiting_review', daemonStatus: 'idle', sourceUpdatedAt: t1, updatedAt: t1, lastReply: cleanSlip };
+
+  const allSessions = [
+    sessStale, sessExact, sessWaiting, sessQueued, sessSilent,
+    sessManualOpen, sessManualDoneMonet, sessManualDoneReviewer,
+    sessPinnedFav, sessPinnedLabel, sessPinnedParent, sessPinnedChild, sessResidual,
+  ];
+  const sessionsById = new Map(allSessions.map((s) => [s.id, s]));
+
+  const inboxEvents = [
+    // Stale review at t2 < session update t3
+    { kind: 'session.returned', state: 'acked', sessionId: sessStale.id, ackedAt: t2, verdict: { verdict: 'verified', by: 'reviewer', reviewedUpdate: t1 } },
+    // Exact-version reviewer verification at t2 >= t1
+    { kind: 'session.returned', state: 'acked', sessionId: sessExact.id, ackedAt: t2, verdict: { verdict: 'verified', by: 'reviewer', reviewedUpdate: t1 } },
+    // Waiting / queued sessions with verified event still cannot complete or archive
+    { kind: 'session.returned', state: 'acked', sessionId: sessWaiting.id, ackedAt: t2, verdict: { verdict: 'verified', by: 'reviewer', reviewedUpdate: t1 } },
+    { kind: 'session.returned', state: 'acked', sessionId: sessQueued.id, ackedAt: t2, verdict: { verdict: 'verified', by: 'reviewer', reviewedUpdate: t1 } },
+    // Silent empty-tail return must NOT archive even if an event was acked
+    { kind: 'session.returned', state: 'acked', sessionId: sessSilent.id, ackedAt: t2, verdict: { verdict: 'verified', by: 'reviewer', reviewedUpdate: t1 } },
+    // Manual returned with Monet-only verdict (not independent reviewer)
+    { kind: 'session.returned', state: 'acked', sessionId: sessManualDoneMonet.id, ackedAt: t2, verdict: { verdict: 'verified', by: 'monet' } },
+    // Manual returned with independent reviewer exact-version verdict
+    { kind: 'session.returned', state: 'acked', sessionId: sessManualDoneReviewer.id, ackedAt: t2, verdict: { verdict: 'verified', by: 'reviewer', reviewedUpdate: t1 } },
+    // Pinned sessions with reviewer verdict MUST remain protected
+    { kind: 'session.returned', state: 'acked', sessionId: sessPinnedFav.id, ackedAt: t2, verdict: { verdict: 'verified', by: 'reviewer', reviewedUpdate: t1 } },
+    { kind: 'session.returned', state: 'acked', sessionId: sessPinnedLabel.id, ackedAt: t2, verdict: { verdict: 'verified', by: 'reviewer', reviewedUpdate: t1 } },
+    { kind: 'session.returned', state: 'acked', sessionId: sessPinnedParent.id, ackedAt: t2, verdict: { verdict: 'verified', by: 'reviewer', reviewedUpdate: t1 } },
+    // Verdict carrying unresolved residual without residualDisposition
+    { kind: 'session.returned', state: 'acked', sessionId: sessResidual.id, ackedAt: t2, verdict: { verdict: 'verified', by: 'reviewer', residual: '残件あり: 未反映' } },
+  ];
+
+  // 1. collectVerifiedSessionIds with sessionsById + requireReviewer excludes stale, waiting, queued, Monet-only, and unresolved-residual sessions.
+  const verifiedReviewerIds = collectVerifiedSessionIds({ inboxEvents, sessionsById, requireReviewer: true });
+  assert.ok(!verifiedReviewerIds.includes(sessStale.id), 'stale review after update must not count as verified');
+  assert.ok(!verifiedReviewerIds.includes(sessWaiting.id), 'waiting_capacity must not count as verified');
+  assert.ok(!verifiedReviewerIds.includes(sessQueued.id), 'queued session must not count as verified');
+  assert.ok(!verifiedReviewerIds.includes(sessManualDoneMonet.id), 'Monet-only verdict must not satisfy independent reviewer check');
+  assert.ok(!verifiedReviewerIds.includes(sessResidual.id), 'unresolved residual must not count as verified');
+  assert.ok(verifiedReviewerIds.includes(sessExact.id), 'exact-version clean reviewer verification passes');
+  assert.ok(verifiedReviewerIds.includes(sessManualDoneReviewer.id), 'exact-version unpinned manual reviewer verification passes');
+
+  // 2. evaluateFollowupTriggers with verifiedVersions rejects stale review & waiting/queued sessions.
+  const versions = collectVerifiedSessionVersions({ inboxEvents, requireReviewer: true });
+  const evalRes = evaluateFollowupTriggers([
+    { id: 'fup_00000000a001', title: 'stale', status: 'waiting', trigger: { type: 'session_completed', sessionIds: [sessStale.id] }, target: {} },
+    { id: 'fup_00000000a002', title: 'exact', status: 'waiting', trigger: { type: 'session_completed', sessionIds: [sessExact.id] }, target: {} },
+    { id: 'fup_00000000a003', title: 'waiting', status: 'waiting', trigger: { type: 'session_completed', sessionIds: [sessWaiting.id] }, target: {} },
+    { id: 'fup_00000000a004', title: 'queued', status: 'waiting', trigger: { type: 'session_completed', sessionIds: [sessQueued.id] }, target: {} },
+  ], { sessionsById, verifiedVersions: versions });
+  assert.deepEqual(evalRes.transitions.map((tr) => tr.id), ['fup_00000000a002']);
+
+  // 3. Bridge lifecycle disposition enforces every archival boundary.
+  const ctxMap = buildLifecycleContextMap({
+    sessionStore: { all: () => allSessions },
+    projectStore: { all: () => [] },
+    followupStore: { all: () => [] },
+    decisions: { hasOpen: () => false },
+    flows: { list: () => [] },
+    inbox: { list: () => inboxEvents },
+  });
+  assert.equal(sessionDisposition(sessStale, ctxMap.forSession(sessStale)).action, 'review_required');
+  assert.equal(sessionDisposition(sessExact, ctxMap.forSession(sessExact)).action, 'archive');
+  assert.equal(sessionDisposition(sessWaiting, ctxMap.forSession(sessWaiting)).action, 'keep');
+  assert.equal(sessionDisposition(sessQueued, ctxMap.forSession(sessQueued)).action, 'keep');
+  assert.equal(sessionDisposition(sessSilent, ctxMap.forSession(sessSilent)).action, 'review_required');
+  assert.equal(sessionDisposition(sessManualOpen, ctxMap.forSession(sessManualOpen)).action, 'keep');
+  assert.equal(sessionDisposition(sessManualDoneMonet, ctxMap.forSession(sessManualDoneMonet)).action, 'review_required');
+  assert.equal(sessionDisposition(sessManualDoneReviewer, ctxMap.forSession(sessManualDoneReviewer)).action, 'archive');
+  assert.equal(sessionDisposition(sessPinnedFav, ctxMap.forSession(sessPinnedFav)).action, 'keep');
+  assert.equal(sessionDisposition(sessPinnedLabel, ctxMap.forSession(sessPinnedLabel)).action, 'keep');
+  assert.equal(sessionDisposition(sessPinnedParent, ctxMap.forSession(sessPinnedParent)).action, 'keep');
+});
+
+test('a6 reconciled night-cutoff receipt cannot be prematurely promoted by sweep --reply-turn while any acceptance item remains unverified', (t) => {
+  const dir = tmpDir(t, 'laa-a6-cutoff-sweep-');
+  const nowMs = Date.parse('2026-12-12T14:30:00Z');
+  const iso = new Date(nowMs).toISOString();
+  const projects = createProjectStore({ file: join(dir, 'projects.json'), now: () => nowMs });
+  projects.mutate((all) => {
+    all[P] = {
+      id: P,
+      name: 'ハーネス',
+      version: 1,
+      createdAt: iso,
+      updatedAt: iso,
+      requirements: [{
+        id: 'req_8b6183d4c969',
+        title: '緊急総点検',
+        status: 'in_progress',
+        order: 0,
+        acceptance: [
+          { id: 'a1', text: 'a1', status: 'passed' },
+          { id: 'a6', text: 'a6', status: 'open' },
+        ],
+        createdAt: iso,
+        updatedAt: iso,
+      }],
+    };
+  });
+  const store = createAllStaffFollowupStore({ file: join(dir, 'all-staff-followups.json'), now: () => nowMs });
+  const receiptUid = '919473ec1fc64295b182399d6575d6a9';
+  const msg = '段落1\n\n段落2';
+  const rec = store.recordIntake(
+    { uid: receiptUid, rowId: 100, receivedAt: iso, text: msg },
+    [{ index: 1, action: 'new', title: '12/12夜総点検' }],
+    { status: 'in_progress' },
+  );
+  const fupId = rec.created[0].id;
+  store.reconcileIntake(receiptUid, {
+    uid: receiptUid,
+    sha256: ownerMessageSha256(msg),
+    primaryFollowupId: fupId,
+    nightCutoffAt: '2026-12-12T23:59:59+09:00',
+    spans: {
+      1: [{ refId: '1a', clause: 'Night item verified', projectId: P, requirementId: 'req_8b6183d4c969', acceptanceIds: ['a1'], owner: 'wp1:bridge', stage: 'verified', verifiedAt: iso }],
+      2: [{ refId: '2a', clause: 'Post-cutoff continuation', projectId: P, requirementId: 'req_8b6183d4c969', acceptanceIds: ['a6'], owner: 'wp1:bridge', stage: 'in_progress', unmetReason: 'awaiting independent review', continuationRef: 'flw_ee7a26b868a6:wp1', postCutoffFollowup: true }],
+    },
+  }, { callerKind: 'monet', projectsById: new Map([[P, projects.get(P)]]) });
+
+  // Even a deferred --reply-turn reportDone is refused up-front while a6 is open.
+  assert.throws(
+    () => store.reportDone(fupId, {
+      completionSummary: '一括完了',
+      itemChecks: [{ index: 1, evidence: 'checked both paragraphs' }],
+      reply: { turn: true, afterRowId: 100 },
+      callerKind: 'monet',
+      projectsById: new Map([[P, projects.get(P)]]),
+    }),
+    (err) => err.status === 409 && err.code === 'reconciliation_unverified',
+  );
+
+  // Even if a legacy pendingReport already existed before reconciliation, sweep refuses premature promotion while a6 is open.
+  store.mutate((doc) => {
+    const it = doc.items.find((row) => row.id === fupId);
+    it.pendingReport = {
+      afterRowId: 100,
+      claimedAt: iso,
+      by: 'monet',
+      completionSummary: 'legacy pending',
+      itemChecks: [{ index: 1, evidence: 'checked both paragraphs' }],
+    };
+  });
+  store.sweep({
+    assistantRows: [{ uid: 'b'.repeat(32), rowId: 105, at: '2026-12-12T14:35:00Z', author: 'monet', wrap: false, settled: true, mentionsStaff: false, noteKeys: [], text: '途中共有です' }],
+    projectsById: new Map([[P, projects.get(P)]]),
+    nowMs: nowMs + 6 * 60_000,
+  });
+  assert.equal(store.get(fupId).status, 'in_progress', 'sweep must not promote reconciled item to completed_pending_owner while any AC is open');
 });
 

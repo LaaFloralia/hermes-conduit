@@ -6,15 +6,19 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { createAllStaffFollowupStore } from '../src/all-staff-followups.mjs';
+import { createProjectStore } from '../src/routes/projects.mjs';
 import { followupsCommand } from '../src/cli-followups.mjs';
 import {
   detectPromise,
+  extractOwnerSpans,
   extractStaffSynthesisContext,
   isQuestion,
+  ownerMessageSha256,
   ownerTextFromRow,
   readAllStaffAssistantRows,
   readAllStaffOwnerMessages,
   splitOwnerItems,
+  verifyOwnerSpans,
 } from '../src/all-staff-intake.mjs';
 
 const SESSION = '20261202_100914_8144ae';
@@ -360,4 +364,282 @@ test('T8: shared question and promise fixture passes all positives and negatives
   for (const s of fixture.questions.negatives) assert.equal(isQuestion(s), false, `expected question negative: ${s}`);
   for (const s of fixture.promises.positives) assert.ok(detectPromise(s), `expected promise positive: ${s}`);
   for (const s of fixture.promises.negatives) assert.equal(detectPromise(s), null, `expected promise negative: ${s}`);
+});
+
+test('extractOwnerSpans extracts 10 lossless paragraph spans without changing splitOwnerItems prose behavior', () => {
+  const prose10 = [
+    'https://x.com/example/status/1234567890',
+    'Google TranslateとTPC撤去の理由を説明して直してください。',
+    '今のチャットの自己改善をちゃんとしてください。',
+    'NeonとAstraを最大エフォートで100稼働させてコンソールに反映してください。',
+    'Sessionが大量に残っているので裏側を直してください。',
+    '無限閲覧モデルも含めて接続を直してください。',
+    'Gazaniaを今日中に完成させてください。\nそして6アプリ以外のアイコンをリキッドガラス対応にして判断ボードへ上げてください。',
+    '動画も参考リンクを学習して高クオリティにしてください。\nHortensiaにはリキッドガラスのアニメーションを加えてください。',
+    'X・YouTube・Reddit・Noteを深くリサーチしてHarnessを組み替えてください。',
+    'チャットとSessionとHQナレッジ・Brain・AGENTS・スキル定期実行・モデルフォート・電話・Campanulaを今夜中に整えてください。\nxcode cloudやcolabやdotsやgemini taskを使ってください。',
+  ].join('\n\n');
+
+  // Prose without bullets remains ONE automatic intake item (not 10 automatic jobs).
+  const autoItems = splitOwnerItems(prose10);
+  assert.equal(autoItems.length, 1);
+  assert.equal(autoItems[0].text, prose10);
+
+  // Evidence spans are 10 exact lossless slices with compound line preservation on spans 7, 8, and 10.
+  const digest = ownerMessageSha256(prose10);
+  const verified = verifyOwnerSpans(prose10, { sha256: digest, expectedCount: 10 });
+  assert.equal(verified.ok, true);
+  assert.equal(verified.spanCount, 10);
+  assert.equal(verified.spans[6].lineCount, 2);
+  assert.equal(verified.spans[7].lineCount, 2);
+  assert.equal(verified.spans[9].lineCount, 2);
+  for (const span of verified.spans) {
+    assert.equal(prose10.slice(span.start, span.end), span.text);
+  }
+  assert.equal(extractOwnerSpans(prose10).map((s) => s.text).join('\n\n'), prose10);
+
+  // Tampering or hash mismatch is detected fail-closed.
+  const badHash = verifyOwnerSpans(prose10, { sha256: '0'.repeat(64) });
+  assert.equal(badHash.ok, false);
+  assert.equal(badHash.mismatch, 'sha256_mismatch');
+});
+
+test('CLI intake reconcile migrates 1-item receipt losslessly, enforces idempotency/concurrency/atomicity, and blocks report-done while any AC is open', async () => {
+  const hermes = fakeHermes();
+  const stateDir = mkdtempSync(join(tmpdir(), 'laa-intake-reconcile-cli-'));
+  try {
+    const receiptUid = uid(919473);
+    const prose3 = [
+      'CampanulaにGoogle Translate実装とTPC撤去をしてください。',
+      'Gazaniaを完成させてください。\nそして対象アプリのアイコンをリキッドガラス対応にして判断ボードへ上げてください。',
+      'Session整理とチャット・Brain連携を今夜中に確認してください。',
+    ].join('\n\n');
+    const sha = ownerMessageSha256(prose3);
+
+    hermes.add({ content: prose3, at: 0, id: receiptUid });
+    hermes.add({ role: 'assistant', content: '全項目検証完了しました', at: 5000, meta: { completion_note: ['laa-owner-note:evt_rec_done'] }, finish: 'stop', id: uid(919474) });
+
+    // Seed live projects (including one owner-approval locked requirement to prove locks are preserved).
+    const projects = createProjectStore({ file: join(stateDir, 'projects.json') });
+    const iso = '2026-12-12T13:00:00.000Z';
+    projects.mutate((all) => {
+      all.prj_111111111111 = {
+        id: 'prj_111111111111',
+        name: 'ハーネス',
+        version: 1,
+        requirements: [
+          {
+            id: 'req_111111111111',
+            title: '統合要件A',
+            status: 'in_progress',
+            order: 0,
+            acceptance: [
+              { id: 'c1', text: 'Google Translate', status: 'passed' },
+              { id: 'c2', text: 'TPC撤去', status: 'passed' },
+              { id: 'a1', text: '受付整合', status: 'open' },
+            ],
+            createdAt: iso,
+            updatedAt: iso,
+          },
+          {
+            id: 'req_222222222222',
+            title: '統合要件B（承認ロック中）',
+            status: 'not_started',
+            order: 1,
+            requiresOwnerApproval: true,
+            ownerApprovalState: 'pending',
+            approvalReason: '最終採用は社長承認後に置換',
+            acceptance: [
+              { id: 'g1', text: 'Gazania統合', status: 'passed' },
+              { id: 'i1', text: 'アイコン比較', status: 'passed' },
+            ],
+            createdAt: iso,
+            updatedAt: iso,
+          },
+        ],
+      };
+      all.prj_333333333333 = {
+        id: 'prj_333333333333',
+        name: 'Trading',
+        version: 1,
+        requirements: [
+          {
+            id: 'req_333333333333',
+            title: '既存Session検収要件',
+            status: 'in_progress',
+            order: 0,
+            acceptance: [{ id: 'ac_1', text: '既存検収', status: 'open' }],
+            createdAt: iso,
+            updatedAt: iso,
+          },
+        ],
+      };
+    });
+
+    const run = cli(stateDir, hermes.root);
+    // 1. Existing 1-item intake receipt recorded as single item.
+    const recorded = await run(['intake', 'record', receiptUid, '--item', '1=new:緊急総点検', '--status', 'in_progress']);
+    assert.equal(recorded.code, 0, JSON.stringify(recorded.json));
+    const fupId = recorded.json.data.created[0].id;
+    const countBefore = (await run(['list', '--all'])).json.data.items.length;
+
+    // Duplicate same-UID record still fails with intake_exists and adds zero follow-ups.
+    const dupRecord = await run(['intake', 'record', receiptUid, '--item', '1=new:重複']);
+    assert.equal(dupRecord.json.error, 'intake_exists');
+    assert.equal((await run(['list', '--all'])).json.data.items.length, countBefore);
+
+    // 2. Build compound-span reconciliation map (span 2 splits into 2a trading + 2b icons).
+    const mapFile = join(stateDir, 'map.json');
+    const validMap = {
+      schema: 'laa.intake-reconciliation.v1',
+      uid: receiptUid,
+      sha256: sha,
+      primaryFollowupId: fupId,
+      flowId: 'flw_ee7a26b868a6',
+      nightCutoffAt: '2026-12-12T23:59:59+09:00',
+      spans: {
+        1: [{
+          refId: '1a',
+          clause: 'Campanula Google Translate + TPC removal',
+          verbatimExcerpt: 'CampanulaにGoogle Translate実装とTPC撤去をしてください。',
+          projectId: 'prj_111111111111',
+          requirementId: 'req_111111111111',
+          acceptanceIds: ['c1', 'c2'],
+          owner: 'wp3:campanula',
+          stage: 'verified',
+        }],
+        2: [
+          {
+            refId: '2a',
+            clause: 'Gazania completion',
+            verbatimExcerpt: 'Gazaniaを完成させてください。',
+            projectId: 'prj_111111111111',
+            requirementId: 'req_222222222222',
+            acceptanceIds: ['g1'],
+            owner: 'wp6:gazania',
+            stage: 'verified',
+          },
+          {
+            refId: '2b',
+            clause: 'Liquid Glass app icons to Decision Board',
+            verbatimExcerpt: '対象アプリのアイコンをリキッドガラス対応にして判断ボードへ上げてください。',
+            projectId: 'prj_111111111111',
+            requirementId: 'req_222222222222',
+            acceptanceIds: ['i1'],
+            owner: 'wp7:iris-icons',
+            stage: 'in_progress',
+          },
+        ],
+        3: [{
+          refId: '3a',
+          clause: 'Session review backlog + chat/Brain linkage',
+          projectId: 'prj_111111111111',
+          requirementId: 'req_111111111111',
+          acceptanceIds: ['a1'],
+          existingRequirementIds: ['req_333333333333'],
+          owner: 'wp1:bridge-intake',
+          stage: 'in_progress',
+          unmetReason: 'a1 open pending verification',
+        }],
+      },
+    };
+
+    // 3. Mid-flight failure: missing span 3 fails atomically without writing reconciliation.
+    const incompleteFile = join(stateDir, 'bad-map.json');
+    writeFileSync(incompleteFile, JSON.stringify({ ...validMap, spans: { 1: validMap.spans[1], 2: validMap.spans[2] } }));
+    const missingSpan = await run(['intake', 'reconcile', receiptUid, '--file', incompleteFile]);
+    assert.equal(missingSpan.code, 1);
+    assert.equal(missingSpan.json.error, 'intake_spans_uncovered');
+    assert.deepEqual(missingSpan.json.details.missingSpans, [3]);
+    assert.equal((await run(['intake', 'show', receiptUid])).json.data.reconciliation, null);
+
+    // 4. Hash mismatch fails closed.
+    writeFileSync(incompleteFile, JSON.stringify({ ...validMap, sha256: 'f'.repeat(64) }));
+    const hashBad = await run(['intake', 'reconcile', receiptUid, '--file', incompleteFile]);
+    assert.equal(hashBad.code, 5);
+    assert.equal(hashBad.json.error, 'intake_hash_mismatch');
+
+    // 5. Duplicate conflicting owners on same (requirementId, acId) fails closed.
+    const dupOwnerMap = structuredClone(validMap);
+    dupOwnerMap.spans[3].push({
+      refId: '3b',
+      clause: 'Conflicting owner on c1',
+      projectId: 'prj_111111111111',
+      requirementId: 'req_111111111111',
+      acceptanceIds: ['c1'],
+      owner: 'wp9:conflict',
+    });
+    writeFileSync(incompleteFile, JSON.stringify(dupOwnerMap));
+    const conflictOwner = await run(['intake', 'reconcile', receiptUid, '--file', incompleteFile]);
+    assert.equal(conflictOwner.code, 5);
+    assert.equal(conflictOwner.json.error, 'duplicate_owner_assignment');
+
+    // 6. Apply valid reconciliation: creates revision 1, zero new follow-ups, preserves original & locks.
+    writeFileSync(mapFile, JSON.stringify(validMap));
+    const rec1 = await run(['intake', 'reconcile', receiptUid, '--file', mapFile]);
+    assert.equal(rec1.code, 0, JSON.stringify(rec1.json));
+    assert.equal(rec1.json.data.created, true);
+    assert.equal(rec1.json.data.changed, true);
+    assert.equal(rec1.json.data.revision, 1);
+    assert.equal(rec1.json.data.coverage.complete, false);
+    assert.equal(rec1.json.data.coverage.unverifiedCount, 1);
+    assert.equal(rec1.json.data.coverage.ownerApprovalBlockedCount, 2);
+    assert.equal((await run(['list', '--all'])).json.data.items.length, countBefore);
+    // Locked project requirement stays locked.
+    assert.equal(projects.get('prj_111111111111').requirements[1].ownerApprovalState, 'pending');
+
+    // 7. Replaying identical map is an idempotent no-op (same revision, history len 1).
+    const replay = await run(['intake', 'reconcile', receiptUid, '--file', mapFile]);
+    assert.equal(replay.code, 0);
+    assert.equal(replay.json.data.idempotent, true);
+    assert.equal(replay.json.data.changed, false);
+    assert.equal(replay.json.data.revision, 1);
+    assert.equal(replay.json.data.reconciliation.history.length, 1);
+
+    // 8. Non-identical edit without matching --expected-revision fails with 409 reconciliation_conflict.
+    const editedMap = structuredClone(validMap);
+    editedMap.spans[3][0].unmetReason = 'updated reason';
+    writeFileSync(incompleteFile, JSON.stringify(editedMap));
+    const staleEdit = await run(['intake', 'reconcile', receiptUid, '--file', incompleteFile]);
+    assert.equal(staleEdit.code, 5);
+    assert.equal(staleEdit.json.error, 'reconciliation_conflict');
+    const okEdit = await run(['intake', 'reconcile', receiptUid, '--file', incompleteFile, '--expected-revision', '1']);
+    assert.equal(okEdit.code, 0);
+    assert.equal(okEdit.json.data.revision, 2);
+    assert.equal(okEdit.json.data.reconciliation.history.length, 2);
+
+    // 9. report-done is BLOCKED while even 1 reconciled AC (a1) remains open!
+    const blockedDone = await run([
+      'report-done', fupId,
+      '--summary', '全部終わりました',
+      '--reply-key', 'laa-owner-note:evt_rec_done',
+      '--check', '1=verified all spans against live artifacts',
+    ]);
+    assert.equal(blockedDone.code, 5);
+    assert.equal(blockedDone.json.error, 'reconciliation_unverified');
+    assert.equal(blockedDone.json.details.unverified[0].refId, '3a');
+    assert.deepEqual(blockedDone.json.details.unverified[0].openAcceptanceIds, ['a1']);
+
+    // 10. Passing the final open AC allows report-done to succeed (with verbatim check + verified reply).
+    projects.mutate((all) => {
+      all.prj_111111111111.requirements[0].acceptance[2].status = 'passed';
+    });
+    const showComplete = await run(['intake', 'show', receiptUid]);
+    assert.equal(showComplete.code, 0);
+    assert.equal(showComplete.json.data.sha256, sha);
+    assert.equal(showComplete.json.data.spanCount, 3);
+    assert.equal(showComplete.json.data.coverage.complete, true);
+
+    const allowedDone = await run([
+      'report-done', fupId,
+      '--summary', '全3段落・複合項目すべて独立検収済み',
+      '--reply-key', 'laa-owner-note:evt_rec_done',
+      '--check', '1=verified spans 1-3 including 2a/2b compound coverage',
+    ]);
+    assert.equal(allowedDone.code, 0, JSON.stringify(allowedDone.json));
+    assert.equal(allowedDone.json.data.item.status, 'completed_pending_owner');
+  } finally {
+    hermes.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
 });

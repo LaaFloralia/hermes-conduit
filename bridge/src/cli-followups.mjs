@@ -20,13 +20,16 @@ import {
   compactFollowupProjection,
   createAllStaffFollowupStore,
   decorateFollowup,
+  evaluateReconciliationCoverage,
   syncTargetRequirementFromFollowup,
 } from './all-staff-followups.mjs';
 import {
   MESSAGE_UID,
   createHermesReplyResolver,
+  extractOwnerSpans,
   intakeSinceMs,
   latestAllStaffRowId,
+  ownerMessageSha256,
   pendingIntake,
   readAllStaffAssistantRows,
   readAllStaffOwnerMessages,
@@ -64,6 +67,7 @@ export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--al
   laa-bridge followups intake show <message_uid> [--json]
   laa-bridge followups intake record <message_uid> (--item "<n>=new[:<title>]" | --item "<n>=link:<fup_id>" | --item "<n>=answer" | --item "<n>=ask[:<title>]" | --item "<n>=none:<reason>") ...
       [--none <reason>] [--status <waiting|ready|in_progress>] [--linked-session <id>] [--json]
+  laa-bridge followups intake reconcile <message_uid> --file <json|-> [--expected-revision <n>] [--json]
   laa-bridge followups confirm <fup_id> --owner-confirmed [--json]
   laa-bridge followups reopen <fup_id> [--note <text>] --owner-confirmed [--json]
   laa-bridge followups complete <fup_id> [--summary <text>] (--quiet | --reply-key <key> | --reply-uid <uid> | --reply-turn) [--attention <needs_owner|residual|deliverable|none>] [--artifact <text> ...] [--owner-confirmed] [--json]
@@ -436,10 +440,10 @@ export async function followupsCommand(
     // L3 latency optimization: skip parsing the multi-MB sessions.json for reply|debt|intake|list --compact.
     let cachedContext = null;
     const getContext = () => {
-      if (!cachedContext) cachedContext = readContext(stateDir);
+      if (!cachedContext) cachedContext = { ...readContext(stateDir), intake: store.intakeState().intake };
       return cachedContext;
     };
-    const getLightContext = () => readProjectsContext(stateDir);
+    const getLightContext = () => ({ ...readProjectsContext(stateDir), intake: store.intakeState().intake });
     const syncRequirement = (item, callerKind = 'monet') => {
       if (!item?.target?.projectId || !item?.target?.requirementId) return;
       const projectStore = createProjectStore({ file: join(stateDir, 'projects.json'), now });
@@ -610,6 +614,7 @@ export async function followupsCommand(
         if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
         const summary = flags.summary ?? flags['completion-summary'];
         const replySpec = buildReplyFlagSpec(flags, effectiveLatestRowId);
+        const lightContext = getLightContext();
         const updated = store.reportDone(target, {
           completionSummary: summary,
           verifiedArtifacts: flags.artifact,
@@ -620,6 +625,7 @@ export async function followupsCommand(
           quiet: flags.quiet === true,
           ...(flags.attention !== undefined ? { attentionLevel: flags.attention } : {}),
           callerKind: 'monet',
+          projectsById: lightContext.projectsById,
         });
         syncRequirement(updated, 'monet');
         return printOk({ item: decorateFollowup(updated, getLightContext()) }, json, out);
@@ -699,6 +705,7 @@ export async function followupsCommand(
         }
         const summary = flags.summary ?? flags['completion-summary'] ?? '対応・実物確認を完了しました。最終確認をお願いします。';
         const replySpec = buildReplyFlagSpec(flags, effectiveLatestRowId);
+        const lightContext = getLightContext();
         const updated = store.reportDone(target, {
           completionSummary: summary,
           verifiedArtifacts: flags.artifact,
@@ -709,6 +716,7 @@ export async function followupsCommand(
           quiet: flags.quiet === true,
           ...(flags.attention !== undefined ? { attentionLevel: flags.attention } : {}),
           callerKind: 'monet',
+          projectsById: lightContext.projectsById,
         });
         syncRequirement(updated, 'monet');
         return printOk({ item: decorateFollowup(updated, getLightContext()) }, json, out);
@@ -749,10 +757,43 @@ export async function followupsCommand(
         const message = messages.find((row) => row.uid === uid);
         if (op === 'show') {
           if (!message && !intake[uid]) throw notFound('no All Staff owner message with that uid in the intake window');
+          const record = intake[uid] ?? null;
+          const verbatim = message?.text ?? record?.text ?? '';
+          const spans = extractOwnerSpans(verbatim);
+          const lightContext = getLightContext();
+          const reconciliation = record?.reconciliation ?? null;
+          const coverage = reconciliation
+            ? evaluateReconciliationCoverage(reconciliation, lightContext.projectsById)
+            : null;
           return printOk({
+            sha256: ownerMessageSha256(verbatim),
+            spanCount: spans.length,
+            spans,
             message: message ? { ...message, items: splitOwnerItems(message.text) } : null,
-            record: intake[uid] ?? null,
+            record,
+            reconciliation,
+            coverage,
           }, true, out);
+        }
+        if (op === 'reconcile') {
+          if (flags.file === undefined) {
+            throw badRequest('payload_invalid', 'intake reconcile requires --file <json|->');
+          }
+          const payload = await readObject(flags.file, stdin);
+          let expectedRevision = payload.expectedRevision;
+          if (flags['expected-revision'] !== undefined) {
+            if (!/^\d+$/.test(String(flags['expected-revision']).trim())) {
+              throw badRequest('payload_invalid', '--expected-revision must be a non-negative integer');
+            }
+            expectedRevision = Number.parseInt(String(flags['expected-revision']).trim(), 10);
+          }
+          const lightContext = getLightContext();
+          const result = store.reconcileIntake(uid, payload, {
+            callerKind: 'monet',
+            expectedRevision,
+            projectsById: lightContext.projectsById,
+          });
+          return printOk(result, json, out);
         }
         if (op === 'record') {
           if (!message) throw notFound('no All Staff owner message with that uid in the intake window');
