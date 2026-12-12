@@ -28,6 +28,7 @@
       "screenshotDark": "chats-dark.png",
       "purpose": "Monetや専門社員へ相談し、長い作業をWorkへ任せる画面。",
       "steps": [
+        "Employees右の調整ボタンで社員別のモデル・推論強度・対応モデルのFastを変更する",
         "左の一覧から社員かグループを選ぶ",
         "上部の Chat・Routines で会話と定期実行の報告を切り替える",
         "下の入力欄に書いて送り、入力欄下の切替でモデルや実行基盤を選ぶ",
@@ -46,6 +47,7 @@
       "screenshotDark": "chats-narrow-dark.png",
       "purpose": "狭いウインドウやiPhoneで、Monet・専門社員・グループ一覧から会話を開く画面。",
       "steps": [
+        "Employees右の調整ボタンで社員別のモデル・推論強度・対応モデルのFastを変更する",
         "MonetやEmployees・Groupsの一覧から会話を開く",
         "iPhoneでは戻る操作で一覧へ戻り、下のタブバーでほかの画面へ移る"
       ],
