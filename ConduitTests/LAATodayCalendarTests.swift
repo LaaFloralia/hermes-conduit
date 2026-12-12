@@ -625,6 +625,118 @@ final class LAATodayCalendarTests: XCTestCase {
         XCTAssertEqual(stored.first?.recurrence, ["RRULE:FREQ=WEEKLY"])
     }
 
+    func testCalendarListFetchPolicySkipsRedundantCallsWithinTTLAndForcesOnReloadOrRevisionChange() {
+        let fetchedAt = Date(timeIntervalSince1970: 1_797_000_000)
+
+        XCTAssertTrue(LAATodayCalendar.shouldFetchCalendars(
+            hasCalendars: false, fetchedAt: fetchedAt, fetchedRevision: 3,
+            bridgeRevision: 3, force: false, now: fetchedAt.addingTimeInterval(5)
+        ))
+        XCTAssertTrue(LAATodayCalendar.shouldFetchCalendars(
+            hasCalendars: true, fetchedAt: nil, fetchedRevision: 3,
+            bridgeRevision: 3, force: false, now: fetchedAt
+        ))
+        XCTAssertFalse(LAATodayCalendar.shouldFetchCalendars(
+            hasCalendars: true, fetchedAt: fetchedAt, fetchedRevision: 3,
+            bridgeRevision: 3, force: false, now: fetchedAt
+        ))
+        XCTAssertFalse(LAATodayCalendar.shouldFetchCalendars(
+            hasCalendars: true, fetchedAt: fetchedAt, fetchedRevision: 3,
+            bridgeRevision: 3, force: false, now: fetchedAt.addingTimeInterval(59.5)
+        ))
+        XCTAssertTrue(LAATodayCalendar.shouldFetchCalendars(
+            hasCalendars: true, fetchedAt: fetchedAt, fetchedRevision: 3,
+            bridgeRevision: 3, force: false, now: fetchedAt.addingTimeInterval(60)
+        ))
+        XCTAssertTrue(LAATodayCalendar.shouldFetchCalendars(
+            hasCalendars: true, fetchedAt: fetchedAt, fetchedRevision: 3,
+            bridgeRevision: 3, force: false, now: fetchedAt.addingTimeInterval(-1)
+        ))
+        XCTAssertTrue(LAATodayCalendar.shouldFetchCalendars(
+            hasCalendars: true, fetchedAt: fetchedAt, fetchedRevision: 3,
+            bridgeRevision: 4, force: false, now: fetchedAt.addingTimeInterval(5)
+        ))
+        XCTAssertTrue(LAATodayCalendar.shouldFetchCalendars(
+            hasCalendars: true, fetchedAt: fetchedAt, fetchedRevision: 3,
+            bridgeRevision: 3, force: true, now: fetchedAt.addingTimeInterval(1)
+        ))
+    }
+
+    @MainActor func testToggleCalendarSelectionBumpsFilterRevisionWithoutProgrammaticChurn() {
+        let calA = LAAGoogleCalendar(id: "work@example.com", title: "Work", color: "#00585E", selected: true, writable: true)
+        let calB = LAAGoogleCalendar(id: "personal@example.com", title: "Personal", color: "#2E6B4A", selected: true, writable: true)
+        let model = LAATodayCalendar(eventsForTesting: [], calendarsForTesting: [calA, calB])
+
+        XCTAssertEqual(model.filterSelectionRevision, 0)
+        // Programmatic hydration updates selectedCalendarIDs without bumping filterSelectionRevision.
+        model.selectedCalendarIDs = [calA.id]
+        XCTAssertEqual(model.filterSelectionRevision, 0)
+
+        model.toggleCalendarSelection(calB.id)
+        XCTAssertEqual(model.selectedCalendarIDs, [calA.id, calB.id])
+        XCTAssertEqual(model.filterSelectionRevision, 1)
+
+        model.toggleCalendarSelection(calA.id)
+        XCTAssertEqual(model.selectedCalendarIDs, [calB.id])
+        XCTAssertEqual(model.filterSelectionRevision, 2)
+    }
+
+    func testPlanRefreshKeyAndSubTabEdgeSwipeGateOnIPhoneTabActiveAndVisibility() {
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false))
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .background, isOnScreen: true, desktop: false, tabActive: true))
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .inactive, isOnScreen: true, desktop: false, tabActive: true))
+        XCTAssertTrue(LAAAppActivityState.shouldPoll(scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true))
+
+        let base = LAATodayRefreshKey(
+            active: false, section: .schedule, bridgeRevision: 1, mode: .day,
+            dayStartSeconds: 1_797_000_000, filterSelectionRevision: 0, dayBoundaryRevision: 0
+        )
+        let active = LAATodayRefreshKey(
+            active: true, section: .schedule, bridgeRevision: 1, mode: .day,
+            dayStartSeconds: 1_797_000_000, filterSelectionRevision: 0, dayBoundaryRevision: 0
+        )
+        let filtered = LAATodayRefreshKey(
+            active: true, section: .schedule, bridgeRevision: 1, mode: .day,
+            dayStartSeconds: 1_797_000_000, filterSelectionRevision: 1, dayBoundaryRevision: 0
+        )
+        let nextDay = LAATodayRefreshKey(
+            active: true, section: .schedule, bridgeRevision: 1, mode: .day,
+            dayStartSeconds: 1_797_000_000, filterSelectionRevision: 1, dayBoundaryRevision: 1
+        )
+        XCTAssertNotEqual(base, active)
+        XCTAssertNotEqual(active, filtered)
+        XCTAssertNotEqual(filtered, nextDay)
+
+        XCTAssertTrue(LAATodayView.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: false,
+            showPairing: false, showNewEvent: false, hasSelectedEvent: false
+        ))
+        XCTAssertFalse(LAATodayView.allowsSubTabEdgeSwipe(
+            tabActive: false, desktop: false, behindSettingsCard: false,
+            showPairing: false, showNewEvent: false, hasSelectedEvent: false
+        ))
+        XCTAssertFalse(LAATodayView.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: true, behindSettingsCard: false,
+            showPairing: false, showNewEvent: false, hasSelectedEvent: false
+        ))
+        XCTAssertFalse(LAATodayView.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: true,
+            showPairing: false, showNewEvent: false, hasSelectedEvent: false
+        ))
+        XCTAssertFalse(LAATodayView.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: false,
+            showPairing: true, showNewEvent: false, hasSelectedEvent: false
+        ))
+        XCTAssertFalse(LAATodayView.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: false,
+            showPairing: false, showNewEvent: true, hasSelectedEvent: false
+        ))
+        XCTAssertFalse(LAATodayView.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: false,
+            showPairing: false, showNewEvent: false, hasSelectedEvent: true
+        ))
+    }
+
     @MainActor func testTodaySnapshotsAtOwnerSize() throws {
         let today = Calendar.current.startOfDay(for: Date())
         var samples = [
