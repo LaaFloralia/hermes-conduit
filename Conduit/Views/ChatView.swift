@@ -317,9 +317,7 @@ struct ChatView: View {
 
 #if LAA_BUILD
     private var recentHistoryTaskID: RecentHistoryPresentation? {
-        guard scenePhase == .active, !appState.showSidebar, appState.isConnected,
-              !appState.isBusy, !appState.activeChatScrollSessionIdentity.isReconciling,
-              appState.chatResumeRestorationRequest == nil, !showsOfflineCopy,
+        guard scenePhase == .active, appState.canLandRecentChatHistory, !showsOfflineCopy,
               let recentHistoryLayout, recentHistoryLayout.dashboardID == appState.activeDashboardID,
               appState.activeChatScrollSessionIdentity.areEquivalent(recentHistoryLayout.session, activeScrollSessionKey)
         else { return nil }

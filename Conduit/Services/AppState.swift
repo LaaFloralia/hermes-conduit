@@ -33100,7 +33100,7 @@ final class AppState: ObservableObject {
     }
     #endif
 
-    private var canLandRecentChatHistory: Bool {
+    var canLandRecentChatHistory: Bool {
         isSceneActive && isConnected && !showSidebar && turnState == .idle
             && composerSendChecks.isEmpty && pendingComposerSend == nil
             && chatViewportTransition == nil && chatResumeRestorationRequest == nil

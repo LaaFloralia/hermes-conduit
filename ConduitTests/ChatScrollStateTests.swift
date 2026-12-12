@@ -152,6 +152,14 @@ final class ChatScrollStateTests: XCTestCase {
     #endif
 
     #if LAA_BUILD
+    func testRecentHistoryAllowanceRespectsCoverageAndAlreadyExpandedRows() {
+        let cap = PersistedTranscriptPagination.maxHeldRows
+        XCTAssertEqual(PersistedTranscriptPagination.recentHistoryLimit(coveredRows: 40, heldRows: 40, cap: cap), 80)
+        XCTAssertEqual(PersistedTranscriptPagination.recentHistoryLimit(coveredRows: cap - 5, heldRows: 40, cap: cap), 5)
+        XCTAssertEqual(PersistedTranscriptPagination.recentHistoryLimit(coveredRows: 40, heldRows: cap - 3, cap: cap), 3)
+        XCTAssertEqual(PersistedTranscriptPagination.recentHistoryLimit(coveredRows: cap + 80, heldRows: 40, cap: cap), 0)
+    }
+
     @MainActor
     func testVisibleTargetsReuseUnchangedTailButApplyNewOrderAndGroupFilter() {
         let older = ChatMessage(id: "old", role: .user, content: "Older", timestamp: "1")

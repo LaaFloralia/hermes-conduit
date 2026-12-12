@@ -129,6 +129,9 @@ final class LAAHeldTranscriptWindowTests: XCTestCase {
         state.chatViewportLayoutDidSettle(sessionKey: key, transitionGeneration: state.chatViewportTransitionGeneration,
                                           transcriptRevision: state.chatTranscriptRevision, renderRevision: 1,
                                           receivedScopedPreference: true)
+        if let restore = state.chatResumeRestorationRequest {
+            state.completeChatResumeRestoration(generation: restore.generation)
+        }
         XCTAssertTrue(state.canPrefetchRecentChatHistory(for: key))
         return key
     }
