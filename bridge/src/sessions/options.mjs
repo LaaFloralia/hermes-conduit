@@ -76,9 +76,8 @@ export function claudeMaxEnabledFromFile({ file = resolveModelsFile() } = {}) {
   return table ? claudeMaxEnabled(table) : true;
 }
 // The harnesses a Work session can run on; one that cannot run now keeps its place with the
-// engine's reason on its label (availability.mjs). Antigravity is the Google AI Pro
-// subscription (Sub2→Sub3→Sub4). Muse and Dots are not offered (2026-11-23: Work has no Muse
-// CLI, and Dots did not answer a live turn in 300 s); their own employees keep them in Chat.
+// engine's reason on its label (availability.mjs). Dots (`dots-max`) is offered as an explicit
+// non-confidential single-slot text seat (1 request at a time; never auto-routed or switched to).
 // Claude Code and Pi on their API keys (`claude-api`, `pi-openai-api`) are the same harnesses on
 // a metered key; HQ's delegation entry runs them (personal_agent_bridge.mjs) when a manual Work
 // entrance names the exact route (2026-11-26, the harness selector).

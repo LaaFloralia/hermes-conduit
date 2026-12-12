@@ -1153,5 +1153,16 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         let localCopy = LAAAtelierModelCatalog.engineDisplay(id: "local", rawLabel: "Local", kind: "upscale")
         XCTAssertEqual(localCopy.compactLabel, "ローカル拡大")
     }
+
+    func testDotsIsAlwaysNonConfidentialAndNeverInitialDefault() throws {
+        let dots = profile("dots-max", "dots", "dots", "Dots", "max")
+        let neon = profile("neon-high", "antigravity", "gemini-4-neon", "Gemini 4 Neon", "high")
+        let opts = LAAWorkSessionOptions(profiles: [dots, neon], defaultProfile: "dots-max", defaultMode: "bypass")
+        let dotsModel = try XCTUnwrap(LAAWorkModelSelection.model(of: "dots-max", in: opts))
+        XCTAssertTrue(dotsModel.nonConfidential, "Dots must remain non-confidential even without Bridge metadata")
+        XCTAssertFalse(LAAWorkModelSelection.isAllowedInitialDefault(dots), "Dots must never be chosen as initial default")
+        let initial = LAAWorkModelSelection.initialDefaultProfile(in: opts, last: .init(profile: "dots-max", fast: false))
+        XCTAssertEqual(initial.profile, "neon-high")
+    }
 }
 #endif
