@@ -11,7 +11,9 @@ final class LAAWorkDesktopTests: XCTestCase {
         parentId: String? = nil,
         phase: String = "idle",
         updatedAt: String = "2026-11-29T00:00:00Z",
-        favorite: Bool = false
+        favorite: Bool = false,
+        archivedAt: String? = nil,
+        pendingCount: Int? = nil
     ) throws -> LAAWorkSession {
         var json: [String: Any] = [
             "id": id,
@@ -30,6 +32,8 @@ final class LAAWorkDesktopTests: XCTestCase {
             "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"]
         ]
         if let projectId { json["projectId"] = projectId }
+        if let archivedAt { json["archivedAt"] = archivedAt }
+        if let pendingCount { json["pending"] = ["count": pendingCount] }
         return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
@@ -77,6 +81,7 @@ final class LAAWorkDesktopTests: XCTestCase {
         XCTAssertEqual(index.depthsByID["s_alpha_parent"], 0)
         XCTAssertEqual(index.depthsByID["s_alpha_child"], 1)
         XCTAssertEqual(index.groupProjectIDBySessionID["s_alpha_child"], "prj_z")
+        XCTAssertEqual(index.projectsByID["prj_z"]?.name, "Alpha First")
         XCTAssertNil(index.groupProjectIDBySessionID["s_unknown"])
         XCTAssertNil(index.groupProjectIDBySessionID["s_none"])
 
@@ -143,6 +148,86 @@ final class LAAWorkDesktopTests: XCTestCase {
         XCTAssertEqual(LAAWorkDesktopList.matchingSession(for: "ses_fedcba9876543210", in: sessions)?.id, "ses_fedcba9876543210")
         XCTAssertEqual(LAAWorkDesktopList.matchingSession(for: "del_abc", in: sessions)?.id, "ses_0123456789abcdef")
         XCTAssertNil(LAAWorkDesktopList.matchingSession(for: "missing", in: sessions))
+    }
+
+    func testShowsVisibleLoadingOnlyForInitialEmptyFailureOrUserInitiated() {
+        XCTAssertTrue(LAAWorkDesktopList.showsVisibleLoading(hasLoaded: false, hasItems: false, hasFailure: false, userInitiated: false))
+        XCTAssertTrue(LAAWorkDesktopList.showsVisibleLoading(hasLoaded: false, hasItems: true, hasFailure: false, userInitiated: false))
+        XCTAssertTrue(LAAWorkDesktopList.showsVisibleLoading(hasLoaded: true, hasItems: false, hasFailure: false, userInitiated: false))
+        XCTAssertFalse(LAAWorkDesktopList.showsVisibleLoading(hasLoaded: true, hasItems: true, hasFailure: false, userInitiated: false))
+        XCTAssertTrue(LAAWorkDesktopList.showsVisibleLoading(hasLoaded: true, hasItems: true, hasFailure: true, userInitiated: false))
+        XCTAssertTrue(LAAWorkDesktopList.showsVisibleLoading(hasLoaded: true, hasItems: true, hasFailure: false, userInitiated: true))
+    }
+
+    func testProjectActivitiesMatchesPerProjectLookupAcrossInheritanceCyclesAndArchive() throws {
+        let sessions = try [
+            // Project A: archived decision ignored; running child + awaiting_decision grandchild inherit prj_a -> .decision(1)
+            decodeSession("a_archived", projectId: "prj_a", phase: "awaiting_decision", archivedAt: "2026-12-12T00:00:00Z"),
+            decodeSession("a_root", projectId: "prj_a", phase: "idle"),
+            decodeSession("a_child", projectId: nil, parentId: "a_root", phase: "running"),
+            decodeSession("a_grandchild", projectId: nil, parentId: "a_child", phase: "idle", pendingCount: 1),
+            // Project B: running + created -> .running(2)
+            decodeSession("b_run", projectId: "prj_b", phase: "running"),
+            decodeSession("b_created", projectId: "prj_b", phase: "created"),
+            // Project C: idle only -> .idle
+            decodeSession("c_idle", projectId: "prj_c", phase: "idle"),
+            // Project D: cycle terminates and counts both running rows -> .running(2)
+            decodeSession("d_1", projectId: "prj_d", parentId: "d_2", phase: "running"),
+            decodeSession("d_2", projectId: "prj_d", parentId: "d_1", phase: "running"),
+            // Project E: active child whose archived parent carries prj_e -> .running(1)
+            decodeSession("e_parent", projectId: "prj_e", phase: "idle", archivedAt: "2026-12-12T00:00:00Z"),
+            decodeSession("e_child", projectId: nil, parentId: "e_parent", phase: "running")
+        ]
+
+        let activities = LAAWorkDesktopList.projectActivities(sessions: sessions)
+        XCTAssertEqual(activities["prj_a"], .decision(1))
+        XCTAssertEqual(activities["prj_b"], .running(2))
+        XCTAssertNil(activities["prj_c"])
+        XCTAssertEqual(activities["prj_d"], .running(2))
+        XCTAssertEqual(activities["prj_e"], .running(1))
+
+        for projectID in ["prj_a", "prj_b", "prj_c", "prj_d", "prj_e", "prj_missing"] {
+            XCTAssertEqual(
+                activities[projectID] ?? .idle,
+                LAAWorkProjectActivity.of(projectID, sessions: sessions),
+                "Parity mismatch for \(projectID)"
+            )
+        }
+    }
+
+    func testSelectionReconciliationPreservesExplicitClearAcrossPolls() {
+        XCTAssertEqual(
+            LAAWorkDesktopList.autoSelectSessionID(allPanesEmpty: true, userCleared: false, firstSessionID: "s1"),
+            "s1"
+        )
+        XCTAssertNil(
+            LAAWorkDesktopList.autoSelectSessionID(allPanesEmpty: true, userCleared: true, firstSessionID: "s1")
+        )
+        XCTAssertNil(
+            LAAWorkDesktopList.autoSelectSessionID(allPanesEmpty: false, userCleared: false, firstSessionID: "s1")
+        )
+        XCTAssertNil(
+            LAAWorkDesktopList.autoSelectSessionID(allPanesEmpty: true, userCleared: false, firstSessionID: nil)
+        )
+
+        XCTAssertEqual(
+            LAAWorkDesktopList.reconciledSelection(current: nil, availableIDs: ["p1", "p2"], userCleared: false),
+            "p1"
+        )
+        XCTAssertEqual(
+            LAAWorkDesktopList.reconciledSelection(current: "p2", availableIDs: ["p1", "p2"], userCleared: false),
+            "p2"
+        )
+        XCTAssertNil(
+            LAAWorkDesktopList.reconciledSelection(current: nil, availableIDs: ["p1", "p2"], userCleared: true)
+        )
+        XCTAssertEqual(
+            LAAWorkDesktopList.reconciledSelection(current: "p_deleted", availableIDs: ["p1", "p2"], userCleared: false),
+            "p1"
+        )
+        XCTAssertNil(
+            LAAWorkDesktopList.reconciledSelection(current: "p1", availableIDs: [], userCleared: false)
+        )
     }
 }
 #endif
