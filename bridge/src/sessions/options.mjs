@@ -252,7 +252,7 @@ function pickerOptions(table, availability) {
         ...(billing ? { billing } : {}),
         ...(uncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
         ...(declaredNonCommercial ? { nonCommercial: true } : {}),
-        ...(nonConfidential ? { nonConfidential: true } : {}),
+        ...(nonConfidential ? { nonConfidential: true } : (mandatoryPiGoogle && provider === 'pi-google') ? { nonConfidential: false } : {}),
         ...(onHold ? { onHold: true } : provider === 'pi' ? { onHold: false } : {}),
         ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || manualOptIn || profile.manual === true || isOrchestrator) ? { manual: true, metered: false } : {}) },
       availability?.(provider) ?? null));
@@ -281,7 +281,7 @@ function pickerOptions(table, availability) {
       ...('fastHarness' in first ? { fastHarness: first.fastHarness } : {}),
       ...(anyUncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
       ...(anyNonCommercial ? { nonCommercial: true } : {}),
-      ...(anyNonConfidential ? { nonConfidential: true } : {}),
+      ...(anyNonConfidential ? { nonConfidential: true } : (mandatoryPiGoogle && first.provider === 'pi-google') ? { nonConfidential: false } : {}),
       ...(anyOnHold ? { onHold: true } : first.provider === 'pi' ? { onHold: false } : {}),
       ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}),
       efforts: [...efforts], defaultEffort, profiles: choices.map((choice) => choice.id), surfaces });
@@ -305,7 +305,7 @@ function pickerOptions(table, availability) {
         ...(first.billing ? { billing: first.billing } : {}),
         ...(anyUncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
         ...(anyNonCommercial ? { nonCommercial: true } : {}),
-        ...(anyNonConfidential ? { nonConfidential: true } : {}),
+        ...(anyNonConfidential ? { nonConfidential: true } : (mandatoryPiGoogle && provider === 'pi-google') ? { nonConfidential: false } : {}),
         ...(anyOnHold ? { onHold: true } : first.provider === 'pi' ? { onHold: false } : {}),
         ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}) });
     }
