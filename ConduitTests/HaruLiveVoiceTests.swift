@@ -896,14 +896,14 @@ final class HaruLiveVoiceTests: XCTestCase {
 
         let providerB = FakeHaruGrantProvider()
         let socketB = FakeHaruSocket()
-        socketB.incomingQueue.append(.success(Data(try JSONSerialization.data(withJSONObject: [
+        let setupAckB = Data([HaruLiveProtocol.kindSetup]) + Data(try JSONSerialization.data(withJSONObject: [
             "type": "setup_ack",
-            "protocol": "laa-haru.v1",
-            "audioInputRate": 16_000,
-            "audioOutputRate": 24_000,
-            "voiceSlot": "default",
-            "strict": false,
-        ]))))
+            "ok": true,
+            "requested_slot": "default",
+            "voice_slot": "default",
+            "mode": "synthetic",
+        ]))
+        socketB.pushIncoming(setupAckB)
         let sessionB = HaruLiveSession(
             grantProvider: providerB,
             allowedRelayHosts: { ["relay.example.test"] },
@@ -961,14 +961,14 @@ final class HaruLiveVoiceTests: XCTestCase {
         )
         let providerB = FakeHaruGrantProvider()
         let socketB = FakeHaruSocket()
-        socketB.incomingQueue.append(.success(Data(try JSONSerialization.data(withJSONObject: [
+        let setupAckB = Data([HaruLiveProtocol.kindSetup]) + Data(try JSONSerialization.data(withJSONObject: [
             "type": "setup_ack",
-            "protocol": "laa-haru.v1",
-            "audioInputRate": 16_000,
-            "audioOutputRate": 24_000,
-            "voiceSlot": "default",
-            "strict": false,
-        ]))))
+            "ok": true,
+            "requested_slot": "default",
+            "voice_slot": "default",
+            "mode": "synthetic",
+        ]))
+        socketB.pushIncoming(setupAckB)
         let sessionB = HaruLiveSession(
             grantProvider: providerB,
             allowedRelayHosts: { ["relay.example.test"] },

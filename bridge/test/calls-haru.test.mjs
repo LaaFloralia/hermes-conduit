@@ -710,9 +710,11 @@ if [ "$cmd" = "status" ]; then
   cat "${statusJson}"
   exit 0
 fi
-if [ "$cmd" = "connect-grant" ]; then
+if [ "$cmd" = "client-grant" ]; then
   echo "called" >> "${grantLog}"
-  echo '{"ok":true}'
+  cat <<'JSON'
+{"ok":true,"webSocketUrl":"wss://relay.example.test/v1/client","protocol":"laa-haru.v1","token":"${VALID_TOKEN}","rotated":true,"kicked":false,"expiresAt":"2027-01-01T00:00:00Z","expiresInMs":3600000,"connectExpiresAt":"2027-01-01T00:05:00Z","connectExpiresInMs":300000,"model":"haru-122b","gpu":"A100","voiceLang":"ja","relayRegion":"apac","originConnected":true,"framing":["opus-binary-v1","pcm16-binary-v1"],"audioInputRate":16000,"audioOutputRate":24000,"nonConfidentialOnly":true,"recordingDisabled":true,"voiceSlots":[{"staff":"default","mode":"synthetic","ready":true}]}
+JSON
   exit 0
 fi
 exit 2
@@ -743,5 +745,19 @@ exit 2
     assert.equal(res.status, 503, tc.name);
     assert.equal(res.body.error.code, 'haru_unavailable', tc.name);
   }
-  assert.equal(await import('node:fs').then((fs) => fs.existsSync(grantLog)), false);
+  const fsMod = await import('node:fs');
+  assert.equal(fsMod.existsSync(grantLog), false);
+
+  // Positive control: ready + explicitly unoccupied snapshot invokes client-grant and records into grants.log
+  writeFileSync(statusJson, JSON.stringify({
+    ok: true,
+    state: { session: 's1', model: 'haru-122b', gpu: 'A100', voice_lang: 'ja', expires_at_ms: Date.now() + 600_000 },
+    relay_http: 200,
+    relay: { ok: true, origin_connected: true, client_connected: false, expires_in_ms: 600_000 },
+  }));
+  const readyRes = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token: writeTok, body: { voiceSlot: 'default' },
+  });
+  assert.equal(readyRes.status, 200);
+  assert.equal(fsMod.readFileSync(grantLog, 'utf8').trim(), 'called');
 });
