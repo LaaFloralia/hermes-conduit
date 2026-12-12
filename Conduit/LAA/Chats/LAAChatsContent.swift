@@ -75,6 +75,14 @@ struct LAAChatsContent: View {
                 LAATabHeaderRow(title: LAACopy.chatsTitle, identifier: "laa.chats.heading") {
                     if !behindSettingsCard {
                         HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                            // App host, independent of the selected conversation and its speaker.
+                            if let portrait = LAAChatsAvatarCache.image(profile: "laa-\(LAAStaff.monet.rawValue)") {
+                                Image(uiImage: portrait)
+                                    .resizable().scaledToFit()
+                                    .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
+                                    .accessibilityLabel(Text(verbatim: "Hortensia · \(LAAStaff.monet.name)"))
+                                    .accessibilityIdentifier("laa.chats.host.monet")
+                            }
                             if let usageState, let openUsage {
                                 LAAUsageGaugeButton(usageState: usageState, identifier: "laa.chats.usage", action: openUsage)
                             }
