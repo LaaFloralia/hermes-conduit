@@ -75,6 +75,7 @@ export function driveItem(f) {
 
 function createAccountDrive({ connection, now = Date.now, studioRuleName, accountMeta }) {
   const uploads = new Map();
+  const inflightGrants = new Map();
   let cachedStatus = null;
   const request = async (url, options = {}) => {
     try { return await connection.request(url, options, 'drive'); }
@@ -274,13 +275,66 @@ function createAccountDrive({ connection, now = Date.now, studioRuleName, accoun
     // short-lived token limited to drive.readonly, so playback no longer runs
     // through this Mac. Metadata is read fresh using the same drive.readonly
     // token so a cold shared token never stalls playback startup on 1Password/OAuth.
+    // Concurrent identical requests share one live metadata GET without letting
+    // a single cancelled caller abort another active caller.
     async streamGrant(id, { signal } = {}) {
       if (typeof connection.scopedAccessToken !== 'function') throw fail('stream_unavailable', 'Direct Drive playback is unavailable');
-      await connection.scopedAccessToken(DRIVE_READONLY_SCOPE);
-      const { item } = await get(id, { signal, scope: DRIVE_READONLY_SCOPE, fieldMask: streamFields });
-      const token = await connection.scopedAccessToken(DRIVE_READONLY_SCOPE);
-      return { item, url: `${api}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`,
-        token: token.value, expiresAt: token.expiresAt };
+      if (signal?.aborted) throw signal.reason ?? Object.assign(new Error('Aborted'), { name: 'AbortError' });
+      let entry = inflightGrants.get(id);
+      const cleanupEntry = (target) => {
+        if (inflightGrants.get(id) === target) inflightGrants.delete(id);
+      };
+      if (entry) {
+        entry.waiters += 1;
+      } else {
+        const controller = new AbortController();
+        const upstreamSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
+        const run = (async () => {
+          await connection.scopedAccessToken(DRIVE_READONLY_SCOPE);
+          const { item } = await get(id, { signal: upstreamSignal, scope: DRIVE_READONLY_SCOPE, fieldMask: streamFields });
+          const token = await connection.scopedAccessToken(DRIVE_READONLY_SCOPE);
+          return { item, url: `${api}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`,
+            token: token.value, expiresAt: token.expiresAt };
+        })();
+        const created = { promise: run, waiters: 1, controller };
+        entry = created;
+        inflightGrants.set(id, created);
+        void run.then(() => cleanupEntry(created), () => cleanupEntry(created));
+      }
+      if (!signal) {
+        try { return await entry.promise; }
+        finally { entry.waiters = Math.max(0, entry.waiters - 1); }
+      }
+      return await new Promise((resolve, reject) => {
+        let settled = false;
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          entry.waiters = Math.max(0, entry.waiters - 1);
+          if (entry.waiters === 0) {
+            cleanupEntry(entry);
+            entry.controller.abort();
+          }
+          reject(signal.reason ?? Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        entry.promise.then(
+          (value) => {
+            if (settled) return;
+            settled = true;
+            signal.removeEventListener('abort', onAbort);
+            entry.waiters = Math.max(0, entry.waiters - 1);
+            resolve(value);
+          },
+          (error) => {
+            if (settled) return;
+            settled = true;
+            signal.removeEventListener('abort', onAbort);
+            entry.waiters = Math.max(0, entry.waiters - 1);
+            reject(error);
+          },
+        );
+      });
     },
     async exportPdf(id, { signal } = {}) {
       const response = await request(`${api}/files/${encodeURIComponent(id)}/export?mimeType=application%2Fpdf`, { signal });

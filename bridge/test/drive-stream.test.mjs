@@ -309,6 +309,99 @@ describe('scope-limited Google token', () => {
     assert.ok(!fieldsParam.includes('thumbnailLink'), 'streamGrant must not request unused thumbnailLink');
     assert.ok(!fieldsParam.includes('owners'), 'streamGrant must not request unused owners');
   });
+  it('streamGrant coalesces concurrent requests and isolates single-caller cancellation', async () => {
+    let metaCalls = 0;
+    const fetchImpl = async (url, options) => {
+      if (String(url).startsWith('https://oauth2.googleapis.com/token')) {
+        return new Response(JSON.stringify({ access_token: 'tok-coal', scope: 'https://www.googleapis.com/auth/drive.readonly', expires_in: 3599 }), { status: 200 });
+      }
+      metaCalls += 1;
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(resolve, 40);
+        options?.signal?.addEventListener('abort', () => { clearTimeout(t); reject(new Error('upstream-aborted')); }, { once: true });
+      });
+      return new Response(JSON.stringify({
+        id: 'file_video_coal',
+        name: 'coal.mp4',
+        mimeType: 'video/mp4',
+        size: '8192',
+        version: '4',
+        capabilities: { canDownload: true },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const connection = createGoogleConnection({ env, fetchImpl, readCredential: async () => { throw new Error('unused'); } });
+    const drive = createGoogleDrive({ connection, ultraConnection: null });
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const p1 = drive.streamGrant('file_video_coal', { signal: ac1.signal });
+    const p2 = drive.streamGrant('file_video_coal', { signal: ac2.signal });
+    ac1.abort(new Error('caller-1-cancelled'));
+    await assert.rejects(p1, /caller-1-cancelled/);
+    const g2 = await p2;
+    assert.equal(g2.item.id, 'file_video_coal');
+    assert.equal(metaCalls, 1, 'concurrent streamGrant calls must coalesce into one metadata GET');
+  });
+  it('streamGrant handles upstream rejection, all-caller cancellation, and immediate retry without unhandled rejection', async () => {
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      let attempt = 0;
+      let upstreamAborts = 0;
+      const fetchImpl = async (url, options) => {
+        if (String(url).startsWith('https://oauth2.googleapis.com/token')) {
+          return new Response(JSON.stringify({ access_token: 'tok-edge', scope: 'https://www.googleapis.com/auth/drive.readonly', expires_in: 3599 }), { status: 200 });
+        }
+        attempt += 1;
+        if (attempt === 1) {
+          return new Response(JSON.stringify({ error: { message: 'backend down' } }), { status: 503 });
+        }
+        if (attempt === 2) {
+          await new Promise((_resolve, reject) => {
+            const t = setTimeout(() => reject(new Error('unexpected-timeout')), 2000);
+            options?.signal?.addEventListener('abort', () => {
+              clearTimeout(t);
+              upstreamAborts += 1;
+              reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+            }, { once: true });
+          });
+        }
+        return new Response(JSON.stringify({
+          id: 'file_video_edge',
+          name: 'edge.mp4',
+          mimeType: 'video/mp4',
+          size: '4096',
+          version: '2',
+          capabilities: { canDownload: true },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      };
+      const connection = createGoogleConnection({ env, fetchImpl, readCredential: async () => { throw new Error('unused'); } });
+      const drive = createGoogleDrive({ connection, ultraConnection: null });
+
+      // 1. Upstream rejection must reject callers cleanly with zero unhandled rejection.
+      await assert.rejects(drive.streamGrant('file_video_edge'));
+
+      // 2. All callers cancelling must evict entry before aborting so immediate retry succeeds cleanly.
+      const acA = new AbortController();
+      const acB = new AbortController();
+      const pA = drive.streamGrant('file_video_edge', { signal: acA.signal });
+      const pB = drive.streamGrant('file_video_edge', { signal: acB.signal });
+      await new Promise((r) => setTimeout(r, 15));
+      acA.abort(new Error('cancel-A'));
+      acB.abort(new Error('cancel-B'));
+      await assert.rejects(pA, /cancel-A/);
+      await assert.rejects(pB, /cancel-B/);
+
+      // 3. Immediate same-ID retry must start a fresh request, not join the aborted one.
+      const g3 = await drive.streamGrant('file_video_edge');
+      assert.equal(g3.item.id, 'file_video_edge');
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(upstreamAborts, 1, 'upstream must abort when last waiter cancels');
+      assert.equal(unhandled.length, 0, `unexpected unhandled rejections: ${unhandled}`);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });
 
 describe('drive direct playback grant when Google refuses the token', () => {

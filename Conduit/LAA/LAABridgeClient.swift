@@ -311,10 +311,11 @@ struct LAABridgeClient {
     func request<T: Decodable>(method: String, path: String, jsonBody: Data? = nil,
                                credentials: LAABridgeCredentials, idempotencyKey: LAABridgeIdempotencyKey? = nil,
                                ifMatch: String? = nil, ifNoneMatch: String? = nil,
+                               extraHeaders: [String: String] = [:],
                                timeout: TimeInterval? = nil) async throws -> LAABridgeResponse<T> {
         try await send(baseURL: credentials.baseURL, path: path, method: method, body: jsonBody,
                        token: credentials.token, key: idempotencyKey, ifMatch: ifMatch,
-                       ifNoneMatch: ifNoneMatch, timeout: timeout, detailed: false)
+                       ifNoneMatch: ifNoneMatch, extraHeaders: extraHeaders, timeout: timeout, detailed: false)
     }
 
     /// Same wire request as `request(...)`, but surfaces `LAABridgeDetailedError`
@@ -366,6 +367,7 @@ struct LAABridgeClient {
     private func send<T: Decodable>(baseURL: URL, path: String, method: String = "GET",
                                      body: Data? = nil, token: String? = nil,
                                      key: LAABridgeIdempotencyKey? = nil, ifMatch: String? = nil, ifNoneMatch: String? = nil,
+                                     extraHeaders: [String: String] = [:],
                                      timeout: TimeInterval? = nil, detailed: Bool = false) async throws -> LAABridgeResponse<T> {
         guard path.hasPrefix("/v1/"), !path.hasPrefix("//"),
               let url = URL(string: path, relativeTo: baseURL)?.absoluteURL,
@@ -376,6 +378,7 @@ struct LAABridgeClient {
         var request = URLRequest(url: url)
         request.timeoutInterval = effectiveTimeout
         request.httpMethod = method
+        for (header, value) in extraHeaders { request.setValue(value, forHTTPHeaderField: header) }
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
