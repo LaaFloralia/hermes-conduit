@@ -1,6 +1,6 @@
 {
   "schema": "laa.requirement-flow.v1",
-  "comment": "Neon coordinates and writes Japanese. Pi ChatGPT Pro uses GPT-6.3 Astra exclusively. Hydrogen handles chores. Delegation is optional.",
+  "comment": "ALL parent sessions (including Astrantia/Iris) default to Neon (Pi Google primary, Antigravity fallback). Pi ChatGPT Pro (GPT-6.3 Astra, strictly high/max) is reserved for advisers and high-leverage subagents. Hydrogen handles S chores. Delegation is optional.",
   "advisorProfiles": [
     {
       "profile": "pi-gpt-6.3-astra-max",
@@ -34,7 +34,7 @@
       "hydrogen-high",
       "hydrogen-medium"
     ],
-    "comment": "Specialist implementation, design, review, video and trading: Astra. General work: Neon. Simple operations: Hydrogen."
+    "comment": "All parent packages default to Neon (neon-high M, neon-xhigh L/XL/Astrantia; routed to Pi Neon). Reserve GPT-6.3 Astra (high/max) for advisers and subagents. Simple S chores use Hydrogen."
   },
   "session": {
     "mode": "bypass"

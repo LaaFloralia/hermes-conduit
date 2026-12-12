@@ -166,8 +166,12 @@ test('live HQ models.json (Astra only via Pi, no Claude, mandatory Pi Google fir
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
+  // Parent sessions default to Neon (pi-neon-* via Pi Google primary); Astra High/Max is reserved for subagents.
+  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: null, advisor: null });
+  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: null, advisor: null });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: liveTable }), { profile: 'neon-xhigh', fallback: null, worker: null, advisor: 'pi-gpt-6.3-astra-max' });
   for (const [domain, tier, effort] of [['architecture', 'S', 'high'], ['security', 'S', 'high'], ['implementation', 'Hard', 'max']]) {
-    assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable }), { profile: `pi-gpt-6.3-astra-${effort}`, fallback: null, worker: null, advisor: null });
+    assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google' }), { profile: `pi-gpt-6.3-astra-${effort}`, fallback: null, worker: null, advisor: null });
   }
   assert.deepEqual(routePackageProfile({ title: 'Bridge｜テスト', profile: 'neon-xhigh' }, { allowedProfiles: cfg.implementation.allowedProfiles, claudeMax: true }), { profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh' });
 });
@@ -369,9 +373,12 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   const offAllowed = cfgOff.implementation.allowedProfiles;
   const offNo3p = ['neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium'];
   assert.deepEqual(routePackageProfile({ title: 'Bridge｜実装と検証', profile: 'neon-xhigh' }, { allowedProfiles: offAllowed, claudeMax: false }), {
-    profile: 'pi-gpt-6.3-astra-high', rule: 'astra_specialist', from: 'neon-xhigh',
+    profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh',
   });
-  assert.equal(routePackageProfile({ title: 'HP｜ブランド配色デザイン刷新', profile: 'neon-xhigh' }, { allowedProfiles: offAllowed, claudeMax: false }).profile, 'pi-gpt-6.3-astra-high');
+  assert.equal(routePackageProfile({ title: 'HP｜ブランド配色デザイン刷新', profile: 'neon-xhigh' }, { allowedProfiles: offAllowed, claudeMax: false }).profile, 'neon-xhigh');
+  assert.deepEqual(routePackageProfile({ title: 'Astrantia｜Iris強化とデザイン刷新', profile: 'neon-high' }, { allowedProfiles: offAllowed, claudeMax: false }), {
+    profile: 'neon-xhigh', rule: 'studio_neon_parent', from: 'neon-high',
+  });
   assert.deepEqual(routePackageProfile({ title: 'HQ文書｜記録整理', profile: 'neon-high' }, { allowedProfiles: offAllowed, claudeMax: false }), {
     profile: 'hydrogen-high', rule: 'light_to_hydrogen', from: 'neon-high',
   });

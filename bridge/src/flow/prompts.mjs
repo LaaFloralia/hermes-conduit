@@ -95,8 +95,10 @@ const designExample = (profiles) => JSON.stringify({
 function buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }) {
   const simpleSeat = profiles.includes('hydrogen-high') ? 'hydrogen-high' : (profiles.includes('hydrogen-medium') ? 'hydrogen-medium' : defaultProfile);
   if (profiles.includes('pi-gpt-6.3-astra-high')) {
-    const studio = profiles.includes('pi-gpt-6.3-astra-max') ? ' Use pi-gpt-6.3-astra-max for advisers (including Magnolia), hard architecture, trading, critical verification, Iris design and critique, Astrantia, 3D and video production or learning.' : '';
-    return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Use Neon for orchestration and Japanese writing. Use pi-gpt-6.3-astra-high for implementation, debugging, review and UI support.${studio} Simple chores -> ${simpleSeat}. Leave delegation entirely to each parent. No Claude, other GPT models or Dots auto-routing.`;
+    const studio = profiles.includes('pi-gpt-6.3-astra-max')
+      ? ' Reserve pi-gpt-6.3-astra-max (advisers, Iris design/critique, Astrantia, 3D/video, hard architecture, trading, critical verification) and pi-gpt-6.3-astra-high (worker implementation/debugging/review) for subagents rather than parent packages.'
+      : '';
+    return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. ALL parent packages (including Astrantia/Iris, design, implementation, trading, security, and orchestration) default to Neon (${defaultProfile} for M; neon-xhigh for L/XL/Astrantia/hard architecture; routed to Pi Neon primary).${studio} Simple chores -> ${simpleSeat}. Leave delegation entirely to each parent. No Claude, other GPT models or Dots auto-routing.`;
   }
   const draftingSeat = defaultProfile;
   const mythosClause = claudeMaxActive
