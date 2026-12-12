@@ -458,10 +458,14 @@ export function createSessionService({
     if (!automatic && !isColabLlm && !isLocalUncensored && !isOwnerManualAgyOpus) {
       const verdict = await check(profile);
       if (verdict?.decision !== 'allow') {
-        const piRouteSub = verdict?.decision === 'substitute' && verdict.reason === 'google_route_pi_primary'
-          && (piGoogleMandatory || !pinned);
+        const piGoogleToAgy = verdict?.decision === 'substitute'
+          && /^pi-(?:neon|hydrogen)-/u.test(profile)
+          && /^(?:neon|hydrogen)-/u.test(verdict.profile ?? '');
+        const piRouteSub = verdict?.decision === 'substitute'
+          && ['google_route_pi_primary', 'pi_google_concurrency_cap', 'pi_google_exhausted', 'confidential_route_antigravity'].includes(verdict.reason)
+          && (piGoogleMandatory || !pinned || piGoogleToAgy);
         const subOffered = verdict?.decision === 'substitute' && !isFixedWorkProfile(profile)
-          && (piRouteSub || (!pinned && !parent))
+          && (piRouteSub || piGoogleToAgy || (!pinned && !parent))
           && verdict.profile !== profile
           ? standingOffered(verdict.profile) : null;
         if (!subOffered) throw quotaBlockedError(verdict ?? { reason: 'invalid_verdict' });

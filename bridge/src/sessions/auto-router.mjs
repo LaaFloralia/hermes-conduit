@@ -316,7 +316,13 @@ export function isStandingProfile(id, opts = {}) {
   if ((claudeMax ? STANDING_ALL_RE : STANDING_CLAUDE_OFF_RE).test(id)) return true;
   return isPiGooglePrimary(registry) && STANDING_PI_GOOGLE_RE.test(id);
 }
-const EXHAUSTION = new Set(['agy_gemini_exhausted', 'agy_3p_exhausted', 'claude_below_reserve', 'claude_hold_active']);
+const EXHAUSTION = new Set([
+  'agy_gemini_exhausted', 'agy_3p_exhausted', 'claude_below_reserve', 'claude_hold_active',
+  'pi_google_exhausted', 'pi_google_concurrency_cap', 'confidential_route_antigravity',
+]);
+const GOOGLE_TRANSPORT_SUB_REASONS = new Set([
+  'google_route_pi_primary', 'pi_google_exhausted', 'pi_google_concurrency_cap', 'confidential_route_antigravity',
+]);
 const receivedQuotaSignal = (v) => v?.raw?.schema === 'laa.quota-gate.v1' && EXHAUSTION.has(v.reason);
 
 export async function admitRoute(plan, { check, offered, quotaError }) {
@@ -334,7 +340,7 @@ export async function admitRoute(plan, { check, offered, quotaError }) {
   if (verdict?.decision === 'allow') return { offered: first };
   if (isFixedWorkProfile(plan.profile)) throw quotaError(verdict ?? {});
   if (verdict?.decision === 'substitute'
-    && verdict.reason === 'google_route_pi_primary'
+    && GOOGLE_TRANSPORT_SUB_REASONS.has(verdict.reason)
     && verdict.profile && verdict.profile !== plan.profile) {
     const sub = offered(verdict.profile);
     if (sub) {
