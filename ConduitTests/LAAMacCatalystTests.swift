@@ -804,5 +804,113 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertFalse(routineOffline.canCreate)
         XCTAssertFalse(routineOffline.canReload)
     }
+
+    func testTodayDesktopSelectionResolvesByIDGoogleIDAndFallback() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
+        let day = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 12)))
+        var live = LAACalendarEvent(
+            id: "primary:ev1", title: "Standup",
+            start: day.addingTimeInterval(10 * 3600), end: day.addingTimeInterval(11 * 3600),
+            allDay: false, location: nil
+        )
+        live.googleID = "ev1"
+        var linked = LAACalendarEvent(
+            id: "work:ev2", title: "Deep-linked Review",
+            start: day.addingTimeInterval(14 * 3600), end: day.addingTimeInterval(15 * 3600),
+            allDay: false, location: nil
+        )
+        linked.googleID = "ev2"
+
+        XCTAssertEqual(LAATodayDesktopSelection.resolveEvent(selectedID: "primary:ev1", in: [live], fallback: linked)?.id, "primary:ev1")
+        XCTAssertEqual(LAATodayDesktopSelection.resolveEvent(selectedID: "ev1", in: [live], fallback: linked)?.id, "primary:ev1")
+        XCTAssertEqual(LAATodayDesktopSelection.resolveEvent(selectedID: "work:ev2", in: [live], fallback: linked)?.id, "work:ev2")
+        XCTAssertEqual(LAATodayDesktopSelection.resolveEvent(selectedID: "ev2", in: [live], fallback: linked)?.id, "work:ev2")
+        XCTAssertNil(LAATodayDesktopSelection.resolveEvent(selectedID: "missing", in: [live], fallback: linked))
+        XCTAssertNil(LAATodayDesktopSelection.resolveEvent(selectedID: nil, in: [live], fallback: linked))
+    }
+
+    func testTodayDesktopSelectionReconcilePreservesInFlightDeepLinkUntilLoaded() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
+        let day = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 12)))
+        var event = LAACalendarEvent(
+            id: "primary:ev1", title: "Sync",
+            start: day.addingTimeInterval(10 * 3600), end: day.addingTimeInterval(11 * 3600),
+            allDay: false, location: nil
+        )
+        event.googleID = "ev1"
+
+        // Before initial load completes, preserve the selected ID (fixes scheduleSplit wiping deep links on first frame).
+        XCTAssertEqual(
+            LAATodayDesktopSelection.reconciledSelectionID("ev1", loaded: false, isLoading: false, events: []),
+            "ev1"
+        )
+        // While a range refresh is in flight (e.g. moving selectedDate to a linked event's day), preserve selection.
+        XCTAssertEqual(
+            LAATodayDesktopSelection.reconciledSelectionID("ev1", loaded: true, isLoading: true, events: []),
+            "ev1"
+        )
+        // Once settled, keep matching id, googleID, or deep-link fallback, and drop missing IDs.
+        XCTAssertEqual(
+            LAATodayDesktopSelection.reconciledSelectionID("ev1", loaded: true, isLoading: false, events: [event]),
+            "ev1"
+        )
+        XCTAssertEqual(
+            LAATodayDesktopSelection.reconciledSelectionID("primary:ev1", loaded: true, isLoading: false, events: [], fallback: event),
+            "primary:ev1"
+        )
+        XCTAssertNil(
+            LAATodayDesktopSelection.reconciledSelectionID("gone", loaded: true, isLoading: false, events: [event])
+        )
+    }
+
+    func testTodayDesktopSelectionNavigableRowsAndArrowStepRespectVisibleDays() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
+        let dec11 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 11)))
+        let dec12 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 12)))
+        let dec13 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 13)))
+
+        let offDay = LAACalendarEvent(
+            id: "e-dec11", title: "Yoga",
+            start: dec11.addingTimeInterval(9 * 3600), end: dec11.addingTimeInterval(10 * 3600),
+            allDay: false, location: nil
+        )
+        var multiDay = LAACalendarEvent(
+            id: "cal:e-multi", title: "Expo",
+            start: dec12, end: try XCTUnwrap(cal.date(byAdding: .day, value: 2, to: dec12)),
+            allDay: true, location: nil
+        )
+        multiDay.googleID = "e-multi"
+        var afternoon = LAACalendarEvent(
+            id: "cal:e-pm", title: "Review",
+            start: dec12.addingTimeInterval(15 * 3600), end: dec12.addingTimeInterval(16 * 3600),
+            allDay: false, location: nil
+        )
+        afternoon.googleID = "e-pm"
+        let nextDay = LAACalendarEvent(
+            id: "e-dec13", title: "Sprint",
+            start: dec13.addingTimeInterval(10 * 3600), end: dec13.addingTimeInterval(11 * 3600),
+            allDay: false, location: nil
+        )
+        let all = [offDay, multiDay, afternoon, nextDay]
+
+        // In Month/Day mode (showing only dec12), keyboard traversal excludes dec11 & dec13 events.
+        let singleDayRows = LAATodayDesktopSelection.navigableRows(for: [dec12], events: all, calendar: cal)
+        XCTAssertEqual(singleDayRows.map(\.eventID), ["cal:e-multi", "cal:e-pm"])
+
+        // In Week mode (dec12 + dec13), multiDay appears once with its first visible day's unique scrollID.
+        let weekRows = LAATodayDesktopSelection.navigableRows(for: [dec12, dec13], events: all, calendar: cal)
+        XCTAssertEqual(weekRows.map(\.eventID), ["cal:e-multi", "cal:e-pm", "e-dec13"])
+        XCTAssertEqual(weekRows[0].scrollID, LAATodayDesktopSelection.rowScrollID(day: dec12, eventID: "cal:e-multi"))
+        XCTAssertEqual(Set(weekRows.map(\.scrollID)).count, weekRows.count)
+
+        // Stepping from nil selects first (down) or last (up); stepping from a googleID advances cleanly.
+        XCTAssertEqual(LAATodayDesktopSelection.stepSelection(currentID: nil, delta: 1, rows: weekRows)?.eventID, "cal:e-multi")
+        XCTAssertEqual(LAATodayDesktopSelection.stepSelection(currentID: nil, delta: -1, rows: weekRows)?.eventID, "e-dec13")
+        XCTAssertEqual(LAATodayDesktopSelection.stepSelection(currentID: "e-multi", delta: 1, rows: weekRows)?.eventID, "cal:e-pm")
+        XCTAssertEqual(LAATodayDesktopSelection.stepSelection(currentID: "e-pm", delta: -1, rows: weekRows)?.eventID, "cal:e-multi")
+    }
 }
 #endif
