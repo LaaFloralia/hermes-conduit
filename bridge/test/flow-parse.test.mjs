@@ -201,10 +201,10 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
   assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, pi-gpt-6.3-astra-high, pi-gpt-6.3-astra-max, hydrogen-high, hydrogen-medium'));
   assert.ok(advisor.prompt.includes('staffSynthesis') && advisor.prompt.includes('NEVER rubber-stamp or concatenate staff opinions verbatim'));
-  assert.ok(advisor.prompt.includes('Use pi-gpt-6.3-astra-high for implementation, debugging, review and UI support'));
-  assert.ok(advisor.prompt.includes('Use pi-gpt-6.3-astra-max for advisers (including Magnolia)'));
-  assert.ok(advisor.prompt.includes('Iris design and critique, Astrantia'));
-  assert.ok(advisor.prompt.includes('Use Neon for orchestration and Japanese writing'));
+  assert.ok(advisor.prompt.includes('ALL parent packages (including Astrantia/Iris'));
+  assert.ok(advisor.prompt.includes('Reserve pi-gpt-6.3-astra-max'));
+  assert.ok(advisor.prompt.includes('pi-gpt-6.3-astra-high (worker implementation/debugging/review) for subagents'));
+  assert.ok(advisor.prompt.includes('Iris design/critique, Astrantia'));
   assert.ok(advisor.prompt.includes('Simple chores -> hydrogen-high'));
   assert.ok(advisor.prompt.includes('Leave delegation entirely to each parent'));
   assert.doesNotMatch(advisor.prompt, /sol-|pi-gpt-(?!6\.3-astra-)|mythos-high|child-only SWE/iu);

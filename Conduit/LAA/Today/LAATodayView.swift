@@ -22,6 +22,7 @@ struct LAATodayView: View {
     @State private var goalsCreateID = 0
     @State private var selectedEvent: LAACalendarEvent?
     @State private var selectedEventID: String?
+    @State private var desktopLinkedEvent: LAACalendarEvent?
     @State private var phoneContainerWidth: CGFloat = 440
     private let initialEventID: String?
     private let initialCalendarID: String?
@@ -96,7 +97,7 @@ struct LAATodayView: View {
             .environmentObject(bridge)
             .laaSheetSize(.form)
         }
-        .sheet(item: $selectedEvent) { event in
+        .laaPhoneDetail(desktop: laaDesktop, item: $selectedEvent) { event in
             LAACalendarDetail(event: event, calendars: calendar.calendars) {
                 Task { await refresh() }
             }
@@ -259,7 +260,25 @@ struct LAATodayView: View {
             Group {
                 switch section {
                 case .schedule:
-                    phoneScheduleContent
+                    // Scroll views draw under a safe-area inset even when the last
+                    // row is reachable. Give the rail its own row so the time
+                    // gutter and event titles never pass behind the controls.
+                    VStack(spacing: 0) {
+                        phoneScheduleContent
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .clipped()
+                        LAATodayCalendarModeDock(
+                            calendar: calendar,
+                            onSelectMode: { mode in calendar.selectMode(mode) },
+                            onToggleAgenda: { calendar.toggleAgendaList() },
+                            onJumpToday: { calendar.jumpToToday() },
+                            availableWidth: phoneContainerWidth - 2 * LAASpacing.horizontal
+                        )
+                        .padding(.horizontal, LAASpacing.horizontal)
+                        .padding(.top, LAATodayLayoutMetrics.modeDockTopSpacing)
+                        .padding(.bottom, LAATodayLayoutMetrics.modeDockBottomSpacing)
+                        .layoutPriority(1)
+                    }
                 case .payments:
                     LAATodayPaymentsView(
                         store: payments,
@@ -290,22 +309,6 @@ struct LAATodayView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if abs(phoneContainerWidth - width) > 0.5 { phoneContainerWidth = width }
-        }
-        // Apply tab-bar clearance inside NavigationStack (mirroring LAAStudioHome) and stack
-        // the floating CollectUI mode dock directly above it, so the dock never collides with
-        // or hides LAAGlassTabBar on any iPhone geometry.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if section == .schedule {
-                LAATodayCalendarModeDock(
-                    calendar: calendar,
-                    onSelectMode: { mode in calendar.selectMode(mode) },
-                    onToggleAgenda: { calendar.toggleAgendaList() },
-                    onJumpToday: { calendar.jumpToToday() }
-                )
-                .padding(.horizontal, LAASpacing.horizontal)
-                .padding(.top, LAATodayLayoutMetrics.modeDockTopSpacing)
-                .padding(.bottom, LAATodayLayoutMetrics.modeDockBottomSpacing)
-            }
         }
         .laaTabBarClearance(tabBarVisible)
     }
@@ -414,8 +417,16 @@ struct LAATodayView: View {
             routineCreateID: $routineCreateID,
             goalsCreateID: $goalsCreateID,
             onConnect: { showPairing = true },
-            openBrain: openBrain
+            openBrain: openBrain,
+            linkedEvent: desktopLinkedEvent,
+            deepLinkError: deepLinkError
         )
+        .onChange(of: selectedEventID) { _, next in
+            guard let linked = desktopLinkedEvent else { return }
+            if next.map({ !LAATodayDesktopSelection.matches(linked, id: $0) }) ?? true {
+                desktopLinkedEvent = nil
+            }
+        }
         .environmentObject(bridge)
     }
 
@@ -424,15 +435,33 @@ struct LAATodayView: View {
     private func openLinkedEvent() async {
         guard let id = initialEventID, let calendarId = initialCalendarID, bridge.status == .paired else { return }
         section = .schedule
-        selectedEvent = calendar.events.first { $0.googleID == id && $0.calendarId == calendarId }
-        selectedEventID = selectedEvent?.id
+        let matched = calendar.events.first { $0.googleID == id && $0.calendarId == calendarId }
+        if laaDesktop {
+            desktopLinkedEvent = matched
+            selectedEventID = matched?.id ?? id
+        } else {
+            selectedEvent = matched
+            selectedEventID = matched?.id
+        }
         do {
             let path = try LAACalendarRequest.eventPath(id: id, calendarID: calendarId)
             let response: LAABridgeResponse<LAACalendarResponse.Event> = try await bridge.request(method: "GET", path: path)
-            selectedEvent = try response.data.value()
-            selectedEventID = selectedEvent?.id
+            let resolved = try response.data.value()
+            if laaDesktop {
+                desktopLinkedEvent = resolved
+                if !Calendar.current.isDate(resolved.start, inSameDayAs: calendar.selectedDate) {
+                    calendar.selectedDate = resolved.start
+                }
+                selectedEventID = resolved.id
+            } else {
+                selectedEvent = resolved
+                selectedEventID = resolved.id
+            }
             deepLinkError = nil
         } catch {
+            if laaDesktop, desktopLinkedEvent == nil, selectedEventID == id {
+                selectedEventID = nil
+            }
             deepLinkError = LAATodayCalendar.message(for: error)
         }
     }

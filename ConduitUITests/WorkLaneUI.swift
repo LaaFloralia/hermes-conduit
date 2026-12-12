@@ -57,7 +57,16 @@ enum WorkLaneUI {
         sessions(app)
         let action = app.buttons["work.sessions.new"]
         XCTAssertTrue(action.waitForExistence(timeout: 12)); action.tap()
-        XCTAssertTrue(app.textViews["work.launch.composer.field"].waitForExistence(timeout: 12))
+        let field = app.textViews["work.launch.composer.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 12))
+        // Check the initial sheet, before any tap or scroll reveals a hidden action row.
+        let attach = app.buttons["work.launch.composer.attach"]
+        let send = app.buttons["work.launch.composer.send"]
+        XCTAssertTrue(attach.waitForExistence(timeout: 5))
+        XCTAssertTrue(attach.isHittable)
+        XCTAssertTrue(send.exists)
+        XCTAssertTrue(app.frame.contains(send.frame))
+        XCTAssertGreaterThanOrEqual(send.frame.minY, field.frame.maxY - 1)
     }
 }
 #endif

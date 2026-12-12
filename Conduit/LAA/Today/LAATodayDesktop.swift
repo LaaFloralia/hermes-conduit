@@ -19,19 +19,40 @@ struct LAATodayDesktopView: View {
     @Binding var goalsCreateID: Int
     let onConnect: () -> Void
     let openBrain: () -> Void
+    var linkedEvent: LAACalendarEvent? = nil
+    var deepLinkError: String? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
-    @State private var hoveredEventID: String?
-    @State private var hoveredDay: Date?
+    @State private var scrollTargetID: String?
     @FocusState private var listFocused: Bool
 
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     private var selectedEvent: LAACalendarEvent? {
-        guard let selectedEventID else { return nil }
-        return calendar.events.first { $0.id == selectedEventID || $0.googleID == selectedEventID }
+        LAATodayDesktopSelection.resolveEvent(
+            selectedID: selectedEventID,
+            in: calendar.events,
+            fallback: linkedEvent
+        )
+    }
+
+    private var selectionReconcileKey: String {
+        "\(calendar.loaded)|\(calendar.isLoading)|\(linkedEvent?.id ?? "")|\(calendar.events.map(\.id).joined(separator: ","))"
+    }
+
+    private func reconcileSelection() {
+        let reconciled = LAATodayDesktopSelection.reconciledSelectionID(
+            selectedEventID,
+            loaded: calendar.loaded,
+            isLoading: calendar.isLoading,
+            events: calendar.events,
+            fallback: linkedEvent
+        )
+        if reconciled != selectedEventID {
+            selectedEventID = reconciled
+        }
     }
 
     private var days: [Date] {
@@ -113,6 +134,10 @@ struct LAATodayDesktopView: View {
                         LAATabHeaderRow(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
                         LAATodaySectionSelector(selection: $section)
                         compactDayHeaderBar(scale: scale)
+                        if let deepLinkError {
+                            Text(verbatim: deepLinkError)
+                                .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+                        }
                         if let message = calendar.errorMessage {
                             LAAInlineFailure(reason: message) { Task { await calendar.refresh(bridge: bridge) } }
                                 .accessibilityIdentifier("laa.today.error")
@@ -150,11 +175,11 @@ struct LAATodayDesktopView: View {
                 .background(LAAColor.background)
                 .accessibilityIdentifier("laa.today.desktop.list")
                 .focusable()
+                .focusEffectDisabled()
                 .focused($listFocused)
                 .onAppear { listFocused = true }
                 .onKeyPress(.upArrow) { move(-1); return .handled }
                 .onKeyPress(.downArrow) { move(1); return .handled }
-                .onKeyPress(.escape) { selectedEventID = nil; return .handled }
                 .laaMacSectionCommands(LAAMacSectionCommands(
                     newTitle: LAACopy.Today.addEvent,
                     newShortcut: "n",
@@ -183,10 +208,14 @@ struct LAATodayDesktopView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .onChange(of: calendar.events.map(\.id), initial: true) { _, ids in
-            guard calendar.loaded, let selectedEventID else { return }
-            let matches = ids.contains(selectedEventID) || calendar.events.contains { $0.googleID == selectedEventID }
-            if !matches { self.selectedEventID = nil }
+        .onKeyPress(.escape) {
+            guard selectedEventID != nil else { return .ignored }
+            selectedEventID = nil
+            listFocused = true
+            return .handled
+        }
+        .onChange(of: selectionReconcileKey, initial: true) { _, _ in
+            reconcileSelection()
         }
     }
 
@@ -283,26 +312,33 @@ struct LAATodayDesktopView: View {
             VStack(spacing: 0) {
                 controls
                 Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: LAASpacing.section) {
-                        if calendar.isLoading && !calendar.loaded { LAALoadingDots() }
-                        if bridge.status != .paired && !calendar.loaded {
-                            unpairedInlinePrompt
-                        } else {
-                            ForEach(days, id: \.timeIntervalSince1970) { day in daySection(day) }
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: LAASpacing.section) {
+                            if calendar.isLoading && !calendar.loaded { LAALoadingDots() }
+                            if bridge.status != .paired && !calendar.loaded {
+                                unpairedInlinePrompt
+                            } else {
+                                ForEach(days, id: \.timeIntervalSince1970) { day in daySection(day) }
+                            }
                         }
+                        .padding(LAASpacing.horizontal)
                     }
-                    .padding(LAASpacing.horizontal)
+                    .onChange(of: scrollTargetID) { _, id in
+                        guard let id else { return }
+                        scrollProxy.scrollTo(id)
+                        scrollTargetID = nil
+                    }
                 }
             }
             .background(LAAColor.background)
             .accessibilityIdentifier("laa.today.desktop.list")
             .focusable()
+            .focusEffectDisabled()
             .focused($listFocused)
             .onAppear { listFocused = true }
             .onKeyPress(.upArrow) { move(-1); return .handled }
             .onKeyPress(.downArrow) { move(1); return .handled }
-            .onKeyPress(.escape) { selectedEventID = nil; return .handled }
             // An event is not the window's one new thing — ⇧⌘N keeps ⌘N free
             // for the menu's per-section new item, and ⌘R reloads from the
             // menu like every other section.
@@ -318,8 +354,14 @@ struct LAATodayDesktopView: View {
         } detail: {
             detail
         }
-        .onChange(of: calendar.events.map(\.id), initial: true) { _, ids in
-            if let selectedEventID, !ids.contains(selectedEventID) { self.selectedEventID = nil }
+        .onKeyPress(.escape) {
+            guard selectedEventID != nil else { return .ignored }
+            selectedEventID = nil
+            listFocused = true
+            return .handled
+        }
+        .onChange(of: selectionReconcileKey, initial: true) { _, _ in
+            reconcileSelection()
         }
         .onChange(of: calendar.mode) { _, mode in
             if mode == .month || mode == .year { selectedEventID = nil }
@@ -354,6 +396,10 @@ struct LAATodayDesktopView: View {
                 }
             )
 
+            if let deepLinkError {
+                Text(verbatim: deepLinkError)
+                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+            }
             if let message = calendar.errorMessage {
                 LAAInlineFailure(reason: message) { Task { await calendar.refresh(bridge: bridge) } }
                     .accessibilityIdentifier("laa.today.error")
@@ -396,44 +442,17 @@ struct LAATodayDesktopView: View {
                 LAAListSurface {
                     ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
                         if index > 0 { LAAListDivider() }
-                        eventRow(event)
+                        LAATodayDesktopEventRow(
+                            event: event,
+                            calendars: calendar.calendars,
+                            isSelected: selectedEventID.map { LAATodayDesktopSelection.matches(event, id: $0) } ?? false,
+                            onSelect: { selectedEventID = event.id }
+                        )
+                        .id(LAATodayDesktopSelection.rowScrollID(day: day, eventID: event.id))
                     }
                 }
             }
         }
-    }
-
-    private func eventRow(_ event: LAACalendarEvent) -> some View {
-        Button { selectedEventID = event.id } label: {
-            HStack(alignment: .top, spacing: LAASpace.s12) {
-                RoundedRectangle(cornerRadius: LAARadius.small)
-                    .fill(LAATodayCalendarPalette.accent(for: event, in: calendar.calendars))
-                    .frame(width: 4)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: event.allDay ? LAACopy.Today.allDay : LAADateText.string(event.start, .time) + "–" + LAADateText.string(event.end, .time))
-                        .laaTextStyle(.secondary)
-                        .monospacedDigit()
-                        .foregroundStyle(LAAColor.secondaryText)
-                    Text(verbatim: event.title).laaTextStyle(.rowTitle)
-                        .foregroundStyle(LAAColor.text).lineLimit(2)
-                    if let location = event.location, !location.isEmpty {
-                        Text(verbatim: location).laaTextStyle(.secondary)
-                            .foregroundStyle(LAAColor.secondaryText).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, LAASpace.s16)
-            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-            .padding(.vertical, LAASpace.s8)
-            .background(rowBackground(event.id))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hoveredEventID = $0 ? event.id : (hoveredEventID == event.id ? nil : hoveredEventID) }
-        .accessibilityAddTraits(selectedEventID == event.id ? .isSelected : [])
-        .accessibilityIdentifier("laa.calendar.event.\(event.googleID ?? event.id)")
     }
 
     @ViewBuilder private var detail: some View {
@@ -519,10 +538,17 @@ struct LAATodayDesktopView: View {
                                 .background(LAAColor.subtleSurface)
                         }
                         ForEach(days, id: \.timeIntervalSince1970) { day in
-                            monthCell(day,
-                                      events: eventsByDay[day] ?? [],
-                                      inMonth: Calendar.current.isDate(day, equalTo: calendar.selectedDate, toGranularity: .month),
-                                      metrics: metrics)
+                            LAATodayDesktopMonthCell(
+                                day: day,
+                                events: eventsByDay[day] ?? [],
+                                calendars: calendar.calendars,
+                                inMonth: Calendar.current.isDate(day, equalTo: calendar.selectedDate, toGranularity: .month),
+                                selected: Calendar.current.isDate(day, inSameDayAs: calendar.selectedDate),
+                                today: Calendar.current.isDateInToday(day),
+                                metrics: metrics,
+                                colorScheme: colorScheme,
+                                onSelect: { calendar.selectedDate = day; selectedEventID = nil }
+                            )
                         }
                     }
                     .background(LAAColor.separator)
@@ -538,14 +564,80 @@ struct LAATodayDesktopView: View {
         }
     }
 
-    private func monthCell(_ day: Date, events: [LAACalendarEvent], inMonth: Bool,
-                           metrics: LAATodayMonthLayout.Metrics) -> some View {
-        let selected = Calendar.current.isDate(day, inSameDayAs: calendar.selectedDate)
-        let today = Calendar.current.isDateInToday(day)
+    private func moveDate(_ direction: Int) {
+        calendar.selectedDate = calendar.mode.step(calendar.selectedDate, by: direction)
+        selectedEventID = nil
+    }
+
+    private func move(_ delta: Int) {
+        let rows = LAATodayDesktopSelection.navigableRows(for: days, events: calendar.events)
+        if let next = LAATodayDesktopSelection.stepSelection(currentID: selectedEventID, delta: delta, rows: rows) {
+            selectedEventID = next.eventID
+            scrollTargetID = next.scrollID
+        }
+    }
+}
+
+/// Keeps pointer hover state local to each schedule row so moving the cursor
+/// across the desktop agenda list does not redraw the parent split view.
+private struct LAATodayDesktopEventRow: View {
+    let event: LAACalendarEvent
+    let calendars: [LAAGoogleCalendar]
+    let isSelected: Bool
+    let onSelect: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(alignment: .top, spacing: LAASpace.s12) {
+                RoundedRectangle(cornerRadius: LAARadius.small)
+                    .fill(LAATodayCalendarPalette.accent(for: event, in: calendars))
+                    .frame(width: 4)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: event.allDay ? LAACopy.Today.allDay : LAADateText.string(event.start, .time) + "–" + LAADateText.string(event.end, .time))
+                        .laaTextStyle(.secondary)
+                        .monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
+                    Text(verbatim: event.title).laaTextStyle(.rowTitle)
+                        .foregroundStyle(LAAColor.text).lineLimit(2)
+                    if let location = event.location, !location.isEmpty {
+                        Text(verbatim: location).laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, LAASpace.s16)
+            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+            .padding(.vertical, LAASpace.s8)
+            .background(isSelected ? LAAColor.selectionFill : (hovered ? LAAColor.subtleSurface : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("laa.calendar.event.\(event.googleID ?? event.id)")
+    }
+}
+
+/// Keeps pointer hover state local to each month grid cell so moving across
+/// the 42-day grid does not re-bucket events or redraw the split view.
+private struct LAATodayDesktopMonthCell: View {
+    let day: Date
+    let events: [LAACalendarEvent]
+    let calendars: [LAAGoogleCalendar]
+    let inMonth: Bool
+    let selected: Bool
+    let today: Bool
+    let metrics: LAATodayMonthLayout.Metrics
+    let colorScheme: ColorScheme
+    let onSelect: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
         let displayed = LAATodayMonthLayout.displayedEvents(total: events.count, slots: metrics.visibleEventSlots)
-        return Button {
-            calendar.selectedDate = day; selectedEventID = nil
-        } label: {
+        Button(action: onSelect) {
             VStack(alignment: .leading, spacing: LAASpace.s4) {
                 HStack(spacing: LAASpace.s4) {
                     Text(verbatim: LAADateText.string(day, .dayNumber))
@@ -563,10 +655,10 @@ struct LAATodayDesktopView: View {
                 if displayed.shown > 0 {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(events.prefix(displayed.shown)) { event in
-                            let tint = LAATodayCalendarPalette.cardTint(for: event, in: calendar.calendars, colorScheme: colorScheme)
+                            let tint = LAATodayCalendarPalette.cardTint(for: event, in: calendars, colorScheme: colorScheme)
                             HStack(spacing: LAASpace.s4) {
                                 RoundedRectangle(cornerRadius: LAARadius.small)
-                                    .fill(LAATodayCalendarPalette.accent(for: event, in: calendar.calendars))
+                                    .fill(LAATodayCalendarPalette.accent(for: event, in: calendars))
                                     .frame(width: 3, height: 12)
                                     .accessibilityHidden(true)
                                 Text(verbatim: event.title)
@@ -591,38 +683,100 @@ struct LAATodayDesktopView: View {
             }
             .padding(LAASpace.s8)
             .frame(maxWidth: .infinity, minHeight: metrics.cellHeight, alignment: .topLeading)
-            .background(cellBackground(day: day, selected: selected, today: today))
+            .background(selected ? LAAColor.selectionFill : (hovered || today ? LAAColor.subtleSurface : LAAColor.background))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hoveredDay = $0 ? day : (hoveredDay == day ? nil : hoveredDay) }
+        .onHover { hovered = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityLabel(Text(verbatim: LAADateText.string(day, .day) + " · \(events.count)件"))
     }
+}
 
-    private func cellBackground(day: Date, selected: Bool, today: Bool) -> Color {
-        if selected { return LAAColor.selectionFill }
-        if hoveredDay == day || today { return LAAColor.subtleSurface }
-        return LAAColor.background
+/// Pure selection, deep-link reconciliation, and keyboard-navigation logic for
+/// Mac Plan › Schedule so both Day and Week/Month/List splits follow one rule.
+enum LAATodayDesktopSelection {
+    struct NavigableRow: Equatable {
+        let eventID: String
+        let googleID: String?
+        let scrollID: String
     }
 
-    private func rowBackground(_ id: String) -> Color {
-        if selectedEventID == id { return LAAColor.selectionFill }
-        if hoveredEventID == id { return LAAColor.subtleSurface }
-        return .clear
+    static func rowScrollID(day: Date, eventID: String) -> String {
+        "\(Int(day.timeIntervalSince1970)):\(eventID)"
     }
 
-    private func moveDate(_ direction: Int) {
-        calendar.selectedDate = calendar.mode.step(calendar.selectedDate, by: direction)
-        selectedEventID = nil
+    static func matches(_ event: LAACalendarEvent, id: String) -> Bool {
+        event.id == id || event.googleID == id
     }
 
-    private func move(_ delta: Int) {
-        let ids = calendar.events.map(\.id)
-        let current = selectedEventID.flatMap { ids.firstIndex(of: $0) }
-        if let next = LAAWorkDesktopList.next(current: current, count: ids.count, delta: delta) {
-            selectedEventID = ids[next]
+    /// Resolves the detail pane's event from loaded `events` (matching `id` or
+    /// `googleID`), falling back to an explicitly fetched deep-linked event
+    /// while its day's range refresh is still in flight.
+    static func resolveEvent(
+        selectedID: String?,
+        in events: [LAACalendarEvent],
+        fallback: LAACalendarEvent? = nil
+    ) -> LAACalendarEvent? {
+        guard let selectedID else { return nil }
+        if let direct = events.first(where: { $0.id == selectedID }) { return direct }
+        if let byGoogleID = events.first(where: { $0.googleID == selectedID }) { return byGoogleID }
+        if let fallback, matches(fallback, id: selectedID) { return fallback }
+        return nil
+    }
+
+    /// Preserves an in-flight selection until the active range finishes loading,
+    /// then drops it only if neither the loaded range nor the deep-link fallback
+    /// contains a matching `id` or `googleID`.
+    static func reconciledSelectionID(
+        _ selectedID: String?,
+        loaded: Bool,
+        isLoading: Bool,
+        events: [LAACalendarEvent],
+        fallback: LAACalendarEvent? = nil
+    ) -> String? {
+        guard let selectedID else { return nil }
+        guard loaded && !isLoading else { return selectedID }
+        return resolveEvent(selectedID: selectedID, in: events, fallback: fallback) != nil ? selectedID : nil
+    }
+
+    /// Collects the events shown in `days` in display order, deduplicating
+    /// multi-day events on their first visible day so arrow keys step cleanly
+    /// through what is actually on screen.
+    static func navigableRows(
+        for days: [Date],
+        events: [LAACalendarEvent],
+        calendar: Calendar = .current
+    ) -> [NavigableRow] {
+        guard !days.isEmpty, !events.isEmpty else { return [] }
+        var seen = Set<String>()
+        var rows: [NavigableRow] = []
+        for day in days {
+            guard let end = calendar.date(byAdding: .day, value: 1, to: day) else { continue }
+            for event in events where event.overlaps(start: day, end: end) {
+                guard seen.insert(event.id).inserted else { continue }
+                rows.append(NavigableRow(
+                    eventID: event.id,
+                    googleID: event.googleID,
+                    scrollID: rowScrollID(day: day, eventID: event.id)
+                ))
+            }
         }
+        return rows
+    }
+
+    static func stepSelection(
+        currentID: String?,
+        delta: Int,
+        rows: [NavigableRow]
+    ) -> NavigableRow? {
+        let currentIndex = currentID.flatMap { target in
+            rows.firstIndex { $0.eventID == target || $0.googleID == target }
+        }
+        guard let next = LAAWorkDesktopList.next(current: currentIndex, count: rows.count, delta: delta) else {
+            return nil
+        }
+        return rows[next]
     }
 }
 

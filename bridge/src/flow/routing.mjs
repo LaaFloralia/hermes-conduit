@@ -71,13 +71,16 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
   const normSize = typeof size === 'string' ? size.trim().toUpperCase() : null;
   const ownerXhigh = ownerAskedXhigh(request);
   const simpleTarget = firstAllowed('hydrogen-high', 'hydrogen-medium', 'neon-high');
-  if (allowedProfiles?.includes('pi-gpt-6.3-astra-high') && /^(?:neon|hydrogen)-/.test(from)) {
-    const work = text(pkg.title, pkg.purpose);
-    if (allowedProfiles.includes(STUDIO_PROFILE) && isStudioProduction(work)) return move(STUDIO_PROFILE, 'studio_production');
-    const specialist = /実装|不具合|デバッグ|技術設計|コード|監査|レビュー|デザイン|Astrantia|Studio|動画|映像|3D|トレード|売買|Gazania|Triteleia|\b(?:debug|implementation|implement|review|trading|video|UI|UX)\b/iu;
-    if (specialist.test(work) || VISUAL.test(work) || HARD.test(work)) {
-      const demanding = ownerXhigh || HARD.test(work) || /トレード|売買|Gazania|Triteleia|動画学習|3D|\btrading\b/iu.test(work);
-      return move(firstAllowed(...(demanding ? ['pi-gpt-6.3-astra-max'] : []), 'pi-gpt-6.3-astra-high'), 'astra_specialist');
+  const work = text(pkg.title, pkg.purpose);
+  // Owner 2026-12-12: ALL parent flow packages (including Astrantia/Iris, Studio, 3D, video,
+  // trading, and implementation) default to Neon (Pi Google primary via quota-gate), reserving
+  // GPT-6.3 Astra (high/max) for advisers and high-leverage subagents.
+  if (/^(?:neon|hydrogen)-/.test(from)) {
+    if (isStudioProduction(work)) {
+      const studioTarget = (!ownerXhigh && (normSize === 'S' || normSize === 'M'))
+        ? firstAllowed('neon-high', 'neon-xhigh')
+        : firstAllowed('neon-xhigh', 'neon-high');
+      return move(studioTarget, 'studio_neon_parent');
     }
     if (/統括|日本語|文案|執筆|文章|コピーライティング|原稿|orchestrat|copywriting/iu.test(work)) {
       return move(ownerXhigh ? 'neon-xhigh' : 'neon-high', 'neon_writing_coordination');
