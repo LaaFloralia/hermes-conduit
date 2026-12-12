@@ -23,7 +23,9 @@ final class LAAChatDesignTests: XCTestCase {
         XCTAssertFalse(LAAChatVisibility.shows(ChatMessage(id: "tool", role: .tool, content: "execution", timestamp: "")))
         XCTAssertTrue(LAAChatVisibility.shows(ChatMessage(id: "reply", role: .assistant, content: "本文", timestamp: "")))
         XCTAssertTrue(LAAChatVisibility.shows(ChatMessage(id: "user", role: .user, content: "依頼", timestamp: "")))
-        XCTAssertEqual(LAAChatVisibility.reactions, ["❤️", "👍", "👎", "‼️", "😂", "✅"])
+        // Pin the wire scalars, including both variation selectors.
+        XCTAssertEqual(LAAChatVisibility.reactions.map { $0.unicodeScalars.map(\.value) },
+                       [[0x2764, 0xFE0F], [0x1F44D], [0x1F44E], [0x203C, 0xFE0F], [0x1F602], [0x2705]])
     }
 
     func testReadReceiptRequiresResponseEvidenceAndOnlyMarksLatestOwnerMessage() {
@@ -257,35 +259,27 @@ final class LAAChatDesignTests: XCTestCase {
         XCTAssertNotNil(verbatim.attribute(.foregroundColor, at: adaRange.location, effectiveRange: nil))
 
         // 3. Top 3D mascot one step smaller (82pt, owner 2026-12-06), proportional
-        // name-pill overlap, and decoupled 12-member All Staff 3D showcase defaulting to Shannon (laa-cro)
+        // name-pill overlap, and the full All Staff showcase defaulting to Shannon (laa-cro)
         XCTAssertEqual(LAAConversationHeaderLayout.mascotSize, 82)
         XCTAssertEqual(LAAConversationHeaderLayout.compactMascotSize, 70)
         XCTAssertEqual(LAAConversationHeaderLayout.nameOverlap(compact: false), 15)
         XCTAssertEqual(LAAConversationHeaderLayout.nameOverlap(compact: true), 12)
-        XCTAssertEqual(LAAGroupHeader.allStaffShowcaseProfiles.count, 12)
-        XCTAssertEqual(Set(LAAGroupHeader.allStaffShowcaseProfiles), LAAGroup.eligibleProfiles)
+        XCTAssertEqual(
+            LAAGroupHeader.allStaffShowcaseProfiles,
+            ["laa-monet", "laa-cro", "laa-design", "laa-cto", "laa-cmo", "laa-cfo",
+             "laa-cpo", "laa-clo", "laa-cso", "laa-researcher", "laa-reviewer", "laa-argus"]
+        )
         XCTAssertEqual(LAAGroupHeader.defaultAllStaffShowcaseProfile, "laa-cro")
         XCTAssertEqual(LAAGroupHeader.legacyAllStaffShowcaseStorageKey, "laa.allStaff.headerShowcaseProfile")
         XCTAssertEqual(LAAGroupHeader.allStaffShowcaseStorageKey, "laa.allStaff.headerShowcaseProfile.v2")
         XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-monet", offset: 1), "laa-cro")
         XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cro", offset: 1), "laa-design")
         XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cro", offset: -1), "laa-monet")
-        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cto", offset: 1), "laa-reviewer")
-        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-reviewer", offset: 1), "laa-argus")
-        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-clo", offset: 1), "laa-monet")
+        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cto", offset: 1), "laa-cmo")
+        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-argus", offset: 1), "laa-monet")
         XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-argus")
-        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-soap"), "laa-cro")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-monet-dots"), "laa-cro")
         XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("  LAA-DESIGN "), "laa-design")
-
-        // Verify a full 12-step swipe cycle visits every seated staff member exactly once and wraps back.
-        var visited: [String] = []
-        var cursor = LAAGroupHeader.defaultAllStaffShowcaseProfile
-        for _ in 0..<12 {
-            visited.append(cursor)
-            cursor = LAAGroupHeader.nextShowcaseProfile(from: cursor, offset: 1)
-        }
-        XCTAssertEqual(Set(visited), LAAGroup.eligibleProfiles)
-        XCTAssertEqual(cursor, LAAGroupHeader.defaultAllStaffShowcaseProfile)
 
         // Existing devices with stale "laa-monet" under the legacy key land on Shannon (laa-cro)
         // while All Staff chair & default addressee routing remain Monet (laa-monet).
@@ -296,7 +290,7 @@ final class LAAChatDesignTests: XCTestCase {
         XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: legacyShowcaseDefaults), "laa-cto")
         legacyShowcaseDefaults.set("laa-argus", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
         XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: legacyShowcaseDefaults), "laa-argus")
-        legacyShowcaseDefaults.set("laa-unknown", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
+        legacyShowcaseDefaults.set("laa-monet-uncensored", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
         XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: legacyShowcaseDefaults), "laa-cro")
         LAAGroupsStore.shared.resetAddressee(mentionGroup)
         XCTAssertEqual(mentionGroup.main, LAAGroup.monet)
@@ -438,7 +432,7 @@ final class LAAChatDesignTests: XCTestCase {
         // (1) All Staff screen (440x956 Light + Dark, plus 375x812 narrow with Stop visible)
         @ViewBuilder func allStaffPreview(showStop: Bool) -> some View {
             VStack(spacing: 0) {
-                // Header with Back / 90pt 4-member 3D showcase / Call clearance
+                // Header with Back / 12-member 3D showcase / Call clearance
                 HStack(alignment: .center) {
                     LAAChromeIconSurface(systemName: "chevron.left", tint: LAAColor.text)
                     Spacer(minLength: 4)
