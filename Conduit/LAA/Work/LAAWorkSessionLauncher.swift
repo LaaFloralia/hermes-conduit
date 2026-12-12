@@ -360,36 +360,40 @@ struct LAAWorkSessionLauncher: View {
         }
     }
 
-    /// Editorial 180pt request editor mirroring `LAAWorkProjectEditor`'s
-    /// `共通指示` section while preserving IME-safe input and full-editor controls.
+    private var requestEditor: some View {
+        ZStack(alignment: .topLeading) {
+            if prompt.isEmpty {
+                Text(verbatim: "Request")
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .padding(.horizontal, LAASpacing.x1)
+                    .padding(.vertical, LAASpacing.x2)
+                    .allowsHitTesting(false)
+            }
+            ComposerPasteTextView(
+                text: $prompt,
+                isFocused: $promptFocused,
+                measuredHeight: $promptHeight,
+                enabled: !starting && !resolving && !drafts.persistenceFailed,
+                onPastedImage: { addPicture($0.data) },
+                onPastedImageError: { _ in error = "画像を追加できません。" },
+                editorIdentity: promptEditorIdentity,
+                inputTextSize: ChatTypography.inputSize(rawValue: inputSize),
+                programmaticRevision: revision,
+                returnKeySends: returnKeySends,
+                canSubmitFromReturn: canStart,
+                onSubmitFromReturn: { submitFromReturn() }
+            )
+            .frame(height: max(2 * LAASpacing.minimumTouchTarget, promptHeight))
+            .accessibilityIdentifier("work.launch.composer.field")
+        }
+    }
+
+    /// Keep input and actions in one Form cell. A separate row below a 180pt
+    /// editor was not even materialised in a default Catalyst sheet.
     private var requestSection: some View {
         Section {
-            ZStack(alignment: .topLeading) {
-                if prompt.isEmpty {
-                    Text(verbatim: "Request")
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .padding(.horizontal, LAASpacing.x1)
-                        .padding(.vertical, LAASpacing.x2)
-                        .allowsHitTesting(false)
-                }
-                ComposerPasteTextView(
-                    text: $prompt,
-                    isFocused: $promptFocused,
-                    measuredHeight: $promptHeight,
-                    enabled: !starting && !resolving && !drafts.persistenceFailed,
-                    onPastedImage: { addPicture($0.data) },
-                    onPastedImageError: { _ in error = "画像を追加できません。" },
-                    editorIdentity: promptEditorIdentity,
-                    inputTextSize: ChatTypography.inputSize(rawValue: inputSize),
-                    programmaticRevision: revision,
-                    returnKeySends: returnKeySends,
-                    canSubmitFromReturn: canStart,
-                    onSubmitFromReturn: { submitFromReturn() }
-                )
-                .frame(height: max(180, promptHeight))
-                .accessibilityIdentifier("work.launch.composer.field")
-            }
             VStack(alignment: .leading, spacing: LAASpace.s8) {
+                requestEditor
                 picturesAndNotice
                 HStack(spacing: LAASpace.s8) {
                     photoButton
@@ -397,7 +401,6 @@ struct LAAWorkSessionLauncher: View {
                     startButton
                 }
             }
-            .listRowSeparator(.hidden, edges: .top)
         } header: {
             HStack(spacing: LAASpacing.x1) {
                 Text(verbatim: LAAWorkPresentation.japanese("依頼"))
