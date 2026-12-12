@@ -3,7 +3,7 @@
 // needs bounded recovery, is parked, or is active.
 import { parseSlip } from '../flow/parse.mjs';
 import { projectRequirements } from '../routes/project-requirements.mjs';
-import { collectPinnedSets, isDaemonWorkspaceId, isPinnedLabel } from './pin-guard.mjs';
+import { collectPinnedSets, isDaemonWorkspaceId, isManualSession, isPinnedLabel } from './pin-guard.mjs';
 
 export const CONTINUOUS_DIRECTIVE_RE = /\b(?:continuous(?:ly)?\s+(?:session|loop|run|mode|execution|monitoring|hunt|search|research|accumulation|operation|work|task)|mode\s*[:=]\s*continuous|continuous\s*[:=]\s*true|run\s+continuously|keep\s+running|keep[- _]open|until[- ]?(?:complete|completed|done|finished|resolved)|until\s+all\s+\S+(?:\s+\S+){0,3}\s+(?:complete|completed|done|finished)|24\s*\/\s*7|24x7|do\s+not\s+(?:auto[- ]?)?archive|never\s+(?:auto[- ]?)?archive|no[- _]auto[- _]archive|don'?t\s+stop\s+until|never\s+stop)\b|(?:24時間(?:RSI|稼働|運用|監視|探索|継続|本完遂)?|継続セッション|継続実行|継続運用|継続監視|継続探索|常時稼働|常駐稼働|完了まで継続|完遂まで|終わるまで継続|自動アーカイブ禁止|自動保管禁止|アーカイブ禁止|止めずに続け)/iu;
 const NEGATED_RESIDUAL_NOTE_RE = /残件(?:は|も)?(?:なし|ゼロ|0件?|ありません)|問題(?:は|も)?(?:なし|ありません)|エラー(?:は|も)?(?:なし|ゼロ|0件?)|未確認(?:は|も)?(?:なし|0件?)|ブロッカー(?:は)?なし|\bno\s+(?:residuals?|blockers?|caveats?|issues?|errors?)\b/giu;
@@ -64,7 +64,7 @@ export function sessionDisposition(session, ctx = {}) {
   if (isPinnedLabel(session.labels) || session.labels?.['laa.owner'] || ctx.isWorkspacePinned || ctx.hasPinnedDescendant) {
     blockers.push('pinned');
   }
-  const ownerDevice = String(session.createdBy ?? '').startsWith('dev_');
+  const ownerDevice = isManualSession(session);
   if (isContinuousSessionRow(session, ctx.extraContinuousTexts ?? [])) blockers.push('continuous');
   if (ctx.hasOpenDecision) blockers.push('open_decision');
   if (ctx.hasUnackedInbox) blockers.push('unacked_inbox');

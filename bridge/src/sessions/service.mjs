@@ -37,7 +37,7 @@ import { ownerText, readConversation } from './history.mjs';
 import { readFirstPrompt } from './first-prompt.mjs';
 import { settleLocalImages } from './local-images.mjs';
 import { daemonSessionID, snapshot } from './daemon.mjs';
-import { PIN_LABEL, collectPinnedSets, hasPinnedInTree, isPinnedLabel } from './pin-guard.mjs';
+import { PIN_LABEL, collectPinnedSets, hasPinnedInTree, isManualSession, isPinnedLabel } from './pin-guard.mjs';
 import { pendingChanged } from './store.mjs';
 import { KEEP_SENT, MAX_ATTEMPTS, MAX_QUEUED, nextQueued, outboxEntries, queuedEntries, readiness as outboxReadiness } from './outbox.mjs';
 import { fastAvailable, fastValue } from './features.mjs';
@@ -554,6 +554,7 @@ export function createSessionService({
       updatedAt: new Date(now()).toISOString(),
       observedAt: null,
       createdBy: deviceId ?? null,
+      manualSession: Boolean(owner && !parentId && !flow && !resumedFrom && !/^orch-/.test(requestId)),
     };
 
     const stored = sessionStore.create({
@@ -1625,7 +1626,7 @@ export function createSessionService({
     const { pinnedWorkspaceIds, pinnedAgentIds } = collectPinnedSets(allRows);
     const archiving = archived !== undefined && Boolean(existing.archivedAt || existing.daemonArchivedAt) !== archived;
     const tree = archived === true ? sessionTree(existing) : [existing];
-    const manualRows = tree.filter((row) => !row.parentId && String(row.createdBy ?? '').startsWith('dev_'));
+    const manualRows = tree.filter(isManualSession);
     if (archived === true && !owner && manualRows.length) {
       throw conflict('owner_session', 'a manually created New Session stays open after review');
     }

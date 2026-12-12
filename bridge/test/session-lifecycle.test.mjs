@@ -30,6 +30,11 @@ test('sessionDisposition: never archives on self-report, continuous, residual, o
   for (const changes of [{ favorite: true }, { queued: 1 }, { phase: 'waiting_capacity' }, { pending: { count: 1 } }]) {
     assert.equal(sessionDisposition({ ...manual, ...changes }, reviewed).action, 'keep');
   }
+  for (const requestId of ['task-123', 'orch-123']) {
+    assert.equal(sessionDisposition({ ...manual, requestId }, reviewed).action, 'archive');
+  }
+  assert.equal(sessionDisposition({ ...manual, manualSession: false }, reviewed).action, 'archive');
+  assert.equal(sessionDisposition({ ...base, manualSession: true }, reviewed).action, 'keep');
   const verified = sessionDisposition(base, reviewed);
   assert.equal(verified.action, 'archive');
   assert.equal(verified.reason, 'verified_closure');
