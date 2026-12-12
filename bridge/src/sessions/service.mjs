@@ -1344,9 +1344,10 @@ export function createSessionService({
   /// turn is then interrupted (or delivered with immediate interrupt on adapters
   /// that handle interruption in `send`) and marked sent at once. The stable
   /// message id keeps a retry from delivering it twice.
-  async function sendNow(id, { messageId, text, source = null }) {
+  async function sendNow(id, { messageId, text, source = null }, status) {
     let session = enqueue(id, { messageId, text, reason: 'interrupt', source });
-    if (daemon || typeof adapter?.interrupt === 'function') {
+    // Work's atomic send preserves its queue. Explicit stop is a different operation.
+    if (daemon ? status?.engine !== 'laa-work' : typeof adapter?.interrupt === 'function') {
       try {
         await interruptSession(id, { protectDecision: true });
       } catch (err) {
@@ -1424,7 +1425,7 @@ export function createSessionService({
       }
       if (state === 'working') {
         queuedSessions.add(id);
-        return sendNow(id, { messageId, text, source: effectiveSource });
+        return sendNow(id, { messageId, text, source: effectiveSource }, before.status);
       }
       try {
         await deliver(current, { id: messageId, text, source: effectiveSource }, { force: true });
@@ -1436,7 +1437,7 @@ export function createSessionService({
         }
         if (err instanceof BridgeError && err.code === 'session_busy') {
           queuedSessions.add(id);
-          return sendNow(id, { messageId, text, source: effectiveSource });
+          return sendNow(id, { messageId, text, source: effectiveSource }, before.status);
         }
         if (daemon && err instanceof BridgeError && err.code === 'paseo_unavailable') {
           queuedSessions.add(id);
@@ -1459,7 +1460,7 @@ export function createSessionService({
       throw conflict('pending_decision_requires_reply', 'answer the pending decision first');
     }
     if (state === 'working') {
-      return sendNow(id, { messageId, text, source: effectiveSource });
+      return sendNow(id, { messageId, text, source: effectiveSource }, before.status);
     }
     // The Work engine is down or draining (a restart): hold the message on the
     // Mac and deliver it when the engine answers, instead of a 503 that left
@@ -1482,7 +1483,7 @@ export function createSessionService({
       }
       // The turn started between the read and the send: interrupt and deliver immediately.
       if (err instanceof BridgeError && err.code === 'session_busy') {
-        return sendNow(id, { messageId, text, source: effectiveSource });
+        return sendNow(id, { messageId, text, source: effectiveSource }, before.status);
       }
       if (daemon && err instanceof BridgeError && err.code === 'paseo_unavailable') {
         return { session: enqueue(id, { messageId, text, reason: 'engine_unreachable', source: effectiveSource }), queued: true };

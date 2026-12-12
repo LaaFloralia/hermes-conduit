@@ -248,7 +248,7 @@ test('answer: fixed Japanese text, stable message id, readback, device replay, c
   const a = await f.service.answer({ id: r.id, deviceId: 'phone', body });
   assert.equal(a.decision.delivery.state, 'delivered');
   assert.equal(a.decision.answer.deviceId, 'phone');
-  assert.deepEqual(f.sent, [{ id: 'agent-1', messageId: `${r.id}:answer:1`, queue: true, text: `【判断ボードの回答】${r.id}「公開日を決める」\n選択: 来週\n補足: お願いします\n（社長が判断ボードで選びました。この判断で作業を続けてください。）` }]);
+  assert.deepEqual(f.sent, [{ id: 'agent-1', messageId: `${r.id}:answer:1`, queue: true, force: false, text: `【判断ボードの回答】${r.id}「公開日を決める」\n選択: 来週\n補足: お願いします\n（社長が判断ボードで選びました。この判断で作業を続けてください。）` }]);
   assert.deepEqual(await f.service.answer({ id: r.id, deviceId: 'phone', body }), a);
   assert.equal(f.sent.length, 1);
   await assert.rejects(f.service.answer({ id: r.id, deviceId: 'phone', body: { ...body, optionIndex: 1 } }), code('decision_request_conflict'));

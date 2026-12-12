@@ -84,6 +84,7 @@ test('force-send delivers immediately on both Paseo and Work engine sessions; fo
   // Default force-send on Work engine interrupts & delivers with interrupt: true.
   assert.deepEqual(await f.daemon.send('parent', { text: '即時', messageId: 'm-now' }), { queued: false });
   assert.equal(f.calls.at(-1)[3].interrupt, true);
+  assert.equal(f.calls.filter((c) => c[0] === 'cancel').length, 1, 'only legacy Paseo required cancel');
   assert.equal((await f.daemon.status('parent')).engine, 'laa-work');
   f.rows[0].pendingPermissions = [{ id: 'p1' }];
   await assert.rejects(f.daemon.send('parent', { text: '回答', messageId: 'm-r', queue: true }), { code: 'pending_decision_requires_reply' });
@@ -1052,6 +1053,29 @@ test('omitted, "now", and legacy "queue" sends all interrupt the running turn an
   assert.equal(sends().filter((c) => c[2] === '今すぐ').length, 1);
   assert.equal(f.calls.filter((c) => c[0] === 'cancel').length, 3);
   await assert.rejects(service.sendMessage({ id, key: 'bad', body: { message: 'x', delivery: 'later' } }), { code: 'payload_invalid' });
+});
+
+test('Work keeps eight accepted messages across a decision answer, an immediate follow-up and a retry', async (t) => {
+  const { f, service, sends } = outageFixture(t, 'work-preserve-queue-');
+  const pending = Array.from({ length: 8 }, (_, i) => `queued-${i}`);
+  const original = [...pending];
+  Object.assign(f.rows[0], { engine: 'laa-work', activeTurn: true, queued: pending.length });
+  f.client.cancelAgent = async () => { pending.length = 0; };
+  f.client.sendMessage = async (id, text, opts) => {
+    f.calls.push(['send', id, text, opts]);
+    if (opts.interrupt) pending.unshift(opts.messageId);
+    else pending.push(opts.messageId);
+    return { queued: !opts.interrupt };
+  };
+  await service.syncDaemon();
+  const answer = await f.daemon.send('parent', { text: '回答', messageId: 'decision-1', queue: true, force: false });
+  assert.equal(answer.queued, true);
+  assert.deepEqual(pending, [...original, 'decision-1']);
+  const request = { id: daemonSessionID('parent'), key: 'k1', body: { message: '追加', messageId: 'follow-up', delivery: 'now' } };
+  assert.equal((await service.sendMessage(request)).queued, false);
+  assert.equal((await service.sendMessage(request)).queued, false);
+  assert.deepEqual(pending, ['follow-up', ...original, 'decision-1']);
+  assert.equal(sends().length, 2);
 });
 
 test('a "now" send whose interruption is not confirmed stays held, never lost', async (t) => {
