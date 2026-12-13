@@ -48,7 +48,7 @@ struct LAAWorkReviewer: View {
 
     var body: some View {
         Button { showingActivity = true } label: {
-            HStack(spacing: compact ? LAASpace.s6 : LAASpace.s8) {
+            HStack(spacing: compact ? LAASpace.s4 : LAASpace.s8) {
                 LAAStaffThinkingBadge(profile: "laa-reviewer", size: compact ? 20 : 24)
                 Text(verbatim: LAAStaff.reviewer.name)
                     .laaTextStyle(compact ? .secondary : .body)

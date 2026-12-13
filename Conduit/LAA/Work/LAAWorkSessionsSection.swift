@@ -205,7 +205,7 @@ struct LAAWorkSessionsSection: View {
     }
 
     private var sessionsHeader: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s2) {
+        VStack(alignment: .leading, spacing: LAASpace.s4) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: LAASpace.s8) {
                     viewPicker

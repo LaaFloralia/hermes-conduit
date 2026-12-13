@@ -333,14 +333,14 @@ struct LAAWorkDesktopSessionsView: View {
                                 Spacer(minLength: LAASpace.s8)
                                 LAAWorkReviewer(tally: LAAWorkReviewerTally(sessions: sessions), compact: true, inline: true)
                             }
-                            VStack(alignment: .leading, spacing: LAASpace.s2) {
+                            VStack(alignment: .leading, spacing: LAASpace.s4) {
                                 LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: sessions), compact: true)
                                 LAAWorkReviewer(tally: LAAWorkReviewerTally(sessions: sessions), compact: true)
                             }
                         }
                     } else if showArchived && hasLoaded,
                               let total = LAAWorkRecentArchive.resolvedTotal(reported: archivedTotalCount, loadedCount: sessions.count) {
-                        HStack(spacing: LAASpace.s6) {
+                        HStack(spacing: LAASpace.s8) {
                             Text(verbatim: LAACopy.WorkTab.archived)
                                 .laaTextStyle(.secondary).fontWeight(.medium).foregroundStyle(LAAColor.text)
                             Text(verbatim: total.formatted())
