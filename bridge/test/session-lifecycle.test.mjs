@@ -190,6 +190,7 @@ test('continuous directive filter avoids prose false positives while keeping rea
     'Evaluate failure/rate-limit behavior, and 24h single-slot continuous run constraints.',
     '欠測、未来情報、二重集計、乾式試験と常駐稼働の混同がないこと。',
     'Target 2-3 essential entries/day from broad multi-asset + 24/7 crypto without loosening EV/cost gates.',
+    'Verify all 3 accounts are covered by active periodic or continuous monitoring without spamming noise.',
   ]) {
     const disp = sessionDisposition({ ...base, initialInstruction: { text: initText } }, reviewed);
     assert.equal(disp.action, 'archive', `false positive on: ${initText}`);
