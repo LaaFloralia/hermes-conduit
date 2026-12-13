@@ -5,6 +5,27 @@ import XCTest
 
 @MainActor
 final class LAAUsageStateTests: XCTestCase {
+    func testHistoricalTokensKeepMissingUsageAndUnplacedSpansDistinct() throws {
+        let payload = #"""
+        {"status":"ready","asOf":1793491200,"providers":[{"id":"googlePro","usage":null}],
+         "total":{"total":12345678901,"input":12345678000,"output":901,"cacheRead":500,
+                  "first":"2026-05-17","display":"123.46億トークン"},
+         "unplaced":{"week":100,"month":10,"year":0},"periods":{"week":[],"month":[],"year":[]}}
+        """#
+        let snapshot = try JSONDecoder().decode(LAATokenHistory.self, from: Data(payload.utf8))
+        XCTAssertNil(snapshot.providers?.first?.usage)
+        XCTAssertEqual(snapshot.providers?.first?.name, "Google AI Pro")
+        XCTAssertEqual(snapshot.total?.number, "123.46億")
+        XCTAssertEqual(snapshot.total?.total, 12_345_678_901)
+        XCTAssertEqual(snapshot.unplaced?[.week], 100)
+        XCTAssertEqual(snapshot.unplaced?[.month], 10)
+        XCTAssertEqual(snapshot.unplaced?[.year], 0)
+        XCTAssertEqual(LAATokenHistory.Interval.month.label("2026-12-01"), "2026/12")
+        XCTAssertEqual(LAATokenHistory.Interval.year.label("2026-01-01"), "2026")
+        let cold = try JSONDecoder().decode(LAATokenHistory.self, from: Data(#"{"status":"building"}"#.utf8))
+        XCTAssertNil(cold.total)
+    }
+
     private func item(_ json: String) throws -> LAAUsageItem {
         try JSONDecoder().decode(LAAUsageItem.self, from: Data(json.utf8))
     }
