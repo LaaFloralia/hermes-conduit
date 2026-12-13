@@ -9,7 +9,7 @@ import { parseVerdict } from '../src/flow/parse.mjs';
 import { createFlowPipeline } from '../src/flow/pipeline.mjs';
 import { createFlowRequirements } from '../src/flow/requirements.mjs';
 import { createFlowStore } from '../src/flow/store.mjs';
-import { evaluateVerificationStages, formatMultiStageGuidance, modelFamily, selectVerifierRoute } from '../src/flow/verify-stages.mjs';
+import { candidateHash, evaluateVerificationStages, formatMultiStageGuidance, modelFamily, selectVerifierRoute } from '../src/flow/verify-stages.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
 import { projectRequirements } from '../src/routes/project-requirements.mjs';
 import { createDecisionStore } from '../src/decisions/store.mjs';
@@ -24,6 +24,16 @@ const ROSTER = `roles:
     name: Ada
     company: { seat: member, work: [implementation], lens: "実現性" }
 `;
+
+test('candidate proof prefers the full artifact over a branch date, build or abbreviation', () => {
+  const sha = 'd33c0e9eadf33b8fd0d3a78286e2d139362a6b43';
+  const digest = createHash('sha256').update('fixture').digest('hex');
+  assert.equal(candidateHash(`rev-parse laa/topic-20261213=${sha} (contentHash=${digest})`), sha);
+  assert.equal(candidateHash(`base abc1234, artifact ${digest}`), digest);
+  assert.equal(candidateHash('build 2612131234, tests 7/7'), null);
+  assert.equal(candidateHash('branch-20261213: diff abc1234'), 'abc1234');
+  assert.equal(candidateHash('release branch-20261213'), null);
+});
 
 function dirFor(t) {
   const dir = mkdtempSync(join(tmpdir(), 'flow-verify-stages-'));

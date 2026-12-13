@@ -988,7 +988,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       && !flow.packages.some((p) => p.after?.includes(target.id)) ? target : null;
   }
 
-  const candidateRef = ({ id, candidate }) => ({ id, hash: candidate.hash ?? candidateHash(candidate.evidence) });
+  // Re-derive from the checked receipt, including legacy rows that captured
+  // a numeric branch suffix. Do not rewrite its historical evidence or hash.
+  const candidateRef = ({ id, candidate }) => ({ id, hash: candidateHash(candidate.evidence) });
 
   function currentCandidate(flow, pkg, target, pins) {
     const c = pkg.candidate;
@@ -1878,7 +1880,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       }
       assertOwnerApprovalUnlocked(requirement);
       const checked = new Set((verdict.stages?.stage2?.checkedItems ?? []).map((item) => item.item ?? item));
-      if (inputs.map(candidateRef).some(({ id, hash }) => !checked.has(`${id}@${hash}`))) {
+      if (inputs.map(candidateRef).some(({ id, hash }) => !hash || !checked.has(`${id}@${hash}`))) {
         throw new BridgeError(422, 'candidate_inputs_unchecked', 'include each verified id@hash in stage2.checkedItems');
       }
     }
