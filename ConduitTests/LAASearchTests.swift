@@ -212,6 +212,110 @@ final class LAASearchTests: XCTestCase {
     }
 
     @MainActor
+    func testSpotlightRemoteFetchCoordinatorCoalescesConcurrentAndShortIntervalCalls() async {
+        let coordinator = LAASpotlightRemoteFetchCoordinator()
+        let key1 = LAASpotlightRemoteFetchCoordinator.Key(deviceID: "dev_iphone", bridgeRevision: 1)
+        let key2 = LAASpotlightRemoteFetchCoordinator.Key(deviceID: "dev_iphone", bridgeRevision: 2)
+        let sample = [
+            LAASearchResultItem(id: "task:1", domain: .task, title: "Task", subtitle: "Linear", snippet: "", ref: "T1", link: "laa://work/tasks/1", updatedAt: nil, localOnly: false, restricted: false, score: 1)
+        ]
+
+        var clock = Date(timeIntervalSince1970: 1_797_100_000)
+        var loadCount = 0
+        var indexedCount = 0
+        var releaseFirstLoad: CheckedContinuation<[LAASearchResultItem], Error>?
+
+        let firstTask = Task { @MainActor in
+            await coordinator.fetch(
+                key: key1,
+                now: { clock },
+                load: {
+                    loadCount += 1
+                    return try await withCheckedThrowingContinuation { cont in
+                        releaseFirstLoad = cont
+                    }
+                },
+                onFetched: { _ in
+                    await MainActor.run { indexedCount += 1 }
+                }
+            )
+        }
+
+        // Let the first request enter `load` before cancelling caller 1 and starting caller 2.
+        while releaseFirstLoad == nil { await Task.yield() }
+        XCTAssertEqual(loadCount, 1)
+
+        // Simulates SwiftUI `.task(id:)` cancelling caller 1 mid-request and immediately re-triggering caller 2.
+        firstTask.cancel()
+        let secondTask = Task { @MainActor in
+            await coordinator.fetch(
+                key: key1,
+                now: { clock },
+                load: {
+                    loadCount += 1
+                    return sample
+                }
+            )
+        }
+        await Task.yield()
+        XCTAssertEqual(loadCount, 1, "In-flight /v1/search/spotlight must not fire a duplicate request")
+
+        releaseFirstLoad?.resume(returning: sample)
+        let firstOutcome = await firstTask.value
+        let secondOutcome = await secondTask.value
+        XCTAssertEqual(firstOutcome, .fetched(sample))
+        XCTAssertEqual(secondOutcome, .joinedInFlight(sample))
+        XCTAssertEqual(loadCount, 1)
+        XCTAssertEqual(indexedCount, 1)
+
+        // Immediate follow-up calls within successCooldown (30 s) are throttled.
+        clock = clock.addingTimeInterval(0.033)
+        let burstOutcome = await coordinator.fetch(key: key1, now: { clock }, load: { loadCount += 1; return sample })
+        XCTAssertEqual(burstOutcome, .throttled)
+        XCTAssertEqual(loadCount, 1)
+
+        clock = clock.addingTimeInterval(29.5)
+        let stillCoolingOutcome = await coordinator.fetch(key: key1, now: { clock }, load: { loadCount += 1; return sample })
+        XCTAssertEqual(stillCoolingOutcome, .throttled)
+        XCTAssertEqual(loadCount, 1)
+
+        // Once 30 s elapse, a fresh fetch runs.
+        clock = clock.addingTimeInterval(1.0)
+        let afterCooldownOutcome = await coordinator.fetch(key: key1, now: { clock }, load: { loadCount += 1; return sample })
+        XCTAssertEqual(afterCooldownOutcome, .fetched(sample))
+        XCTAssertEqual(loadCount, 2)
+
+        // Bridge revision change bypasses cooldown immediately.
+        clock = clock.addingTimeInterval(0.5)
+        let newRevisionOutcome = await coordinator.fetch(key: key2, now: { clock }, load: { loadCount += 1; return sample })
+        XCTAssertEqual(newRevisionOutcome, .fetched(sample))
+        XCTAssertEqual(loadCount, 3)
+
+        // Failed fetch applies failureCooldown (10 s) and allows retry afterward.
+        let key3 = LAASpotlightRemoteFetchCoordinator.Key(deviceID: "dev_iphone", bridgeRevision: 3)
+        struct TestError: Error {}
+        let failedOutcome = await coordinator.fetch(key: key3, now: { clock }, load: { loadCount += 1; throw TestError() })
+        XCTAssertEqual(failedOutcome, .failed)
+        XCTAssertEqual(loadCount, 4)
+
+        clock = clock.addingTimeInterval(5.0)
+        let throttledAfterFail = await coordinator.fetch(key: key3, now: { clock }, load: { loadCount += 1; return sample })
+        XCTAssertEqual(throttledAfterFail, .throttled)
+        XCTAssertEqual(loadCount, 4)
+
+        clock = clock.addingTimeInterval(5.5)
+        let retryOutcome = await coordinator.fetch(key: key3, now: { clock }, load: { loadCount += 1; return sample })
+        XCTAssertEqual(retryOutcome, .fetched(sample))
+        XCTAssertEqual(loadCount, 5)
+
+        // Resetting clears cooldown immediately.
+        coordinator.reset()
+        let resetOutcome = await coordinator.fetch(key: key3, now: { clock }, load: { loadCount += 1; return sample })
+        XCTAssertEqual(resetOutcome, .fetched(sample))
+        XCTAssertEqual(loadCount, 6)
+    }
+
+    @MainActor
     func testRouterPresentsSearchAndStoresTaskTarget() {
         let router = LAASearchRouter()
         var tabs: [LAATab] = []

@@ -78,6 +78,98 @@ struct LAASpotlightChangeTracker: Equatable, Sendable {
     }
 }
 
+/// Coalesces concurrent and short-interval `/v1/search/spotlight` fetches
+/// across SwiftUI `.task(id:)` cancellations, foreground bounces, and shell
+/// rebuilds so the Bridge never receives duplicate Spotlight bursts.
+@MainActor
+final class LAASpotlightRemoteFetchCoordinator {
+    struct Key: Equatable, Sendable {
+        let deviceID: String
+        let bridgeRevision: Int
+    }
+
+    enum Outcome: Equatable, Sendable {
+        case fetched([LAASearchResultItem])
+        case joinedInFlight([LAASearchResultItem])
+        case throttled
+        case failed
+    }
+
+    static let successCooldown: TimeInterval = LAASpotlightSyncGate.countChangeCooldown
+    static let failureCooldown: TimeInterval = 10.0
+
+    private var inFlightKey: Key?
+    private var inFlightTask: Task<[LAASearchResultItem]?, Never>?
+    private var lastCompletedKey: Key?
+    private var lastCompletedAt: Date?
+    private var lastCompletedSucceeded = false
+
+    func shouldSkipFetch(for key: Key, now: Date) -> Bool {
+        guard lastCompletedKey == key, let lastAt = lastCompletedAt else { return false }
+        let cooldown = lastCompletedSucceeded ? Self.successCooldown : Self.failureCooldown
+        let elapsed = now.timeIntervalSince(lastAt)
+        return !(elapsed < 0) && elapsed < cooldown
+    }
+
+    func fetch(
+        key: Key,
+        now: @escaping @MainActor () -> Date = Date.init,
+        load: @escaping @MainActor () async throws -> [LAASearchResultItem],
+        onFetched: (@Sendable ([LAASearchResultItem]) async -> Void)? = nil
+    ) async -> Outcome {
+        if inFlightKey == key, let existing = inFlightTask {
+            if let items = await existing.value {
+                return .joinedInFlight(items)
+            }
+            return .failed
+        }
+        if let existing = inFlightTask, inFlightKey != key {
+            existing.cancel()
+            inFlightTask = nil
+            inFlightKey = nil
+        }
+        if shouldSkipFetch(for: key, now: now()) {
+            return .throttled
+        }
+        inFlightKey = key
+        let task = Task<[LAASearchResultItem]?, Never> { [weak self] in
+            let fetched: [LAASearchResultItem]?
+            do {
+                fetched = try await load()
+            } catch {
+                fetched = nil
+            }
+            guard !Task.isCancelled else { return nil }
+            if let items = fetched, let onFetched {
+                await onFetched(items)
+            }
+            guard !Task.isCancelled else { return nil }
+            if let self, self.inFlightKey == key {
+                self.inFlightKey = nil
+                self.inFlightTask = nil
+                self.lastCompletedKey = key
+                self.lastCompletedAt = now()
+                self.lastCompletedSucceeded = fetched != nil
+            }
+            return fetched
+        }
+        inFlightTask = task
+        if let items = await task.value {
+            return .fetched(items)
+        }
+        return .failed
+    }
+
+    func reset() {
+        inFlightTask?.cancel()
+        inFlightTask = nil
+        inFlightKey = nil
+        lastCompletedKey = nil
+        lastCompletedAt = nil
+        lastCompletedSucceeded = false
+    }
+}
+
 /// Owner-controlled Core Spotlight registration. Brain notes marked local-only
 /// contribute title and path only; their body never leaves the app database.
 enum LAASpotlightIndexer {
@@ -87,6 +179,7 @@ enum LAASpotlightIndexer {
     nonisolated(unsafe) private static let isoDateFormatter = ISO8601DateFormatter()
     private static let trackerLock = NSLock()
     nonisolated(unsafe) private static var changeTracker = LAASpotlightChangeTracker()
+    @MainActor private static let remoteFetchCoordinator = LAASpotlightRemoteFetchCoordinator()
 
     static func isEnabled() -> Bool {
         UserDefaults.standard.object(forKey: systemIndexingEnabledKey) as? Bool ?? true
@@ -96,6 +189,7 @@ enum LAASpotlightIndexer {
         UserDefaults.standard.set(enabled, forKey: systemIndexingEnabledKey)
         guard !enabled else { return }
         resetChangeTracker()
+        Task { @MainActor in remoteFetchCoordinator.reset() }
         CSSearchableIndex.default().deleteAllSearchableItems { _ in }
         LAASearchEntityCache.clear()
     }
@@ -230,7 +324,10 @@ enum LAASpotlightIndexer {
 
     static func clearSyncedIdentifiers(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: indexedIDsKey)
-        if defaults === UserDefaults.standard { resetChangeTracker() }
+        if defaults === UserDefaults.standard {
+            resetChangeTracker()
+            Task { @MainActor in remoteFetchCoordinator.reset() }
+        }
     }
 
     @MainActor
@@ -260,13 +357,24 @@ enum LAASpotlightIndexer {
         }
 
         guard !Task.isCancelled, bridge.status == .paired else { return }
-        // `bridge.read` already unwraps the Bridge's `{data, requestId}` envelope.
-        guard let payload: LAASpotlightSyncPayload = try? await bridge.read("/v1/search/spotlight?limit=150") else { return }
-        guard !Task.isCancelled else { return }
-        let remoteItems = payload.items
-        await runOffMain {
-            await indexRemoteItems(remoteItems)
-        }
+        let fetchKey = LAASpotlightRemoteFetchCoordinator.Key(
+            deviceID: bridge.deviceID ?? bridge.address,
+            bridgeRevision: bridge.revision
+        )
+        _ = await remoteFetchCoordinator.fetch(
+            key: fetchKey,
+            load: {
+                // `bridge.read` already unwraps the Bridge's `{data, requestId}` envelope.
+                let payload: LAASpotlightSyncPayload = try await bridge.read("/v1/search/spotlight?limit=150")
+                return payload.items
+            },
+            onFetched: { remoteItems in
+                guard isEnabled() else { return }
+                await runOffMain {
+                    await indexRemoteItems(remoteItems)
+                }
+            }
+        )
     }
 
     private static func runOffMain(_ work: @escaping @Sendable () async -> Void) async {
