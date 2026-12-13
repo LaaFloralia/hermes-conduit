@@ -16,7 +16,7 @@ struct LAAAppShell: View {
     @ObservedObject private var dailyRequest = LAABrainDailyRequest.shared
     @ObservedObject var employeeCalls: LAAEmployeeCallCoordinator
     @State private var selectedTab: LAATab = LAATab.launched ?? .chats
-    @State private var showUsage = false
+    @State private var usagePresentation: LAAUsagePresentation?
     @State private var settingsCardOpen = false
     @ObservedObject private var tabBarVisibility = LAATabBarVisibility.shared
     @AppStorage(LAAWatchAmbientSource.decisionCountKey) private var decisionCount = 0
@@ -98,14 +98,12 @@ struct LAAAppShell: View {
             }
             .onChange(of: appState.laaWidgetUsagePending, initial: true) { _, pending in
                 guard pending else { return }
-                showUsage = true
+                usagePresentation = LAAUsagePresentation(source: nil)
                 appState.laaWidgetUsagePending = false
                 appState.requestSettingsDismissal()
             }
-            .sheet(isPresented: $showUsage) {
-                NavigationStack { LAAUsageView(state: usageState, isModalSheet: true).modifier(LAAUsageSheetClose()) }
-                    .environmentObject(bridge)
-                    .presentationDragIndicator(.visible)
+            .sheet(item: $usagePresentation) { presentation in
+                LAAUsageSheet(state: usageState, source: presentation.source).environmentObject(bridge)
             }
             .onChange(of: workLinkRequest.generation, initial: true) { _, _ in
                 if workLinkRequest.driveLink != nil {
@@ -364,7 +362,7 @@ struct LAAAppShell: View {
                 // settings button); a title here would repeat the "Chat"
                 // heading in the body.
                 LAAChatsView(appState: appState, showsGlassTabBar: !barHidden,
-                             onOpenUsage: { showUsage = true },
+                             onOpenUsage: { usagePresentation = $0 },
                              onOpenSearch: { searchRouter.present() })
                     .laaInteractivePopEnabled()
                     .navigationDestination(for: V2Route.self) { route in

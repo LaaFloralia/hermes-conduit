@@ -27,6 +27,7 @@ import { createFailureIndex, proposeImprovement } from './failure-index.mjs';
 import { detectStaffConflicts, parseDesign, parseSlip, parseVerdict } from './parse.mjs';
 import { advisorRepair, advisorTask, clipBytes, packageTask, reworkPrompt, staffPrompt, synthesizeDesign, verifyPrompt } from './prompts.mjs';
 import { mergeAcceptance } from './requirements.mjs';
+import { reconcileCheckedReturns, returnTarget } from './closure.mjs';
 import { routePackageProfile } from './routing.mjs';
 import { isFixedWorkProfile } from '../sessions/assignment.mjs';
 import { pickStaff, readRoster } from './staffing.mjs';
@@ -304,7 +305,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       }
       if (tree.some((child) => child !== row && !child.archivedAt && isSessionBusy(child))) return false;
     }
-    if (!afterStop && isSessionBusy(row)) return false;
+    // A stop request (or a stale stopped package) is never proof of idle.
+    if (isSessionBusy(row) || row.paused || row.pausedAt || row.stopRequestedAt
+      || ['paused', 'stop_unconfirmed'].includes(row.phase)) return false;
     if (decisions?.hasOpen?.(row)) return false;
     if (pendingSessionIds && pendingSessionIds.has(sessionId)) return false;
     if (requireCompleteGate || checkSlipIfPresent) {
@@ -1571,9 +1574,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const flow = event.flowId ? flows.get(event.flowId) : null;
     const pkg = flow && event.packageId ? flow.packages.find((item) => item.id === event.packageId) ?? null : null;
     const linkedFollowups = linkedFollowupsFor(event, session);
-    const fallbackTarget = linkedFollowups.find((fup) => fup?.target?.projectId && fup?.target?.requirementId)?.target ?? null;
-    const projectId = event.projectId ?? session?.projectId ?? fallbackTarget?.projectId ?? null;
-    const requirementId = event.requirementId ?? fallbackTarget?.requirementId ?? null;
+    const { projectId, requirementId } = returnTarget(event, session, linkedFollowups);
     const requirement = requirementId && projectId ? requirements.get(projectId, requirementId) : null;
     let lastMessage = null, unavailable = null;
     if (session && event.kind.startsWith('session.')) {
@@ -1650,9 +1651,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const pkg = flow && event.packageId ? flow.packages.find((item) => item.id === event.packageId) ?? null : null;
     const session = event.sessionId ? sessionStore.get(event.sessionId) : null;
     const linkedFollowups = linkedFollowupsFor(event, session);
-    const fallbackTarget = linkedFollowups.find((fup) => fup?.target?.projectId && fup?.target?.requirementId)?.target ?? null;
-    const projectId = event.projectId ?? session?.projectId ?? fallbackTarget?.projectId ?? null;
-    const requirementId = event.requirementId ?? fallbackTarget?.requirementId ?? null;
+    const { projectId, requirementId } = returnTarget(event, session, linkedFollowups);
     const requirement = requirementId && projectId ? requirements.get(projectId, requirementId) : null;
     const isSession = event.kind.startsWith('session.');
     const merged = () => {
@@ -1838,6 +1837,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (verifierActor === 'reviewer' && linkedFollowups.length && typeof followupStore?.recordIndependentVerification === 'function') {
         const remSid = session?.delegate?.sessionId ?? session?.id ?? null;
         for (const fup of linkedFollowups) {
+          if (fup.target?.requirementId && fup.target.requirementId !== requirementId) continue;
           try {
             followupStore.recordIndependentVerification(fup.id, {
               verifiedBy: 'reviewer',
@@ -2234,12 +2234,20 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   }
 
   let ticking = null;
+  let lastClosureAt = -Infinity;
   function tick() {
     ticking ??= (async () => {
       try { scan(); } catch (error) { report('monet_inbox_scan_failed', { code: codeOf(error) }); }
       try { reconcileStoppedPackages(); } catch (error) { report('flow_reconcile_stopped_failed', { code: codeOf(error) }); }
       try { withdrawSettled(); } catch (error) { report('decision_flow_settled_failed', { code: codeOf(error) }); }
       await consume();
+      if (followupStore?.intakeState && decisions?.hasOpen && now() - lastClosureAt >= 60_000) {
+        lastClosureAt = now();
+        try {
+          const ids = reconcileCheckedReturns({ projects, followupStore, sessionStore, inbox, decisions, now, apply: true });
+          if (ids.length) report('checked_returns_reconciled', { count: ids.length });
+        } catch (error) { report('checked_returns_retry', { code: codeOf(error) }); }
+      }
       for (const flow of flows.list({ open: true })) await run(flow.id);
       try { await reconcileOrphanFlowSessions(); } catch (error) { report('flow_orphan_archive_failed', { code: codeOf(error) }); }
     })().finally(() => { ticking = null; });

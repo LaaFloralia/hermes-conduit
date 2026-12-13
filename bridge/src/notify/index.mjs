@@ -86,6 +86,7 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
     if (isPolicyEnabled()) {
       const verdict = classifyAudience({
         kind,
+        topic: meta?.topic,
         category: meta?.category,
         impact: meta?.impact,
         allStaff: meta?.allStaff,
@@ -96,7 +97,7 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
     // A report's key is derived from its request, so a replay can never mint a second key.
     if (kind === REPORT && !(typeof meta?.projectId === 'string' && meta.projectId && typeof meta?.requestId === 'string' && meta.requestId
       && dedupeKey === `${REPORT}:${meta.projectId}:${meta.requestId}`)) return { delivered: false, reason: 'invalid_notification' };
-    const prefLevel = notificationLevel(kind, preferences);
+    const prefLevel = notificationLevel(kind, preferences, meta?.topic);
     if (prefLevel === 'off') return { delivered: false, reason: 'muted' };
     const level = requestedLevel === 'quiet' ? 'quiet' : prefLevel;
     if (author === 'agent' || kind === REPORT || kind === PROACTIVE) {
@@ -125,6 +126,7 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
         row: (s.pending ??= {})[key] ??= {
           event,
           kind,
+          ...(meta?.topic ? { topic: meta.topic } : {}),
           ...(meta?.category ? { category: meta.category } : {}),
           ...(meta?.allStaff === true ? { allStaff: true } : {}),
           ...(meta?.group ? { group: meta.group } : {}),
@@ -142,18 +144,20 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
     const rows = Object.entries(state.read().pending ?? {});
     for (const [key, item] of rows) {
       let kind = item.kind;
+      let topic = item.topic;
       let category = item.category;
       let allStaff = item.allStaff;
       let group = item.group;
       try {
         const parsed = JSON.parse(Buffer.from(item.event.session_id.slice(item.event.session_id.lastIndexOf('#') + 1), 'base64url').toString());
         kind ??= parsed.k;
+        topic ??= parsed.topic;
         category ??= parsed.category;
         allStaff ??= parsed.allStaff;
         group ??= parsed.group;
       } catch { /* Legacy queued links have no metadata. */ }
-      const blockedByPolicy = isPolicyEnabled() && !classifyAudience({ kind, category, allStaff, group }).notify;
-      if (blockedByPolicy || !mayDeliver(kind, item.event.session_id) || notificationLevel(kind, preferences) === 'off' || now() - item.queuedAt > 7 * 86400_000) {
+      const blockedByPolicy = isPolicyEnabled() && !classifyAudience({ kind, topic, category, allStaff, group }).notify;
+      if (blockedByPolicy || !mayDeliver(kind, item.event.session_id) || notificationLevel(kind, preferences, topic) === 'off' || now() - item.queuedAt > 7 * 86400_000) {
         state.mutate((s) => {
           // Delivery may have happened without an acknowledgement. Retire
           // old report keys even if their pending row is muted or expires.

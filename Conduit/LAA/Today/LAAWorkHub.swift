@@ -49,7 +49,7 @@ struct LAAWorkHub: View {
     @State private var decisionSection: DecisionSection = .decisions
     @State private var section: Section = .projects
     @State private var showPairing = false
-    @State private var showUsage = false
+    @State private var usagePresentation: LAAUsagePresentation?
     @State private var createID = 0
     @State private var refreshID = 0
     @State private var search = ""
@@ -171,7 +171,7 @@ struct LAAWorkHub: View {
         .laaSubTabEdgeSwipe(
             selection: Binding(get: { section }, set: select),
             items: Section.allCases,
-            enabled: bridge.status == .paired && !showPairing && !showUsage
+            enabled: bridge.status == .paired && !showPairing && usagePresentation == nil
         )
         .laaTheme(themeID)
         .background(LAAColor.background.ignoresSafeArea()).foregroundStyle(LAAColor.text)
@@ -243,13 +243,8 @@ struct LAAWorkHub: View {
         .task { await debugLaunch() }
         #endif
         .sheet(isPresented: $showPairing) { LAAPairingView().environmentObject(bridge) }
-        .sheet(isPresented: $showUsage) {
-            NavigationStack {
-                LAAUsageView(state: usageState, isModalSheet: true)
-                    .modifier(LAAUsageSheetClose())
-            }
-            .environmentObject(bridge)
-            .presentationDragIndicator(.visible)
+        .sheet(item: $usagePresentation) { presentation in
+            LAAUsageSheet(state: usageState, source: presentation.source).environmentObject(bridge)
         }
     }
 
@@ -264,7 +259,7 @@ struct LAAWorkHub: View {
 
     private var usageButton: some View {
         LAAUsageGaugeButton(usageState: usageState, identifier: "work.usage") {
-            showUsage = true
+            usagePresentation = $0
         }
     }
 

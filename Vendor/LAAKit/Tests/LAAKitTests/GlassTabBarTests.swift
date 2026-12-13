@@ -102,6 +102,51 @@ struct GlassTabBarTests {
         #expect(LAAGlassTabBarLayout.clampedCenterX(.infinity, count: count, itemWidth: item) == low)
     }
 
+    @Test func axisLocksUntilLiftAndRejectsAccidentalTabChanges() {
+        var pull = LAATabBarPull()
+        pull.update(CGSize(width: 3, height: -4), opening: true)
+        #expect(pull.axis == .pending)
+        pull.update(CGSize(width: 2, height: -15), opening: true)
+        #expect(pull.axis == .vertical)
+        #expect(!pull.commits(projectedDistance: 120))
+        pull.update(CGSize(width: 60, height: -32), opening: true)
+        #expect(pull.axis == .vertical)
+        #expect(pull.commits(projectedDistance: 64))
+        #expect(!pull.commits(projectedDistance: 8))
+        pull.update(CGSize(width: 60, height: 5), opening: true)
+        #expect(pull.axis == .vertical)
+        #expect(pull.progress(reduceMotion: false) == 0)
+        #expect(!pull.commits(projectedDistance: 50))
+
+        var scrub = LAATabBarPull()
+        scrub.update(CGSize(width: -12, height: -3), opening: true)
+        scrub.update(CGSize(width: -20, height: -100), opening: true)
+        #expect(scrub.axis == .horizontal)
+        #expect(!scrub.commits(projectedDistance: 150))
+        #expect(scrub.progress(reduceMotion: false) == 0)
+        #expect(scrub.stretch(velocity: 500, item: 60, reduceMotion: false) == 0.05)
+        #expect(scrub.stretch(velocity: -5_000, item: 60, reduceMotion: false) == 0.1)
+        #expect(scrub.stretch(velocity: 500, item: 60, reduceMotion: true) == 0)
+        #expect(scrub.stretch(velocity: .nan, item: 60, reduceMotion: false) == 0)
+        #expect(pull.stretch(velocity: 500, item: 60, reduceMotion: false) == 0)
+    }
+
+    @Test(arguments: [true, false]) func pullAndDismissAreSymmetricAndMotionIsOptional(opening: Bool) {
+        var pull = LAATabBarPull()
+        let sign: CGFloat = opening ? -1 : 1
+        pull.update(CGSize(width: 0, height: -sign * 50), opening: opening)
+        #expect(!pull.commits(projectedDistance: 100))
+        var previous = 0.0
+        for distance in [22.0, 44, 56, 120, 1_000] {
+            pull.update(CGSize(width: 0, height: sign * distance), opening: opening)
+            let progress = pull.progress(reduceMotion: false)
+            #expect(progress > previous && progress < 1)
+            #expect(pull.progress(reduceMotion: true) == 0)
+            #expect(pull.commits(projectedDistance: distance) == (distance >= 44))
+            previous = progress
+        }
+    }
+
     @Test func lensProportions() {
         #expect(LAAGlassTabBarLayout.lensScale.width == 1.14)
         #expect(LAAGlassTabBarLayout.lensScale.height == 1.16)

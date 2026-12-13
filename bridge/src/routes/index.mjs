@@ -79,7 +79,7 @@ import { createAllStaffFollowupRoutes } from './all-staff-followups.mjs';
 import { createCompletionReporter } from '../notify/completion-report.mjs';
 import { createProactiveNotifier } from '../notify/proactive.mjs';
 import { createStaffMessageNotifier } from '../notify/staff-messages.mjs';
-import { createPersonalAlertWatcher } from '../notify/personal-alerts.mjs';
+import { createPersonalAlertWatcher, createPythonProjectionPersonalAlerts } from '../notify/personal-alerts.mjs';
 import { personalAlertRoutes } from './personal-alerts.mjs';
 import { groupHandoffRoutes } from './group-handoff.mjs';
 import { resolveProactiveLimits, resolveProactiveMode } from '../config.mjs';
@@ -171,6 +171,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     const workPulse = createWorkPulseWriter({
       file: `${store.dir}/work-pulse.json`,
       readSessions: () => sessionStore.all(),
+      readProjects: () => projectStore.list(),
       refs: (kind, key) => refs.refFor(kind, key),
       now,
     });
@@ -361,14 +362,29 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     proactiveFlush.unref();
     sessionOptions.registerCleanup?.(() => clearInterval(proactiveFlush));
   }
-  const personalAlerts = lane ? null : (options.personalAlerts?.watcher ?? createPersonalAlertWatcher({
-    stateDir: store.dir,
-    notify: options.personalAlerts?.notify ?? (liveReports ? notifyOwner : null),
-    now,
-    log: options.log ?? null,
-    ...(options.personalAlerts ?? {}),
-  }));
-  if (!lane && sessionOptions.live && !sessionOptions.service && personalAlerts && options.personalAlerts?.autoStart !== false) {
+  const usePythonProjection = !lane
+    && sessionOptions.live === true
+    && !options.personalAlerts?.watcher
+    && !options.personalAlerts?.readMailHeaders
+    && !options.personalAlerts?.readVercel
+    && options.personalAlerts?.useJsPoller !== true;
+  const personalAlerts = lane ? null : (
+    options.personalAlerts?.watcher
+    ?? (usePythonProjection
+      ? createPythonProjectionPersonalAlerts({
+        now,
+        log: options.log ?? null,
+        ...(options.personalAlerts ?? {}),
+      })
+      : createPersonalAlertWatcher({
+        stateDir: store.dir,
+        notify: options.personalAlerts?.notify ?? (liveReports ? notifyOwner : null),
+        now,
+        log: options.log ?? null,
+        ...(options.personalAlerts ?? {}),
+      }))
+  );
+  if (!lane && !usePythonProjection && sessionOptions.live && !sessionOptions.service && personalAlerts && options.personalAlerts?.autoStart !== false) {
     personalAlerts.start(sessionOptions.registerCleanup);
   }
   const monetTokenHash = reportOptions.tokenHash ?? (liveReports ? process.env.LAA_BRIDGE_MONET_TOKEN_SHA256 : null);

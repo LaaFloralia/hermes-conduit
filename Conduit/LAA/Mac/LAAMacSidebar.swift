@@ -78,10 +78,14 @@ struct LAAMacSidebar: View {
     let onRequestSettings: () -> Void
 
     @AppStorage(LAAWatchAmbientSource.decisionCountKey) private var decisionCount = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @State private var arrived = false
     @Namespace private var sidebarSelectionGlass
     @State private var hovered: LAAMacSection?
     @FocusState private var focused: LAAMacSection?
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     static let showsBrandHeading = false
     static let listTopPadding: CGFloat = LAASpacing.x3
@@ -91,11 +95,16 @@ struct LAAMacSidebar: View {
             quickSearchButton
                 .padding(.top, Self.listTopPadding)
             ScrollView {
-                VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                    ForEach(LAAMacSection.allCases) { item in
-                        row(item)
+                LAAGlassClusterScope {
+                    VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                        ForEach(LAAMacSection.allCases) { item in
+                            row(item)
+                        }
                     }
                 }
+                // Local to the rail for clicks, shortcuts and deep links. Never animate the detail's identity.
+                .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: section)
+                .onAppear { arrived = true }
                 .padding(.horizontal, LAACanvas.mac.margin * LAAType.platformScale)
                 .padding(.top, Self.listTopPadding)
             }
@@ -168,9 +177,7 @@ struct LAAMacSidebar: View {
         let selected = section == item
         let badgeCount = item == .work ? decisionCount : 0
         return Button {
-            LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
-                section = item
-            }
+            section = item
         } label: {
             HStack(spacing: LAASpacing.x3) {
                 rowIcon(item)
@@ -188,16 +195,15 @@ struct LAAMacSidebar: View {
             .padding(.horizontal, LAASpacing.x2)
             .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
             .background {
-                if selected {
-                    LAAGlassTravelingLens(
-                        id: "laa.mac.sidebar.lens",
-                        in: sidebarSelectionGlass
-                    )
-                } else if hovered == item {
+                if !selected && hovered == item {
                     RoundedRectangle(cornerRadius: LAARadius.selection)
                         .fill(LAAColor.subtleSurface)
                 }
             }
+            .modifier(SidebarLens(selected: selected, space: sidebarSelectionGlass, reduceMotion: reduceMotion))
+            .scaleEffect(selected && !arrived && !reduceMotion ? 0.9 : 1, anchor: .leading)
+            .offset(y: selected && !arrived && !reduceMotion ? LAASpace.s8 : 0)
+            .animation(LAAGlassMotion.spring(.soft, reduceMotion: reduceMotion), value: arrived)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -214,6 +220,32 @@ struct LAAMacSidebar: View {
         .help(LAAMacSidebarBadge.tooltip(for: item))
     }
 
+    /// The row has to be the glass's foreground. A glass background in the shared container
+    /// refracts the row's own title on Catalyst, making the selected destination unreadable.
+    private struct SidebarLens: ViewModifier {
+        let selected: Bool
+        let space: Namespace.ID
+        let reduceMotion: Bool
+        @Environment(\.accessibilityReduceTransparency) private var opaque
+        @Environment(\.laaForceReduceTransparency) private var forceOpaque
+        @Environment(\.colorSchemeContrast) private var contrast
+
+        func body(content: Content) -> some View {
+            let id = "laa.mac.sidebar.lens"
+            if #available(iOS 26, *), !opaque, !forceOpaque, contrast != .increased {
+                content
+                    // laa-design:allow pill The native glass selection travels between sidebar buttons.
+                    .glassEffect(selected ? .regular.tint(LAAColor.link.opacity(0.18)) : .identity, in: Capsule())
+                    .glassEffectID(selected && !reduceMotion ? id : nil, in: space)
+                    .glassEffectTransition(reduceMotion ? .materialize : .matchedGeometry)
+            } else {
+                content.background {
+                    if selected { LAAGlassTravelingLens(id: id, in: space) }
+                }
+            }
+        }
+    }
+
     private func moveFocus(by delta: Int) -> KeyPress.Result {
         let sections = LAAMacSection.allCases
         guard let index = sections.firstIndex(where: { $0 == (focused ?? section) }) else {
@@ -222,9 +254,7 @@ struct LAAMacSidebar: View {
         }
         let next = min(max(index + delta, 0), sections.count - 1)
         focused = sections[next]
-        LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
-            section = sections[next]
-        }
+        section = sections[next]
         return .handled
     }
 

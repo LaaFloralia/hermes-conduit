@@ -12,7 +12,7 @@ struct LAAChatsContent: View {
     /// The Mac's split list: the highlighted row and the menu bar's requests.
     var selection: LAAChatsListSelection? = nil
     var usageState: LAAUsageState? = nil
-    var openUsage: (() -> Void)? = nil
+    var openUsage: ((LAAUsagePresentation) -> Void)? = nil
     var openUnifiedSearch: (() -> Void)? = nil
     var openPerson: (LAAChatsPerson) -> Void
     var callPerson: ((LAAChatsPerson) -> Void)? = nil

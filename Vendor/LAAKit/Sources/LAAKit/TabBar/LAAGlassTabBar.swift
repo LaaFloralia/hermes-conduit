@@ -330,6 +330,9 @@ struct LAAGlassTabBarOverlay<ID: Hashable, Card: View>: View {
     let card: () -> Card
     /// The keyboard came up for a field inside the open card: it must not hide the bar it belongs to.
     @State private var keyboardOwnedByCard = false
+    @LAAReduceMotion private var reduceMotion
+    // The overlay survives pushes and keyboard changes. Land the glass once, not on every return.
+    @State private var arrived = false
 
     var body: some View {
         let keyboard = LAAKeyboardState.shared.isVisible
@@ -358,6 +361,11 @@ struct LAAGlassTabBarOverlay<ID: Hashable, Card: View>: View {
                     LAAGlassTabBar(tabs: tabs, selection: $selection, isExpanded: $isExpanded, app: app,
                                    available: available, maxCardHeight: proxy.size.height * LAATabBarToken.Card.maxHeight,
                                    onReselect: onReselect, card: card)
+                        .scaleEffect(x: arrived || reduceMotion ? 1 : 0.94,
+                                     y: arrived || reduceMotion ? 1 : 0.82, anchor: .bottom)
+                        .offset(y: arrived || reduceMotion ? 0 : LAASpace.s16)
+                        .animation(reduceMotion ? nil : .spring(response: LAAMotionToken.soft.response,
+                                                               dampingFraction: LAAMotionToken.soft.damping), value: arrived)
                         .padding(.bottom, LAAGlassTabBarLayout.bottomPadding(safeBottom: proxy.safeAreaInsets.bottom))
                         .frame(maxWidth: .infinity)
                         .transition(.opacity)
@@ -369,8 +377,42 @@ struct LAAGlassTabBarOverlay<ID: Hashable, Card: View>: View {
             .animation(.easeInOut(duration: LAAMotionToken.base), value: hidden)
         }
         .ignoresSafeArea(.keyboard)
+        .onAppear { arrived = true }
         .onChange(of: hidden) { _, hidden in if hidden { isExpanded = false } }
         .onChange(of: keyboard) { _, shown in keyboardOwnedByCard = shown && isExpanded }
+    }
+}
+
+/// Lock to the first deliberate axis. A cancelled pull must never select the tab it started over,
+/// and drifting up at the end of a horizontal scrub must never open a card.
+struct LAATabBarPull: Equatable {
+    enum Axis { case pending, horizontal, vertical }
+    private(set) var axis = Axis.pending
+    private(set) var distance = 0.0
+
+    mutating func update(_ translation: CGSize, opening: Bool) {
+        if axis == .pending, max(abs(translation.width), abs(translation.height)) >= LAASpace.s8 {
+            axis = abs(translation.height) > abs(translation.width) ? .vertical : .horizontal
+        }
+        if axis == .vertical { distance = max(0, opening ? -translation.height : translation.height) }
+    }
+
+    /// A flick needs real travel as well as velocity. Reversing before release cancels it.
+    func commits(projectedDistance: Double) -> Bool {
+        let threshold = LAAControl.IPhone.hitArea
+        return axis == .vertical && distance >= threshold / 2 && projectedDistance >= threshold
+    }
+
+    /// Stretch only during a scrub. Two slots per tracking response is the optical limit.
+    func stretch(velocity: Double, item: Double, reduceMotion: Bool) -> Double {
+        guard axis == .horizontal, !reduceMotion, item > 0, velocity.isFinite else { return 0 }
+        return 0.10 * min(1, abs(velocity) * LAAMotionToken.quick / (2 * item))
+    }
+
+    /// Bounded travel: lift the profile faster than the rail, never drag either across the screen.
+    func progress(reduceMotion: Bool) -> Double {
+        guard !reduceMotion else { return 0 }
+        return distance / (distance + LAATabBarToken.height)
     }
 }
 
@@ -397,12 +439,15 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
     /// The finger on the tab capsule (track x), the tab it went down on, the tab under it now, and whether it
     /// has left the first one. Nil x: no finger.
     @State private var dragX: Double?
+    @State private var dragStretch = 0.0
     @State private var dragStartID: ID?
     @State private var dragHoverID: ID?
     @State private var dragLeftStart = false
     /// True while a touch is on the tab capsule. The system resets it when it takes the touch away (a
     /// home-indicator swipe, Control Centre, a call), which never reaches `onEnded`.
     @GestureState private var fingerDown = false
+    @State private var pull = LAATabBarPull()
+    @GestureState private var cardPull = LAATabBarPull()
 
     public init(tabs: [LAAGlassTab<ID>], selection: Binding<ID>, isExpanded: Binding<Bool>, app: LAAAppIdentity,
                 available: Double, maxCardHeight: Double = 520, onReselect: ((ID) -> Void)? = nil,
@@ -423,20 +468,16 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
 
     private var current: LAAGlassTab<ID>? { tabs.first { $0.id == selection } ?? tabs.first }
 
-    private var morph: Animation {
-        reduceMotion
-            ? .easeInOut(duration: LAAMotionToken.base)
-            : .spring(response: LAAMotionToken.soft.response, dampingFraction: LAAMotionToken.soft.damping)
+    // Even a cross-fade animation on this stack interpolates its height, moving both controls.
+    // For Reduce Motion switch layouts immediately; the actions and drag thresholds stay identical.
+    private var morph: Animation? {
+        reduceMotion ? nil : .spring(response: LAAMotionToken.soft.response, dampingFraction: LAAMotionToken.soft.damping)
     }
 
-    /// Contents trade places with a short blur while the glass changes shape (the reference's feel);
-    /// Reduce Motion keeps a plain cross-fade.
-    private var swap: AnyTransition { reduceMotion ? .opacity : AnyTransition(.blurReplace) }
+    private var swap: AnyTransition { reduceMotion ? .identity : AnyTransition(.blurReplace) }
 
-    private var press: Animation {
-        reduceMotion
-            ? .easeInOut(duration: LAAMotionToken.quick)
-            : .spring(response: LAAMotionToken.snappy.response, dampingFraction: LAAMotionToken.snappy.damping)
+    private var press: Animation? {
+        reduceMotion ? nil : .spring(response: LAAMotionToken.snappy.response, dampingFraction: LAAMotionToken.snappy.damping)
     }
 
     /// The mark under a finger: a tight spring that keeps up with it and never jumps (the landing is `press`).
@@ -448,14 +489,24 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
     }
 
     public var body: some View {
-        LAAGlassCluster(spacing: LAATabBarToken.mergeSpacing) {
+        let lift = max(pull.progress(reduceMotion: reduceMotion), cardPull.progress(reduceMotion: reduceMotion))
+        let travel = lift * LAATabBarToken.height
+        return LAAGlassCluster(spacing: LAATabBarToken.mergeSpacing) {
             HStack(alignment: .bottom, spacing: LAATabBarToken.gap) {
                 if isExpanded {
                     currentTab
-                    settingsCard.transition(swap)
+                    settingsCard
+                        .scaleEffect(1 - 0.08 * lift, anchor: .bottomTrailing)
+                        .offset(y: travel / 2)
+                        .transition(swap)
                 } else {
-                    tabCapsule.transition(swap)
+                    tabCapsule
+                        .offset(y: -travel / 3)
+                        .coordinateSpace(.named(LAAGlassTabBarLayout.trackSpace))
+                        .transition(swap)
                     appButton
+                        .scaleEffect(1 + 0.18 * lift)
+                        .offset(y: -travel)
                 }
             }
             .frame(width: widths.bar)
@@ -464,7 +515,9 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(isExpanded ? .isModal : [])
         }
+        // Track directly, spring back on cancellation. Never animate the host TabView.
         .animation(morph, value: isExpanded)
+        .animation(lift > 0 ? nil : press, value: lift)
         .sensoryFeedback(.selection, trigger: selection)
         .onChange(of: isExpanded) { _, expanded in
             guard expanded else { return }
@@ -476,7 +529,7 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
             // One hop later, so a normal release has run `onEnded` first. What is still set then belongs to
             // a touch the system cancelled: let go of the lens and light the selected tab again.
             Task { @MainActor in
-                if !fingerDown, dragX != nil { endSlide() }
+                if !fingerDown && (dragX != nil || pull.axis != .pending) { endSlide() }
             }
         }
     }
@@ -503,7 +556,6 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         // laa-design:allow pill The hit shape of the OS glass tab capsule (not a fill).
         .contentShape(Capsule())
         .gesture(slide(item: item))
-        .coordinateSpace(.named(LAAGlassTabBarLayout.trackSpace))
         .modifier(MorphGlass(id: "tabs", space: space, shape: Capsule(), interactive: true,
                              reduceMotion: reduceMotion, reduceTransparency: reduceTransparency))
         .accessibilityElement(children: .contain)
@@ -523,25 +575,39 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(LAAGlassTabBarLayout.trackSpace))
             .updating($fingerDown) { _, down, _ in down = true }
             .onChanged { value in
+                pull.update(value.translation, opening: true)
+                if pull.axis == .vertical {
+                    dragX = nil
+                    dragHoverID = nil
+                    return
+                }
                 guard let hover = tabID(atX: value.location.x, item: item) else { return }
                 if dragX == nil {
                     dragStartID = tabID(atX: value.startLocation.x, item: item)
                     dragLeftStart = false
                 }
                 dragX = value.location.x
+                dragStretch = pull.stretch(velocity: value.velocity.width, item: item, reduceMotion: reduceMotion)
                 if hover != dragHoverID { dragHoverID = hover }
                 if hover != dragStartID { dragLeftStart = true }
             }
             .onEnded { value in
+                defer { endSlide() }
+                pull.update(value.translation, opening: true)
+                if pull.axis == .vertical {
+                    if pull.commits(projectedDistance: -value.predictedEndTranslation.height) { isExpanded = true }
+                    return
+                }
                 let target = tabID(atX: value.location.x, item: item) ?? selection
                 let reselect = target == selection && dragStartID == selection && !dragLeftStart
-                endSlide()
                 if target != selection { selection = target }
                 if reselect { onReselect?(target) }
             }
     }
 
     private func endSlide() {
+        pull = LAATabBarPull()
+        dragStretch = 0
         dragX = nil
         dragHoverID = nil
         dragStartID = nil
@@ -591,9 +657,11 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         let center = dragX.map { LAAGlassTabBarLayout.clampedCenterX($0, count: tabs.count, itemWidth: item) }
             ?? LAAGlassTabBarLayout.centerX(ofIndex: index, itemWidth: item)
         let lifted = isDragging && !reduceMotion
-        let width = item * (lifted ? LAAGlassTabBarLayout.lensScale.width : 1)
+        // Preserve the lens's area as the leading edge stretches, then release into the selected slot.
+        let stretch = lifted ? 1 + dragStretch : 1
+        let width = item * (lifted ? LAAGlassTabBarLayout.lensScale.width : 1) * stretch
         let height = (LAATabBarToken.height - 2 * LAATabBarToken.inset)
-            * (lifted ? LAAGlassTabBarLayout.lensScale.height : 1)
+            * (lifted ? LAAGlassTabBarLayout.lensScale.height : 1) / stretch
         return Group {
             if isDragging { lens } else { restingMark }
         }
@@ -601,7 +669,8 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         .offset(x: center - width / 2)
         // The mark's own animation, keyed on what moves it (not on the width, so a rotation does not slide it):
         // it follows the finger, lands with `press`, and returns by itself when a touch is cancelled.
-        .animation(isDragging ? follow : press, value: IndicatorState(index: index, dragX: dragX, lifted: lifted))
+        .animation(isDragging ? follow : press,
+                   value: IndicatorState(index: index, dragX: dragX, lifted: lifted, stretch: stretch))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -651,10 +720,24 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         }
     }
 
+    /// Only the profile and the non-scrolling card header participate. Leave the rows, system home
+    /// edge, and every scroll view outside the bar alone. Measure in a space that does not follow the glass.
+    private func cardGesture(opening: Bool) -> some Gesture {
+        DragGesture(minimumDistance: LAASpace.s8, coordinateSpace: .global)
+            .updating($cardPull) { value, state, _ in state.update(value.translation, opening: opening) }
+            .onEnded { value in
+                var end = cardPull
+                end.update(value.translation, opening: opening)
+                let projected = value.predictedEndTranslation.height
+                if end.commits(projectedDistance: opening ? -projected : projected) { isExpanded = opening }
+            }
+    }
+
     private var appButton: some View {
         roundButton(id: "app", visual: LAATabBarToken.appCapsule, action: { isExpanded = true }) {
             ownerAvatar(size: LAATabBarToken.appImage)
         }
+        .highPriorityGesture(cardGesture(opening: true))
         .accessibilityLabel(Text(app.settingsAccessibilityLabel()))
         .accessibilityIdentifier("laa.tabbar.app")
     }
@@ -743,9 +826,12 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
             Spacer(minLength: 0)
         }
         .padding(.bottom, LAASpace.s8)
+        .contentShape(Rectangle())
+        .gesture(cardGesture(opening: false))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
         .accessibilityFocused($headerFocused)
+        .accessibilityIdentifier("laa.tabbar.card.header")
     }
 }
 
@@ -819,6 +905,7 @@ private struct IndicatorState: Equatable {
     let index: Int
     let dragX: Double?
     let lifted: Bool
+    let stretch: Double
 }
 
 /// `enabled` must be constant for a view's lifetime (Reduce Motion only): the two branches are two identities.

@@ -40,6 +40,34 @@ final class LAAGlassTabBarUITests: XCTestCase {
         }
     }
 
+    func testPullingFromAnotherSlotOpensAndDismissesWithoutSelectingIt() {
+        let app = launch(tab: "work")
+        let other = app.laaTab("Plan")
+        XCTAssertTrue(other.waitForExistence(timeout: 10))
+        let origin = other.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        origin.press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: 4, dy: -96)))
+        let header = app.descendants(matching: .any)["laa.tabbar.card.header"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        assertDestinationButtonsHidden(app)
+        let top = header.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 96)))
+        XCTAssertTrue(header.waitForNonExistence(timeout: 5))
+        assertCollapsed(app, selected: "Work")
+    }
+
+    func testUsageSheetReturnsToItsGaugeAndTab() {
+        let app = launch(tab: "work")
+        let gauge = app.buttons["work.usage"]
+        XCTAssertTrue(gauge.waitForExistence(timeout: 10))
+        gauge.tap()
+        let close = app.buttons["laa.usage.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        assertCollapsed(app, selected: "Work")
+        XCTAssertTrue(gauge.isHittable)
+    }
+
     func testFiveNamedTabsAndSelectionOnEveryRoot() {
         let app = launch(["-LAA_UI_TEST_CHATS"])
         for (title, marker) in destinations {

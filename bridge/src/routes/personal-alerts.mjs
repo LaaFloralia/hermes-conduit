@@ -34,6 +34,17 @@ export function personalAlertRoutes({ watcher } = {}) {
           }
           lookbackMinutes = n;
         }
+        if (typeof watcher.scanAll === 'function') {
+          const scanRes = await watcher.scanAll({ dryRun, includeVercel, lookbackMinutes });
+          return {
+            status: 200,
+            data: {
+              dryRun,
+              ...scanRes,
+              status: watcher.status(),
+            },
+          };
+        }
         const mail = await watcher.scanMail({ dryRun, lookbackMinutes });
         const vercel = includeVercel ? await watcher.scanVercel({ dryRun }) : null;
         return {
@@ -53,8 +64,8 @@ export function personalAlertRoutes({ watcher } = {}) {
       pattern: /^\/v1\/alerts\/personal\/([A-Za-z0-9_-]{4,64})\/ack$/,
       auth: true,
       scope: 'sessions:write',
-      handler: ({ params }) => {
-        const alert = watcher.acknowledge(params[0]);
+      handler: async ({ params }) => {
+        const alert = await watcher.acknowledge(params[0]);
         if (!alert) throw new BridgeError(404, 'alert_not_found', 'alert not found');
         return { status: 200, data: { alert } };
       },
