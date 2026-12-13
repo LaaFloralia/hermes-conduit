@@ -233,6 +233,27 @@ enum ChatTypography {
         resolve(rawValue: defaults.object(forKey: preferenceKey) as? Int)
     }
 
+#if LAA_BUILD
+    /// One-time restore marker. On 2026-12-13 21:42 JST a verification run
+    /// on the owner's iPhone switched the Chat Project 文字サイズ → メッセージ
+    /// picker to 最大; that picker writes this app-wide key, so every Chat
+    /// and Work Session transcript grew 1.25× and was never switched back.
+    /// The owner asked for the previous size back (2026-12-13 21:48 JST).
+    static let restoreDefaultMarkerKey = "laa.chatTextSize.restoredDefault.20261213"
+
+    /// Puts the transcript size back to `.default` once per install, so a
+    /// later deliberate choice is kept. Returns whether a stored value was
+    /// cleared.
+    @discardableResult
+    static func restoreDefaultSizeOnce(in defaults: UserDefaults = .standard) -> Bool {
+        guard !defaults.bool(forKey: restoreDefaultMarkerKey) else { return false }
+        defaults.set(true, forKey: restoreDefaultMarkerKey)
+        guard stored(in: defaults) != defaultSize else { return false }
+        defaults.removeObject(forKey: preferenceKey)
+        return true
+    }
+#endif
+
     /// The chat text style's preference key, beside the size's.
     static let fontStylePreferenceKey = "conduit.chatFontStyle"
 
