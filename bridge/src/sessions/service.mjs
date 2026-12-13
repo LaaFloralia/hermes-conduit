@@ -945,19 +945,36 @@ export function createSessionService({
     if (query.parentId === 'root') parentId = null;
     else if (query.parentId !== undefined && query.parentId !== null && query.parentId !== '') parentId = parseSessionId(query.parentId);
 
-    const filtered = sessionStore.all()
+    const baseFiltered = sessionStore.all()
       .filter((record) => (projectId ? record.projectId === projectId : true))
       .filter((record) => (workspaceId ? record.workspaceId === workspaceId : true))
       .filter((record) => (requestId ? record.requestId === requestId : true))
+      .filter((record) => (parentId === undefined ? true : (record.parentId ?? null) === parentId));
+
+    const isVisibleInScope = (record) => !record.daemonDeletedAt && !record.routine && (daemon || !isWorktree(record));
+    const sortStamp = (record) => (archivedOnly
+      ? (record.archivedAt ?? record.daemonArchivedAt ?? record.sourceUpdatedAt ?? record.updatedAt ?? '')
+      : (record.sourceUpdatedAt ?? record.updatedAt ?? ''));
+
+    const filtered = baseFiltered
       .filter((record) => (phase ? record.phase === phase : true))
-      .filter((record) => (parentId === undefined ? true : (record.parentId ?? null) === parentId))
-      .filter((record) => scopeAll || (!record.daemonDeletedAt && !record.routine && (daemon || !isWorktree(record))
+      .filter((record) => scopeAll || (isVisibleInScope(record)
         && Boolean(record.archivedAt || record.daemonArchivedAt) === archivedOnly))
-      .sort((a, b) => (b.sourceUpdatedAt ?? b.updatedAt ?? '').localeCompare(a.sourceUpdatedAt ?? a.updatedAt ?? '') || a.id.localeCompare(b.id));
+      .sort((a, b) => sortStamp(b).localeCompare(sortStamp(a)) || a.id.localeCompare(b.id));
+
+    const archivedTotal = scopeAll
+      ? undefined
+      : archivedOnly
+        ? filtered.length
+        : baseFiltered.reduce((count, record) => count + (
+          isVisibleInScope(record) && Boolean(record.archivedAt || record.daemonArchivedAt) ? 1 : 0
+        ), 0);
 
     const page = filtered.slice(offset, offset + limit);
     return {
       items: page,
+      total: filtered.length,
+      ...(archivedTotal !== undefined ? { archivedTotal } : {}),
       nextCursor: offset + limit < filtered.length ? encodeOffset(offset + limit) : null,
       ...(engine ? { engine } : {}),
     };

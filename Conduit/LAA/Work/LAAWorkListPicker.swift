@@ -7,6 +7,7 @@ import SwiftUI
 struct LAAWorkListPicker<Items: View>: View {
     let title: String
     let identifier: String
+    var compact = false
     @ViewBuilder let items: () -> Items
 
     var body: some View {
@@ -19,7 +20,7 @@ struct LAAWorkListPicker<Items: View>: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(LAAColor.secondaryText)
             }
-            .frame(minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+            .frame(minHeight: compact ? 36 : LAASpacing.minimumTouchTarget, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

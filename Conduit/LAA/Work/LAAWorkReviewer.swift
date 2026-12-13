@@ -5,6 +5,8 @@ import SwiftUI
 /// Review changes independently of the Sessions list's conditional GET.
 struct LAAWorkReviewer: View {
     let tally: LAAWorkReviewerTally
+    var compact = false
+    var inline = false
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var phase
     @Environment(\.laaDesktop) private var desktop
@@ -46,15 +48,20 @@ struct LAAWorkReviewer: View {
 
     var body: some View {
         Button { showingActivity = true } label: {
-            HStack(spacing: LAASpace.s8) {
-                LAAStaffThinkingBadge(profile: "laa-reviewer")
-                Text(verbatim: LAAStaff.reviewer.name).laaTextStyle(.body).foregroundStyle(LAAColor.text)
-                Spacer(minLength: LAASpace.s4)
+            HStack(spacing: compact ? LAASpace.s4 : LAASpace.s8) {
+                LAAStaffThinkingBadge(profile: "laa-reviewer", size: compact ? 20 : 24)
+                Text(verbatim: LAAStaff.reviewer.name)
+                    .laaTextStyle(compact ? .secondary : .body)
+                    .fontWeight(compact ? .medium : .regular)
+                    .foregroundStyle(LAAColor.text)
+                    .fixedSize(horizontal: true, vertical: false)
+                if !inline { Spacer(minLength: LAASpace.s4) }
                 LAAWorkStatusMark(status: mark).accessibilityHidden(true)
                 Text(verbatim: summary).laaTextStyle(.secondary).monospacedDigit()
-                    .foregroundStyle(LAAColor.link).multilineTextAlignment(.trailing)
+                    .foregroundStyle(LAAColor.link).lineLimit(1).multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: inline, vertical: false)
             }
-            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight)
+            .frame(maxWidth: inline ? nil : .infinity, minHeight: compact ? 34 : LAASpacing.minimumRowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

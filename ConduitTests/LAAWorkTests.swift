@@ -1176,5 +1176,54 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertTrue(tally.accessibilityText.contains("Verifying 1"))
         XCTAssertTrue(tally.accessibilityText.contains("Rework 1"))
     }
+
+    func testWorkPageDecodesArchivedTotalAndRecentArchiveBoundsToTen() throws {
+        let json = """
+        {
+          "items": [],
+          "nextCursor": "abc",
+          "total": 42,
+          "archivedTotal": 3898
+        }
+        """.data(using: .utf8)!
+        let page = try JSONDecoder().decode(LAAWorkPage<LAAWorkSession>.self, from: json)
+        XCTAssertEqual(page.total, 42)
+        XCTAssertEqual(page.archivedTotal, 3898)
+        XCTAssertEqual(page.nextCursor, "abc")
+
+        let legacyJson = """
+        { "items": [], "nextCursor": null }
+        """.data(using: .utf8)!
+        let legacyPage = try JSONDecoder().decode(LAAWorkPage<LAAWorkSession>.self, from: legacyJson)
+        XCTAssertNil(legacyPage.archivedTotal)
+
+        XCTAssertEqual(LAAWorkRecentArchive.recentLimit, 10)
+        XCTAssertEqual(LAAWorkRecentArchive.resolvedTotal(reported: 3898, loadedCount: 10), 3898)
+        XCTAssertEqual(LAAWorkRecentArchive.resolvedTotal(reported: nil, loadedCount: 10), 10)
+        XCTAssertNil(LAAWorkRecentArchive.resolvedTotal(reported: nil, loadedCount: 0))
+        XCTAssertEqual(LAACopy.WorkTab.recentArchivedLimit(10), "Latest 10")
+        XCTAssertEqual(LAACopy.WorkTab.archivedMenuLabel(0), "Archived")
+        XCTAssertTrue(LAACopy.WorkTab.archivedMenuLabel(419).contains("419"))
+
+        // Verify bounded() drops non-archived rows and caps archived rows at 10.
+        let sampleRows: [LAAWorkSession] = (0..<14).map { index in
+            let archivedField = index == 0 ? "null" : "\"2026-12-13T08:\(String(format: "%02d", index)):00Z\""
+            let rowJson = """
+            {
+              "id": "ses_\(String(format: "%016x", index + 1))",
+              "name": "Session \(index)",
+              "phase": "closed",
+              "updatedAt": "2026-12-13T08:00:00Z",
+              "archivedAt": \(archivedField)
+            }
+            """.data(using: .utf8)!
+            return try! JSONDecoder().decode(LAAWorkSession.self, from: rowJson)
+        }
+        let bounded = LAAWorkRecentArchive.bounded(sampleRows)
+        XCTAssertEqual(bounded.count, 10)
+        XCTAssertTrue(bounded.allSatisfy(\.isArchived))
+        XCTAssertEqual(bounded.first?.name, "Session 1")
+        XCTAssertEqual(bounded.last?.name, "Session 10")
+    }
 }
 #endif

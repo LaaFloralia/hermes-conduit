@@ -296,10 +296,11 @@ struct LAAWorkSessionTally: Equatable {
 struct LAAWorkSessionTallyLine: View {
     let tally: LAAWorkSessionTally
     var identifier = "laa.work.sessions.tally"
+    var compact = false
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: LAASpace.s12) { parts.fixedSize() }
+            HStack(spacing: compact ? LAASpace.s8 : LAASpace.s12) { parts.fixedSize() }
             VStack(alignment: .leading, spacing: LAASpace.s4) { parts }
         }
         .accessibilityElement(children: .ignore)

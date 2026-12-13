@@ -91,6 +91,8 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
     const reviewerSummary = snap ? snap.summarize(decorated) : null;
     const data = {
       items: decorated,
+      ...(typeof page.total === 'number' ? { total: page.total } : {}),
+      ...(typeof page.archivedTotal === 'number' ? { archivedTotal: page.archivedTotal } : {}),
       nextCursor: page.nextCursor,
       ...(reviewerSummary ? { reviewerSummary } : {}),
       ...(page.engine ? { engine: page.engine } : {}),

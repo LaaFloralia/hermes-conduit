@@ -90,6 +90,9 @@ struct LAAWorkPage<Item: Decodable>: Decodable {
     let nextCursor: String?
     let sources: [LAAWorkSource]?
     let total: Int?
+    /// Total count of all past archived sessions in the current list scope,
+    /// returned alongside the active page without fetching archived rows.
+    var archivedTotal: Int? = nil
     /// Rows the Bridge could not read from its source. A list with any is
     /// partial: it must not be presented as the whole answer.
     let skipped: Int?

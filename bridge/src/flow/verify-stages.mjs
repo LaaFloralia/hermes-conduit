@@ -165,7 +165,7 @@ export function checkCandidateTransfer({ verdict, event, pkg, verifierConfig }) 
   if (!stage1.ok) return stage1;
   const stage2 = checkObservedItems(verdict);
   if (!stage2.ok) return stage2;
-  const hash = candidateHash(verdict.stages.stage2.evidence);
+  const hash = candidateHash(stage2.evidence);
   if (!hash) return { ok: false, reason: 'candidate_hash_required' };
   const selection = selectVerifierRoute({ implementingProfile: pkg.effectiveProfile ?? pkg.profile, verifierConfig });
   const stage3 = evaluateStage3({ verdict, selection, stage1 });
@@ -175,7 +175,10 @@ export function checkCandidateTransfer({ verdict, event, pkg, verifierConfig }) 
 
 // Pass only the digest (never free text from an inbox receipt) to a worker.
 export function candidateHash(evidence) {
-  return String(evidence ?? '').match(/\b(?:[\da-f]{64}|[\da-f]{40}|[\da-f]{7,39})\b/i)?.[0]?.toLowerCase() ?? null;
+  const tokens = String(evidence ?? '').toLowerCase().match(/\b(?:[\da-f]{64}|[\da-f]{7,40})\b/g) ?? [];
+  // A dated branch (e.g. feature-20261213=<SHA>) is not an artifact identifier.
+  return tokens.find((t) => t.length === 40 || t.length === 64)
+    ?? tokens.find((t) => /[a-f]/.test(t) && /\d/.test(t)) ?? null;
 }
 
 function evaluateStage2({ verdict, flow = null, requirement = null, event = null, followups = null, session = null }) {
