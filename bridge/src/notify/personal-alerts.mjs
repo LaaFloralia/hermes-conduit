@@ -61,7 +61,15 @@ const OWNER_OFFICIAL_RE = /(?:税務署|国税庁|法務局|年金事務所|確�
 const COMPANY_ACTION_SENDER_RE = /(?:e-deftribe\.com|kaonavi\.jp|kingtime\.jp|kingoftime\.jp|moneyforward\.com)/iu;
 const COMPANY_ACTION_SUBJECT_RE = /(?:勤怠|打刻|通勤費|週報|年末調整|源泉徴収|給与明細|健康診断|面談|評価シート|稟議|承認依頼|経費精算|提出のお願い|期限のお知らせ|至急|要対応|要返信|action\s+required)/iu;
 
+// HP contact / consulting / SaaS lead forms and direct inquiries / human correspondence across all 3 owner accounts.
+const INQUIRY_FORM_SENDER_RE = /(?:@web3forms\.com$|@formspree\.io$|@tally\.so$|@typeform\.com$|@calendly\.com$)/iu;
+const INQUIRY_SUBJECT_RE = /(?:お問い合わせ|お問合せ|問い合わせ|問合せ|ご相談|ご依頼|お見積り?|見積もり?|見積依頼|導入相談|お仕事(?:のご相談|について)?|案件(?:のご相談|について|紹介)?|取材(?:のご依頼|のお願い)?|協業|パートナーシップ|メディア掲載|講演(?:のご依頼)?|執筆(?:のご依頼)?|β\s*先行登録|\[Consulting\]|\[SaaS\]|new\s+submission|contact\s+form|business\s+inquiry|quote\s+request|collaboration\s+request|partnership\s+inquiry|\binquiry\b|\benquiry\b)/iu;
+const NOREPLY_BULK_SENDER_RE = /(?:^(?:no[-_.]?reply|donotreply|do[-_.]not[-_.]reply|mailer-daemon|postmaster|bounce|notifications?|notify|alerts?|news(?:letter)?|marketing|promo|deals?|campaign|digest|updates?|billing|receipts?|orders?|shipping|automated|robot|system)@|@(?:mail|email|em\d*|notify|notifications|updates|news|debit|reply|dipmail|accounts|learn|explore|tm|ccg|global|personal)\.)/iu;
+const AUTOMATED_SENDER_RE = /(?:^(?:no[-_.]?reply|donotreply|do[-_.]not[-_.]reply|mailer-daemon|postmaster|bounce|notifications?|notify|alerts?|news(?:letter)?|marketing|promo|deals?|campaign|digest|updates?|info|support|help|billing|receipts?|orders?|shipping|automated|robot|system|team|hello|communications?|mail|admin|service|customer[-_.]?service|account[-_.]?update)@|@(?:mail|email|em\d*|notify|notifications|updates|news|info|debit|reply|dipmail|accounts|learn|explore|tm|ccg|global|personal)\.)/iu;
+const HUMAN_REPLY_OR_CONTACT_RE = /(?:^(?:Re|Fwd|Fw|返信)\s*[:：]|打ち合わせ|打合せ|お打ち合わせ|日程調整|ご返信|お返事|面談|ご連絡)/iu;
+
 const SERVICE_LABELS = [
+  [/web3forms\.com/i, 'HP問い合わせ'],
   [/vercel\.com/i, 'Vercel'],
   [/cloudflare\.com/i, 'Cloudflare'],
   [/supabase\.(?:io|com)/i, 'Supabase'],
@@ -226,8 +234,38 @@ export function classifyEmailHeader({ account = '', fromAddr = '', fromName = ''
     };
   }
 
+  if (INQUIRY_FORM_SENDER_RE.test(addr) && !isPromoSubj) {
+    return {
+      alert: true,
+      category: 'owner_inquiry',
+      severity: 'warning',
+      speaker: 'laa-monet',
+      service,
+      account: sanitizeUntrustedHeader(account, 120),
+      subject: subj,
+      fromAddr: sanitizeUntrustedHeader(addr, 120),
+      hint: 'HPフォームからの新規問い合わせを受信しました。内容を確認し返信案を準備します。',
+    };
+  }
+
   if (PROMO_SENDER_RE.test(addr) || isPromoSubj) {
     return { alert: false, reason: 'promo_noise' };
+  }
+
+  const isExplicitInquiry = INQUIRY_SUBJECT_RE.test(subj) && !NOREPLY_BULK_SENDER_RE.test(addr);
+  const isHumanContact = HUMAN_REPLY_OR_CONTACT_RE.test(subj) && !AUTOMATED_SENDER_RE.test(addr);
+  if (isExplicitInquiry || isHumanContact) {
+    return {
+      alert: true,
+      category: 'owner_inquiry',
+      severity: 'warning',
+      speaker: 'laa-monet',
+      service,
+      account: sanitizeUntrustedHeader(account, 120),
+      subject: subj,
+      fromAddr: sanitizeUntrustedHeader(addr, 120),
+      hint: '問い合わせまたは個人間の連絡メールを受信しました。内容と返信要否を確認してください。',
+    };
   }
 
   return { alert: false, reason: 'not_actionable' };

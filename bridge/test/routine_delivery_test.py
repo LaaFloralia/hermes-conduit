@@ -234,15 +234,17 @@ class RoutineDeliveryTests(unittest.TestCase):
         self.assertIn('・2026-12-10 / D-4 / 現職 / 年末調整提出', concise)
         self.assertLessEqual(len(concise.splitlines()), 6)
 
-    def test_archive_only_mode_writes_note_without_push_and_prefs_default_off(self):
-        # Missing or unset routine preference defaults to 'off' (quiet archive-only).
+    def test_archive_only_mode_writes_note_without_push_and_prefs_default_alert(self):
+        # Missing or unset routine preference defaults to 'alert' (2026-12-13 directive); explicit off/quiet honored.
         missing_prefs = self.root / 'no-prefs.json'
-        self.assertEqual(delivery.routine_push_level(missing_prefs), 'off')
+        self.assertEqual(delivery.routine_push_level(missing_prefs), 'alert')
         prefs_file = self.root / 'prefs.json'
         prefs_file.write_text(json.dumps({'kinds': {'all_staff': 'alert'}}), encoding='utf-8')
-        self.assertEqual(delivery.routine_push_level(prefs_file), 'off')
-        prefs_file.write_text(json.dumps({'kinds': {'routine': 'alert'}}), encoding='utf-8')
         self.assertEqual(delivery.routine_push_level(prefs_file), 'alert')
+        prefs_file.write_text(json.dumps({'kinds': {'routine': 'off'}}), encoding='utf-8')
+        self.assertEqual(delivery.routine_push_level(prefs_file), 'off')
+        prefs_file.write_text(json.dumps({'kinds': {'routine': 'quiet'}}), encoding='utf-8')
+        self.assertEqual(delivery.routine_push_level(prefs_file), 'quiet')
 
         # store_report with push_enabled=False still stores card in 定期実行 and tracks failures, with zero push.
         def write_note(body, key):
@@ -264,6 +266,47 @@ class RoutineDeliveryTests(unittest.TestCase):
         self.assertEqual(receipt['notification_status'], 'archive_only')
         self.assertEqual(len(self.notes), 1)
         self.assertEqual(self.sent, [])
+
+    def test_healthy_zero_finding_summary_filtered_and_jst_night_passive_behavior(self):
+        # Multi-clause healthy all-clear / zero-error summary is suppressed, while mixed actionable passes.
+        self.assertFalse(delivery.is_important_routine_report(
+            {'id': 'job-chk', 'name': '変更漏れ確認'}, '点検済み 12件、異常なし、エラー0件。',
+        ))
+        self.assertTrue(delivery.is_important_routine_report(
+            {'id': 'job-chk', 'name': '変更漏れ確認'}, 'エラー0件、新規候補3件を確認しました。',
+        ))
+
+        def write_note(body, key):
+            self.notes.append(('laa-monet', body, key))
+            return 'chat-routines'
+
+        # 2026-12-13 03:00 JST (= 2026-12-12 18:00 UTC) -> night quiet: non-failure alert delivers passively, failure delivers actively.
+        import datetime as dt
+        night_epoch = dt.datetime(2026, 12, 13, 3, 0, tzinfo=dt.timezone(dt.timedelta(hours=9))).timestamp()
+        day_epoch = dt.datetime(2026, 12, 13, 7, 0, tzinfo=dt.timezone(dt.timedelta(hours=9))).timestamp()
+        rpath = self.root / 'night-day.db'
+
+        delivery.store_report(
+            {'id': 'job-n1', 'name': '更新監視', 'execution_id': 'exec-n1'},
+            '更新あり: 2件', 'laa-cto', write_note=write_note, send=self.sent.append,
+            receipt_path=rpath, push_enabled=True, push_level='alert', fix=self.fix, now=lambda: night_epoch,
+        )
+        self.assertEqual(self.sent[-1].get('level'), 'passive')
+
+        delivery.store_report(
+            {'id': 'job-n2', 'name': 'セキュリティ点検', 'execution_id': 'exec-n2'},
+            '障害: audit_failed', 'laa-cso', write_note=write_note, send=self.sent.append,
+            receipt_path=rpath, push_enabled=True, push_level='alert', for_failure=True, fix=self.fix, now=lambda: night_epoch,
+        )
+        self.assertIsNone(self.sent[-1].get('level'))
+
+        # 07:00 JST Morning Brief -> active daytime alert (not passive).
+        delivery.store_report(
+            {'id': 'job-d1', 'name': 'Monet｜朝のブリーフ', 'execution_id': 'exec-d1'},
+            '本日の予定2件、重要メール1件を確認しました。', 'laa-monet', write_note=write_note, send=self.sent.append,
+            receipt_path=rpath, push_enabled=True, push_level='alert', fix=self.fix, now=lambda: day_epoch,
+        )
+        self.assertIsNone(self.sent[-1].get('level'))
 
     def test_quiet_push_level_emits_passive_level_while_off_suppresses_push(self):
         def write_note(body, key):

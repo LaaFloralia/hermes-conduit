@@ -13,6 +13,7 @@ daily digest; All Staff and the staff members' own chats never receive routine c
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import unicodedata
 
 STAFF = {'laa-monet': 'Monet', 'laa-cmo': 'Flora', 'laa-cfo': 'Morgan', 'laa-cpo': 'Kepler',
          'laa-cto': 'Ada', 'laa-clo': 'Solon', 'laa-cso': 'Talos', 'laa-design': 'Iris',
@@ -35,10 +37,23 @@ CODE = re.compile(r'\b([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+)\b')  # snake_case
 LAA_AGENT = Path.home() / '.local/bin/laa-agent'
 BRIDGE_PREFS_PATH = Path(os.environ.get('LAA_BRIDGE_STATE_DIR') or (Path.home() / '.local/state/laa-bridge')) / 'notification-preferences.json'
 MONET, ROUTINES = 'laa-monet', 'routines'
+JST = dt.timezone(dt.timedelta(hours=9))
+NIGHT_QUIET_HOURS_JST = (22, 7)
+
+
+def _is_jst_night(epoch_s):
+    """True during JST quiet hours (22:00-07:00), when non-failure routine pushes deliver passively."""
+    try:
+        hour = dt.datetime.fromtimestamp(float(epoch_s), tz=JST).hour
+    except (OSError, OverflowError, ValueError, TypeError):
+        return False
+    start_h, end_h = NIGHT_QUIET_HOURS_JST
+    return hour >= start_h or hour < end_h
 
 
 def routine_push_level(prefs_path=None):
-    """Read Bridge notification-preferences.json `kinds.routine` (default `off`: 定期実行 is quiet archive-only)."""
+    """Read Bridge notification-preferences.json `kinds.routine` (default `alert` per 2026-12-13 directive;
+    owner may set `quiet` or `off` at any time)."""
     target = Path(prefs_path) if prefs_path is not None else BRIDGE_PREFS_PATH
     try:
         doc = json.loads(target.read_text(encoding='utf-8'))
@@ -48,7 +63,7 @@ def routine_push_level(prefs_path=None):
             return level
     except (OSError, ValueError, TypeError):
         pass
-    return 'off'
+    return 'alert'
 
 # Low-signal housekeeping routines suppressed from owner reports/pushes unless failing or recovering.
 NOISY_JOB_PATTERNS = (
@@ -97,6 +112,52 @@ NOOP_LINE_RE = re.compile(
     r')$',
     re.IGNORECASE,
 )
+# Multi-clause healthy-zero noise detector (matches S90 owner_note precision while keeping mixed actionable summaries).
+HEALTHY_NOISE_RE = re.compile(
+    r'(?:異常なし|問題なし|変化なし|変更なし|差分なし|新規なし|該当なし|候補なし|対応不要|'
+    r'すべて正常|全て正常|全件正常|正常稼働中|健全です|'
+    r'(?<![0-9.,])0\s*件|ゼロ件|'
+    r'\b(?:all\s+ok|no\s+(?:changes|issues|findings|anomalies|drift)|healthy)\b)',
+    re.IGNORECASE,
+)
+ACTIONABLE_SIGNAL_RE = re.compile(
+    r'(?:失敗(?!\s*[:：]?\s*(?:なし|0\s*件?(?![0-9])|ゼロ))|'
+    r'障害(?!\s*[:：]?\s*(?:なし|0\s*件?(?![0-9])|ゼロ))|'
+    r'エラー(?!\s*[:：]?\s*(?:なし|0\s*件?(?![0-9])|ゼロ))|'
+    r'警告(?!\s*[:：]?\s*(?:なし|0\s*件?(?![0-9])|ゼロ))|'
+    r'ドリフト(?!\s*[:：]?\s*(?:なし|0\s*件?(?![0-9])|ゼロ))|'
+    r'要対応(?!\s*[:：]?\s*(?:なし|0\s*件?(?![0-9])|ゼロ))|'
+    r'要確認(?!\s*[:：]?\s*(?:なし|0\s*件?(?![0-9])|ゼロ))|'
+    r'要判断(?!\s*[:：]?\s*(?:なし|0\s*件?(?![0-9])|ゼロ))|'
+    r'未解消(?!\s*[:：]?\s*(?:なし|0\s*件?(?![0-9])|ゼロ))|'
+    r'異常(?!\s*[:：]?\s*(?:なし|0\s*件?(?![0-9])|ゼロ))|'
+    r'問題(?!\s*[:：]?\s*(?:なし|0\s*件?(?![0-9])|ゼロ))|'
+    r'期限|締切|当選|復旧|直りました|修理|BUS-\d+|'
+    r'\b(?:critical|high|warning|error|failed|outage|degraded|blocked|urgent)\b|'
+    r'hortensia://drive\?|https://(?:www\.|[a-z0-9-]+\.)?laa-inc\.com(?:/|\b))',
+    re.IGNORECASE,
+)
+SCANNED_TOTAL_RE = re.compile(
+    r'(?:対象|全|総|計|確認済み|点検済み|チェック済み|監視対象|スキャン対象|走査)\s*[0-9]+\s*件'
+)
+NONZERO_COUNT_RE = re.compile(
+    r'(?<![0-9.,])[1-9][0-9]*\s*件'
+    r'|\b[1-9][0-9]*\s+(?:new|findings?|alerts?|issues?|errors?|warnings?|failures?|updates?|candidates?|items?)\b',
+    re.IGNORECASE,
+)
+
+
+def _is_healthy_only_summary(text):
+    """True when a compact routine report states only healthy/zero-finding status without actionable counts or links."""
+    norm = unicodedata.normalize('NFKC', str(text or '')).strip()
+    if not norm:
+        return True
+    if ACTIONABLE_SIGNAL_RE.search(norm):
+        return False
+    without_totals = SCANNED_TOTAL_RE.sub(' ', norm)
+    if NONZERO_COUNT_RE.search(without_totals):
+        return False
+    return bool(HEALTHY_NOISE_RE.search(norm))
 BOILERPLATE_LINE_RE = re.compile(
     r'^(?:以上(?:です)?[。.]?|ご確認(?:を)?お願いします[。.]?|よろしくお願いします[。.]?|'
     r'以下(?:が|のとおり).{0,24}[：:。.]?|詳細(?:は|については).{0,40}(?:参照|確認)[。.]?)$'
@@ -143,6 +204,10 @@ def is_important_routine_report(job, content, *, for_failure=False):
              and not TABLE_SEP_RE.match(line.strip())]
     if not lines:
         return False
+    # Suppress single/short-paragraph healthy all-clear zero-finding summaries (e.g. 点検済み12件、異常なし、エラー0件)
+    # BEFORE IMPORTANT_CONTENT_RE so negated counts like "エラー0件" never bypass healthy-noise filtering.
+    if len(lines) <= 3 and _is_healthy_only_summary('\n'.join(lines)):
+        return False
     if IMPORTANT_CONTENT_RE.search(raw):
         return True
     # Suppress when every substantive line is a no-op / all-clear / boilerplate message.
@@ -150,7 +215,7 @@ def is_important_routine_report(job, content, *, for_failure=False):
     for line in lines:
         plain = re.sub(r'^[#>*\-\s•・]+', '', line).strip()
         plain = re.sub(r'\*\*([^*]+)\*\*', r'\1', plain).strip()
-        if not plain or BOILERPLATE_LINE_RE.match(plain) or NOOP_LINE_RE.match(plain):
+        if not plain or BOILERPLATE_LINE_RE.match(plain) or NOOP_LINE_RE.match(plain) or _is_healthy_only_summary(plain):
             continue
         meaningful.append(plain)
     return bool(meaningful)
@@ -434,7 +499,8 @@ def store_report(job, content, profile, *, write_note, send, receipt_path, muted
                 payload = {'event_id': event_id, 'profile': MONET, 'speaker': profile, 'session_id': chat,
                            'title': f"{STAFF[profile]} · {job_title}",
                            'body': text[:360]}
-                if resolved_level == 'quiet':
+                is_failure_outcome = bool(for_failure or outcome in ('failure', 'fix_opened'))
+                if resolved_level == 'quiet' or (not is_failure_outcome and _is_jst_night(now())):
                     payload['level'] = 'passive'
                 send(payload)
             db.execute('INSERT INTO notifications VALUES (?,?)', (event_id, now() if should_push else None))
@@ -537,14 +603,31 @@ def show(job, content, profile, *, for_failure=False):
             return write_group_note(home, cron_bot_chat.note_text(titled, text), key, profile, for_failure)
 
         def send(event):
-            # Monet's pairing, so the tap opens 定期実行 (the app opens a group by its conversation id).
+            # Monet's pairing(s), so the tap opens 定期実行 (the app opens a group by its conversation id).
             token = set_hermes_home_override(str(home))
             try:
                 level = 'passive' if event.get('level') == 'passive' else None
-                client.send_now(push_event('response.ready', identifier=event['event_id'],
+                outgoing = push_event('response.ready', identifier=event['event_id'],
                     session_id=event['session_id'], profile=MONET, profile_name=STAFF[profile],
                     title=event['title'], title_label='response.ready', session_title='定期実行',
-                    body=plain_text(event['body']), level=level))
+                    body=plain_text(event['body']), level=level)
+                if hasattr(client, 'paired_devices') and hasattr(client, 'for_device'):
+                    targets = client.paired_devices()
+                    if not targets:
+                        raise RuntimeError('This Hermes profile is not paired with Conduit.')
+                    delivered_any = False
+                    last_err = None
+                    for device, _state in targets:
+                        try:
+                            with client.for_device(device):
+                                client.send_now(outgoing)
+                            delivered_any = True
+                        except Exception as exc:  # noqa: BLE001
+                            last_err = exc
+                    if not delivered_any and last_err is not None:
+                        raise last_err
+                else:
+                    client.send_now(outgoing)
             finally:
                 reset_hermes_home_override(token)
 

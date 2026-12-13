@@ -3,15 +3,16 @@ import { createJsonFile } from '../routes/state-file.mjs';
 import { resolveStateDir } from '../config.mjs';
 import { badRequest } from '../errors.mjs';
 import { PROACTIVE_ALLOWED_TOPICS } from './audience.mjs';
-// Fixed 5-category notification allowlist (owner directives 2026-12-07 & 2026-12-13):
+// Fixed 5-category notification allowlist (owner directives 2026-12-07 & 2026-12-13 fup_c941dc5b30dd):
 // 1) All Staff (real-time high-signal alerts + chat, push ON),
-// 2) Routine (定期実行: quiet archive-only by default, push OFF unless owner enables),
+// 2) Routine (定期実行: separate from All Staff; filtered actionable routine summaries push ON by default,
+//    with JST 22:00-07:00 non-failure runs delivered passively; owner can switch to quiet/off anytime),
 // 3) Decision Board (判断ボード, unmutable),
 // 4) Calendar Events (カレンダー予定),
 // 5) Atelier Deliverable Completion (Atelier依頼完成).
 export const DEFAULT_KINDS = Object.freeze({
   all_staff: 'alert',
-  routine: 'off',
+  routine: 'alert',
   decision: 'alert',
   calendar: 'alert',
   atelier: 'alert',

@@ -106,6 +106,38 @@ describe('Personal mail & Vercel alert classifier', () => {
     assert.equal(companyAction.severity, 'warning');
     assert.equal(companyAction.speaker, 'laa-monet');
   });
+
+  it('detects HP Web3Forms inquiries, explicit inquiries across all 3 owner accounts, and human replies without bank-debit noise', () => {
+    const web3 = classifyEmailHeader({
+      account: 'floralia@laa-inc.com',
+      fromAddr: 'notifications@web3forms.com',
+      fromName: 'Web3Forms',
+      subject: '[Consulting] 株式会社テスト (50-100万円)',
+    });
+    assert.equal(web3.alert, true);
+    assert.equal(web3.category, 'owner_inquiry');
+    assert.equal(web3.speaker, 'laa-monet');
+
+    for (const tc of [
+      { account: 'floralia@laa-inc.com', fromAddr: 'info@client.co.jp', subject: '【お問い合わせ】AI自動化のご相談' },
+      { account: 'laalabx@gmail.com', fromAddr: 'yamada@partner.jp', subject: 'お見積り依頼の件' },
+      { account: 'haru1238686@icloud.com', fromAddr: 'sato@example.jp', subject: 'Re: 来週のお打ち合わせ日程調整のご連絡' },
+    ]) {
+      const hit = classifyEmailHeader(tc);
+      assert.equal(hit.alert, true, `Expected inquiry/contact alert for ${tc.account}: ${tc.subject}`);
+      assert.equal(hit.category, 'owner_inquiry');
+      assert.equal(hit.speaker, 'laa-monet');
+    }
+
+    const bankDebit = classifyEmailHeader({
+      account: 'haru1238686@icloud.com',
+      fromAddr: 'service@debit.resonabank.co.jp',
+      fromName: 'りそな銀行',
+      subject: 'りそなデビットカードご利用のご連絡',
+    });
+    assert.equal(bankDebit.alert, false);
+    assert.equal(bankDebit.reason, 'not_actionable');
+  });
 });
 
 describe('PersonalAlertWatcher delivery, dedupe, ack, and HTTP routes', () => {

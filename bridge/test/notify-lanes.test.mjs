@@ -19,20 +19,17 @@ const finished = (dedupeKey = 'fin') => ({ kind: 'session.finished', title: '終
 const report = (requestId = 'req_1', projectId = 'prj_1') => ({ kind: 'monet.report', title: '要件が完了しました', body: '確認済みです。',
   deepLink: `laa://work/projects/${projectId}`, dedupeKey: `monet.report:${projectId}:${requestId}`, meta: { projectId, requestId } });
 
-test('fresh defaults: 4 real-time owner categories are alert; routine defaults off (quiet archive-only); legacy/other kinds are off', (t) => {
+test('fresh defaults: all 5 allowlisted owner categories (including routine) are alert; legacy/other kinds are off', (t) => {
   const prefs = createNotificationPreferences({ file: join(dirFor(t), 'p.json') });
   assert.deepEqual(prefs.get().kinds, {
     all_staff: 'alert',
-    routine: 'off',
+    routine: 'alert',
     decision: 'alert',
     calendar: 'alert',
     atelier: 'alert',
   });
-  for (const kind of ['all.staff', 'all_staff', 'decision.new', 'decision.failed', 'calendar', 'atelier.completed']) {
+  for (const kind of ['all.staff', 'all_staff', 'routine.report', 'routine', 'decision.new', 'decision.failed', 'calendar', 'atelier.completed']) {
     assert.equal(notificationLevel(kind, prefs), 'alert', kind);
-  }
-  for (const kind of ['routine.report', 'routine']) {
-    assert.equal(notificationLevel(kind, prefs), 'off', kind);
   }
   assert.equal(notificationLevel('monet.proactive', prefs, 'quota_exhausted'), 'alert');
   assert.equal(notificationLevel('monet.proactive', prefs, 'missed_execution'), 'alert');
@@ -73,7 +70,7 @@ test('legacy preference files strip removed keys cleanly while preserving decisi
   const prefs = createNotificationPreferences({ file, now: () => 2000 });
   assert.deepEqual(prefs.get().kinds, {
     all_staff: 'alert',
-    routine: 'off',
+    routine: 'alert',
     decision: 'alert',
     calendar: 'quiet',
     atelier: 'alert',
@@ -99,18 +96,18 @@ test('strict 5-category allowlist: all 5 categories deliver; legacy/internal kin
   }
   assert.equal((await notify(allStaff())).delivered, true);
   assert.equal((await notify({ kind: 'staff.chat', title: 'All Staff', body: '全体チャット', deepLink: 'laa://chat/all-staff', dedupeKey: 'sc-all', meta: { allStaff: true } })).delivered, true);
-  assert.equal((await notify(routine())).reason, 'muted');
+  assert.equal((await notify(routine())).delivered, true);
   assert.equal((await notify({ kind: 'decision.new', title: '判断', body: '確認してください', deepLink: 'laa://work/decisions/dec_0123456789abcdef', dedupeKey: 'dec-1', meta: { category: 'owner' } })).delivered, true);
   assert.equal((await notify(calendar())).delivered, true);
   assert.equal((await notify(atelier())).delivered, true);
   assert.equal((await notify({ kind: 'all.staff', title: 'All Staff', body: '確認', deepLink: 'hortensia://drive?account=workspace&id=1cr1z44jWQ54OrTM5M5v0PMZ2LkIaYcWl&kind=file', dedupeKey: 'drive-deeplink' })).delivered, true);
   assert.equal((await notify({ kind: 'all.staff', title: 'All Staff', body: '確認', deepLink: 'hortensia://unknown/path', dedupeKey: 'bad-hortensia-host' })).reason, 'invalid_notification');
-  assert.deepEqual(sent.map((e) => decode(e).k), ['all.staff', 'staff.chat', 'decision.new', 'calendar', 'atelier.completed', 'all.staff']);
-  // Explicit owner opt-in enables routine pushes when desired.
-  const optInPrefs = createNotificationPreferences({ file: join(dir, 'optin-prefs.json') });
-  optInPrefs.update({ kinds: { routine: 'alert' } });
-  const optInNotify = createOwnerNotifier({ file: join(dir, 'n-optin.json'), preferences: optInPrefs, deliver: async (e) => { sent.push(e); return { delivered: true }; } });
-  assert.equal((await optInNotify(routine('rt-optin'))).delivered, true);
+  assert.deepEqual(sent.map((e) => decode(e).k), ['all.staff', 'staff.chat', 'routine.report', 'decision.new', 'calendar', 'atelier.completed', 'all.staff']);
+  // Explicit owner opt-out mutes routine pushes cleanly when desired.
+  const optOutPrefs = createNotificationPreferences({ file: join(dir, 'optout-prefs.json') });
+  optOutPrefs.update({ kinds: { routine: 'off' } });
+  const optOutNotify = createOwnerNotifier({ file: join(dir, 'n-optout.json'), preferences: optOutPrefs, deliver: async (e) => { sent.push(e); return { delivered: true }; } });
+  assert.equal((await optOutNotify(routine('rt-optout'))).reason, 'muted');
 });
 
 test('dedupe survives restarts and failed delivery is retried cleanly; muting an allowlisted kind suppresses delivery', async (t) => {

@@ -155,16 +155,16 @@ test('notify egress enforces classifyAudience, allows laa://chat/*, and drops di
   }
   assert.equal(sent.length, 0);
 
-  // Only allowlisted categories deliver; routine defaults to quiet archive-only (`off`) until enabled.
+  // Only allowlisted categories deliver; all 5 owner categories (including routine) default to alert.
   assert.equal((await notify({ kind: 'staff.chat', title: 'All Staff', body: '全体チャット', deepLink: 'laa://chat/all-staff', dedupeKey: 'ok1', meta: { allStaff: true } })).delivered, true);
-  assert.deepEqual(await notify({ kind: 'routine.report', title: '定期実行', body: '要確認があります。', deepLink: 'laa://chat/laa-monet', dedupeKey: 'ok2-muted' }), { delivered: false, reason: 'muted' });
+  assert.equal((await notify({ kind: 'routine.report', title: '定期実行', body: '要確認があります。', deepLink: 'laa://chat/laa-monet', dedupeKey: 'ok2-routine' })).delivered, true);
   assert.equal((await notify({ kind: 'decision.new', title: '判断', body: '本人認証をお願いします。', deepLink: 'laa://work/decisions/dec_0123456789abcdef', dedupeKey: 'ok3', meta: { category: 'owner' } })).delivered, true);
   assert.equal((await notify({ kind: 'calendar', title: '予定', body: '10分後に開始します。', deepLink: 'laa://today', dedupeKey: 'ok4' })).delivered, true);
   assert.equal((await notify({ kind: 'atelier.completed', title: 'Atelier依頼が完成しました', body: '確認できます。', deepLink: 'laa://assets', dedupeKey: 'ok5' })).delivered, true);
   assert.equal((await notify({ kind: 'monet.proactive', title: '定額利用枠の待機', body: '回復後に再開します。', deepLink: 'laa://chat/all-staff', dedupeKey: 'ok6', meta: { topic: 'quota_exhausted' } })).delivered, true);
-  assert.deepEqual(sent.map((e) => decode(e).k), ['staff.chat', 'decision.new', 'calendar', 'atelier.completed', 'monet.proactive']);
+  assert.deepEqual(sent.map((e) => decode(e).k), ['staff.chat', 'routine.report', 'decision.new', 'calendar', 'atelier.completed', 'monet.proactive']);
   assert.equal(sent[0].session_id.split('#')[0], 'laa-bridge:laa://chat/all-staff');
-  assert.equal(sent[3].session_id.split('#')[0], 'laa-bridge:laa://assets');
+  assert.equal(sent[4].session_id.split('#')[0], 'laa-bridge:laa://assets');
 
   // Legacy/queued disallowed rows are pruned by flush() without delivering, while queued All Staff rows still deliver.
   online = false;
