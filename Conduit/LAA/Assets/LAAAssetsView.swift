@@ -249,6 +249,18 @@ struct LAAAssetsView: View {
         )
     }
 
+    /// Returns the Drive entry ID to highlight in `LAADriveBrowserView` only when
+    /// the current desktop selection belongs to the active Drive account.
+    nonisolated static func selectedBrowserItemID(
+        selectedAccount: LAADriveAccountID?,
+        selectedEntryID: String?,
+        currentAccount: LAADriveAccountID
+    ) -> String? {
+        guard let selectedAccount, let selectedEntryID, !selectedEntryID.isEmpty,
+              selectedAccount == currentAccount else { return nil }
+        return selectedEntryID
+    }
+
     private var driveBody: some View {
         let driveAvailable = LAADriveData.available(bridge)
         return ScrollView {
@@ -337,7 +349,13 @@ struct LAAAssetsView: View {
             planFolder(entry)
         }, saveFile: { entry in
             saveFile(entry)
-        }, desktop: laaDesktop, selectedID: desktopSelected?.id, layoutToggle: driveLayoutToggle,
+        }, desktop: laaDesktop,
+           selectedID: Self.selectedBrowserItemID(
+               selectedAccount: desktopSelected?.account,
+               selectedEntryID: desktopSelected?.entry.id,
+               currentAccount: driveAccount
+           ),
+           layoutToggle: driveLayoutToggle,
            onLayoutChange: { driveIsGrid = $0 }, deepLinkTrail: deepLinkTrail, deepLinkToken: deepLinkToken,
            onOpenLibraryItem: { itemID in requestedLibraryID = itemID })
     }

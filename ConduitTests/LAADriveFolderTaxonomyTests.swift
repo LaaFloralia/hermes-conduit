@@ -125,5 +125,75 @@ final class LAADriveFolderTaxonomyTests: XCTestCase {
             visible: true, keyboardVisible: true, keepsVisibleDuringKeyboard: true
         ))
     }
+
+    func testDesktopDriveSelectionMatchesOnlyActiveAccountAndScopedIDs() {
+        // LAAAssetsView passes plain entry.id only when accounts match.
+        XCTAssertEqual(
+            LAAAssetsView.selectedBrowserItemID(selectedAccount: .workspace, selectedEntryID: "file-1", currentAccount: .workspace),
+            "file-1"
+        )
+        XCTAssertEqual(
+            LAAAssetsView.selectedBrowserItemID(selectedAccount: .ultra, selectedEntryID: "file-1", currentAccount: .ultra),
+            "file-1"
+        )
+        XCTAssertNil(
+            LAAAssetsView.selectedBrowserItemID(selectedAccount: .workspace, selectedEntryID: "file-1", currentAccount: .ultra)
+        )
+        XCTAssertNil(
+            LAAAssetsView.selectedBrowserItemID(selectedAccount: .ultra, selectedEntryID: "file-1", currentAccount: .workspace)
+        )
+        XCTAssertNil(
+            LAAAssetsView.selectedBrowserItemID(selectedAccount: nil, selectedEntryID: "file-1", currentAccount: .workspace)
+        )
+        XCTAssertNil(
+            LAAAssetsView.selectedBrowserItemID(selectedAccount: .workspace, selectedEntryID: nil, currentAccount: .workspace)
+        )
+        XCTAssertNil(
+            LAAAssetsView.selectedBrowserItemID(selectedAccount: .workspace, selectedEntryID: "", currentAccount: .workspace)
+        )
+
+        // LAADriveBrowserView accepts both plain entry.id and account:entry.id, rejecting other accounts.
+        XCTAssertTrue(LAADriveBrowserView.isSelected(selectedID: "file-1", entryID: "file-1", account: .workspace))
+        XCTAssertTrue(LAADriveBrowserView.isSelected(selectedID: "workspace:file-1", entryID: "file-1", account: .workspace))
+        XCTAssertTrue(LAADriveBrowserView.isSelected(selectedID: "ultra:file-1", entryID: "file-1", account: .ultra))
+        XCTAssertFalse(LAADriveBrowserView.isSelected(selectedID: "workspace:file-1", entryID: "file-1", account: .ultra))
+        XCTAssertFalse(LAADriveBrowserView.isSelected(selectedID: "ultra:file-1", entryID: "file-1", account: .workspace))
+        XCTAssertFalse(LAADriveBrowserView.isSelected(selectedID: "file-2", entryID: "file-1", account: .workspace))
+        XCTAssertFalse(LAADriveBrowserView.isSelected(selectedID: nil, entryID: "file-1", account: .workspace))
+        XCTAssertFalse(LAADriveBrowserView.isSelected(selectedID: "", entryID: "file-1", account: .workspace))
+        XCTAssertFalse(LAADriveBrowserView.isSelected(selectedID: "workspace:", entryID: "", account: .workspace))
+
+        // End-to-end wiring from LAAAssetsView to LAADriveBrowserView.
+        let workspaceSelected = LAAAssetsView.selectedBrowserItemID(
+            selectedAccount: .workspace, selectedEntryID: "doc-42", currentAccount: .workspace
+        )
+        XCTAssertTrue(LAADriveBrowserView.isSelected(selectedID: workspaceSelected, entryID: "doc-42", account: .workspace))
+        XCTAssertFalse(LAADriveBrowserView.isSelected(selectedID: workspaceSelected, entryID: "doc-99", account: .workspace))
+
+        let crossAccountSelected = LAAAssetsView.selectedBrowserItemID(
+            selectedAccount: .workspace, selectedEntryID: "doc-42", currentAccount: .ultra
+        )
+        XCTAssertFalse(LAADriveBrowserView.isSelected(selectedID: crossAccountSelected, entryID: "doc-42", account: .ultra))
+    }
+
+    @MainActor
+    func testDriveBrowserDateParsingSupportsFractionalAndBasicISO8601AndReusesFormatters() throws {
+        let fractionalBefore = ObjectIdentifier(LAADriveBrowserView.fractionalISO8601Formatter)
+        let basicBefore = ObjectIdentifier(LAADriveBrowserView.basicISO8601Formatter)
+
+        let withFraction = try XCTUnwrap(LAADriveBrowserView.date("2026-12-14T04:27:04.500Z"))
+        let withoutFraction = try XCTUnwrap(LAADriveBrowserView.date("2026-12-14T04:27:04Z"))
+        let withOffset = try XCTUnwrap(LAADriveBrowserView.date("2026-12-14T13:27:04+09:00"))
+        let withOffsetFraction = try XCTUnwrap(LAADriveBrowserView.date("2026-12-14T13:27:04.250+09:00"))
+
+        XCTAssertEqual(withFraction.timeIntervalSince(withoutFraction), 0.5, accuracy: 0.001)
+        XCTAssertEqual(withOffset.timeIntervalSince1970, withoutFraction.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(withOffsetFraction.timeIntervalSince(withoutFraction), 0.25, accuracy: 0.001)
+        XCTAssertNil(LAADriveBrowserView.date(""))
+        XCTAssertNil(LAADriveBrowserView.date("not-a-date"))
+
+        XCTAssertEqual(ObjectIdentifier(LAADriveBrowserView.fractionalISO8601Formatter), fractionalBefore)
+        XCTAssertEqual(ObjectIdentifier(LAADriveBrowserView.basicISO8601Formatter), basicBefore)
+    }
 }
 #endif

@@ -91,6 +91,12 @@ final class LAAAppActivity: ObservableObject {
     private let macSnapshotProvider: (() -> LAAMacAppKitSnapshot?)?
     private var deferredSyncTask: Task<Void, Never>?
     #endif
+    #if targetEnvironment(macCatalyst) && DEBUG
+    private var appKitSyncSuspended = false
+    private var isAppKitSyncSuspended: Bool { appKitSyncSuspended }
+    #else
+    private var isAppKitSyncSuspended: Bool { false }
+    #endif
 
     #if targetEnvironment(macCatalyst)
     init(
@@ -140,13 +146,22 @@ final class LAAAppActivity: ObservableObject {
 
     private func registerObservers() {
         let onActive: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.handleBecomeActive() }
+            MainActor.assumeIsolated {
+                guard let self, !self.isAppKitSyncSuspended else { return }
+                self.handleBecomeActive()
+            }
         }
         let onInactive: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.handleResignActive() }
+            MainActor.assumeIsolated {
+                guard let self, !self.isAppKitSyncSuspended else { return }
+                self.handleResignActive()
+            }
         }
         let onBackground: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.handleEnterBackground() }
+            MainActor.assumeIsolated {
+                guard let self, !self.isAppKitSyncSuspended else { return }
+                self.handleEnterBackground()
+            }
         }
 
         #if targetEnvironment(macCatalyst)
@@ -156,7 +171,7 @@ final class LAAAppActivity: ObservableObject {
         // Never blindly promote `appActive = true` from UIKit activation; reconcile with AppKit.
         let onUIKitLifecycle: @Sendable (Notification) -> Void = { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.isAppKitSyncSuspended else { return }
                 if self.macSnapshotProvider != nil {
                     self.syncFromAppKit()
                     self.scheduleDeferredAppKitSync()
@@ -172,31 +187,34 @@ final class LAAAppActivity: ObservableObject {
 
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidBecomeActiveNotification"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.isAppKitSyncSuspended else { return }
                 self.handleBecomeActive()
                 self.syncWindowOcclusionFromAppKit()
             }
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidResignActiveNotification"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.isAppKitSyncSuspended else { return }
                 self.handleResignActive()
                 self.syncWindowOcclusionFromAppKit()
             }
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidHideNotification"), object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.handleHide() }
+            MainActor.assumeIsolated {
+                guard let self, !self.isAppKitSyncSuspended else { return }
+                self.handleHide()
+            }
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidUnhideNotification"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.isAppKitSyncSuspended else { return }
                 self.handleUnhide()
                 self.syncWindowOcclusionFromAppKit()
             }
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSWindowDidChangeOcclusionStateNotification"), object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.isAppKitSyncSuspended else { return }
                 if self.macSnapshotProvider != nil {
                     self.syncFromAppKit()
                     return
@@ -211,7 +229,7 @@ final class LAAAppActivity: ObservableObject {
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSWindowDidMiniaturizeNotification"), object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.isAppKitSyncSuspended else { return }
                 if self.macSnapshotProvider != nil {
                     self.syncFromAppKit()
                 } else if let window = note.object as AnyObject? {
@@ -221,7 +239,7 @@ final class LAAAppActivity: ObservableObject {
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSWindowDidDeminiaturizeNotification"), object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.isAppKitSyncSuspended else { return }
                 if self.macSnapshotProvider != nil {
                     self.syncFromAppKit()
                 } else if let window = note.object as AnyObject? {
@@ -231,7 +249,7 @@ final class LAAAppActivity: ObservableObject {
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSWindowWillCloseNotification"), object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                guard let self, let window = note.object as AnyObject? else { return }
+                guard let self, !self.isAppKitSyncSuspended, let window = note.object as AnyObject? else { return }
                 if self.macSnapshotProvider != nil {
                     self.syncFromAppKit(excludingWindowID: ObjectIdentifier(window))
                 } else {
@@ -247,9 +265,39 @@ final class LAAAppActivity: ObservableObject {
     }
 
     #if targetEnvironment(macCatalyst)
+    #if DEBUG
+    /// Suspends live AppKit/UIKit observers and deferred AppKit syncs so Mac Catalyst
+    /// unit tests exercising `LAAAppActivity.shared` cannot race with the live test
+    /// host window's occlusion state. Pair with `endTestingIsolation()`.
+    func beginTestingIsolation(
+        appActive: Bool = true,
+        appHidden: Bool = false,
+        windowOccluded: Bool = false
+    ) {
+        appKitSyncSuspended = true
+        deferredSyncTask?.cancel()
+        deferredSyncTask = nil
+        trackedWindowsVisible.removeAll()
+        let next = LAAAppActivityState(
+            appActive: appActive,
+            appHidden: appHidden,
+            windowOccluded: windowOccluded
+        )
+        if next != state { state = next }
+    }
+
+    /// Re-enables AppKit/UIKit observation and reconciles `state` from AppKit.
+    func endTestingIsolation() {
+        appKitSyncSuspended = false
+        trackedWindowsVisible.removeAll()
+        syncFromAppKit()
+    }
+    #endif
+
     /// Reconciles `state` and `trackedWindowsVisible` with AppKit's authoritative
     /// `NSApplication` active/hidden state and content-window occlusion states.
     func syncFromAppKit(excludingWindowID: ObjectIdentifier? = nil) {
+        guard !isAppKitSyncSuspended else { return }
         guard let snapshot = macSnapshotProvider?() else { return }
         applyMacSnapshot(snapshot, excludingWindowID: excludingWindowID)
     }
@@ -257,6 +305,7 @@ final class LAAAppActivity: ObservableObject {
     /// Refreshes only window occlusion from AppKit without overriding an in-flight
     /// `NSApplicationDidBecomeActive` / `DidResignActive` / `DidUnhide` transition.
     private func syncWindowOcclusionFromAppKit() {
+        guard !isAppKitSyncSuspended else { return }
         guard let snapshot = macSnapshotProvider?() else { return }
         let relevant = snapshot.windows.filter { $0.isContentWindow && ($0.isVisible || $0.isMiniaturized) }
         trackedWindowsVisible = Dictionary(
@@ -285,6 +334,7 @@ final class LAAAppActivity: ObservableObject {
     /// WindowServer computes initial `occlusionState` asynchronously after `open -g`
     /// orders a window behind another app.
     private func scheduleDeferredAppKitSync() {
+        guard !isAppKitSyncSuspended else { return }
         deferredSyncTask?.cancel()
         deferredSyncTask = Task { @MainActor [weak self] in
             do {

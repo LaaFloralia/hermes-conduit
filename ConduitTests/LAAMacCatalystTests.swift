@@ -442,15 +442,13 @@ final class LAAMacCatalystTests: XCTestCase {
     /// is read as soon as a window shows again (2026-12-10 Mac mini profile:
     /// a fully covered window re-read 1,487 rows every ~5 s).
     func testOffScreenMacWindowPausesChatListReadsAndCatchesUpOnReturn() async {
+        // Suspend live AppKit/UIKit observers and deferred AppKit syncs on
+        // LAAAppActivity.shared so the Catalyst test host's occluded window
+        // cannot overwrite `trackedWindowsVisible` / `windowOccluded` mid-await.
         let activity = LAAAppActivity.shared
-        let visibleSentinel = NSObject()
-        activity.handleUnhide()
-        activity.updateWindowVisibility(id: ObjectIdentifier(visibleSentinel), visible: true)
-        defer {
-            activity.removeTrackedWindow(id: ObjectIdentifier(visibleSentinel))
-            activity.handleUnhide()
-            activity.syncFromAppKit()
-        }
+        activity.beginTestingIsolation(appActive: true, appHidden: false, windowOccluded: false)
+        defer { activity.endTestingIsolation() }
+
         let suite = "LAAMacCatalystTests.offScreen.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -490,6 +488,8 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(reads.loads, 0, "No catalog read while no window shows")
 
         activity.handleUnhide()
+        // Stray AppKit sync while isolated must not clobber synthetic on-screen state.
+        activity.syncFromAppKit()
         XCTAssertTrue(appState.laaMacWindowOnScreen)
         appState.laaMacOnScreenChanged(true)
         await appState.leaveCatalogRefreshTask?.value
@@ -497,6 +497,20 @@ final class LAAMacCatalystTests: XCTestCase {
 
         await appState.chatListPollTick()
         XCTAssertEqual(reads.probes, 1, "The list's poll reads the registry again")
+
+        // Occluding every window pauses polling again; uncovering resumes it.
+        let windowToken = NSObject()
+        activity.updateWindowVisibility(id: ObjectIdentifier(windowToken), visible: false)
+        appState.laaMacOnScreenChanged(false)
+        XCTAssertFalse(appState.laaMacWindowOnScreen)
+        await appState.chatListPollTick()
+        XCTAssertEqual(reads.probes, 1, "Occluded window skips registry poll")
+
+        activity.updateWindowVisibility(id: ObjectIdentifier(windowToken), visible: true)
+        appState.laaMacOnScreenChanged(true)
+        XCTAssertTrue(appState.laaMacWindowOnScreen)
+        await appState.chatListPollTick()
+        XCTAssertEqual(reads.probes, 2, "Uncovered window resumes registry poll")
     }
 
     func testMenuBuilderPrunesWindowTabbingAndPreservesAppCommands() {
@@ -553,10 +567,14 @@ final class LAAMacCatalystTests: XCTestCase {
         }
         for enabled in [false, true] {
             let host = UIHostingController(rootView: LAAGlassActionButton(systemImage: "arrow.up", label: "Send", enabled: enabled) {})
+            host.view.frame = window.bounds
             window.rootViewController = host
+            window.addSubview(host.view)
+            window.layoutIfNeeded()
             host.view.layoutIfNeeded()
             XCTAssertTrue(host.view.window === window)
             XCTAssertFalse(hasRotation(host.view.layer))
+            host.view.removeFromSuperview()
         }
     }
 

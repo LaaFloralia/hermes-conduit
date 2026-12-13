@@ -601,6 +601,7 @@ struct LAADriveBrowserView: View {
     }
 
     @ViewBuilder private func cell(_ entry: LAADriveListingItem, grid: Bool) -> some View {
+        let selected = Self.isSelected(selectedID: selectedID, entryID: entry.id, account: account)
         Button { select(entry) } label: {
             if grid {
                 VStack(alignment: .leading, spacing: LAASpacing.x2) {
@@ -628,7 +629,7 @@ struct LAADriveBrowserView: View {
                     }
                 }
                 .frame(minHeight: canvas.rowMinHeight)
-                .background(selectedID == entry.id ? LAAColor.selectionFill : .clear)
+                .background(selected ? LAAColor.selectionFill : .clear)
                 .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
                 .contentShape(Rectangle())
             }
@@ -636,6 +637,7 @@ struct LAADriveBrowserView: View {
         .buttonStyle(LAAListRowStyle()).disabled(resolvingID != nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: entry.item.name)).accessibilityValue(Text(verbatim: kind(entry)))
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("laa.drive.browser.item.\(entry.id)")
         .contextMenu {
             if let url = entry.safeWebViewURL {
@@ -652,9 +654,29 @@ struct LAADriveBrowserView: View {
         }
     }
 
-    private static func date(_ text: String) -> Date? {
-        let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+    /// Matches a browser row against `selectedID`, accepting either a plain
+    /// `entry.id` or an account-scoped `"\(account.rawValue):\(entry.id)"`
+    /// identifier while rejecting selections belonging to another account.
+    nonisolated static func isSelected(
+        selectedID: String?,
+        entryID: String,
+        account: LAADriveAccountID
+    ) -> Bool {
+        guard let selectedID, !selectedID.isEmpty, !entryID.isEmpty else { return false }
+        if selectedID == entryID { return true }
+        return selectedID == "\(account.rawValue):\(entryID)"
+    }
+
+    static let fractionalISO8601Formatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    static let basicISO8601Formatter = ISO8601DateFormatter()
+
+    static func date(_ text: String) -> Date? {
+        fractionalISO8601Formatter.date(from: text) ?? basicISO8601Formatter.date(from: text)
     }
 
     private func kind(_ entry: LAADriveListingItem) -> String {
