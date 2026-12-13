@@ -915,5 +915,75 @@ final class LAAUsageV2ModelTests: XCTestCase {
         // Older Bridges without provider.pi-google.status return nil cleanly.
         XCTAssertNil(LAAUsageCardModel.piGoogleStatus(in: try F.multiUltraItems(), now: now))
     }
+
+    // MARK: Unified Colab meter card & Top Token Hero (2026-12-13)
+
+    func testColabUnifiedMeterCardBuildsUltraAndHaruWindows() throws {
+        let statusRow: [String: Any] = [
+            "id": "provider.colab.status", "kind": "status", "source": "bridge-haru",
+            "label": "Colab", "unit": "count", "value": 1, "availability": "available",
+            "stale": false, "estimated": false, "expired": false, "observedAt": F.iso(0),
+            "detail": ["status": "ready", "gpu": "A100", "haruModel": "haru-122b", "activeAccount": "ultra1",
+                       "monthCU": 380.0, "monthlyCapCU": 3800.0, "freshUntil": F.iso(60)] as [String: Any],
+        ]
+        let items = try F.decode([statusRow] + F.benefitRows(seat: 1, colab: 1500) + F.benefitRows(seat: 2, colab: 2617.52))
+        let display = try XCTUnwrap(LAAColabDisplay(items: items, now: now))
+        XCTAssertEqual(display.connection, "接続中")
+        XCTAssertEqual(display.tone, .active)
+        XCTAssertEqual(display.runtime, "Haru 122B · A100 · Ultra 1")
+        XCTAssertEqual(display.windows.map(\.id), ["colab.ultra1", "colab.ultra2", "colab.haru"])
+        XCTAssertEqual(display.windows[0].label, "Ultra 1 CU")
+        XCTAssertEqual(display.windows[0].amount, "1,500 CU")
+        XCTAssertEqual(try XCTUnwrap(display.windows[0].fraction), 0.75, accuracy: 0.001)
+        XCTAssertEqual(display.windows[1].label, "Ultra 2 CU")
+        XCTAssertEqual(try XCTUnwrap(display.windows[1].fraction), 1.0, accuracy: 0.001)
+        XCTAssertEqual(display.windows[2].label, "Haru 月次枠")
+        XCTAssertEqual(try XCTUnwrap(display.windows[2].remainingPercent), 90.0, accuracy: 0.001)
+        XCTAssertEqual(display.windows[2].note, "使用 380.0 / 3,800 CU")
+        XCTAssertEqual(LAAUsageProviderMark.symbol(for: "colab"), "cpu")
+
+        // Stale Colab status falls back to unknown Haru meter (never 0%) while retaining available Ultra CU bars.
+        let stale = try XCTUnwrap(LAAColabDisplay(items: items, now: now.addingTimeInterval(61)))
+        XCTAssertEqual(stale.tone, .muted)
+        XCTAssertNil(stale.windows.last?.remainingPercent)
+    }
+
+    func testTokenHistoryHeroSummaryReflectsCurrentAndMissingLastYear() throws {
+        let json = """
+        {
+          "status": "ready",
+          "asOf": 1797165850,
+          "stale": false,
+          "coverage": ["observed"],
+          "total": {"total": 82573305404, "display": "825.73億トークン", "first": "2026-03-22"},
+          "providers": [
+            {"id": "claude", "usage": {"total": 25495583804, "display": "254.96億トークン", "first": "2026-03-22"}}
+          ],
+          "periods": {
+            "year": [
+              {"start": "2026-01-01", "total": {"total": 82573305404, "display": "825.73億トークン", "first": "2026-03-22"}, "providers": []}
+            ],
+            "month": [
+              {"start": "2026-12-01", "total": {"total": 27439286762, "display": "274.39億トークン", "first": "2026-12-01"}, "providers": []}
+            ],
+            "week": [
+              {"start": "2026-12-07", "total": {"total": 13164000000, "display": "131.64億トークン", "first": "2026-12-07"}, "providers": []}
+            ]
+          },
+          "unplaced": {"week": 0, "month": 0, "year": 0}
+        }
+        """
+        let history = try JSONDecoder().decode(LAATokenHistory.self, from: Data(json.utf8))
+        let fixedNow = try XCTUnwrap(LAAUsageItem.date("2026-12-13T13:00:00Z")) // 2026-12-13 22:00 JST (Sunday)
+        let hero = try XCTUnwrap(history.heroSummary(now: fixedNow))
+        XCTAssertEqual(hero.cumulative.number, "825.73億")
+        XCTAssertEqual(hero.cumulative.from, "2026/03/22 〜")
+        XCTAssertEqual(hero.metrics.map(\.label), ["今年 (2026)", "昨年 (2025)", "今月 (12月)", "今週"])
+        XCTAssertEqual(hero.metrics[0].valueText, "825.73億")
+        XCTAssertNil(hero.metrics[1].amount, "Unobserved 2025 must remain nil, never fabricated")
+        XCTAssertEqual(hero.metrics[1].valueText, "記録なし")
+        XCTAssertEqual(hero.metrics[2].valueText, "274.39億")
+        XCTAssertEqual(hero.metrics[3].valueText, "131.64億")
+    }
 }
 #endif

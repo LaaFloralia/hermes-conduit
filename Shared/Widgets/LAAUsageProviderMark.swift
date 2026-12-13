@@ -30,6 +30,7 @@ struct LAAUsageProviderMark: View {
     static func symbol(for provider: String) -> String? {
         switch provider {
         case "muse": "waveform"
+        case "colab": "cpu"
         default: nil
         }
     }

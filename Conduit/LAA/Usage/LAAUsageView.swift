@@ -86,7 +86,8 @@ struct LAAUsageView: View {
     @State private var showPairing = false
     @State private var evaluatedAt = Date()
     @State private var showingHistory = false
-    @StateObject private var history = LAATokenHistoryState()
+    @State private var historyInterval = LAATokenHistory.Interval.month
+    @StateObject private var history: LAATokenHistoryState
     private var syncing: Bool { showingHistory ? history.refreshing : state.isRefreshing }
     /// Cards the owner opened (`provider.google-ai-pro`, `provider.muse`,
     /// `provider.google-ai-ultra-others`, `provider.google-ai-ultra2-others`),
@@ -106,14 +107,18 @@ struct LAAUsageView: View {
         automaticallyRefresh = true
         self.isModalSheet = isModalSheet
         _state = ObservedObject(wrappedValue: state)
+        _history = StateObject(wrappedValue: LAATokenHistoryState())
         _showOnHold = State(initialValue: false)
     }
 
     #if DEBUG
-    init(snapshotState: LAAUsageState, isModalSheet: Bool = false, onHoldInitiallyExpanded: Bool = false) {
+    init(snapshotState: LAAUsageState, snapshotHistory: LAATokenHistory? = nil,
+         snapshotDate: Date? = nil, isModalSheet: Bool = false, onHoldInitiallyExpanded: Bool = false) {
         automaticallyRefresh = false
         self.isModalSheet = isModalSheet
         _state = ObservedObject(wrappedValue: snapshotState)
+        _history = StateObject(wrappedValue: LAATokenHistoryState(snapshot: snapshotHistory))
+        _evaluatedAt = State(initialValue: snapshotDate ?? Date())
         _showOnHold = State(initialValue: onHoldInitiallyExpanded)
     }
     #endif
@@ -138,18 +143,12 @@ struct LAAUsageView: View {
         .onChange(of: state.updatedAt) { _, _ in evaluatedAt = Date() }
         .onAppear { if automaticallyRefresh { state.setPresented(true) } }
         .onDisappear { if automaticallyRefresh { state.setPresented(false) } }
-        .task(id: "\(bridge.revision)|\(scenePhase == .active)|\(showingHistory)") {
+        .task(id: "\(bridge.revision)|\(scenePhase == .active)") {
             guard automaticallyRefresh, scenePhase == .active else { return }
             evaluatedAt = Date()
-            if showingHistory {
-                while !Task.isCancelled {
-                    await history.refresh(bridge)
-                    let loading = history.snapshot?.status == "building"
-                    do { try await Task.sleep(for: .seconds(loading ? 5 : 300)) } catch { return }
-                }
-            } else {
-                await state.refreshWhileVisible(bridge: bridge)
-            }
+            async let liveTask: () = state.refreshWhileVisible(bridge: bridge)
+            async let historyTask: () = refreshHistoryLoop()
+            _ = await (liveTask, historyTask)
         }
         .accessibilityIdentifier(laaDesktop ? "laa.usage.desktop" : "laa.usage")
     }
@@ -159,23 +158,31 @@ struct LAAUsageView: View {
     /// the header's Sync button remains one tap away.
     @ViewBuilder private var usageScrollView: some View {
         let base = ScrollView {
-            VStack(alignment: .leading, spacing: LAASpacing.section) {
-                VStack(alignment: .leading, spacing: LAASpacing.x3) {
-                    header
-                    LAAUsageTabs(showingHistory: $showingHistory)
-                }
+            VStack(alignment: .leading, spacing: LAASpacing.x5) {
+                header
                 if bridge.status != .paired {
                     connection
-                } else if showingHistory {
-                    LAATokenHistoryView(history: history)
                 } else {
-                    feedError
-                    if state.usage.value != nil {
-                        services
-                        storage
-                        onHoldServices
-                    } else if state.usage.error == nil {
-                        LAALoadingDots()
+                    VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                        LAATokenHeroCard(
+                            history: history,
+                            evaluatedAt: evaluatedAt,
+                            showingHistory: $showingHistory,
+                            selectedInterval: $historyInterval
+                        )
+                        LAAUsageTabs(showingHistory: $showingHistory)
+                    }
+                    if showingHistory {
+                        LAATokenHistoryView(history: history, interval: $historyInterval, showsHeaderSummary: false)
+                    } else {
+                        feedError
+                        if state.usage.value != nil {
+                            services
+                            storage
+                            onHoldServices
+                        } else if state.usage.error == nil {
+                            LAALoadingDots()
+                        }
                     }
                 }
             }
@@ -340,7 +347,7 @@ struct LAAUsageView: View {
             }
             if slot.provider == LAAWidgetUsageBuilder.googleGroup,
                let runtime = LAAColabDisplay(items: items, now: evaluatedAt) {
-                LAAColabCard(display: runtime)
+                LAAColabCard(display: runtime, now: evaluatedAt)
             }
         case .benefits:
             benefitsCard(slot, items: items)
@@ -640,12 +647,22 @@ struct LAAUsageView: View {
         return LAAUsageAge.text(observed, at: evaluatedAt)
     }
 
+    private func refreshHistoryLoop() async {
+        while !Task.isCancelled {
+            await history.refresh(bridge)
+            let loading = history.snapshot?.status == "building"
+            do { try await Task.sleep(for: .seconds(loading ? 5 : 300)) } catch { return }
+        }
+    }
+
     private func refresh() async {
         if showingHistory {
             await history.refresh(bridge)
             return
         }
-        await state.refreshAndPublish(bridge: bridge, manual: true)
+        async let live: () = state.refreshAndPublish(bridge: bridge, manual: true)
+        async let hist: () = history.refresh(bridge)
+        _ = await (live, hist)
         evaluatedAt = Date()
     }
 

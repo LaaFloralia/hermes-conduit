@@ -9,6 +9,15 @@ final class LAATokenHistoryState: ObservableObject {
     @Published private(set) var snapshot: LAATokenHistory?
     private(set) var revision: Int?
 
+    init() {}
+
+    #if DEBUG
+    init(snapshot: LAATokenHistory?, revision: Int = 0) {
+        self.snapshot = snapshot
+        self.revision = snapshot == nil ? nil : revision
+    }
+    #endif
+
     func refresh(_ bridge: LAABridgeSession) async {
         let scope = bridge.revision
         if scope != revision {
@@ -45,21 +54,226 @@ struct LAAUsageTabs: View {
     }
 }
 
+/// Prominent Total Token counter placed at the very top of Usage so cumulative,
+/// 1-year, last-year (2025), monthly and weekly totals are visible immediately
+/// upon opening Usage without switching tabs first.
+struct LAATokenHeroCard: View {
+    @ObservedObject var history: LAATokenHistoryState
+    let evaluatedAt: Date
+    @Binding var showingHistory: Bool
+    @Binding var selectedInterval: LAATokenHistory.Interval
+    @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var numberSize = LAAType.canvas.number * LAAType.platformScale
+
+    var body: some View {
+        let tokens = LAAComponentToken.ProviderCard.self
+        VStack(alignment: .leading, spacing: tokens.gap) {
+            if let snapshot = history.snapshot, let hero = snapshot.heroSummary(now: evaluatedAt) {
+                headerRow(from: hero.cumulative.from, tokens: tokens)
+                heroAmount(hero.cumulative)
+                if history.failed || snapshot.stale == true {
+                    Text(verbatim: "更新できないため、前回の集計を表示しています。")
+                        .laaFont(tokens.windowLabel)
+                        .foregroundStyle(LAAColor.caution)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Rectangle().fill(LAAColor.separator).frame(height: 1)
+                metricGrid(hero.metrics, tokens: tokens)
+            } else if history.failed {
+                headerRow(from: nil, tokens: tokens)
+                Text(verbatim: "履歴を読み込めません。接続を確認して再試行してください。")
+                    .laaFont(tokens.windowLabel)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if history.snapshot?.status == "ready" {
+                headerRow(from: nil, tokens: tokens)
+                Text(verbatim: "集計できる使用記録がありません。")
+                    .laaFont(tokens.windowLabel)
+                    .foregroundStyle(LAAColor.secondaryText)
+            } else if history.refreshing || history.snapshot?.status == "building" {
+                headerRow(from: nil, tokens: tokens)
+                HStack(spacing: LAASpace.s8) {
+                    LAALoadingDots()
+                    Text(verbatim: "使用記録を集計中です。")
+                        .laaFont(tokens.windowLabel)
+                        .foregroundStyle(LAAColor.secondaryText)
+                }
+            } else {
+                headerRow(from: nil, tokens: tokens)
+                Text(verbatim: "—")
+                    .font(LAAType.display(numberSize))
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .accessibilityLabel(Text(verbatim: "累計トークン 読込中"))
+            }
+        }
+        .padding(tokens.padding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: tokens.radius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: tokens.radius, style: .continuous)
+                .strokeBorder(LAAColor.separator, lineWidth: tokens.outline)
+                .allowsHitTesting(false)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.usage.tokens.hero")
+    }
+
+    private func headerRow(from: String?, tokens: LAAComponentToken.ProviderCard.Type) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                    Text(verbatim: "累計トークン")
+                        .laaFont(tokens.headerName, weight: .medium)
+                        .foregroundStyle(LAAColor.text)
+                        .accessibilityAddTraits(.isHeader)
+                    if let from {
+                        Text(verbatim: from)
+                            .laaFont(tokens.windowLabel)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                    }
+                }
+                Spacer(minLength: LAASpace.s8)
+                detailToggle(tokens: tokens)
+            }
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                    Text(verbatim: "累計トークン")
+                        .laaFont(tokens.headerName, weight: .medium)
+                        .foregroundStyle(LAAColor.text)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    detailToggle(tokens: tokens)
+                }
+                if let from {
+                    Text(verbatim: from)
+                        .laaFont(tokens.windowLabel)
+                        .monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func detailToggle(tokens: LAAComponentToken.ProviderCard.Type) -> some View {
+        if !showingHistory {
+            Button {
+                showingHistory = true
+            } label: {
+                Text(verbatim: "内訳")
+                    .laaFont(tokens.windowLabel, weight: .medium)
+                    .foregroundStyle(LAAColor.link)
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: "トークン内訳を開く"))
+            .accessibilityIdentifier("laa.usage.tokens.open")
+        } else if let time = history.snapshot?.timestamp {
+            Text(verbatim: time)
+                .laaFont(tokens.windowLabel)
+                .monospacedDigit()
+                .foregroundStyle(LAAColor.secondaryText)
+                .lineLimit(1)
+        }
+    }
+
+    private func heroAmount(_ total: LAATokenHistory.Amount) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                Text(verbatim: total.number)
+                    .font(LAAType.display(numberSize))
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.link)
+                    .textSelection(.enabled)
+                Text(verbatim: "トークン")
+                    .laaTextStyle(.body)
+                    .foregroundStyle(LAAColor.secondaryText)
+            }.fixedSize()
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                Text(verbatim: total.number)
+                    .font(LAAType.display(numberSize))
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.link)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .textSelection(.enabled)
+                Text(verbatim: "トークン")
+                    .laaTextStyle(.body)
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: total.exact))
+        .accessibilityIdentifier("laa.usage.tokens.total")
+    }
+
+    private func metricGrid(_ metrics: [LAATokenHistory.HeroMetric], tokens: LAAComponentToken.ProviderCard.Type) -> some View {
+        let columns: Int = {
+            if typeSize.isAccessibilitySize { return 1 }
+            return sizeClass == .regular ? 4 : 2
+        }()
+        return Grid(alignment: .topLeading, horizontalSpacing: tokens.windowColumnGap, verticalSpacing: LAASpace.s12) {
+            ForEach(Array(stride(from: 0, to: metrics.count, by: columns)), id: \.self) { start in
+                GridRow {
+                    ForEach(metrics[start..<min(start + columns, metrics.count)]) { metric in
+                        Button {
+                            selectedInterval = metric.interval
+                            showingHistory = true
+                        } label: {
+                            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                                Text(verbatim: metric.label)
+                                    .laaFont(tokens.windowLabel)
+                                    .foregroundStyle(LAAColor.secondaryText)
+                                    .lineLimit(1)
+                                Text(verbatim: metric.valueText)
+                                    .laaFont(metric.amount == nil ? tokens.windowValue : tokens.headerName,
+                                             weight: metric.amount == nil ? .regular : .semibold)
+                                    .monospacedDigit()
+                                    .foregroundStyle(metric.amount == nil ? LAAColor.secondaryText : LAAColor.text)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(verbatim: metric.label))
+                        .accessibilityValue(Text(verbatim: metric.accessibilityValue))
+                        .accessibilityIdentifier("laa.usage.tokens.hero.\(metric.id)")
+                    }
+                    if columns > 1, start + columns > metrics.count {
+                        ForEach(0..<(start + columns - metrics.count), id: \.self) { _ in
+                            Color.clear.frame(height: 0).gridCellUnsizedAxes([.vertical])
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct LAATokenHistoryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var history: LAATokenHistoryState
+    @Binding var interval: LAATokenHistory.Interval
+    var showsHeaderSummary: Bool = false
     @EnvironmentObject private var bridge: LAABridgeSession
-    @State private var interval = LAATokenHistory.Interval.month
     @State private var expanded: String?
     @ScaledMetric(relativeTo: .largeTitle) private var numberSize = LAAType.canvas.number * LAAType.platformScale
 
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpacing.section) {
-            if history.revision != bridge.revision {
+            if history.snapshot == nil && history.revision != bridge.revision {
                 LAALoadingDots()
             } else if let snapshot = history.snapshot, let total = snapshot.total {
-                summary(snapshot, total: total)
-                providers(snapshot.providers ?? [], showDates: true)
+                if showsHeaderSummary {
+                    summary(snapshot, total: total)
+                }
+                providersCard(snapshot.providers ?? [])
                 series(snapshot)
                 coverage(snapshot)
             } else if history.failed {
@@ -105,6 +319,25 @@ struct LAATokenHistoryView: View {
     }
 
     private var unit: some View { Text(verbatim: "トークン").laaTextStyle(.body) }
+
+    private func providersCard(_ values: [LAATokenHistory.Provider]) -> some View {
+        let tokens = LAAComponentToken.ProviderCard.self
+        return VStack(alignment: .leading, spacing: tokens.gap) {
+            Text(verbatim: "サービス別累計")
+                .laaFont(tokens.headerName, weight: .medium)
+                .foregroundStyle(LAAColor.text)
+                .accessibilityAddTraits(.isHeader)
+            providers(values, showDates: true)
+        }
+        .padding(tokens.padding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: tokens.radius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: tokens.radius, style: .continuous)
+                .strokeBorder(LAAColor.separator, lineWidth: tokens.outline)
+                .allowsHitTesting(false)
+        }
+    }
 
     private func providers(_ values: [LAATokenHistory.Provider], showDates: Bool) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
@@ -180,7 +413,7 @@ struct LAATokenHistoryView: View {
     private func coverage(_ snapshot: LAATokenHistory) -> some View {
         let gaps = snapshot.coverage ?? []
         return VStack(alignment: .leading, spacing: LAASpacing.x2) {
-            note("端末とAPIの記録を集計。記録のないWeb利用や、プランを特定できない利用は含みません。")
+            note("端末とAPIの記録を集計。トークン数を公開しないWebチャット利用や、プランを特定できない利用、記録のない年（2025年等）は推測せず含みません。")
             if gaps.contains("api") || gaps.contains("archive") {
                 note("一部のAPIまたは保管記録は未反映です。")
             }

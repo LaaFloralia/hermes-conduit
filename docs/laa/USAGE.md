@@ -112,6 +112,12 @@ usage-meters の `/widget` は `{id: "google-ai-ultra-others", kind: "benefits",
 
 - **Pi Google 状態カード（`provider.pi-google.status`）**: Pi 1.9 公式 `google-ai-ultra`（Interactions API 月次サードパーティ枠）には残量%を返す公式 API が存在しないため、架空の%は一切作らない。`usage-meters` の `pi_google_usage.py` がローカルの `laa-quota-gate check --profile pi-neon-high --json` を読み、サニタイズ済みの `id: "pi-google"`・`kind: "status"`・`source: "pi-google-pool"` 行を `/widget` へ出す。Bridge（`bridge/src/usage/proxy.mjs`）は allowlist 検証を通して `provider.pi-google.status`（`kind: "status"`・`unit: "count"`・`value: activeSessions`・`detail: {sourceKind: "pi-google-pool", status, reasonCode, activeAccount, fallbackProvider, fallbackActive, fallbackAvailable, activeSessions, maxConcurrent, concurrencyCap, perAccountCap, availableSlots, resetsAt, meterAvailable: false, accounts}`）へ写す。メール・トークン・ローカルパス・生エラーは転送しない。Hortensia の Usage 画面は `AI Ultra` / `AI Ultra 2` の直後に `Pi Google` カード（`LAAPiMark`）を配置し、プール状態（稼働中／一部待機中／クールダウン中／上限到達／要再ログイン／停止中）、Antigravity 自動フォールバック状態、アカウント別（AI Ultra / AI Ultra 2）の稼働状態・実行セッション数・解除予定時刻、および「残量% APIなし」の注記を表示する。ウィジェットと Work の週間計器には入れない。LAA Console（`dev/inventory`）の AI Usage 画面も同一行を表示する。
 
+### 2026-12-13 仕様改定（累計トークン最上部ヒーロー表示・Colab 標準メーター統一・5月前履歴遡及、社長）
+
+- **最上部累計トークンヒーロー（`LAATokenHeroCard`）**: Usage 画面の最上部（`Usage` 見出しの直下、`Live / Tokens` タブの上）に累計トークンを大きく常時表示し、`Usage` 画面表示と同時に `/v1/usage/history` を並行取得する。累計（確認できた下限・開始日）と直下の4指標（今年・昨年・今月・今週）を1画面で見渡せ、各指標または「内訳」のタップで対応する単位の `Tokens` 内訳へ直接移動する。観測記録の無い年（2025年等）は推測せず「記録なし」と明示する。
+- **Colab 標準メーターカード統一（`LAAColabCard`）**: 旧テキスト専用ボックスを廃止し、`LAAUsageProviderCard` + `LAAUsageWindowGrid`（`cpu` シンボル・接続状態バッジ・稼働中 GPU/モデル/アカウント表示）へ統一する。Ultra 1 / Ultra 2 の Colab 残量 CU（`provider.google-ai-ultra[<N>]-others.colab`）および Haru 月次枠（`provider.colab.status` の `monthCU` / `monthlyCapCU` から算出した残率%と使用量）を標準メーターバーで描画し、欠測・期限超過時は「未取得」と空トラックにする。
+- **5月前トークン遡及（`usage-meters`）**: Claude Desktop `local-agent-mode-sessions/.../.claude/projects/*.jsonl`（`audit.jsonl` 除外、グローバル `message.id` 重複排除）を取り込み、観測開始日を 2026-03-22 JST へ拡張した。OpenAI Admin API は 364 日上限に丸めて旧キャッシュを保持し、Web チャット（トークン数非公開）と未観測の 2025 年は推測しない。
+
 ## 5. 認証境界
 
 | 経路 | 方式 |

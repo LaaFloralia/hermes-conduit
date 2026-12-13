@@ -229,6 +229,56 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
         }
     }
 
+    func testUsageTopTokenHeroAndUnifiedColabLightAndDark() async throws {
+        let collapsedKey = "laa.usage.collapsedGroups"
+        let savedCollapsed = UserDefaults.standard.object(forKey: collapsedKey)
+        defer { UserDefaults.standard.set(savedCollapsed, forKey: collapsedKey) }
+        UserDefaults.standard.set("", forKey: collapsedKey)
+
+        let colabStatusRow: [String: Any] = [
+            "id": "provider.colab.status", "kind": "status", "source": "bridge-haru",
+            "label": "Colab", "unit": "count", "value": 1, "availability": "available",
+            "stale": false, "estimated": false, "expired": false, "observedAt": F.iso(0),
+            "detail": ["status": "ready", "gpu": "L4", "haruModel": "haru-4b", "activeAccount": "ultra1",
+                       "monthCU": 88.3, "monthlyCapCU": 3800.0, "freshUntil": F.iso(150)] as [String: Any],
+        ]
+        let items = try F.multiUltraItems() + F.decode([colabStatusRow] + F.benefitRows(seat: 1, colab: 2557.66) + F.benefitRows(seat: 2, colab: 2617.52))
+        let historyJSON = """
+        {
+          "status": "ready", "asOf": 1797165850, "stale": false, "coverage": ["observed"],
+          "total": {"total": 82573305404, "display": "825.73億トークン", "first": "2026-03-22"},
+          "providers": [
+            {"id": "claude", "usage": {"total": 25495583804, "display": "254.96億トークン", "first": "2026-03-22"}},
+            {"id": "gpt", "usage": {"total": 35129438935, "display": "351.29億トークン", "first": "2026-05-17"}},
+            {"id": "googlePro", "usage": {"total": 1568720871, "display": "15.69億トークン", "first": "2026-11-23"}},
+            {"id": "googleUltra", "usage": {"total": 20379561794, "display": "203.80億トークン", "first": "2026-11-28"}}
+          ],
+          "periods": {
+            "year": [{"start": "2026-01-01", "total": {"total": 82573305404, "display": "825.73億トークン", "first": "2026-03-22"}, "providers": []}],
+            "month": [{"start": "2026-12-01", "total": {"total": 27439286762, "display": "274.39億トークン", "first": "2026-12-01"}, "providers": []}],
+            "week": [{"start": "2026-12-07", "total": {"total": 13164000000, "display": "131.64億トークン", "first": "2026-12-07"}, "providers": []}]
+          },
+          "unplaced": {"week": 0, "month": 0, "year": 0}
+        }
+        """
+        let history = try JSONDecoder().decode(LAATokenHistory.self, from: Data(historyJSON.utf8))
+        let bridge = LAABridgeSession(statusForTesting: .paired)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let state = LAAUsageState(widgetStore: nil)
+            await state.refreshUsage({ items }, now: { self.now })
+            let screen = NavigationStack {
+                LAAUsageView(snapshotState: state, snapshotHistory: history, snapshotDate: self.now)
+            }
+            .environmentObject(bridge)
+            .environment(\.locale, Locale(identifier: "ja_JP"))
+            .preferredColorScheme(style == .dark ? .dark : .light)
+            try draw(screen, size: CGSize(width: 440, height: 1220), style: style, scale: 2,
+                     name: "after-usage-top-tokens-colab-iphone-\(style == .dark ? "dark" : "light")", compact: true)
+            try draw(screen, size: CGSize(width: 960, height: 1120), style: style, scale: 2,
+                     name: "after-usage-top-tokens-colab-mac-\(style == .dark ? "dark" : "light")", compact: false)
+        }
+    }
+
     func testUsageOnHoldCollapsedAndExpandedLightAndDark() async throws {
         let key = "laa.usage.expandedGroups"
         let saved = UserDefaults.standard.object(forKey: key)
