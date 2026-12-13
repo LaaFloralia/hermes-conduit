@@ -134,19 +134,21 @@
     },
     {
       "id": "usage",
-      "title": "Usage（AIの利用枠と容量）",
+      "title": "Usage（AIの利用枠・容量・トークン履歴）",
       "platform": "macos",
       "screenshot": "usage-light.png",
       "screenshotDark": "usage-dark.png",
-      "purpose": "Claude Ultra・AI Ultra・Muse・OpenCodeなどの利用枠と、Mac・Googleの容量を確かめる画面。",
+      "purpose": "Live で利用枠と空き容量、Tokens で記録に残るトークン数を確かめる画面。",
       "steps": [
-        "AIごとのカードで5時間・7日の残りとリセット時刻を見る",
+        "Live でAIごとの5時間・7日の残りとリセット時刻を見る",
         "下段でMac mini・MacBookのSSDとGoogleの容量を見る",
+        "Tokens で Weekly（週）・Monthly（月）・Yearly（年）を選ぶ",
+        "期間を押すと、Claude・GPT・Google AI Pro・Google AI Ultra の内訳が開く",
         "右上の Sync で最新の値を読み直す"
       ],
       "tips": [
-        "一度も取れていない値は「未取得」と出る",
-        "残りが少ない枠はバーの色が変わる"
+        "累計は確認できた下限。「—」は記録なし。週は日本時間の月曜始まり",
+        "期間をまたぎ分けられない記録は累計だけに含むため、各行の合計と異なることがある"
       ],
       "consoleRef": "app:hortensia"
     }
