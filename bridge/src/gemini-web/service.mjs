@@ -205,7 +205,16 @@ const TERMINAL_NON_READY_STATUSES = new Set([
   'failed',
 ]);
 
-function isUntouchedV1Starter(project) {
+const CANONICAL_ISO_UTC_MS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+function isCanonicalUtcIsoMs(value) {
+  if (typeof value !== 'string' || !CANONICAL_ISO_UTC_MS_RE.test(value)) return false;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === value;
+}
+
+function isUntouchedV1Starter(project, doc) {
+  if (doc?.starterVersion !== 1) return false;
   if (!project || typeof project !== 'object' || Array.isArray(project)) return false;
   if (typeof project.id !== 'string') return false;
   const tpl = RETIRED_V1_STARTERS.get(project.id);
@@ -230,8 +239,8 @@ function isUntouchedV1Starter(project) {
   }
   if (!Array.isArray(project.messages) || project.messages.length !== 0) return false;
   if (typeof project.createdAt !== 'string' || typeof project.updatedAt !== 'string') return false;
-  if (!project.createdAt || project.updatedAt !== project.createdAt) return false;
-  return Number.isFinite(Date.parse(project.createdAt));
+  if (project.updatedAt !== project.createdAt) return false;
+  return isCanonicalUtcIsoMs(project.createdAt);
 }
 
 function nextUpdatedAt(createdAt) {
@@ -510,16 +519,16 @@ export function createGeminiWebService({
 
   // Reversible server-side active-project projection: untouched v1 auto-seeded
   // starters are excluded from active views while preserving source records on disk.
-  function isActiveProject(project) {
-    return includeRetiredStarters || !isUntouchedV1Starter(project);
+  function isActiveProject(doc, project) {
+    return includeRetiredStarters || !isUntouchedV1Starter(project, doc);
   }
 
   function activeProjectsOf(doc) {
-    return (doc.projects ?? []).filter(isActiveProject);
+    return (doc.projects ?? []).filter((p) => isActiveProject(doc, p));
   }
 
   function findActiveProject(doc, id) {
-    return (doc.projects ?? []).find((p) => p.id === id && isActiveProject(p)) ?? null;
+    return (doc.projects ?? []).find((p) => p.id === id && isActiveProject(doc, p)) ?? null;
   }
 
   function usageSummary() {

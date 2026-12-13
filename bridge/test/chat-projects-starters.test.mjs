@@ -517,6 +517,22 @@ test('mixed and modified fixture preserves every altered, same-name, unknown, us
       createdAt: '',
       updatedAt: '',
     })],
+    ['non-canonical date-only timestamp starter_technology', makeUntouchedStarter(V1_TEMPLATES[0], baseTs, {
+      createdAt: '2026-08-01',
+      updatedAt: '2026-08-01',
+    })],
+    ['non-canonical no-milliseconds UTC timestamp starter_market', makeUntouchedStarter(V1_TEMPLATES[1], baseTs, {
+      createdAt: '2026-08-01T08:00:00Z',
+      updatedAt: '2026-08-01T08:00:00Z',
+    })],
+    ['non-canonical timezone-offset timestamp starter_writing', makeUntouchedStarter(V1_TEMPLATES[2], baseTs, {
+      createdAt: '2026-08-01T08:00:00.000+00:00',
+      updatedAt: '2026-08-01T08:00:00.000+00:00',
+    })],
+    ['impossible calendar date timestamp starter_sandbox', makeUntouchedStarter(V1_TEMPLATES[3], baseTs, {
+      createdAt: '2026-02-30T00:00:00.000Z',
+      updatedAt: '2026-02-30T00:00:00.000Z',
+    })],
     ['unknown starter_custom id', makeUntouchedStarter(V1_TEMPLATES[0], baseTs, {
       id: 'starter_custom',
     })],
@@ -544,6 +560,41 @@ test('mixed and modified fixture preserves every altered, same-name, unknown, us
     const activeIds = svc.listProjects().projects.map((p) => p.id);
     assert.ok(activeIds.includes(record.id), `expected preserved active record for: ${label}`);
     assert.equal(svc.getProject(record.id).project.id, record.id, `detail must succeed for: ${label}`);
+  }
+
+  // Document-level v1 provenance check: unversioned / pre-v1 / non-v1 documents with
+  // starter_* lookalikes (even with exact template fields and canonical timestamps) stay active.
+  for (const variant of [
+    { label: 'unversioned', extra: {} },
+    { label: 'starterVersion-0', extra: { starterVersion: 0 } },
+    { label: 'starterVersion-2', extra: { starterVersion: 2 } },
+  ]) {
+    const provDir = join(dir, `prov-${variant.label}`);
+    mkdirSync(provDir, { recursive: true });
+    const lookalike = makeUntouchedStarter(V1_TEMPLATES[0], baseTs);
+    const provFile = join(provDir, 'chat-projects.json');
+    const provRaw = `${JSON.stringify({ schema: 1, ...variant.extra, projects: [makeInstant(), lookalike] }, null, 2)}\n`;
+    writeFileSync(provFile, provRaw, 'utf8');
+    const provMtime = statSync(provFile).mtimeMs;
+
+    const provSvc = createGeminiWebService({
+      stateDir: provDir,
+      geminiStateDir: provDir,
+      queueDir: join(provDir, 'queue'),
+      enqueueRunner: makeFakeEnqueue(join(provDir, 'queue'), calls),
+    });
+    assert.deepEqual(
+      provSvc.listProjects().projects.map((p) => p.id),
+      ['instant', lookalike.id],
+      `lookalike in ${variant.label} doc must remain active`,
+    );
+    assert.equal(provSvc.getProject(lookalike.id).project.id, lookalike.id);
+    assert.equal(readFileSync(provFile, 'utf8'), provRaw);
+    assert.equal(statSync(provFile).mtimeMs, provMtime);
+
+    // Mutations also remain allowed on active lookalike in non-v1 docs
+    const renamed = provSvc.updateProject(lookalike.id, { name: 'Kept Lookalike' }).project;
+    assert.equal(renamed.name, 'Kept Lookalike');
   }
 
   // Combined mixed inventory: 2 untouched starters retired, 2 used/modified starters + 2 same-name manual projects kept.
