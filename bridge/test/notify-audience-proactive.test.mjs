@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { classifyAudience } from '../src/notify/audience.mjs';
 import { createOwnerNotifier, encodeNotificationSessionId } from '../src/notify/index.mjs';
 import { createNotificationPreferences } from '../src/notify/preferences.mjs';
-import { createProactiveNotifier, DEFAULT_PROACTIVE_DEEP_LINK, isJstNightQuiet, proactiveHash } from '../src/notify/proactive.mjs';
+import { createProactiveNotifier, DEFAULT_PROACTIVE_DEEP_LINK, DEFAULT_PROACTIVE_LIMITS, isJstNightQuiet, proactiveHash } from '../src/notify/proactive.mjs';
 import { resolveChatFilterEnabled, resolveNotifyPolicyEnabled, resolveProactiveLimits, resolveProactiveMode, resolveProactiveNightBehavior } from '../src/config.mjs';
 import { createDecisionStore } from '../src/decisions/store.mjs';
 import { createDecisionService, mayDeliverDecisionNotice } from '../src/decisions/service.mjs';
@@ -744,4 +744,196 @@ test('All Staff blocks routine TestFlight/Mac release notices and expires stale 
   assert.equal(sent.length, beforeFlush + 1);
   assert.equal(sent.at(-1).title, '本人認証');
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).pending, {});
+});
+
+test('proactive deferred: cooldown items expire after cooldownDeferredMaxAgeMs (30m default), night_quiet retained 24h, same-topic non-night replaced', async (t) => {
+  const dir = dirFor(t);
+  assert.equal(DEFAULT_PROACTIVE_LIMITS.cooldownDeferredMaxAgeMs, 30 * 60_000);
+  assert.equal(DEFAULT_PROACTIVE_LIMITS.deferredMaxAgeMs, 24 * 3600_000);
+
+  // --- Cooldown deferred: same-topic replacement + hash dedupe + 30m expiry ---
+  const file = join(dir, 'monet-proactive-cooldown.json');
+  let clock = DAY_JST;
+  const payloads = [];
+  const notify = async (payload) => { payloads.push(payload); return { delivered: true }; };
+  const p = createProactiveNotifier({ notify, file, now: () => clock, mode: 'live', resolveCaller: acceptMonet });
+  const first = await p({ caller: MONET_CALLER, topic: 'health', subjectKey: 's1', title: 'Monetからのお知らせ', body: '水分補給の時間です。' });
+  assert.equal(first.sent, true);
+  clock += 5 * 60_000;
+  const oldQueued = await p({ caller: MONET_CALLER, topic: 'health', subjectKey: 's2', title: '状態', body: '古い状態です。' });
+  assert.equal(oldQueued.queued, true);
+  assert.equal(oldQueued.reason, 'cooldown');
+  let ledger = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(ledger.deferred.length, 1);
+  assert.equal(ledger.deferred[0].body, '古い状態です。');
+  const oldEnqueuedAt = ledger.deferred[0].enqueuedAt;
+
+  // Newer same-topic snapshot replaces the older queued one (no FIFO pileup).
+  clock += 1 * 60_000;
+  const newEnqueuedAt = clock;
+  const newer = await p({ caller: MONET_CALLER, topic: 'health', subjectKey: 's3', title: '状態', body: '新しい状態です。' });
+  assert.equal(newer.queued, true);
+  assert.equal(newer.reason, 'cooldown');
+  ledger = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(ledger.deferred.length, 1);
+  assert.equal(ledger.deferred[0].body, '新しい状態です。');
+  assert.equal(ledger.deferred[0].enqueuedAt, newEnqueuedAt);
+  assert.notEqual(ledger.deferred[0].enqueuedAt, oldEnqueuedAt);
+
+  // Hash dedupe is preserved: resending the queued snapshot does not pile up or refresh it.
+  clock += 1 * 60_000;
+  const dupQueued = await p({ caller: MONET_CALLER, topic: 'health', subjectKey: 's3', title: '状態', body: '新しい状態です。' });
+  assert.equal(dupQueued.queued, true);
+  ledger = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(ledger.deferred.length, 1);
+  assert.equal(ledger.deferred[0].enqueuedAt, newEnqueuedAt);
+
+  // After 30m from enqueue the cooldown deferred item is pruned, not resent on flush.
+  clock = newEnqueuedAt + 31 * 60_000;
+  assert.deepEqual(await p.flush(), { flushed: 0, remaining: 0 });
+  assert.equal(payloads.length, 1);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).deferred.length, 0);
+
+  // --- Configurable cooldownDeferredMaxAgeMs ---
+  const file2 = join(dir, 'monet-proactive-custom-age.json');
+  let clock2 = DAY_JST;
+  const payloads2 = [];
+  const p2 = createProactiveNotifier({
+    notify: async (payload) => { payloads2.push(payload); return { delivered: true }; },
+    file: file2, now: () => clock2, mode: 'live', resolveCaller: acceptMonet,
+    limits: { cooldownDeferredMaxAgeMs: 10 * 60_000 },
+  });
+  assert.equal((await p2({ caller: MONET_CALLER, topic: 'health', subjectKey: 'c1', title: 'Monetからのお知らせ', body: '水分補給の時間です。' })).sent, true);
+  clock2 += 5 * 60_000;
+  assert.equal((await p2({ caller: MONET_CALLER, topic: 'health', subjectKey: 'c2', title: '状態', body: '短い期限の状態です。' })).queued, true);
+  clock2 += 11 * 60_000; // 11m after enqueue > custom 10m, though global cooldown has cleared
+  assert.deepEqual(await p2.flush(), { flushed: 0, remaining: 0 });
+  assert.equal(payloads2.length, 1);
+
+  // --- night_quiet: retained well past 30m (24h window) and same-topic entries are NOT replaced ---
+  const nightFile = join(dir, 'monet-proactive-night-age.json');
+  const nightSent = [];
+  let nClock = Date.parse('2026-11-29T13:15:00.000Z'); // 22:15 JST
+  const np = createProactiveNotifier({
+    notify: async (payload) => { nightSent.push(payload); return { delivered: true }; },
+    file: nightFile, now: () => nClock, mode: 'live', nightBehavior: 'defer', resolveCaller: acceptMonet,
+  });
+  assert.equal((await np({ caller: MONET_CALLER, topic: 'session_result', subjectKey: 'n1', title: '完了報告', body: '夜の作業1が完了しました。' })).reason, 'night_quiet');
+  assert.equal((await np({ caller: MONET_CALLER, topic: 'session_result', subjectKey: 'n2', title: '完了報告', body: '夜の作業2が完了しました。' })).reason, 'night_quiet');
+  ledger = JSON.parse(readFileSync(nightFile, 'utf8'));
+  assert.equal(ledger.deferred.length, 2);
+  assert.deepEqual(ledger.deferred.map((e) => e.body), ['夜の作業1が完了しました。', '夜の作業2が完了しました。']);
+  nClock += 2 * 3600_000; // 00:15 JST, >30m later but still night: retained, not pruned, not yet delivered
+  assert.deepEqual(await np.flush(), { flushed: 0, remaining: 2 });
+  nClock = Date.parse('2026-11-29T22:00:00.000Z'); // 07:00 JST next morning (~8h45 after enqueue)
+  assert.deepEqual(await np.flush(), { flushed: 1, remaining: 1 });
+  assert.equal(nightSent.at(-1).body, '夜の作業1が完了しました。');
+  nClock += 30 * 60_000; // same topic: topic cooldown (30m), not just global (15m)
+  assert.deepEqual(await np.flush(), { flushed: 1, remaining: 0 });
+  assert.equal(nightSent.at(-1).body, '夜の作業2が完了しました。');
+});
+
+test('proactive deferred: occurredAt forwarded on flush (stale dropped, not restored) and night_quiet exempt via maxAgeMs through real owner notifier', async (t) => {
+  const dir = dirFor(t);
+
+  // --- Capture: immediate sends use occurredAt=time; cooldown flush uses enqueuedAt with no maxAgeMs override ---
+  const file = join(dir, 'monet-proactive-occurred.json');
+  let clock = DAY_JST;
+  const payloads = [];
+  const p = createProactiveNotifier({
+    notify: async (payload) => { payloads.push(payload); return { delivered: true }; },
+    file, now: () => clock, mode: 'live', resolveCaller: acceptMonet,
+  });
+  assert.equal((await p({ caller: MONET_CALLER, topic: 'alpha', subjectKey: 'a1', title: 'Monetからのお知らせ', body: '最初の通知です。' })).sent, true);
+  assert.equal(payloads[0].occurredAt, DAY_JST);
+  clock += 5 * 60_000;
+  const deferredAt = clock;
+  const dq = await p({ caller: MONET_CALLER, topic: 'beta', subjectKey: 'b1', title: 'Monetからのお知らせ', body: '繰延された通知です。' });
+  assert.equal(dq.queued, true);
+  assert.equal(dq.reason, 'cooldown');
+  clock += 11 * 60_000; // global cooldown cleared, deferred age 11m < 30m
+  assert.deepEqual(await p.flush(), { flushed: 1, remaining: 0 });
+  const flushedPayload = payloads.at(-1);
+  assert.equal(flushedPayload.body, '繰延された通知です。');
+  assert.equal(flushedPayload.occurredAt, deferredAt);
+  assert.equal(flushedPayload.maxAgeMs, undefined);
+
+  // --- Stale rejection at delivery: dropped, not restored for retry ---
+  const staleFile = join(dir, 'monet-proactive-stale.json');
+  let sClock = DAY_JST;
+  const stalePayloads = [];
+  const sp = createProactiveNotifier({
+    notify: async (payload) => {
+      stalePayloads.push(payload);
+      if (Number.isFinite(payload.occurredAt) && sClock - payload.occurredAt > 30 * 60_000) {
+        return { delivered: false, reason: 'stale_notification' };
+      }
+      return { delivered: true };
+    },
+    file: staleFile, now: () => sClock, mode: 'live', resolveCaller: acceptMonet,
+    // Keep prune from expiring it first so the occurredAt egress check is exercised.
+    limits: { cooldownDeferredMaxAgeMs: 2 * 3600_000 },
+  });
+  assert.equal((await sp({ caller: MONET_CALLER, topic: 'alpha', subjectKey: 'sa1', title: 'Monetからのお知らせ', body: '最初の通知です。' })).sent, true);
+  sClock += 5 * 60_000;
+  const staleDeferredAt = sClock;
+  assert.equal((await sp({ caller: MONET_CALLER, topic: 'beta', subjectKey: 'sb1', title: 'Monetからのお知らせ', body: '古くなった繰延です。' })).queued, true);
+  sClock += 40 * 60_000; // 35m after enqueue
+  assert.deepEqual(await sp.flush(), { flushed: 0, remaining: 0 });
+  const staleAttempt = stalePayloads.at(-1);
+  assert.equal(staleAttempt.body, '古くなった繰延です。');
+  assert.equal(staleAttempt.occurredAt, staleDeferredAt);
+  assert.deepEqual(await sp.flush(), { flushed: 0, remaining: 0 });
+  assert.equal(stalePayloads.filter((x) => x.body === '古くなった繰延です。').length, 1);
+
+  // --- Real owner notifier: fresh cooldown flush delivers, >30m cooldown deferred is not resent, night_quiet overnight still delivers ---
+  const ownerFile = join(dir, 'owner-notifications-occurred.json');
+  let oClock = DAY_JST;
+  const delivered = [];
+  const owner = createOwnerNotifier({
+    file: ownerFile, now: () => oClock,
+    deliver: async (e) => { delivered.push(e); return { delivered: true }; },
+  });
+  const freshFile = join(dir, 'monet-proactive-real-fresh.json');
+  const fresh = createProactiveNotifier({ notify: owner, file: freshFile, now: () => oClock, mode: 'live', resolveCaller: acceptMonet });
+  assert.equal((await fresh({ caller: MONET_CALLER, topic: 'quota_exhausted', subjectKey: 'q1', title: '定額利用枠の待機', body: '利用枠の待機を開始しました。' })).sent, true);
+  oClock += 5 * 60_000;
+  assert.equal((await fresh({ caller: MONET_CALLER, topic: 'quota_exhausted', subjectKey: 'q2', title: '定額利用枠の待機', body: '利用枠の状態が更新されました。' })).queued, true);
+  oClock += 26 * 60_000; // topic cooldown cleared; deferred age 26m < 30m ephemeral window
+  assert.deepEqual(await fresh.flush(), { flushed: 1, remaining: 0 });
+  assert.equal(delivered.at(-1).body, '利用枠の状態が更新されました。');
+
+  // >30m cooldown deferred: pruned / stale-rejected, never resent through the real egress.
+  const staleRealFile = join(dir, 'monet-proactive-real-stale.json');
+  let rClock = DAY_JST;
+  const roClockOwner = createOwnerNotifier({
+    file: join(dir, 'owner-notifications-real-stale.json'), now: () => rClock,
+    deliver: async (e) => { delivered.push(e); return { delivered: true }; },
+  });
+  const staleReal = createProactiveNotifier({ notify: roClockOwner, file: staleRealFile, now: () => rClock, mode: 'live', resolveCaller: acceptMonet });
+  const beforeStale = delivered.length;
+  assert.equal((await staleReal({ caller: MONET_CALLER, topic: 'quota_exhausted', subjectKey: 'r1', title: '定額利用枠の待機', body: '利用枠の待機を開始しました。' })).sent, true);
+  rClock += 5 * 60_000;
+  assert.equal((await staleReal({ caller: MONET_CALLER, topic: 'quota_exhausted', subjectKey: 'r2', title: '定額利用枠の待機', body: '古い利用枠の状態です。' })).queued, true);
+  rClock += 31 * 60_000; // deferred age 31m > 30m
+  assert.deepEqual(await staleReal.flush(), { flushed: 0, remaining: 0 });
+  assert.equal(delivered.length, beforeStale + 1);
+  assert.equal(delivered.at(-1).body, '利用枠の待機を開始しました。');
+
+  // night_quiet overnight: occurredAt is ~8h45 old at flush, but maxAgeMs=24h keeps it deliverable.
+  const nightRealFile = join(dir, 'monet-proactive-real-night.json');
+  let nClock = Date.parse('2026-11-29T13:15:00.000Z'); // 22:15 JST
+  const nightOwner = createOwnerNotifier({
+    file: join(dir, 'owner-notifications-real-night.json'), now: () => nClock,
+    deliver: async (e) => { delivered.push(e); return { delivered: true }; },
+  });
+  const nightReal = createProactiveNotifier({ notify: nightOwner, file: nightRealFile, now: () => nClock, mode: 'live', nightBehavior: 'defer', resolveCaller: acceptMonet });
+  const beforeNight = delivered.length;
+  const nq = await nightReal({ caller: MONET_CALLER, topic: 'quota_exhausted', subjectKey: 'nq1', title: '定額利用枠の待機', body: '夜間の利用枠の状態です。' });
+  assert.equal(nq.queued, true);
+  assert.equal(nq.reason, 'night_quiet');
+  nClock = Date.parse('2026-11-29T22:00:00.000Z'); // 07:00 JST
+  assert.deepEqual(await nightReal.flush(), { flushed: 1, remaining: 0 });
+  assert.equal(delivered.length, beforeNight + 1);
+  assert.equal(delivered.at(-1).body, '夜間の利用枠の状態です。');
 });

@@ -27,6 +27,10 @@ export const DEFAULT_PROACTIVE_LIMITS = Object.freeze({
   maxSuppressions: 500,
   maxDeferred: 50,
   deferredMaxAgeMs: 24 * 3600_000,
+  // Cooldown/hourly_cap deferrals are ephemeral per-topic alerts: they go
+  // stale after 30m (matching DEFAULT_EPHEMERAL_STALE_MS downstream) instead
+  // of being resent hours later. night_quiet keeps deferredMaxAgeMs (24h).
+  cooldownDeferredMaxAgeMs: 30 * 60_000,
 });
 
 const ALLOWED_DEEP_LINK = /^(?:laa:\/\/(?:work\/(?:decisions|projects)\/[A-Za-z0-9][A-Za-z0-9_-]{0,79}|chat\/[A-Za-z0-9][A-Za-z0-9._-]{0,79}|(?:drive|assets)(?:\/[A-Za-z0-9._/-]{0,120})?(?:\?[A-Za-z0-9_=&.%+-]{1,360})?)|hortensia:\/\/drive(?:\?[A-Za-z0-9_=&.%+-]{1,360})?)$/;
@@ -92,6 +96,12 @@ export function createProactiveNotifier({
 } = {}) {
   if (typeof notify !== 'function') throw new TypeError('notify is required');
   const cfg = { ...DEFAULT_PROACTIVE_LIMITS, ...limits };
+  const cooldownDeferredMaxAgeMs = Number.isFinite(cfg.cooldownDeferredMaxAgeMs) && cfg.cooldownDeferredMaxAgeMs > 0
+    ? cfg.cooldownDeferredMaxAgeMs
+    : DEFAULT_PROACTIVE_LIMITS.cooldownDeferredMaxAgeMs;
+  const deferredMaxAgeMs = Number.isFinite(cfg.deferredMaxAgeMs) && cfg.deferredMaxAgeMs > 0
+    ? cfg.deferredMaxAgeMs
+    : DEFAULT_PROACTIVE_LIMITS.deferredMaxAgeMs;
   const retentionMs = Math.max(cfg.dedupeWindowMs, cfg.hourWindowMs, cfg.globalCooldownMs, cfg.topicCooldownMs);
   const state = createJsonFile({
     file,
@@ -117,7 +127,11 @@ export function createProactiveNotifier({
       ? doc.suppressions.slice(-cfg.maxSuppressions)
       : [];
     doc.deferred = Array.isArray(doc.deferred)
-      ? doc.deferred.filter((entry) => entry && Number.isFinite(entry.enqueuedAt) && time - entry.enqueuedAt < cfg.deferredMaxAgeMs).slice(-cfg.maxDeferred)
+      ? doc.deferred.filter((entry) => {
+          if (!entry || !Number.isFinite(entry.enqueuedAt)) return false;
+          const maxAgeMs = entry.reason === 'night_quiet' ? deferredMaxAgeMs : cooldownDeferredMaxAgeMs;
+          return time - entry.enqueuedAt < maxAgeMs;
+        }).slice(-cfg.maxDeferred)
       : [];
   }
 
@@ -130,6 +144,14 @@ export function createProactiveNotifier({
 
   function enqueueDeferred(doc, item) {
     if (doc.deferred.some((entry) => entry.hash === item.hash)) return;
+    // Ephemeral (non-night) alerts are per-topic snapshots: a newer snapshot
+    // supersedes any older queued one for the same topic, preventing FIFO
+    // pileup of stale alerts. night_quiet entries are never superseded.
+    if (item.reason !== 'night_quiet') {
+      doc.deferred = doc.deferred.filter(
+        (entry) => !(entry.topic === item.topic && entry.reason !== 'night_quiet'),
+      );
+    }
     doc.deferred.push(item);
     if (doc.deferred.length > cfg.maxDeferred) {
       doc.deferred = doc.deferred.slice(-cfg.maxDeferred);
@@ -154,7 +176,7 @@ export function createProactiveNotifier({
     return { allow: true, reason: null, level: inNight && quietOnNight ? 'quiet' : 'alert' };
   }
 
-  async function deliverReserved({ hash, topic, title, body, deepLink, time, reservationId, activeMode, level }) {
+  async function deliverReserved({ hash, topic, title, body, deepLink, time, reservationId, activeMode, level, occurredAt, maxAgeMs }) {
     let result;
     try {
       result = await notify({
@@ -166,6 +188,15 @@ export function createProactiveNotifier({
         meta: { topic },
         level,
         author: 'agent',
+        // Forward the original occurrence time so the downstream ephemeral
+        // stale check (DEFAULT_EPHEMERAL_STALE_MS = 30m for monet.proactive)
+        // rejects deferred items that are already stale at delivery instead
+        // of resending them as if fresh. Immediate sends pass `time` (age 0).
+        // night_quiet overrides with maxAgeMs=deferredMaxAgeMs (24h) so an
+        // intentionally overnight-deferred notice is not rejected as stale;
+        // non-night deferrals omit maxAgeMs and use the downstream 30m window.
+        occurredAt,
+        maxAgeMs,
       });
     } catch (error) {
       state.mutate((doc) => {
@@ -287,6 +318,7 @@ export function createProactiveNotifier({
       reservationId,
       activeMode,
       level: decision.level,
+      occurredAt: time,
     });
   }
 
@@ -330,6 +362,7 @@ export function createProactiveNotifier({
         if (!claimed) break;
         const { item, level } = claimed;
         try {
+          const isNightQuiet = item.reason === 'night_quiet';
           const res = await deliverReserved({
             hash: item.hash,
             topic: item.topic,
@@ -340,11 +373,16 @@ export function createProactiveNotifier({
             reservationId,
             activeMode,
             level,
+            occurredAt: Number.isFinite(item.enqueuedAt) ? item.enqueuedAt : item.occurredAt,
+            maxAgeMs: isNightQuiet ? deferredMaxAgeMs : undefined,
           });
           if (res.sent || res.queued) {
             flushed += 1;
             continue;
           }
+          // Downstream rejected it as stale (occurredAt older than the
+          // ephemeral window): drop it rather than restoring/retrying.
+          if (res.reason === 'stale_notification') continue;
         } catch { /* fall through and restore below */ }
         state.mutate((doc) => {
           const attempts = (item.attempts ?? 0) + 1;
