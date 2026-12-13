@@ -56,15 +56,27 @@ extension LAATabHeaderRow where Trailing == EmptyView {
 struct LAAUsageGaugeButton: View {
     @ObservedObject var usageState: LAAUsageState
     var identifier: String
-    let action: () -> Void
+    let action: (LAAUsagePresentation) -> Void
     @Environment(\.laaPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Namespace private var gauge
 
     var body: some View {
+        if #available(iOS 18, *), !reduceMotion, !forceReduceMotion {
+            button(source: gauge)
+                .matchedTransitionSource(id: LAAUsagePresentation.gaugeID, in: gauge)
+        } else {
+            button(source: nil)
+        }
+    }
+
+    private func button(source: Namespace.ID?) -> some View {
         let lowest = LAAUsageGauge.lowestWeeklyRemaining(usageState.usage.value ?? [])
         let usageLevel = LAAMeterLevel(remainingPercent: lowest)
-        LAAChromeIconButton(systemName: LAAUsageGauge.symbol(lowest), label: "Usage", identifier: identifier,
-                            tint: usageLevel == .unknown ? LAAColor.secondaryText : palette.meter(usageLevel),
-                            action: action)
+        return LAAChromeIconButton(systemName: LAAUsageGauge.symbol(lowest), label: "Usage", identifier: identifier,
+                                   tint: usageLevel == .unknown ? LAAColor.secondaryText : palette.meter(usageLevel),
+                                   action: { action(LAAUsagePresentation(source: source)) })
             .accessibilityValue(Text(verbatim: lowest.map {
                 LAACopy.Usage.lowestWeekly + " " + $0.formatted(.number.precision(.fractionLength(0))) + "%"
             } ?? ""))

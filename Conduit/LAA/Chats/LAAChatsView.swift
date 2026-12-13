@@ -15,7 +15,7 @@ struct LAAChatsView: View {
     var sharedProjectStore: LAAChatProjectStore? = nil
     var onOpenProject: ((LAAChatProject) -> Void)? = nil
     var showsGlassTabBar = false
-    var onOpenUsage: (() -> Void)? = nil
+    var onOpenUsage: ((LAAUsagePresentation) -> Void)? = nil
     var onOpenSearch: (() -> Void)? = nil
     @ObservedObject private var groupsStore = LAAGroupsStore.shared
     @Environment(\.v2Shell) private var shell

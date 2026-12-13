@@ -37,7 +37,27 @@ struct LAARefreshGlyph: View {
     }
 }
 
-/// A standalone screen: refreshing never replaces an observation with a loader.
+/// Capture the actual gauge at the tap. Widget opens have no on-screen source. The system owns
+/// the interactive zoom, including interruption and swipe-to-dismiss; there is no snapshot overlay.
+struct LAAUsagePresentation: Identifiable {
+    static let gaugeID = "laa.usage.gauge"
+    let source: Namespace.ID?
+    var id: Namespace.ID? { source }
+
+    @MainActor @ViewBuilder
+    func sheet(state: LAAUsageState) -> some View {
+        let page = NavigationStack {
+            LAAUsageView(state: state, isModalSheet: true).modifier(LAAUsageSheetClose())
+        }
+        .presentationDragIndicator(.visible)
+        if #available(iOS 18, *), let source {
+            page.navigationTransition(.zoom(sourceID: Self.gaugeID, in: source))
+        } else {
+            page
+        }
+    }
+}
+
 struct LAAUsageSheetClose: ViewModifier {
     @Environment(\.dismiss) private var dismiss
 
@@ -51,6 +71,7 @@ struct LAAUsageSheetClose: ViewModifier {
     }
 }
 
+/// A standalone screen: refreshing never replaces an observation with a loader.
 struct LAAUsageView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var laaDesktop
