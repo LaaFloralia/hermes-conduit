@@ -95,7 +95,7 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
       finally { locks.delete(row.id); }
     }
   }
-  async function switchProvider(id, target) {
+  async function switchProvider(id, target, { owner = false } = {}) {
     assertUnlocked(id);
     locks.add(id);
     try {
@@ -126,7 +126,7 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
       store.update(id, (row) => { row.modelSwitch = { old: row.delegate, nextId, target,
         transcriptPath, startedAt: new Date(now()).toISOString(), phase: 'starting' };
       return [{ type: 'session.model_switch_started', payload: { provider: target.provider, model: target.model, effort: target.effort } }]; });
-      await daemon.startContinuation({ source: { ...source, title: record.name }, id: nextId, target, prompt });
+      await daemon.startContinuation({ source: { ...source, title: record.name }, id: nextId, target, prompt, owner });
       let verified;
       // Colab cold starts can take several minutes; allow up to 15 min when switching onto pi-colab-llm.
       const effectiveTimeoutMs = target.provider === 'pi-colab-llm' && timeoutMs === 60_000 ? 900_000 : timeoutMs;

@@ -7,6 +7,7 @@ import { resolveWorkClient } from '../config.mjs';
 import { BridgeError, badRequest, conflict } from '../errors.mjs';
 import { fastTarget, fastValue, supportsPersistent } from './features.mjs';
 import { PIN_LABEL, isPinnedLabel } from './pin-guard.mjs';
+import { signWorkOrigin } from './work-origin.mjs';
 
 export async function connectDaemon() {
   const { connectToDaemon } = await import(pathToFileURL(resolveWorkClient()).href);
@@ -373,7 +374,7 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
         parentAgentId: source.labels?.[PARENT_LABEL] ?? null, relatedIds,
         permissionLevel: snapshot(source, now()).permissionLevel };
     }),
-    startContinuation: ({ source, id, target, prompt }) => call(async (c) => {
+    startContinuation: ({ source, id, target, prompt, owner = false }) => call(async (c) => {
       const before = await agent(c, source.id);
       if (isBusy(before) || before.archivedAt || before.workspaceId !== source.workspaceId
         || (before.labels?.[PARENT_LABEL] ?? null) !== source.parentAgentId) {
@@ -392,8 +393,14 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
         : target.provider === 'codex' ? { service_tier: 'default' } : { auto_accept: true };
       const priorConfidential = before.labels?.['laa.confidential'];
       const priorRole = before.labels?.['laa.role'];
+      const origin = owner ? signWorkOrigin({
+        agentId: id,
+        text: prompt,
+        create: { provider: target.provider, model: target.model, cwd: source.cwd, callerAgentId: source.parentAgentId ?? null },
+      }) : null;
       const created = await c.createAgent({ agentId: id, provider: target.provider, model: target.model,
         thinkingOptionId: target.effort, cwd: source.cwd, workspaceId: source.workspaceId,
+        ...(origin ? { origin } : {}),
         ...(source.parentAgentId ? { callerAgentId: source.parentAgentId } : {}),
         ...(priorConfidential ? { confidential: true } : {}),
         ...(modeId ? { modeId } : {}), featureValues, title: source.title,

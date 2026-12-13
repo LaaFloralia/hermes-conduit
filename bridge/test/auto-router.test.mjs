@@ -8,7 +8,7 @@ import { TIERS, planRoute as resolvePlan, gradeSession, raiseGrade, admitRoute, 
 // The mixed subscription matrix is exercised by astra-dots.test.mjs.
 const googleOnly = { availability: { claudeMax: { enabled: false } }, pools: {} };
 const planRoute = (grade, options = {}) => resolvePlan(grade, { registry: googleOnly, ...options });
-import { quotaBlockedError } from '../src/sessions/quota-gate.mjs';
+import { checkQuotaGate, quotaBlockedError } from '../src/sessions/quota-gate.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 
@@ -492,4 +492,27 @@ test('2026-12-13 parent Neon guard: non-owner parent Astra redirects to Neon (pi
   assert.equal(sAdv.session.profile, 'pi-gpt-6.3-astra-max');
   assert.equal(launched.at(-1), 'pi-gpt-6.3-astra-max');
   assert.equal(gateSeen.at(-1).role, 'advisor');
+
+  // 3. Explicit manual owner selection requesting pi-gpt-6.3-astra-high passes manual=true and NEVER substitutes to Neon
+  const sOwner = await service.createSession({
+    body: { requestId: 'owner_manual_astra', profile: 'pi-gpt-6.3-astra-high', prompt: 'Spend remaining 2% quota' },
+    deviceId: 'owner-iphone',
+    owner: true,
+  });
+  assert.equal(sOwner.session.profile, 'pi-gpt-6.3-astra-high');
+  assert.equal(launched.at(-1), 'pi-gpt-6.3-astra-high');
+  assert.equal(sOwner.session.quotaSubstitution, undefined);
+  assert.equal(gateSeen.at(-1).manual, true);
+});
+
+test('bridge quotaGate forwards --manual when manual=true and omits it otherwise', async () => {
+  const seen = [];
+  const exec = (bin, args) => {
+    seen.push(args);
+    return { status: 0, stdout: JSON.stringify({ schema: 'laa.quota-gate.v1', decision: 'allow', resolved: { profile: 'pi-gpt-6.3-astra-high' } }) };
+  };
+  await checkQuotaGate({ profile: 'pi-gpt-6.3-astra-high', manual: true, spawnSyncImpl: exec });
+  assert.ok(seen.at(-1).includes('--manual'));
+  await checkQuotaGate({ profile: 'pi-gpt-6.3-astra-high', manual: false, spawnSyncImpl: exec });
+  assert.ok(!seen.at(-1).includes('--manual'));
 });

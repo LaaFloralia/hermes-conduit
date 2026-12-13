@@ -267,6 +267,7 @@ export function createSessionService({
     const instructions = project && applyProjectInstructions ? resolveInstructions(project) : null;
     const files = project ? (resolveProjectFiles(project) ?? []) : [];
     const automatic = !existing && body.profile == null && !projectPin;
+    const isOwnerManualPick = Boolean(owner && !automatic && !flow && parent === null && body.profile != null);
     const pinned = Boolean(projectPin || (owner && body.profile != null) || resumedFrom);
     let profile = automatic ? null : parseProfile(body.profile ?? existing?.launchProfile ?? existing?.quotaSubstitution?.requestedProfile ?? existing?.profile ?? projectPin);
     if (!existing && !pinned && !automatic && geminiApiOverrideActive()) profile = mapGeminiApiProfile(profile, { includeAgy3p: true });
@@ -352,6 +353,7 @@ export function createSessionService({
     const confidential = isConfidentialSession({ body, prompt, purpose: body.purpose, scope: body.scope, requirement, project, workspace });
     const check = (profile) => typeof quotaGate === 'function' ? quotaGate({ profile, role, isChild: parent !== null,
       ...(confidential ? { confidential: true } : {}),
+      ...(isOwnerManualPick ? { manual: true } : {}),
       ...(parent ? { parentProvider, parentAgentId } : {}) }) : { decision: 'block', reason: 'gate_unavailable' };
     const options = launchChoices();
     const claudeMax = typeof choices.claudeMax === 'function' ? choices.claudeMax() : undefined;
@@ -491,7 +493,8 @@ export function createSessionService({
         const piRouteSub = verdict?.decision === 'substitute'
           && ['google_route_pi_primary', 'pi_google_concurrency_cap', 'pi_google_exhausted', 'confidential_route_antigravity'].includes(verdict.reason)
           && (piGoogleMandatory || !pinned || piGoogleToAgy);
-        const parentAstraToNeon = verdict?.decision === 'substitute'
+        const parentAstraToNeon = !isOwnerManualPick
+          && verdict?.decision === 'substitute'
           && verdict.reason === 'parent_astra_redirect_neon'
           && !parent && role === 'parent'
           && /^(?:pi-)?neon-/u.test(verdict.profile ?? '');
@@ -1639,7 +1642,7 @@ export function createSessionService({
         }
         if (decisions?.hasOpen(existing)) throw conflict('pending_decision_requires_reply', 'answer the pending decision before switching provider');
         await initialInstruction(id);
-        const switched = await switcher.switchProvider(id, target);
+        const switched = await switcher.switchProvider(id, target, { owner });
         invalidateSync();
         return { session: switched };
       }
