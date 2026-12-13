@@ -103,7 +103,7 @@ struct LAAAppShell: View {
                 appState.requestSettingsDismissal()
             }
             .sheet(item: $usagePresentation) { presentation in
-                presentation.sheet(state: usageState).environmentObject(bridge)
+                LAAUsageSheet(state: usageState, source: presentation.source).environmentObject(bridge)
             }
             .onChange(of: workLinkRequest.generation, initial: true) { _, _ in
                 if workLinkRequest.driveLink != nil {

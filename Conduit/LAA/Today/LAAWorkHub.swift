@@ -244,7 +244,7 @@ struct LAAWorkHub: View {
         #endif
         .sheet(isPresented: $showPairing) { LAAPairingView().environmentObject(bridge) }
         .sheet(item: $usagePresentation) { presentation in
-            presentation.sheet(state: usageState).environmentObject(bridge)
+            LAAUsageSheet(state: usageState, source: presentation.source).environmentObject(bridge)
         }
     }
 

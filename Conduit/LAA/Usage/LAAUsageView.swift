@@ -43,15 +43,19 @@ struct LAAUsagePresentation: Identifiable {
     static let gaugeID = "laa.usage.gauge"
     let source: Namespace.ID?
     var id: Namespace.ID? { source }
+}
 
-    @MainActor @ViewBuilder
-    func sheet(state: LAAUsageState) -> some View {
+struct LAAUsageSheet: View {
+    let state: LAAUsageState
+    let source: Namespace.ID?
+
+    var body: some View {
         let page = NavigationStack {
             LAAUsageView(state: state, isModalSheet: true).modifier(LAAUsageSheetClose())
         }
         .presentationDragIndicator(.visible)
         if #available(iOS 18, *), let source {
-            page.navigationTransition(.zoom(sourceID: Self.gaugeID, in: source))
+            page.navigationTransition(.zoom(sourceID: LAAUsagePresentation.gaugeID, in: source))
         } else {
             page
         }
