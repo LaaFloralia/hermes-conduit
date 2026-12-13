@@ -146,7 +146,7 @@ lines.on('line', (line) => {
     const silence = pcm.length === 0 || pcm.every((byte) => byte === 0);
     const echo = echoTranscribe && !silence;
     const text = silence ? '' : echo
-      ? JSON.stringify({ model: message.model ?? null, vocabulary: message.vocabulary ?? null })
+      ? JSON.stringify({ model: message.model ?? null, vocabulary: message.vocabulary ?? null, ...(message.mode !== undefined ? { mode: message.mode } : {}) })
       : `transcribed ${pcm.length} bytes at ${message.sampleRate}`;
     setTimeout(() => {
       process.stdout.write(`${JSON.stringify({ id: message.id, ok: true, text, model: message.model })}\n`);

@@ -18,7 +18,9 @@ import { revokeDevice } from '../src/pairing.mjs';
 import { VoiceWorkerError, createLineFramer, createVoiceWorker } from '../src/voice/worker.mjs';
 import { errorForLog } from '../src/http.mjs';
 import { voiceRoutes } from '../src/routes/voice.mjs';
-import { ALL_SCOPES, DEFAULT_SCOPES, VOICE_TRANSCRIBE_MAX_BYTES } from '../src/config.mjs';
+import {
+  ALL_SCOPES, DEFAULT_SCOPES, VOICE_TRANSCRIBE_GEMINI_MAX_BYTES, VOICE_TRANSCRIBE_MAX_BYTES,
+} from '../src/config.mjs';
 
 const STUB = fileURLToPath(new URL('./fixtures/voice-worker-stub.mjs', import.meta.url));
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -996,12 +998,54 @@ test('transcribe accepts a 25-second all-0xFF PCM recording even with Swift JSON
   assert.equal(res.body.data.text, `transcribed ${VOICE_TRANSCRIBE_MAX_BYTES} bytes at 16000`);
 });
 
+test('transcribe accepts up to 300 seconds for Gemini Transcribe models while Haas stays capped at 25 seconds', async (t) => {
+  const { api, token } = await bridge(t, { worker: stubWorker(), scopes: ['voice:transcribe'] });
+  assert.equal(VOICE_TRANSCRIBE_GEMINI_MAX_BYTES, 9_600_000);
+
+  // 60 s clip (1,920,000 bytes) passes in a single call for Gemini Transcribe 1 and Live 1
+  for (const model of ['gemini-transcribe-1', 'gemini-transcribe-live-1']) {
+    const res = await api.request('/v1/voice/transcribe', {
+      method: 'POST',
+      token,
+      body: { pcm16: pcm(1_920_000), sampleRate: 16000, model },
+    });
+    assert.equal(res.status, 200, model);
+    assert.equal(res.body.data.text, 'transcribed 1920000 bytes at 16000');
+  }
+
+  // Exact 300 s ceiling passes; 300 s + 1 sample is rejected with audio_too_large
+  const maxGemini = await api.request('/v1/voice/transcribe', {
+    method: 'POST',
+    token,
+    body: { pcm16: pcm(VOICE_TRANSCRIBE_GEMINI_MAX_BYTES), sampleRate: 16000, model: 'gemini-transcribe-1' },
+  });
+  assert.equal(maxGemini.status, 200);
+  assert.equal(maxGemini.body.data.text, `transcribed ${VOICE_TRANSCRIBE_GEMINI_MAX_BYTES} bytes at 16000`);
+
+  const overGemini = await api.request('/v1/voice/transcribe', {
+    method: 'POST',
+    token,
+    body: { pcm16: pcm(VOICE_TRANSCRIBE_GEMINI_MAX_BYTES + 2), sampleRate: 16000, model: 'gemini-transcribe-1' },
+  });
+  assert.equal(overGemini.status, 400);
+  assert.equal(overGemini.body.error.code, 'audio_too_large');
+
+  // Haas still enforces 25 s
+  const overHaas = await api.request('/v1/voice/transcribe', {
+    method: 'POST',
+    token,
+    body: { pcm16: pcm(VOICE_TRANSCRIBE_MAX_BYTES + 2), sampleRate: 16000, model: 'haas-ja-v1.0-q8_0' },
+  });
+  assert.equal(overHaas.status, 400);
+  assert.equal(overHaas.body.error.code, 'audio_too_large');
+});
+
 test('a transcribe body over the HTTP limit is refused before the model sees it', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker(), scopes: ['voice:transcribe'] });
   const res = await api.request('/v1/voice/transcribe', {
     method: 'POST',
     token,
-    body: { pcm16: pcm(1_700_000), sampleRate: 16000 },
+    body: { pcm16: pcm(11_000_000), sampleRate: 16000, model: 'gemini-transcribe-1' },
   });
   assert.equal(res.status, 413);
   assert.equal(res.body.error.code, 'payload_too_large');
@@ -1233,7 +1277,7 @@ test('transcribe accepts an allowlisted model and vocabulary and passes them to 
   let seen = null;
   const worker = { async request(payload) { seen = payload; return { text: 'ok', model: payload.model ?? 'haas-ja-v1.0-q8_0' }; } };
   const { api, token } = await bridge(t, { worker, scopes: ['voice:transcribe'] });
-  for (const model of ['gemini-4-hydrogen', 'gemini-transcribe-1', 'gemini-transcribe-live-1']) {
+  for (const model of ['gemini-4-hydrogen', 'gemini-transcribe-1', 'gemini-transcribe-1-smart', 'gemini-transcribe-live-1', 'gemini-transcribe-live-1-smart']) {
     const res = await api.request('/v1/voice/transcribe', {
       method: 'POST', token,
       body: { pcm16: pcm(), sampleRate: 16000, model, vocabulary: ['Campanula', 'LAA'] },
@@ -1246,6 +1290,39 @@ test('transcribe accepts an allowlisted model and vocabulary and passes them to 
   const omitted = await api.request('/v1/voice/transcribe', { method: 'POST', token, body: { pcm16: pcm(), sampleRate: 16000 } });
   assert.equal(omitted.status, 200);
   assert.equal('model' in seen, false, 'an omitted model is left to the worker default (Haas)');
+});
+
+test('transcribe validates Smart mode options for Gemini Transcribe and refuses mode for Haas', async (t) => {
+  const worker = stubWorker({ STUB_ECHO_TRANSCRIBE: '1' });
+  const { api, token } = await bridge(t, { worker, scopes: ['voice:transcribe'] });
+  const explicitSmart = await api.request('/v1/voice/transcribe', {
+    method: 'POST', token,
+    body: { pcm16: pcm(1_920_000), sampleRate: 16000, model: 'gemini-transcribe-1', mode: 'smart', vocabulary: ['Campanula'] },
+  });
+  assert.equal(explicitSmart.status, 200);
+  assert.deepEqual(JSON.parse(explicitSmart.body.data.text), { model: 'gemini-transcribe-1', vocabulary: ['Campanula'], mode: 'smart' });
+
+  const smartId = await api.request('/v1/voice/transcribe', {
+    method: 'POST', token,
+    body: { pcm16: pcm(1_920_000), sampleRate: 16000, model: 'gemini-transcribe-live-1-smart' },
+  });
+  assert.equal(smartId.status, 200);
+  assert.deepEqual(JSON.parse(smartId.body.data.text), { model: 'gemini-transcribe-live-1-smart', vocabulary: null });
+
+  for (const bad of [
+    { mode: 'smart' }, // Haas default
+    { model: 'haas-ja-v1.0-q8_0', mode: 'smart' },
+    { model: 'gemini-transcribe-1', mode: 'fast' },
+    { model: 'gemini-transcribe-1', mode: true },
+    { model: 'gemini-transcribe-1-smart', mode: 'verbatim' },
+  ]) {
+    const res = await api.request('/v1/voice/transcribe', {
+      method: 'POST', token,
+      body: { pcm16: pcm(), sampleRate: 16000, ...bad },
+    });
+    assert.equal(res.status, 400, JSON.stringify(bad));
+    assert.equal(res.body.error.code, 'payload_invalid');
+  }
 });
 
 test('transcribe refuses an unknown model or malformed vocabulary', async (t) => {

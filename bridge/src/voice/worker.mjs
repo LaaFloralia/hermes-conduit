@@ -119,6 +119,7 @@ function wireMessage(id, entry) {
   if (entry.kind === 'transcribe') {
     const message = { id, kind: 'transcribe', pcm16: entry.pcm16, sampleRate: entry.sampleRate, language: entry.language };
     if (entry.model !== undefined) message.model = entry.model;
+    if (entry.mode !== undefined) message.mode = entry.mode;
     if (entry.vocabulary !== undefined) message.vocabulary = entry.vocabulary;
     return message;
   }

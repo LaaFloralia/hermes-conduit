@@ -108,17 +108,19 @@ export function testEndpointsEnabled(env = process.env) {
 // dictation and still bounds the model's prompt and the response body.
 export const VOICE_POLISH_MAX_CHARS = 4000;
 
-// One transcribe request carries at most 25 s of 16 kHz mono PCM16LE audio:
+// One Haas transcribe request carries at most 25 s of 16 kHz mono PCM16LE audio:
 // 16,000 samples/s x 2 bytes x 25 s = 800,000 bytes (~1.07 MB canonical base64).
-// Apple's Foundation JSONEncoder escapes every "/" as "\/" by default, and
-// quiet negative PCM16 samples (high byte 0xFF -> base64 "/") can expand the
-// encoded base64 up to ~2.13 MB before JSON parsing. Keep the HTTP body cap
-// above that worst case (+ vocabulary/metadata) while validateTranscribe still
-// enforces the strict 800,000-byte decoded PCM limit.
+// Cloud Gemini Transcribe 1 / Live 1 accept up to 5 minutes (300 s = 9,600,000
+// bytes, ~12.8 MB canonical base64) in a single call so multi-sentence dictation
+// avoids sequential 25 s cloud roundtrips. The HTTP body cap allows that single
+// request (+ vocabulary/metadata) while validateTranscribe enforces strict
+// per-model decoded PCM ceilings (25 s for Haas, 300 s for Gemini Transcribe).
 export const VOICE_TRANSCRIBE_SAMPLE_RATE = 16_000;
 export const VOICE_TRANSCRIBE_MAX_SECONDS = 25;
 export const VOICE_TRANSCRIBE_MAX_BYTES = VOICE_TRANSCRIBE_SAMPLE_RATE * 2 * VOICE_TRANSCRIBE_MAX_SECONDS;
-export const VOICE_TRANSCRIBE_BODY_LIMIT_BYTES = 2_200_000;
+export const VOICE_TRANSCRIBE_GEMINI_MAX_SECONDS = 300;
+export const VOICE_TRANSCRIBE_GEMINI_MAX_BYTES = VOICE_TRANSCRIBE_SAMPLE_RATE * 2 * VOICE_TRANSCRIBE_GEMINI_MAX_SECONDS;
+export const VOICE_TRANSCRIBE_BODY_LIMIT_BYTES = 14_000_000;
 
 // The worker holds the model in its own process and loads it on the first
 // request of a child. A dictation after speech recognition pays that load

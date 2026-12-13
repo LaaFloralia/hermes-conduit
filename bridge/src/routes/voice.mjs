@@ -13,7 +13,10 @@ import {
   VOICE_POLISH_MAX_CHARS,
   VOICE_REQUEST_TIMEOUT_MS,
   VOICE_TRANSCRIBE_BODY_LIMIT_BYTES,
+  VOICE_TRANSCRIBE_GEMINI_MAX_BYTES,
+  VOICE_TRANSCRIBE_GEMINI_MAX_SECONDS,
   VOICE_TRANSCRIBE_MAX_BYTES,
+  VOICE_TRANSCRIBE_MAX_SECONDS,
   VOICE_TRANSCRIBE_SAMPLE_RATE,
 } from '../config.mjs';
 import { BridgeError, badRequest } from '../errors.mjs';
@@ -39,11 +42,19 @@ const LANGUAGES = new Set(['ja', 'zh', 'en', 'auto']);
 const TRANSCRIBE_LANGUAGES = new Set(['ja']);
 const POLISH_FIELDS = new Set(['text', 'language', 'model']);
 const SUMMARY_FIELDS = new Set([...POLISH_FIELDS, 'publicSummary']);
-const TRANSCRIBE_FIELDS = new Set(['pcm16', 'sampleRate', 'language', 'model', 'vocabulary']);
-// Speech models the worker can run (Haas default + Gemini Transcribe 1 / Live 1; legacy Hydrogen IDs stay wire-accepted and map to local Haas in worker).
+const TRANSCRIBE_FIELDS = new Set(['pcm16', 'sampleRate', 'language', 'model', 'vocabulary', 'mode']);
+const TRANSCRIBE_MODES = new Set(['verbatim', 'smart']);
+// Speech models the worker can run (Haas default + Gemini Transcribe 1 / Live 1 Verbatim & Smart; legacy Hydrogen IDs stay wire-accepted and map to local Haas in worker).
+const GEMINI_TRANSCRIBE_MODELS = new Set([
+  'gemini-transcribe-1', 'gemini-transcribe-1-smart',
+  'gemini-transcribe-live-1', 'gemini-transcribe-live-1-smart',
+]);
+const GEMINI_SMART_MODELS = new Set([
+  'gemini-transcribe-1-smart', 'gemini-transcribe-live-1-smart',
+]);
 const TRANSCRIBE_MODELS = new Set([
   'haas-ja-v1.0-q8_0', 'gemini-4-hydrogen',
-  'gemini-transcribe-1', 'gemini-transcribe-live-1',
+  ...GEMINI_TRANSCRIBE_MODELS,
   'mac-haas-local', 'mac-haas',
 ]);
 const RETIRED_TRANSCRIBE_MODELS = new Set(['mac-lfm3', 'mac-whisper']);
@@ -53,7 +64,9 @@ const CANDIDATES_FIELDS = new Set(['reading', 'candidates']);
 // Same allowed scalars as WorkerProtocol.swift: kana and ASCII/full-width romaji.
 const INVALID_READING = /[^A-Za-z\u3041-\u3096\u3099-\u309f\u30a1-\u30fa\u30fc-\u30ff\uff21-\uff3a\uff41-\uff5a\uff66-\uff9f]/u;
 const INVALID_CANDIDATE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+// Linear-time character check without quantified group nesting (avoids V8 regex
+// stack overflow on 10+ MB base64 payloads); canonical round-trip is enforced below.
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 function parseObject(rawBody, allowed) {
   if (rawBody === undefined || rawBody.length === 0) {
@@ -140,8 +153,15 @@ function validateTranscribe(payload) {
   if (bytes.length % 2 !== 0) {
     throw badRequest('audio_invalid', 'pcm16 must be a whole number of 16-bit samples');
   }
-  if (bytes.length > VOICE_TRANSCRIBE_MAX_BYTES) {
-    throw new BridgeError(400, 'audio_too_large', `pcm16 must be at most ${VOICE_TRANSCRIBE_MAX_BYTES} bytes (25 s at 16 kHz mono)`);
+  const model = RETIRED_TRANSCRIBE_MODELS.has(payload.model) ? 'haas-ja-v1.0-q8_0' : payload.model;
+  if (model !== undefined && (typeof model !== 'string' || !TRANSCRIBE_MODELS.has(model))) {
+    throw badRequest('payload_invalid', 'model is not supported');
+  }
+  const isGemini = GEMINI_TRANSCRIBE_MODELS.has(model);
+  const maxBytes = isGemini ? VOICE_TRANSCRIBE_GEMINI_MAX_BYTES : VOICE_TRANSCRIBE_MAX_BYTES;
+  const maxSeconds = isGemini ? VOICE_TRANSCRIBE_GEMINI_MAX_SECONDS : VOICE_TRANSCRIBE_MAX_SECONDS;
+  if (bytes.length > maxBytes) {
+    throw new BridgeError(400, 'audio_too_large', `pcm16 must be at most ${maxBytes} bytes (${maxSeconds} s at 16 kHz mono)`);
   }
   if (payload.sampleRate !== VOICE_TRANSCRIBE_SAMPLE_RATE) {
     throw badRequest('payload_invalid', `sampleRate must be ${VOICE_TRANSCRIBE_SAMPLE_RATE}`);
@@ -150,10 +170,14 @@ function validateTranscribe(payload) {
   if (typeof language !== 'string' || !TRANSCRIBE_LANGUAGES.has(language)) {
     throw badRequest('payload_invalid', 'language must be ja');
   }
-  const { vocabulary } = payload;
-  const model = RETIRED_TRANSCRIBE_MODELS.has(payload.model) ? 'haas-ja-v1.0-q8_0' : payload.model;
-  if (model !== undefined && (typeof model !== 'string' || !TRANSCRIBE_MODELS.has(model))) {
-    throw badRequest('payload_invalid', 'model is not supported');
+  const { vocabulary, mode } = payload;
+  if (mode !== undefined) {
+    if (!isGemini || typeof mode !== 'string' || !TRANSCRIBE_MODES.has(mode)) {
+      throw badRequest('payload_invalid', 'mode must be verbatim or smart for Gemini Transcribe models');
+    }
+    if (GEMINI_SMART_MODELS.has(model) && mode !== 'smart') {
+      throw badRequest('payload_invalid', 'mode conflicts with selected Smart model');
+    }
   }
   // Recognition hints from the user dictionary. Counted in UTF-16 code units to
   // match the Swift client; control characters and line breaks are refused so a
@@ -165,6 +189,7 @@ function validateTranscribe(payload) {
   }
   const out = { pcm16, sampleRate: payload.sampleRate, language };
   if (model !== undefined) out.model = model;
+  if (mode !== undefined) out.mode = mode;
   if (vocabulary !== undefined && vocabulary.length > 0) out.vocabulary = vocabulary;
   return out;
 }
