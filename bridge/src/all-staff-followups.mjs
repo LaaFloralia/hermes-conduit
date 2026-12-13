@@ -726,6 +726,37 @@ export function collectVerifiedSessionIds({
 // whenever a follow-up transitions between active, reported-done, confirmed, or reopened.
 // Respects owner-approval locks (never unlocks or starts a locked requirement for non-owner
 // callers) and requirement acceptance gates (never bypasses unpassed acceptance items).
+// Only the single synthetic intake criterion represents the whole set of verbatim
+// owner items. Never map a check by position to an unrelated, failed or edited AC.
+export function checkedIntakeAcceptance(req, followup, iso) {
+  if (req.flowId || req.status === 'awaiting_decision' || req.acceptance?.length !== 1
+    || ['residual', 'needs_owner'].includes(followup.attentionLevel)) return null;
+  const [ac] = req.acceptance;
+  const items = followup.ownerItems ?? [];
+  const checks = followup.ownerItemChecks ?? [];
+  if (ac?.id !== 'ac_1' || ac.origin !== 'owner' || ac.status !== 'open' || ac.check
+    || !items.length || checks.length !== items.length || !ownerItemsGate(followup, checks).ok
+    || !items.every((item, i) => checks.some((c) => c.index === i + 1 && c.text === item.text))) return null;
+  const instruction = (followup.instruction || followup.title || '').trim();
+  if (req.requestId && req.requestId !== `allstaff:${items[0].messageUid}:${items[0].itemIndex}`) return null;
+  // Older defect-loop intakes did not store a requestId or a verbatim AC.
+  // They must carry the same independently reviewed correction on both sides.
+  const reviewedCorrection = !req.requestId && req.defectLoop?.independentVerifiedBy === 'reviewer'
+    && req.defectLoop.sourceMessageUid && req.defectLoop.sourceMessageUid === followup.defectLoop?.sourceMessageUid;
+  if (!reviewedCorrection && req.details && req.details !== instruction) return null;
+  if (!reviewedCorrection && ac.text !== instruction) {
+    if (Buffer.byteLength(instruction) <= 300) return null;
+    let prefix = '';
+    for (const ch of instruction) {
+      if (Buffer.byteLength(prefix + ch) > 297) break;
+      prefix += ch;
+    }
+    if (ac.text !== `${prefix.trimEnd()}…`) return null;
+  }
+  const note = [...checks.map((c) => c.evidence).join(' / ').replace(/\s+/gu, ' ').trim()].slice(0, 200).join('');
+  return [{ ...ac, status: 'passed', note, checkedAt: followup.reportedDoneAt ?? iso }];
+}
+
 export function syncTargetRequirementFromFollowup(followup, {
   projectStore,
   sessionStore = null,
@@ -804,6 +835,7 @@ export function syncTargetRequirementFromFollowup(followup, {
     return projectStore.mutate((allProjects) => {
       const project = allProjects?.[projectId];
       if (!project || !Array.isArray(project.requirements)) return { synced: false, reason: 'project_not_found' };
+      if (project.archivedAt) return { synced: false, reason: 'project_archived' };
       const req = project.requirements.find((row) => row && row.id === requirementId && !row.withdrawnAt);
       if (!req) return { synced: false, reason: 'requirement_not_found' };
       const iso = new Date(now()).toISOString();
@@ -855,6 +887,10 @@ export function syncTargetRequirementFromFollowup(followup, {
           bump();
           return { synced: true, action: 'session_linked', requirementId };
         }
+        if (req.status === 'awaiting_decision' || ['residual', 'needs_owner'].includes(followup.attentionLevel)) {
+          if (changed) bump();
+          return { synced: changed, reason: 'open_work' };
+        }
         const flowMissingAcceptance = Boolean(req.flowId) && (!Array.isArray(req.acceptance) || req.acceptance.length === 0);
         const surfaceCheck = evaluateSurfaceTruth({
           originalTexts: [
@@ -882,36 +918,10 @@ export function syncTargetRequirementFromFollowup(followup, {
             || !(dl.independentVerifiedBy || req.verifiedBy === 'reviewer' || req.verifiedBy === 'code:laa-verify')
           ),
         );
-        // For non-flow requirements whose open acceptance entries are exclusively synthetic
-        // owner-intake items (`origin: 'owner'`), reconcile them against verified ownerItemChecks
-        // once Surface-Truth and Defect-Loop gates have passed so completed follow-ups do not leave
-        // their Project requirement permanently stuck in `in_progress`.
-        if (!req.flowId && surfaceCheck.ok && !defectLoopBlocked
-          && Array.isArray(req.acceptance) && req.acceptance.length > 0) {
-          const openAcc = req.acceptance.filter((a) => a && a.status !== 'passed');
-          const allOpenAreSyntheticOwner = openAcc.length > 0 && openAcc.every((a) => a.origin === 'owner');
-          const ownerItemsList = Array.isArray(followup.ownerItems) ? followup.ownerItems : [];
-          const checksList = Array.isArray(followup.ownerItemChecks) ? followup.ownerItemChecks : [];
-          const checkByIndex = new Map(checksList.map((c) => [c?.index, c]));
-          const allOwnerItemsChecked = ownerItemsList.length > 0
-            && ownerItemsList.every((_, i) => {
-              const c = checkByIndex.get(i + 1);
-              return Boolean(c && typeof c.evidence === 'string' && c.evidence.trim());
-            });
-          if (allOpenAreSyntheticOwner && allOwnerItemsChecked) {
-            const passAt = followup.reportedDoneAt ?? iso;
-            req.acceptance = req.acceptance.map((a, idx) => {
-              if (!a || a.status === 'passed') return a;
-              const matchedCheck = checkByIndex.get(idx + 1) ?? checksList[0];
-              return {
-                ...a,
-                status: 'passed',
-                note: singleLineNote(matchedCheck?.evidence ?? followup.completionSummary, 'All Staff確認済み'),
-                checkedAt: passAt,
-              };
-            });
-            changed = true;
-          }
+        const checked = surfaceCheck.ok && !defectLoopBlocked && checkedIntakeAcceptance(req, followup, iso);
+        if (checked) {
+          req.acceptance = checked;
+          changed = true;
         }
         const hasOpenAcceptance = Array.isArray(req.acceptance) && req.acceptance.some((a) => a && a.status !== 'passed');
         if (!hasOpenAcceptance && !flowMissingAcceptance && surfaceCheck.ok && !defectLoopBlocked) {
