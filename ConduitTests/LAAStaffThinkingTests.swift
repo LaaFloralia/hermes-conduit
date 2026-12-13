@@ -162,7 +162,7 @@ final class LAAStaffThinkingTests: XCTestCase {
     func testEachEmployeeHoldsItsOwnWait() {
         let words = store()
         let monetWord = words.word(profile: "laa-monet")
-        let ada = LAAStaffThinkingFixture.staff[1].thinking!
+        let ada = LAAStaffThinkingFixture.staff.first { $0.id == "cto" }!.thinking!
         let adaWord = words.word(profile: "laa-cto")
         XCTAssertTrue(([ada.base] + ada.alt).contains(adaWord), "Ada's word comes from Ada's words")
         words.endWait(profile: "laa-cto")
@@ -173,22 +173,28 @@ final class LAAStaffThinkingTests: XCTestCase {
     func testFixtureMatchesCanonicalRosterAndDropsObsoleteCuteWords() {
         let expectedBaseByID: [String: String] = [
             "monet": "解析中…",
-            "cto": "構造を観測中…",
+            "cmo": "魅せ方を見定め中…",
             "cfo": "帳尻を拝見中…",
-            "cos": "筋書きを俯瞰中…",
-            "cio": "照準を合わせ中…",
-            "argus": "間合いを静観中…",
+            "cpo": "最小要件を見通し中…",
+            "cto": "構造を観測中…",
+            "clo": "条文の隙を精査中…",
             "cso": "脆い所を値踏み中…",
-            "researcher": "原典を味わい中…",
             "design": "実物を取材中…",
-            "reviewer": "証拠を照合中…",
+            "researcher": "原典を味わい中…",
+            "reviewer": "証拠の綻びを検分中…",
+            "argus": "間合いを静観中…",
+            "cro": "照準を合わせ中…",
         ]
         XCTAssertEqual(LAAStaffThinkingFixture.staff.count, expectedBaseByID.count)
         let obsolete = ["かちゃかちゃ…", "ロジックこねこね", "そろばん、ぱちぱち", "さてさて…", "はてさて…", "じーっ…", "むう…", "ぱらぱら…", "さらさら…"]
         for member in LAAStaffThinkingFixture.staff {
             let thinking = try? XCTUnwrap(member.thinking)
             XCTAssertEqual(thinking?.base, expectedBaseByID[member.id], "Canonical base word for \(member.id)")
+            XCTAssertEqual(thinking?.alt.count, 3, "Three alt phrases for \(member.id)")
             let allWords = [thinking?.base ?? ""] + (thinking?.alt ?? [])
+            for word in allWords {
+                XCTAssertTrue(word.hasSuffix("…"), "\(member.id) thinking word must end with …: \(word)")
+            }
             for old in obsolete {
                 XCTAssertFalse(allWords.contains(old), "\(member.id) must not retain obsolete thinking word \(old)")
             }

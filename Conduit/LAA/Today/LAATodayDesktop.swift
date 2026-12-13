@@ -506,7 +506,7 @@ struct LAATodayDesktopView: View {
                 if let message = calendar.errorMessage {
                     VStack(spacing: LAASpace.s12) {
                         Image(systemName: "calendar.badge.exclamationmark")
-                            .font(.system(size: 36, weight: .light)).foregroundStyle(LAAColor.secondaryText)
+                            .font(.system(size: LAACanvas.mac.number, weight: .light)).foregroundStyle(LAAColor.secondaryText)
                         Text(verbatim: message).multilineTextAlignment(.center).foregroundStyle(LAAColor.text)
                         Button { Task { await calendar.refresh(bridge: bridge) } } label: { Text(verbatim: "Retry") }
                             .laaGlassButton(prominent: true)

@@ -330,9 +330,8 @@ struct LAADotsAvatar: View {
         Image(systemName: "ellipsis.message.fill")
             .resizable().scaledToFit()
             .foregroundStyle(LAAColor.link)
-            .padding(size / 6)
+            .padding(size / 8)
             .frame(width: size, height: size)
-            .background(LAAColor.subtleSurface, in: Circle())
             .accessibilityHidden(true)
     }
 }

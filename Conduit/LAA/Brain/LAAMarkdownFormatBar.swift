@@ -108,14 +108,9 @@ struct LAAMarkdownFormatBar: View {
 }
 
 private struct LAAFormatBarGlass: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), !reduceTransparency {
-            content.glassEffect(.regular, in: .capsule)
-        } else {
-            content.background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card))
-                .overlay { RoundedRectangle(cornerRadius: LAARadius.card).strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule) }
-        }
+    func body(content: Content) -> some View {
+        // laa-design:allow pill Floating Markdown formatting toolbar uses OS interactive Liquid Glass capsule.
+        content.laaInteractiveGlass(in: Capsule(), interactive: true)
     }
 }
 #endif

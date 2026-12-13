@@ -98,6 +98,7 @@ struct LAATodayCalendarHeaderCard: View {
     }
 
     var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
         VStack(alignment: .leading, spacing: LAASpace.s12) {
             headerRow
             if showsWeekStrip {
@@ -106,7 +107,14 @@ struct LAATodayCalendarHeaderCard: View {
         }
         .padding(.horizontal, LAASpace.s16)
         .padding(.vertical, LAASpace.s12)
-        .laaInteractiveGlass(in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous), interactive: false)
+        // Plain editorial surface + hairline rule ("Glass on the controls, plain panels"):
+        // keeps Today › Schedule within DESIGN.md's <=3 glass clusters and avoids glass-on-glass.
+        .background(cardShape.fill(LAAColor.surface))
+        .overlay {
+            cardShape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.calendar.header")
     }
@@ -147,7 +155,7 @@ struct LAATodayCalendarHeaderCard: View {
             // On iPhone the same status and return action live at thumb height.
             if desktop { todayIndicatorSlot }
 
-            HStack(alignment: .center, spacing: 0) {
+            LAAGlassButtonGroup {
                 LAAChromeIconButton(icon: .back, label: "Previous", identifier: "laa.today.calendar.previous",
                                     tint: LAAColor.text, onGlass: true) {
                     stepPeriod(-1)
