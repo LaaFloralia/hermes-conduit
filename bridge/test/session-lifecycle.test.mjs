@@ -181,3 +181,30 @@ test('silent awaiting_review stop routes both manual and staff sessions to revie
   assert.equal(staffUnclassified.action, 'review_required');
   assert.equal(staffUnclassified.reason, 'unclassified_unread_finish');
 });
+
+test('continuous directive filter avoids prose false positives while keeping real continuous sessions protected', () => {
+  const base = { id: 'ses_0000000000000002', phase: 'awaiting_review', daemonStatus: 'idle', updatedAt: '2026-12-12T00:00:00Z' };
+  const reviewed = { slipText: DONE_SLIP, hasVerifiedVerdict: true, hasReviewerVerdict: true };
+  // Prose specs mentioning continuous run constraints, daemon operation, or 24/7 crypto markets must not lock sessions.
+  for (const initText of [
+    'Evaluate failure/rate-limit behavior, and 24h single-slot continuous run constraints.',
+    '欠測、未来情報、二重集計、乾式試験と常駐稼働の混同がないこと。',
+    'Target 2-3 essential entries/day from broad multi-asset + 24/7 crypto without loosening EV/cost gates.',
+  ]) {
+    const disp = sessionDisposition({ ...base, initialInstruction: { text: initText } }, reviewed);
+    assert.equal(disp.action, 'archive', `false positive on: ${initText}`);
+  }
+  // Real continuous directives and explicit flags remain protected.
+  for (const row of [
+    { ...base, continuous: true },
+    { ...base, labels: { 'laa.continuous': '1' } },
+    { ...base, name: 'Gazania｜24時間RSI本完遂' },
+    { ...base, initialInstruction: { text: 'Run 24/7 continuous edge search until complete.' } },
+    { ...base, initialInstruction: { text: 'Do not auto-archive this session.' } },
+    { ...base, initialInstruction: { text: 'このセッションは常駐稼働モードで運用する。' } },
+  ]) {
+    const disp = sessionDisposition(row, reviewed);
+    assert.equal(disp.action, 'keep');
+    assert.equal(disp.reason, 'continuous');
+  }
+});

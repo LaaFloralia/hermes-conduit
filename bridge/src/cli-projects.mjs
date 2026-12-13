@@ -16,6 +16,7 @@ import { createSessionStore, SESSION_ID_PATTERN } from './sessions/store.mjs';
 import { assignSessionProject, projectSessionViews, resolveProject } from './sessions/projects.mjs';
 
 export const PROJECTS_USAGE = `laa-bridge projects assign <project name|id> <Work agent UUID|Bridge session ID> [--requirement <req_id>]
+  laa-bridge projects req add <project name|id> --title <text> [--details <text>] [--reason <text>] [--source ai|owner] [--json]
   laa-bridge projects list|get [project] [--json]
   laa-bridge projects open [--all] [--json]  open requirements (withdrawn and completed excluded; --all adds archived projects)
   laa-bridge projects lock <project name|id> <req_id> [--reason <text>] [--json]
@@ -171,7 +172,28 @@ export async function projectsCommand(positional, flags, {
     if (command === 'assign' && Object.keys(flags).some((flag) => !['requirement', 'json'].includes(flag))) {
       throw badRequest('project_operation_invalid', PROJECTS_USAGE);
     }
+    const isReqAdd = (command === 'req' && target === 'add') || command === 'req-add';
+    if (isReqAdd) {
+      const reqProject = command === 'req' ? sessionId : target;
+      const reqExtra = command === 'req' ? extra : sessionId;
+      const allowed = ['title', 'details', 'reason', 'source', 'json'];
+      if (!reqProject || reqExtra !== undefined || typeof flags.title !== 'string' || !flags.title.trim()
+        || Object.keys(flags).some((flag) => !allowed.includes(flag))) {
+        throw badRequest('project_operation_invalid', PROJECTS_USAGE);
+      }
+    }
     const request = command === 'rpc' ? await input()
+      : isReqAdd ? {
+        op: 'req_add_cli',
+        project: command === 'req' ? sessionId : target,
+        body: {
+          title: flags.title,
+          source: flags.source ?? 'ai',
+          status: 'not_started',
+          ...(flags.details !== undefined ? { details: flags.details } : {}),
+          ...(flags.reason !== undefined ? { reason: flags.reason } : {}),
+        },
+      }
       : command === 'assign' ? {
         op: 'assign',
         project: target,
@@ -211,6 +233,30 @@ export async function projectsCommand(positional, flags, {
       case 'create': result = handle('POST', '/v1/projects', request.body); break;
       case 'update': result = handle('PATCH', pathFor(), request.body); break;
       case 'requirement_add': result = handle('POST', `${pathFor()}/requirements`, request.body); break;
+      case 'req_add_cli': {
+        let res;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const project = resolve();
+          request.etag = `"${project.version}"`;
+          try {
+            res = handle('POST', `/v1/projects/${project.id}/requirements`, request.body);
+            break;
+          } catch (err) {
+            if (err?.status === 412 && attempt === 0) continue;
+            throw err;
+          }
+        }
+        const added = Array.isArray(res?.data?.requirements) ? res.data.requirements.at(-1) : null;
+        result = {
+          status: res.status,
+          data: {
+            projectId: res.data?.id ?? null,
+            etag: res.data?.etag ?? null,
+            requirement: added ?? null,
+          },
+        };
+        break;
+      }
       case 'requirement_update': result = handle('PATCH', requirementPath(), request.body); break;
       case 'requirement_order': result = handle('PUT', `${pathFor()}/requirements/order`, request.body); break;
       case 'requirement_withdraw': result = handle('DELETE', requirementPath(), request.body); break;

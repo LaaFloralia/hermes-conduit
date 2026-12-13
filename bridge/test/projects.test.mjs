@@ -827,3 +827,44 @@ test('projects assign CLI wires --requirement, rejects bad requirement IDs, and 
   const afterDelay = (await api.request(`/v1/projects/${p.id}`, { token })).body.data;
   assert.deepEqual(afterDelay.requirements[0].sessionIds, [sesId, delayedSes]);
 });
+
+test('projects req add CLI creates a not_started AI follow-up requirement with fail-closed validation', async (t) => {
+  const { api, token } = await boot(t);
+  const p = (await createProject(api, token, { name: 'Veritas Followup' })).body.data;
+  const cliPath = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
+
+  const missingTitle = spawnSync(process.execPath, [cliPath, 'projects', 'req', 'add', p.id, '--json'], {
+    env: { ...process.env, LAA_BRIDGE_STATE_DIR: api.stateDir }, encoding: 'utf8',
+  });
+  assert.equal(missingTitle.status, 1);
+  assert.equal(JSON.parse(missingTitle.stdout).error, 'project_operation_invalid');
+
+  const forbiddenFlag = spawnSync(process.execPath, [cliPath, 'projects', 'req', 'add', p.id, '--title', 'Test', '--acceptance', '[]', '--json'], {
+    env: { ...process.env, LAA_BRIDGE_STATE_DIR: api.stateDir }, encoding: 'utf8',
+  });
+  assert.equal(forbiddenFlag.status, 1);
+  assert.equal(JSON.parse(forbiddenFlag.stdout).error, 'project_operation_invalid');
+
+  const ok = spawnSync(process.execPath, [
+    cliPath, 'projects', 'req', 'add', p.id,
+    '--title', '残件の検証と反映',
+    '--details', 'Verify commit abc1234 and run regression tests.',
+    '--reason', '独立検収の残件引継ぎ',
+    '--json',
+  ], {
+    env: { ...process.env, LAA_BRIDGE_STATE_DIR: api.stateDir }, encoding: 'utf8',
+  });
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  const parsed = JSON.parse(ok.stdout);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.status, 201);
+  assert.equal(parsed.data.projectId, p.id);
+  assert.match(parsed.data.requirement.id, /^req_[0-9a-f]{12}$/);
+  assert.equal(parsed.data.requirement.source, 'ai');
+  assert.equal(parsed.data.requirement.status, 'not_started');
+  assert.equal(parsed.data.requirement.title, '残件の検証と反映');
+
+  const detail = (await api.request(`/v1/projects/${p.id}`, { token })).body.data;
+  assert.equal(detail.requirements.length, 1);
+  assert.equal(detail.requirements[0].id, parsed.data.requirement.id);
+});
