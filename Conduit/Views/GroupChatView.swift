@@ -988,23 +988,33 @@ struct GroupUserBubble<Footer: View>: View {
         let ownText = reply?.message ?? parts.text
         return VStack(alignment: .trailing, spacing: 2) {
                 VStack(alignment: .leading, spacing: 8) {
+#if !LAA_BUILD
                     GroupMessageFiles(files: parts.files, onAccent: Self.onAccent)
+#endif
                     if let reply {
                         ReplyReferenceQuoteCard(quote: reply.quote, onAccentSurface: Self.onAccent,
                                                 authorName: reply.isOwnMessage ? LAAChatLabels.text("You") : reply.author)
                     }
-                    if !ownText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        // The owner's words exactly as sent: every line break
-                        // and blank line stays (owner, 2026-11-28).
 #if LAA_BUILD
-                        LAAOwnerCollapsibleText(
-                            text: GroupRoomMentions.refanged(ownText),
-                            disclosureID: disclosureID ?? "room-msg:\(timestamp ?? 0):\(ownText.prefix(32))",
-                            foregroundStyle: Self.ink,
-                            usesAccentSurface: Self.onAccent,
-                            accessibilityPrefix: "room.message.user"
-                        )
+                    LAAOwnerCollapsibleText(
+                        text: GroupRoomMentions.refanged(ownText),
+                        disclosureID: disclosureID ?? "room-msg:\(timestamp ?? 0):\(text.prefix(64))",
+                        foregroundStyle: Self.ink, usesAccentSurface: Self.onAccent,
+                        accessibilityPrefix: "room.message.user",
+                        imageCount: parts.files.count(where: { $0.kind == .image })
+                    ) {
+                        ForEach(parts.files) { file in
+                            if file.kind == .image {
+                                UserImageAttachmentPreview(attachment: file, gatewayResolver: appState.gatewayMediaResolver,
+                                                           remoteOnly: true)
+                                    .accessibilityIdentifier("room.message.user.image")
+                            } else {
+                                GroupMessageFiles(files: [file], onAccent: Self.onAccent)
+                            }
+                        }
+                    }
 #else
+                    if !ownText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         HugsIdealWidth {
                             OwnerVerbatimText(
                                 text: GroupRoomMentions.refanged(ownText),
@@ -1012,8 +1022,8 @@ struct GroupUserBubble<Footer: View>: View {
                                 usesAccentSurface: Self.onAccent
                             )
                         }
-#endif
                     }
+#endif
                 }
 #if LAA_BUILD
                 // The owner's soft `wash` bubble (LAATranscript), ink on it,

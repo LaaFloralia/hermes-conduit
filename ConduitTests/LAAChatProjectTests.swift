@@ -296,6 +296,46 @@ final class LAAChatProjectTests: XCTestCase {
         XCTAssertLessThan(sizes[1], sizes[2])
     }
 
+    func testProjectEffortPaletteTracksAllThreeLevelsWithoutChangingWireValues() {
+        let levels: [LAAChatProject.ThinkingLevel] = [.low, .standard, .high]
+        XCTAssertEqual(levels.map(\.rawValue), ["low", "standard", "high"])
+        for model in LAAChatProject.Model.allCases {
+            let tone = LAAModelRank.of(model.markIdentifier).tone
+            let strength = levels.map { LAASelectionStyle(tone: tone, step: $0.visualStep).intensity }
+            XCTAssertLessThan(strength[0], strength[1])
+            XCTAssertLessThan(strength[1], strength[2])
+        }
+    }
+
+    func testRapidSelectionIsImmediateSharedAndSavedBeforeSend() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = MockTransport()
+        let store = LAAChatProjectStore(transport: transport, cacheURL: url)
+        await store.refresh()
+        let initial = try XCTUnwrap(store.project(id: "instant"))
+        var choice = store.selection(for: initial)
+        for mode in [LAAProjectSelection.Mode.task, .auto, .chat] {
+            choice.mode = mode
+            store.select(choice, for: initial.id)
+            XCTAssertTrue(store.isSavingSelection(initial.id))
+            XCTAssertEqual(store.selection(for: initial).mode, mode)
+            XCTAssertEqual(LAAProjectSelection(store.displayedProjects.first).mode, mode)
+            if mode == .auto { XCTAssertEqual(choice.surface, .task) }
+        }
+        choice.model = .neon
+        choice.thinking = .standard
+        store.select(choice, for: initial.id)
+        XCTAssertTrue(choice.matches(try XCTUnwrap(store.displayedProjects.first)))
+        for _ in 0..<100 where store.isSavingSelection(initial.id) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(store.isSavingSelection(initial.id))
+        XCTAssertNil(store.selectionErrors[initial.id])
+        let remote = try await transport.get(id: initial.id)
+        XCTAssertTrue(choice.matches(remote.project))
+        let reloaded = LAAChatProjectStore(transport: transport, cacheURL: url)
+        XCTAssertTrue(choice.matches(try XCTUnwrap(reloaded.projects.first)))
+    }
+
     func testSelectionAndSearchIncludeProjects() {
         let project = LAAChatProject(
             id: "cp_oss",

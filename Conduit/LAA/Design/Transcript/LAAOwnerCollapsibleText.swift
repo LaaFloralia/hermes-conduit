@@ -12,6 +12,15 @@ enum LAAOwnerMessageCollapse {
     /// Maximum visual lines shown while a sent message is collapsed.
     static let previewLineLimit = 2
 
+    /// Even a single photo preview exceeds the two-line budget. Decide before
+    /// constructing any attachments, without fetching or decoding originals.
+    enum Presentation: Equatable { case inline, collapsed, expanded }
+
+    static func presentation(longText: Bool, imageCount: Int, expanded: Bool) -> Presentation {
+        guard longText || imageCount > 0 else { return .inline }
+        return expanded ? .expanded : .collapsed
+    }
+
     /// Prefix cap for line counting so very long voice dictations stay O(1)
     /// while still measuring real wrapped lines deterministically.
     private static let measurementPrefixLimit = 1500
@@ -370,31 +379,34 @@ extension EnvironmentValues {
 /// URLs, and Mac file links), collapsing messages taller than 2 visual lines to
 /// a clean 1–2 line preview by default with tap-to-expand / tap-to-collapse.
 ///
-/// Short 1–2 line messages render directly with zero extra chrome.
-struct LAAOwnerCollapsibleText: View {
+/// Short text-only messages render directly with zero extra chrome.
+struct LAAOwnerCollapsibleText<Files: View>: View {
     let text: String
     let disclosureID: String
-    var foregroundStyle: Color = LAAColor.text
-    var usesAccentSurface = false
-    var links: ((String) -> [OwnerVerbatimText.Link])? = nil
-    var accessibilityPrefix = "chat.message.user"
+    let foregroundStyle: Color
+    let usesAccentSurface: Bool
+    let links: ((String) -> [OwnerVerbatimText.Link])?
+    let accessibilityPrefix: String
+    let imageCount: Int
+    let files: () -> Files
+
+    init(text: String, disclosureID: String, foregroundStyle: Color = LAAColor.text,
+         usesAccentSurface: Bool = false, links: ((String) -> [OwnerVerbatimText.Link])? = nil,
+         accessibilityPrefix: String = "chat.message.user", imageCount: Int = 0,
+         @ViewBuilder files: @escaping () -> Files = { EmptyView() }) {
+        self.text = text
+        self.disclosureID = disclosureID
+        self.foregroundStyle = foregroundStyle
+        self.usesAccentSurface = usesAccentSurface
+        self.links = links
+        self.accessibilityPrefix = accessibilityPrefix
+        self.imageCount = imageCount
+        self.files = files
+    }
 
     @Environment(\.chatTextSize) private var chatTextSize
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.laaOwnerBubbleMaxTextWidth) private var maxTextWidth
-    @Environment(\.chatRowDisclosure) private var disclosure
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Nil until tapped here so a recycled LazyVStack row restores its choice
-    /// from `ChatRowDisclosure`.
-    @State private var tappedExpanded: Bool?
-
-    private var disclosureKey: String {
-        LAAOwnerMessageCollapse.disclosureKey(for: disclosureID)
-    }
-
-    private var isExpanded: Bool {
-        tappedExpanded ?? disclosure?.isExpanded(disclosureKey, default: false) ?? false
-    }
 
     var body: some View {
         let appearance = chatTextSize.resolving(sizeCategory)
@@ -416,99 +428,55 @@ struct LAAOwnerCollapsibleText: View {
             maxWidth: maxTextWidth
         )
 
-        if !measurement.exceedsPreview {
+        let preview = measurement.collapsedPreview ?? attributed
+        return LAAOwnerDisclosure(disclosureID: disclosureID, accessibilityPrefix: accessibilityPrefix,
+                                  imageCount: imageCount, longText: measurement.exceedsPreview, summary: preview.string) {
             HugsIdealWidth {
-                OwnerVerbatimText(
-                    text: text,
-                    foregroundStyle: foregroundStyle,
-                    usesAccentSurface: usesAccentSurface,
-                    links: links
-                )
+                SelectableTextView(attributedText: preview, font: font, textColor: color, lineSpacing: 4,
+                                   maximumNumberOfLines: LAAOwnerMessageCollapse.previewLineLimit,
+                                   linkColor: linkColor)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .allowsHitTesting(false)
             }
-        } else if isExpanded {
-            VStack(alignment: .leading, spacing: LAASpacing.x1) {
+        } full: {
+            if !text.isEmpty {
                 HugsIdealWidth {
-                    OwnerVerbatimText(
-                        text: text,
-                        foregroundStyle: foregroundStyle,
-                        usesAccentSurface: usesAccentSurface,
-                        links: links
-                    )
+                    OwnerVerbatimText(text: text, foregroundStyle: foregroundStyle,
+                                      usesAccentSurface: usesAccentSurface, links: links)
                 }
-                Button(action: toggle) {
-                    LAAOwnerCollapseToggleLabel(expanded: true)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                        .padding(.vertical, -4)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: "折りたたむ"))
-                .accessibilityValue(Text(verbatim: "展開"))
-                .accessibilityHint(Text(verbatim: "タップして折りたたむ"))
-                .accessibilityIdentifier("\(accessibilityPrefix).toggle")
             }
-        } else {
-            let preview = measurement.collapsedPreview ?? attributed
-            Button(action: toggle) {
-                VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                    HugsIdealWidth {
-                        SelectableTextView(
-                            attributedText: preview,
-                            font: font,
-                            textColor: color,
-                            lineSpacing: 4,
-                            maximumNumberOfLines: LAAOwnerMessageCollapse.previewLineLimit,
-                            linkColor: linkColor
-                        )
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .allowsHitTesting(false)
-                    }
-                    LAAOwnerCollapseToggleLabel(expanded: false)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: preview.string))
-            .accessibilityValue(Text(verbatim: "折りたたみ"))
-            .accessibilityHint(Text(verbatim: "タップして全文を表示"))
-            .accessibilityIdentifier("\(accessibilityPrefix).toggle")
-        }
-    }
-
-    private func toggle() {
-        Haptics.selection()
-        let next = !isExpanded
-        disclosure?.willToggle(disclosureKey, to: next)
-        withAnimation(ConduitMotion.ease(reduceMotion: reduceMotion)) {
-            tappedExpanded = next
+            files()
         }
     }
 }
 
 /// Compact collapsible text for plain-style owner transcripts (such as voice
 /// message transcripts in `UserMessageContent`) using SwiftUI `Text`.
-struct LAAOwnerCollapsiblePlainText: View {
+struct LAAOwnerCollapsiblePlainText<Files: View>: View {
     let text: String
     let disclosureID: String
-    var font: Font = .subheadline
-    var textStyle: UIFont.TextStyle = .subheadline
-    var foregroundStyle: Color = LAAColor.text
-    var accessibilityPrefix = "chat.message.user"
+    let font: Font
+    let textStyle: UIFont.TextStyle
+    let foregroundStyle: Color
+    let accessibilityPrefix: String
+    let imageCount: Int
+    let files: () -> Files
+
+    init(text: String, disclosureID: String, font: Font = .subheadline, textStyle: UIFont.TextStyle = .subheadline,
+         foregroundStyle: Color = LAAColor.text, accessibilityPrefix: String = "chat.message.user",
+         imageCount: Int = 0, @ViewBuilder files: @escaping () -> Files = { EmptyView() }) {
+        self.text = text
+        self.disclosureID = disclosureID
+        self.font = font
+        self.textStyle = textStyle
+        self.foregroundStyle = foregroundStyle
+        self.accessibilityPrefix = accessibilityPrefix
+        self.imageCount = imageCount
+        self.files = files
+    }
 
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.laaOwnerBubbleMaxTextWidth) private var maxTextWidth
-    @Environment(\.chatRowDisclosure) private var disclosure
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var tappedExpanded: Bool?
-
-    private var disclosureKey: String {
-        LAAOwnerMessageCollapse.disclosureKey(for: disclosureID)
-    }
-
-    private var isExpanded: Bool {
-        tappedExpanded ?? disclosure?.isExpanded(disclosureKey, default: false) ?? false
-    }
 
     private var scaledUIFont: UIFont {
         let trait = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(sizeCategory))
@@ -517,57 +485,73 @@ struct LAAOwnerCollapsiblePlainText: View {
 
     var body: some View {
         let shown = OwnerVerbatimText.displayed(text)
-        let isCollapsible = LAAOwnerMessageCollapse.exceedsPreviewLines(
-            text: shown,
-            font: scaledUIFont,
-            lineSpacing: 0,
-            maxWidth: maxTextWidth
-        )
-        if !isCollapsible {
-            HugsIdealWidth {
-                Text(verbatim: shown)
-                    .font(font)
-                    .foregroundStyle(foregroundStyle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } else if isExpanded {
-            VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                HugsIdealWidth {
-                    Text(verbatim: shown)
-                        .font(font)
-                        .foregroundStyle(foregroundStyle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+        let long = LAAOwnerMessageCollapse.exceedsPreviewLines(text: shown, font: scaledUIFont,
+                                                              lineSpacing: 0, maxWidth: maxTextWidth)
+        let prose = HugsIdealWidth {
+            Text(verbatim: shown).font(font).foregroundStyle(foregroundStyle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        return LAAOwnerDisclosure(disclosureID: disclosureID, accessibilityPrefix: accessibilityPrefix,
+                                  imageCount: imageCount, longText: long, summary: shown) {
+            prose.lineLimit(LAAOwnerMessageCollapse.previewLineLimit).truncationMode(.tail)
+        } full: {
+            if !shown.isEmpty { prose }
+            files()
+        }
+    }
+}
+
+/// One scroll-engine notification, one disclosure key, one lazy subtree for the original
+/// text and its interactive pictures. Collapsed pictures have no views or loading tasks.
+private struct LAAOwnerDisclosure<Preview: View, Full: View>: View {
+    let disclosureID: String
+    let accessibilityPrefix: String
+    let imageCount: Int
+    let longText: Bool
+    let summary: String
+    @ViewBuilder let preview: () -> Preview
+    @ViewBuilder let full: () -> Full
+
+    @Environment(\.chatRowDisclosure) private var disclosure
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var choice: (id: String, expanded: Bool)?
+
+    private var disclosureKey: String { LAAOwnerMessageCollapse.disclosureKey(for: disclosureID) }
+    private var isExpanded: Bool {
+        if let choice, choice.id == disclosureID { return choice.expanded }
+        return disclosure?.isExpanded(disclosureKey, default: false) ?? false
+    }
+
+    var body: some View {
+        switch LAAOwnerMessageCollapse.presentation(longText: longText, imageCount: imageCount, expanded: isExpanded) {
+        case .inline:
+            full()
+        case .expanded:
+            VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                full()
                 Button(action: toggle) {
                     LAAOwnerCollapseToggleLabel(expanded: true)
-                        .padding(.vertical, 6)
+                        .frame(minHeight: LAASpacing.minimumTouchTarget)
                         .contentShape(Rectangle())
-                        .padding(.vertical, -4)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: "折りたたむ"))
                 .accessibilityValue(Text(verbatim: "展開"))
-                .accessibilityHint(Text(verbatim: "タップして折りたたむ"))
                 .accessibilityIdentifier("\(accessibilityPrefix).toggle")
             }
-        } else {
+        case .collapsed:
+            let photos = imageCount > 0 ? "画像 \(imageCount)枚" : ""
             Button(action: toggle) {
                 VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                    HugsIdealWidth {
-                        Text(verbatim: shown)
-                            .font(font)
-                            .foregroundStyle(foregroundStyle)
-                            .lineLimit(LAAOwnerMessageCollapse.previewLineLimit)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    LAAOwnerCollapseToggleLabel(expanded: false)
+                    if !summary.isEmpty { preview() }
+                    LAAOwnerCollapseToggleLabel(expanded: false, photos: photos)
                 }
+                .frame(minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: shown))
+            .accessibilityLabel(Text(verbatim: [summary, photos].filter { !$0.isEmpty }.joined(separator: ", ")))
             .accessibilityValue(Text(verbatim: "折りたたみ"))
             .accessibilityHint(Text(verbatim: "タップして全文を表示"))
             .accessibilityIdentifier("\(accessibilityPrefix).toggle")
@@ -579,22 +563,25 @@ struct LAAOwnerCollapsiblePlainText: View {
         let next = !isExpanded
         disclosure?.willToggle(disclosureKey, to: next)
         withAnimation(ConduitMotion.ease(reduceMotion: reduceMotion)) {
-            tappedExpanded = next
+            choice = (disclosureID, next)
         }
     }
 }
 
 private struct LAAOwnerCollapseToggleLabel: View {
     let expanded: Bool
+    var photos = ""
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: LAASpacing.x1) {
+            if !photos.isEmpty {
+                Image(systemName: "photo.on.rectangle").accessibilityHidden(true)
+                Text(verbatim: photos).monospacedDigit().padding(.trailing, LAASpacing.x1)
+            }
             Text(verbatim: expanded ? "折りたたむ" : "全文を表示")
-                .font(.caption.weight(.medium))
-            Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                .font(.caption.weight(.medium))
-                .accessibilityHidden(true)
+            Image(systemName: expanded ? "chevron.up" : "chevron.down").accessibilityHidden(true)
         }
+        .font(.caption.weight(.medium))
         .foregroundStyle(LAAColor.secondaryText)
         .padding(.top, 2)
     }

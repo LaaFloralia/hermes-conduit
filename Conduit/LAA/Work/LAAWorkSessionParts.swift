@@ -107,20 +107,16 @@ struct LAAWorkSentEchoRow: View {
     var body: some View {
         LAATranscriptOwnerTurn(continues: false) {
             VStack(alignment: .trailing, spacing: 4) {
-                VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                    if !echo.text.isEmpty {
-                        LAAOwnerCollapsiblePlainText(
-                            text: echo.text,
-                            disclosureID: "work-echo:\(echo.id.uuidString)",
-                            font: .laaReading(),
-                            textStyle: .body,
-                            foregroundStyle: LAAColor.text,
-                            accessibilityPrefix: "work.message.echo"
-                        )
-                    }
+                LAAOwnerCollapsiblePlainText(
+                    text: echo.text, disclosureID: "work-echo:\(echo.id.uuidString)",
+                    font: .laaReading(), textStyle: .body,
+                    accessibilityPrefix: "work.message.echo",
+                    imageCount: echo.attachments.count(where: { $0.kind == .image })
+                ) {
                     let images = echo.attachments.compactMap(LAAWorkAttachmentImage.image)
                     if !images.isEmpty {
-                        HStack(spacing: LAASpacing.x2) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: LAASpacing.x2)],
+                                  alignment: .leading, spacing: LAASpacing.x2) {
                             ForEach(Array(images.enumerated()), id: \.offset) { index, image in
                                 Button { preview = .init(images: images, index: index) } label: {
                                     LAAWorkEchoThumb(image: image)

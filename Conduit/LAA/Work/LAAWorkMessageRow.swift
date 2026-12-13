@@ -91,7 +91,7 @@ struct LAAWorkMessageRow: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: LAATranscriptMetrics.rowGap) {
-            if !message.text.isEmpty {
+            if isOwner || !message.text.isEmpty {
                 Group {
                     if isOwner {
                         // The owner's words exactly as sent: every line break
@@ -107,8 +107,9 @@ struct LAAWorkMessageRow: View {
                                     LAAFileLinks.workLink(match.reference, cwd: cwd).map { (range: match.range, url: $0) }
                                 }
                             },
-                            accessibilityPrefix: "work.message.user"
-                        )
+                            accessibilityPrefix: "work.message.user",
+                            imageCount: message.images?.count ?? 0
+                        ) { pictures }
                     } else {
                         // A short turn keeps a short bubble, as in the chat.
                         // Mac paths become links a tap opens; the AI's `MEDIA:`
@@ -125,13 +126,17 @@ struct LAAWorkMessageRow: View {
                 }
                 .environment(\.chatTextSize, LAAReadingStyle.reading(ChatTextAppearance(size: ChatTypography.resolve(rawValue: responseSize), style: .standard)))
             }
-            ForEach(message.images ?? [], id: \.self) { imageID in
-                LAAWorkSessionImage(sessionID: sessionID, imageID: imageID)
-            }
+            if !isOwner { pictures }
         }
         .foregroundStyle(LAAColor.text)
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: LAATranscriptMetrics.ownerBubbleRadius, style: .continuous))
         .modifier(LAAWorkFileLinkOpener(sessionID: sessionID))
+    }
+
+    private var pictures: some View {
+        ForEach(message.images ?? [], id: \.self) { imageID in
+            LAAWorkSessionImage(sessionID: sessionID, imageID: imageID)
+        }
     }
 }
 #endif

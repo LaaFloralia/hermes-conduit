@@ -224,8 +224,6 @@ public enum LAAGlassTabBarLayout {
     public static let badgeTopOverlap: Double = 7
     /// How far past the end slot the lens may stretch, as a fraction of a slot.
     static let edgeGiveFraction = 0.25
-    /// The lens while a finger is on the bar (Reduce Motion: 1, it does not grow).
-    static let lensScale = (width: 1.14, height: 1.16)
     /// Whether the glass tab bar overlay should hide given host hiding, software keyboard visibility,
     /// active keyboard-keep opt-in (e.g. top-of-screen Drive search), and settings-card expansion.
     public static func isBarHidden(
@@ -432,13 +430,15 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
     @LAAReduceMotion private var reduceMotion
     @LAAReduceTransparency private var reduceTransparency
     @Environment(\.laaPalette) private var palette
-    @Environment(\.colorScheme) private var colorScheme
     @AccessibilityFocusState private var headerFocused: Bool
     /// Height of the rows pinned below the scroll (the Settings entry), measured.
     @State private var pinnedHeight: Double = 0
     /// The finger on the tab capsule (track x), the tab it went down on, the tab under it now, and whether it
     /// has left the first one. Nil x: no finger.
     @State private var dragX: Double?
+    // A quick tap can begin and end in one frame. Keep a short local lift,
+    // never delaying the selection write or scheduling a second activation.
+    @State private var tapLift: Date?
     @State private var dragStretch = 0.0
     @State private var dragStartID: ID?
     @State private var dragHoverID: ID?
@@ -519,8 +519,14 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         .animation(morph, value: isExpanded)
         .animation(lift > 0 ? nil : press, value: lift)
         .sensoryFeedback(.selection, trigger: selection)
+        .task(id: tapLift) {
+            guard tapLift != nil else { return }
+            do { try await Task.sleep(for: .seconds(LAAMotionToken.quick)) } catch { return }
+            tapLift = nil
+        }
         .onChange(of: isExpanded) { _, expanded in
             guard expanded else { return }
+            tapLift = nil
             endSlide()
             headerFocused = true
         }
@@ -529,7 +535,10 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
             // One hop later, so a normal release has run `onEnded` first. What is still set then belongs to
             // a touch the system cancelled: let go of the lens and light the selected tab again.
             Task { @MainActor in
-                if !fingerDown && (dragX != nil || pull.axis != .pending) { endSlide() }
+                if !fingerDown && (dragX != nil || pull.axis != .pending) {
+                    tapLift = nil
+                    endSlide()
+                }
             }
         }
     }
@@ -545,6 +554,11 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
     /// (Triteleia's charts, Astrantia's canvas).
     private var tabCapsule: some View {
         let item = widths.item
+        let index = tabs.firstIndex { $0.id == selection } ?? 0
+        let center = dragX.map { LAAGlassTabBarLayout.clampedCenterX($0, count: tabs.count, itemWidth: item) }
+            ?? LAAGlassTabBarLayout.centerX(ofIndex: index, itemWidth: item)
+        let lifted = pull.axis != .vertical && (isDragging || tapLift != nil) && !reduceMotion && !reduceTransparency
+        let state = IndicatorState(index: index, dragX: dragX, lifted: lifted, stretch: dragStretch)
         return HStack(spacing: 0) {
             ForEach(tabs) { tab in
                 tabItem(tab)
@@ -552,7 +566,8 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         }
         .padding(LAATabBarToken.inset)
         .frame(height: LAATabBarToken.height)
-        .background(alignment: .leading) { selectionIndicator(item: item) }
+        .modifier(LAATabLens(item: item, center: center, lift: lifted ? 1 : 0, stretch: dragStretch))
+        .animation(reduceMotion ? nil : (isDragging ? follow : press), value: state)
         // laa-design:allow pill The hit shape of the OS glass tab capsule (not a fill).
         .contentShape(Capsule())
         .gesture(slide(item: item))
@@ -569,8 +584,7 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
     }
 
     /// Nothing here runs inside `withAnimation`: `selection` is the host's binding, and animating its write
-    /// animated every host view that depends on the selected tab. The bar animates itself (the mark in
-    /// `selectionIndicator`, the icons in `tabItem`).
+    /// animated every host view that depends on the selected tab. The bar animates its lens locally.
     private func slide(item: Double) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(LAAGlassTabBarLayout.trackSpace))
             .updating($fingerDown) { _, down, _ in down = true }
@@ -583,6 +597,7 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
                 }
                 guard let hover = tabID(atX: value.location.x, item: item) else { return }
                 if dragX == nil {
+                    if !reduceMotion && !reduceTransparency { tapLift = value.time }
                     dragStartID = tabID(atX: value.startLocation.x, item: item)
                     dragLeftStart = false
                 }
@@ -631,7 +646,7 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         // the bar opens). Switching the pairing on with the selection re-created both icons and flew a ghost
         // of each between the two slots on every tab change.
         return tabIcon(tab, selected: lit)
-            .animation(.easeOut(duration: LAAMotionToken.quick), value: lit)
+            .animation(reduceMotion ? nil : .easeOut(duration: LAAMotionToken.quick), value: lit)
             .modifier(Matched(id: LAAGlassTabBarLayout.iconMorphID(tab: tab.id, selection: selection), space: space,
                                enabled: !reduceMotion))
             .overlay(alignment: .topTrailing) { badge(tab.badge) }
@@ -646,51 +661,6 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
                 tabIcon(tab, selected: selected)
                 Text(tab.title)
             }
-    }
-
-    /// One mark for the whole capsule, so it can travel continuously: at rest a quiet translucent capsule
-    /// under the selected tab (no glass of its own — glass inside the bar's glass read as a second sticker
-    /// and dulled the OS-standard glass, D-30 against the first Hortensia's native bar); under a finger a
-    /// lifted lens of clear glass that follows it.
-    private func selectionIndicator(item: Double) -> some View {
-        let index = tabs.firstIndex { $0.id == selection } ?? 0
-        let center = dragX.map { LAAGlassTabBarLayout.clampedCenterX($0, count: tabs.count, itemWidth: item) }
-            ?? LAAGlassTabBarLayout.centerX(ofIndex: index, itemWidth: item)
-        let lifted = isDragging && !reduceMotion
-        // Preserve the lens's area as the leading edge stretches, then release into the selected slot.
-        let stretch = lifted ? 1 + dragStretch : 1
-        let width = item * (lifted ? LAAGlassTabBarLayout.lensScale.width : 1) * stretch
-        let height = (LAATabBarToken.height - 2 * LAATabBarToken.inset)
-            * (lifted ? LAAGlassTabBarLayout.lensScale.height : 1) / stretch
-        return Group {
-            if isDragging { lens } else { restingMark }
-        }
-        .frame(width: width, height: height)
-        .offset(x: center - width / 2)
-        // The mark's own animation, keyed on what moves it (not on the width, so a rotation does not slide it):
-        // it follows the finger, lands with `press`, and returns by itself when a touch is cancelled.
-        .animation(isDragging ? follow : press,
-                   value: IndicatorState(index: index, dragX: dragX, lifted: lifted, stretch: stretch))
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private var restingMark: some View {
-        // laa-design:allow pill The selection inside the OS glass tab bar follows the system bar's capsule.
-        let shape = Capsule()
-        shape.fill(reduceTransparency ? palette.selection : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08))
-    }
-
-    @ViewBuilder private var lens: some View {
-        // laa-design:allow pill The lifted lens is the system tab bar's clear-glass capsule.
-        let shape = Capsule()
-        if !reduceTransparency, #available(iOS 26, macOS 26, watchOS 26, *) {
-            // Materialises in place: it must not bud out of the capsule's own glass in the same container.
-            shape.fill(.clear).glassEffect(Glass.clear.interactive(), in: shape)
-                .glassEffectTransition(.materialize)
-        } else {
-            shape.fill(palette.selection)
-        }
     }
 
     @ViewBuilder

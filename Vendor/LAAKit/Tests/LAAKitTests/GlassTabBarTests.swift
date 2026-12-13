@@ -102,6 +102,20 @@ struct GlassTabBarTests {
         #expect(LAAGlassTabBarLayout.clampedCenterX(.infinity, count: count, itemWidth: item) == low)
     }
 
+    @MainActor @Test(arguments: [40.0, 48.0, 56.0, 64.0]) func lensProportions(item: Double) {
+        let bar = LAATabBarToken.height
+        let rest = LAATabLens(item: item, center: 90, lift: 0, stretch: 0.1)
+        #expect(Double(rest.size.width) == item)
+        #expect(Double(rest.size.height) == bar - 2 * LAATabBarToken.inset)
+        let lifted = LAATabLens(item: item, center: 90, lift: 1, stretch: 0)
+        #expect(Double(lifted.size.height) == bar + 2 * LAATabBarToken.inset)
+        #expect(lifted.size.width >= lifted.size.height)
+        let fast = LAATabLens(item: item, center: 90, lift: 1, stretch: 0.1)
+        #expect(fast.size.height > bar)
+        #expect(fast.size.width > item)
+        #expect(LAAGlassTabBarLayout.trackSpace == "laa.tabbar.track")
+    }
+
     @Test func axisLocksUntilLiftAndRejectsAccidentalTabChanges() {
         var pull = LAATabBarPull()
         pull.update(CGSize(width: 3, height: -4), opening: true)
@@ -145,12 +159,6 @@ struct GlassTabBarTests {
             #expect(pull.commits(projectedDistance: distance) == (distance >= 44))
             previous = progress
         }
-    }
-
-    @Test func lensProportions() {
-        #expect(LAAGlassTabBarLayout.lensScale.width == 1.14)
-        #expect(LAAGlassTabBarLayout.lensScale.height == 1.16)
-        #expect(LAAGlassTabBarLayout.trackSpace == "laa.tabbar.track")
     }
 
     /// The right capsule, the card header and the sidebar entry show the owner (D-30), never the app's name.

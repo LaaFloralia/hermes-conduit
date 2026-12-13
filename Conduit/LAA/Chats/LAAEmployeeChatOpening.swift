@@ -27,6 +27,7 @@ struct LAAEmployeeChatOpeningView: View {
     var compositionChanged: (Bool) -> Void = { _ in }
     @EnvironmentObject private var appState: AppState
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draft = ""
     @State private var focused = false
@@ -178,15 +179,9 @@ struct LAAEmployeeChatOpeningView: View {
                         if message.role == .user {
                             let displayed = LAAGroupChatMentions.presenting(message, group: group)
                             LAATranscriptOwnerTurn(continues: continues, timestamp: message.timestamp) {
-                                // Selectable text, as in the conversation: a hold selects it,
-                                // and long sent messages start collapsed so hand-over never jumps.
-                                LAAOwnerCollapsibleText(
-                                    text: ReplyQuoteEnvelope.parse(displayed.content)?.message ?? displayed.content,
-                                    disclosureID: message.id,
-                                    foregroundStyle: LAAColor.text,
-                                    accessibilityPrefix: "chat.message.user"
-                                )
-                                .laaTranscriptOwnerBubble()
+                                // Use exactly the live disclosure, including image-only and voice rows.
+                                UserMessageContent(message: displayed, gatewayResolver: appState.gatewayMediaResolver,
+                                                   sizeCategory: sizeCategory, chatTextSize: LAAReadingStyle.reading(.default))
                             }.laaChatColumn(.trailing)
                         } else if message.role == .assistant || message.role == .partial {
                             let author = LAASender.author(

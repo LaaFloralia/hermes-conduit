@@ -19,9 +19,7 @@ struct LAAChatProjectView: View {
     var store: LAAChatProjectStore
 
     private var draft: String { store.draft(for: projectID) }
-    @State private var selection = LAAProjectSelection()
-    @State private var savingMode = false
-    @State private var controlsEdited = false
+    private var savingMode: Bool { store.isSavingSelection(projectID) }
     @State private var composerRevision: UInt64 = 0
     @State private var dismissFocusRequest = 0
     @State private var sending = false
@@ -78,10 +76,7 @@ struct LAAChatProjectView: View {
         .toolbar { toolbarItems }
         .sheet(isPresented: $editing) {
             if let project {
-                LAAChatProjectEditor(project: project, store: store) { updated in
-                    controlsEdited = true
-                    syncControls(from: updated)
-                }
+                LAAChatProjectEditor(project: project, store: store)
             }
         }
         .confirmationDialog(
@@ -96,10 +91,7 @@ struct LAAChatProjectView: View {
         }
         .task(id: projectID) {
             store.attach(bridge: bridge)
-            if let p = project { syncControls(from: p) }
-            if let fresh = await store.refreshProject(id: projectID), !controlsEdited, !Task.isCancelled {
-                syncControls(from: fresh)
-            }
+            await store.refreshProject(id: projectID)
         }
         .task(id: pendingPollTaskID) {
             guard shouldPoll, activePending?.isActive == true else { return }
@@ -191,15 +183,13 @@ struct LAAChatProjectView: View {
                 .disabled(project.pendingTurn?.isActive == true || sending || savingMode)
             Divider().overlay(LAAColor.separator)
             transcript(project)
-            if let bannerError {
-                errorBanner(bannerError)
-            }
-            LAAChatProjectControls(selection: $selection) { next in
-                persistModeChange(next, for: project)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if let error = store.selectionErrors[projectID] ?? bannerError { errorBanner(error) }
+            LAAChatProjectControls(selection: Binding(
+                get: { store.selection(for: project) },
+                set: { store.select($0, for: project.id) }
+            ))
             .padding(.horizontal, LAASpace.s12)
-            .disabled(savingMode || sending || instructionsSaving || project.pendingTurn?.isActive == true)
+            .disabled(sending || store.isSending(projectID) || instructionsSaving || project.pendingTurn?.isActive == true)
             composer(project)
         }
     }
@@ -432,6 +422,7 @@ struct LAAChatProjectView: View {
                 .foregroundStyle(LAAColor.text)
             Spacer(minLength: 0)
             Button {
+                store.clearSelectionError(projectID)
                 bannerError = nil
             } label: {
                 Image(systemName: "xmark")
@@ -448,7 +439,8 @@ struct LAAChatProjectView: View {
     }
 
     private func composer(_ project: LAAChatProject) -> some View {
-        let locked = sending || store.isSending(projectID) || savingMode || instructionsSaving || project.pendingTurn != nil
+        let locked = sending || store.isSending(projectID) || instructionsSaving || project.pendingTurn != nil
+        let canSubmit = !locked && !savingMode && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let submit = { Task { await submitMessage(project) } }
         return HStack(alignment: .bottom, spacing: LAASpace.s8) {
             LAAWorkComposer(
@@ -456,7 +448,7 @@ struct LAAChatProjectView: View {
                 revision: $composerRevision,
                 placeholder: LAAChatProjectCopy.composerPlaceholder,
                 enabled: !locked,
-                canSend: !locked,
+                canSend: !savingMode && !locked,
                 onChange: { _ in },
                 onSubmit: { _ = submit() },
                 submitLabel: LAACopy.WorkTab.send,
@@ -465,49 +457,14 @@ struct LAAChatProjectView: View {
                 compact: true,
                 dismissFocusRequest: dismissFocusRequest
             )
-            LAAGlassActionButton(systemImage: "arrow.up", label: LAACopy.WorkTab.send,
-                                 enabled: !locked && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                                 identifier: "laa.chatProject.composer.send") { _ = submit() }
+            LAAGlassActionButton(systemImage: "arrow.up", label: LAACopy.WorkTab.send, role: .send,
+                                 enabled: canSubmit, identifier: "laa.chatProject.composer.send") { _ = submit() }
         }
         .padding(.horizontal, LAASpace.s12)
         .padding(.vertical, LAASpace.s8)
-        .background(LAAColor.surface)
     }
 
     // MARK: - Actions
-
-    private func syncControls(from project: LAAChatProject) {
-        selection = LAAProjectSelection(project)
-    }
-
-    private func persistModeChange(_ next: LAAProjectSelection, for project: LAAChatProject) {
-        controlsEdited = true
-        savingMode = true
-        Task {
-            defer { savingMode = false }
-            do {
-                let saved = try await store.update(
-                    id: project.id,
-                    surface: next.surface,
-                    model: next.model,
-                    thinking: next.wireEffort,
-                    autoRoute: next.automatic
-                )
-                // An older Bridge may ACK a PATCH but omit autoRoute. Never
-                // present a silent revert or send under an unconfirmed route.
-                if next.matches(saved) {
-                    selection = next
-                    bannerError = nil
-                } else {
-                    syncControls(from: saved)
-                    bannerError = LAAProjectSelection.unconfirmed
-                }
-            } catch {
-                syncControls(from: project)
-                bannerError = error.localizedDescription
-            }
-        }
-    }
 
     private func saveInstructions(_ project: LAAChatProject) async {
         instructionsSaving = true
@@ -528,6 +485,7 @@ struct LAAChatProjectView: View {
         bannerError = nil
         defer { sending = false }
         do {
+            let selection = store.selection(for: project)
             _ = try await store.sendMessage(
                 id: project.id,
                 text: trimmed,
@@ -590,7 +548,14 @@ struct LAAChatProjectEditor: View {
 
     @State private var name: String
     @State private var instructions: String
-    @State private var selection: LAAProjectSelection
+    @State private var selection = LAAProjectSelection()
+
+    private var choice: Binding<LAAProjectSelection> {
+        guard let project else { return $selection }
+        return Binding(get: { store.selection(for: project) }, set: { store.select($0, for: project.id) })
+    }
+
+    private var savingMode: Bool { project.map { store.isSavingSelection($0.id) } ?? false }
     @State private var saving = false
     @State private var errorMessage: String?
 
@@ -600,7 +565,6 @@ struct LAAChatProjectEditor: View {
         self.onSaved = onSaved
         _name = State(initialValue: project?.name ?? "")
         _instructions = State(initialValue: project?.instructions ?? "")
-        _selection = State(initialValue: LAAProjectSelection(project))
     }
 
     var body: some View {
@@ -614,9 +578,11 @@ struct LAAChatProjectEditor: View {
                 }
 
                 Section {
-                    LAAChatProjectControls(selection: $selection)
+                    LAAChatProjectControls(selection: choice)
                         .disabled(saving)
-                } header: { Text(verbatim: "Gemini Web") }
+                } header: { Text(verbatim: "Gemini Web") } footer: {
+                    if project != nil { Text(verbatim: "モード・モデル・思考レベルは選択時に保存されます。") }
+                }
 
                 Section(LAAChatProjectCopy.contextLabel) {
                     TextField(LAAChatProjectCopy.contextPlaceholder, text: $instructions, axis: .vertical)
@@ -624,7 +590,7 @@ struct LAAChatProjectEditor: View {
                         .accessibilityIdentifier("laa.chatProject.editor.instructions")
                 }
 
-                if let errorMessage {
+                if let errorMessage = project.flatMap({ store.selectionErrors[$0.id] }) ?? errorMessage {
                     Section {
                         Text(verbatim: errorMessage)
                             .laaTextStyle(.note)
@@ -642,7 +608,7 @@ struct LAAChatProjectEditor: View {
                     Button(saving ? AppLocalization.string("保存中…") : AppLocalization.string("保存")) {
                         Task { await save() }
                     }
-                    .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(saving || savingMode || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("laa.chatProject.editor.save")
                 }
             }
@@ -651,21 +617,14 @@ struct LAAChatProjectEditor: View {
 
     private func save() async {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, !saving, !savingMode else { return }
         saving = true
         errorMessage = nil
         defer { saving = false }
         do {
             let saved: LAAChatProject
             if let project {
-                saved = try await store.update(
-                    id: project.id,
-                    name: trimmed,
-                    instructions: instructions,
-                    surface: selection.surface,
-                    model: selection.model,
-                    thinking: selection.wireEffort, autoRoute: selection.automatic
-                )
+                saved = try await store.update(id: project.id, name: trimmed, instructions: instructions)
             } else {
                 saved = try await store.create(
                     name: trimmed,

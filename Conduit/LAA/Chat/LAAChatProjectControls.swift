@@ -3,7 +3,17 @@ import LAAKit
 import SwiftUI
 
 /// A single value for each tap. Auto does not discard the last manual route.
-struct LAAProjectSelection: Equatable {
+struct LAAProjectSelection: Equatable, Sendable {
+    enum Mode: String, CaseIterable { case chat = "Chat", task = "Task", auto = "Auto" }
+
+    var mode: Mode {
+        get { automatic ? .auto : (surface == .task ? .task : .chat) }
+        set {
+            automatic = newValue == .auto
+            if !automatic { surface = newValue == .task ? .task : .chat }
+        }
+    }
+
     var surface: LAAChatProject.Surface
     var model: LAAChatProject.Model
     var thinking: LAAChatProject.ThinkingLevel
@@ -26,29 +36,45 @@ struct LAAProjectSelection: Equatable {
     }
 }
 
+extension LAAChatProject.ThinkingLevel {
+    /// Visual grades only; Medium still travels as `standard`.
+    var visualStep: LAASelectionStep {
+        switch self {
+        case .low: .plain
+        case .standard: .xhigh
+        case .high: .max
+        }
+    }
+}
+
 struct LAAChatProjectControls: View {
     @Binding var selection: LAAProjectSelection
-    var changed: (LAAProjectSelection) -> Void = { _ in }
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: LAASpace.s8) { modes; options }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 0) { modes; options }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var modes: some View {
+        Picker(selection: $selection.mode) {
+            ForEach(LAAProjectSelection.Mode.allCases, id: \.self) { option in
+                Text(verbatim: option.rawValue).tag(option)
+            }
+        } label: { Text(verbatim: "Surface") }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .frame(width: 3 * (LAASpacing.minimumTouchTarget + LAASpace.s16))
+        .frame(minHeight: LAASpacing.minimumTouchTarget)
+        .accessibilityValue(Text(verbatim: selection.modeTitle))
+        .accessibilityIdentifier("laa.chatProject.surface")
+    }
+
+    private var options: some View {
         LAAGlassClusterScope(spacing: LAASpace.s8) {
             LAAWrapRow {
-                control("Surface", value: selection.modeTitle, id: "surface") {
-                    LAAModelCapsule(model: nil, provider: nil, name: selection.modeTitle)
-                } choices: {
-                    ForEach(LAAChatProject.Surface.allCases, id: \.self) { option in
-                        Button {
-                            choose { $0.automatic = false; $0.surface = option }
-                        } label: {
-                            Label(option.title, systemImage: !selection.automatic && selection.surface == option ? "checkmark" : option.symbol)
-                        }
-                    }
-                    Button { choose { $0.automatic = true } } label: {
-                        Label { Text(verbatim: "Auto（実験）") } icon: {
-                            Image(systemName: selection.automatic ? "checkmark" : "sparkles")
-                        }
-                    }
-                }
                 if selection.automatic {
                     Text(verbatim: "メッセージごとに自動選択")
                         .laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
@@ -65,7 +91,9 @@ struct LAAChatProjectControls: View {
                     }
                     if selection.surface == .chat {
                         control("Effort", value: selection.thinking.title, id: "effort") {
-                            LAAEffortCapsule(effort: selection.thinking.effort, tone: LAAModelRank.of(selection.model.markIdentifier).tone)
+                            LAAEffortCapsule(effort: selection.thinking.effort,
+                                             tone: LAAModelRank.of(selection.model.markIdentifier).tone,
+                                             visualStep: selection.thinking.visualStep)
                         } choices: {
                             ForEach(LAAChatProject.ThinkingLevel.allCases, id: \.self) { level in
                                 Button { choose { $0.thinking = level } } label: {
@@ -101,7 +129,6 @@ struct LAAChatProjectControls: View {
         Haptics.selection()
         guard next != selection else { return }
         selection = next
-        changed(next)
     }
 }
 
@@ -138,7 +165,7 @@ struct LAAChatProjectUsage: View {
     }
 
     private func meter(_ label: String, _ value: Int?) -> some View {
-        let pct = value.map { min(100, max(0, $0)) }
+        let pct = value.flatMap { (0...100).contains($0) ? $0 : nil }
         let ink = (pct ?? -1) >= status.budgetPct ? LAAColor.caution : LAAColor.link
         return VStack(alignment: .leading, spacing: LAASpace.s4) {
             HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
