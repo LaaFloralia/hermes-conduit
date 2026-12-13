@@ -800,7 +800,7 @@ final class HaruLiveVoiceTests: XCTestCase {
             HaruVoiceSlotInfo(staff: id, mode: idx == 0 ? "custom_slot" : "synthetic", ready: true, durationSec: nil, nonConfidentialAck: true, updatedAtUtc: nil)
         }
         XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: oneReady), "1/11")
-        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: nil), "0/11")
+        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: nil), "0/13")
         XCTAssertEqual(HaruLiveProtocol.normalizedVoiceSlot("laa-monet-uncensored"), "monet-uncensored")
         XCTAssertEqual(HaruLiveProtocol.normalizedVoiceSlot("laa-reviewer"), "reviewer")
 
