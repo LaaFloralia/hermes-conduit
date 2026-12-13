@@ -35,7 +35,7 @@ import { CLOSED_STATES, PACKAGE_ID } from './store.mjs';
 import { evaluateVerificationStages, extractOriginalItems, missingStagesMessage, selectVerifierRoute } from './verify-stages.mjs';
 import { evaluateSurfaceTruth, extractRequestedSurfaces, formatSurfaceTruthError } from './surface-truth.mjs';
 import { FLOW_SETTLED, settledFlowDecisions } from '../decisions/settled.mjs';
-import { collectPinnedSets, hasPinnedInTree, isPinnedLabel } from '../sessions/pin-guard.mjs';
+import { collectPinnedSets, hasPinnedInTree, isPinnedLabel, isSessionRowPinned } from '../sessions/pin-guard.mjs';
 
 // A temporary Gemini API override maps every allowed profile to pi-api-*; the seat gate stands aside then.
 const apiOverrideRoutes = (cfg) => (cfg.implementation?.allowedProfiles ?? []).some((id) => id.startsWith('pi-api-'));
@@ -855,6 +855,32 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (!row || isSessionCapacityWaiting(row)) return null;
     const input = sessionEvent({ current: row, reconciled: true, hasOpenDecision: false });
     if (!input) return null;
+    // A note acknowledges a message, not the package. Older versions moved
+    // returned → running on a note, then fresh() suppressed this exact stamp
+    // forever. Re-offer just the evidence check once, never restart a worker.
+    if (role === 'package' && input.kind === 'session.returned' && row.phase === 'awaiting_review'
+        && !isSessionBusy(row) && !row.paused && !row.pausedAt && !row.stopRequestedAt && !row.parentId
+        && !row.archivedAt && !row.daemonArchivedAt && !row.daemonDeletedAt && !row.routine && row.attentionTimestamp) {
+      const pkg = flow.packages.find((p) => p.sessionId === sessionId);
+      if (pkg?.state === 'running' && pkg.resumedAt && !fresh(row, pkg)) {
+        const prior = inbox.list({ kind: 'session.returned', limit: 500 }).findLast((e) => e.sessionId === sessionId);
+        if (prior?.key === input.key && prior.flowId === flow.id && prior.packageId === pkg.id
+            && prior.state === 'acked' && prior.verdict?.by === 'monet'
+            && ['noted', 'not_mine'].includes(prior.verdict.verdict) && !prior.decisionId
+            && Math.abs(Date.parse(prior.ackedAt) - Date.parse(pkg.resumedAt)) < 60_000
+            && now() - Date.parse(prior.ackedAt) >= 10 * 60_000
+            && !isSessionRowPinned(row, collectPinnedSets(sessionStore.all())) && !decisions?.hasOpen?.(row)) {
+          const next = inbox.offer({ ...prior, key: `${input.key}:package-check`, packet: {
+            ...input.packet, reconciled: true, packageCheckFor: prior.id, returnKey: input.key,
+          } });
+          flows.setPackage(flow.id, pkg.id, (p) => {
+            if (p.state === 'running' && p.sessionId === sessionId) Object.assign(p, { state: 'returned', returnedAt: stamp() });
+          });
+          if (next.created) wake(next.event.id);
+          return next;
+        }
+      }
+    }
     const offered = offerSession({ ...input, packet: { ...input.packet, reconciled: true } }, row);
     if (offered.created && offered.event?.handler === 'pipeline') track(consume());
     return offered;
@@ -1136,7 +1162,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       const isSuccessorSession = /｜後継\b|後継セッション|continuation|successor/iu.test(sessionTitle);
       const touchesRequestedSurface = extractRequestedSurfaces([sessionTitle]).length > 0;
       const resolvedRequirementId = requirement?.id ?? matchedFollowup?.target?.requirementId ?? null;
-      const resolvedProjectId = targetProjectId ?? matchedFollowup?.target?.projectId ?? null;
+      const resolvedProjectId = requirement ? targetProjectId : matchedFollowup?.target?.projectId ?? targetProjectId;
       const verify = Boolean(
         requirement
         || matchedFollowup
@@ -1144,7 +1170,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         || (input.kind === 'session.returned' && (isSuccessorSession || touchesRequestedSurface)),
       );
       linked = {
-        ...(resolvedProjectId && !input.projectId ? { projectId: resolvedProjectId } : {}),
+        ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
         requirementId: resolvedRequirementId,
         ...(matchedFollowup ? { followupId: matchedFollowup.id } : {}),
         handler: verify ? 'monet' : 'digest',
@@ -1581,6 +1607,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       try { lastMessage = await runners.lastReply(session.id); } catch (error) { unavailable = codeOf(error); }
     }
     const built = packetFor({ event, session, requirement, pkg, followups: linkedFollowups, lastMessage, unavailable });
+    if (event.packet?.packageCheckFor) built.packageCheckFor = event.packet.packageCheckFor;
     const cfg = config();
     const guards = activeGuards(cfg);
     let multiStage = null;
@@ -1664,6 +1691,18 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     let effective = verdict.verdict;
     // A second event for a return that is already verified, stopped or waived changes nothing.
     if (isSession && PACKAGE_SETTLED.includes(pkg?.state)) { effective = 'noted'; result.applied = 'superseded'; }
+    else if (event.packet?.packageCheckFor) {
+      if (!session || !pkg || !ACTIVE.includes(flow.state) || pkg.sessionId !== session.id
+          || session.phase !== 'awaiting_review' || isSessionBusy(session) || session.paused || session.pausedAt
+          || session.stopRequestedAt || session.archivedAt || session.daemonArchivedAt || session.daemonDeletedAt
+          || decisions?.hasOpen?.(session) || isSessionRowPinned(session, collectPinnedSets(sessionStore.all()))
+          || event.packet.returnKey !== `${session.id}:session.returned:${session.attentionTimestamp}`) {
+        throw conflict('return_changed', 'the package check no longer targets a current idle return');
+      }
+      if (['noted', 'not_mine'].includes(effective)) {
+        throw conflict('package_verdict_required', 'check package evidence: verified, rework or needs_owner; a note cannot resume an idle worker');
+      }
+    }
 
     // Surface-Truth Verification Gate (always active, independent of multiStageVerify toggle):
     // A session touching a user-visible surface (live HP `/`, visual/3D/image asset, iPhone
@@ -1993,7 +2032,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         return rec ? rec.status === 'open' : d.status === 'open';
       });
       const done = outcome.sent || outcome.queued
-        || ['duplicate', 'muted', 'no_requirements'].includes(outcome.reason)
+        || ['duplicate', 'muted', 'blocked_by_policy', 'no_requirements'].includes(outcome.reason)
         || (outcome.reason === 'decision_pending' && !flowHasOwnOpenDecision);
       if (done) {
         const waived = flow.packages.filter((item) => item.state === 'waived');

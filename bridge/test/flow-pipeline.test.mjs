@@ -103,7 +103,7 @@ function harness(t, { config: over = {}, claudeMax, staff = null, reporterFails 
   };
   const reporter = createCompletionReporter({ resolveCaller: (c) => (c === MONET ? MONET : null), readProject: (id) => projects.get(id),
     readOpenDecisions: () => decisionStore.all(), readSessions: () => sessionStore.all(), now,
-    notify: async (event) => { if (reporterFails) return { delivered: false, reason: 'delivery_unavailable' };
+    notify: async (event) => { if (reporterFails) return { delivered: false, reason: typeof reporterFails === 'string' ? reporterFails : 'delivery_unavailable' };
       if (calls.reports.some((sent) => sent.dedupeKey === event.dedupeKey)) return { delivered: false, reason: 'duplicate' };
       calls.reports.push(event); return { delivered: true }; } });
   const make = () => createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions, followupStore, runners, config, reporter, now, log });
@@ -122,6 +122,39 @@ function harness(t, { config: over = {}, claudeMax, staff = null, reporterFails 
     start: (body = {}, through = pipeline) => through.start({ projectId: P, requestId: 'r1', title: 'Work一覧に件数を出す', details: 'アプリの一覧の見出しに件数', size: 'S', ...body }) };
 }
 const verified = (ids, note = '実物と照合して確認') => ({ verdict: 'verified', note, acceptance: ids.map((id) => ({ id, status: 'passed', note: '確認済み' })) });
+
+test('a noted idle package gets exactly one evidence recheck, not a fake running worker or a retry storm', async (t) => {
+  const h = harness(t);
+  const { flow } = await h.start();
+  await h.settle();
+  await h.settle();
+  const sid = h.flows.get(flow.id).packages[0].sessionId;
+  h.returns(sid, SLIP);
+  const [{ id }] = (await h.pipeline.claim({ caller: MONET })).events;
+  await h.pipeline.applyVerdict(id, { verdict: 'noted' }, { caller: MONET });
+  h.clock.now += 11 * 60_000;
+  for (const guard of [{ favorite: true }, { paused: true }, { stopRequestedAt: 'hold' }, { queued: 1 }, { daemonStatus: 'running' }]) {
+    Object.assign(h.rows.get(sid), guard);
+    await h.settle();
+    assert.equal(h.inbox.list({ state: 'new' }).length, 0);
+    delete h.rows.get(sid)[Object.keys(guard)[0]];
+  }
+  await h.settle();
+  await h.settle(h.make());
+  const events = (await h.pipeline.claim({ caller: MONET })).events;
+  assert.equal(events.length, 1);
+  assert.equal(events[0].packet.packageCheckFor, id);
+  assert.equal(h.flows.get(flow.id).packages[0].state, 'returned');
+  assert.equal(h.inbox.get(id).verdict.verdict, 'noted');
+  await assert.rejects(h.pipeline.applyVerdict(events[0].id, { verdict: 'noted' }, { caller: MONET }), { code: 'package_verdict_required' });
+  h.rows.get(sid).paused = true;
+  await assert.rejects(h.pipeline.applyVerdict(events[0].id, verified(['a1', 'a2']), { caller: MONET }), { code: 'return_changed' });
+  delete h.rows.get(sid).paused;
+  await h.pipeline.applyVerdict(events[0].id, verified(['a1', 'a2']), { caller: MONET });
+  assert.equal(h.requirementsOf()[0].status, 'completed');
+  assert.equal(h.calls.send.length, 0);
+  assert.equal(h.calls.start.length, 1);
+});
 
 test('S without risk: staff expand, no adviser, one session, verified, one report', async (t) => {
   const h = harness(t);
@@ -601,6 +634,18 @@ test('a missed transition is recovered from the stored row; a restart mid-flow c
   const [turn] = (await restarted.claim({ caller: MONET })).events;
   await restarted.applyVerdict(turn.id, verified(['a1']), { caller: MONET });
   assert.equal(h.flows.get(flow.id).state, 'reported');
+});
+
+test('permanent policy suppression settles verified work without retrying a forbidden report', async (t) => {
+  const h = harness(t, { reporterFails: 'blocked_by_policy' });
+  const { flow } = await h.start({ dryStaff: true });
+  await h.settle(); await h.settle();
+  h.returns(h.flows.get(flow.id).packages[0].sessionId, SLIP);
+  const [turn] = (await h.pipeline.claim({ caller: MONET })).events;
+  const out = await h.pipeline.applyVerdict(turn.id, verified(['a1']), { caller: MONET });
+  assert.deepEqual(out.reports, [{ flowId: flow.id, reported: true, reason: 'blocked_by_policy' }]);
+  assert.equal(h.calls.reports.length, 0);
+  assert.deepEqual(await h.pipeline.settle({ caller: MONET }), []);
 });
 
 test('the report needs Monet\'s authenticated call and is retried until it is accepted', async (t) => {
