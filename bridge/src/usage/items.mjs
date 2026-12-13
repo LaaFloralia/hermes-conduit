@@ -16,7 +16,7 @@ export const USAGE_SOURCE = 'codexbar-usage-proxy';
 export const HOST_SAMPLER_SOURCE = 'bridge-host-sampler';
 export const DISK_SOURCE = 'laa-storage-guard';
 
-export const ITEM_KINDS = Object.freeze(['quota', 'balance', 'usage', 'cost']);
+export const ITEM_KINDS = Object.freeze(['quota', 'balance', 'usage', 'cost', 'status']);
 export const HOST_ITEM_KINDS = Object.freeze(['host.cpu', 'host.memory', 'host.disk']);
 export const ITEM_UNITS = Object.freeze(['percent', 'usd', 'jpy', 'tokens', 'count', 'credits', 'bytes', 'gb']);
 export const NULL_REASONS = Object.freeze(['not_configured', 'fetch_failed', 'unsupported', 'auth_required', 'not_auto', 'freshness_unknown']);

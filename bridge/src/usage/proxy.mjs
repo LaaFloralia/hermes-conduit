@@ -37,9 +37,27 @@ const TP_WINDOWS = Object.freeze({
   '3p-weekly': { label: 'Claude (3p) 7d', minutes: WEEKLY_MINUTES },
 });
 // Automatic readings: CodexBar's (no source, `live`, `local`, `codexbar-cli`), the
-// Antigravity pool's own `/usage` reading (`agy-usage`) and the Muse resident's
-// Usage-screen snapshot (`muse-usage`), both from usage-meters.
-const AUTO_SOURCES = Object.freeze(['live', 'local', 'codexbar-cli', 'agy-usage', 'muse-usage']);
+// Antigravity pool's own `/usage` reading (`agy-usage`), the Muse resident's
+// Usage-screen snapshot (`muse-usage`), and the local Pi Google pool status
+// (`pi-google-pool`), all from usage-meters.
+const AUTO_SOURCES = Object.freeze(['live', 'local', 'codexbar-cli', 'agy-usage', 'muse-usage', 'pi-google-pool']);
+const PI_GOOGLE_ACCOUNT_ID_RE = /^ultra(?:[2-9]|[1-9]\d+)?$/;
+const PI_GOOGLE_POOL_STATES = Object.freeze(['open', 'cooling', 'exhausted', 'auth_required', 'disabled']);
+const PI_GOOGLE_ACCOUNT_STATES = Object.freeze(['open', 'at_cap', 'cooling', 'exhausted', 'auth_required']);
+const PI_GOOGLE_COOLDOWN_KINDS = Object.freeze(['quota_exhausted', 'daily_quota', 'burst_429', 'overload_503']);
+const PI_GOOGLE_REASONS = Object.freeze([
+  'open',
+  'monthly_third_party_allowance_exhausted',
+  'daily_quota',
+  'daily_limit',
+  'quota_exhausted',
+  'burst_rate_limit',
+  'provider_overloaded',
+  'pi_google_exhausted',
+  'pi_google_not_signed_in',
+  'pi_google_disabled',
+  'pi_google_unreadable',
+]);
 // How old an observation may be while its producer still vouches for it in
 // freshUntil. Muse's weekly Free allowance moves only when the harness spends
 // it and the resident reads it around jobs, so usage-meters keeps a reading for
@@ -78,6 +96,10 @@ export const USAGE_PROVIDERS = Object.freeze([
   // numeric order right after `google-ai-pro-ultra` with code-owned labels (`optional: true`).
   // Pro Sub2-4 stay `optional: true` and auto-omit now that their plans ended on 2026-12-05.
   { id: ULTRA_PRIMARY_ID, label: 'Google AI Ultra', kind: 'quota', group: GOOGLE_AI_PRO.id, groupName: GOOGLE_AI_PRO.name },
+  // Pi Google AI Ultra operational pool status (2026-12-13 owner fup_112a1779bc38):
+  // Google does not expose a live percentage meter for third-party monthly allowance, so
+  // this carries honest pool/cooldown/session/fallback status without fabricating percentages.
+  { id: 'pi-google', label: 'Pi Google', kind: 'status', optional: true },
   ...['sub2', 'sub3', 'sub4'].map((id) => ({
     id: `google-ai-pro-${id}`,
     label: `Google Sub${id.slice(3)}`,
@@ -107,6 +129,7 @@ const SHAPES = Object.freeze({
   unitCredits: { itemKind: 'balance', unit: 'credits', suffix: 'credits' },
   usage: { itemKind: 'usage', unit: 'tokens', suffix: 'usage' },
   cost: { itemKind: 'cost', unit: 'usd', suffix: 'cost' },
+  status: { itemKind: 'status', unit: 'count', suffix: 'status' },
 });
 
 // AI Ultra (Others), 2026-11-29 / 2026-12-07: the subscription's metered extras, read once a day
@@ -579,6 +602,99 @@ function costItem(row, provider, context) {
     detail: { sourceLag: expectedLag, periodTimezone: 'UTC' } });
 }
 
+function piGoogleAccountLabel(accountId) {
+  return accountId === 'ultra' ? 'AI Ultra' : `AI Ultra ${accountId.slice(5)}`;
+}
+
+function statusItem(row, provider, context) {
+  if (provider.id !== 'pi-google') {
+    return unavailableItem({ ...baseOf(provider), reason: 'unsupported' });
+  }
+  const poolState = typeof row.poolState === 'string' && PI_GOOGLE_POOL_STATES.includes(row.poolState)
+    ? row.poolState
+    : null;
+  if (poolState === null) {
+    return unavailableItem({ ...baseOf(provider), reason: 'fetch_failed' });
+  }
+  const perAccountCap = finiteNumber(row.perAccountCap, { min: 1, max: 64 }) ?? 3;
+  const maxConcurrent = finiteNumber(row.maxConcurrent, { min: perAccountCap, max: 256 }) ?? 6;
+  const accounts = [];
+  const seenAccountIds = new Set();
+  for (const entry of Array.isArray(row.accounts) ? row.accounts.slice(0, 16) : []) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    if (!PI_GOOGLE_ACCOUNT_ID_RE.test(id) || seenAccountIds.has(id)) continue;
+    const state = typeof entry.state === 'string' && PI_GOOGLE_ACCOUNT_STATES.includes(entry.state)
+      ? entry.state
+      : null;
+    if (state === null) continue;
+    seenAccountIds.add(id);
+    const activeSessions = Math.trunc(finiteNumber(entry.activeSessions, { min: 0, max: 256 }) ?? 0);
+    const cap = Math.trunc(finiteNumber(entry.perAccountCap, { min: 1, max: 64 }) ?? perAccountCap);
+    const cooldownUntil = entry.cooldownUntil == null ? null : isoTime(entry.cooldownUntil);
+    const cooldownKind = typeof entry.cooldownKind === 'string' && PI_GOOGLE_COOLDOWN_KINDS.includes(entry.cooldownKind)
+      ? entry.cooldownKind
+      : null;
+    const cooldownReason = typeof entry.cooldownReason === 'string' && PI_GOOGLE_REASONS.includes(entry.cooldownReason)
+      ? entry.cooldownReason
+      : null;
+    accounts.push({
+      id,
+      label: piGoogleAccountLabel(id),
+      state,
+      signedIn: entry.signedIn === true,
+      ready: entry.ready === true,
+      activeSessions,
+      perAccountCap: cap,
+      cooldownUntil,
+      cooldownKind,
+      cooldownReason,
+    });
+  }
+  const activeSessions = Math.trunc(
+    finiteNumber(row.activeTotal, { min: 0, max: 512 })
+      ?? accounts.reduce((sum, acct) => sum + acct.activeSessions, 0),
+  );
+  const concurrencyCap = Math.trunc(finiteNumber(row.concurrencyCap, { min: 0, max: 512 }) ?? 0);
+  const availableSlots = Math.trunc(finiteNumber(row.availableSlots, { min: 0, max: 512 }) ?? 0);
+  const activeAccount = typeof row.activeAccount === 'string' && PI_GOOGLE_ACCOUNT_ID_RE.test(row.activeAccount)
+    ? row.activeAccount
+    : null;
+  const fallbackActive = row.fallbackActive === true;
+  const fallbackProvider = fallbackActive && row.fallbackProvider === 'antigravity' ? 'antigravity' : null;
+  const fallbackAvailable = typeof row.fallbackAvailable === 'boolean' ? row.fallbackAvailable : null;
+  const resetsAt = row.resetsAt == null ? null : isoTime(row.resetsAt);
+  const reasonCode = typeof row.reason === 'string' && PI_GOOGLE_REASONS.includes(row.reason)
+    ? row.reason
+    : null;
+
+  const detail = {
+    sourceKind: 'pi-google-pool',
+    status: poolState,
+    ...(reasonCode ? { reasonCode } : {}),
+    activeAccount,
+    fallbackProvider,
+    fallbackActive,
+    fallbackAvailable,
+    activeSessions,
+    maxConcurrent: Math.trunc(maxConcurrent),
+    concurrencyCap,
+    perAccountCap: Math.trunc(perAccountCap),
+    availableSlots,
+    resetsAt,
+    meterAvailable: false,
+    accounts,
+  };
+  return availableItem({
+    ...baseOf(provider),
+    value: activeSessions,
+    observedAt: observedAtOf(row, context.fetchedAt),
+    stale: isStale(row, context.fetchedAt, context.now, context.autoStaleMs, context.receivedAt),
+    expired: false,
+    detail,
+  });
+}
+
 // Muse's signed-out account (`needs_owner_login`) is a sign-in to make, like any
 // expired sign-in; every other unknown reason is a failed read.
 function unavailableReason(reason, provider) {
@@ -602,6 +718,7 @@ function itemFromRow(row, provider, context) {
     case 'unitCredits': return creditsItem(row, provider, context);
     case 'usage': return recordedUsageItem(row, provider, context);
     case 'cost': return costItem(row, provider, context);
+    case 'status': return statusItem(row, provider, context);
     default: return unavailableItem({ ...baseOf(provider), reason: 'unsupported' });
   }
 }
