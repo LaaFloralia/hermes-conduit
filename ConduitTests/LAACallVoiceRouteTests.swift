@@ -548,6 +548,32 @@ final class LAACallVoiceRouteTests: XCTestCase {
         )
     }
 
+    func testLAAEmployeeCallsEnableEchoCancellationByDefaultAndReuseFreshLocalStatus() {
+        let app = AppState(autoConnect: false)
+        app.setVoiceProfilePreferences(VoiceProfilePreferences(), profile: app.activeProfile)
+        XCTAssertFalse(app.liveVoiceSpeakerBargeInEnabled, "non-employee default remains unchanged")
+        XCTAssertFalse(app.laaEmployeeCallEchoCancellationEnabled, "without an employee plan, follows standard setting")
+
+        app.laaStaffCallPlan = LAAEmployeeCallPlan.make(profile: "laa-cto", engine: .localLive, savedVoice: nil)
+        XCTAssertTrue(app.laaEmployeeCallEchoCancellationEnabled, "employee calls enable hardware AEC by default for live barge-in")
+
+        var optOut = VoiceProfilePreferences()
+        optOut.liveVoiceSpeakerBargeIn = false
+        app.setVoiceProfilePreferences(optOut, profile: app.activeProfile)
+        XCTAssertFalse(app.laaEmployeeCallEchoCancellationEnabled, "explicit false opt-out is respected")
+
+        // Fresh verified Local Live status is consumed once to avoid a redundant status RTT on dial.
+        let status = SpeechServerVoiceStatus(response: ["available": true, "model_name": "mlx"], dashboardBaseURL: nil)
+        app.recordRecentLAALocalLiveStatus(status)
+        XCTAssertEqual(app.consumeRecentLAALocalLiveStatus(), status)
+        XCTAssertNil(app.consumeRecentLAALocalLiveStatus(), "cached status is single-use")
+
+        app.recordRecentLAALocalLiveStatus(status)
+        app.clearRecentLAALocalLiveStatus()
+        XCTAssertNil(app.consumeRecentLAALocalLiveStatus())
+        app.laaStaffCallPlan = nil
+    }
+
     private func connect(profile: String? = nil, capabilities: [String: Any] = [:]) async throws -> (HermesClient, RecordingRPCSocket) {
         let transport = RecordingRPCTransport()
         let client = HermesClient(

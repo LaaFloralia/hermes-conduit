@@ -3517,7 +3517,17 @@ final class AppState: ObservableObject {
         let mode: LiveVoiceModeName = qwen ? .qwenLive : .geminiLive
         if qwen { qwenLiveControllerCreated = true } else { geminiLiveControllerCreated = true }
         let tokens = qwen ? qwenLiveTokenClient : geminiLiveTokenClient
+        #if LAA_BUILD
+        let audio = makeLiveVoiceAudio(
+            outputSampleRate: GeminiLiveProtocol.outputSampleRate,
+            wantsEchoCancellation: { [weak self] in
+                guard let self else { return false }
+                return qwen ? self.liveVoiceSpeakerBargeInEnabled : self.laaEmployeeCallEchoCancellationEnabled
+            }
+        )
+        #else
         let audio = makeLiveVoiceAudio(outputSampleRate: GeminiLiveProtocol.outputSampleRate)
+        #endif
         #if LAA_BUILD
         // An employee call's session follows the plan that passed
         // availability, even if the plan is replaced while microphone
@@ -4079,6 +4089,41 @@ final class AppState: ObservableObject {
     var laaCallHandoffTimeoutTask: Task<Void, Never>?
     var laaLocalLivePrewarmTask: Task<Void, Never>?
     private var laaLastPrewarmedPlanID: UUID?
+    /// Short-lived Local Live status verified by `LAAEmployeeVoiceControl` right before
+    /// `localLiveController.start()` so call dial does not pay two sequential status RTTs.
+    private var laaRecentLocalLiveStatus: (status: SpeechServerVoiceStatus, verifiedAt: ContinuousClock.Instant, dashboardID: UUID?)?
+
+    func recordRecentLAALocalLiveStatus(_ status: SpeechServerVoiceStatus) {
+        guard status.available else {
+            laaRecentLocalLiveStatus = nil
+            return
+        }
+        laaRecentLocalLiveStatus = (status, .now, activeDashboardID)
+    }
+
+    func clearRecentLAALocalLiveStatus() {
+        laaRecentLocalLiveStatus = nil
+    }
+
+    func consumeRecentLAALocalLiveStatus(maxAge: Duration = .seconds(5)) -> SpeechServerVoiceStatus? {
+        guard let entry = laaRecentLocalLiveStatus else { return nil }
+        laaRecentLocalLiveStatus = nil
+        guard entry.dashboardID == activeDashboardID,
+              entry.verifiedAt.duration(to: .now) < maxAge else {
+            return nil
+        }
+        return entry.status
+    }
+
+    /// LAA employee calls enable hardware voice-processing echo cancellation by
+    /// default so live voice barge-in works on earpiece, speakerphone, and Mac
+    /// unless explicitly turned off.
+    var laaEmployeeCallEchoCancellationEnabled: Bool {
+        if laaStaffCallPlan != nil {
+            return loadVoiceProfilePreferences(profile: activeProfile).liveVoiceSpeakerBargeIn ?? true
+        }
+        return liveVoiceSpeakerBargeInEnabled
+    }
     /// Test seams for Haru connect grants, WebSocket transport, and opt-in store.
     var laaHaruGrantProvider: HaruGrantProviding?
     var laaHaruSocketFactory: (@MainActor (URL, String) -> HaruRelaySocket)?
@@ -4187,6 +4232,7 @@ final class AppState: ObservableObject {
         laaLocalLivePrewarmTask?.cancel()
         laaLocalLivePrewarmTask = nil
         laaLastPrewarmedPlanID = nil
+        laaRecentLocalLiveStatus = nil
     }
 
     private func boundLocalLiveChat(_ thread: VoiceThreadTarget, client: HermesClient,
@@ -5427,7 +5473,14 @@ final class AppState: ObservableObject {
         let client = localLiveClient
         let turns = localLiveTurns
         let hostContext = geminiLiveTokenClient
+        #if LAA_BUILD
+        let audio = makeLiveVoiceAudio(
+            outputSampleRate: LocalLiveProtocol.sampleRate,
+            wantsEchoCancellation: { [weak self] in self?.laaEmployeeCallEchoCancellationEnabled ?? false }
+        )
+        #else
         let audio = makeLiveVoiceAudio(outputSampleRate: LocalLiveProtocol.sampleRate)
+        #endif
         let tracedOutput = LAALocalLiveTracingOutput(
             wrapping: audio.output,
             onFirstAudio: { LiveCallTrace.shared.note("Local Live first audio") },
@@ -5508,7 +5561,16 @@ final class AppState: ObservableObject {
                 return session
             },
             availability: { [weak self] in
+                #if LAA_BUILD
+                let status: SpeechServerVoiceStatus
+                if let cached = self?.consumeRecentLAALocalLiveStatus() {
+                    status = cached
+                } else {
+                    status = try await client.status()
+                }
+                #else
                 let status = try await client.status()
+                #endif
                 if let reason = LocalLiveClient.unavailableReason(status) {
                     throw LocalLiveClientError.unavailable(reason)
                 }
@@ -5691,6 +5753,7 @@ final class AppState: ObservableObject {
         #if LAA_BUILD
         laaLocalLivePrewarmTask?.cancel()
         laaLocalLivePrewarmTask = nil
+        laaRecentLocalLiveStatus = nil
         // The employee's plan ends with its own call, not with another
         // engine's teardown at a call's start.
         if laaStaffCallPlan?.activeVoiceEngine == .localLive {
@@ -9108,9 +9171,12 @@ final class AppState: ObservableObject {
     /// The live controllers' audio: the default capture and playback, or
     /// one echo-cancelling engine when speaker barge-in is on, chosen for
     /// each call.
-    private func makeLiveVoiceAudio(outputSampleRate: Double) -> LiveVoiceAudioSelector {
+    private func makeLiveVoiceAudio(
+        outputSampleRate: Double,
+        wantsEchoCancellation: (@MainActor () -> Bool)? = nil
+    ) -> LiveVoiceAudioSelector {
         LiveVoiceAudioSelector(
-            wantsEchoCancellation: { [weak self] in self?.liveVoiceSpeakerBargeInEnabled ?? false },
+            wantsEchoCancellation: wantsEchoCancellation ?? { [weak self] in self?.liveVoiceSpeakerBargeInEnabled ?? false },
             makeStandard: {
                 (CaptureServiceGeminiLiveInput(capture: AVAudioCaptureService()),
                  PlaybackServiceGeminiLiveOutput(playback: AVSpeechPlaybackService()))

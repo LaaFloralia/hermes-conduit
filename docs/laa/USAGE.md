@@ -108,6 +108,10 @@ usage-meters の `/widget` は `{id: "google-ai-ultra-others", kind: "benefits",
 
 - **ChatGPT Pro → アクティブ復帰**: `usage-meters` の `codex` ソースを `oauth`（`~/.codex/auth.json` 経由で `wham/usage` の週間枠を取得）へ切替え、Bridge `USAGE_PROVIDERS` の `codex` を `ChatGPT Pro`（常時表示）として復元。Usage画面ではアクティブ領域（AI Ultra・AI Ultra 2 の直後）に `ChatGPT Pro` カード（OpenAIマーク・7d枠）を表示し、中サイズEmployeeウィジェットには `AI Ultra 5h / 7d`・`AI Ultra 2 5h / 7d` に続けて `ChatGPT Pro 7d`（`provider.codex.quota.weekly`）の計5行を表示する（狭い時は両Ultraの5h行を同時に外し、全7d行を維持）。WorkのUsage計器もアクティブなChatGPT Pro週間枠を含める。
 
+### 2026-12-13 仕様改定（Pi Google 稼働・クールダウン状態表示、社長 `fup_112a1779bc38`）
+
+- **Pi Google 状態カード（`provider.pi-google.status`）**: Pi 1.9 公式 `google-ai-ultra`（Interactions API 月次サードパーティ枠）には残量%を返す公式 API が存在しないため、架空の%は一切作らない。`usage-meters` の `pi_google_usage.py` がローカルの `laa-quota-gate check --profile pi-neon-high --json` を読み、サニタイズ済みの `id: "pi-google"`・`kind: "status"`・`source: "pi-google-pool"` 行を `/widget` へ出す。Bridge（`bridge/src/usage/proxy.mjs`）は allowlist 検証を通して `provider.pi-google.status`（`kind: "status"`・`unit: "count"`・`value: activeSessions`・`detail: {sourceKind: "pi-google-pool", status, reasonCode, activeAccount, fallbackProvider, fallbackActive, fallbackAvailable, activeSessions, maxConcurrent, concurrencyCap, perAccountCap, availableSlots, resetsAt, meterAvailable: false, accounts}`）へ写す。メール・トークン・ローカルパス・生エラーは転送しない。Hortensia の Usage 画面は `AI Ultra` / `AI Ultra 2` の直後に `Pi Google` カード（`LAAPiMark`）を配置し、プール状態（稼働中／一部待機中／クールダウン中／上限到達／要再ログイン／停止中）、Antigravity 自動フォールバック状態、アカウント別（AI Ultra / AI Ultra 2）の稼働状態・実行セッション数・解除予定時刻、および「残量% APIなし」の注記を表示する。ウィジェットと Work の週間計器には入れない。LAA Console（`dev/inventory`）の AI Usage 画面も同一行を表示する。
+
 ## 5. 認証境界
 
 | 経路 | 方式 |

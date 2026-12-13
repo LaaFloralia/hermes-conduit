@@ -95,6 +95,53 @@ extension HermesVoiceGatewayTimeoutTests {
         session.stop()
     }
 
+    func testLocalLiveDropsTrailingAudioOfInterruptedResponseUntilNextResponse() async throws {
+        let (session, sockets) = makeLocalLiveSession()
+        var audioChunks: [Data] = []
+        var transcripts: [String] = []
+        var interruptions = 0
+        session.onEvent = { event in
+            switch event {
+            case .audio(let pcm, _): audioChunks.append(pcm)
+            case .outputTranscription(let text): transcripts.append(text)
+            case .interrupted: interruptions += 1
+            default: break
+            }
+        }
+        session.start()
+        await localLiveSettle(until: { sockets().first?.sent.isEmpty == false })
+        let socket = try XCTUnwrap(sockets().first)
+        socket.deliver(["type": "session.updated", "session": [String: Any]()])
+        try await passLocalLiveReadiness(socket, session: session)
+        socket.deliver(["type": "response.done"])
+
+        // Response 1 starts speaking and is interrupted by user barge-in.
+        socket.deliver(["type": "response.created", "response": ["id": "resp_1", "status": "in_progress"]])
+        socket.deliver(["type": "response.output_audio.delta", "delta": Data([1, 2]).base64EncodedString()])
+        await localLiveSettle(until: { audioChunks.count == 1 })
+
+        socket.deliver(["type": "input_audio_buffer.speech_started"])
+        await localLiveSettle(until: { interruptions == 1 })
+
+        // Trailing buffered audio/transcript from resp_1 MUST be dropped instead of talking over the user.
+        socket.deliver(["type": "response.output_audio.delta", "delta": Data([9, 9]).base64EncodedString()])
+        socket.deliver(["type": "response.output_audio_transcript.delta", "delta": "stale"])
+        socket.deliver(["type": "response.output_audio_transcript.done", "transcript": "stale full"])
+        socket.deliver(["type": "response.done", "response": ["id": "resp_1", "status": "cancelled"]])
+        await localLiveSettle(until: { interruptions == 2 })
+        XCTAssertEqual(audioChunks, [Data([1, 2])], "trailing audio from interrupted response must be suppressed")
+        XCTAssertEqual(transcripts, [], "trailing transcript from interrupted response must be suppressed")
+
+        // Response 2 after cancellation plays normally.
+        socket.deliver(["type": "response.created", "response": ["id": "resp_2", "status": "in_progress"]])
+        socket.deliver(["type": "response.output_audio.delta", "delta": Data([3, 4]).base64EncodedString()])
+        socket.deliver(["type": "response.output_audio_transcript.delta", "delta": "fresh"])
+        await localLiveSettle(until: { audioChunks.count == 2 && transcripts == ["fresh"] })
+        XCTAssertEqual(audioChunks, [Data([1, 2]), Data([3, 4])])
+        XCTAssertEqual(transcripts, ["fresh"])
+        session.stop()
+    }
+
     func testLocalLiveSplitsLongRepliesIntoFramesThePluginTakes() {
         XCTAssertEqual(LocalLiveProtocol.deltaChunks(""), [])
         XCTAssertEqual(LocalLiveProtocol.deltaChunks("Hello."), ["Hello."])

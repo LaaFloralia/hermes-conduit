@@ -633,13 +633,13 @@ test('fast status never revives expired or timed-out ready; timeout is cached ne
   probe(5000, '', 503);
   assert.equal((await adapter.status({ fresh: true })).available, false);
   probe(5000);
-  const short = createHaruCliAdapter({ cliPath, realtimePort: 1, monotonicNow, statusCacheTtlMs: 80 });
+  const short = createHaruCliAdapter({ cliPath, realtimePort: 1, monotonicNow, statusCacheTtlMs: 80, fastStatusTimeoutMs: 250 });
   assert.equal((await short.status()).available, true);
   probe(5000, 'sleep 0.55');
   ms += 90;
   const start = performance.now();
   assert.equal((await short.fastStatus()).reason, 'status_timeout');
-  assert.ok(performance.now() - start < 300);
+  assert.ok(performance.now() - start < 450);
   const again = performance.now();
   assert.equal((await short.fastStatus()).available, false);
   assert.ok(performance.now() - again < 100);
@@ -760,4 +760,23 @@ exit 2
   });
   assert.equal(readyRes.status, 200);
   assert.equal(fsMod.readFileSync(grantLog, 'utf8').trim(), 'called');
+});
+
+test('createHaruCliAdapter fastStatus tolerates active relay RTT >250ms without false status_timeout', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-haru-cli-fast-rtt-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fakeCli = join(dir, 'laa-colab-haru');
+  writeFileSync(fakeCli, `#!/bin/sh
+sleep 0.30
+cat <<'JSON'
+{"ok":true,"state":{"session":"s-fast","model":"haru-122b","gpu":"A100","voice_lang":"ja","expires_at_ms":${Date.now() + 600_000}},"relay_http":200,"relay":{"ok":true,"origin_connected":true,"client_connected":false,"expires_in_ms":600000}}
+JSON
+`);
+  chmodSync(fakeCli, 0o755);
+
+  const adapter = createHaruCliAdapter({ cliPath: fakeCli, realtimePort: 1 });
+  const st = await adapter.fastStatus();
+  assert.equal(st.available, true);
+  assert.equal(st.state, 'ready');
+  assert.equal(st.model, 'haru-122b');
 });

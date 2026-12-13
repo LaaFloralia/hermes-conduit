@@ -583,3 +583,110 @@ test('single-Ultra HTTP feed stays backward compatible with no synthetic ultra2 
   const google = res.body.data.items.filter((item) => item.group === 'google-ai-pro');
   assert.deepEqual(google.map((item) => item.id), ['provider.google-ai-pro-ultra.quota']);
 });
+
+test('pi-google pool status projects honest state, cooldowns, active sessions, and AGY fallback without secrets', async (t) => {
+  const payload = feed();
+  payload.providers.push({
+    id: 'pi-google',
+    name: 'Pi Google raw@example.com /Users/laa/secret',
+    kind: 'status',
+    source: 'pi-google-pool',
+    available: true,
+    updatedAt: '2026-10-29T04:49:20Z',
+    freshUntil: '2026-10-29T04:59:20Z',
+    poolState: 'exhausted',
+    reason: 'monthly_third_party_allowance_exhausted',
+    activeAccount: null,
+    fallbackProvider: 'antigravity',
+    fallbackActive: true,
+    fallbackAvailable: true,
+    activeTotal: 0,
+    maxConcurrent: 6,
+    concurrencyCap: 0,
+    perAccountCap: 3,
+    availableSlots: 0,
+    resetsAt: '2026-11-01T08:00:00Z',
+    meterAvailable: false,
+    accounts: [
+      {
+        id: 'ultra',
+        label: 'owner@example.com',
+        dir: '/Users/laa/.local/share/laa-work/pi/agent-google',
+        state: 'exhausted',
+        signedIn: true,
+        ready: false,
+        activeSessions: 0,
+        perAccountCap: 3,
+        cooldownUntil: '2026-11-01T08:00:00Z',
+        cooldownKind: 'quota_exhausted',
+        cooldownReason: 'monthly_third_party_allowance_exhausted',
+      },
+      {
+        id: 'ultra2',
+        label: 'second@example.com',
+        state: 'exhausted',
+        signedIn: true,
+        ready: false,
+        activeSessions: 0,
+        perAccountCap: 3,
+        cooldownUntil: '2026-11-01T08:00:00Z',
+        cooldownKind: 'quota_exhausted',
+        cooldownReason: 'monthly_third_party_allowance_exhausted',
+      },
+    ],
+  });
+  const api = await bridgeWithFeed(payload);
+  t.after(() => api.close());
+  const token = await api.token(usageRead.scopes);
+  const res = await api.request('/v1/usage', { token });
+  assert.equal(res.status, 200);
+  const item = res.body.data.items.find((row) => row.id === 'provider.pi-google.status');
+  assert.ok(item);
+  assertItemShape(item, 'pi-google');
+  assert.equal(item.kind, 'status');
+  assert.equal(item.label, 'Pi Google');
+  assert.equal(item.unit, 'count');
+  assert.equal(item.value, 0);
+  assert.equal(item.availability, 'available');
+  assert.equal(item.detail.sourceKind, 'pi-google-pool');
+  assert.equal(item.detail.status, 'exhausted');
+  assert.equal(item.detail.reasonCode, 'monthly_third_party_allowance_exhausted');
+  assert.equal(item.detail.fallbackActive, true);
+  assert.equal(item.detail.fallbackProvider, 'antigravity');
+  assert.equal(item.detail.fallbackAvailable, true);
+  assert.equal(item.detail.meterAvailable, false);
+  assert.equal(item.detail.resetsAt, '2026-11-01T08:00:00Z');
+  assert.deepEqual(
+    item.detail.accounts.map((a) => [a.id, a.label, a.state, a.activeSessions, a.perAccountCap]),
+    [
+      ['ultra', 'AI Ultra', 'exhausted', 0, 3],
+      ['ultra2', 'AI Ultra 2', 'exhausted', 0, 3],
+    ],
+  );
+  const raw = JSON.stringify(item);
+  assert.equal(raw.includes('@example.com'), false);
+  assert.equal(raw.includes('/Users/'), false);
+});
+
+test('pi-google pool status rejects invalid poolState as unavailable without leaking fields', async (t) => {
+  const payload = feed();
+  payload.providers.push({
+    id: 'pi-google',
+    kind: 'status',
+    source: 'pi-google-pool',
+    available: true,
+    updatedAt: '2026-10-29T04:49:20Z',
+    poolState: 'bogus_state',
+  });
+  const api = await bridgeWithFeed(payload);
+  t.after(() => api.close());
+  const token = await api.token(usageRead.scopes);
+  const res = await api.request('/v1/usage', { token });
+  assert.equal(res.status, 200);
+  const item = res.body.data.items.find((row) => row.id === 'provider.pi-google.status');
+  assert.ok(item);
+  assert.equal(item.availability, 'unavailable');
+  assert.equal(item.value, null);
+  assert.equal(item.nullReason, 'fetch_failed');
+  assert.equal(item.detail, undefined);
+});

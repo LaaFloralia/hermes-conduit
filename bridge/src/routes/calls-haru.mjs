@@ -25,9 +25,10 @@ const DEFAULT_REALTIME_PORT = 18767;
 const CLI_TIMEOUT_MS = 30_000;
 const STATUS_CLI_TIMEOUT_MS = 6_000;
 const STATUS_CACHE_TTL_MS = 10_000;
-const FAST_STATUS_TIMEOUT_MS = 250; // leave room for engine-file reads and response framing
+const POSITIVE_STATUS_CACHE_TTL_MS = 3_000;
+const FAST_STATUS_TIMEOUT_MS = 1_200; // allow active Cloudflare relay /v1/status RTT within Conduit's 2s engine refresh window even under CPU load
 const STOP_TIMEOUT_MS = 120_000;
-const REALTIME_PROBE_TIMEOUT_MS = 800;
+const REALTIME_PROBE_TIMEOUT_MS = 300;
 const CONNECT_FIELDS = new Set(['rotate', 'takeover', 'ttlMinutes', 'voiceSlot', 'strict']);
 const DISCONNECT_FIELDS = new Set(['expectedToken']);
 const HARU_TOKEN_RE = /^[a-f0-9]{32}\.[A-Za-z0-9_-]{43}$/;
@@ -250,7 +251,7 @@ export function createHaruCliAdapter({
       cachedStatus.expiresAt ? Date.parse(cachedStatus.expiresAt) - Date.now() : Infinity);
     if (!(remaining > 0)) return { ...cachedStatus, available: false, state: 'expired', expiresInMs: 0, reason: 'session_expired' };
     // Keep a shorter positive lease than the negative cache. Grants still check busy fresh.
-    return age < 1_000 ? { ...cachedStatus, expiresInMs: remaining } : null;
+    return age < POSITIVE_STATUS_CACHE_TTL_MS ? { ...cachedStatus, expiresInMs: remaining } : null;
   }
 
   async function fetchStatusFresh() {
