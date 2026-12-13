@@ -128,7 +128,7 @@ function evaluateStage1({ verdict, event }) {
   return { ok: true, source: 'verdict', reason: 'stage1_recorded', evidence: clip(evidence || command, 200) };
 }
 
-function evaluateStage2({ verdict, flow = null, requirement = null, event = null, followups = null, session = null }) {
+function checkObservedItems(verdict) {
   const s2 = verdict?.stages?.stage2 ?? null;
   if (!s2 || s2.status !== 'passed') {
     return { ok: false, reason: 'stage2_not_passed' };
@@ -155,6 +155,32 @@ function evaluateStage2({ verdict, flow = null, requirement = null, event = null
       return { ok: false, reason: 'stage2_checked_item_invalid' };
     }
   }
+  return { ok: true, checkedCount: checkedItems.length, evidence: clip(evidence, 200) };
+}
+
+// An isolated artifact can be handed to an integration package before release.
+// This does not verify a requested surface or pass any acceptance criterion.
+export function checkCandidateTransfer({ verdict, event, pkg, verifierConfig }) {
+  const stage1 = evaluateStage1({ verdict, event });
+  if (!stage1.ok) return stage1;
+  const stage2 = checkObservedItems(verdict);
+  if (!stage2.ok) return stage2;
+  const hash = candidateHash(verdict.stages.stage2.evidence);
+  if (!hash) return { ok: false, reason: 'candidate_hash_required' };
+  const selection = selectVerifierRoute({ implementingProfile: pkg.effectiveProfile ?? pkg.profile, verifierConfig });
+  const stage3 = evaluateStage3({ verdict, selection, stage1 });
+  if (!stage3.ok) return stage3;
+  return { ok: true, hash, stage1, stage2, stage3 };
+}
+
+// Pass only the digest (never free text from an inbox receipt) to a worker.
+export function candidateHash(evidence) {
+  return String(evidence ?? '').match(/\b(?:[\da-f]{64}|[\da-f]{40}|[\da-f]{7,39})\b/i)?.[0]?.toLowerCase() ?? null;
+}
+
+function evaluateStage2({ verdict, flow = null, requirement = null, event = null, followups = null, session = null }) {
+  const observed = checkObservedItems(verdict);
+  if (!observed.ok) return observed;
   const originalItems = extractOriginalItems({ flow, requirement, event, followups, session });
   const surfaceTruth = evaluateSurfaceTruth({
     originalTexts: originalItems,
@@ -171,8 +197,8 @@ function evaluateStage2({ verdict, flow = null, requirement = null, event = null
   return {
     ok: true,
     reason: 'stage2_recorded',
-    checkedCount: checkedItems.length,
-    evidence: clip(evidence, 200),
+    checkedCount: observed.checkedCount,
+    evidence: observed.evidence,
     surfaceTruth,
   };
 }

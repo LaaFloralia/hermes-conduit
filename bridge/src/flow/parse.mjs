@@ -338,7 +338,7 @@ function hasCycle(packages) {
   return packages.some((item) => visit(item.id));
 }
 
-const VERDICTS = new Set(['verified', 'rework', 'needs_owner', 'not_mine', 'noted']);
+const VERDICTS = new Set(['verified', 'candidate_ready', 'rework', 'needs_owner', 'not_mine', 'noted']);
 
 // Monet's verdict on one inbox event. Thrown codes are short and safe to show.
 export function parseVerdict(raw) {
@@ -352,6 +352,10 @@ export function parseVerdict(raw) {
     if (itemNote !== null && (!itemNote.trim() || [...itemNote].length > 200 || /[\r\n\u2028\u2029\0]/u.test(itemNote))) throw new Error('verdict_acceptance_note_invalid');
     return { id: item.id, status: item.status, note: itemNote };
   });
+  if (raw.verdict === 'candidate_ready' && (!note || (raw.by != null && raw.by !== 'monet')
+      || Object.keys(raw).some((key) => !['verdict', 'by', 'note', 'stages'].includes(key)))) {
+    throw new Error('candidate_requires_package_evidence_only');
+  }
   if (raw.verdict === 'verified') {
     if (!note) throw new Error('verdict_note_required');
     if (acceptance.some((item) => item.status === 'failed')) throw new Error('verdict_verified_with_failed_item');
