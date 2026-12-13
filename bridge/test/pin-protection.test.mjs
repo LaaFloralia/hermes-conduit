@@ -114,8 +114,13 @@ test('unpinned manual New Session can be archived automatically; pinned manual N
   // Pinned manual session is strictly blocked from automated archive.
   await assert.rejects(service.updateSession({ id, body: { archived: true }, owner: false }), { code: 'session_pinned' });
   assert.equal(store.get(id).archivedAt, null);
-  // Once unpinned, automated archive closes the manual New Session normally.
-  store.update(id, row => { row.favorite = false; return []; });
+  // A concurrent restart or pause after review still blocks the final write.
+  for (const phase of ['running', 'paused', 'stop_unconfirmed']) {
+    store.update(id, row => { row.favorite = false; row.phase = phase; return []; });
+    await assert.rejects(service.updateSession({ id, body: { archived: true }, owner: false }), { code: 'session_running' });
+    assert.equal(store.get(id).archivedAt, null);
+  }
+  store.update(id, row => { row.phase = 'awaiting_review'; return []; });
   await service.updateSession({ id, body: { archived: true }, owner: false });
   assert.ok(store.get(id).archivedAt);
 });
