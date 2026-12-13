@@ -835,3 +835,42 @@ test('h1-3a: active pi-google subscription supersedes earlier metered pi-gemini-
   assert.equal(row.metered, undefined);
   assert.deepEqual(row.efforts, ['medium', 'high', 'xhigh']);
 });
+
+test('Muse Ember 1.1 Free runs under the Pi harness (pi-opencode-free), never DeepSeek Harness', () => {
+  const table = {
+    models: {
+      'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
+      'muse-ember-1.1-free': { label: 'Muse Ember 1.1 Free', modelId: 'muse-ember-1.1-free' },
+    },
+    profiles: {
+      'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high', pool: 'google-ai-ultra' },
+      'pi-muse-ember-1.1-free-high': { model: 'muse-ember-1.1-free', harness: 'pi-opencode-free', effort: 'high', manual: true, gate: false, pool: 'opencode-free' },
+      'pi-muse-ember-1.1-free-xhigh': { model: 'muse-ember-1.1-free', harness: 'pi-opencode-free', effort: 'xhigh', manual: true, gate: false, pool: 'opencode-free' },
+    },
+    entrances: [
+      { kind: 'work', status: 'manual', work: { provider: 'pi-opencode-free', model: '{{id:muse-ember-1.1-free}}', thinking: null } },
+    ],
+    picker: {
+      defaultProfile: 'neon-high',
+      harnesses: [
+        { id: 'antigravity', name: 'Antigravity', order: 1 },
+        { id: 'pi', name: 'Pi', order: 3 },
+      ],
+      models: [
+        { harnessId: 'antigravity', model: 'gemini-4-neon', profiles: ['neon-high'], defaultEffort: 'high', surfaces: ['session'] },
+        { harnessId: 'pi', model: 'muse-ember-1.1-free', profiles: ['pi-muse-ember-1.1-free-high', 'pi-muse-ember-1.1-free-xhigh'], defaultEffort: 'high', surfaces: ['session'] },
+      ],
+    },
+  };
+  const opts = sessionOptionsFrom(table);
+  const muse = opts.models.find((m) => m.model === 'muse-ember-1.1-free');
+  assert.ok(muse, 'Muse Ember 1.1 Free must be listed');
+  assert.equal(muse.harnessId, 'pi');
+  assert.equal(muse.provider, 'pi-opencode-free');
+  assert.equal(muse.billing, 'OpenCode Free $0 · Pi（12/15まで・非機密専用）');
+  assert.equal(muse.nonConfidential, true);
+  assert.equal(muse.manual, true);
+  assert.deepEqual(muse.efforts, ['high', 'xhigh']);
+  assert.ok(!opts.harnesses.some((h) => /deepseek|dsh|opencode/i.test(`${h.id} ${h.name}`)), 'no DeepSeek/OpenCode harness group');
+  assert.equal(opts.defaultProfile, 'neon-high');
+});

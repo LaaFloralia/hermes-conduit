@@ -100,6 +100,12 @@ final class LAAHarnessSelectionTests: XCTestCase {
         XCTAssertEqual(LAAHarness.work("antigravity-pro")?.kind, .antigravity)
         XCTAssertEqual(LAAHarness.work("pi-gemini-api")?.kind, .pi)
         XCTAssertEqual(LAAHarness.work("pi-claude-api")?.kind, .pi)
+        // 2026-12-13: Muse Ember 1.1 Free runs on Pi; its route, profiles and the retired ACP id never read as DeepSeek.
+        XCTAssertEqual(LAAHarness.work("pi-opencode-free")?.kind, .pi)
+        XCTAssertEqual(LAAHarness.work("pi-muse-ember-1.1-free-high")?.kind, .pi)
+        XCTAssertEqual(LAAHarness.work("opencode-free")?.kind, .pi)
+        XCTAssertEqual(LAAHarness.work("opencode-muse-ember-1.1-free-high")?.name, "Pi")
+        XCTAssertEqual(LAAHarness.work("opencode-go")?.kind, .dsh)
         XCTAssertEqual(LAAHarness.work("dsh-worker")?.id, LAAHarness.work("dsh")?.id)
         XCTAssertNotEqual(LAAHarness.work("dsh-orchestrator")?.id, LAAHarness.work("dsh-worker")?.id)
         XCTAssertEqual(LAAHarness.work("hermes")?.kind, .hermes)

@@ -91,9 +91,9 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
 const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'pi-refuseless']);
 const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api']);
-const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-colab-llm', 'pi-local', 'pi-google', 'dots']);
+const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'pi-colab-llm', 'pi-local', 'pi-google', 'dots']);
 const UNCENSORED_ROUTES = new Set();
-const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'opencode-go', 'pi-colab-llm', 'pi-google', 'dots']);
+const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'pi-opencode-free', 'opencode-go', 'pi-colab-llm', 'pi-google', 'dots']);
 const NON_DEFAULT_PROVIDERS = new Set([...RETIRED_PROVIDERS, ...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'pi-local', 'dsh']);
 const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
@@ -116,6 +116,8 @@ function billingLabel(provider, model, { mandatoryPiGoogle = false } = {}) {
     case 'pi-claude-api': return 'Claude APIクレジット（12-13期限）';
     case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
     case 'pi-opencode-go': return 'OpenCode Go 定額 · Pi（手動・非機密専用）';
+    // Muse Ember 1.1 Free on the Pi harness (2026-12-13; the OpenCode ACP route that showed as DeepSeek Harness is retired).
+    case 'pi-opencode-free': return 'OpenCode Free $0 · Pi（12/15まで・非機密専用）';
     case 'pi-colab-llm':
       if (model === 'colab-qwen4-35b-a3b-ja-fixed' || model === 'laa-colab-open-llm-qwen4-ja') {
         return 'Colab A100/L4 · Pi（非商用専用 CC-BY-NC-4.0・非機密専用・無検閲）';
@@ -181,7 +183,7 @@ function entranceExists(table, profile, statuses = ['manual']) {
   return typeof modelId === 'string' && (table.entrances ?? []).some((entry) => {
     const route = workRoute(entry);
     return statuses.includes(entry.status) && route?.provider === profile.harness && expandModelId(table, route.model) === wire &&
-      (route.thinking === profile.effort || (['dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-colab-llm', 'pi-local', 'pi-google', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
+      (route.thinking === profile.effort || (['dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-opencode-free', 'pi-colab-llm', 'pi-local', 'pi-google', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
   });
 }
 

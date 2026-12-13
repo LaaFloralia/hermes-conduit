@@ -66,6 +66,10 @@ struct LAAHarness: Hashable, Identifiable {
             kind = .claudeCode
         } else if id == "devin" || id.hasPrefix("devin-") || id.hasPrefix("swe-") {
             kind = .devin
+        } else if id == "opencode-free" || id.hasPrefix("opencode-muse-ember") || id.hasPrefix("muse-ember") {
+            // Muse Ember 1.1 Free runs on Pi (`pi-opencode-free`, 2026-12-13). The retired OpenCode
+            // ACP id and its old profile names still read as Pi, never as DeepSeek Harness.
+            kind = .pi
         } else if id == "dsh-refuseless" || id == "dsh-orchestrator" {
             kind = .dshOrchestrator
         } else if id == "dsh" || id.hasPrefix("dsh-") || id == "deepseek" || id.hasPrefix("opencode") {
