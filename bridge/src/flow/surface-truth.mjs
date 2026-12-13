@@ -47,7 +47,7 @@ export function stripQuotedReplyBlock(text) {
 // (`/Users/laa/dev/hp/components`, `dev/hp-site/...`): the lookarounds reject
 // HP flanked by `/`, `-` or a word char, while bare `HP`, `HP本番`, `HPに…` still match.
 const HP_SITE_RE = /(?:www\.)?laa-inc\.com|(?<![\w/-])HP(?![\w/-])|HP本番|ホームページ|自社サイト|公式サイト|トップページ/iu;
-const HP_ROOT_INTENT_RE = /トップページ|トップ(?:画面|に|へ|の|本体)|ルート\s*\/|ホームページ|(?:www\.)?laa-inc\.com\/(?:\s|$|[」』)、。])|HP本番|HP(?:の|に|へ|を)?(?:ポストカード|3D|アート|ダークモード|更新|刷新|追加)/iu;
+const HP_ROOT_INTENT_RE = /トップページ|トップ(?:画面|に|へ|の|本体)|ルート\s*\/|ホームページ|(?:www\.)?laa-inc\.com\/(?:\s|$|[」』)、。])|(?<![\w/-])HP本番|(?<![\w/-])HP(?:の|に|へ|を)?(?:ポストカード|3D|アート|ダークモード|更新|刷新|追加)/iu;
 const EXPLICIT_SUBROUTE_RE = /(?:^|[\s(（「『`])(\/(?:design|about|work|works|projects|blog|news|contact|privacy|terms|pricing|journal|studio|preview|staging|lab)(?:\/[a-z0-9_-]+)*)(?=$|[\s)）」』`、。,.])/giu;
 const WEB_VISUAL_RE = /ポストカード|見本画像|実画像|3Dアート|3D(?:表示|表現|セクション|キャンバス)?|WebGL|Awwwards|awwards|ダークモード|ビジュアル|実画面|デザイン刷新|画像を?(?:更新|刷新|差し替え|追加)/iu;
 const IOS_TESTFLIGHT_RE = /\biPhone\b|TestFlight|テストフライト|iOS(?:版|配信|優先|最優先|ビルド)?|iPhone(?:版|優先|最優先|実機|配信)/iu;
@@ -100,7 +100,7 @@ function uniqueStrings(list) {
 const FS_ROOT_SEGMENTS = new Set(['users', 'home', 'tmp', 'private', 'var', 'opt', 'etc', 'usr', 'system', 'volumes', 'applications', 'library']);
 function isFilesystemPathToken(token) {
   if (/^https?:\/\//i.test(token)) return false;
-  const core = token.replace(/^[([{,:;=]+/, '').replace(/[)}\].,;:!?]+$/, '');
+  const core = token.replace(/^[([{,:;=「『（【]+/, '').replace(/[)}\].,;:!?」』）】、。]+$/, '');
   if (!core) return false;
   if (/^(?:file:|~\/|\.\.?\/|\w:)/i.test(core)) return true;
   const segments = core.split(/[\\/]+/).filter(Boolean);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -891,6 +891,10 @@ test('Surface extraction ignores filesystem/tool-call paths but keeps real HP re
     '{"tool":"read","path":"/Users/laa/dev/hp/components"}',
     '`/tmp/hp/leaked.json` と dev/hp/Hero.tsx',
     '/Users/laa/dev/hp/design/about を読んだだけの漏れ',
+    '「dev/hp/Hero.tsx」と（dev/hp/components）の差分を確認',
+    'dev/hpを更新するための内部ログ出力',
+    '[Replying to your earlier message]\n> <persisted-output>\n> 274|  /Users/laa/dev/hp top: [\'app\', \'components\']\n> {"matches_text": "/Users/laa/dev/hp/components/StaffOfficeSection.tsx\\n  38: const x = 1;"}\n\nAll StaffにACP内部プロンプトが漏洩表示されるバグを直して',
+    '274|  /Users/laa/dev/hp top: [\'app\', \'components\']\n{"matches_text": "/Users/laa/dev/hp/components/StaffOfficeSection.tsx\\n  38: const x = 1;"}',
   ];
   for (const text of leaked) {
     const surfaces = extractRequestedSurfaces([text]);
@@ -901,8 +905,149 @@ test('Surface extraction ignores filesystem/tool-call paths but keeps real HP re
   assert.deepEqual(ev.required, []);
 
   // Real owner requests about HP / laa-inc.com / top page stay strictly enforced.
+  assert.ok(extractRequestedSurfaces(['HPを更新して']).some((s) => s.surface === 'web_top_route'));
   assert.ok(extractRequestedSurfaces(['HPのトップページを更新して']).some((s) => s.surface === 'web_top_route'));
   assert.ok(extractRequestedSurfaces(['HP/トップページの見た目を直して']).some((s) => s.surface === 'web_top_route'));
   assert.ok(extractRequestedSurfaces(['www.laa-inc.com のポストカードを刷新して']).some((s) => s.surface === 'web_top_route'));
   assert.ok(extractRequestedSurfaces(['HP本番の /design ページを直して']).some((s) => s.surface === 'web_explicit_route' && s.expectedRoute === '/design'));
+});
+
+test('Pipeline verified verdict clips legacy >1000B followup defectLoop.originalOwnerQuote before updating requirement', async (t) => {
+  const dir = makeTmp(t);
+  const nowMs = Date.parse('2026-12-13T15:00:00.000Z');
+  const now = () => nowMs;
+  const iso = new Date(nowMs).toISOString();
+  const projectId = 'prj_d82f97da13e4';
+  const reqId = 'req_777788889999';
+  const bridgeSid = 'ses_abcdef1234567890';
+
+  const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
+  const sessions = createSessionStore({ file: join(dir, 'sessions.json'), now });
+  const decisions = createDecisionStore({ dir, now });
+  const inbox = createMonetInbox({ dir, now });
+  const flows = createFlowStore({ dir, now });
+  const followups = createAllStaffFollowupStore({ file: join(dir, 'all-staff-followups.json'), now });
+
+  projects.mutate((all) => {
+    all[projectId] = {
+      id: projectId,
+      name: 'Hortensia',
+      nameSource: 'owner',
+      version: 1,
+      createdAt: iso,
+      updatedAt: iso,
+      requirements: [
+        {
+          id: reqId,
+          title: 'Bridge 内部不具合修正',
+          details: '内部ロジックの不具合を直す',
+          source: 'owner',
+          status: 'in_progress',
+          order: 0,
+          sessionIds: [bridgeSid],
+          acceptance: [{ id: 'ac_1', text: '回帰テスト通過', status: 'open', origin: 'owner', note: null, checkedAt: null }],
+          updatedAt: iso,
+        },
+      ],
+    };
+  });
+  sessions.create({
+    record: {
+      id: bridgeSid,
+      requestId: 'req_legacy_clip_test',
+      projectId,
+      name: 'Bridge｜レガシー長文引用クリップ検証',
+      profile: 'neon-high',
+      phase: 'awaiting_review',
+      version: 1,
+      favorite: false,
+      archivedAt: null,
+      daemonArchivedAt: null,
+      daemonDeletedAt: null,
+      createdAt: iso,
+      updatedAt: iso,
+    },
+  });
+
+  const legacyQuote = `まだ直ってない。${'長い日本語の指摘テキストが続きます。'.repeat(60)}`;
+  assert.ok(Buffer.byteLength(legacyQuote, 'utf8') > 1500);
+  const fup = followups.create({
+    title: 'レガシー長文引用テスト',
+    instruction: legacyQuote,
+    trigger: { type: 'manual' },
+    target: { projectId, requirementId: reqId },
+    linkedSessionId: bridgeSid,
+    status: 'in_progress',
+  }, { callerKind: 'monet' });
+  const fupPath = join(dir, 'all-staff-followups.json');
+  const rawFupDoc = JSON.parse(readFileSync(fupPath, 'utf8'));
+  rawFupDoc.items[0].defectLoop = {
+    isOwnerCorrection: true,
+    rootCauseClass: 'general_defect',
+    originalOwnerQuote: legacyQuote,
+    sourceMessageUid: 'c'.repeat(32),
+    remediationSessionId: bridgeSid,
+    antiRecurrenceRule: 'clip defectLoop.originalOwnerQuote <= 1000B',
+    regressionTest: 'bridge/test/surface-truth-self-improvement.test.mjs',
+    independentVerifiedBy: null,
+  };
+  writeFileSync(fupPath, JSON.stringify(rawFupDoc, null, 2));
+
+  const requirements = {
+    get: (pid, rid) => (projects.get(pid)?.requirements ?? []).find((r) => r.id === rid) ?? null,
+    list: (pid) => (projects.get(pid)?.requirements ?? []).filter((r) => !r.withdrawnAt),
+    forSession: (pid, sid) => (projects.get(pid)?.requirements ?? []).find((r) => (r.sessionIds ?? []).includes(sid)) ?? null,
+    update: (pid, rid, body, author = 'monet') => {
+      projects.mutate((all) => {
+        changeRequirement(all[pid], { action: 'update', id: rid, body, iso, belongs: () => true, author });
+      });
+      return (projects.get(pid)?.requirements ?? []).find((r) => r.id === rid) ?? null;
+    },
+  };
+  const pipeline = createFlowPipeline({
+    flows,
+    inbox,
+    sessionStore: sessions,
+    decisionStore: decisions,
+    followupStore: followups,
+    requirements,
+    runners: {
+      send: async () => ({ ok: true }),
+      lastReply: async () => 'RESULT: done',
+    },
+    now,
+    config: () => ({
+      inbox: { leaseMs: 600000, maxAttempts: 3, verifyOrigins: ['hermes-conduit'] },
+      verifier: { profile: 'laa-reviewer', route: 'pi-gpt-6.3-astra-max', fallbackRoute: 'neon-xhigh' },
+      guards: { failureIndex: { enabled: false }, multiStageVerify: { enabled: true }, limits: {} },
+    }),
+  });
+
+  const { event } = inbox.offer({
+    kind: 'session.returned',
+    key: `${bridgeSid}:legacy-quote:1`,
+    sessionId: bridgeSid,
+    projectId,
+    requirementId: reqId,
+    followupId: fup.id,
+    origin: 'hermes-conduit',
+    packet: { session: { id: bridgeSid, name: 'Bridge｜レガシー長文引用クリップ検証' } },
+  });
+  const res = await pipeline.applyVerdict(event.id, {
+    verdict: 'verified',
+    by: 'reviewer',
+    note: 'UTF-8 1000Bクリップと回帰テスト通過を確認',
+    acceptance: [{ id: 'ac_1', status: 'passed', note: 'テスト通過' }],
+    stages: {
+      stage1: { status: 'passed', evidence: 'node --test passed' },
+      stage2: { status: 'passed', evidence: 'verified <= 1000B UTF-8 clip', checkedItems: ['ac_1'] },
+      stage3: { status: 'passed', verifierRoute: 'pi-gpt-6.3-astra-max', deterministicCheck: false },
+    },
+  });
+  assert.equal(res.applied, 'verified');
+  assert.equal(res.requirement, 'completed');
+  const updatedReq = requirements.get(projectId, reqId);
+  assert.ok(updatedReq.defectLoop?.originalOwnerQuote);
+  assert.ok(Buffer.byteLength(updatedReq.defectLoop.originalOwnerQuote, 'utf8') <= 1000);
+  assert.ok(updatedReq.defectLoop.originalOwnerQuote.endsWith('…'));
 });

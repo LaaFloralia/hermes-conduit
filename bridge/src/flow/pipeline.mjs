@@ -2033,6 +2033,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         const nextDefectLoop = baseDl
           ? {
             ...baseDl,
+            ...(typeof baseDl.originalOwnerQuote === 'string'
+              ? { originalOwnerQuote: clipBytes(baseDl.originalOwnerQuote, 1000) }
+              : {}),
             ...(verifierActor === 'reviewer' ? { independentVerifiedBy: 'reviewer' } : {}),
           }
           : null;

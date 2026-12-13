@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { createAllStaffFollowupStore } from '../src/all-staff-followups.mjs';
+import { createAllStaffFollowupStore, syncTargetRequirementFromFollowup } from '../src/all-staff-followups.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
 import { changeRequirement, projectRequirements } from '../src/routes/project-requirements.mjs';
-import { followupsCommand } from '../src/cli-followups.mjs';
+import { followupsCommand, linkFollowupsToProjects } from '../src/cli-followups.mjs';
 import {
   detectOwnerCorrection,
   detectPromise,
@@ -680,4 +680,77 @@ test('detectOwnerCorrection quote is UTF-8 byte-safe (<= 1000 bytes) and passes 
     },
   }, req.id);
   assert.equal(projectRequirements(record)[0].defectLoop.originalOwnerQuote, det.originalOwnerQuote);
+});
+
+test('linkFollowupsToProjects and syncTargetRequirementFromFollowup clip legacy >1000B defectLoop.originalOwnerQuote UTF-8-safely', () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'laa-legacy-quote-'));
+  try {
+    const nowMs = Date.parse('2026-12-13T14:00:00.000Z');
+    const now = () => nowMs;
+    const iso = new Date(nowMs).toISOString();
+    const projectId = 'prj_d82f97da13e4';
+    const projects = createProjectStore({ file: join(stateDir, 'projects.json'), now });
+    projects.mutate((all) => {
+      all[projectId] = {
+        id: projectId,
+        name: 'Hortensia',
+        nameSource: 'owner',
+        version: 1,
+        createdAt: iso,
+        updatedAt: iso,
+        requirements: [],
+      };
+    });
+    const store = createAllStaffFollowupStore({ file: join(stateDir, 'all-staff-followups.json'), now });
+    const legacyQuote = `Hortensiaの修正がまだ完了していない。${'確認と追加要件の詳細です。'.repeat(60)}`;
+    assert.ok(Buffer.byteLength(legacyQuote, 'utf8') > 1500, 'legacy quote must exceed 1000 UTF-8 bytes');
+
+    const created = store.create({
+      title: 'Hortensia 長文引用レガシーfollowup紐付け試験',
+      instruction: legacyQuote,
+      trigger: { type: 'manual' },
+      status: 'in_progress',
+    }, { callerKind: 'monet' });
+    // Inject an unclipped legacy >1000B originalOwnerQuote directly into the store file.
+    const rawDoc = JSON.parse(readFileSync(join(stateDir, 'all-staff-followups.json'), 'utf8'));
+    rawDoc.items[0].defectLoop = {
+      isOwnerCorrection: true,
+      rootCauseClass: 'general_defect',
+      originalOwnerQuote: legacyQuote,
+      sourceMessageUid: 'b'.repeat(32),
+      remediationSessionId: null,
+      antiRecurrenceRule: null,
+      regressionTest: null,
+      independentVerifiedBy: null,
+    };
+    writeFileSync(join(stateDir, 'all-staff-followups.json'), JSON.stringify(rawDoc, null, 2));
+
+    const legacyItem = store.get(created.id);
+    assert.ok(Buffer.byteLength(legacyItem.defectLoop.originalOwnerQuote, 'utf8') > 1000);
+
+    const lightContext = { projectsById: new Map([[projectId, projects.get(projectId)]]), sessionsById: new Map() };
+    const linked = linkFollowupsToProjects({
+      items: [legacyItem],
+      store,
+      stateDir,
+      lightContext,
+      getLightContext: () => lightContext,
+      now,
+    });
+    assert.deepEqual(linked.projectLinkErrors, [], 'legacy >1000B originalOwnerQuote must not fail with payload_invalid');
+    assert.equal(linked.projectLinks.length, 1);
+    const reqId = linked.projectLinks[0].requirementId;
+    const req = projectRequirements(projects.get(projectId)).find((r) => r.id === reqId);
+    assert.ok(req?.defectLoop?.originalOwnerQuote);
+    assert.ok(Buffer.byteLength(req.defectLoop.originalOwnerQuote, 'utf8') <= 1000);
+    assert.ok(req.defectLoop.originalOwnerQuote.endsWith('…'));
+
+    // syncTargetRequirementFromFollowup must also keep originalOwnerQuote <= 1000 UTF-8 bytes.
+    const synced = syncTargetRequirementFromFollowup(store.get(created.id), { projectStore: projects, callerKind: 'monet', now });
+    assert.ok(synced);
+    const reqAfterSync = projectRequirements(projects.get(projectId)).find((r) => r.id === reqId);
+    assert.ok(Buffer.byteLength(reqAfterSync.defectLoop.originalOwnerQuote, 'utf8') <= 1000);
+  } finally {
+    rmSync(stateDir, { recursive: true, force: true });
+  }
 });
