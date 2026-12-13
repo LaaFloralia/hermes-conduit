@@ -61,7 +61,22 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
   const claudeMaxActive = typeof claudeMax === 'boolean'
     ? claudeMax
     : claudeMaxEnabledFromFile(modelsFile ? { file: modelsFile } : undefined);
-  if (apiOverride || from.startsWith('pi-') || pkg.profileFallback) return keep;
+  if (apiOverride || pkg.profileFallback) return keep;
+  if (from === 'pi-gpt-6.3-astra-max' || from === 'pi-gpt-6.3-astra-high') {
+    const allowedAstraSub = (id) => !RETIRED_OPUS_OR_SONNET_RE.test(id)
+      && (claudeMaxActive || !isClaudeSubscriptionProfile(id))
+      && (!Array.isArray(allowedProfiles) || allowedProfiles.includes(id));
+    const pickNeon = (...candidates) => candidates.find((id) => allowedAstraSub(id)) ?? null;
+    const norm = typeof size === 'string' ? size.trim().toUpperCase() : null;
+    const ownerXh = ownerAskedXhigh(request);
+    const bodyText = text(pkg.title, pkg.purpose);
+    const wantXhigh = from === 'pi-gpt-6.3-astra-max'
+      && (ownerXh || (norm !== 'S' && norm !== 'M' && (isStudioProduction(bodyText) || VISUAL.test(bodyText) || HARD.test(bodyText) || norm === 'L')));
+    const target = wantXhigh ? pickNeon('neon-xhigh', 'neon-high') : pickNeon('neon-high', 'neon-xhigh');
+    if (target) return { profile: target, rule: 'parent_orchestrator_neon_only', from };
+    return keep;
+  }
+  if (from.startsWith('pi-')) return keep;
   if (claudeMaxActive && from.startsWith('mythos-')) return keep;
   const allowed = (id) => !RETIRED_OPUS_OR_SONNET_RE.test(id)
     && (claudeMaxActive || !isClaudeSubscriptionProfile(id))

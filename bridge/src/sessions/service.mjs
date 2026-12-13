@@ -454,6 +454,31 @@ export function createSessionService({
         }
       }
     }
+    // Owner 2026-12-13 (Codex/GPT quota protection): non-owner parent Work Sessions must spin up on
+    // Gemini 4 Neon (pi-google primary via quotaGate, antigravity fallback), reserving GPT-6.3 Astra
+    // strictly for subagents, advisers, and Veritas review.
+    if (!automatic && !owner && !parent && role === 'parent'
+      && offered.provider === 'pi' && offered.model === 'gpt-6.3-astra') {
+      if (persistent) {
+        throw conflict('persistent_unsupported', 'Persistent cannot substitute another route');
+      }
+      const targetNeonId = offered.effort === 'max'
+        ? (standingOffered('neon-xhigh') ? 'neon-xhigh' : 'neon-high')
+        : 'neon-high';
+      const neonOffered = standingOffered(targetNeonId) ?? lookup(targetNeonId);
+      if (neonOffered && neonOffered.id !== effectiveProfile) {
+        quotaSubstitution = {
+          requestedProfile: effectiveProfile,
+          resolvedProfile: neonOffered.id,
+          reason: 'parent_orchestrator_neon_only',
+          detail: 'Parent Work Sessions must run on Gemini 4 Neon (2026-12-13 Codex quota protection); GPT-6.3 Astra is reserved for subagents, advisers, and Veritas review',
+          resetsAt: null,
+        };
+        effectiveProfile = neonOffered.id;
+        offered = neonOffered;
+        profile = effectiveProfile;
+      }
+    }
     const isOwnerManualAgyOpus = owner && body.profile != null && !parent && !flow
       && offered.provider === 'antigravity' && offered.model === 'claude-opus-5-5' && offered.manual === true;
     if (!automatic && !isColabLlm && !isLocalUncensored && !isOwnerManualAgyOpus) {
@@ -465,15 +490,23 @@ export function createSessionService({
         const piRouteSub = verdict?.decision === 'substitute'
           && ['google_route_pi_primary', 'pi_google_concurrency_cap', 'pi_google_exhausted', 'confidential_route_antigravity'].includes(verdict.reason)
           && (piGoogleMandatory || !pinned || piGoogleToAgy);
-        const subOffered = verdict?.decision === 'substitute' && !isFixedWorkProfile(profile)
-          && (piRouteSub || piGoogleToAgy || (!pinned && !parent))
+        const parentAstraToNeon = verdict?.decision === 'substitute'
+          && verdict.reason === 'parent_astra_redirect_neon'
+          && !parent && role === 'parent'
+          && /^(?:pi-)?neon-/u.test(verdict.profile ?? '');
+        const subOffered = verdict?.decision === 'substitute'
+          && (parentAstraToNeon || (!isFixedWorkProfile(profile) && (piRouteSub || piGoogleToAgy || (!pinned && !parent))))
           && verdict.profile !== profile
           ? standingOffered(verdict.profile) : null;
         if (!subOffered) throw quotaBlockedError(verdict ?? { reason: 'invalid_verdict' });
         effectiveProfile = subOffered.id;
         offered = subOffered;
-        quotaSubstitution = verdict.substitution ?? { requestedProfile: profile, resolvedProfile: effectiveProfile,
-          reason: verdict.reason ?? null, detail: verdict.detail ?? null, resetsAt: verdict.resetsAt ?? null };
+        quotaSubstitution = quotaSubstitution
+          ? { ...quotaSubstitution, resolvedProfile: effectiveProfile, provider: verdict.resolved?.provider ?? subOffered.provider ?? null,
+              model: verdict.resolved?.model ?? subOffered.model ?? null, effort: verdict.resolved?.effort ?? subOffered.effort ?? null,
+              detail: verdict.detail ?? quotaSubstitution.detail, resetsAt: verdict.resetsAt ?? null }
+          : (verdict.substitution ?? { requestedProfile: profile, resolvedProfile: effectiveProfile,
+              reason: verdict.reason ?? null, detail: verdict.detail ?? null, resetsAt: verdict.resetsAt ?? null });
       }
     }
     if (pictures?.length && ['dots', 'pi-colab-llm', 'pi-local'].includes(offered.provider)) {
