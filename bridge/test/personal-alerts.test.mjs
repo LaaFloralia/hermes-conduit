@@ -44,6 +44,9 @@ describe('Personal mail & Vercel alert classifier', () => {
       { fromAddr: 'notifications@vercel.com', subject: 'New sign-in detected on your Vercel account', reason: 'auth_noise' },
       { fromAddr: 'ship@info.vercel.com', subject: 'Black Friday exclusive, .com domains on sale', reason: 'promo_noise' },
       { fromAddr: 'testflight_no_reply@email.apple.com', subject: 'LAA 0.1.15 (2612130707) for iOS is now available to test.', reason: 'testflight_routine' },
+      { fromAddr: 'no_reply@email.apple.com', subject: 'App Store Connect: Version 0.1.15 (2612131145) has completed processing', reason: 'testflight_routine' },
+      { fromAddr: 'no_reply@appstoreconnect.apple.com', subject: 'LAA 0.1.15 (2612131145) is now ready to test', reason: 'testflight_routine' },
+      { fromAddr: 'testflight_no_reply@email.apple.com', subject: 'LAA 0.1.15 のテストの準備ができました', reason: 'testflight_routine' },
       { fromAddr: 'info@buyma.com', subject: '急に寒い!緊急「アウタークーポン」', reason: 'promo_noise' },
       { fromAddr: 'no-reply@mercari.jp', subject: '新着「ポケモンカード」', reason: 'promo_noise' },
       { fromAddr: 'no-reply@accounts.google.com', subject: 'Your Google verification code is 123456', reason: 'auth_noise' },
@@ -78,6 +81,30 @@ describe('Personal mail & Vercel alert classifier', () => {
     assert.equal(sec.speaker, 'laa-cso');
 
     assert.equal(sanitizeUntrustedHeader('Hello\u202e https://a.test/x \n world'), 'Hello [URL省略] world');
+  });
+
+  it('prioritizes actionable Apple @email.apple.com alerts and company HR/deadline emails over sender promo filter', () => {
+    const appleReject = classifyEmailHeader({
+      account: 'floralia@laa-inc.com',
+      fromAddr: 'no_reply@email.apple.com',
+      fromName: 'App Store Connect',
+      subject: 'App Review rejected your app submission for LAA',
+    });
+    assert.equal(appleReject.alert, true);
+    assert.equal(appleReject.category, 'infra_quota');
+    assert.equal(appleReject.severity, 'critical');
+    assert.equal(appleReject.speaker, 'laa-cto');
+
+    const companyAction = classifyEmailHeader({
+      account: 'h-nagamitsu@e-deftribe.com',
+      fromAddr: 'noreply@kaonavi.jp',
+      fromName: 'カオナビ',
+      subject: '【提出のお願い】今月の週報・通勤費申請について',
+    });
+    assert.equal(companyAction.alert, true);
+    assert.equal(companyAction.category, 'owner_important');
+    assert.equal(companyAction.severity, 'warning');
+    assert.equal(companyAction.speaker, 'laa-monet');
   });
 });
 

@@ -37,7 +37,7 @@ const URL_RE = /https?:\/\/\S+/giu;
 const AUTH_NOISE_RE = /(?:認証コード|確認コード|ワンタイム|パスワード(?:再設定|リセット|変更)?|ログイン(?:通知|アラート|確認)?|サインイン|二段階認証|2段階認証|verification\s*code|verify\s+your|one[-\s]?time|passcode|\botp\b|security\s*code|new\s+sign[-\s]?in|sign[-\s]?in\s+(?:detected|attempt|from)|magic\s+link|login\s+link|confirm\s+your\s+email)/iu;
 
 // Routine TestFlight availability spam (high frequency during active development).
-const TESTFLIGHT_ROUTINE_RE = /\bis\s+now\s+available\s+to\s+test\.?$/iu;
+const TESTFLIGHT_ROUTINE_RE = /(?:\bis\s+now\s+(?:available|ready)\s+to\s+test\.?$|has\s+completed\s+processing|テストの準備ができました)/iu;
 
 // Promotional / newsletter / marketplace / marketing noise patterns.
 const PROMO_SENDER_RE = /(?:@info\.vercel\.com|@email\.|@mail\.perplexity\.ai|@buyma\.com|@mercari\.jp|@explore\.pinterest\.com|@gametrade\.jp|@zentrader\.com|@note\.com|@myfxbook\.com|newsletter@|marketing@|promo@|deals@|campaign@|recommendations@|digest@)/iu;
@@ -58,6 +58,8 @@ const SECURITY_CRITICAL_RE = /(?:unauthorized\s+access|suspicious\s+activity|acc
 
 // High-signal official / legal / company deadline notices.
 const OWNER_OFFICIAL_RE = /(?:税務署|国税庁|法務局|年金事務所|確定申告|予定納税|社会保険|労働基準|提出期限|最終確認|要返信|至急|重要なお知らせ.*(?:停止|変更|期限|口座|契約)|domain\s+renewal\s+failed|transfer\s+failed)/iu;
+const COMPANY_ACTION_SENDER_RE = /(?:e-deftribe\.com|kaonavi\.jp|kingtime\.jp|kingoftime\.jp|moneyforward\.com)/iu;
+const COMPANY_ACTION_SUBJECT_RE = /(?:勤怠|打刻|通勤費|週報|年末調整|源泉徴収|給与明細|健康診断|面談|評価シート|稟議|承認依頼|経費精算|提出のお願い|期限のお知らせ|至急|要対応|要返信|action\s+required)/iu;
 
 const SERVICE_LABELS = [
   [/vercel\.com/i, 'Vercel'],
@@ -122,14 +124,15 @@ export function classifyEmailHeader({ account = '', fromAddr = '', fromName = ''
   if (AUTH_NOISE_RE.test(subj)) {
     return { alert: false, reason: 'auth_noise' };
   }
-  if (addr.includes('testflight') && TESTFLIGHT_ROUTINE_RE.test(subj)) {
+  if ((addr.includes('testflight') || addr.includes('appstoreconnect') || addr.includes('apple.com'))
+    && TESTFLIGHT_ROUTINE_RE.test(subj)
+    && !INFRA_CRITICAL_RE.test(subj)
+    && !INFRA_WARNING_RE.test(subj)) {
     return { alert: false, reason: 'testflight_routine' };
-  }
-  if (PROMO_SENDER_RE.test(addr) || PROMO_SUBJECT_RE.test(subj)) {
-    return { alert: false, reason: 'promo_noise' };
   }
 
   const service = inferServiceLabel(addr, name);
+  const isPromoSubj = PROMO_SUBJECT_RE.test(subj);
 
   if (SECURITY_CRITICAL_RE.test(subj)) {
     return {
@@ -145,7 +148,26 @@ export function classifyEmailHeader({ account = '', fromAddr = '', fromName = ''
     };
   }
 
-  if (INFRA_SENDER_RE.test(addr)) {
+  if (BILLING_SENDER_RE.test(addr) && (BILLING_CRITICAL_RE.test(subj) || BILLING_WARNING_RE.test(subj))) {
+    const critical = BILLING_CRITICAL_RE.test(subj);
+    return {
+      alert: true,
+      category: 'billing_finance',
+      severity: critical ? 'critical' : 'warning',
+      speaker: 'laa-cfo',
+      service,
+      account: sanitizeUntrustedHeader(account, 120),
+      subject: subj,
+      fromAddr: sanitizeUntrustedHeader(addr, 120),
+      hint: critical
+        ? '支払い・請求の失敗または停止に関する重要な通知です。'
+        : '請求・支払い期限に関する確認通知です。',
+    };
+  }
+
+  // Evaluate high-signal infra/official/company actionable rules BEFORE sender-based promo filter
+  // (e.g. Apple `no_reply@email.apple.com` App Review rejections or expiring certs must not drop as promo).
+  if (INFRA_SENDER_RE.test(addr) && !isPromoSubj) {
     if (INFRA_CRITICAL_RE.test(subj)) {
       return {
         alert: true,
@@ -174,24 +196,7 @@ export function classifyEmailHeader({ account = '', fromAddr = '', fromName = ''
     }
   }
 
-  if (BILLING_SENDER_RE.test(addr) && (BILLING_CRITICAL_RE.test(subj) || BILLING_WARNING_RE.test(subj))) {
-    const critical = BILLING_CRITICAL_RE.test(subj);
-    return {
-      alert: true,
-      category: 'billing_finance',
-      severity: critical ? 'critical' : 'warning',
-      speaker: 'laa-cfo',
-      service,
-      account: sanitizeUntrustedHeader(account, 120),
-      subject: subj,
-      fromAddr: sanitizeUntrustedHeader(addr, 120),
-      hint: critical
-        ? '支払い・請求の失敗または停止に関する重要な通知です。'
-        : '請求・支払い期限に関する確認通知です。',
-    };
-  }
-
-  if (OWNER_OFFICIAL_RE.test(subj)) {
+  if (OWNER_OFFICIAL_RE.test(subj) && !isPromoSubj) {
     return {
       alert: true,
       category: 'owner_important',
@@ -203,6 +208,26 @@ export function classifyEmailHeader({ account = '', fromAddr = '', fromName = ''
       fromAddr: sanitizeUntrustedHeader(addr, 120),
       hint: '公的・契約・期限に関わる重要な受信メールを検知しました。',
     };
+  }
+
+  if ((COMPANY_ACTION_SENDER_RE.test(addr) || String(account || '').toLowerCase().includes('e-deftribe.com'))
+    && COMPANY_ACTION_SUBJECT_RE.test(subj)
+    && !isPromoSubj) {
+    return {
+      alert: true,
+      category: 'owner_important',
+      severity: 'warning',
+      speaker: 'laa-monet',
+      service,
+      account: sanitizeUntrustedHeader(account, 120),
+      subject: subj,
+      fromAddr: sanitizeUntrustedHeader(addr, 120),
+      hint: '社内・手続きに関わる要対応メールを検知しました。期限と内容を確認してください。',
+    };
+  }
+
+  if (PROMO_SENDER_RE.test(addr) || isPromoSubj) {
+    return { alert: false, reason: 'promo_noise' };
   }
 
   return { alert: false, reason: 'not_actionable' };
