@@ -293,6 +293,10 @@ struct LAAUsageView: View {
         switch slot.reading {
         case .accountGroup:
             accountCard(slot, accounts: LAAUsageCardModel.accounts(items, group: slot.provider))
+            if slot.provider == LAAWidgetUsageBuilder.googleGroup,
+               let piGoogle = LAAUsageCardModel.piGoogleStatus(in: items, now: evaluatedAt) {
+                LAAPiGoogleStatusCard(display: piGoogle, now: evaluatedAt)
+            }
         case .benefits:
             benefitsCard(slot, items: items)
         case .balance, .credits:

@@ -399,6 +399,208 @@ enum LAAUsageCardModel {
                                       isStale: stale, unreadLabel: text == nil && !lapsed ? unreadLabel(item) : nil)
         } + geminiWeb(items, now: now, group: group)
     }
+
+    // MARK: Pi Google AI Ultra pool status (no fabricated percentage meter)
+
+    static let piGoogleItemID = "provider.pi-google.status"
+
+    static func piGoogleItem(in items: [LAAUsageItem]) -> LAAUsageItem? {
+        items.first { $0.id == piGoogleItemID && $0.kind == "status" && $0.source == "codexbar-usage-proxy" }
+    }
+
+    static func piGoogleReasonText(_ code: String?, kind: String? = nil) -> String? {
+        for raw in [code, kind] {
+            switch raw {
+            case "monthly_third_party_allowance_exhausted": return "月次サードパーティ枠到達"
+            case "daily_quota", "daily_limit": return "日次上限到達"
+            case "quota_exhausted", "pi_google_exhausted": return "利用上限到達"
+            case "burst_rate_limit", "burst_429": return "レート制限（429）"
+            case "provider_overloaded", "overload_503": return "一時過負荷（503）"
+            case "pi_google_not_signed_in": return "OAuth再ログインが必要"
+            case "pi_google_disabled": return "設定により停止中"
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    static func piGoogleAccountLabel(_ id: String) -> String {
+        if id == "ultra" { return LAAWidgetUsageBuilder.aiUltraName }
+        if id.hasPrefix("ultra"), let seat = Int(id.dropFirst("ultra".count)), seat >= 2 {
+            return "\(LAAWidgetUsageBuilder.aiUltraName) \(seat)"
+        }
+        return LAAWidgetUsageBuilder.aiUltraName
+    }
+
+    /// Honest operational state for Pi Google AI Ultra (`provider.pi-google.status`).
+    /// Returns nil when the feed does not include the row (older Bridge compatibility).
+    /// Never synthesizes or guesses a remaining percentage.
+    static func piGoogleStatus(in items: [LAAUsageItem], now: Date) -> LAAPiGoogleStatusDisplay? {
+        guard let item = piGoogleItem(in: items) else { return nil }
+        let ageText: String? = LAAUsageFreshness.isPast(item, at: now)
+            ? LAAUsageItem.date(item.observedAt).map { LAAUsageAge.text($0, at: now) }
+            : nil
+        guard item.availability == "available", let detail = item.detail, let rawStatus = detail.status else {
+            return LAAPiGoogleStatusDisplay(
+                badgeText: LAAWidgetUsageBuilder.notFetched,
+                tone: .muted,
+                summaryText: "Pi Google の状態は未取得です",
+                fallbackText: nil,
+                resetsAt: nil,
+                meterNote: "残量% APIなし（状態・実行枠・解除予定を表示）",
+                accounts: [],
+                ageText: ageText
+            )
+        }
+
+        let rawAccounts = detail.accounts?.value ?? []
+        let accounts: [LAAPiGoogleAccountDisplay] = rawAccounts.map { acct in
+            let label = piGoogleAccountLabel(acct.id)
+            let active = max(0, acct.activeSessions ?? 0)
+            let cap = max(1, acct.perAccountCap ?? detail.perAccountCap ?? 3)
+            let sessionsText = "実行 \(active)/\(cap)"
+            let until = LAAUsageItem.date(acct.cooldownUntil)
+            let cooldownActive = until.map { now < $0 } ?? false
+            let cooldownExpired = until.map { !(now < $0) } ?? false
+
+            let stateText: String
+            let tone: LAAPiGoogleTone
+            var cooldownNote: String? = nil
+            var shownReset: Date? = nil
+
+            switch acct.state {
+            case "exhausted":
+                if cooldownExpired {
+                    stateText = "解除確認中"
+                    tone = .caution
+                    cooldownNote = "解除時刻経過（次回更新で反映）"
+                } else {
+                    stateText = "上限到達"
+                    tone = .critical
+                    cooldownNote = piGoogleReasonText(acct.cooldownReason, kind: acct.cooldownKind)
+                    shownReset = cooldownActive ? until : nil
+                }
+            case "cooling":
+                if cooldownExpired {
+                    stateText = "解除確認中"
+                    tone = .caution
+                    cooldownNote = "解除時刻経過（次回更新で反映）"
+                } else {
+                    stateText = "待機中"
+                    tone = .caution
+                    cooldownNote = piGoogleReasonText(acct.cooldownReason, kind: acct.cooldownKind)
+                    shownReset = cooldownActive ? until : nil
+                }
+            case "auth_required":
+                stateText = "要ログイン"
+                tone = .caution
+                cooldownNote = "7日OAuth再認証が必要"
+            case "at_cap":
+                stateText = "枠満杯"
+                tone = .caution
+            default:
+                stateText = active > 0 ? "使用中" : "稼働可能"
+                tone = .active
+            }
+            return LAAPiGoogleAccountDisplay(
+                id: acct.id,
+                label: label,
+                stateText: stateText,
+                tone: tone,
+                sessionsText: sessionsText,
+                cooldownNote: cooldownNote,
+                resetsAt: shownReset
+            )
+        }
+
+        let anyReady = rawAccounts.contains { $0.ready == true }
+        let activeTotal = max(0, detail.activeSessions ?? Int(item.value ?? 0))
+        let concurrencyCap = max(0, detail.concurrencyCap ?? detail.maxConcurrent ?? 6)
+        let topReset = LAAUsageItem.date(detail.resetsAt)
+        let activeReset = topReset.flatMap { now < $0 ? $0 : nil }
+        let resetExpired = topReset.map { !(now < $0) } ?? false
+
+        let badgeText: String
+        let tone: LAAPiGoogleTone
+        switch rawStatus {
+        case "open":
+            badgeText = "稼働中"
+            tone = .active
+        case "cooling":
+            badgeText = anyReady ? "一部待機中" : "クールダウン中"
+            tone = .caution
+        case "exhausted":
+            badgeText = resetExpired ? "解除確認中" : "上限到達"
+            tone = resetExpired ? .caution : .critical
+        case "auth_required":
+            badgeText = "要再ログイン"
+            tone = .caution
+        default:
+            badgeText = "停止中"
+            tone = .muted
+        }
+
+        let reasonText = piGoogleReasonText(detail.reasonCode)
+        let summaryText: String
+        let fallbackText: String?
+        if detail.fallbackActive == true {
+            if detail.fallbackAvailable == false {
+                fallbackText = "Antigravity も残量不足（回復待ち）"
+            } else {
+                fallbackText = "Antigravity へ自動フォールバック中"
+            }
+            if resetExpired {
+                summaryText = "クールダウン解除時刻を経過（次回更新で確認）"
+            } else if let reasonText {
+                summaryText = reasonText
+            } else {
+                summaryText = "全枠クールダウン中"
+            }
+        } else {
+            fallbackText = nil
+            if rawStatus == "cooling", anyReady {
+                summaryText = "残り枠で Pi Google 継続中 · 実行 \(activeTotal)/\(concurrencyCap)枠"
+            } else {
+                summaryText = "Pi Google 優先ルート稼働中 · 実行 \(activeTotal)/\(concurrencyCap)枠"
+            }
+        }
+
+        return LAAPiGoogleStatusDisplay(
+            badgeText: badgeText,
+            tone: tone,
+            summaryText: summaryText,
+            fallbackText: fallbackText,
+            resetsAt: activeReset,
+            meterNote: detail.meterAvailable == true ? nil : "残量% APIなし（状態・実行枠・解除予定を表示）",
+            accounts: accounts,
+            ageText: ageText
+        )
+    }
+}
+
+enum LAAPiGoogleTone: Equatable {
+    case active, caution, critical, muted
+}
+
+struct LAAPiGoogleAccountDisplay: Equatable, Identifiable {
+    let id: String
+    let label: String
+    let stateText: String
+    let tone: LAAPiGoogleTone
+    let sessionsText: String
+    let cooldownNote: String?
+    let resetsAt: Date?
+}
+
+struct LAAPiGoogleStatusDisplay: Equatable {
+    let badgeText: String
+    let tone: LAAPiGoogleTone
+    let summaryText: String
+    let fallbackText: String?
+    let resetsAt: Date?
+    let meterNote: String?
+    let accounts: [LAAPiGoogleAccountDisplay]
+    let ageText: String?
 }
 
 /// Amounts on the cards, in the screen's locale and units.
@@ -593,6 +795,149 @@ enum LAAEmployeeUsageText {
         if value > 0 && value < 0.01 { return "<0.01%" }
         if value < 100 && value > 99.99 { return ">99.99%" }
         return value.formatted(.number.locale(Locale(identifier: "ja_JP")).precision(.fractionLength(0...2))) + "%"
+    }
+}
+
+/// Honest operational status card for Pi Google AI Ultra (`provider.pi-google.status`).
+/// Shows pool state, Antigravity fallback indicator, per-account session counts and
+/// cooldown lift timestamps without fabricating percentage bars.
+struct LAAPiGoogleStatusCard: View {
+    let display: LAAPiGoogleStatusDisplay
+    let now: Date
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let tokens = LAAComponentToken.ProviderCard.self
+        let columns = typeSize.isAccessibilitySize ? 1 : tokens.windowColumns
+        VStack(alignment: .leading, spacing: tokens.gap) {
+            HStack(alignment: .center, spacing: LAASpace.s8) {
+                if LAAUsageProviderMark.exists(for: "pi-google") {
+                    LAAUsageProviderMark(provider: "pi-google")
+                }
+                Text(verbatim: "Pi Google")
+                    .laaFont(tokens.headerName, weight: .medium)
+                    .foregroundStyle(LAAColor.text)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: LAASpacing.x2)
+                if let age = display.ageText {
+                    Text(verbatim: age)
+                        .laaTextStyle(.note).monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .lineLimit(1)
+                }
+                statusPill(display.badgeText, tone: display.tone)
+                    .accessibilityIdentifier("laa.usage.piGoogle.badge")
+            }
+
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                if let fallback = display.fallbackText {
+                    HStack(alignment: .firstTextBaseline, spacing: LAASpace.s4) {
+                        Image(systemName: "arrow.triangle.branch")
+                            .laaFont(tokens.windowLabel, weight: .semibold)
+                            .foregroundStyle(LAAColor.caution)
+                            .accessibilityHidden(true)
+                        Text(verbatim: fallback)
+                            .laaFont(tokens.windowValue, weight: .medium)
+                            .foregroundStyle(LAAColor.text)
+                    }
+                    .accessibilityIdentifier("laa.usage.piGoogle.fallback")
+                }
+                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                    Text(verbatim: display.summaryText)
+                        .laaFont(tokens.windowLabel)
+                        .foregroundStyle(LAAColor.secondaryText)
+                    if let reset = display.resetsAt {
+                        Spacer(minLength: LAASpace.s4)
+                        Text(verbatim: "解除予定 \(LAAUsageResetText.full(reset, now: now))")
+                            .laaFont(tokens.windowLabel)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                    }
+                }
+            }
+
+            if !display.accounts.isEmpty {
+                Rectangle().fill(LAAColor.separator).frame(height: 1)
+                Grid(alignment: .topLeading, horizontalSpacing: tokens.windowColumnGap, verticalSpacing: tokens.windowRowGap) {
+                    ForEach(Array(stride(from: 0, to: display.accounts.count, by: columns)), id: \.self) { start in
+                        GridRow {
+                            ForEach(display.accounts[start..<min(start + columns, display.accounts.count)]) { acct in
+                                accountCell(acct, tokens: tokens)
+                            }
+                            if columns == 2, start + 1 >= display.accounts.count {
+                                Color.clear.frame(height: 0).gridCellUnsizedAxes([.vertical])
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let meterNote = display.meterNote {
+                Text(verbatim: meterNote)
+                    .laaFont(tokens.windowLabel)
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+        .padding(tokens.padding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: tokens.radius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: tokens.radius, style: .continuous)
+                .strokeBorder(LAAColor.separator, lineWidth: tokens.outline)
+                .allowsHitTesting(false)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.usage.card.pi-google")
+    }
+
+    private func accountCell(_ acct: LAAPiGoogleAccountDisplay, tokens: LAAComponentToken.ProviderCard.Type) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s4) {
+            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s4) {
+                Text(verbatim: acct.label)
+                    .laaFont(tokens.windowLabel, weight: .medium)
+                    .foregroundStyle(LAAColor.text)
+                Spacer(minLength: LAASpace.s4)
+                Text(verbatim: acct.stateText)
+                    .laaFont(tokens.windowLabel, weight: .semibold)
+                    .foregroundStyle(toneColor(acct.tone))
+            }
+            Text(verbatim: acct.sessionsText)
+                .laaFont(tokens.windowLabel)
+                .monospacedDigit()
+                .foregroundStyle(LAAColor.secondaryText)
+            if let reset = acct.resetsAt {
+                Text(verbatim: "解除 \(LAAUsageResetText.full(reset, now: now))")
+                    .laaFont(tokens.windowLabel)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.secondaryText)
+            } else if let note = acct.cooldownNote {
+                Text(verbatim: note)
+                    .laaFont(tokens.windowLabel)
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("laa.usage.piGoogle.account.\(acct.id)")
+    }
+
+    private func statusPill(_ text: String, tone: LAAPiGoogleTone) -> some View {
+        HStack(spacing: LAASpace.s4) {
+            Circle().fill(toneColor(tone)).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(verbatim: text)
+                .laaTextStyle(.note)
+                .fontWeight(.medium)
+                .foregroundStyle(toneColor(tone))
+        }
+    }
+
+    private func toneColor(_ tone: LAAPiGoogleTone) -> Color {
+        switch tone {
+        case .active: LAAColor.link
+        case .caution: LAAColor.caution
+        case .critical: LAAColor.critical
+        case .muted: LAAColor.secondaryText
+        }
     }
 }
 #endif

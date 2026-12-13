@@ -764,5 +764,134 @@ final class LAAUsageV2ModelTests: XCTestCase {
             XCTAssertFalse(text.contains("Text(verbatim: \"▲"), "widget must not render literal ▲")
         }
     }
+
+    // MARK: Pi Google AI Ultra operational status (2026-12-13)
+
+    private func piGoogleRow(
+        status: String = "exhausted",
+        reasonCode: String? = "monthly_third_party_allowance_exhausted",
+        fallbackActive: Bool = true,
+        fallbackAvailable: Bool? = true,
+        activeSessions: Int = 0,
+        concurrencyCap: Int = 0,
+        resetsAt: TimeInterval? = 3600,
+        accounts: [[String: Any]]? = nil,
+        available: Bool = true
+    ) -> [String: Any] {
+        var row: [String: Any] = [
+            "id": "provider.pi-google.status",
+            "kind": "status",
+            "label": "Pi Google",
+            "unit": "count",
+            "source": "codexbar-usage-proxy",
+            "stale": false,
+            "estimated": false,
+            "expired": false,
+        ]
+        if available {
+            var detail: [String: Any] = [
+                "sourceKind": "pi-google-pool",
+                "status": status,
+                "fallbackActive": fallbackActive,
+                "activeSessions": activeSessions,
+                "maxConcurrent": 6,
+                "concurrencyCap": concurrencyCap,
+                "perAccountCap": 3,
+                "availableSlots": max(0, concurrencyCap - activeSessions),
+                "meterAvailable": false,
+                "freshUntil": F.iso(540),
+            ]
+            if let reasonCode { detail["reasonCode"] = reasonCode }
+            if fallbackActive { detail["fallbackProvider"] = "antigravity" }
+            if let fallbackAvailable { detail["fallbackAvailable"] = fallbackAvailable }
+            if let resetsAt { detail["resetsAt"] = F.iso(resetsAt) }
+            if let accounts { detail["accounts"] = accounts }
+            row["value"] = Double(activeSessions)
+            row["observedAt"] = F.iso(-60)
+            row["availability"] = "available"
+            row["detail"] = detail
+        } else {
+            row["value"] = NSNull()
+            row["observedAt"] = NSNull()
+            row["availability"] = "unavailable"
+            row["nullReason"] = "fetch_failed"
+        }
+        return row
+    }
+
+    func testPiGoogleExhaustedDisplaysFallbackResetAndHonestNoMeterNote() throws {
+        let accounts: [[String: Any]] = [
+            [
+                "id": "ultra", "label": "AI Ultra", "state": "exhausted",
+                "signedIn": true, "ready": false, "activeSessions": 0, "perAccountCap": 3,
+                "cooldownUntil": F.iso(3600), "cooldownKind": "quota_exhausted",
+                "cooldownReason": "monthly_third_party_allowance_exhausted",
+            ],
+            [
+                "id": "ultra2", "label": "AI Ultra 2", "state": "exhausted",
+                "signedIn": true, "ready": false, "activeSessions": 0, "perAccountCap": 3,
+                "cooldownUntil": F.iso(3600), "cooldownKind": "quota_exhausted",
+                "cooldownReason": "monthly_third_party_allowance_exhausted",
+            ],
+        ]
+        let items = try F.decode([piGoogleRow(accounts: accounts)])
+        let display = try XCTUnwrap(LAAUsageCardModel.piGoogleStatus(in: items, now: now))
+        XCTAssertEqual(display.badgeText, "上限到達")
+        XCTAssertEqual(display.tone, .critical)
+        XCTAssertEqual(display.fallbackText, "Antigravity へ自動フォールバック中")
+        XCTAssertEqual(display.summaryText, "月次サードパーティ枠到達")
+        XCTAssertNotNil(display.resetsAt)
+        XCTAssertEqual(display.meterNote, "残量% APIなし（状態・実行枠・解除予定を表示）")
+        XCTAssertEqual(display.accounts.map(\.label), ["AI Ultra", "AI Ultra 2"])
+        XCTAssertEqual(display.accounts.map(\.stateText), ["上限到達", "上限到達"])
+        XCTAssertEqual(display.accounts.map(\.sessionsText), ["実行 0/3", "実行 0/3"])
+        XCTAssertEqual(LAAUsageProviderMark.asset(for: "pi-google"), "LAAPiMark")
+        // Pi Google status never drives Work's weekly percentage gauge or widget slots.
+        XCTAssertNil(LAAUsageGauge.lowestWeeklyRemaining(items))
+    }
+
+    func testPiGoogleOpenActiveSessionsAndPastResetTransitionsCleanly() throws {
+        let openAccounts: [[String: Any]] = [
+            [
+                "id": "ultra", "label": "AI Ultra", "state": "open",
+                "signedIn": true, "ready": true, "activeSessions": 2, "perAccountCap": 3,
+            ],
+            [
+                "id": "ultra2", "label": "AI Ultra 2", "state": "open",
+                "signedIn": true, "ready": true, "activeSessions": 0, "perAccountCap": 3,
+            ],
+        ]
+        let openItems = try F.decode([piGoogleRow(
+            status: "open", reasonCode: "open", fallbackActive: false,
+            activeSessions: 2, concurrencyCap: 6, resetsAt: nil, accounts: openAccounts
+        )])
+        let openDisplay = try XCTUnwrap(LAAUsageCardModel.piGoogleStatus(in: openItems, now: now))
+        XCTAssertEqual(openDisplay.badgeText, "稼働中")
+        XCTAssertEqual(openDisplay.tone, .active)
+        XCTAssertNil(openDisplay.fallbackText)
+        XCTAssertEqual(openDisplay.summaryText, "Pi Google 優先ルート稼働中 · 実行 2/6枠")
+        XCTAssertEqual(openDisplay.accounts.map(\.stateText), ["使用中", "稼働可能"])
+        XCTAssertEqual(openDisplay.accounts.map(\.sessionsText), ["実行 2/3", "実行 0/3"])
+
+        // When a recorded cooldown timestamp has already passed against `now`, surface 解除確認中 instead of expired reset.
+        let expiredAccounts: [[String: Any]] = [
+            [
+                "id": "ultra", "label": "AI Ultra", "state": "exhausted",
+                "signedIn": true, "ready": false, "activeSessions": 0, "perAccountCap": 3,
+                "cooldownUntil": F.iso(-120), "cooldownKind": "quota_exhausted",
+                "cooldownReason": "monthly_third_party_allowance_exhausted",
+            ],
+        ]
+        let expiredItems = try F.decode([piGoogleRow(resetsAt: -120, accounts: expiredAccounts)])
+        let expiredDisplay = try XCTUnwrap(LAAUsageCardModel.piGoogleStatus(in: expiredItems, now: now))
+        XCTAssertEqual(expiredDisplay.badgeText, "解除確認中")
+        XCTAssertEqual(expiredDisplay.tone, .caution)
+        XCTAssertNil(expiredDisplay.resetsAt)
+        XCTAssertEqual(expiredDisplay.accounts.first?.stateText, "解除確認中")
+        XCTAssertNil(expiredDisplay.accounts.first?.resetsAt)
+
+        // Older Bridges without provider.pi-google.status return nil cleanly.
+        XCTAssertNil(LAAUsageCardModel.piGoogleStatus(in: try F.multiUltraItems(), now: now))
+    }
 }
 #endif

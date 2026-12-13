@@ -58,6 +58,19 @@ struct LAAUsageItem: Codable, Identifiable {
         let inputTokens: Double?
         let outputTokens: Double?
     }
+    /// Per-account operational status for Pi Google AI Ultra (`provider.pi-google.status`).
+    struct PiGoogleAccount: Codable, Equatable, Identifiable {
+        let id: String
+        let label: String?
+        let state: String?
+        let signedIn: Bool?
+        let ready: Bool?
+        let activeSessions: Int?
+        let perAccountCap: Int?
+        let cooldownUntil: String?
+        let cooldownKind: String?
+        let cooldownReason: String?
+    }
     struct Detail: Codable {
         let windows: [Window]?
         let sourceKind: String?
@@ -96,6 +109,19 @@ struct LAAUsageItem: Codable, Identifiable {
         /// Why an unread AI Ultra (Others) meter is empty, from Bridge's code-owned
         /// allowlist (`flow_terms_pending`, `music_single_session`, ...). Absent from older Bridges.
         var reasonCode: String? = nil
+        /// Pi Google AI Ultra operational pool fields (`provider.pi-google.status`, 2026-12-13).
+        var activeAccount: String? = nil
+        var fallbackProvider: String? = nil
+        var fallbackActive: Bool? = nil
+        var fallbackAvailable: Bool? = nil
+        var activeSessions: Int? = nil
+        var maxConcurrent: Int? = nil
+        var concurrencyCap: Int? = nil
+        var perAccountCap: Int? = nil
+        var availableSlots: Int? = nil
+        var resetsAt: String? = nil
+        var meterAvailable: Bool? = nil
+        var accounts: Lenient<[PiGoogleAccount]>? = nil
     }
     static let fableWindowID = "claude-weekly-scoped-fable"
     static let thirdPartyFiveHourID = "3p-5h"

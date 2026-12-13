@@ -20,6 +20,7 @@ struct LAAUsageProviderMark: View {
         case "claude", "claude-api": return "LAAClaudeMark"
         case "codex": return "LAAOpenAIMark"
         case "deepseek": return "LAADeepSeekMark"
+        case "pi-google": return "LAAPiMark"
         default: return nil
         }
     }

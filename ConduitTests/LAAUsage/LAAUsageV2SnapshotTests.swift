@@ -172,6 +172,63 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
         try captureScreen(state: state, style: .light, name: "v2-usage-accessibility", dynamicTypeSize: .accessibility2)
     }
 
+    func testUsagePiGoogleStatusCardLightAndDark() async throws {
+        let collapsedKey = "laa.usage.collapsedGroups"
+        let savedCollapsed = UserDefaults.standard.object(forKey: collapsedKey)
+        defer { UserDefaults.standard.set(savedCollapsed, forKey: collapsedKey) }
+        UserDefaults.standard.set("", forKey: collapsedKey)
+
+        let exhaustedRow: [String: Any] = [
+            "id": "provider.pi-google.status",
+            "kind": "status",
+            "label": "Pi Google",
+            "value": 0,
+            "unit": "count",
+            "source": "codexbar-usage-proxy",
+            "observedAt": F.iso(-60),
+            "availability": "available",
+            "stale": false,
+            "estimated": false,
+            "expired": false,
+            "detail": [
+                "sourceKind": "pi-google-pool",
+                "status": "exhausted",
+                "reasonCode": "monthly_third_party_allowance_exhausted",
+                "fallbackProvider": "antigravity",
+                "fallbackActive": true,
+                "fallbackAvailable": true,
+                "activeSessions": 0,
+                "maxConcurrent": 6,
+                "concurrencyCap": 0,
+                "perAccountCap": 3,
+                "availableSlots": 0,
+                "resetsAt": F.iso(19 * 86_400),
+                "meterAvailable": false,
+                "freshUntil": F.iso(540),
+                "accounts": [
+                    [
+                        "id": "ultra", "label": "AI Ultra", "state": "exhausted",
+                        "signedIn": true, "ready": false, "activeSessions": 0, "perAccountCap": 3,
+                        "cooldownUntil": F.iso(19 * 86_400), "cooldownKind": "quota_exhausted",
+                        "cooldownReason": "monthly_third_party_allowance_exhausted",
+                    ],
+                    [
+                        "id": "ultra2", "label": "AI Ultra 2", "state": "exhausted",
+                        "signedIn": true, "ready": false, "activeSessions": 0, "perAccountCap": 3,
+                        "cooldownUntil": F.iso(19 * 86_400), "cooldownKind": "quota_exhausted",
+                        "cooldownReason": "monthly_third_party_allowance_exhausted",
+                    ],
+                ],
+            ],
+        ]
+        let items = try F.multiUltraItems() + F.decode([exhaustedRow])
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let state = LAAUsageState(widgetStore: nil)
+            await state.refreshUsage({ items }, now: { self.now })
+            try captureScreen(state: state, style: style, name: "after-usage-pi-google-\(style == .dark ? "dark" : "light")")
+        }
+    }
+
     func testUsageOnHoldCollapsedAndExpandedLightAndDark() async throws {
         let key = "laa.usage.expandedGroups"
         let saved = UserDefaults.standard.object(forKey: key)
