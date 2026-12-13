@@ -722,6 +722,334 @@ final class ComposerPasteTextViewTests: XCTestCase {
         }
     }
 
+    private final class HostedComposerModel: ObservableObject {
+        @Published var text = "draft message"
+        @Published var isFocused = false
+        @Published var measuredHeight: CGFloat = 44
+        @Published var enabled = true
+        @Published var programmaticRevision: UInt64 = 0
+        let editorIdentity = UUID()
+        var onFocusWrite: ((Bool, [String]) -> Void)?
+    }
+
+    private struct HostedComposerView: View {
+        @ObservedObject var model: HostedComposerModel
+        var body: some View {
+            ComposerPasteTextView(
+                text: $model.text,
+                isFocused: Binding(
+                    get: { model.isFocused },
+                    set: { value in
+                        model.onFocusWrite?(value, Thread.callStackSymbols)
+                        model.isFocused = value
+                    }
+                ),
+                measuredHeight: $model.measuredHeight,
+                enabled: model.enabled,
+                onPastedImage: { _ in },
+                onPastedImageError: { _ in },
+                editorIdentity: model.editorIdentity,
+                programmaticRevision: model.programmaticRevision
+            )
+            .frame(width: 320, height: 44)
+        }
+    }
+
+    private func findSubview<T: UIView>(of type: T.Type, in root: UIView) -> T? {
+        if let match = root as? T { return match }
+        for child in root.subviews {
+            if let match = findSubview(of: type, in: child) { return match }
+        }
+        return nil
+    }
+
+    private func pumpMainRunLoop(seconds: TimeInterval = 0.05) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    /// Hosted UIKit/SwiftUI proof of the 2612131145 send-time watchdog path:
+    /// disabling an already-focused ComposerPasteTextView must not resign first
+    /// responder or write SwiftUI focus state synchronously inside updateUIView.
+    func testDisablingFocusedComposerDoesNotResignSynchronouslyInsideUpdateUIView() throws {
+        let model = HostedComposerModel()
+        let host = UIHostingController(rootView: HostedComposerView(model: model))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        pumpMainRunLoop()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let textView = try XCTUnwrap(findSubview(of: ImagePasteTextView.self, in: host.view))
+        XCTAssertTrue(textView.becomeFirstResponder(), "Hosted text view must become first responder")
+        pumpMainRunLoop()
+        XCTAssertTrue(textView.isFirstResponder)
+        XCTAssertTrue(textView.isEditable)
+        XCTAssertTrue(model.isFocused)
+
+        var endEditingStacks: [[String]] = []
+        var focusWriteStacks: [(Bool, [String])] = []
+        let token = NotificationCenter.default.addObserver(
+            forName: UITextView.textDidEndEditingNotification,
+            object: textView,
+            queue: nil
+        ) { _ in
+            endEditingStacks.append(Thread.callStackSymbols)
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        model.onFocusWrite = { value, stack in
+            focusWriteStacks.append((value, stack))
+        }
+
+        // Trigger the exact LAAChatProjectView send-lock transition: enabled true -> false.
+        model.enabled = false
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let resignedDuringUpdate = endEditingStacks.contains { stack in
+            stack.contains { $0.contains("ComposerPasteTextView") && $0.contains("updateUIView") }
+        }
+        let focusMutatedDuringUpdate = focusWriteStacks.contains { _, stack in
+            stack.contains { $0.contains("ComposerPasteTextView") && $0.contains("updateUIView") }
+        }
+        XCTAssertFalse(
+            resignedDuringUpdate,
+            "UITextView.isEditable=false resigned first responder synchronously inside updateUIView: \(endEditingStacks.first?.prefix(12).joined(separator: " | ") ?? "")"
+        )
+        XCTAssertFalse(
+            focusMutatedDuringUpdate,
+            "SwiftUI isFocused binding was mutated synchronously inside updateUIView"
+        )
+        XCTAssertEqual(endEditingStacks.count, 0, "Resignation must wait until after the SwiftUI update pass")
+
+        // On the next main-queue turn (outside updateUIView), the composer finishes disabling cleanly.
+        pumpMainRunLoop(seconds: 0.1)
+        XCTAssertFalse(textView.isFirstResponder)
+        XCTAssertFalse(textView.isEditable)
+        XCTAssertFalse(model.isFocused)
+    }
+
+    func testRapidDisableThenReenableHonorsLatestActiveStateWithoutDroppingFocus() throws {
+        let model = HostedComposerModel()
+        let host = UIHostingController(rootView: HostedComposerView(model: model))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        pumpMainRunLoop()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let textView = try XCTUnwrap(findSubview(of: ImagePasteTextView.self, in: host.view))
+        XCTAssertTrue(textView.becomeFirstResponder())
+        pumpMainRunLoop()
+        XCTAssertTrue(textView.isFirstResponder)
+
+        var endEditingCount = 0
+        let token = NotificationCenter.default.addObserver(
+            forName: UITextView.textDidEndEditingNotification,
+            object: textView,
+            queue: nil
+        ) { _ in
+            endEditingCount += 1
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        // Toggle enabled false -> true before the deferred async turn fires.
+        model.enabled = false
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        model.enabled = true
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        pumpMainRunLoop(seconds: 0.1)
+        XCTAssertEqual(endEditingCount, 0, "Latest active state (enabled=true) must win without spurious resign")
+        XCTAssertTrue(textView.isEditable)
+        XCTAssertTrue(textView.isFirstResponder)
+        XCTAssertTrue(model.isFocused)
+    }
+
+    private final class ToggleableHostModel: ObservableObject {
+        @Published var shown = true
+        @Published var text = "turn 1"
+        @Published var isFocused = false
+        @Published var measuredHeight: CGFloat = 44
+        @Published var enabled = true
+        @Published var canSubmitFromReturn = true
+        @Published var programmaticRevision: UInt64 = 0
+        var editorIdentity = UUID()
+        var submitCount = 0
+    }
+
+    private struct ToggleableHostView: View {
+        @ObservedObject var model: ToggleableHostModel
+        var body: some View {
+            if model.shown {
+                ComposerPasteTextView(
+                    text: $model.text,
+                    isFocused: $model.isFocused,
+                    measuredHeight: $model.measuredHeight,
+                    enabled: model.enabled,
+                    onPastedImage: { _ in },
+                    onPastedImageError: { _ in },
+                    editorIdentity: model.editorIdentity,
+                    programmaticRevision: model.programmaticRevision,
+                    returnKeySends: true,
+                    canSubmitFromReturn: model.canSubmitFromReturn,
+                    onSubmitFromReturn: {
+                        model.submitCount += 1
+                        return true
+                    }
+                )
+                .frame(width: 320, height: 44)
+            } else {
+                Color.clear.frame(width: 320, height: 44)
+            }
+        }
+    }
+
+    func testImmediateDismissReopenAndRepeatedFocusedSendsNeverResignInUpdateOrStall() throws {
+        let started = Date()
+        let model = ToggleableHostModel()
+        let host = UIHostingController(rootView: ToggleableHostView(model: model))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        pumpMainRunLoop()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        for cycle in 1...3 {
+            let textView = try XCTUnwrap(findSubview(of: ImagePasteTextView.self, in: host.view))
+            XCTAssertTrue(textView.becomeFirstResponder())
+            pumpMainRunLoop()
+            XCTAssertTrue(textView.isFirstResponder)
+
+            var syncResignInUpdateOrDismantle = false
+            let token = NotificationCenter.default.addObserver(
+                forName: UITextView.textDidEndEditingNotification,
+                object: textView,
+                queue: nil
+            ) { _ in
+                let stack = Thread.callStackSymbols
+                if stack.contains(where: {
+                    $0.contains("ComposerPasteTextView") && ($0.contains("updateUIView") || $0.contains("dismantleUIView"))
+                }) {
+                    syncResignInUpdateOrDismantle = true
+                }
+            }
+
+            // Simulate send lock immediately followed by screen dismissal on cycle 1,
+            // and repeated send-unlock cycles on cycles 2 and 3.
+            model.enabled = false
+            model.canSubmitFromReturn = false
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+
+            if cycle == 1 {
+                model.shown = false
+                host.view.setNeedsLayout()
+                host.view.layoutIfNeeded()
+                pumpMainRunLoop(seconds: 0.08)
+                XCTAssertFalse(syncResignInUpdateOrDismantle)
+
+                model.editorIdentity = UUID()
+                model.enabled = true
+                model.canSubmitFromReturn = true
+                model.text = "turn 2"
+                model.shown = true
+                host.view.setNeedsLayout()
+                host.view.layoutIfNeeded()
+                pumpMainRunLoop(seconds: 0.08)
+            } else {
+                pumpMainRunLoop(seconds: 0.08)
+                XCTAssertFalse(textView.isEditable)
+                XCTAssertFalse(textView.isFirstResponder)
+
+                model.enabled = true
+                model.canSubmitFromReturn = true
+                model.text = "turn \(cycle + 1)"
+                model.programmaticRevision &+= 1
+                host.view.setNeedsLayout()
+                host.view.layoutIfNeeded()
+                pumpMainRunLoop(seconds: 0.08)
+                XCTAssertTrue(textView.isEditable)
+            }
+            NotificationCenter.default.removeObserver(token)
+            XCTAssertFalse(syncResignInUpdateOrDismantle)
+        }
+
+        XCTAssertLessThan(Date().timeIntervalSince(started), 4.0, "Repeated sends and dismissal must remain responsive well below the 5s watchdog")
+    }
+
+    func testSubmissionEligibilityRemainsIndependentOfDeferredUIKitEditability() throws {
+        let model = ToggleableHostModel()
+        model.enabled = false
+        model.canSubmitFromReturn = false
+        let host = UIHostingController(rootView: ToggleableHostView(model: model))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        pumpMainRunLoop()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let textView = try XCTUnwrap(findSubview(of: ImagePasteTextView.self, in: host.view))
+        XCTAssertFalse(textView.isEditable)
+
+        // Flip enabled + canSubmitFromReturn to true, run updateUIView, and assert submission
+        // eligibility before the deferred UIKit editability sync runs.
+        model.enabled = true
+        model.canSubmitFromReturn = true
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        XCTAssertFalse(textView.isEditable, "Editability flip is deferred to the next main-queue turn")
+        XCTAssertTrue(textView.canSubmitFromReturn, "Submission eligibility updates synchronously")
+        XCTAssertTrue(textView.handleReturnKeyPress(shiftPressed: false))
+        XCTAssertEqual(model.submitCount, 1)
+
+        pumpMainRunLoop(seconds: 0.08)
+        XCTAssertTrue(textView.isEditable)
+    }
+
+    func testDisabledCoordinatorAllowsActiveMarkedTextCommitWhileBlockingPlainEdits() {
+        var value = "にほん"
+        let view = ComposerPasteTextView(
+            text: Binding(get: { value }, set: { value = $0 }),
+            isFocused: .constant(true),
+            measuredHeight: .constant(44),
+            enabled: false,
+            onPastedImage: { _ in },
+            onPastedImageError: { _ in },
+            editorIdentity: UUID()
+        )
+        let coordinator = ComposerPasteTextView.Coordinator(view)
+        let textView = ImagePasteTextView()
+        textView.text = "plain"
+        XCTAssertFalse(coordinator.textView(textView, shouldChangeTextIn: NSRange(location: 5, length: 0), replacementText: "!"))
+
+        textView.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0))
+        XCTAssertNotNil(textView.markedTextRange)
+        XCTAssertTrue(
+            coordinator.textView(textView, shouldChangeTextIn: NSRange(location: 0, length: 3), replacementText: "日本"),
+            "Active IME composition must not be dropped while editability disable is deferred"
+        )
+    }
+
     private func encodedImageData(_ image: UIImage, type: UTType) -> Data? {
         guard let cgImage = image.cgImage else { return nil }
         let data = NSMutableData()

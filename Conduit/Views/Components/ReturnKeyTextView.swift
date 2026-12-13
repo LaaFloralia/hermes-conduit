@@ -281,6 +281,7 @@ struct ReturnKeyTextEditor: UIViewRepresentable {
     func makeUIView(context: Context) -> ReturnKeyTextView {
         let view = ReturnKeyTextView()
         view.delegate = context.coordinator
+        view.isEditable = enabled
         view.font = ChatTypography.inputFont(for: view.traitCollection, size: inputTextSize)
         view.adjustsFontForContentSizeCategory = false
         view.backgroundColor = .clear
@@ -300,26 +301,21 @@ struct ReturnKeyTextEditor: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ReturnKeyTextView, context: Context) {
+        context.coordinator.isUpdatingUIView = true
+        defer { context.coordinator.isUpdatingUIView = false }
         context.coordinator.parent = self
+        context.coordinator.isActive = true
         context.coordinator.apply(text: text, to: uiView, hasMarkedText: uiView.markedTextRange != nil)
         configure(uiView, context: context)
-        if isFocused, !uiView.isFirstResponder, uiView.window != nil {
-            DispatchQueue.main.async { uiView.becomeFirstResponder() }
-        }
-        if !isFocused, uiView.isFirstResponder {
-            DispatchQueue.main.async { _ = uiView.resignFirstResponder() }
-        }
+        context.coordinator.scheduleFocusSync(on: uiView)
     }
 
     static func dismantleUIView(_ uiView: ReturnKeyTextView, coordinator: Coordinator) {
-        uiView.delegate = nil
-        uiView.onSubmitFromReturn = nil
-        uiView.canSubmitFromReturn = false
+        coordinator.deactivate(textView: uiView)
     }
 
     private func configure(_ view: ReturnKeyTextView, context: Context) {
         updateTypography(view)
-        if view.isEditable != enabled { view.isEditable = enabled }
         view.accessibilityLabel = accessibilityLabel
         view.accessibilityIdentifier = accessibilityIdentifier
         view.returnKeySends = returnKeySends
@@ -348,19 +344,28 @@ struct ReturnKeyTextEditor: UIViewRepresentable {
         let lines = max(1, Int(((fitting - insets) / font.lineHeight).rounded()))
         if context.coordinator.measuredLines != lines {
             context.coordinator.measuredLines = lines
-            DispatchQueue.main.async { context.coordinator.parent.onMeasuredLines?(lines) }
+            let coordinator = context.coordinator
+            DispatchQueue.main.async { [weak coordinator] in
+                guard let coordinator, coordinator.isActive else { return }
+                coordinator.parent.onMeasuredLines?(lines)
+            }
         }
 #endif
         let cap = ceil(font.lineHeight * CGFloat(maxLines) + insets)
         let scrolls = fitting > cap
         if uiView.isScrollEnabled != scrolls {
-            DispatchQueue.main.async { uiView.isScrollEnabled = scrolls }
+            DispatchQueue.main.async { [weak uiView] in
+                uiView?.isScrollEnabled = scrolls
+            }
         }
         return CGSize(width: width, height: max(minimum, min(ceil(fitting), cap)))
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ReturnKeyTextEditor
+        var isActive = true
+        var isUpdatingUIView = false
+        private var focusSyncScheduled = false
 #if LAA_BUILD
         var measuredLines = 0
 #endif
@@ -378,6 +383,73 @@ struct ReturnKeyTextEditor: UIViewRepresentable {
         init(_ parent: ReturnKeyTextEditor) {
             self.parent = parent
             self.appliedRevision = parent.programmaticRevision
+        }
+
+        func scheduleFocusSync(on textView: UITextView) {
+            let desiredEnabled = parent.enabled
+            let desiredFocus = desiredEnabled && parent.isFocused
+            let needsEditability = textView.isEditable != desiredEnabled
+            let needsFocus = desiredFocus != textView.isFirstResponder
+            guard !focusSyncScheduled, needsEditability || needsFocus else { return }
+            focusSyncScheduled = true
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self else { return }
+                self.focusSyncScheduled = false
+                guard self.isActive, let textView else { return }
+                let latestEnabled = self.parent.enabled
+                if !latestEnabled {
+                    if textView.isFirstResponder {
+                        _ = textView.resignFirstResponder()
+                    }
+                    guard self.isActive else { return }
+                    if self.parent.enabled {
+                        self.scheduleFocusSync(on: textView)
+                        return
+                    }
+                    if textView.isEditable {
+                        textView.isEditable = false
+                        textView.invalidateIntrinsicContentSize()
+                    }
+                    if !textView.isFirstResponder, self.parent.isFocused {
+                        self.parent.isFocused = false
+                    }
+                    return
+                }
+                if !textView.isEditable {
+                    textView.isEditable = true
+                    textView.invalidateIntrinsicContentSize()
+                }
+                if self.parent.isFocused {
+                    if !textView.isFirstResponder, textView.window != nil {
+                        _ = textView.becomeFirstResponder()
+                    }
+                } else if textView.isFirstResponder {
+                    _ = textView.resignFirstResponder()
+                }
+            }
+        }
+
+        func deactivate(textView: ReturnKeyTextView) {
+            isActive = false
+            isUpdatingUIView = false
+            focusSyncScheduled = false
+            pendingText = nil
+            pendingRevision = nil
+            textView.delegate = nil
+            textView.onSubmitFromReturn = nil
+            textView.canSubmitFromReturn = false
+            if textView.isFirstResponder {
+                DispatchQueue.main.async { [weak textView] in
+                    guard let textView, textView.isFirstResponder else { return }
+                    _ = textView.resignFirstResponder()
+                }
+            }
+        }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard isActive else { return false }
+            if parent.enabled { return true }
+            return textView.markedTextRange != nil
         }
 
         /// A change made elsewhere (dictation, a quote, a mention, a send
@@ -417,10 +489,12 @@ struct ReturnKeyTextEditor: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            guard isActive else { return }
             textDidChange(in: textView, hasMarkedText: textView.markedTextRange != nil)
         }
 
         func textDidChange(in textView: UITextView, hasMarkedText: Bool) {
+            guard isActive else { return }
 #if LAA_BUILD
             defer { parent.onCompositionChanged?(hasMarkedText) }
 #endif
@@ -442,14 +516,36 @@ struct ReturnKeyTextEditor: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
-            if !parent.isFocused { parent.isFocused = true }
+            guard isActive else { return }
+            publishFocus(true, for: textView)
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
-            if parent.isFocused { parent.isFocused = false }
+            guard isActive else { return }
+            publishFocus(false, for: textView)
 #if LAA_BUILD
-            parent.onCompositionChanged?(false)
+            if isUpdatingUIView {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.isActive else { return }
+                    self.parent.onCompositionChanged?(false)
+                }
+            } else {
+                parent.onCompositionChanged?(false)
+            }
 #endif
+        }
+
+        private func publishFocus(_ focused: Bool, for textView: UITextView) {
+            guard parent.isFocused != focused else { return }
+            if isUpdatingUIView {
+                DispatchQueue.main.async { [weak self, weak textView] in
+                    guard let self, self.isActive, let textView else { return }
+                    let liveFocus = textView.isFirstResponder
+                    if self.parent.isFocused != liveFocus { self.parent.isFocused = liveFocus }
+                }
+                return
+            }
+            parent.isFocused = focused
         }
     }
 }
