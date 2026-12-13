@@ -19,6 +19,7 @@ struct LAAChatsContent: View {
     /// Legacy hosted rooms are no longer listed; kept for older callers.
     var openRoom: (GroupRoom) -> Void = { _ in }
     var openGroup: (LAAGroup) -> Void = { _ in }
+    var deleteGroup: ((LAAGroup) -> Void)? = nil
     var projects: [LAAChatProject] = []
     var ultra1Status: LAAUltraAccountStatus? = nil
     var openProject: (LAAChatProject) -> Void = { _ in }
@@ -37,6 +38,7 @@ struct LAAChatsContent: View {
     @State private var showSearch = false
     @State private var showingStaffModels = false
     @State private var hoveredRow: String?
+    @State private var openGroupSwipe: String?
     @FocusState private var searchFocused: Bool
     @FocusState private var focusedRow: String?
 
@@ -261,13 +263,30 @@ struct LAAChatsContent: View {
                 VStack(spacing: 0) {
                     ForEach(groups) { row in
                         let id = LAAChatsRowID.group(row.id)
-                        Button { openGroup(row.group) } label: {
-                            rowInsets(LAAGroupListRow(row: row, selected: isSelected(id), desktop: selection != nil))
+                        let label = rowInsets(LAAGroupListRow(row: row, selected: isSelected(id), desktop: selection != nil))
+                        Group {
+                            if row.group.deletable, let deleteGroup {
+                                // This is a ScrollView, not a List. Even a full swipe only asks.
+                                LAAWorkSwipeRow(id: row.id, openID: $openGroupSwipe,
+                                    leading: .init(title: "開く", systemImage: "bubble.left", tint: LAAColor.link) { openGroup(row.group) },
+                                    trailing: .init(title: "削除", systemImage: "trash", tint: LAAColor.attention,
+                                                    identifier: "laa.chats.group.delete.\(row.id)") { deleteGroup(row.group) },
+                                    rowBackground: LAAColor.background, onOpen: { openGroup(row.group) }) {
+                                        label.background { rowChrome(id) }
+                                    }
+                                    .contextMenu {
+                                        Button(role: .destructive) { deleteGroup(row.group) } label: {
+                                            Label(LAACopy.Groups.delete, systemImage: "trash")
+                                        }
+                                    }
+                            } else {
+                                Button { openGroup(row.group) } label: { label }
+                                    .buttonStyle(LAAListRowStyle())
+                                    .background { rowChrome(id) }
+                            }
                         }
-                        .buttonStyle(LAAListRowStyle())
                         .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
                         .accessibilityIdentifier("laa.chats.group.\(row.id)")
-                        .background { rowChrome(id) }
                         .focused($focusedRow, equals: id)
                         .onHover(perform: hover(id))
                         .padding(.horizontal, -columnInset)
@@ -358,15 +377,7 @@ struct LAAChatsContent: View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
                 sectionHeader(LAACopy.chatsProjects)
-                Text(verbatim: LAAChatProjectCopy.sectionCaption)
-                    .laaTextStyle(.note)
-                    .foregroundStyle(LAAColor.secondaryText)
                 Spacer(minLength: 0)
-                if let ultra1 = ultra1Status, let badge = ultra1.compactBadgeText {
-                    Text(verbatim: badge)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(ultra1.preLimitReached ? LAAColor.caution : LAAColor.secondaryText)
-                }
                 if let newProject {
                     Button(action: newProject) {
                         Image(systemName: "plus")
@@ -379,6 +390,9 @@ struct LAAChatsContent: View {
                     .accessibilityLabel(Text(verbatim: LAACopy.chatsNewProject))
                     .accessibilityIdentifier("laa.chatProject.new")
                 }
+            }
+            if let ultra1Status, selection?.projectID == nil {
+                LAAChatProjectUsage(status: ultra1Status)
             }
             if filteredProjects.isEmpty {
                 note(LAACopy.chatsNoProjects)

@@ -69,7 +69,7 @@ final class LAAChatProjectTests: XCTestCase {
         }
 
         func create(name: String, instructions: String, surface: LAAChatProject.Surface,
-                    model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProjectDetailPayload {
+                    model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool) async throws -> LAAChatProjectDetailPayload {
             let p = LAAChatProject(
                 id: "cp_test1",
                 name: name,
@@ -90,10 +90,11 @@ final class LAAChatProjectTests: XCTestCase {
         }
 
         func update(id: String, name: String?, instructions: String?, surface: LAAChatProject.Surface?,
-                    model: LAAChatProject.Model?, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProjectDetailPayload {
+                    model: LAAChatProject.Model?, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool?) async throws -> LAAChatProjectDetailPayload {
             guard let idx = projects.firstIndex(where: { $0.id == id }) else {
                 throw LAAChatProjectError.server("not found")
             }
+            if let autoRoute { projects[idx].autoRoute = autoRoute }
             if let name { projects[idx].name = name }
             if let instructions { projects[idx].instructions = instructions }
             if let surface {
@@ -109,8 +110,12 @@ final class LAAChatProjectTests: XCTestCase {
             projects.removeAll { $0.id == id }
         }
 
+        private(set) var sendCalls = 0
+
         func sendMessage(id: String, text: String, surface: LAAChatProject.Surface,
-                         model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProjectDetailPayload {
+                         model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool) async throws -> LAAChatProjectDetailPayload {
+            sendCalls += 1
+            await Task.yield()
             if let err = blockNextSendError {
                 blockNextSendError = nil
                 throw err
@@ -218,6 +223,34 @@ final class LAAChatProjectTests: XCTestCase {
         } catch {
             XCTFail("Unexpected error: \(error)")
         }
+    }
+
+    func testSimultaneousSendAcrossViewsQueuesOnlyOnce() async throws {
+        let transport = MockTransport()
+        let store = LAAChatProjectStore(transport: transport, cacheURL: nil)
+        await store.refresh()
+        async let first = store.sendMessage(id: "instant", text: "Example", surface: .chat, model: .neon, thinking: .standard)
+        async let second = store.sendMessage(id: "instant", text: "Example", surface: .chat, model: .neon, thinking: .standard)
+        let a = try? await first
+        let b = try? await second
+        let calls = await transport.sendCalls
+        XCTAssertEqual([a, b].compactMap { $0 }.count, 1)
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testAutoLabelsAndDraftIsolation() async throws {
+        XCTAssertEqual(LAAChatProject.ThinkingLevel.allCases.map(\.title), ["High", "Medium", "Low"])
+        XCTAssertEqual(LAAChatProject.ThinkingLevel.standard.rawValue, "standard")
+        XCTAssertEqual(LAAChatProject.routeLabel(.chat, .neon, .standard, "d1"), "Auto · Chat · 4 Neon · Medium")
+        XCTAssertEqual(LAAChatProject.routeLabel(.task, .carbon, .high, "rules"), "Auto (Rules) · Task VM · 4 Carbon")
+        let store = LAAChatProjectStore(transport: MockTransport(), cacheURL: nil)
+        await store.refresh()
+        store.setDraft("research", for: "instant")
+        let saved = try await store.update(id: "instant", autoRoute: true)
+        XCTAssertEqual(saved.modeSummary, "Auto")
+        XCTAssertEqual(saved.model, .carbon)
+        XCTAssertEqual(store.draft(for: "starter_sandbox"), "")
+        XCTAssertEqual(store.draft(for: "instant"), "research")
     }
 
     func testSelectionAndSearchIncludeProjects() {

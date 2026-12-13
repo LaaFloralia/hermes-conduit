@@ -191,7 +191,8 @@ struct LAAWorkSessionLauncher: View {
                 restoreModel()
             }
             // A connector may have recovered since the Work tab prefetched its catalog.
-            let refreshAvailability = options?.profiles.contains { $0.available == false && ["dots", "pi-colab-llm"].contains($0.provider) } == true
+            let refreshAvailability = options?.profiles.contains { $0.provider == "dots" && $0.available != false } != true
+                || options?.profiles.contains { $0.provider == "pi-colab-llm" && $0.available == false } == true
             async let refreshed = try? LAAWorkOptionsStore.read(bridge, force: refreshAvailability)
             if let loaded: [LAAWorkProject] = try? await LAAWorkPaging.all(bridge, "/v1/projects"),
                !Task.isCancelled, device == paired { projects = loaded }
@@ -201,6 +202,7 @@ struct LAAWorkSessionLauncher: View {
             let keepPersistent = usesPersistent
             let keepFast = fast
             if let configuration { options = configuration }
+            // Revalidate the latest manual pick, including any changed billing or data constraints.
             restoreModel()
             if previous == profile, selected?.supportsPersistent == true {
                 persistent = keepPersistent

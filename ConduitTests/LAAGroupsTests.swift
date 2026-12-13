@@ -4,6 +4,14 @@ import XCTest
 
 @MainActor
 final class LAAGroupsTests: XCTestCase {
+    func testDeletionProtectsBothBuiltInsEvenWithCustomKind() {
+        for id in [LAAGroup.allStaffID, LAAGroup.routinesID] {
+            let row = LAAGroup(id: id, kind: .custom, name: "Alias", members: ["laa-cfo"],
+                               main: "laa-cfo", context: "", sessionID: "session")
+            XCTAssertFalse(row.deletable)
+        }
+    }
+
     private func wire(_ groups: [[String: Any]], direct: [String: String] = ["laa-monet": "s-direct"]) -> AnyCodable {
         AnyCodable.from(["groups": groups, "direct": direct])
     }
