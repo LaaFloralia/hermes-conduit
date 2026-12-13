@@ -212,7 +212,7 @@ export function advisorRepair(error) {
 
 // The brief of one implementation session: task, inputs, owned files, done
 // condition, verification and return format (hq/tools/PERSONAL-AGENT.md fields).
-export function packageTask({ pkg, design, requirement, decisions = [], knownFailures = [], config = null, claudeMax }) {
+export function packageTask({ pkg, design, requirement, decisions = [], knownFailures = [], candidates = [], config = null, claudeMax }) {
   const claudeMaxActive = typeof claudeMax === 'boolean'
     ? claudeMax
     : (typeof config?.claudeMax === 'boolean' ? config.claudeMax : claudeMaxEnabledFromFile());
@@ -231,7 +231,8 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
     design?.summary ? `- Design summary: ${design.summary}` : null,
     synthesisLines ? `- Staff triage (follow Adopted/Modified; do NOT re-introduce Rejected scope):\n${synthesisLines}` : null,
     pkg.repo ? `- Repository: ${pkg.repo} (use this absolute path; the working directory is /Users/laa)` : null,
-    pkg.after?.length ? `- Depends on packages already verified: ${pkg.after.join(', ')}` : null,
+    pkg.after?.length ? `- ${candidates.length ? 'Dependencies' : 'Depends on packages already verified'}: ${pkg.after.join(', ')}` : null,
+    candidates.length ? `- Isolated inputs (not verified delivery): ${candidates.map(({ id, hash }) => `${id}@${hash}`).join(', ')}. Confirm each exact artifact before integrating. Check every acceptance item and surface against the final result.` : null,
     answered ? `- Decisions already made:\n${answered}` : null,
     knownBlock ? `\n${knownBlock}` : null,
     '',
@@ -395,6 +396,8 @@ export function verifyPrompt({ event, packet, multiStage = null }) {
     `SESSION: ${packet.session?.id ?? event.sessionId} "${clip(packet.title, 120)}" phase=${packet.session?.phase ?? packet.phase ?? '?'} origin=${event.origin ?? '?'}`,
     packet.requirement ? `REQUIREMENT: ${packet.requirement.id} ${clip(packet.requirement.title, 300)}` : 'REQUIREMENT: (none linked)',
     packet.package ? `PACKAGE: ${packet.package.id} — done condition: ${clip(packet.package.completion, 600)} — rework so far: ${packet.package.rework}` : null,
+    packet.integrationTarget ? `CANDIDATE: ${packet.integrationTarget} handles integration. For an independently checked isolated candidate only, use {"verdict":"candidate_ready","note":"<Japanese>","stages":{...}}. No acceptance or report. Supply all three stages, including observed stage2 evidence with the candidate hash first. This is not final verification.` : null,
+    packet.candidateInputs?.length ? `INTEGRATION: Verify actual integration and every acceptance item and surface. Include each exact input identifier in stages.stage2.checkedItems: ${packet.candidateInputs.map(({ id, hash }) => `${id}@${hash}`).join(', ')}. No candidate-only verdict for final delivery.` : null,
     packet.verification?.state === 'sibling_scope'
       ? 'GATE NOTE (sibling_scope): Other packages of this requirement are still open, so mechanical failures on requirement-wide checks may belong to sibling packages. Judge this package against its own completion condition rather than failing it for sibling items.'
       : null,
@@ -417,7 +420,7 @@ export function verifyPrompt({ event, packet, multiStage = null }) {
     'Answer by running exactly one command with a JSON file:',
     `  laa-bridge monet ack ${event.id} --verdict-file <path>`,
     'VERDICT JSON',
-    '{"verdict": "verified | rework | needs_owner | not_mine | noted",',
+    `{"verdict": "verified | rework | needs_owner${packet.integrationTarget ? ' | candidate_ready' : ''}${packet.packageCheckFor ? '' : ' | not_mine | noted'}",`,
     ' "acceptance": [{"id": "a1", "status": "passed | failed", "note": "一行・200字以内"}],',
     ' "note": "一行・200字以内・日本語（要件の確認メモになる）",',
     ' "followup": "rework の時だけ: セッションへ送る具体的な直し（English可）",',
@@ -426,6 +429,6 @@ export function verifyPrompt({ event, packet, multiStage = null }) {
     '- verified: every acceptance item is listed as passed and you checked CHANGED/VERIFIED against the real thing. "note" is required.',
     '- rework: something concrete is wrong or unchecked; "followup" is required. After the rework limit the Bridge raises a 【任せられる】 decision instead.',
     '- needs_owner: ONLY for the four owner-only kinds — marked 【必ず社長：本人の物理操作】, 【必ず社長：本人認証】, 【必ず社長：実口座の売買開始】 or 【必ず社長：最終採用】 — or for a new billing/contract/external publish/irreversible deletion action marked with its kind; "decision" is required. For every other choice (design, technical or audio-source selection, parameters, verification start, implementation approach), decide yourself and choose verified or rework instead of raising a board item.',
-    '- not_mine / noted: nothing to verify (not a requirement of yours, or information only).',
+    packet.packageCheckFor ? '- This is a package recheck. Note-only verdicts do not resolve it.' : '- not_mine / noted: nothing to verify (not a requirement of yours, or information only).',
   ].join('\n');
 }

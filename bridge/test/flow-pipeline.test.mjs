@@ -123,6 +123,62 @@ function harness(t, { config: over = {}, claudeMax, staff = null, reporterFails 
 }
 const verified = (ids, note = '実物と照合して確認') => ({ verdict: 'verified', note, acceptance: ids.map((id) => ({ id, status: 'passed', note: '確認済み' })) });
 
+test('isolated candidate releases only its integration dependency; actual acceptance remains mandatory', async (t) => {
+  const h = harness(t);
+  const { flow } = await h.start({ size: 'M', dryStaff: true });
+  await h.settle();
+  h.returns(h.flows.get(flow.id).advisor.sessionId, designReply());
+  await h.settle(); await h.settle();
+  const initial = h.flows.get(flow.id).packages[0];
+  h.returns(initial.sessionId, SLIP);
+  const [turn] = (await h.pipeline.claim({ caller: MONET })).events;
+  assert.equal(turn.packet.integrationTarget, 'wp2');
+  assert.match(turn.prompt, /candidate_ready/);
+  const vote = { verdict: 'candidate_ready', note: '候補の変更と試験結果を照合', stages: {
+    stage1: { status: 'passed', command: 'node --test', evidence: '3/3' },
+    stage2: { status: 'passed', basis: 'observed', checkedItems: ['wp1'], evidence: 'candidate abc1234: inspected the API response and tests' },
+    stage3: { status: 'passed', verifierRoute: 'pi-gpt-6.3-astra-max' },
+  } };
+  await assert.rejects(h.pipeline.applyVerdict(turn.id, vote), { code: 'candidate_not_transferable' });
+  await assert.rejects(h.pipeline.applyVerdict(turn.id, { ...vote, acceptance: [] }, { caller: MONET }), { code: 'verdict_invalid' });
+  await assert.rejects(h.pipeline.applyVerdict(turn.id, { ...vote, stages: {} }, { caller: MONET }), { code: 'candidate_evidence_required' });
+  if (initial.profile.includes('astra')) vote.stages.stage3.verifierRoute = 'pi-neon-high';
+  const handoff = await h.pipeline.applyVerdict(turn.id, vote, { caller: MONET });
+  assert.equal(handoff.applied, 'candidate_ready');
+  assert.equal(h.requirementsOf()[0].status, 'in_progress');
+  assert.ok(h.requirementsOf()[0].acceptance.every((a) => a.status === 'open'));
+  assert.equal(h.calls.reports.length, 0);
+  const [first, last] = h.flows.get(flow.id).packages;
+  assert.equal(first.state, 'returned');
+  assert.equal(last.state, 'running');
+  h.returns(last.sessionId, SLIP);
+  const [end] = (await h.pipeline.claim({ caller: MONET })).events;
+  assert.equal(end.packet.candidateInputs[0].id, first.id);
+  assert.equal(end.packet.candidateInputs[0].hash, 'abc1234');
+  assert.match(last.task.prompt, /wp1@abc1234/);
+  assert.doesNotMatch(last.task.prompt, /inspected the API response|already verified/);
+  assert.match(end.prompt, /wp1@abc1234/);
+  assert.doesNotMatch(end.prompt, /candidate_ready/);
+  await assert.rejects(h.pipeline.applyVerdict(end.id, vote, { caller: MONET }), { code: 'candidate_not_transferable' });
+  const integrated = { ...verified(['a1', 'a2']), stages: structuredClone(vote.stages) };
+  integrated.stages.stage3.verifierRoute = last.profile.includes('astra') ? 'pi-neon-high' : 'pi-gpt-6.3-astra-max';
+  integrated.stages.stage2.evidence = 'observed the integrated API count in the list header';
+  await assert.rejects(h.pipeline.applyVerdict(end.id, integrated, { caller: MONET }), { code: 'candidate_inputs_unchecked' });
+  integrated.stages.stage2.checkedItems = ['wp1@abc1234', 'count in header'];
+  await assert.rejects(h.pipeline.applyVerdict(end.id, { ...integrated, ...verified(['a1']) }, { caller: MONET }), { code: 'acceptance_open' });
+  h.rows.get(first.sessionId).favorite = true;
+  await assert.rejects(h.pipeline.applyVerdict(end.id, integrated, { caller: MONET }), { code: 'candidate_changed' });
+  h.rows.get(first.sessionId).favorite = false;
+  h.rows.get(last.sessionId).paused = true;
+  await assert.rejects(h.pipeline.applyVerdict(end.id, integrated, { caller: MONET }), { code: 'candidate_changed' });
+  h.rows.get(last.sessionId).paused = false;
+  assert.equal(h.requirementsOf()[0].status, 'in_progress');
+  await h.pipeline.applyVerdict(end.id, integrated, { caller: MONET });
+  assert.equal(h.requirementsOf()[0].status, 'completed');
+  assert.equal(h.flows.get(flow.id).packages[0].integratedBy, last.id);
+  assert.equal(h.calls.reports.length, 1);
+});
+
 test('a noted idle package gets exactly one evidence recheck, not a fake running worker or a retry storm', async (t) => {
   const h = harness(t);
   const { flow } = await h.start();

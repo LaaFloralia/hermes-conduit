@@ -32,7 +32,7 @@ import { routePackageProfile } from './routing.mjs';
 import { isFixedWorkProfile } from '../sessions/assignment.mjs';
 import { pickStaff, readRoster } from './staffing.mjs';
 import { CLOSED_STATES, PACKAGE_ID } from './store.mjs';
-import { evaluateVerificationStages, extractOriginalItems, missingStagesMessage, selectVerifierRoute } from './verify-stages.mjs';
+import { candidateHash, checkCandidateTransfer, evaluateVerificationStages, extractOriginalItems, missingStagesMessage, selectVerifierRoute } from './verify-stages.mjs';
 import { evaluateSurfaceTruth, extractRequestedSurfaces, formatSurfaceTruthError } from './surface-truth.mjs';
 import { FLOW_SETTLED, settledFlowDecisions } from '../decisions/settled.mjs';
 import { collectPinnedSets, hasPinnedInTree, isPinnedLabel, isSessionRowPinned } from '../sessions/pin-guard.mjs';
@@ -930,6 +930,33 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     return changed;
   }
 
+  // A candidate remains returned (not verified). Only its explicitly dependent
+  // final package on the same requirement can consume it, never another flow.
+  function integrationFor(flow, pkg) {
+    if (!pkg?.requirementId || pkg.state !== 'returned' || !ACTIVE.includes(flow.state)) return null;
+    const targets = flow.packages.filter((p) => p.after?.includes(pkg.id));
+    const [target] = targets;
+    return targets.length === 1 && target.requirementId === pkg.requirementId && target.state === 'waiting'
+      && !flow.packages.some((p) => p.after?.includes(target.id)) ? target : null;
+  }
+
+  const candidateRef = ({ id, candidate }) => ({ id, hash: candidate.hash ?? candidateHash(candidate.evidence) });
+
+  function currentCandidate(flow, pkg, target, pins) {
+    const c = pkg.candidate;
+    if (!c || pkg.state !== 'returned' || target.id !== c.target || !target.after?.includes(pkg.id)
+        || target.requirementId !== pkg.requirementId || !pkg.sessionId || pkg.sessionId !== c.sessionId) return false;
+    let receipt;
+    try { receipt = inbox.get(c.eventId); } catch { return false; }
+    if (!candidateRef(pkg).hash || receipt?.state !== 'acked' || receipt.flowId !== flow.id || receipt.packageId !== pkg.id
+        || receipt.sessionId !== c.sessionId || receipt.verdict?.verdict !== 'candidate_ready' || receipt.verdict.by !== 'monet'
+        || receipt.verdict.evidence !== c.evidence || (c.hash && receipt.verdict.hash !== c.hash)) return false;
+    const row = sessionStore.get(pkg.sessionId);
+    return row?.phase === 'awaiting_review' && row.attentionTimestamp === c.stamp && !isSessionBusy(row)
+      && !row.paused && !row.pausedAt && !row.stopRequestedAt && !row.archivedAt && !row.daemonArchivedAt
+      && !row.daemonDeletedAt && !decisions?.hasOpen?.(row) && !isSessionRowPinned(row, pins);
+  }
+
   async function stepActive(flow) {
     const cfg = config();
     const guards = activeGuards(cfg);
@@ -941,8 +968,19 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       const current = flows.get(flow.id);
       if (!current || !ACTIVE.includes(current.state)) break;
       const done = new Set(current.packages.filter((item) => PACKAGE_DONE.includes(item.state)).map((item) => item.id));
-      const running = current.packages.filter((item) => PACKAGE_BUSY.includes(item.state)).length;
-      const ready = current.packages.find((item) => item.state === 'waiting' && item.after.every((id) => done.has(id)));
+      const transfers = new Map();
+      if (current.packages.some((p) => p.candidate && p.state === 'returned')) {
+        const pins = collectPinnedSets(sessionStore.all());
+        for (const p of current.packages) {
+          const target = p.candidate && integrationFor(current, p);
+          if (target && currentCandidate(current, p, target, pins)) {
+            transfers.set(p.id, target.id);
+          }
+        }
+      }
+      const running = current.packages.filter((item) => PACKAGE_BUSY.includes(item.state) && !transfers.has(item.id)).length;
+      const ready = current.packages.find((item) => item.state === 'waiting'
+        && item.after.every((id) => done.has(id) || transfers.get(id) === item.id));
       if (!ready || running >= guards.limits.maxRunningPackages) break;
       try {
         const reqRow = requirements.get(current.projectId, ready.requirementId);
@@ -964,7 +1002,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
             ? resolvedFailureIndex.match({ repo: ready.repo ?? current.request?.repo ?? null, packageId: ready.id, flowId: current.id,
               limit: guards.failureIndex.maxPerPrompt, limits: guards.failureIndex })
             : [];
-          task = packageTask({ pkg: ready, design: current.design, requirement: reqRow,
+          const candidates = current.packages.filter((p) => transfers.get(p.id) === ready.id).map(candidateRef);
+          task = packageTask({ pkg: ready, design: current.design, requirement: reqRow, candidates,
             decisions: current.decisions.filter((item) => item.purpose === 'design'), knownFailures, config: cfg });
           flows.setPackage(flow.id, ready.id, (draft) => { draft.task = task; });
         }
@@ -1371,7 +1410,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       return;
     }
     if (evidence.verdict === 'passed') {
-      if (guards.multiStageVerify.enabled && flow && pkg) {
+      if (flow && pkg && (guards.multiStageVerify.enabled || flow.packages.some((p) => p.candidate?.target === pkg.id))) {
         requirements.update(projectId, requirement.id, { acceptance: patch.acceptance }, 'bridge');
         handBack(id, { ...summary, state: 'stage1_passed' });
         return;
@@ -1608,10 +1647,16 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     }
     const built = packetFor({ event, session, requirement, pkg, followups: linkedFollowups, lastMessage, unavailable });
     if (event.packet?.packageCheckFor) built.packageCheckFor = event.packet.packageCheckFor;
+    const integration = pkg && integrationFor(flow, pkg);
+    if (integration) built.integrationTarget = integration.id;
+    if (pkg) {
+      const candidates = flow.packages.filter((p) => p.candidate?.target === pkg.id && p.state === 'returned');
+      if (candidates.length) built.candidateInputs = candidates.map((p) => ({ ...candidateRef(p), evidence: p.candidate.evidence }));
+    }
     const cfg = config();
     const guards = activeGuards(cfg);
     let multiStage = null;
-    if (guards.multiStageVerify.enabled && event.kind.startsWith('session.')) {
+    if ((guards.multiStageVerify.enabled || integration || built.candidateInputs) && event.kind.startsWith('session.')) {
       const implementingProfile = pkg?.effectiveProfile ?? pkg?.profile ?? session?.profile ?? null;
       multiStage = {
         enabled: true,
@@ -1704,6 +1749,31 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       }
     }
 
+    if (verdict.verdict === 'candidate_ready') {
+      const target = pkg && integrationFor(flow, pkg);
+      if (caller?.kind !== 'monet' || !target || event.kind !== 'session.returned' || event.state !== 'claimed'
+          || !requirement || requirement.id !== pkg.requirementId || projectId !== flow.projectId
+          || requirement.withdrawnAt || requirement.status !== 'in_progress'
+          || !session?.attentionTimestamp || pkg.sessionId !== session.id || session.phase !== 'awaiting_review'
+          || session.paused || session.pausedAt || session.stopRequestedAt || session.archivedAt || session.daemonArchivedAt
+          || session.daemonDeletedAt || isSessionBusy(session) || decisions?.hasOpen?.(session)
+          || isSessionRowPinned(session, collectPinnedSets(sessionStore.all()))
+          || (event.packet?.returnKey ?? event.key) !== `${session.id}:session.returned:${session.attentionTimestamp}`) {
+        throw conflict('candidate_not_transferable', 'requires a current idle input and its waiting integration package');
+      }
+      assertOwnerApprovalUnlocked(requirement);
+      const check = checkCandidateTransfer({ verdict, event, pkg, verifierConfig: cfg.verifier });
+      if (!check.ok) throw new BridgeError(422, 'candidate_evidence_required', check.reason);
+      flows.setPackage(flow.id, pkg.id, (draft) => {
+        draft.candidate = { target: target.id, sessionId: session.id, stamp: session.attentionTimestamp,
+          eventId: event.id, hash: check.hash, evidence: check.stage2.evidence, checkedAt: iso };
+      });
+      const ack = inbox.ack(event.id, { verdict: 'candidate_ready', note: verdict.note, hash: check.hash,
+        evidence: check.stage2.evidence, stages: verdict.stages }, { by: 'monet' });
+      await run(flow.id);
+      return { event: ack.event, applied: 'candidate_ready', requirement: 'in_progress', integrationTarget: target.id, reports: [] };
+    }
+
     // Surface-Truth Verification Gate (always active, independent of multiStageVerify toggle):
     // A session touching a user-visible surface (live HP `/`, visual/3D/image asset, iPhone
     // TestFlight build, Mac app, Drive video) CANNOT transition to verified using only backend,
@@ -1747,7 +1817,24 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     // Missing stages are a verifier omission, NEVER a worker implementation failure:
     // reject the verdict with 422 so Monet supplies the missing stages without sending
     // a bogus rework to the worker, incrementing pkg.rework, or filing failure Findings.
-    if (isSession && effective === 'verified' && guards.multiStageVerify.enabled) {
+    const inputs = pkg ? flow.packages.filter((p) => p.candidate?.target === pkg.id && p.state === 'returned') : [];
+    if (isSession && effective === 'verified' && inputs.length) {
+      const pins = collectPinnedSets(sessionStore.all());
+      if (!requirement || requirement.id !== pkg.requirementId || projectId !== flow.projectId || requirement.withdrawnAt
+          || !ACTIVE.includes(flow.state) || pkg.sessionId !== event.sessionId || session?.phase !== 'awaiting_review'
+          || !session.attentionTimestamp || (event.packet?.returnKey ?? event.key) !== `${session.id}:session.returned:${session.attentionTimestamp}`
+          || session.paused || session.pausedAt || session.stopRequestedAt || session.archivedAt || session.daemonArchivedAt
+          || session.daemonDeletedAt || isSessionBusy(session) || decisions?.hasOpen?.(session) || isSessionRowPinned(session, pins)
+          || inputs.some((p) => !currentCandidate(flow, p, pkg, pins))) {
+        throw conflict('candidate_changed', 'recheck the current integration and its inputs');
+      }
+      assertOwnerApprovalUnlocked(requirement);
+      const checked = new Set((verdict.stages?.stage2?.checkedItems ?? []).map((item) => item.item ?? item));
+      if (inputs.map(candidateRef).some(({ id, hash }) => !checked.has(`${id}@${hash}`))) {
+        throw new BridgeError(422, 'candidate_inputs_unchecked', 'include each verified id@hash in stage2.checkedItems');
+      }
+    }
+    if (isSession && effective === 'verified' && (guards.multiStageVerify.enabled || inputs.length)) {
       const stageEval = evaluateVerificationStages({ verdict, event, flow, pkg, requirement, followups: linkedFollowups, session, verifierConfig: cfg.verifier });
       if (!stageEval.ok) {
         throw new BridgeError(422, 'verification_stages_missing', missingStagesMessage(stageEval), {
@@ -1889,7 +1976,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (requirement) {
         const acceptance = merged();
         // With several packages on one requirement, only the last one's verdict completes it.
-        const others = flow && pkg ? flow.packages.filter((item) => item.requirementId === pkg.requirementId && item.id !== pkg.id && !PACKAGE_DONE.includes(item.state)) : [];
+        const others = flow && pkg ? flow.packages.filter((item) => item.requirementId === pkg.requirementId && item.id !== pkg.id && !PACKAGE_DONE.includes(item.state) && !inputs.includes(item)) : [];
         const complete = others.length === 0;
         const stageEvidence = verdict.stages?.stage2?.evidence ?? null;
         const baseDl = requirement.defectLoop ?? linkedFollowups.find((f) => f?.defectLoop)?.defectLoop ?? null;
@@ -1919,6 +2006,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
             ...(surfaceProof ? { surfaceProof } : {}),
           } : {}),
         };
+        if (inputs.length && !canCompleteReq) throw conflict('integration_incomplete', 'all candidate gates must be satisfied together');
         // The Bridge flow pipeline is the authorized DESIGN_AUTHORS writer ('monet'); preserve `verifiedBy: verifierActor`.
         if (Object.keys(body).length) requirements.update(projectId, requirement.id, body, 'monet');
         result.requirement = canCompleteReq
@@ -1929,8 +2017,17 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
               ? 'pending_independent_verify'
               : 'in_progress';
       }
-      if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'verified', verifiedAt: iso, note: verdict.note,
-        ...(result.stages ? { verificationStages: result.stages } : {}) }));
+      if (pkg) flows.setPackage(flow.id, pkg.id, (draft, whole) => {
+        Object.assign(draft, { state: 'verified', verifiedAt: iso, note: verdict.note,
+          ...(result.stages ? { verificationStages: result.stages } : {}) });
+        for (const input of inputs) {
+          const ready = whole.packages.find((p) => p.id === input.id);
+          if (ready?.state !== 'returned' || ready.candidate?.eventId !== input.candidate.eventId) {
+            throw conflict('candidate_changed', 'integration inputs changed while verifying');
+          }
+          Object.assign(ready, { state: 'verified', verifiedAt: iso, integratedBy: pkg.id });
+        }
+      });
       if (session?.id) {
         const freshFlow = flow ? (flows.get(flow.id) ?? flow) : null;
         const freshPkg = freshFlow && pkg ? (freshFlow.packages.find((item) => item.id === pkg.id) ?? pkg) : pkg;
