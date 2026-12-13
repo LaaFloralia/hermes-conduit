@@ -141,7 +141,10 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
         }
         if (typeof isSessionLive === 'function') {
           for (const event of doc.events) {
-            if (!['new', 'failed'].includes(event.state) || !['session.returned', 'session.error'].includes(event.kind) || !event.sessionId) continue;
+            // `claimed` included: a claimed event whose session is archived/deleted
+            // can never be answered (no live session to verify against) and would
+            // otherwise stay stuck in `claimed` forever.
+            if (!['new', 'claimed', 'failed'].includes(event.state) || !['session.returned', 'session.error', 'session.stalled'].includes(event.kind) || !event.sessionId) continue;
             if (!isSessionLive(event.sessionId)) {
               ackNote(event, '対象会話はアーカイブ・削除済み');
               sessionsAcked += 1;

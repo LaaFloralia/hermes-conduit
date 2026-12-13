@@ -548,8 +548,15 @@ final class LAACallVoiceRouteTests: XCTestCase {
         )
     }
 
-    func testLAAEmployeeCallsEnableEchoCancellationByDefaultAndReuseFreshLocalStatus() {
-        let app = AppState(autoConnect: false)
+    func testLAAEmployeeCallsEnableEchoCancellationByDefaultAndReuseFreshLocalStatus() throws {
+        let suite = "LAACallVoiceRouteTests.echoCancellation.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            sessionPresentationCache: SessionPresentationCache(defaults: defaults)
+        )
         app.setVoiceProfilePreferences(VoiceProfilePreferences(), profile: app.activeProfile)
         XCTAssertFalse(app.liveVoiceSpeakerBargeInEnabled, "non-employee default remains unchanged")
         XCTAssertFalse(app.laaEmployeeCallEchoCancellationEnabled, "without an employee plan, follows standard setting")

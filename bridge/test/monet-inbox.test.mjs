@@ -359,3 +359,25 @@ test('T24: claim({ids}) leases exact ids, ignores unknown/acked ids, and HTTP ro
     (err) => err.status === 400 && err.code === 'payload_invalid',
   );
 });
+
+test('reconcile auto-acks claimed session events belonging to archived sessions', (t) => {
+  const h = harness(t);
+  const archived = `ses_${'e'.repeat(16)}`;
+  const live = `ses_${'f'.repeat(16)}`;
+  const { event: claimedArchived } = h.inbox.offer({ kind: 'session.returned', key: `${archived}:ret:1`, sessionId: archived, origin: 'work', packet: { title: 'アーカイブ済み会話の返却' } });
+  const { event: claimedLive } = h.inbox.offer({ kind: 'session.returned', key: `${live}:ret:1`, sessionId: live, origin: 'work', packet: { title: '生存中の会話' } });
+  const claimed = h.inbox.claim({ limit: 10 });
+  assert.deepEqual(claimed.events.map((e) => e.id).sort(), [claimedArchived.id, claimedLive.id].sort());
+  assert.equal(h.inbox.get(claimedArchived.id).state, 'claimed');
+
+  const rec = h.inbox.reconcile({ isSessionLive: (id) => id === live });
+  assert.equal(rec.sessionsAcked, 1);
+  assert.equal(h.inbox.get(claimedArchived.id).state, 'acked');
+  assert.equal(h.inbox.get(claimedArchived.id).verdict.note, '対象会話はアーカイブ・削除済み');
+  assert.equal(h.inbox.get(claimedLive.id).state, 'claimed', 'live claimed events must not be acked');
+
+  // session.stalled for an archived session is cleaned up the same way.
+  const { event: stalled } = h.inbox.offer({ kind: 'session.stalled', key: `${archived}:stalled:1`, sessionId: archived, origin: 'work', packet: { title: '停滞' } });
+  assert.equal(h.inbox.reconcile({ isSessionLive: (id) => id === live }).sessionsAcked, 1);
+  assert.equal(h.inbox.get(stalled.id).state, 'acked');
+});

@@ -43,7 +43,10 @@ export function stripQuotedReplyBlock(text) {
 
 // --- Surface extraction patterns (from owner's original verbatim request) ---
 
-const HP_SITE_RE = /(?:www\.)?laa-inc\.com|\bHP\b|HP本番|ホームページ|自社サイト|公式サイト|トップページ/iu;
+// `HP` must stand alone as a word, never as a filesystem path segment
+// (`/Users/laa/dev/hp/components`, `dev/hp-site/...`): the lookarounds reject
+// HP flanked by `/`, `-` or a word char, while bare `HP`, `HP本番`, `HPに…` still match.
+const HP_SITE_RE = /(?:www\.)?laa-inc\.com|(?<![\w/-])HP(?![\w/-])|HP本番|ホームページ|自社サイト|公式サイト|トップページ/iu;
 const HP_ROOT_INTENT_RE = /トップページ|トップ(?:画面|に|へ|の|本体)|ルート\s*\/|ホームページ|(?:www\.)?laa-inc\.com\/(?:\s|$|[」』)、。])|HP本番|HP(?:の|に|へ|を)?(?:ポストカード|3D|アート|ダークモード|更新|刷新|追加)/iu;
 const EXPLICIT_SUBROUTE_RE = /(?:^|[\s(（「『`])(\/(?:design|about|work|works|projects|blog|news|contact|privacy|terms|pricing|journal|studio|preview|staging|lab)(?:\/[a-z0-9_-]+)*)(?=$|[\s)）」』`、。,.])/giu;
 const WEB_VISUAL_RE = /ポストカード|見本画像|実画像|3Dアート|3D(?:表示|表現|セクション|キャンバス)?|WebGL|Awwwards|awwards|ダークモード|ビジュアル|実画面|デザイン刷新|画像を?(?:更新|刷新|差し替え|追加)/iu;
@@ -89,9 +92,35 @@ function uniqueStrings(list) {
   return out;
 }
 
+// Strip filesystem / tool-call-dump path tokens so a leaked local path quoted
+// into an owner/followup text (e.g. `/Users/laa/dev/hp/components`, a JSON dump
+// `{"path":"/tmp/hp/x.mjs"}`, `dev/hp/Hero.tsx`) can never trigger HP, root-route,
+// or explicit-subroute requirements. Real web mentions (bare `HP`, `laa-inc.com`,
+// `https://…`, `/design`) are preserved. URLs are never stripped.
+const FS_ROOT_SEGMENTS = new Set(['users', 'home', 'tmp', 'private', 'var', 'opt', 'etc', 'usr', 'system', 'volumes', 'applications', 'library']);
+function isFilesystemPathToken(token) {
+  if (/^https?:\/\//i.test(token)) return false;
+  const core = token.replace(/^[([{,:;=]+/, '').replace(/[)}\].,;:!?]+$/, '');
+  if (!core) return false;
+  if (/^(?:file:|~\/|\.\.?\/|\w:)/i.test(core)) return true;
+  const segments = core.split(/[\\/]+/).filter(Boolean);
+  if (segments.length < 2) return false;
+  const lower = segments.map((s) => s.toLowerCase());
+  if (lower.some((s) => FS_ROOT_SEGMENTS.has(s))) return true;
+  // A standalone `hp` (or `hp-*`/`hp_*`) path segment inside an ASCII path —
+  // never strip Japanese prose slashes like `HP/トップページ` or domains like `laa-inc.com/hp-top`.
+  const allAsciiPathSegments = segments.every((s) => /^[a-z0-9._-]+$/i.test(s));
+  if (allAsciiPathSegments && !/\.com$/i.test(segments[0] ?? '') && lower.some((s) => /^hp(?:$|[-_])/.test(s))) return true;
+  if (allAsciiPathSegments && /\.(?:mjs|cjs|js|ts|tsx|jsx|swift|json|md|png|jpe?g|svg|mp4|html|css|vue|py|ya?ml|toml)$/i.test(core)) return true;
+  return false;
+}
+function stripFilesystemPaths(text) {
+  return String(text ?? '').replace(/[^\s"'`<>]+/g, (token) => (isFilesystemPathToken(token) ? ' ' : token));
+}
+
 export function extractRequestedSurfaces(originalTexts = []) {
   const cleaned = uniqueStrings((Array.isArray(originalTexts) ? originalTexts : [originalTexts]).map(stripQuotedReplyBlock));
-  const combined = cleaned.join('\n');
+  const combined = stripFilesystemPaths(cleaned.join('\n'));
   if (!combined) return [];
 
   const surfaces = [];
