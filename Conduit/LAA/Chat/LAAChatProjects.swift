@@ -187,6 +187,15 @@ struct LAAUltraAccountStatus: Codable, Hashable {
     let weekly: MeterWindow?
     let preLimitReached: Bool
 
+    /// Two queue classes, not a percentage or a claim about remaining quota.
+    var queuePriority: Int? {
+        switch priority {
+        case "interactive": 2
+        case "batch": 1
+        default: nil
+        }
+    }
+
     var compactBadgeText: String? {
         guard let pct = fiveHour?.usedPercent else { return nil }
         return "Ultra1 5h \(pct)%"
