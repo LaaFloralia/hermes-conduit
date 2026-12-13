@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -19,11 +19,11 @@ function fixture(t, decide) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const queueDir = join(root, 'queue');
   const calls = [];
-  const open = () => createGeminiWebService({ stateDir: root, geminiStateDir: root, queueDir, decide,
+  const open = (opts = {}) => createGeminiWebService({ stateDir: root, geminiStateDir: root, queueDir, decide,
     enqueueRunner: async req => {
       calls.push(req);
       return { exitCode: 0, payload: { ok: true, jobId: `job_${calls.length}` } };
-    } });
+    }, ...opts });
   function complete() {
     const jobId = `job_${calls.length}`;
     const { surface, model, thinking, account } = calls.at(-1);
@@ -36,23 +36,54 @@ function fixture(t, decide) {
   return { root, calls, open, complete };
 }
 
-test('one-time starter migration preserves legacy content and respects deletion, rename and name collisions', t => {
+test('legacy pre-v1 store never installs starters on read or restart and preserves user CRUD', t => {
   const { root, open } = fixture(t);
   const file = join(root, 'chat-projects.json');
-  const legacy = { id: 'cp_existing', name: '技術リサーチ', instructions: 'owner instructions', messages: [], pendingTurn: null };
-  writeFileSync(file, JSON.stringify({ schema: 1, projects: [legacy] }));
+  const legacy = {
+    id: 'cp_existing',
+    name: '技術リサーチ',
+    instructions: 'owner instructions',
+    surface: 'chat',
+    model: 'carbon',
+    thinking: 'high',
+    autoRoute: false,
+    accountId: 'ultra1',
+    nonConfidentialOnly: true,
+    geminiThreadUrl: null,
+    createdAt: '2026-06-01T00:00:00.000Z',
+    updatedAt: '2026-06-01T00:00:00.000Z',
+    messages: [],
+    pendingTurn: null,
+  };
+  const initialRaw = JSON.stringify({ schema: 1, projects: [legacy] }, null, 2);
+  writeFileSync(file, initialRaw);
+  const beforeMtime = statSync(file).mtimeMs;
+
   const service = open();
   const first = service.listProjects().projects;
-  assert.equal(first.length, 4);
-  assert.deepEqual(first.find(p => p.id === legacy.id), legacy);
-  assert.equal(first.filter(p => p.name === legacy.name).length, 1);
-  service.updateProject('starter_market', { name: 'Custom', instructions: 'Different' });
-  service.deleteProject('starter_writing');
+  assert.equal(first.length, 1);
+  assert.deepEqual(first[0], legacy);
+  assert.equal(readFileSync(file, 'utf8'), initialRaw);
+  assert.equal(statSync(file).mtimeMs, beforeMtime);
+
+  // Restart and repeated reads remain read-only and never seed starter_* records
+  const afterRestart = open().listProjects().projects;
+  assert.equal(afterRestart.length, 1);
+  assert.deepEqual(afterRestart[0], legacy);
+  assert.equal(readFileSync(file, 'utf8'), initialRaw);
+  assert.equal(statSync(file).mtimeMs, beforeMtime);
+
+  // Explicit user CRUD still works on legacy store without introducing starters
+  const created = service.createProject({ name: '競合・市場分析', instructions: 'Manual public brief', autoRoute: true }).project;
+  assert.equal(created.autoRoute, true);
+  assert.equal(created.accountId, 'ultra1');
+  const updated = service.updateProject(created.id, { name: 'Custom', instructions: 'Different' }).project;
+  assert.equal(updated.name, 'Custom');
+  assert.equal(updated.instructions, 'Different');
+  service.deleteProject(created.id);
   const saved = readFileSync(file, 'utf8');
   const next = open().listProjects().projects;
-  assert.equal(next.length, 3);
-  assert.equal(next.find(p => p.id === 'starter_market').instructions, 'Different');
-  assert.ok(!next.some(p => p.id === 'starter_writing'));
+  assert.deepEqual(next.map(p => p.id), ['cp_existing']);
   assert.equal(readFileSync(file, 'utf8'), saved);
 });
 

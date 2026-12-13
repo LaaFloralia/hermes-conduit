@@ -100,19 +100,18 @@ test('Chat Projects: seeded Instant project, CRUD, async submit -> reconcile -> 
   assert.equal(st.body.data.accounts.ultra2.role, 'routines_and_session_delegation');
   assert.equal(st.body.data.accounts.ultra2.budgetPct, 80);
 
-  // List seeds Instant (Carbon max-thinking on Ultra1)
+  // List seeds only Instant (Carbon max-thinking on Ultra1) with no auto-installed starters
   const listed = await bridge.request('/v1/chat-projects', { token });
   assert.equal(listed.status, 200);
-  assert.equal(listed.body.data.projects.length, 5);
-  const starters = listed.body.data.projects.slice(1);
-  assert.deepEqual(starters.map(p => p.id), ['starter_technology', 'starter_market', 'starter_writing', 'starter_sandbox']);
-  assert.ok(starters.every(p => p.instructions.length > 50 && p.nonConfidentialOnly && p.accountId === 'ultra1'));
-  assert.equal(starters[3].surface, 'task');
+  assert.equal(listed.body.data.projects.length, 1);
   assert.equal(listed.body.data.projects[0].id, 'instant');
   assert.equal(listed.body.data.projects[0].surface, 'chat');
   assert.equal(listed.body.data.projects[0].model, 'carbon');
   assert.equal(listed.body.data.projects[0].thinking, 'high');
   assert.equal(listed.body.data.projects[0].accountId, 'ultra1');
+  assert.equal(listed.body.data.projects[0].nonConfidentialOnly, true);
+  assert.equal(listed.body.data.autoFailover, false);
+  assert.equal(listed.body.data.nonConfidentialOnly, true);
 
   // Create a custom project
   const created = await bridge.request('/v1/chat-projects', {
@@ -387,4 +386,86 @@ test('Real laa-gemini-task CLI subprocess contract: enqueue writes valid queue f
   assert.equal(dlg.body.data.delegation.thinking, null);
   const statusRes2 = await bridge.request('/v1/gemini-web/status', { token });
   assert.equal(statusRes2.body.data.queue.queued, 2);
+});
+
+test('Authorization scopes, idempotency replay, and single-turn send guarantees hold across HTTP routes', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-gw-auth-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const geminiStateDir = join(dir, 'gemini-state');
+  const queueDir = join(geminiStateDir, 'queue');
+  const calls = [];
+  const bridge = await startBridge({
+    geminiWeb: { geminiStateDir, queueDir, enqueueRunner: makeFakeEnqueue(queueDir, calls) },
+  });
+  t.after(() => bridge.close());
+
+  const readOnly = await bridge.token(['sessions:read']);
+  const writeOnly = await bridge.token(['sessions:write']);
+  const full = await bridge.token(AUTH_SCOPES);
+
+  // Unauthenticated rejected
+  const unauth = await bridge.request('/v1/chat-projects');
+  assert.equal(unauth.status, 401);
+
+  // Scope checks: sessions:read vs sessions:write
+  const canRead = await bridge.request('/v1/chat-projects', { token: readOnly });
+  assert.equal(canRead.status, 200);
+  const noWrite = await bridge.request('/v1/chat-projects', {
+    method: 'POST',
+    token: readOnly,
+    key: 'no-write-1',
+    body: { name: 'Blocked Write' },
+  });
+  assert.equal(noWrite.status, 403);
+  assert.equal(noWrite.body.error.code, 'insufficient_scope');
+
+  const noRead = await bridge.request('/v1/chat-projects', { token: writeOnly });
+  assert.equal(noRead.status, 403);
+  assert.equal(noRead.body.error.code, 'insufficient_scope');
+
+  // Missing Idempotency-Key rejected on writes
+  const missingKey = await bridge.request('/v1/chat-projects', {
+    method: 'POST',
+    token: full,
+    body: { name: 'Missing Key' },
+  });
+  assert.equal(missingKey.status, 400);
+  assert.equal(missingKey.body.error.code, 'idempotency_key_required');
+
+  // Send once -> replay same Idempotency-Key (lost-ack reconnect) -> 1 job, 1 user message
+  const firstSend = await bridge.request('/v1/chat-projects/instant/messages', {
+    method: 'POST',
+    token: full,
+    key: 'send-idem-1',
+    body: { text: 'Summarize HTTP caching directives.' },
+  });
+  assert.equal(firstSend.status, 202);
+  assert.equal(calls.length, 1);
+
+  const replayed = await bridge.request('/v1/chat-projects/instant/messages', {
+    method: 'POST',
+    token: full,
+    key: 'send-idem-1',
+    body: { text: 'Summarize HTTP caching directives.' },
+  });
+  assert.equal(replayed.status, 202);
+  assert.equal(replayed.headers.get('idempotency-replayed'), 'true');
+  assert.equal(replayed.body.data.job.jobId, firstSend.body.data.job.jobId);
+  assert.equal(calls.length, 1);
+
+  // Distinct key while turn is still pending is rejected with 409 without enqueueing
+  const secondKey = await bridge.request('/v1/chat-projects/instant/messages', {
+    method: 'POST',
+    token: full,
+    key: 'send-idem-2',
+    body: { text: 'Duplicate tap while pending.' },
+  });
+  assert.equal(secondKey.status, 409);
+  assert.equal(secondKey.body.error.code, 'turn_pending');
+  assert.equal(calls.length, 1);
+
+  const detail = await bridge.request('/v1/chat-projects/instant', { token: full });
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.data.project.messages.length, 1);
+  assert.equal(detail.body.data.project.pendingTurn.jobId, firstSend.body.data.job.jobId);
 });
