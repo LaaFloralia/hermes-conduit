@@ -22,6 +22,7 @@ import {
   resolveUsageRefreshTimeoutMs,
 } from '../config.mjs';
 import { createUsageFeedSource } from '../usage/feed.mjs';
+import { historyRoute } from '../usage/history.mjs';
 import { createCapacitySource } from '../usage/capacity.mjs';
 import { createRoutineUsage, isRoutineUsage } from '../usage/routine.mjs';
 import {
@@ -123,6 +124,7 @@ export function usageRoutes({
 
   return [
     { method: 'GET', path: '/v1/usage', auth: true, scope: 'usage:read', handler: usage },
+    { method: 'GET', path: '/v1/usage/history', auth: true, scope: 'usage:read', handler: historyRoute({ url, fetcher }) },
     { method: 'GET', path: '/v1/mac/status', auth: true, scope: 'usage:read', handler: macStatus },
   ];
 }

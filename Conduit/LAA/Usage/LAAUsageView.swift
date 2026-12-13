@@ -85,6 +85,9 @@ struct LAAUsageView: View {
     @ObservedObject private var state: LAAUsageState
     @State private var showPairing = false
     @State private var evaluatedAt = Date()
+    @State private var showingHistory = false
+    @StateObject private var history = LAATokenHistoryState()
+    private var syncing: Bool { showingHistory ? history.refreshing : state.isRefreshing }
     /// Cards the owner opened (`provider.google-ai-pro`, `provider.muse`,
     /// `provider.google-ai-ultra-others`, `provider.google-ai-ultra2-others`),
     /// kept across launches.
@@ -125,7 +128,7 @@ struct LAAUsageView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .laaMacSectionCommands(LAAMacSectionCommands(
             canCreate: false,
-            canReload: bridge.status == .paired && !state.isRefreshing,
+            canReload: bridge.status == .paired && !syncing,
             reload: { Task { await refresh() } }
         ), enabled: laaDesktop && !isModalSheet)
         .sheet(isPresented: $showPairing) {
@@ -135,10 +138,18 @@ struct LAAUsageView: View {
         .onChange(of: state.updatedAt) { _, _ in evaluatedAt = Date() }
         .onAppear { if automaticallyRefresh { state.setPresented(true) } }
         .onDisappear { if automaticallyRefresh { state.setPresented(false) } }
-        .task(id: "\(bridge.revision)|\(scenePhase == .active)") {
+        .task(id: "\(bridge.revision)|\(scenePhase == .active)|\(showingHistory)") {
             guard automaticallyRefresh, scenePhase == .active else { return }
             evaluatedAt = Date()
-            await state.refreshWhileVisible(bridge: bridge)
+            if showingHistory {
+                while !Task.isCancelled {
+                    await history.refresh(bridge)
+                    let loading = history.snapshot?.status == "building"
+                    do { try await Task.sleep(for: .seconds(loading ? 5 : 300)) } catch { return }
+                }
+            } else {
+                await state.refreshWhileVisible(bridge: bridge)
+            }
         }
         .accessibilityIdentifier(laaDesktop ? "laa.usage.desktop" : "laa.usage")
     }
@@ -149,9 +160,14 @@ struct LAAUsageView: View {
     @ViewBuilder private var usageScrollView: some View {
         let base = ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.section) {
-                header
+                VStack(alignment: .leading, spacing: LAASpacing.x3) {
+                    header
+                    LAAUsageTabs(showingHistory: $showingHistory)
+                }
                 if bridge.status != .paired {
                     connection
+                } else if showingHistory {
+                    LAATokenHistoryView(history: history)
                 } else {
                     feedError
                     if state.usage.value != nil {
@@ -198,10 +214,10 @@ struct LAAUsageView: View {
     }
 
     private var refreshButton: some View {
-        let disabled = state.isRefreshing || bridge.status != .paired
+        let disabled = syncing || bridge.status != .paired
         let metrics = LAAButtonMetrics.chromeIcon
         return Button { Task { await refresh() } } label: {
-            LAARefreshGlyph(spinning: state.isRefreshing)
+            LAARefreshGlyph(spinning: syncing)
                 .font(.system(size: metrics.glyph, weight: .regular))
                 .foregroundStyle(disabled ? LAAColor.secondaryText : LAAColor.link)
                 .frame(width: metrics.glyph, height: metrics.glyph, alignment: .center)
@@ -213,7 +229,7 @@ struct LAAUsageView: View {
         .buttonStyle(LAATactilePressButtonStyle())
         .disabled(disabled)
         .accessibilityLabel(Text(verbatim: "Sync"))
-        .accessibilityValue(state.isRefreshing ? AppLocalization.string("Syncing") : "")
+        .accessibilityValue(syncing ? AppLocalization.string("Syncing") : "")
         .accessibilityIdentifier("laa.usage.refresh")
         .macTooltip("Sync")
     }
@@ -621,6 +637,10 @@ struct LAAUsageView: View {
     }
 
     private func refresh() async {
+        if showingHistory {
+            await history.refresh(bridge)
+            return
+        }
         await state.refreshAndPublish(bridge: bridge, manual: true)
         evaluatedAt = Date()
     }

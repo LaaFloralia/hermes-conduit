@@ -22,6 +22,13 @@ final class LAAUsageUITests: XCTestCase {
             .matching(NSPredicate(format: "label == %@", "Free 100 GiB")).firstMatch
         XCTAssertTrue(free.waitForExistence(timeout: 30))
         screenshot("usage-capacity-live-fixture")
+        let tabs = app.descendants(matching: .any)["laa.usage.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 5))
+        tabs.buttons.element(boundBy: 1).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["laa.usage.tokens"].waitForExistence(timeout: 5))
+        XCTAssertFalse(free.exists)
+        tabs.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(free.waitForExistence(timeout: 5))
         _ = try helper("mode/stale")
         app.buttons["laa.usage.refresh"].tap()
         XCTAssertTrue(app.staticTexts["30m Ago"].firstMatch.waitForExistence(timeout: 15))
