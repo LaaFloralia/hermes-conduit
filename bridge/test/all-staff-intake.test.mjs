@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { createAllStaffFollowupStore } from '../src/all-staff-followups.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
+import { changeRequirement, projectRequirements } from '../src/routes/project-requirements.mjs';
 import { followupsCommand } from '../src/cli-followups.mjs';
 import {
+  detectOwnerCorrection,
   detectPromise,
   extractOwnerSpans,
   extractStaffSynthesisContext,
@@ -650,4 +652,32 @@ test('CLI intake reconcile migrates 1-item receipt losslessly, enforces idempote
     hermes.close();
     rmSync(stateDir, { recursive: true, force: true });
   }
+});
+
+test('detectOwnerCorrection quote is UTF-8 byte-safe (<= 1000 bytes) and passes project defectLoop validation', () => {
+  const long = `反映されてない。HPのトップページが全然違う状態のままだ。${'これは長い指摘文です。'.repeat(60)}`;
+  assert.ok(Buffer.byteLength(long, 'utf8') > 1000, 'fixture must exceed 1000 UTF-8 bytes');
+  const det = detectOwnerCorrection(long);
+  assert.ok(det?.matched);
+  assert.ok(Buffer.byteLength(det.originalOwnerQuote, 'utf8') <= 1000);
+
+  const record = { id: 'prj_aaaaaaaaaaaa', requirements: [] };
+  const iso = '2026-12-13T00:00:00.000Z';
+  const change = (action, body, id) => changeRequirement(record, { action, body, iso, id, belongs: () => true, author: 'monet' });
+  change('add', { title: '指摘対応', source: 'owner' });
+  const [req] = projectRequirements(record);
+  // The old 800-CHARACTER slice overflows the 1000-BYTE project cap and 422s.
+  assert.throws(
+    () => change('update', { defectLoop: { isOwnerCorrection: true, originalOwnerQuote: [...long].slice(0, 800).join('') } }, req.id),
+    (error) => error.code === 'payload_invalid',
+  );
+  change('update', {
+    defectLoop: {
+      isOwnerCorrection: true,
+      rootCauseClass: det.rootCauseClass,
+      originalOwnerQuote: det.originalOwnerQuote,
+      sourceMessageUid: 'a'.repeat(32),
+    },
+  }, req.id);
+  assert.equal(projectRequirements(record)[0].defectLoop.originalOwnerQuote, det.originalOwnerQuote);
 });

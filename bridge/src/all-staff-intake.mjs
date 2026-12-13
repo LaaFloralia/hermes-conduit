@@ -172,7 +172,9 @@ export function detectOwnerCorrection(text) {
     matched: true,
     rootCauseClass,
     excerpt: [...firstLine].slice(0, 200).join(''),
-    originalOwnerQuote: [...clean].slice(0, 800).join(''),
+    // Downstream project validation caps this field at 1000 UTF-8 bytes; a
+    // character-count slice (800 chars) overflows for Japanese text and 422s.
+    originalOwnerQuote: truncateBytes(clean, 1000),
   };
 }
 

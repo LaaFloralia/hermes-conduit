@@ -884,3 +884,25 @@ test('Withdrawing an awaiting_decision requirement clears status out of awaiting
   assert.equal(stats.rejected, 0, 'withdrawn awaiting_decision requirement must mirror with 0 rejects');
   db.close();
 });
+
+test('Surface extraction ignores filesystem/tool-call paths but keeps real HP requests', () => {
+  const leaked = [
+    'fup_ba34496b4a48 の報告に漏れた道具出力: /Users/laa/dev/hp/components/Hero.tsx を参照',
+    '{"tool":"read","path":"/Users/laa/dev/hp/components"}',
+    '`/tmp/hp/leaked.json` と dev/hp/Hero.tsx',
+    '/Users/laa/dev/hp/design/about を読んだだけの漏れ',
+  ];
+  for (const text of leaked) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.deepEqual(surfaces.filter((s) => s.surface.startsWith('web_')), [], text);
+  }
+  const ev = evaluateSurfaceTruth({ originalTexts: leaked, evidenceTexts: ['git sha abc123'] });
+  assert.equal(ev.ok, true);
+  assert.deepEqual(ev.required, []);
+
+  // Real owner requests about HP / laa-inc.com / top page stay strictly enforced.
+  assert.ok(extractRequestedSurfaces(['HPのトップページを更新して']).some((s) => s.surface === 'web_top_route'));
+  assert.ok(extractRequestedSurfaces(['HP/トップページの見た目を直して']).some((s) => s.surface === 'web_top_route'));
+  assert.ok(extractRequestedSurfaces(['www.laa-inc.com のポストカードを刷新して']).some((s) => s.surface === 'web_top_route'));
+  assert.ok(extractRequestedSurfaces(['HP本番の /design ページを直して']).some((s) => s.surface === 'web_explicit_route' && s.expectedRoute === '/design'));
+});
