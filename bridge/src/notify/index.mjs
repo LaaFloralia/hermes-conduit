@@ -179,15 +179,19 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
       let allStaff = item.allStaff;
       let group = item.group;
       try {
-        const parsed = JSON.parse(Buffer.from(item.event.session_id.slice(item.event.session_id.lastIndexOf('#') + 1), 'base64url').toString());
-        kind ??= parsed.k;
-        topic ??= parsed.topic;
-        category ??= parsed.category;
-        allStaff ??= parsed.allStaff;
-        group ??= parsed.group;
+        const hash = typeof item.event?.session_id === 'string' ? item.event.session_id.lastIndexOf('#') : -1;
+        const parsed = hash >= 0
+          ? JSON.parse(Buffer.from(item.event.session_id.slice(hash + 1), 'base64url').toString())
+          : null;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          kind ??= parsed.k;
+          topic ??= parsed.topic;
+          category ??= parsed.category;
+          allStaff ??= parsed.allStaff;
+          group ??= parsed.group;
+        }
       } catch { /* Legacy queued links have no metadata. */ }
-      const blockedByPolicy = isPolicyEnabled() && !classifyAudience({
-        kind,
+      const audienceMeta = {
         topic,
         category,
         allStaff,
@@ -195,6 +199,10 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
         title: item.event?.title,
         body: item.event?.body,
         dedupeKey: item.dedupeKey,
+      };
+      const blockedByPolicy = isPolicyEnabled() && !classifyAudience({
+        kind,
+        ...audienceMeta,
       }).notify;
       const currentNow = now();
       const explicitExpired = Number.isFinite(item.expiresAt) && currentNow > item.expiresAt;
@@ -210,7 +218,7 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
           : (currentNow - item.queuedAt > stalePendingMs
             || (Number.isFinite(item.occurredAt) && currentNow - item.occurredAt > occurredAtMaxAgeMs))
       );
-      if (blockedByPolicy || explicitExpired || explicitAgeExpired || ephemeralStale || !mayDeliver(kind, item.event.session_id) || notificationLevel(kind, preferences, topic) === 'off' || currentNow - item.queuedAt > 7 * 86400_000) {
+      if (blockedByPolicy || explicitExpired || explicitAgeExpired || ephemeralStale || !mayDeliver(kind, item.event.session_id, audienceMeta) || notificationLevel(kind, preferences, topic) === 'off' || currentNow - item.queuedAt > 7 * 86400_000) {
         state.mutate((s) => {
           // Delivery may have happened without an acknowledgement. Retire
           // old report keys even if their pending row is muted or expires.

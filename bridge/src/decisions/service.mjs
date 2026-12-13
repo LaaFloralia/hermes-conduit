@@ -48,15 +48,42 @@ export const onDecisionBoard = (r, time = Date.now()) => r.status === 'open' || 
   || (r.status === 'answered' && r.delivery?.state !== 'gone' && time - Date.parse(r.answer?.answeredAt) < ANSWERED_SHOWN_MS);
 import { ownerBadgeCount } from './badge.mjs';
 
-export function mayDeliverDecisionNotice(kind, link, store) {
-  if (!classifyAudience({ kind, category: kind?.startsWith('decision.') ? 'owner' : undefined }).notify) return false;
-  const id = /^laa-bridge:laa:\/\/work\/decisions\/(dec_[0-9a-f]{16})(?:#|$)/.exec(link)?.[1];
-  if (!id) return !kind?.startsWith('decision.');
+function decodeNotificationLinkMeta(link) {
+  if (typeof link !== 'string') return {};
+  const hash = link.lastIndexOf('#');
+  if (hash < 0 || hash === link.length - 1) return {};
+  try {
+    const parsed = JSON.parse(Buffer.from(link.slice(hash + 1), 'base64url').toString('utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function mayDeliverDecisionNotice(kind, link, store, meta = null) {
+  const linkMeta = decodeNotificationLinkMeta(link);
+  const resolvedKind = typeof kind === 'string' && kind ? kind : linkMeta.k;
+  const isDecision = typeof resolvedKind === 'string' && resolvedKind.startsWith('decision.');
+  const extra = meta && typeof meta === 'object' ? meta : {};
+  if (!classifyAudience({
+    kind: resolvedKind,
+    topic: extra.topic ?? linkMeta.topic,
+    category: isDecision ? 'owner' : (extra.category ?? linkMeta.category),
+    allStaff: extra.allStaff ?? linkMeta.allStaff,
+    group: extra.group ?? linkMeta.group,
+    title: extra.title,
+    body: extra.body,
+    dedupeKey: extra.dedupeKey,
+  }).notify) return false;
+  const id = typeof link === 'string'
+    ? /^laa-bridge:laa:\/\/work\/decisions\/(dec_[0-9a-f]{16})(?:#|$)/.exec(link)?.[1]
+    : undefined;
+  if (!id) return !isDecision;
   try {
     const record = store.get(id);
     if (record.category !== 'owner') return false;
-    if (kind === 'decision.failed') return record.status === 'answered' && record.delivery?.state === 'failed';
-    if (kind === 'decision.new') return record.status === 'open';
+    if (resolvedKind === 'decision.failed') return record.status === 'answered' && record.delivery?.state === 'failed';
+    if (resolvedKind === 'decision.new') return record.status === 'open';
     return record.status === 'open' || (record.status === 'answered' && record.delivery?.state === 'failed');
   }
   catch (e) {

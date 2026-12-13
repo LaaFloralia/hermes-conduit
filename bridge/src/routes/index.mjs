@@ -285,9 +285,11 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       sessionOptions.registerCleanup?.(() => clearInterval(staffTimer));
       pollStaff();
     }
+    const flushOwner = sessionOptions.flushOwnerNotifications ?? flushOwnerNotifications;
+    const flushIntervalMs = sessionOptions.ownerNotificationFlushIntervalMs ?? 30_000;
     const delivery = setInterval(() => {
-      flushOwnerNotifications((kind, link) => mayDeliverDecisionNotice(kind, link, decisionStore)).catch(() => {});
-    }, 30_000);
+      flushOwner((kind, link, meta) => mayDeliverDecisionNotice(kind, link, decisionStore, meta)).catch(() => {});
+    }, flushIntervalMs);
     delivery.unref();
     sessionOptions.registerCleanup?.(() => clearInterval(delivery));
     // Answers held for a busy conversation go out when its turn ends, and

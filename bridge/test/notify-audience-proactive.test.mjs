@@ -16,6 +16,8 @@ import { createSessionService } from '../src/sessions/service.mjs';
 import { createMonetInbox } from '../src/monet/inbox.mjs';
 import { sessionEvent } from '../src/monet/events.mjs';
 import { monetCommand } from '../src/cli-flow.mjs';
+import { createStore } from '../src/store.mjs';
+import { businessRoutes } from '../src/routes/index.mjs';
 import { startBridge } from './helpers.mjs';
 
 const dirFor = (t) => {
@@ -1127,4 +1129,332 @@ test('notify.flush preserves maxAgeMs on pending night_quiet retries within 30m 
   await fbOwner.flush();
   assert.equal(fbDelivered.length, 0);
   assert.deepEqual(JSON.parse(readFileSync(fallbackFile, 'utf8')).pending, {});
+});
+
+test('mayDeliverDecisionNotice decodes link fragment metadata and honors audienceMeta while keeping strict decision and policy blocking', (t) => {
+  const dir = dirFor(t);
+  const store = createDecisionStore({ dir, now: () => DAY_JST });
+  const openOwner = store.add({
+    title: '本人認証',
+    summary: '確認',
+    options: [{ label: '承認' }, { label: '見送り' }],
+    impact: '【必ず社長：本人認証】確認',
+    requestId: 'req-meta-open',
+  }).decision;
+  const delegable = store.add({
+    title: '通常判断',
+    summary: '確認',
+    options: [{ label: 'A' }, { label: 'B' }],
+    impact: '【任せられる】確認',
+    requestId: 'req-meta-delegable',
+  }).decision;
+  const failedOwner = store.add({
+    title: '再送判断',
+    summary: '確認',
+    options: [{ label: 'A' }, { label: 'B' }],
+    impact: '【必ず社長：本人認証】確認',
+    source: { sessionId: 'ses_0123456789abcdef', paseoAgentId: 'agent-meta-1' },
+    requestId: 'req-meta-failed',
+  }).decision;
+  const reserved = store.reserve(failedOwner.id, 'dev_1', { optionIndex: 0, requestId: 'ans-meta-1' });
+  store.settle(failedOwner.id, reserved.decision.delivery.messageId, 'failed', 'paseo_unavailable');
+
+  // Allowed monet.proactive topics encoded in the link fragment pass without 4th arg.
+  for (const topic of ['owner_decision_stale', 'quota_exhausted', 'missed_execution']) {
+    const link = encodeNotificationSessionId('laa://chat/all-staff', 'monet.proactive', { topic });
+    assert.equal(mayDeliverDecisionNotice('monet.proactive', link, store), true, `allowed proactive topic ${topic}`);
+  }
+  // Allowed monet.proactive legacy fallback (no fragment) passes when audienceMeta provides topic.
+  assert.equal(
+    mayDeliverDecisionNotice('monet.proactive', 'laa-bridge:laa://chat/all-staff', store, { topic: 'quota_exhausted' }),
+    true,
+  );
+  // Disallowed / missing monet.proactive topics remain blocked.
+  assert.equal(
+    mayDeliverDecisionNotice('monet.proactive', encodeNotificationSessionId('laa://chat/all-staff', 'monet.proactive', { topic: 'health' }), store),
+    false,
+  );
+  assert.equal(
+    mayDeliverDecisionNotice('monet.proactive', encodeNotificationSessionId('laa://chat/all-staff', 'monet.proactive', {}), store),
+    false,
+  );
+  assert.equal(mayDeliverDecisionNotice('monet.proactive', 'laa-bridge:laa://chat/all-staff', store), false);
+
+  // Allowed all-staff staff.chat passes via allStaff:true or group:'all-staff' in fragment or audienceMeta.
+  assert.equal(
+    mayDeliverDecisionNotice('staff.chat', encodeNotificationSessionId('laa://chat/all-staff', 'staff.chat', { allStaff: true }), store),
+    true,
+  );
+  assert.equal(
+    mayDeliverDecisionNotice('staff.chat', encodeNotificationSessionId('laa://chat/all-staff', 'staff.chat', { group: 'all-staff' }), store),
+    true,
+  );
+  assert.equal(
+    mayDeliverDecisionNotice('staff.chat', 'laa-bridge:laa://chat/all-staff', store, { allStaff: true }),
+    true,
+  );
+  // 1:1 staff.chat and release notices in All Staff remain blocked.
+  assert.equal(
+    mayDeliverDecisionNotice('staff.chat', encodeNotificationSessionId('laa://chat/cto', 'staff.chat', { group: 'cto' }), store),
+    false,
+  );
+  assert.equal(mayDeliverDecisionNotice('staff.chat', 'laa-bridge:laa://chat/cto', store), false);
+  assert.equal(
+    mayDeliverDecisionNotice('staff.chat', encodeNotificationSessionId('laa://chat/all-staff', 'staff.chat', { allStaff: true, topic: 'release' }), store),
+    false,
+  );
+  assert.equal(
+    mayDeliverDecisionNotice('staff.chat', encodeNotificationSessionId('laa://chat/all-staff', 'staff.chat', { allStaff: true }), store, {
+      allStaff: true,
+      body: 'HortensiaのTestFlight版（2612131145）とMac版で配信を確認しました。',
+    }),
+    false,
+  );
+
+  // Disallowed kinds and invalid/non-owner/non-open decisions remain blocked.
+  assert.equal(mayDeliverDecisionNotice('session.finished', 'laa-bridge:laa://work/sessions/ses_1', store), false);
+  assert.equal(mayDeliverDecisionNotice('monet.inbox', 'laa-bridge:laa://work', store), false);
+  assert.equal(mayDeliverDecisionNotice('decision.opened', `laa-bridge:laa://work/decisions/${openOwner.id}`, store), false);
+  assert.equal(mayDeliverDecisionNotice('decision.new', 'laa-bridge:laa://work/decisions/not-valid', store), false);
+  assert.equal(mayDeliverDecisionNotice('decision.new', 'laa-bridge:laa://work/decisions/dec_0000000000000000', store), false);
+  assert.equal(mayDeliverDecisionNotice('decision.new', `laa-bridge:laa://work/decisions/${delegable.id}`, store), false);
+  assert.equal(mayDeliverDecisionNotice('decision.new', `laa-bridge:laa://work/decisions/${openOwner.id}`, store), true);
+  assert.equal(mayDeliverDecisionNotice('decision.failed', `laa-bridge:laa://work/decisions/${failedOwner.id}`, store), true);
+  assert.equal(mayDeliverDecisionNotice('decision.new', `laa-bridge:laa://work/decisions/${failedOwner.id}`, store), false);
+});
+
+test('routes/index.mjs 30s owner notification flush retains and resends permitted monet.proactive (night_quiet/retry) and all-staff staff.chat while blocking disallowed kinds, topics, and invalid decisions', async (t) => {
+  const dir = dirFor(t);
+  const stateDir = join(dir, 'state');
+  const notifyFile = join(stateDir, 'owner-notifications.json');
+  let clock = DAY_JST; // 2026-11-29 10:00 JST
+  const now = () => clock;
+  const store = createStore({ dir: stateDir, idempotencyRetentionMs: 60_000, now });
+  const decisionStore = createDecisionStore({ dir: stateDir, now });
+
+  const openOwner = decisionStore.add({
+    title: '承認確認',
+    summary: 'パスキー承認をお願いします',
+    options: [{ label: '承認' }, { label: '見送り' }],
+    impact: '【必ず社長：本人認証】確認',
+    requestId: 'req-flush-open',
+  }).decision;
+  // Prevent startup decisions.sync() from enqueueing a second duplicate row for openOwner.
+  decisionStore.markNotification(openOwner.id, 'new');
+  const delegable = decisionStore.add({
+    title: '代理可能',
+    summary: 'Monet判断',
+    options: [{ label: 'A' }, { label: 'B' }],
+    impact: '【任せられる】確認',
+    requestId: 'req-flush-delegable',
+  }).decision;
+  const answeredOwner = decisionStore.add({
+    title: '回答済み',
+    summary: '既に回答済み',
+    options: [{ label: 'A' }, { label: 'B' }],
+    impact: '【必ず社長：本人認証】確認',
+    requestId: 'req-flush-answered',
+  }).decision;
+  decisionStore.reserve(answeredOwner.id, 'dev_1', { optionIndex: 0, requestId: 'ans-flush-1' });
+
+  let online = false;
+  const sent = [];
+  const notify = createOwnerNotifier({
+    file: notifyFile,
+    now,
+    deliver: async (event) => {
+      if (!online) return { delivered: false, reason: 'offline' };
+      sent.push(event);
+      return { delivered: true };
+    },
+  });
+
+  // 1. Queue night_quiet deferred monet.proactive (deliverAfter 10m in the future).
+  const deliverAfter = clock + 10 * 60_000;
+  const deferredProactive = await notify({
+    kind: 'monet.proactive',
+    title: '定額利用枠の待機',
+    body: '翌朝に再開状況を共有します。',
+    deepLink: 'laa://chat/all-staff',
+    dedupeKey: 'flush-proactive-night-quiet',
+    meta: { topic: 'quota_exhausted' },
+    deliverAfter,
+  });
+  assert.equal(deferredProactive.queued, true);
+  assert.equal(deferredProactive.deferred, true);
+  assert.equal(deferredProactive.reason, 'night_quiet');
+
+  // 2. Queue retry monet.proactive (offline), all-staff staff.chat (allStaff:true & group:'all-staff'),
+  //    an overlong legacy-fallback all-staff staff.chat (no #fragment), and a valid open owner decision.
+  assert.equal((await notify({
+    kind: 'monet.proactive',
+    title: '判断待ちの滞留',
+    body: '確認が必要な判断が残っています。',
+    deepLink: 'laa://chat/all-staff',
+    dedupeKey: 'flush-proactive-retry',
+    meta: { topic: 'owner_decision_stale' },
+  })).queued, true);
+  assert.equal((await notify({
+    kind: 'staff.chat',
+    title: 'All Staff',
+    body: 'allStaffフラグの再送テストです。',
+    deepLink: 'laa://chat/all-staff',
+    dedupeKey: 'flush-staff-allstaff',
+    meta: { allStaff: true },
+  })).queued, true);
+  assert.equal((await notify({
+    kind: 'staff.chat',
+    title: 'All Staff',
+    body: 'group指定の再送テストです。',
+    deepLink: 'laa://chat/all-staff',
+    dedupeKey: 'flush-staff-group',
+    meta: { group: 'all-staff' },
+  })).queued, true);
+  assert.equal((await notify({
+    kind: 'staff.chat',
+    title: 'All Staff',
+    body: '長大リンクのレガシー再送テストです。',
+    deepLink: `laa://chat/all-staff?p=${'x'.repeat(350)}`,
+    dedupeKey: 'flush-staff-legacy-fallback',
+    meta: { allStaff: true, extra: 'y'.repeat(200) },
+  })).queued, true);
+  assert.equal((await notify({
+    kind: 'decision.new',
+    title: '判断: 承認確認',
+    body: 'パスキー承認をお願いします',
+    deepLink: `laa://work/decisions/${openOwner.id}`,
+    dedupeKey: 'flush-decision-open-owner',
+    meta: { id: openOwner.id, category: 'owner' },
+  })).queued, true);
+
+  // 3. Seed disallowed / invalid pending rows directly (as if from an older/bypassed producer).
+  const seeded = JSON.parse(readFileSync(notifyFile, 'utf8'));
+  const legacyFallbackRow = Object.values(seeded.pending).find((row) => row.dedupeKey === 'flush-staff-legacy-fallback');
+  assert.ok(legacyFallbackRow && !legacyFallbackRow.event.session_id.includes('#'), 'overlong staff.chat falls back to fragment-less session_id');
+  const legacyPending = (key, kind, deepLink, meta, title = '題', body = '本文') => {
+    seeded.pending[key] = {
+      event: {
+        type: 'response.ready',
+        event_id: `laa-bridge:${key}`,
+        profile: 'laa-monet',
+        session_id: encodeNotificationSessionId(deepLink, kind, meta),
+        title,
+        body,
+      },
+      kind,
+      dedupeKey: key,
+      ...(meta?.topic ? { topic: meta.topic } : {}),
+      ...(meta?.category ? { category: meta.category } : {}),
+      ...(meta?.allStaff === true ? { allStaff: true } : {}),
+      ...(meta?.group ? { group: meta.group } : {}),
+      queuedAt: clock,
+    };
+  };
+  legacyPending('bad-proactive-topic', 'monet.proactive', 'laa://chat/all-staff', { topic: 'health' });
+  legacyPending('bad-proactive-no-topic', 'monet.proactive', 'laa://chat/all-staff', {});
+  legacyPending('bad-staff-1on1', 'staff.chat', 'laa://chat/cto', { group: 'cto' });
+  legacyPending('bad-staff-release', 'staff.chat', 'laa://chat/all-staff', { allStaff: true }, 'All Staff', 'HortensiaのTestFlight版（2612131145）とMac版で配信を確認しました。');
+  legacyPending('bad-session-finished', 'session.finished', 'laa://work/sessions/ses_1', {});
+  legacyPending('bad-decision-404', 'decision.new', 'laa://work/decisions/dec_0000000000000000', { category: 'owner' });
+  legacyPending('bad-decision-delegable', 'decision.new', `laa://work/decisions/${delegable.id}`, { category: 'owner' });
+  legacyPending('bad-decision-answered', 'decision.new', `laa://work/decisions/${answeredOwner.id}`, { category: 'owner' });
+  legacyPending('bad-decision-malformed', 'decision.new', 'laa://work/decisions/not-an-id', { category: 'owner' });
+  writeFileSync(notifyFile, JSON.stringify(seeded));
+
+  const cleanups = [];
+  t.after(() => { for (const fn of cleanups) fn(); });
+
+  let flushPasses = 0;
+  let waitResolve = null;
+  const waitForFlushPass = (target) => new Promise((resolve, reject) => {
+    if (flushPasses >= target) return resolve();
+    const timer = setTimeout(() => reject(new Error(`timed out waiting for flush pass ${target} (got ${flushPasses})`)), 2_000);
+    waitResolve = () => {
+      if (flushPasses >= target) {
+        clearTimeout(timer);
+        waitResolve = null;
+        resolve();
+      }
+    };
+  });
+
+  // Mount the real routes/index.mjs live loop with a short interval to exercise the exact 30s flush callback.
+  businessRoutes({
+    store,
+    now,
+    options: {
+      sessions: {
+        live: true,
+        daemon: { list: async () => [], workspacePins: async () => [] },
+        options: { read: () => ({ providers: [], defaults: {} }) },
+        notify,
+        flushOwnerNotifications: async (mayDeliver) => {
+          await notify.flush(mayDeliver);
+          flushPasses += 1;
+          waitResolve?.();
+        },
+        ownerNotificationFlushIntervalMs: 15,
+        registerCleanup: (fn) => cleanups.push(fn),
+      },
+      decisions: { store: decisionStore, notify, immediateSync: false },
+      monet: { notify, proactiveMode: 'off' },
+      flow: { live: false, onMonetEvent: null, verifyGate: null },
+      personalAlerts: { autoStart: false, watcher: { status: () => ({ ok: true }), list: () => [], poll: async () => ({}) } },
+      calendar: { service: { list: async () => ({ items: [] }) }, remindersEnabled: false },
+      linearOwnerTasks: { source: { listOwnerTasks: async () => [] }, dispatch: { tick: async () => {} } },
+      studio: { backend: { snapshot: async () => ({ projects: [] }) } },
+      workspaces: { roots: [join(dir, 'workspaces')] },
+      routines: { read: async () => ({ data: [] }) },
+      usage: { capacitySource: { read: () => [], close() {} } },
+      geminiWeb: { geminiStateDir: join(dir, 'gemini-task-state') },
+      payments: { readLedgerContracts: async () => ({ ratesDate: null, contracts: [] }) },
+      ownerRoutines: { habitsFile: join(dir, 'owner-habits.yaml') },
+      ownerGoals: { planFile: join(dir, 'owner-plan.yaml'), habitsFile: join(dir, 'owner-habits.yaml'), skillsFile: join(dir, 'owner-skills.yaml') },
+      business: { policyPath: join(dir, 'business-policy.json') },
+      staff: { path: join(dir, 'roster.yaml') },
+      calls: { file: join(dir, 'staff-call-engine.json'), hermesEnvFile: join(dir, 'hermes-personal.env.tpl') },
+      campaigns: { command: [process.execPath, '-e', 'process.exit(1)'] },
+      brain: { vaultRoot: join(dir, 'brain'), policyFile: join(dir, 'brain-policy.yaml') },
+      search: { hqRoot: join(dir, 'hq') },
+    },
+  });
+
+  // Pass 1 (still offline, before deliverAfter): disallowed/invalid rows are discarded,
+  // while all 6 permitted queued notices (including night_quiet deferred proactive) survive.
+  await waitForFlushPass(1);
+  assert.equal(sent.length, 0);
+  const remainingAfterOfflinePass = Object.values(JSON.parse(readFileSync(notifyFile, 'utf8')).pending)
+    .map((row) => row.dedupeKey)
+    .sort();
+  assert.deepEqual(remainingAfterOfflinePass, [
+    'flush-decision-open-owner',
+    'flush-proactive-night-quiet',
+    'flush-proactive-retry',
+    'flush-staff-allstaff',
+    'flush-staff-group',
+    'flush-staff-legacy-fallback',
+  ]);
+
+  // Pass 2 (back online, still before deliverAfter): the 5 immediate retry items deliver,
+  // while the night_quiet deferred monet.proactive remains queued until deliverAfter.
+  online = true;
+  await waitForFlushPass(flushPasses + 2);
+  const deliveredBodiesBeforeMorning = sent.map((e) => e.body).sort();
+  assert.deepEqual(deliveredBodiesBeforeMorning, [
+    'allStaffフラグの再送テストです。',
+    'group指定の再送テストです。',
+    'パスキー承認をお願いします',
+    '確認が必要な判断が残っています。',
+    '長大リンクのレガシー再送テストです。',
+  ]);
+  const remainingBeforeMorning = Object.values(JSON.parse(readFileSync(notifyFile, 'utf8')).pending)
+    .map((row) => row.dedupeKey);
+  assert.deepEqual(remainingBeforeMorning, ['flush-proactive-night-quiet']);
+
+  // Pass 3 (advance clock past deliverAfter): night_quiet deferred monet.proactive delivers and pending empties.
+  clock = deliverAfter + 1_000;
+  await waitForFlushPass(flushPasses + 2);
+  assert.equal(sent.length, 6);
+  assert.equal(sent.at(-1).body, '翌朝に再開状況を共有します。');
+  assert.deepEqual(JSON.parse(readFileSync(notifyFile, 'utf8')).pending, {});
 });
