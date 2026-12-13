@@ -15,7 +15,7 @@ import { composePrompt } from './sessions/service.mjs';
 import { createSessionStore, SESSION_ID_PATTERN } from './sessions/store.mjs';
 import { assignSessionProject, projectSessionViews, resolveProject } from './sessions/projects.mjs';
 
-export const PROJECTS_USAGE = `laa-bridge projects assign <project name|id> <Work agent UUID|Bridge session ID>
+export const PROJECTS_USAGE = `laa-bridge projects assign <project name|id> <Work agent UUID|Bridge session ID> [--requirement <req_id>]
   laa-bridge projects list|get [project] [--json]
   laa-bridge projects open [--all] [--json]  open requirements (withdrawn and completed excluded; --all adds archived projects)
   laa-bridge projects lock <project name|id> <req_id> [--reason <text>] [--json]
@@ -70,7 +70,13 @@ async function readJsonFileOrStdin(filePath, input) {
   throw badRequest('payload_invalid', 'expected a JSON object');
 }
 
-export async function projectsCommand(positional, flags, { stateDir = resolveStateDir(), input = readInput, post = monetPost } = {}) {
+export async function projectsCommand(positional, flags, {
+  stateDir = resolveStateDir(),
+  input = readInput,
+  post = monetPost,
+  externalRetryAttempts = 30,
+  externalRetryDelayMs = 500,
+} = {}) {
   const [command, target, sessionId, extra] = positional;
   try {
     if (flags.help) { console.log(PROJECTS_USAGE); return 0; }
@@ -162,8 +168,16 @@ export async function projectsCommand(positional, flags, { stateDir = resolveSta
       console.log(JSON.stringify({ ok: true, data: sessionMembership(sessionStore) }));
       return 0;
     }
+    if (command === 'assign' && Object.keys(flags).some((flag) => !['requirement', 'json'].includes(flag))) {
+      throw badRequest('project_operation_invalid', PROJECTS_USAGE);
+    }
     const request = command === 'rpc' ? await input()
-      : command === 'assign' ? { op: 'assign', project: target, sessionId }
+      : command === 'assign' ? {
+        op: 'assign',
+        project: target,
+        sessionId,
+        ...(flags.requirement !== undefined ? { requirementId: flags.requirement } : {}),
+      }
       : command === 'lock' ? { op: 'lock', project: target, requirementId: sessionId, reason: flags.reason }
       : { op: command, project: target, cursor: flags.cursor ?? null };
     const projects = createProjectStore({ file: join(stateDir, 'projects.json') });
@@ -235,16 +249,30 @@ export async function projectsCommand(positional, flags, { stateDir = resolveSta
         if (!external && (typeof request.sessionId !== 'string' || !SESSION_ID_PATTERN.test(request.sessionId))) {
           throw badRequest('session_id_invalid', 'use a Work agent UUID or a Bridge session ID');
         }
+        if (request.requirementId != null && (typeof request.requirementId !== 'string' || !REQUIREMENT_ID.test(request.requirementId))) {
+          throw badRequest('requirement_invalid', 'specify a requirement ID');
+        }
+        const targetExternalId = external ? request.sessionId.toLowerCase() : null;
+        const maxAttempts = external ? Math.max(0, Number(externalRetryAttempts) || 0) : 0;
         let row;
-        for (let attempt = 0; attempt <= (external ? 12 : 0); attempt += 1) {
-          row = external ? sessionStore.all().find((item) => item.delegate?.sessionId === request.sessionId) : sessionStore.get(request.sessionId);
+        for (let attempt = 0; attempt <= maxAttempts; attempt += 1) {
+          row = external
+            ? sessionStore.all().find((item) => item.delegate?.sessionId?.toLowerCase() === targetExternalId)
+            : sessionStore.get(request.sessionId);
           if (row) break;
-          if (attempt < 12 && external) await sleep(500);
+          if (attempt < maxAttempts && external) await sleep(externalRetryDelayMs);
         }
         if (!row) throw notFound('session not yet visible in Bridge; check it and retry assignment');
         const moved = assignSessionProject({ projects, sessionStore, projectId: project.id, sessionId: row.id,
           requirementId: request.requirementId ?? null });
-        result = { data: { sessionId: moved.id, projectId: moved.projectId, name: moved.name } };
+        result = {
+          data: {
+            sessionId: moved.id,
+            projectId: moved.projectId,
+            name: moved.name,
+            ...(request.requirementId ? { requirementId: request.requirementId } : {}),
+          },
+        };
         break;
       }
       default: throw badRequest('project_operation_invalid', PROJECTS_USAGE);

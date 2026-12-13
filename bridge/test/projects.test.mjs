@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createProjectStore, DEFAULT_PROJECT_ID, storedFileName } from '../src/routes/projects.mjs';
+import { projectsCommand } from '../src/cli-projects.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -769,4 +770,60 @@ test('project session counts keep running, awaiting the owner and waiting apart 
   }
   const waitingOnly = (await api.request(`/v1/projects/${p.id}`, { token })).body.data;
   assert.deepEqual(waitingOnly.sessionCounts, { active: 7, archived: 1, running: 0, awaitingDecision: 1, waiting: 5 });
+});
+
+test('projects assign CLI wires --requirement, rejects bad requirement IDs, and waits for delayed Work UUID sync', async (t) => {
+  const { api, token } = await boot(t);
+  const p = (await createProject(api, token, { name: 'Hortensia Assign' })).body.data;
+  const reqRes = await api.request(`/v1/projects/${p.id}/requirements`, {
+    method: 'POST', token, key: 'add-assign-req', headers: { 'if-match': p.etag },
+    body: { title: 'Link session directly from CLI', source: 'owner' },
+  });
+  assert.equal(reqRes.status, 201);
+  const reqId = reqRes.body.data.requirements[0].id;
+
+  const sessionStore = createSessionStore({ file: join(api.stateDir, 'sessions.json') });
+  const uuid = '01a26d9b-0062-842a-86d3-2b7c7d74af44';
+  const sesId = 'ses_a98596f09379da2f';
+  const at = '2026-12-13T04:00:00.000Z';
+  sessionStore.importDirectory([
+    { id: sesId, name: 'Work parent', phase: 'running', projectId: DEFAULT_PROJECT_ID, updatedAt: at, requested: { model: 'gemini-4-neon' }, delegate: { sessionId: uuid } },
+  ]);
+
+  const cliPath = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
+  const bad = spawnSync(process.execPath, [cliPath, 'projects', 'assign', p.id, uuid, '--requirement', 'not-a-req'], {
+    env: { ...process.env, LAA_BRIDGE_STATE_DIR: api.stateDir }, encoding: 'utf8',
+  });
+  assert.equal(bad.status, 1);
+  assert.equal(JSON.parse(bad.stdout).error, 'requirement_invalid');
+
+  const ok = spawnSync(process.execPath, [cliPath, 'projects', 'assign', p.id, uuid.toUpperCase(), '--requirement', reqId], {
+    env: { ...process.env, LAA_BRIDGE_STATE_DIR: api.stateDir }, encoding: 'utf8',
+  });
+  assert.equal(ok.status, 0, ok.stdout);
+  const assigned = JSON.parse(ok.stdout).data;
+  assert.equal(assigned.sessionId, sesId);
+  assert.equal(assigned.projectId, p.id);
+  assert.equal(assigned.requirementId, reqId);
+
+  const detail = (await api.request(`/v1/projects/${p.id}`, { token })).body.data;
+  assert.deepEqual(detail.requirements[0].sessionIds, [sesId]);
+  assert.equal(detail.requirements[0].status, 'in_progress');
+
+  // Delayed sync: Work UUID arrives in sessions.json after initial miss (simulated Bridge directory sync lag).
+  const delayedUuid = '01a26d9b-0062-842a-86d3-2b7c7d74af99';
+  const delayedSes = 'ses_bbbbbbbbbbbbbbbb';
+  const timer = setTimeout(() => {
+    sessionStore.importDirectory([
+      { id: sesId, name: 'Work parent', phase: 'running', projectId: p.id, updatedAt: at, requested: { model: 'gemini-4-neon' }, delegate: { sessionId: uuid } },
+      { id: delayedSes, name: 'Delayed parent', phase: 'running', projectId: DEFAULT_PROJECT_ID, updatedAt: at, requested: { model: 'gemini-4-neon' }, delegate: { sessionId: delayedUuid } },
+    ]);
+  }, 40);
+  t.after(() => clearTimeout(timer));
+  const rc = await projectsCommand(['assign', p.id, delayedUuid], { requirement: reqId }, {
+    stateDir: api.stateDir, externalRetryAttempts: 10, externalRetryDelayMs: 20,
+  });
+  assert.equal(rc, 0);
+  const afterDelay = (await api.request(`/v1/projects/${p.id}`, { token })).body.data;
+  assert.deepEqual(afterDelay.requirements[0].sessionIds, [sesId, delayedSes]);
 });
