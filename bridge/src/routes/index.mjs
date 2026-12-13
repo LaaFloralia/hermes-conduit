@@ -439,6 +439,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   const builtStaffRoutes = staffRoutes({ ...options.staff, log: options.log, lane });
   const builtUsageRoutes = !lane
     ? usageRoutes({
+      haruAdapter: sessionOptions.live === true ? haruAdapter : null,
       collectMacBook: sessionOptions.live === true,
       routineFile: `${store.dir}/usage-routine.json`,
       ...(options.usage ?? {}),

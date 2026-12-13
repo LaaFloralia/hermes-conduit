@@ -173,8 +173,9 @@ final class LocalLiveTurnRunner {
     private var progressTask: Task<Void, Never>?
     private var progressSuppressed = false
     private let progressDelay: Duration
-    static let progressLine = "確認しています、少しお待ちください。"
-    // Deliberately opt in only known read-only tools. Never inspect arguments.
+    static let progressLine = "確認しています。"
+    // A neutral cue, never a claim that a request was accepted. Don't inspect tool payloads.
+    private static let workTools: Set<String> = ["laa_personal_agent", "laa_ref", "laa_requirement_flow"]
     private static let progressTools: Set<String> = [
         "brain_search", "mcp__laa_brain__brain_search", "search_files", "read_file", "web_search", "web_extract"
     ]
@@ -348,6 +349,8 @@ final class LocalLiveTurnRunner {
             let following = Reply(runtimeID: chat.runtimeID, profile: chat.profile)
             reply = following
             sentToken = following.token
+            // Include model startup and time to the first tool, not only tool runtime.
+            scheduleProgress(for: following, delay: .seconds(2))
             switch try await backend.submit(chat, words) {
             case .started(let runtimeID):
                 if reply?.token == following.token, !runtimeID.isEmpty { reply?.runtimeID = runtimeID }
@@ -482,14 +485,13 @@ final class LocalLiveTurnRunner {
         progressTask = nil
     }
 
-    private func scheduleProgress(tool: String, for current: Reply) {
-        guard Self.progressTools.contains(tool) else { cancelProgress(); return }
+    private func scheduleProgress(for current: Reply, delay: Duration) {
         guard progressTask == nil, !progressSuppressed, let turn, !turn.spoke,
               !current.correcting, !current.waitsForStart,
               current.waitingApproval == nil, current.waitingQuestion == nil,
               let profile = current.profile?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               profile.hasPrefix("laa-"), profile != "laa-monet-uncensored" else { return }
-        let token = current.token, generation = generation, delay = progressDelay
+        let token = current.token, generation = generation
         progressTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
@@ -505,7 +507,10 @@ final class LocalLiveTurnRunner {
     func observe(_ event: StreamEvent) {
         guard var current = reply else { return }
         switch event {
-        case .toolComplete(let id, _, _, _), .messageComplete(let id, _, _, _, _), .messageInterrupted(let id),
+        case .toolComplete(let id, let tool, _, _):
+            // A quick state_busy can be followed by a long model step. Keep its cue armed.
+            if id == current.runtimeID && !Self.workTools.contains(tool) { cancelProgress() }
+        case .messageComplete(let id, _, _, _, _), .messageInterrupted(let id),
              .messageError(let id, _), .approval(let id, _), .clarify(let id, _), .inputPrompt(let id, _):
             if id == current.runtimeID { cancelProgress() }
         default: break
@@ -548,7 +553,10 @@ final class LocalLiveTurnRunner {
         }
         if case .toolStart(let id, let name, _, _) = event, id == current.runtimeID {
             if name == PresentedCard.toolName { showedCard = true }
-            scheduleProgress(tool: name, for: current)
+            cancelProgress()
+            if Self.workTools.contains(name) || Self.progressTools.contains(name) {
+                scheduleProgress(for: current, delay: progressDelay)
+            }
         }
         switch event {
         case .messageStart(let id), .reasoningDelta(let id, _), .messageInterim(let id, _, _),

@@ -21,6 +21,7 @@ import {
   resolveUsageFeedUrl,
   resolveUsageRefreshTimeoutMs,
 } from '../config.mjs';
+import { createColabUsage } from '../usage/colab.mjs';
 import { createUsageFeedSource } from '../usage/feed.mjs';
 import { createCapacitySource } from '../usage/capacity.mjs';
 import { createRoutineUsage, isRoutineUsage } from '../usage/routine.mjs';
@@ -39,6 +40,7 @@ export function usageRoutes({
   autoStaleMs,
   sampler,
   capacitySource,
+  haruAdapter,
   collectMacBook = capacitySource != null,
   storageStatusFile,
   routineFile,
@@ -56,8 +58,10 @@ export function usageRoutes({
     now,
   });
   registerCleanup?.(feedSource.close);
+  const colab = haruAdapter && createColabUsage(haruAdapter, now);
   const capacity = capacitySource ?? createCapacitySource({ host, now });
   registerCleanup?.(capacity.close);
+  if (colab) registerCleanup?.(colab.close);
 
   async function projection() {
     let items;
@@ -95,6 +99,7 @@ export function usageRoutes({
     // Sync returns current quota readings (Claude, Muse, ChatGPT/Pi, AI Ultra).
     if (force) {
       await Promise.allSettled([
+        colab?.refresh(),
         capacity.refreshInstant?.(),
         feedSource.refresh({ forceUpstream: true }),
       ]);
@@ -103,6 +108,7 @@ export function usageRoutes({
     const scheduled = new Map(routine.read().map(item => [item.id, item]));
     const placeholders = new Map(unavailableUsageItems('fetch_failed').map(item => [item.id, item]));
     const rows = items.map(item => isRoutineUsage(item) ? scheduled.get(item.id) ?? placeholders.get(item.id) : item);
+    if (colab) rows.push(colab.read());
     rows.push(...capacity.read().map(item => isRoutineUsage(item) && capacity.refreshMacBook
       ? scheduled.get(item.id) ?? item : item));
     return { status: 200, data: { items: rows, nextCursor: null, fetchedAt: receivedAt === null ? null : new Date(receivedAt).toISOString() } };
