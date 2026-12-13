@@ -38,6 +38,7 @@ import { readFirstPrompt } from './first-prompt.mjs';
 import { settleLocalImages } from './local-images.mjs';
 import { daemonSessionID, snapshot } from './daemon.mjs';
 import { PIN_LABEL, collectPinnedSets, hasPinnedInTree, isPinnedLabel } from './pin-guard.mjs';
+import { isSessionBusy } from './lifecycle.mjs';
 import { pendingChanged } from './store.mjs';
 import { KEEP_SENT, MAX_ATTEMPTS, MAX_QUEUED, nextQueued, outboxEntries, queuedEntries, readiness as outboxReadiness } from './outbox.mjs';
 import { fastAvailable, fastValue, persistentValue, supportsPersistent } from './features.mjs';
@@ -1668,6 +1669,11 @@ export function createSessionService({
       if (existing.favorite === true || isPinnedLabel(existing.labels) || hasPinnedInTree(tree, { pinnedWorkspaceIds, pinnedAgentIds })) {
         throw conflict('session_pinned', 'a pinned session in this tree cannot be archived; unpin it explicitly first');
       }
+    }
+    if (archiving && archived && !owner && tree.some((row) => !row.archivedAt && !row.daemonArchivedAt && !row.daemonDeletedAt
+      && (isSessionBusy(row) || row.paused || row.pausedAt || row.stopRequestedAt || ['paused', 'stop_unconfirmed'].includes(row.phase)
+        || decisions?.hasOpen?.(row)))) {
+      throw conflict('session_running', 'a Session or child is active, held, or waiting for a decision');
     }
     if (ownerConfirmedUnpinArchive) {
       if (tree.some((row) => row.workspaceId && otherPinnedWorkspaceIds.has(row.workspaceId))) {

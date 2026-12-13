@@ -176,11 +176,26 @@ export function sessionDisposition(session, ctx = {}) {
 export function buildLifecycleContextMap({ sessionStore, projectStore, followupStore, decisions, flows, inbox }) {
   const openRequirementSids = new Set();
   const closedRequirementSids = new Set();
-  for (const proj of projectStore?.all?.() ?? []) {
+  // The live project store exposes list(); some in-memory views expose all().
+  // A partially committed link must guard both the Project and its follow-up.
+  const sessionsByReq = new Map();
+  const followups = followupStore?.all?.() ?? [];
+  const linked = (item) => [item.linkedSessionId, item.work?.sessionId, ...(Array.isArray(item.linkedSessionIds) ? item.linkedSessionIds : [])];
+  const index = (rid, ids) => {
+    if (!rid) return;
+    if (!sessionsByReq.has(rid)) sessionsByReq.set(rid, new Set());
+    for (const id of ids) if (typeof id === 'string' && id.trim()) sessionsByReq.get(rid).add(id.trim());
+  };
+  for (const item of followups) {
+    if (item && item.status !== 'cancelled') index(item.target?.requirementId, linked(item));
+  }
+  for (const proj of projectStore?.list?.() ?? projectStore?.all?.() ?? []) {
+    if (proj.archivedAt) continue;
     for (const req of projectRequirements(proj)) {
       const hasOpenAcc = Array.isArray(req.acceptance) && req.acceptance.some((item) => !['passed', 'waived'].includes(item?.status));
       const isClosed = Boolean(req.withdrawnAt) || (['completed', 'cancelled', 'withdrawn'].includes(req.status) && !hasOpenAcc);
-      for (const sid of req.sessionIds ?? []) {
+      index(req.id, req.sessionIds ?? []);
+      for (const sid of sessionsByReq.get(req.id) ?? req.sessionIds ?? []) {
         if (typeof sid !== 'string' || !sid) continue;
         const k = sid.toLowerCase();
         if (isClosed) closedRequirementSids.add(k);
@@ -190,9 +205,9 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
   }
   const rehomedOrClosedSids = new Set([...closedRequirementSids].filter((k) => !openRequirementSids.has(k)));
   const openFollowupSids = new Set();
-  for (const item of followupStore?.all?.() ?? []) {
+  for (const item of followups) {
     if (!item || !OPEN_FOLLOWUP_STATUSES.has(item.status)) continue;
-    for (const sid of [item.linkedSessionId, ...(Array.isArray(item.linkedSessionIds) ? item.linkedSessionIds : [])]) {
+    for (const sid of sessionsByReq.get(item.target?.requirementId) ?? linked(item)) {
       if (typeof sid === 'string' && sid.trim()) openFollowupSids.add(sid.trim().toLowerCase());
     }
   }
@@ -220,19 +235,13 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
     if (!sid) continue;
     if (ev.state === 'new' || ev.state === 'claimed') unackedInboxSids.add(sid);
     if (ev.state === 'acked' && (!ev.kind || ['session.returned', 'session.error'].includes(ev.kind))) {
-      const ts = Date.parse(ev.ackedAt ?? ev.at ?? '') || 0;
+      // An old claim can finish after a newer return. Receipt time must not
+      // transfer that older verification onto a different Work revision.
+      const ts = Date.parse(ev.at ?? ev.ackedAt ?? '') || 0;
       const prev = latestAckedBySid.get(sid);
       if (!prev || ts >= prev.ts) {
-        latestAckedBySid.set(sid, { ts, reviewer: ev.verdict?.by === 'reviewer', verdict: ev.verdict?.verdict ?? null, note: typeof ev.verdict?.note === 'string' ? ev.verdict.note : null });
+        latestAckedBySid.set(sid, { ts, key: ev.key, reviewer: ev.verdict?.by === 'reviewer', verdict: ev.verdict?.verdict ?? null, note: typeof ev.verdict?.note === 'string' ? ev.verdict.note : null });
       }
-    }
-  }
-  const verifiedInboxSids = new Set();
-  const verdictNoteBySid = new Map();
-  for (const [sid, info] of latestAckedBySid.entries()) {
-    if (info.verdict === 'verified') {
-      verifiedInboxSids.add(sid);
-      if (info.note) verdictNoteBySid.set(sid, info.note);
     }
   }
   const allSessions = sessionStore?.all?.() ?? [];
@@ -264,7 +273,7 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
       const keys = [row.id, row.delegate?.sessionId].filter(Boolean).map((v) => String(v).toLowerCase());
       const hasAny = (set) => keys.some((k) => set.has(k));
       const firstMap = (map) => { for (const k of keys) if (map.has(k)) return map.get(k); return null; };
-      const latest = firstMap(latestAckedBySid);
+      const latest = keys.map((k) => latestAckedBySid.get(k)).filter(Boolean).sort((a, b) => b.ts - a.ts)[0];
       return {
         activeChildren: activeChildrenByParent.get(row.id) ?? 0,
         isWorkspacePinned: Boolean(isDaemonWorkspaceId(row.workspaceId) && pinnedWorkspaceIds.has(row.workspaceId)),
@@ -275,12 +284,13 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
         hasOpenRequirement: hasAny(openRequirementSids),
         requirementRehomedOrClosed: hasAny(rehomedOrClosedSids),
         hasOpenFollowup: hasAny(openFollowupSids),
-        hasVerifiedVerdict: hasAny(verifiedInboxSids),
+        hasVerifiedVerdict: latest?.verdict === 'verified',
         hasReviewerVerdict: latest?.reviewer === true && latest.verdict === 'verified'
-          && latest.ts >= (Date.parse(row.sourceUpdatedAt ?? row.updatedAt) || 0),
+          && latest.ts >= (Date.parse(row.sourceUpdatedAt ?? row.attentionTimestamp ?? row.updatedAt) || 0)
+          && (!row.attentionTimestamp || latest.key === `${row.id}:session.returned:${row.attentionTimestamp}`),
         flowState: firstMap(flowStateBySid),
         packageState: firstMap(pkgStateBySid),
-        verdictNote: firstMap(verdictNoteBySid),
+        verdictNote: latest?.verdict === 'verified' ? latest.note : null,
       };
     },
   };
