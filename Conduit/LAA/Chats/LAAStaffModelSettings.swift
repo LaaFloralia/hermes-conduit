@@ -202,7 +202,7 @@ struct LAAStaffModelSettings: View {
     private static func debugFixtureRows() -> [LAAStaffModelSetting] {
         let standardChoices: [[String: Any]] = [
             ["provider": "laa-pi", "model": "gemini-4-neon", "efforts": ["medium", "high", "xhigh"], "supports_fast": false],
-            ["provider": "laa-agy", "model": "gemini-4-carbon", "efforts": ["low", "medium", "high", "xhigh"], "supports_fast": false],
+            ["provider": "laa-agy", "model": "gemini-4-carbon", "efforts": ["low", "medium", "high"], "supports_fast": false],
             ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": true],
         ]
         let designChoices: [[String: Any]] = [
@@ -399,6 +399,9 @@ private struct LAAStaffModelRow: View {
             ) {
                 if let reason = effortLockReason {
                     LAAMenuReason(text: reason)
+                }
+                if let ceiling = LAAChatModelCatalog.effortCeilingNote(model: displayedModel) {
+                    LAAMenuReason(text: ceiling)
                 }
                 Section {
                     ForEach(offeredEfforts, id: \.self) { level in

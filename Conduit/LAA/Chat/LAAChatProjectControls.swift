@@ -37,14 +37,12 @@ struct LAAProjectSelection: Equatable, Sendable {
 }
 
 extension LAAChatProject.ThinkingLevel {
-    /// Visual grades only; Medium still travels as `standard` and XHigh maps
-    /// to Gemini Web's maximum thinking level at the browser boundary.
+    /// Visual grades only; Medium still travels as `standard` on the wire.
     var visualStep: LAASelectionStep {
         switch self {
         case .low: .plain
         case .standard: .xhigh
         case .high: .max
-        case .xhigh: .ultracode
         }
     }
 }
@@ -97,6 +95,9 @@ struct LAAChatProjectControls: View {
                                              tone: LAAModelRank.of(selection.model.markIdentifier).tone,
                                              visualStep: selection.thinking.visualStep)
                         } choices: {
+                            if let note = LAAChatModelCatalog.effortCeilingNote(model: selection.model.markIdentifier) {
+                                LAAMenuReason(text: note)
+                            }
                             ForEach(LAAChatProject.ThinkingLevel.allCases, id: \.self) { level in
                                 Button { choose { $0.thinking = level } } label: {
                                     if selection.thinking == level { Label(level.title, systemImage: "checkmark") }

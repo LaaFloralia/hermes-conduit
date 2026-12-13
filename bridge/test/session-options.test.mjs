@@ -875,7 +875,7 @@ test('Muse Ember 1.1 Free runs under the Pi harness (pi-opencode-free), never De
   assert.equal(opts.defaultProfile, 'neon-high');
 });
 
-test('picker chatEfforts exposes Carbon low/medium/high/xhigh in Chat without widening Work session profiles', () => {
+test('picker chatEfforts exposes Carbon low/medium/high in Chat without widening Work session profiles', () => {
   const table = {
     models: {
       'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
@@ -898,7 +898,7 @@ test('picker chatEfforts exposes Carbon low/medium/high/xhigh in Chat without wi
           harnessId: 'antigravity',
           model: 'gemini-4-carbon',
           profiles: ['carbon-high'],
-          chatEfforts: ['low', 'medium', 'high', 'xhigh'],
+          chatEfforts: ['low', 'medium', 'high'],
           defaultEffort: 'high',
           surfaces: ['session', 'chat'],
         },
@@ -910,6 +910,6 @@ test('picker chatEfforts exposes Carbon low/medium/high/xhigh in Chat without wi
   const chatCarbon = opts.chat.models.find((m) => m.chatProvider === 'laa-agy' && m.chatModel === 'gemini-4-carbon');
   assert.deepEqual(workCarbon.efforts, ['high']);
   assert.deepEqual(workCarbon.profiles, ['carbon-high']);
-  assert.deepEqual(chatCarbon.efforts, ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(chatCarbon.efforts, ['low', 'medium', 'high']);
   assert.equal(chatCarbon.defaultEffort, 'high');
 });

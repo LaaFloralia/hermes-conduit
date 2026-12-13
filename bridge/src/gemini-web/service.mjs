@@ -18,7 +18,7 @@ const execFileAsync = promisify(execFile);
 
 export const SURFACES = new Set(['chat', 'task']);
 export const MODELS = new Set(['carbon', 'neon', 'hydrogen']);
-export const THINKING_LEVELS = new Set(['low', 'standard', 'high', 'xhigh']);
+export const THINKING_LEVELS = new Set(['low', 'standard', 'high']);
 
 export const STATIC_ROLES = Object.freeze({
   ultra1: Object.freeze({
@@ -109,10 +109,9 @@ function normalizeThinking(value, surface, model, fallback = 'high') {
     return model === 'carbon' ? fallback : 'standard';
   }
   let v = String(value).trim().toLowerCase();
-  if (v === 'max') v = 'xhigh';
   if (v === 'medium' || v === 'default' || v === 'normal') v = 'standard';
   if (!THINKING_LEVELS.has(v)) {
-    throw markBeforeWrite(badRequest('invalid_thinking', 'thinking must be low, standard, high, or xhigh'));
+    throw markBeforeWrite(badRequest('invalid_thinking', 'thinking must be low, standard, or high (Gemini Web does not support xhigh/max)'));
   }
   return v;
 }
@@ -471,9 +470,7 @@ async function defaultCliEnqueue({
     '--budget-pct', String(budgetPct),
     '--queue-dir', queueDir,
   ];
-  // Gemini Web UI offers low/standard/high; map xhigh to Gemini Web's max (`high`) at the browser CLI boundary.
-  const cliThinking = thinking === 'xhigh' ? 'high' : thinking;
-  if (cliThinking) args.push('--thinking', cliThinking);
+  if (thinking) args.push('--thinking', thinking);
   if (thread) args.push('--thread', thread);
   if (metadata?.projectId) args.push('--project-id', String(metadata.projectId));
   if (metadata?.turnId) args.push('--turn-id', String(metadata.turnId));
@@ -582,9 +579,7 @@ export function createGeminiWebService({
         createdAt: replyAt,
         surface: summary.surface || pending.surface || project.surface,
         model: summary.model || pending.model || project.model,
-        thinking: (pending.thinking === 'xhigh' && summary.thinking === 'high')
-          ? 'xhigh'
-          : (summary.thinking ?? pending.thinking ?? null),
+        thinking: summary.thinking ?? pending.thinking ?? null,
         routeSource: pending.routeSource ?? null,
         accountId: 'ultra1',
         threadUrl: summary.threadUrl || project.geminiThreadUrl || null,

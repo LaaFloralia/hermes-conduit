@@ -1152,6 +1152,7 @@ private struct LAAGroupMemberRuntimePickers: View {
     @ViewBuilder private var effortMenu: some View {
         if let effortLock { LAAMenuReason(text: effortLock) }
         if let reason = display.reason, reason != effortLock { LAAMenuReason(text: reason) }
+        if let ceiling = LAAChatModelCatalog.effortCeilingNote(model: display.model) { LAAMenuReason(text: ceiling) }
         Section {
             ForEach(effortChoices, id: \.self) { effort in
                 LAAEffortMenu.Row(effort: effort,

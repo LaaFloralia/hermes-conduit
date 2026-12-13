@@ -470,8 +470,8 @@ test('Authorization scopes, idempotency replay, and single-turn send guarantees 
   assert.equal(detail.body.data.project.pendingTurn.jobId, firstSend.body.data.job.jobId);
 });
 
-test('Chat Projects: Carbon xhigh sticks across PATCH, send, and reconcile while CLI boundary maps xhigh -> high', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'laa-gw-xhigh-'));
+test('Chat Projects: rejects unsupported xhigh/max with HTTP 400 (no silent downgrade) while preserving low/standard/high across restart', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-gw-honest-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const geminiStateDir = join(dir, 'gemini-state');
   const queueDir = join(geminiStateDir, 'queue');
@@ -487,42 +487,46 @@ test('Chat Projects: Carbon xhigh sticks across PATCH, send, and reconcile while
   t.after(() => bridge.close());
   const token = await bridge.token(AUTH_SCOPES);
 
-  // PATCH instant to Carbon + xhigh -> server echoes xhigh (never silently downgraded to high)
+  // PATCH/POST with xhigh or max must fail closed with HTTP 400 (no silent downgrade to high)
+  for (const bad of ['xhigh', 'max']) {
+    const patchBad = await bridge.request('/v1/chat-projects/instant', {
+      method: 'PATCH',
+      token,
+      key: `patch-bad-${bad}`,
+      body: { surface: 'chat', model: 'carbon', thinking: bad, autoRoute: false },
+    });
+    assert.equal(patchBad.status, 400);
+    assert.equal(patchBad.body.error.code, 'invalid_thinking');
+
+    const sendBad = await bridge.request('/v1/chat-projects/instant/messages', {
+      method: 'POST',
+      token,
+      key: `send-bad-${bad}`,
+      body: { text: 'Compare HTTP/2 vs HTTP/3 header compression.', surface: 'chat', model: 'carbon', thinking: bad, autoRoute: false },
+    });
+    assert.equal(sendBad.status, 400);
+    assert.equal(sendBad.body.error.code, 'invalid_thinking');
+  }
+  assert.equal(calls.length, 0);
+
+  // Supported low/standard/high stick verbatim on PATCH and wire payload
   const patched = await bridge.request('/v1/chat-projects/instant', {
     method: 'PATCH',
     token,
-    key: 'patch-xhigh-1',
-    body: { surface: 'chat', model: 'carbon', thinking: 'xhigh', autoRoute: false },
+    key: 'patch-high-1',
+    body: { surface: 'chat', model: 'carbon', thinking: 'high', autoRoute: false },
   });
   assert.equal(patched.status, 200);
-  assert.equal(patched.body.data.project.model, 'carbon');
-  assert.equal(patched.body.data.project.thinking, 'xhigh');
+  assert.equal(patched.body.data.project.thinking, 'high');
 
-  // Send message with Carbon + xhigh -> queued with xhigh
   const sent = await bridge.request('/v1/chat-projects/instant/messages', {
     method: 'POST',
     token,
-    key: 'send-xhigh-1',
-    body: { text: 'Compare HTTP/2 vs HTTP/3 header compression.', surface: 'chat', model: 'carbon', thinking: 'xhigh', autoRoute: false },
+    key: 'send-high-1',
+    body: { text: 'Compare HTTP/2 vs HTTP/3 header compression.', surface: 'chat', model: 'carbon', thinking: 'high', autoRoute: false },
   });
   assert.equal(sent.status, 202);
-  assert.equal(sent.body.data.project.thinking, 'xhigh');
-  assert.equal(sent.body.data.job.thinking, 'xhigh');
+  assert.equal(sent.body.data.project.thinking, 'high');
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].thinking, 'xhigh');
-
-  // Reconcile when Gemini Web browser runner reported its max `high` -> preserves owner's `xhigh`
-  completeQueuedJob(queueDir, sent.body.data.job.jobId, {
-    account: 'ultra1',
-    surface: 'chat',
-    model: 'carbon',
-    thinking: 'high',
-    thread: 'https://gemini.google.com/u/1/app/9999888877776666',
-    responseText: 'HPACK uses Huffman coding; QPACK avoids head-of-line blocking.',
-    outDir: join(dir, 'out-xh'),
-  });
-  const after = await bridge.request('/v1/chat-projects/instant', { token });
-  assert.equal(after.status, 200);
-  assert.equal(after.body.data.project.thinking, 'xhigh');
-  assert.equal(after.body.data.project.messages[1].thinking, 'xhigh');
+  assert.equal(calls[0].thinking, 'high');
 });

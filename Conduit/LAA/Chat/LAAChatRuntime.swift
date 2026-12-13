@@ -428,15 +428,28 @@ enum LAAChatModelCatalog {
         return order.map { (byProvider[$0]?.first?.providerName ?? $0, byProvider[$0] ?? []) }
     }
 
+    /// Honest upstream ceiling note for models whose upper thinking tier is below XHigh.
+    static func effortCeilingNote(model: String?) -> String? {
+        let lower = (model ?? "").lowercased()
+        if lower.contains("carbon") {
+            return "Gemini 4 Carbon の上流対応は Low〜High です（XHigh 非対応・最大 High）"
+        }
+        return nil
+    }
+
     /// The efforts offered: Low to Max, and a level Hermes reports outside
     /// them ("minimal"), listed to be read.
     static func efforts(current: String?, model: String? = nil, provider: String? = nil,
                         table: LAAChatModelAllowList? = nil) -> [String] {
         // The model table's range when the Bridge gave one (D-21 E6), scoped to provider when known.
         if let listed = table?.efforts(for: model, provider: provider) { return listed }
-        // Gemini 4 through Antigravity: Low to XHigh (agy's thinking levels).
-        if (model ?? "").lowercased().contains("gemini") {
-            let gemini = ["low", "medium", "high", "xhigh"]
+        // Gemini 4 through Antigravity: Carbon supports Low..High only (ACP 1.5.19 rejects xhigh);
+        // Neon and Hydrogen support Low..XHigh.
+        let lowerModel = (model ?? "").lowercased()
+        if lowerModel.contains("gemini") {
+            let gemini = lowerModel.contains("carbon")
+                ? ["low", "medium", "high"]
+                : ["low", "medium", "high", "xhigh"]
             guard let current, !current.isEmpty, !gemini.contains(current) else { return gemini }
             return gemini + [current]
         }
@@ -1135,6 +1148,7 @@ struct LAAChatModelPickers: View {
     @ViewBuilder private var effortMenu: some View {
         if let effortLock { LAAMenuReason(text: effortLock) }
         if let reason = display.reason, reason != effortLock { LAAMenuReason(text: reason) }
+        if let ceiling = LAAChatModelCatalog.effortCeilingNote(model: shown.model) { LAAMenuReason(text: ceiling) }
         Section {
             ForEach(effortChoices, id: \.self) { effort in
                 LAAEffortMenu.Row(effort: effort, selected: effort == shown.effort,
