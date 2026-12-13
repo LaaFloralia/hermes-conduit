@@ -765,6 +765,28 @@ final class LAAUsageV2ModelTests: XCTestCase {
         }
     }
 
+    func testColabReadyWarmingAndExpiredSnapshot() throws {
+        XCTAssertNil(LAAColabDisplay(items: [], now: now))
+        let row: [String: Any] = [
+            "id": "provider.colab.status", "kind": "status", "source": "bridge-haru",
+            "label": "Colab", "unit": "count", "value": 1, "availability": "available",
+            "stale": false, "estimated": false, "expired": false, "observedAt": F.iso(0),
+            "detail": ["status": "ready", "gpu": "A100", "haruModel": "haru-122b", "activeAccount": "ultra2",
+                       "monthCU": 12.5, "monthlyCapCU": 3800, "freshUntil": F.iso(30)] as [String: Any],
+        ]
+        let items = try F.decode([row])
+        let live = try XCTUnwrap(LAAColabDisplay(items: items, now: now))
+        XCTAssertEqual(live.runtime, "Haru 122B · A100 · Ultra 2")
+        XCTAssertTrue(live.usage?.hasSuffix(" CU") == true)
+        let old = try XCTUnwrap(LAAColabDisplay(items: items, now: now.addingTimeInterval(31)))
+        XCTAssertNil(old.runtime)
+        XCTAssertNil(old.usage)
+        var warming = row
+        warming["detail"] = ["status": "starting", "gpu": "L4"]
+        warming["value"] = 0
+        XCTAssertEqual(LAAColabDisplay(items: try F.decode([warming]), now: now)?.runtime, "Haru · L4")
+    }
+
     // MARK: Pi Google AI Ultra operational status (2026-12-13)
 
     private func piGoogleRow(

@@ -338,6 +338,10 @@ struct LAAUsageView: View {
                let piGoogle = LAAUsageCardModel.piGoogleStatus(in: items, now: evaluatedAt) {
                 LAAPiGoogleStatusCard(display: piGoogle, now: evaluatedAt)
             }
+            if slot.provider == LAAWidgetUsageBuilder.googleGroup,
+               let runtime = LAAColabDisplay(items: items, now: evaluatedAt) {
+                LAAColabCard(display: runtime)
+            }
         case .benefits:
             benefitsCard(slot, items: items)
         case .balance, .credits:

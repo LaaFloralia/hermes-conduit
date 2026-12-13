@@ -326,6 +326,10 @@ export function createHaruCliAdapter({
     return {
       available: state === 'ready',
       state,
+      account: stopped ? null : st.account,
+      monthCU: cli.usage?.monthCU,
+      monthlyCapCU: cli.usage?.monthlyCapCU,
+      usageState: stopped && !callUpStarting ? cli.usage?.lastFailure : null,
       model,
       gpu,
       voiceLang,

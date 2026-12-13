@@ -111,6 +111,10 @@ struct LAAUsageItem: Codable, Identifiable {
         var reasonCode: String? = nil
         /// Pi Google AI Ultra operational pool fields (`provider.pi-google.status`, 2026-12-13).
         var activeAccount: String? = nil
+        var gpu: String? = nil
+        var haruModel: String? = nil
+        var monthCU: Double? = nil
+        var monthlyCapCU: Double? = nil
         var fallbackProvider: String? = nil
         var fallbackActive: Bool? = nil
         var fallbackAvailable: Bool? = nil

@@ -720,6 +720,22 @@ extension VoiceConversationControllerTests {
         XCTAssertEqual(script.done, ["t"])
     }
 
+    func testFastBusyFollowedBySlowStepSpeaksOnceAndKeepsAnswer() async throws {
+        let script = LocalLiveTurnScript()
+        script.chat.profile = "laa-monet"
+        let runner = script.makeRunner(progressDelay: .milliseconds(10))
+        runner.start(turnID: "t", text: "test")
+        await localLiveSettle(until: { !script.submitted.isEmpty })
+        runner.observe(.toolStart(sessionId: "rt-1", toolName: "laa_personal_agent", toolInput: nil))
+        runner.observe(.toolComplete(sessionId: "rt-1", toolName: "laa_personal_agent", toolOutput: nil))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(script.spoken, ["t:\(LocalLiveTurnRunner.progressLine)\n"])
+        runner.observe(.toolStart(sessionId: "rt-1", toolName: "laa_ref", toolInput: nil))
+        try await Task.sleep(for: .milliseconds(30))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m", content: "Answer.", reasoning: nil))
+        XCTAssertEqual(script.spoken, ["t:\(LocalLiveTurnRunner.progressLine)\n", "t:Answer."])
+    }
+
     func testLocalLiveProgressCancellationAndExclusions() async throws {
         for reason in ["delta", "finish", "cancel", "barge", "reset", "drop", "redirect", "approval", "clarify", "sensitive", "silent", "isolated"] {
             let script = LocalLiveTurnScript()
