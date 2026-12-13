@@ -151,7 +151,7 @@ test('Colab reaches the worker only for explicitly public summaries', async (t) 
 test('explicit Cloudflare ZDR models are accepted on polish and summarize', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker() });
   for (const kind of ['polish', 'summarize']) {
-    for (const model of ['cf-gemma-4-26b-a4b']) {
+    for (const model of ['cf-gemma-4-26b-a4b', 'cf-qwen-3.8-27b', 'gemini-3.5-flash-lite']) {
       const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
       assert.equal(res.status, 200, `${kind}:${model}`);
       assert.equal(res.body.data.model, model);
@@ -1002,8 +1002,8 @@ test('transcribe accepts up to 300 seconds for Gemini Transcribe models while Ha
   const { api, token } = await bridge(t, { worker: stubWorker(), scopes: ['voice:transcribe'] });
   assert.equal(VOICE_TRANSCRIBE_GEMINI_MAX_BYTES, 9_600_000);
 
-  // 60 s clip (1,920,000 bytes) passes in a single call for Gemini Transcribe 1 and Live 1
-  for (const model of ['gemini-transcribe-1', 'gemini-transcribe-live-1']) {
+  // 60 s clip (1,920,000 bytes) passes in a single call for Gemini Transcribe 1, Live 1, and Cloudflare Whisper large-v3-turbo
+  for (const model of ['gemini-transcribe-1', 'gemini-transcribe-live-1', 'cf-whisper-large-v3-turbo']) {
     const res = await api.request('/v1/voice/transcribe', {
       method: 'POST',
       token,
@@ -1012,6 +1012,15 @@ test('transcribe accepts up to 300 seconds for Gemini Transcribe models while Ha
     assert.equal(res.status, 200, model);
     assert.equal(res.body.data.text, 'transcribed 1920000 bytes at 16000');
   }
+
+  // Cloudflare Whisper large-v3-turbo rejects Gemini-only mode field
+  const whisperMode = await api.request('/v1/voice/transcribe', {
+    method: 'POST',
+    token,
+    body: { pcm16: pcm(), sampleRate: 16000, model: 'cf-whisper-large-v3-turbo', mode: 'smart' },
+  });
+  assert.equal(whisperMode.status, 400);
+  assert.equal(whisperMode.body.error.code, 'payload_invalid');
 
   // Exact 300 s ceiling passes; 300 s + 1 sample is rejected with audio_too_large
   const maxGemini = await api.request('/v1/voice/transcribe', {

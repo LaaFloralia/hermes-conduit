@@ -26,7 +26,7 @@ import {
 
 const DEFAULT_POLISH_MODEL = 'cf-gemma-4-26b-a4b';
 const DEFAULT_SUMMARY_MODEL = 'cf-gemma-4-26b-a4b';
-const TIDY_MODELS = new Set([DEFAULT_POLISH_MODEL]);
+const TIDY_MODELS = new Set([DEFAULT_POLISH_MODEL, 'cf-qwen-3.8-27b', 'gemini-3.5-flash-lite']);
 const SUMMARY_MAX_CHARS = 2000;
 const TRANSCRIBE_MODEL = 'haas-ja-v1.0-q8_0';
 const COLAB_SUMMARY_MODEL = 'colab-gemma-4-26b-a4b';
@@ -44,7 +44,7 @@ const POLISH_FIELDS = new Set(['text', 'language', 'model']);
 const SUMMARY_FIELDS = new Set([...POLISH_FIELDS, 'publicSummary']);
 const TRANSCRIBE_FIELDS = new Set(['pcm16', 'sampleRate', 'language', 'model', 'vocabulary', 'mode']);
 const TRANSCRIBE_MODES = new Set(['verbatim', 'smart']);
-// Speech models the worker can run (Haas default + Gemini Transcribe 1 / Live 1 Verbatim & Smart; legacy Hydrogen IDs stay wire-accepted and map to local Haas in worker).
+// Speech models the worker can run (Haas default + Cloudflare Whisper large-v3-turbo ZDR + Gemini Transcribe 1 / Live 1 Verbatim & Smart; legacy Hydrogen IDs stay wire-accepted and map to local Haas in worker).
 const GEMINI_TRANSCRIBE_MODELS = new Set([
   'gemini-transcribe-1', 'gemini-transcribe-1-smart',
   'gemini-transcribe-live-1', 'gemini-transcribe-live-1-smart',
@@ -52,9 +52,14 @@ const GEMINI_TRANSCRIBE_MODELS = new Set([
 const GEMINI_SMART_MODELS = new Set([
   'gemini-transcribe-1-smart', 'gemini-transcribe-live-1-smart',
 ]);
+const CLOUDFLARE_WHISPER_MODEL = 'cf-whisper-large-v3-turbo';
+const LONG_AUDIO_TRANSCRIBE_MODELS = new Set([
+  ...GEMINI_TRANSCRIBE_MODELS,
+  CLOUDFLARE_WHISPER_MODEL,
+]);
 const TRANSCRIBE_MODELS = new Set([
   'haas-ja-v1.0-q8_0', 'gemini-4-hydrogen',
-  ...GEMINI_TRANSCRIBE_MODELS,
+  ...LONG_AUDIO_TRANSCRIBE_MODELS,
   'mac-haas-local', 'mac-haas',
 ]);
 const RETIRED_TRANSCRIBE_MODELS = new Set(['mac-lfm3', 'mac-whisper']);
@@ -158,8 +163,9 @@ function validateTranscribe(payload) {
     throw badRequest('payload_invalid', 'model is not supported');
   }
   const isGemini = GEMINI_TRANSCRIBE_MODELS.has(model);
-  const maxBytes = isGemini ? VOICE_TRANSCRIBE_GEMINI_MAX_BYTES : VOICE_TRANSCRIBE_MAX_BYTES;
-  const maxSeconds = isGemini ? VOICE_TRANSCRIBE_GEMINI_MAX_SECONDS : VOICE_TRANSCRIBE_MAX_SECONDS;
+  const supportsLongAudio = LONG_AUDIO_TRANSCRIBE_MODELS.has(model);
+  const maxBytes = supportsLongAudio ? VOICE_TRANSCRIBE_GEMINI_MAX_BYTES : VOICE_TRANSCRIBE_MAX_BYTES;
+  const maxSeconds = supportsLongAudio ? VOICE_TRANSCRIBE_GEMINI_MAX_SECONDS : VOICE_TRANSCRIBE_MAX_SECONDS;
   if (bytes.length > maxBytes) {
     throw new BridgeError(400, 'audio_too_large', `pcm16 must be at most ${maxBytes} bytes (${maxSeconds} s at 16 kHz mono)`);
   }
