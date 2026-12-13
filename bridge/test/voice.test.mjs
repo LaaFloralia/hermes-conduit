@@ -81,7 +81,7 @@ test('summary is scoped, bounded, text-only and reaches the summary worker', asy
   const res = await api.request(path, { method: 'POST', token, body: { text: '本文', language: 'ja' } });
   assert.equal(res.status, 200);
   assert.equal(res.body.data.text, 'summary: 本文');
-  assert.equal(res.body.data.model, 'cf-gemma-4-26b-a4b');
+  assert.equal(res.body.data.model, 'gemini-3.5-flash-lite');
   assert.deepEqual(api.store.read().idempotency, {});
   for (const body of [{ text: 'あ'.repeat(2001) }, { text: '本文', language: 'en' },
                       { text: '本文', messages: [] }]) {
@@ -113,7 +113,7 @@ test('polished text comes back alone, and the request leaves no ledger row', asy
   });
   assert.equal(res.status, 200);
   assert.deepEqual(Object.keys(res.body.data).sort(), ['model', 'text']);
-  assert.equal(res.body.data.model, 'cf-gemma-4-26b-a4b');
+  assert.equal(res.body.data.model, 'gemini-3.5-flash-lite');
   assert.equal(res.body.data.text, `polished: ${secret}`);
   assert.deepEqual(api.store.read().idempotency, {});
 });
@@ -636,7 +636,7 @@ test('a nothing reply is a successful no-op, not text', async (t) => {
     body: { text: '嗯 那个 就是 呃' },
   });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body.data, { text: '', nothing: true, model: 'cf-gemma-4-26b-a4b' });
+  assert.deepEqual(res.body.data, { text: '', nothing: true, model: 'gemini-3.5-flash-lite' });
 });
 
 test('a nothing reply carrying text is a protocol failure', async (t) => {
@@ -669,7 +669,7 @@ test('the route returns an empty 200 for a nothing worker result', async () => {
   const route = voiceRoutes({ worker: { request: async () => ({ nothing: true }) } })[0];
   const res = { destroyed: false, writableEnded: false, once() {}, off() {} };
   const result = await route.handler({ rawBody: Buffer.from(JSON.stringify({ text: '嗯' })), res });
-  assert.deepEqual(result, { status: 200, data: { text: '', nothing: true, model: 'cf-gemma-4-26b-a4b' } });
+  assert.deepEqual(result, { status: 200, data: { text: '', nothing: true, model: 'gemini-3.5-flash-lite' } });
 });
 
 test('the route refuses a nothing result that also carries text', async () => {

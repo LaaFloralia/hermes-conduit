@@ -24,9 +24,9 @@ import {
   CANDIDATES_TIMEOUT_MS, VoiceWorkerError, candidateStringWithinLimit, validCandidateItems,
 } from '../voice/worker.mjs';
 
-const DEFAULT_POLISH_MODEL = 'cf-gemma-4-26b-a4b';
-const DEFAULT_SUMMARY_MODEL = 'cf-gemma-4-26b-a4b';
-const TIDY_MODELS = new Set([DEFAULT_POLISH_MODEL, 'gemini-3.5-flash-lite']);
+const STANDARD_TIDY_MODEL = 'gemini-3.5-flash-lite';
+const ZDR_TIDY_MODEL = 'cf-gemma-4-26b-a4b';
+const TIDY_MODELS = new Set([STANDARD_TIDY_MODEL, ZDR_TIDY_MODEL]);
 const SUMMARY_MAX_CHARS = 2000;
 const TRANSCRIBE_MODEL = 'haas-ja-v1.0-q8_0';
 const COLAB_SUMMARY_MODEL = 'colab-gemma-4-26b-a4b';
@@ -98,12 +98,12 @@ function parseObject(rawBody, allowed) {
 
 function validatePolish(payload, maxChars, summary = false) {
   const { text, publicSummary } = payload;
-  const taskDefault = summary ? DEFAULT_SUMMARY_MODEL : DEFAULT_POLISH_MODEL;
-  let model = RETIRED_POLISH_MODELS.has(payload.model) ? taskDefault : payload.model;
+  // Omitted IDs inherit the worker preference; retired choices never opt in to another provider.
+  let model = RETIRED_POLISH_MODELS.has(payload.model) ? ZDR_TIDY_MODEL : payload.model;
   if (publicSummary !== undefined && (publicSummary !== true || model !== COLAB_SUMMARY_MODEL || !summary)) {
     throw badRequest('payload_invalid', 'publicSummary requires an explicit Colab summary');
   }
-  if (summary && model === COLAB_SUMMARY_MODEL && publicSummary !== true) model = taskDefault;
+  if (summary && model === COLAB_SUMMARY_MODEL && publicSummary !== true) model = ZDR_TIDY_MODEL;
   if (model !== undefined && !TIDY_MODELS.has(model) && !(summary && model === COLAB_SUMMARY_MODEL)) {
     throw badRequest('payload_invalid', 'model is not supported');
   }
@@ -635,7 +635,7 @@ export function voiceRoutes({
         }
         const correctedInput = correctWithVoiceDictionary(payload.text, dataDir);
         const result = await run(worker, { ...payload, text: correctedInput }, { res, timeoutMs });
-        const model = replyModel(result?.model, DEFAULT_POLISH_MODEL);
+        const model = replyModel(result?.model, payload.model ?? STANDARD_TIDY_MODEL);
         if (result?.nothing === true) {
           // A contradictory payload is a protocol fault, not a no-op.
           if (result.text !== undefined && result.text !== '') throw badReply();
@@ -660,7 +660,7 @@ export function voiceRoutes({
         const result = await run(worker, { kind: 'summarize', ...payload }, { res, timeoutMs });
         const text = typeof result?.text === 'string' ? result.text.trim() : '';
         if (result?.nothing === true || text === '' || text.length > maxOutputChars) throw badReply();
-        return { status: 200, data: { text, model: replyModel(result.model, DEFAULT_SUMMARY_MODEL) } };
+        return { status: 200, data: { text, model: replyModel(result.model, payload.model ?? STANDARD_TIDY_MODEL) } };
       },
     },
     {
