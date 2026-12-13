@@ -31,6 +31,7 @@ struct LAABrainView: View {
     @ObservedObject private var searchRouter = LAASearchRouter.shared
     let onRequestSettings: () -> Void
     @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var path: [LAABrainRoute] = []
     @State private var desktopSelection: LAABrainReference?
     @State private var desktopFolder = ""
@@ -80,8 +81,20 @@ struct LAABrainView: View {
     /// which the first load clears, until another note opens.
     @State private var docLinkMessage: String?
 
+    private var allowsRemoteSource: Bool {
+        #if targetEnvironment(macCatalyst)
+        LAABrainDesktopNavigation.allowsRemoteSource(
+            macCatalyst: true, showMacSource: showMacSource, useBridgeFixture: useBridgeFixture
+        )
+        #else
+        LAABrainDesktopNavigation.allowsRemoteSource(
+            macCatalyst: false, showMacSource: showMacSource, useBridgeFixture: useBridgeFixture
+        )
+        #endif
+    }
+
     private var remoteScope: BrainRemoteScope? {
-        guard !local.isSelected, showMacSource || useBridgeFixture, LAABrainData.available(bridge) else { return nil }
+        guard !local.isSelected, allowsRemoteSource, LAABrainData.available(bridge) else { return nil }
         return .init(address: bridge.address, deviceID: bridge.deviceID, revision: bridge.revision, inbox: includeInbox)
     }
     private var showsRemoteListing: Bool {
@@ -294,57 +307,75 @@ struct LAABrainView: View {
     /// the phone's search, source and folder browsing; choosing a note fills
     /// the reading column instead of pushing the list away.
     private var desktopBody: some View {
-        LAAMacListDetail(listWidth: LAADesktopMetrics.listIdealWidth) {
+        let commands = LAABrainDesktopNavigation.commandAvailability(
+            localReady: local.isReady,
+            remoteBrowserAvailable: !local.isSelected && allowsRemoteSource && LAABrainData.available(bridge),
+            isLoading: isLoading,
+            modalOpen: dailyBlocked || dailyOpening || renameTarget != nil || deleteTarget != nil
+        )
+        return LAAMacListDetail(listWidth: LAADesktopMetrics.listIdealWidth) {
             desktopList
         } detail: {
             desktopDetail
         }
         .background(LAAColor.background.ignoresSafeArea())
         .background {
-            LAABrainDesktopShortcuts(search: { searchFocused = true },
-                                     reload: { Task { await load() } },
-                                     create: createFromKeyboard)
+            LAABrainDesktopShortcuts(canCreate: commands.canCreate,
+                                     create: createFromKeyboard,
+                                     canSearch: commands.canSearch,
+                                     search: { searchFocused = true },
+                                     canReload: commands.canReload,
+                                     reload: { Task { await load() } })
         }
     }
 
     private var desktopList: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let navigablePaths = desktopNotePaths
+        return VStack(alignment: .leading, spacing: 0) {
             heading
             .padding(.horizontal, LAASpacing.horizontal)
             .padding(.top, LAATabHeaderLayout.topInsetMac)
-            ScrollView {
-                LAAMacKeyboardList(count: desktopNotes.count,
-                                  selectedIndex: desktopNotes.firstIndex { $0.path == desktopSelection?.path },
-                                  move: { index in
-                                      guard desktopNotes.indices.contains(index) else { return }
-                                      desktopSelection = LAABrainReference(file: desktopNotes[index], includeInbox: includeInbox)
-                                  },
-                                  open: {},
-                                  clear: { desktopSelection = nil }) {
-                    VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                        #if !targetEnvironment(macCatalyst)
-                        sourceSelector
-                        #endif
-                        #if targetEnvironment(macCatalyst)
-                        if local.isSelected {
-                            if local.state == .needsAccess { localAccessView } else { localBrowser }
-                        } else if useBridgeFixture {
-                            if LAABrainData.available(bridge) { browser } else { connectionView }
-                        } else { noteHome }
-                        #else
-                        if local.isSelected {
-                            if local.state == .needsAccess { localAccessView } else { localBrowser }
-                        } else if showMacSource || useBridgeFixture {
-                            if LAABrainData.available(bridge) { browser } else { connectionView }
-                        } else {
-                            localIntroduction
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LAAMacKeyboardList(count: navigablePaths.count,
+                                      selectedIndex: desktopSelection.flatMap { navigablePaths.firstIndex(of: $0.path) },
+                                      move: { index in
+                                          guard navigablePaths.indices.contains(index) else { return }
+                                          selectDesktopNote(path: navigablePaths[index])
+                                      },
+                                      open: {},
+                                      clear: { desktopSelection = nil }) {
+                        VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                            #if !targetEnvironment(macCatalyst)
+                            sourceSelector
+                            #endif
+                            #if targetEnvironment(macCatalyst)
+                            if local.isSelected {
+                                if local.state == .needsAccess { localAccessView } else { localBrowser }
+                            } else if useBridgeFixture {
+                                if LAABrainData.available(bridge) { browser } else { connectionView }
+                            } else { noteHome }
+                            #else
+                            if local.isSelected {
+                                if local.state == .needsAccess { localAccessView } else { localBrowser }
+                            } else if showMacSource || useBridgeFixture {
+                                if LAABrainData.available(bridge) { browser } else { connectionView }
+                            } else {
+                                localIntroduction
+                            }
+                            #endif
+                            if let message = localError ?? docLinkMessage { localErrorText(message) }
                         }
-                        #endif
-                        if let message = localError ?? docLinkMessage { localErrorText(message) }
+                        .padding(.horizontal, LAASpacing.x4)
+                        .padding(.vertical, LAASpacing.x4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.horizontal, LAASpacing.x4)
-                    .padding(.vertical, LAASpacing.x4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .onChange(of: desktopSelection?.path) { _, selectedPath in
+                    guard let selectedPath else { return }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                        proxy.scrollTo(LAABrainDesktopNavigation.rowScrollID(for: selectedPath))
+                    }
                 }
             }
         }
@@ -370,7 +401,7 @@ struct LAABrainView: View {
         if local.isReady {
             LAAChromeToolbarItem(placement: .topBarLeading) { createMenu(parent: desktopFolder) }
         }
-        if !local.isSelected && (showMacSource || useBridgeFixture) && LAABrainData.available(bridge) {
+        if !local.isSelected && allowsRemoteSource && LAABrainData.available(bridge) {
             LAAChromeToolbarItem(placement: .topBarLeading) {
                 LAAChromeIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") { showCreate = true }
             }
@@ -396,29 +427,46 @@ struct LAABrainView: View {
     }
 
     private func createFromKeyboard() {
+        guard !dailyBlocked && !dailyOpening && renameTarget == nil && deleteTarget == nil else { return }
         if local.isReady {
             localCreate = LAABrainLocalCreateTarget(parent: desktopFolder, kind: .note)
-        } else if LAABrainData.available(bridge) {
+        } else if !local.isSelected && allowsRemoteSource && LAABrainData.available(bridge) {
             showCreate = true
         }
     }
 
-    /// Rows the keyboard moves through, in the order the list shows them.
-    private var desktopNotes: [LAABrainFile] {
+    /// Deduplicated note paths the keyboard moves through, in display order.
+    private var desktopNotePaths: [String] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !term.isEmpty {
-            return hits.compactMap { hit in files.first { $0.path == hit.path } }
+            return LAABrainDesktopNavigation.deduplicatedPaths(hits.map(\.path))
         }
         switch localMode {
         case 1 where !desktopFolderOpen:
-            return rootRows.pinnedFiles + (rootRows.recent.map { [$0] } ?? [])
+            let paths = rootRows.pinnedFiles.map(\.path) + (rootRows.recent.map { [$0.path] } ?? [])
+            return LAABrainDesktopNavigation.deduplicatedPaths(paths)
         case 2:
             guard let selectedTag else { return [] }
-            return index?.files(tag: selectedTag) ?? []
+            return LAABrainDesktopNavigation.deduplicatedPaths((index?.files(tag: selectedTag) ?? []).map(\.path))
         case 3:
-            return files.filter { $0.conflictOriginalPath != nil }
+            let byPath = Dictionary(uniqueKeysWithValues: files.map { ($0.path, $0) })
+            let paths = files.filter { $0.conflictOriginalPath != nil }.flatMap { conflict -> [String] in
+                if let origPath = conflict.conflictOriginalPath, byPath[origPath] != nil {
+                    return [conflict.path, origPath]
+                }
+                return [conflict.path]
+            }
+            return LAABrainDesktopNavigation.deduplicatedPaths(paths)
         default:
-            return folderNotes(desktopFolder)
+            return LAABrainDesktopNavigation.deduplicatedPaths(folderNotes(desktopFolder).map(\.path))
+        }
+    }
+
+    private func selectDesktopNote(path: String) {
+        if let file = files.first(where: { $0.path == path }) {
+            desktopSelection = LAABrainReference(file: file, includeInbox: includeInbox)
+        } else {
+            desktopSelection = LAABrainReference(path: path, includeInbox: includeInbox)
         }
     }
 
@@ -692,7 +740,7 @@ struct LAABrainView: View {
             if let recent = rootRows.recent {
                 VStack(alignment: .leading, spacing: LAASpacing.x2) {
                     sectionHeading("Recents")
-                    paperPanel { noteLink(recent) }
+                    paperPanel { noteLink(recent, assignsScrollID: !rootRows.pinnedFiles.contains { $0.path == recent.path }) }
                 }
                 .accessibilityIdentifier("laa.brain.recents")
             }
@@ -920,7 +968,7 @@ struct LAABrainView: View {
                             ensureParent: true
                         )
                     }
-                } else if !local.isSelected && (showMacSource || useBridgeFixture) && LAABrainData.available(bridge) {
+                } else if !local.isSelected && allowsRemoteSource && LAABrainData.available(bridge) {
                     LAAChromeIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
                         showCreate = true
                     }
@@ -946,17 +994,26 @@ struct LAABrainView: View {
     }
 
     private var conflictBrowser: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x3) {
+        let conflicts = files.filter { $0.conflictOriginalPath != nil }
+        let conflictPaths = Set(conflicts.map(\.path))
+        let firstConflictIDByOriginalPath = conflicts.reduce(into: [String: String]()) { map, conflict in
+            guard let originalPath = conflict.conflictOriginalPath,
+                  !conflictPaths.contains(originalPath),
+                  map[originalPath] == nil else { return }
+            map[originalPath] = conflict.id
+        }
+        return VStack(alignment: .leading, spacing: LAASpacing.x3) {
             sectionHeading("競合")
             Text(verbatim: "両方の内容が残っています。見比べて残す内容を選んでください。")
                 .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-            ForEach(files.filter { $0.conflictOriginalPath != nil }) { conflict in
+            ForEach(conflicts) { conflict in
                 VStack(alignment: .leading, spacing: LAASpacing.x1) {
                     Text(verbatim: "Conflict Copy").laaTextStyle(.section).foregroundStyle(LAAColor.attention)
                     noteLink(conflict)
                     if let original = files.first(where: { $0.path == conflict.conflictOriginalPath }) {
+                        let assignsID = firstConflictIDByOriginalPath[original.path] == conflict.id
                         Text(verbatim: "Original Note").laaTextStyle(.section).foregroundStyle(LAAColor.secondaryText)
-                        noteLink(original)
+                        noteLink(original, assignsScrollID: assignsID)
                     } else {
                         Text(verbatim: "元のノートが見つかりません。").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                     }
@@ -1224,6 +1281,19 @@ struct LAABrainView: View {
         if target.isFolder {
             path = LAABrainHierarchy.updatedRoutePath(path, renamingFolder: target.path, to: destination)
         }
+        if laaDesktop {
+            let next = LAABrainDesktopNavigation.reconcileRename(
+                folder: desktopFolder,
+                folderOpen: desktopFolderOpen,
+                selection: desktopSelection,
+                oldPath: target.path,
+                newPath: destination,
+                isFolder: target.isFolder
+            )
+            desktopFolder = next.folder
+            desktopFolderOpen = next.folderOpen
+            desktopSelection = next.selection
+        }
     }
 
     @MainActor private func performDelete(_ target: LAABrainItemTarget) async {
@@ -1247,6 +1317,18 @@ struct LAABrainView: View {
             }
             if isFolder {
                 path = LAABrainHierarchy.updatedRoutePath(path, removingFolder: sourcePath)
+            }
+            if laaDesktop {
+                let next = LAABrainDesktopNavigation.reconcileDelete(
+                    folder: desktopFolder,
+                    folderOpen: desktopFolderOpen,
+                    selection: desktopSelection,
+                    removedPath: sourcePath,
+                    isFolder: isFolder
+                )
+                desktopFolder = next.folder
+                desktopFolderOpen = next.folderOpen
+                desktopSelection = next.selection
             }
             deleting = false
             await load()
@@ -1322,14 +1404,24 @@ struct LAABrainView: View {
         ForEach(notes) { file in noteLink(file) }
     }
 
-    @ViewBuilder private func noteLink(_ file: LAABrainFile) -> some View {
+    @ViewBuilder private func noteLink(_ file: LAABrainFile, assignsScrollID: Bool = true) -> some View {
         let reference = LAABrainReference(file: file, includeInbox: includeInbox)
         if let desktop = desktopActions {
-            LAABrainDesktopNoteRow(file: file, isSelected: desktop.selectedPath == file.path,
-                                   showsPath: !local.isReady, isPinned: pins.contains(file.path),
-                                   updatedLabel: folderSort == .updated ? LAABrainHierarchy.updatedBadge(for: file.modifiedAt) : nil,
-                                   open: { desktop.select(reference) },
-                                   togglePin: { togglePin(file.path) })
+            let row = LAABrainDesktopNoteRow(
+                file: file, isSelected: desktop.selectedPath == file.path,
+                showsPath: !local.isReady, isPinned: pins.contains(file.path),
+                updatedLabel: folderSort == .updated ? LAABrainHierarchy.updatedBadge(for: file.modifiedAt) : nil,
+                open: { desktop.select(reference) },
+                togglePin: { togglePin(file.path) },
+                rename: local.isReady ? { renameTarget = .note(file) } : nil,
+                delete: local.isReady ? { deleteTarget = .note(file) } : nil,
+                actionsDisabled: deleting
+            )
+            if assignsScrollID {
+                row.id(LAABrainDesktopNavigation.rowScrollID(for: file.path))
+            } else {
+                row
+            }
         } else {
             NavigationLink(value: LAABrainRoute.note(reference)) {
                 noteRowContent(file)
@@ -1348,10 +1440,13 @@ struct LAABrainView: View {
         else if isSearching || (local.isReady && isIndexing) { ProgressView().accessibilityLabel(Text(verbatim: "Searching")) }
         else if hits.isEmpty { Text(verbatim: "検索結果はありません。").foregroundStyle(LAAColor.secondaryText) }
         else {
+            let firstHitIDByPath = hits.reduce(into: [String: LAABrainHit.ID]()) { map, hit in
+                if map[hit.path] == nil { map[hit.path] = hit.id }
+            }
             Text(verbatim: "Search Results").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             ForEach(hits) { hit in
                 if let desktop = desktopActions {
-                    Button { desktop.select(LAABrainReference(path: hit.path, includeInbox: includeInbox)) } label: {
+                    let row = Button { desktop.select(LAABrainReference(path: hit.path, includeInbox: includeInbox)) } label: {
                         VStack(alignment: .leading, spacing: LAASpacing.x1) {
                             Text(verbatim: hit.path).laaTextStyle(.body).fontWeight(.semibold).foregroundStyle(LAAColor.text)
                             if !hit.section.isEmpty { Text(verbatim: hit.section).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText) }
@@ -1365,6 +1460,11 @@ struct LAABrainView: View {
                     }.buttonStyle(.plain)
                         .accessibilityIdentifier("laa.brain.searchResult")
                         .help(hit.path)
+                    if firstHitIDByPath[hit.path] == hit.id {
+                        row.id(LAABrainDesktopNavigation.rowScrollID(for: hit.path))
+                    } else {
+                        row
+                    }
                 } else {
                     NavigationLink(value: LAABrainRoute.note(LAABrainReference(path: hit.path, includeInbox: includeInbox))) {
                         VStack(alignment: .leading, spacing: LAASpacing.x1) {

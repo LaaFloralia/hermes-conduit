@@ -924,5 +924,149 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(LAATodayDesktopSelection.stepSelection(currentID: "e-multi", delta: 1, rows: weekRows)?.eventID, "cal:e-pm")
         XCTAssertEqual(LAATodayDesktopSelection.stepSelection(currentID: "e-pm", delta: -1, rows: weekRows)?.eventID, "cal:e-multi")
     }
+
+    func testBrainDesktopAllowsRemoteSourceGatesCatalystToBridgeFixtureOnly() {
+        XCTAssertFalse(LAABrainDesktopNavigation.allowsRemoteSource(macCatalyst: true, showMacSource: true, useBridgeFixture: false))
+        XCTAssertTrue(LAABrainDesktopNavigation.allowsRemoteSource(macCatalyst: true, showMacSource: false, useBridgeFixture: true))
+        XCTAssertTrue(LAABrainDesktopNavigation.allowsRemoteSource(macCatalyst: false, showMacSource: true, useBridgeFixture: false))
+        XCTAssertFalse(LAABrainDesktopNavigation.allowsRemoteSource(macCatalyst: false, showMacSource: false, useBridgeFixture: false))
+    }
+
+    func testBrainDesktopCommandAvailabilityMatchesOperableSourcesAndModalState() {
+        let idle = LAABrainDesktopNavigation.commandAvailability(
+            localReady: false, remoteBrowserAvailable: false, isLoading: false, modalOpen: false
+        )
+        XCTAssertFalse(idle.canCreate)
+        XCTAssertFalse(idle.canSearch)
+        XCTAssertFalse(idle.canReload)
+
+        let ready = LAABrainDesktopNavigation.commandAvailability(
+            localReady: true, remoteBrowserAvailable: false, isLoading: false, modalOpen: false
+        )
+        XCTAssertTrue(ready.canCreate)
+        XCTAssertTrue(ready.canSearch)
+        XCTAssertTrue(ready.canReload)
+
+        let loading = LAABrainDesktopNavigation.commandAvailability(
+            localReady: true, remoteBrowserAvailable: false, isLoading: true, modalOpen: false
+        )
+        XCTAssertTrue(loading.canCreate)
+        XCTAssertTrue(loading.canSearch)
+        XCTAssertFalse(loading.canReload)
+
+        let modal = LAABrainDesktopNavigation.commandAvailability(
+            localReady: true, remoteBrowserAvailable: false, isLoading: false, modalOpen: true
+        )
+        XCTAssertFalse(modal.canCreate)
+        XCTAssertTrue(modal.canSearch)
+        XCTAssertTrue(modal.canReload)
+    }
+
+    func testBrainDesktopNavigationDeduplicatesPathsAndAdvancesKeyboardSelection() {
+        let deduplicated = LAABrainDesktopNavigation.deduplicatedPaths([
+            "Company/A.md", "Company/A.md", "Company/B.md", "Company/A.md", "Company/C.md"
+        ])
+        XCTAssertEqual(deduplicated, ["Company/A.md", "Company/B.md", "Company/C.md"])
+
+        XCTAssertNil(LAABrainDesktopNavigation.nextSelectionIndex(current: nil, count: 0, delta: 1))
+        XCTAssertEqual(LAABrainDesktopNavigation.nextSelectionIndex(current: nil, count: 3, delta: 1), 0)
+        XCTAssertEqual(LAABrainDesktopNavigation.nextSelectionIndex(current: nil, count: 3, delta: -1), 2)
+        XCTAssertEqual(LAABrainDesktopNavigation.nextSelectionIndex(current: 0, count: 3, delta: 1), 1)
+        XCTAssertEqual(LAABrainDesktopNavigation.nextSelectionIndex(current: 2, count: 3, delta: 1), 2)
+        XCTAssertEqual(LAABrainDesktopNavigation.nextSelectionIndex(current: 0, count: 3, delta: -1), 0)
+
+        XCTAssertEqual(LAABrainDesktopNavigation.returnSelectionIndex(current: nil, count: 3), 0)
+        XCTAssertNil(LAABrainDesktopNavigation.returnSelectionIndex(current: 1, count: 3))
+        XCTAssertNil(LAABrainDesktopNavigation.returnSelectionIndex(current: nil, count: 0))
+    }
+
+    func testBrainDesktopReconcileRenameUpdatesFolderAndSelection() {
+        let selected = LAABrainReference(path: "Company/Sub/Plan.md", includeInbox: true, anchor: "Goals")
+
+        let renamedFolder = LAABrainDesktopNavigation.reconcileRename(
+            folder: "Company/Sub",
+            folderOpen: true,
+            selection: selected,
+            oldPath: "Company",
+            newPath: "Org",
+            isFolder: true
+        )
+        XCTAssertEqual(renamedFolder.folder, "Org/Sub")
+        XCTAssertTrue(renamedFolder.folderOpen)
+        XCTAssertEqual(renamedFolder.selection?.path, "Org/Sub/Plan.md")
+        XCTAssertEqual(renamedFolder.selection?.inbox, true)
+        XCTAssertEqual(renamedFolder.selection?.anchor, "Goals")
+
+        let renamedNote = LAABrainDesktopNavigation.reconcileRename(
+            folder: "Company/Sub",
+            folderOpen: true,
+            selection: selected,
+            oldPath: "Company/Sub/Plan.md",
+            newPath: "Company/Sub/Roadmap.md",
+            isFolder: false
+        )
+        XCTAssertEqual(renamedNote.folder, "Company/Sub")
+        XCTAssertEqual(renamedNote.selection?.path, "Company/Sub/Roadmap.md")
+        XCTAssertEqual(renamedNote.selection?.anchor, "Goals")
+
+        let unrelated = LAABrainDesktopNavigation.reconcileRename(
+            folder: "Company/Sub",
+            folderOpen: true,
+            selection: selected,
+            oldPath: "Company/Sub/Other.md",
+            newPath: "Company/Sub/Other2.md",
+            isFolder: false
+        )
+        XCTAssertEqual(unrelated.folder, "Company/Sub")
+        XCTAssertEqual(unrelated.selection, selected)
+    }
+
+    func testBrainDesktopReconcileDeleteClearsSelectionAndStepsUpDeletedFolder() {
+        let selected = LAABrainReference(path: "Company/Sub/Plan.md", includeInbox: true)
+
+        let deletedNote = LAABrainDesktopNavigation.reconcileDelete(
+            folder: "Company/Sub",
+            folderOpen: true,
+            selection: selected,
+            removedPath: "Company/Sub/Plan.md",
+            isFolder: false
+        )
+        XCTAssertEqual(deletedNote.folder, "Company/Sub")
+        XCTAssertTrue(deletedNote.folderOpen)
+        XCTAssertNil(deletedNote.selection)
+
+        let deletedSubfolder = LAABrainDesktopNavigation.reconcileDelete(
+            folder: "Company/Sub",
+            folderOpen: true,
+            selection: selected,
+            removedPath: "Company/Sub",
+            isFolder: true
+        )
+        XCTAssertEqual(deletedSubfolder.folder, "Company")
+        XCTAssertTrue(deletedSubfolder.folderOpen)
+        XCTAssertNil(deletedSubfolder.selection)
+
+        let deletedTopFolder = LAABrainDesktopNavigation.reconcileDelete(
+            folder: "Company/Sub",
+            folderOpen: true,
+            selection: selected,
+            removedPath: "Company",
+            isFolder: true
+        )
+        XCTAssertEqual(deletedTopFolder.folder, "")
+        XCTAssertFalse(deletedTopFolder.folderOpen)
+        XCTAssertNil(deletedTopFolder.selection)
+
+        let unrelated = LAABrainDesktopNavigation.reconcileDelete(
+            folder: "Company/Sub",
+            folderOpen: true,
+            selection: selected,
+            removedPath: "Archive",
+            isFolder: true
+        )
+        XCTAssertEqual(unrelated.folder, "Company/Sub")
+        XCTAssertTrue(unrelated.folderOpen)
+        XCTAssertEqual(unrelated.selection, selected)
+    }
 }
 #endif

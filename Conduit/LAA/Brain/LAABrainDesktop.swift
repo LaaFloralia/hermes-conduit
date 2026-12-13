@@ -25,8 +25,160 @@ extension EnvironmentValues {
     }
 }
 
-/// Arrow keys move the selection, Return opens the selected row. The container
-/// only handles keys while it holds focus, so typing in search stays untouched.
+/// Pure Mac desktop Doc helpers: remote-source policy, menu-bar command gates,
+/// deduplicated keyboard traversal, and rename/delete state reconciliation.
+enum LAABrainDesktopNavigation {
+    struct CommandAvailability: Equatable {
+        let canCreate: Bool
+        let canSearch: Bool
+        let canReload: Bool
+    }
+
+    struct DesktopLocation: Equatable {
+        let folder: String
+        let folderOpen: Bool
+        let selection: LAABrainReference?
+    }
+
+    /// Mac Catalyst reads local Brain/HQ vaults directly (remote Bridge listing
+    /// is only active under the `-laa-brain-fixture` test fixture). iPhone keeps
+    /// its remote Mac-source fallback.
+    static func allowsRemoteSource(macCatalyst: Bool, showMacSource: Bool, useBridgeFixture: Bool) -> Bool {
+        macCatalyst ? useBridgeFixture : (showMacSource || useBridgeFixture)
+    }
+
+    /// Menu-bar command availability matching what is actually operable in the
+    /// Mac Doc column (Search requires a rendered search bar; Reload disables
+    /// while loading; Create disables while a modal sheet is open or no source
+    /// is ready).
+    static func commandAvailability(
+        localReady: Bool,
+        remoteBrowserAvailable: Bool,
+        isLoading: Bool,
+        modalOpen: Bool
+    ) -> CommandAvailability {
+        let canAccess = localReady || remoteBrowserAvailable
+        return CommandAvailability(
+            canCreate: canAccess && !modalOpen,
+            canSearch: canAccess,
+            canReload: canAccess && !isLoading
+        )
+    }
+
+    /// Removes duplicate note paths while preserving first-seen display order
+    /// (e.g., multiple search chunks in the same note, or a pinned note that is
+    /// also shown under Recents) so ↑/↓ never get stuck on the first occurrence.
+    static func deduplicatedPaths(_ paths: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        result.reserveCapacity(paths.count)
+        for path in paths where seen.insert(path).inserted {
+            result.append(path)
+        }
+        return result
+    }
+
+    static func nextSelectionIndex(current: Int?, count: Int, delta: Int) -> Int? {
+        guard count > 0 else { return nil }
+        if let current {
+            return min(max(current + delta, 0), count - 1)
+        }
+        return delta > 0 ? 0 : count - 1
+    }
+
+    static func returnSelectionIndex(current: Int?, count: Int) -> Int? {
+        guard current == nil, count > 0 else { return nil }
+        return 0
+    }
+
+    static func rowScrollID(for path: String) -> String {
+        "laa.brain.desktop.row." + path
+    }
+
+    /// Updates Mac desktop folder and selected note after a local rename so the
+    /// split view follows the renamed folder or note instead of showing a stale path.
+    static func reconcileRename(
+        folder: String,
+        folderOpen: Bool,
+        selection: LAABrainReference?,
+        oldPath: String,
+        newPath: String,
+        isFolder: Bool
+    ) -> DesktopLocation {
+        guard oldPath != newPath else {
+            return DesktopLocation(folder: folder, folderOpen: folderOpen, selection: selection)
+        }
+        if isFolder {
+            let prefix = oldPath + "/"
+            let nextFolder: String
+            if folder == oldPath {
+                nextFolder = newPath
+            } else if folder.hasPrefix(prefix) {
+                nextFolder = newPath + "/" + folder.dropFirst(prefix.count)
+            } else {
+                nextFolder = folder
+            }
+            let nextSelection: LAABrainReference?
+            if let selection, selection.path.hasPrefix(prefix) {
+                let remapped = newPath + "/" + selection.path.dropFirst(prefix.count)
+                nextSelection = LAABrainReference(path: remapped, includeInbox: selection.inbox, anchor: selection.anchor)
+            } else {
+                nextSelection = selection
+            }
+            return DesktopLocation(folder: nextFolder, folderOpen: folderOpen, selection: nextSelection)
+        }
+        let nextSelection: LAABrainReference?
+        if let selection, selection.path == oldPath {
+            nextSelection = LAABrainReference(path: newPath, includeInbox: selection.inbox, anchor: selection.anchor)
+        } else {
+            nextSelection = selection
+        }
+        return DesktopLocation(folder: folder, folderOpen: folderOpen, selection: nextSelection)
+    }
+
+    /// Reconciles Mac desktop folder and selection after moving a local note or
+    /// folder to `.trash`: clears a trashed selection and steps up to the parent
+    /// folder (or root home) if the open folder was deleted.
+    static func reconcileDelete(
+        folder: String,
+        folderOpen: Bool,
+        selection: LAABrainReference?,
+        removedPath: String,
+        isFolder: Bool
+    ) -> DesktopLocation {
+        if isFolder {
+            let prefix = removedPath + "/"
+            let nextFolder: String
+            let nextFolderOpen: Bool
+            if folderOpen, folder == removedPath || folder.hasPrefix(prefix) {
+                let parent = removedPath.split(separator: "/").dropLast().joined(separator: "/")
+                if parent.isEmpty {
+                    nextFolder = ""
+                    nextFolderOpen = false
+                } else {
+                    nextFolder = parent
+                    nextFolderOpen = true
+                }
+            } else {
+                nextFolder = folder
+                nextFolderOpen = folderOpen
+            }
+            let nextSelection: LAABrainReference?
+            if let selection, selection.path == removedPath || selection.path.hasPrefix(prefix) {
+                nextSelection = nil
+            } else {
+                nextSelection = selection
+            }
+            return DesktopLocation(folder: nextFolder, folderOpen: nextFolderOpen, selection: nextSelection)
+        }
+        let nextSelection = (selection?.path == removedPath) ? nil : selection
+        return DesktopLocation(folder: folder, folderOpen: folderOpen, selection: nextSelection)
+    }
+}
+
+/// Arrow keys move the selection, Return opens the selected row (or selects the
+/// first row after Escape). The container only handles keys while it holds
+/// focus, so typing in search stays untouched.
 struct LAAMacKeyboardList<Content: View>: View {
     let count: Int
     let selectedIndex: Int?
@@ -41,23 +193,36 @@ struct LAAMacKeyboardList<Content: View>: View {
             .focusable()
             .focusEffectDisabled()
             .focused($focused)
-            .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
-            .onKeyPress(.downArrow) { moveSelection(1); return .handled }
-            .onKeyPress(.return) { guard selectedIndex != nil else { return .ignored }; open(); return .handled }
+            .onKeyPress(.upArrow) {
+                guard let next = LAABrainDesktopNavigation.nextSelectionIndex(current: selectedIndex, count: count, delta: -1) else {
+                    return .ignored
+                }
+                move(next)
+                return .handled
+            }
+            .onKeyPress(.downArrow) {
+                guard let next = LAABrainDesktopNavigation.nextSelectionIndex(current: selectedIndex, count: count, delta: 1) else {
+                    return .ignored
+                }
+                move(next)
+                return .handled
+            }
+            .onKeyPress(.return) {
+                if selectedIndex != nil {
+                    open()
+                    return .handled
+                }
+                guard let first = LAABrainDesktopNavigation.returnSelectionIndex(current: selectedIndex, count: count) else {
+                    return .ignored
+                }
+                move(first)
+                return .handled
+            }
             .onKeyPress(.escape) {
                 guard selectedIndex != nil, let clear else { return .ignored }
                 clear()
                 return .handled
             }
-    }
-
-    private func moveSelection(_ delta: Int) {
-        guard count > 0 else { return }
-        if let selectedIndex {
-            move(min(max(selectedIndex + delta, 0), count - 1))
-        } else {
-            move(delta > 0 ? 0 : count - 1)
-        }
     }
 }
 
@@ -71,6 +236,9 @@ struct LAABrainDesktopNoteRow: View {
     var updatedLabel: String? = nil
     let open: () -> Void
     let togglePin: () -> Void
+    var rename: (() -> Void)? = nil
+    var delete: (() -> Void)? = nil
+    var actionsDisabled = false
     @State private var hovering = false
 
     var body: some View {
@@ -119,6 +287,19 @@ struct LAABrainDesktopNoteRow: View {
         .contextMenu {
             Button(isPinned ? LAACopy.Brain.unpin : LAACopy.Brain.pin, systemImage: isPinned ? "pin.slash" : "pin") {
                 togglePin()
+            }
+            if let rename {
+                Button { rename() } label: {
+                    Label { Text(verbatim: "名前を変更") } icon: { Image(systemName: "pencil") }
+                }
+                .disabled(actionsDisabled)
+            }
+            if let delete {
+                Divider()
+                Button(role: .destructive) { delete() } label: {
+                    Label { Text(verbatim: "削除") } icon: { Image(systemName: "trash") }
+                }
+                .disabled(actionsDisabled)
             }
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -310,21 +491,24 @@ struct LAABrainDesktopBreadcrumb: View {
 /// reads the commands the shown section publishes: this view publishes them,
 /// so the screen no longer registers the same keys behind invisible buttons.
 struct LAABrainDesktopShortcuts: View {
+    let canCreate: Bool
+    let create: () -> Void
+    let canSearch: Bool
     let search: () -> Void
-    let reload: (() -> Void)?
-    let create: (() -> Void)?
+    let canReload: Bool
+    let reload: () -> Void
 
     var body: some View {
         Color.clear
             .frame(width: 0, height: 0)
             .laaMacSectionCommands(LAAMacSectionCommands(
                 newTitle: LAACopy.Brain.newNote,
-                canCreate: create != nil,
-                create: { create?() },
-                canSearch: true,
+                canCreate: canCreate,
+                create: create,
+                canSearch: canSearch,
                 focusSearch: search,
-                canReload: reload != nil,
-                reload: { reload?() }
+                canReload: canReload,
+                reload: reload
             ))
             .accessibilityHidden(true)
     }
