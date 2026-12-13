@@ -174,6 +174,41 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         XCTAssertLessThanOrEqual(stageWidth, proMaxNameWidth ?? 0)
     }
 
+    func testOneOnOneSpecialistHandoffEligibilityAndIdempotentDispatch() async {
+        XCTAssertTrue(LAAAllStaffHandoffEligibility.canHandoff(profile: "laa-cto", isAllStaff: false, online: true))
+        XCTAssertTrue(LAAAllStaffHandoffEligibility.canHandoff(profile: "laa-design", isAllStaff: false, online: true))
+        XCTAssertFalse(LAAAllStaffHandoffEligibility.canHandoff(profile: "laa-cto", isAllStaff: true, online: true))
+        XCTAssertFalse(LAAAllStaffHandoffEligibility.canHandoff(profile: "laa-cto", isAllStaff: false, online: false))
+        XCTAssertFalse(LAAAllStaffHandoffEligibility.canHandoff(profile: "laa-monet", isAllStaff: false, online: true))
+        XCTAssertFalse(LAAAllStaffHandoffEligibility.canHandoff(profile: "laa-monet-uncensored", isAllStaff: false, online: true))
+        XCTAssertFalse(LAAAllStaffHandoffEligibility.canHandoff(profile: nil, isAllStaff: false, online: true))
+
+        let formatted = LAAAllStaffHandoffEligibility.formatMessage(fromProfile: "laa-cto", text: "引き継ぎ内容")
+        XCTAssertTrue(formatted.hasPrefix("@Monet 【1対1会話（Ada）からの引き継ぎ】"))
+        let alreadyMentioned = LAAAllStaffHandoffEligibility.formatMessage(fromProfile: "laa-cto", text: "@Monet 依頼内容")
+        XCTAssertTrue(alreadyMentioned.hasPrefix("【1対1会話（Ada）からの引き継ぎ】"))
+
+        let store = LAAAllStaffHandoffStore.shared
+        store.resetForTesting()
+        defer { store.resetForTesting() }
+        var sentCalls = 0
+        store.senderForTesting = { profile, _, text in
+            sentCalls += 1
+            return LAAAllStaffHandoffResponse(
+                id: "hnd_0001",
+                targetGroup: "all-staff",
+                fromProfile: profile,
+                staffName: "Ada",
+                mentionMonet: true,
+                handoffMessage: "@Monet 【1対1会話（Ada）からの引き継ぎ】\n\n\(text)"
+            )
+        }
+        let first = await store.handoff(profile: "laa-cto", messageID: "msg-ada-1", text: "引き継ぎ内容", bridge: nil)
+        XCTAssertTrue(first)
+        XCTAssertEqual(store.state(profile: "laa-cto", messageID: "msg-ada-1"), .sent)
+        XCTAssertEqual(sentCalls, 1)
+    }
+
     /// All Staff top header displays the currently selected staff member's name
     /// and canonical `LAAStaff.role` instead of fixed "All Staff", updates
     /// immediately on showcase switch, and leaves custom & scheduled headers intact.

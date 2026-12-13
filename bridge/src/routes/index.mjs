@@ -79,6 +79,9 @@ import { createAllStaffFollowupRoutes } from './all-staff-followups.mjs';
 import { createCompletionReporter } from '../notify/completion-report.mjs';
 import { createProactiveNotifier } from '../notify/proactive.mjs';
 import { createStaffMessageNotifier } from '../notify/staff-messages.mjs';
+import { createPersonalAlertWatcher } from '../notify/personal-alerts.mjs';
+import { personalAlertRoutes } from './personal-alerts.mjs';
+import { groupHandoffRoutes } from './group-handoff.mjs';
 import { resolveProactiveLimits, resolveProactiveMode } from '../config.mjs';
 import { createMonetFlow } from '../flow/wire.mjs';
 import { createRefService } from '../refs/service.mjs';
@@ -357,6 +360,16 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     const proactiveFlush = setInterval(() => { proactive.flush().catch(() => {}); }, 30_000);
     proactiveFlush.unref();
     sessionOptions.registerCleanup?.(() => clearInterval(proactiveFlush));
+  }
+  const personalAlerts = lane ? null : (options.personalAlerts?.watcher ?? createPersonalAlertWatcher({
+    stateDir: store.dir,
+    notify: options.personalAlerts?.notify ?? (liveReports ? notifyOwner : null),
+    now,
+    log: options.log ?? null,
+    ...(options.personalAlerts ?? {}),
+  }));
+  if (!lane && sessionOptions.live && !sessionOptions.service && personalAlerts && options.personalAlerts?.autoStart !== false) {
+    personalAlerts.start(sessionOptions.registerCleanup);
   }
   const monetTokenHash = reportOptions.tokenHash ?? (liveReports ? process.env.LAA_BRIDGE_MONET_TOKEN_SHA256 : null);
   // Monet's inbox and the requirement flow (owner requirement → staff → adviser → sessions → verdict → report).
@@ -688,6 +701,8 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
         : []),
       ...voiceRoutes(options.voice ?? {}), ...voiceLeaseRoutes(options.voiceLease),
       ...campaignRoutes(options.campaigns ?? {}),
+      ...groupHandoffRoutes({ dir: store.dir, now, ...(options.groupHandoff ?? {}) }),
+      ...(personalAlerts ? personalAlertRoutes({ watcher: personalAlerts }) : []),
     ] : []),
     ...deviceRoutes({ store, now }),
     ...refRoutes({ refs }),

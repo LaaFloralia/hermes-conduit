@@ -16,6 +16,7 @@ const blocked = new Map(Object.entries({
   'personal-tasks': 'Linear', 'task-attachments': 'Linear / Drive',
   usage: 'usage feed', mac: 'storage / capacity', voice: 'audio worker',
   campaigns: 'campaign ledger', routines: 'Console jobs', studio: 'Studio', instructions: 'instruction files',
+  alerts: 'personal mail / Vercel alerts', groups: 'All Staff group gateway',
 }));
 
 export function refusedLaneEdge(path) {

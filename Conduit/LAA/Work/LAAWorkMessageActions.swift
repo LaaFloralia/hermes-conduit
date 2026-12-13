@@ -72,6 +72,9 @@ struct LAAMessageActionBar: View {
     var onLike: (() -> Void)? = nil
     /// Reads the message aloud, or stops it; nil hides 読み上げ.
     var onRead: (() -> Void)? = nil
+    /// Forwards a 1:1 specialist reply into All Staff with @Monet; nil hides it.
+    var handoffState: LAAHandoffButtonState? = nil
+    var onHandoff: (() -> Void)? = nil
     /// The owner's stamps on this message, highlighted in the palette.
     var selectedStamps: [String] = []
     /// The palette toggles stamps and stays open, so several can be put on
@@ -113,8 +116,29 @@ struct LAAMessageActionBar: View {
             if hasText, let onRead {
                 action("speaker.wave.2", label: "読み上げ", id: "read", tint: LAAColor.secondaryText, perform: onRead)
             }
+            if hasText, let onHandoff {
+                handoffButton(state: handoffState ?? .idle, perform: onHandoff)
+            }
         }
         .sensoryFeedback(.success, trigger: copied) { _, now in now }
+    }
+
+    @ViewBuilder
+    private func handoffButton(state: LAAHandoffButtonState, perform: @escaping () -> Void) -> some View {
+        switch state {
+        case .sending:
+            ProgressView()
+                .controlSize(.mini)
+                .frame(width: 28, height: 30)
+                .accessibilityLabel(Text(verbatim: "All Staffへ引き継ぎ中"))
+                .accessibilityIdentifier(identifierPrefix + ".handoff")
+        case .sent:
+            action("checkmark", label: "All Staffへ引き継ぎ済み", id: "handoff", tint: LAAColor.link, perform: perform)
+        case .failed:
+            action("exclamationmark.circle", label: "All Staffへ再送信", id: "handoff", tint: LAAColor.attention, perform: perform)
+        case .idle:
+            action("arrowshape.turn.up.right", label: "All Staffへ引き継ぐ", id: "handoff", tint: LAAColor.secondaryText, perform: perform)
+        }
     }
 
     /// Unified Like button (owner, 2026-12-05): short tap toggles 👍; long-press

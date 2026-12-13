@@ -348,7 +348,9 @@ struct LAAReplyActionBar: View {
     let onToggle: ((String) -> Void)?
     let onRead: (() -> Void)?
     var online = true
+    @EnvironmentObject private var appState: AppState
     @ObservedObject private var store = LAAMessageStampStore.shared
+    @ObservedObject private var handoffStore = LAAAllStaffHandoffStore.shared
 
     var body: some View {
         let record = profile.flatMap { store.record(profile: $0, rowId: message.rowId) }
@@ -356,6 +358,8 @@ struct LAAReplyActionBar: View {
         let controls = Set(LAAStampSet.replyControls(
             isAllStaff: isAllStaff, hasText: true, canReply: onReply != nil,
             canStamp: onToggle != nil, canRead: onRead != nil))
+        let canHandoff = LAAAllStaffHandoffEligibility.canHandoff(
+            profile: profile, isAllStaff: isAllStaff, online: online)
         LAAMessageActionBar(
             text: text,
             onQuote: nil,
@@ -364,6 +368,20 @@ struct LAAReplyActionBar: View {
             liked: controls.contains("like") ? mine.contains(LAAStampSet.good) : nil,
             onLike: controls.contains("like") ? onToggle.map { toggle in { toggle(LAAStampSet.good) } } : nil,
             onRead: controls.contains("read") ? onRead : nil,
+            handoffState: canHandoff ? profile.map { handoffStore.state(profile: $0, messageID: message.id) } : nil,
+            onHandoff: canHandoff ? profile.map { staffProfile in
+                {
+                    _ = Task { @MainActor in
+                        _ = await handoffStore.handoff(
+                            profile: staffProfile,
+                            messageID: message.id,
+                            text: text,
+                            bridge: store.bridge,
+                            appState: appState
+                        )
+                    }
+                }
+            } : nil,
             selectedStamps: mine,
             multiStamp: true,
             wideTargets: isAllStaff,
