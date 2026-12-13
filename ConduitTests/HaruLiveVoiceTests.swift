@@ -333,6 +333,30 @@ final class HaruLiveVoiceTests: XCTestCase {
         try await waitUntil { provider.disconnectCount == 1 }
     }
 
+    func testStopPurgesPartialUplinkAfterPacerAdvancesDataStartIndex() async throws {
+        let provider = FakeHaruGrantProvider()
+        let socket = FakeHaruSocket()
+        let session = HaruLiveSession(
+            grantProvider: provider,
+            allowedRelayHosts: { ["relay.example.test"] },
+            makeSocket: { _, _ in socket },
+            uplinkInterval: .milliseconds(5)
+        )
+        socket.pushIncoming(Data([HaruLiveProtocol.kindHandshake]))
+        session.start()
+        try await waitUntil { session.isReady }
+        // A complete frame followed by unpaced PCM leaves a non-zero startIndex.
+        let size = HaruLiveProtocol.uplinkChunkBytes
+        session.send(.audio(Data(repeating: 0x11, count: size + 64)), onSent: nil, onFailure: { XCTFail("uplink rejected") })
+        try await waitUntil { socket.sentFrames.count >= 2 }
+        XCTAssertEqual(socket.sentFrames[1].count, size + 1)
+        session.stop()
+        XCTAssertEqual(session.state, .stopped)
+        XCTAssertTrue(socket.closed)
+        XCTAssertEqual(socket.sentFrames.count, 2)
+        try await waitUntil { provider.disconnectCount == 1 }
+    }
+
     func testSessionRetriesOnceOn401AndRecoversOnceOnMidCallDrop() async throws {
         let provider = FakeHaruGrantProvider()
         var sockets: [FakeHaruSocket] = []
