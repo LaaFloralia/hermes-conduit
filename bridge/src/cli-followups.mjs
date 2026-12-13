@@ -404,7 +404,14 @@ export function linkFollowupsToProjects({
           sessionIds: !approvalPending && linkedSid ? [linkedSid] : [],
           acceptance: [{ id: 'ac_1', text: clipUtf8Bytes(rawInstr, 300), status: 'open', origin: 'owner' }],
           reason: 'All Staff 社長依頼を Projects へ自動登録',
-          ...(item.defectLoop ? { defectLoop: item.defectLoop } : {}),
+          ...(item.defectLoop ? {
+            defectLoop: {
+              ...item.defectLoop,
+              ...(typeof item.defectLoop.originalOwnerQuote === 'string'
+                ? { originalOwnerQuote: clipUtf8Bytes(item.defectLoop.originalOwnerQuote, 1000) }
+                : {}),
+            },
+          } : {}),
           ...(approvalPending ? {
             requiresOwnerApproval: true,
             ownerApprovalState: 'pending',

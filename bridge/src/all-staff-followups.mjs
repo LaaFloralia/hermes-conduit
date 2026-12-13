@@ -811,9 +811,21 @@ export function syncTargetRequirementFromFollowup(followup, {
     }
     return out;
   };
+  const clipUtf8 = (value, maxBytes) => {
+    if (typeof value !== 'string' || Buffer.byteLength(value, 'utf8') <= maxBytes) return value;
+    let out = '';
+    for (const ch of value) {
+      if (Buffer.byteLength(out + ch, 'utf8') > maxBytes - 3) break;
+      out += ch;
+    }
+    return `${out}…`;
+  };
   const mergeDefectLoop = (req) => {
-    const src = followup.defectLoop;
-    if (!src || typeof src !== 'object') return false;
+    const raw = followup.defectLoop;
+    if (!raw || typeof raw !== 'object') return false;
+    const src = typeof raw.originalOwnerQuote === 'string'
+      ? { ...raw, originalOwnerQuote: clipUtf8(raw.originalOwnerQuote, 1000) }
+      : raw;
     if (!req.defectLoop || typeof req.defectLoop !== 'object') {
       req.defectLoop = { ...src };
       return true;
