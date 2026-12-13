@@ -34,6 +34,11 @@ test('history requires usage:read, keeps the live feed separate and projects onl
   assert.equal(reads, 1);
   source.unplaced.month = 50;
   assert.deepEqual((await api.request(route, { token })).body.data, { status: 'unavailable' });
+  source = example();
+  Object.assign(source.total, { input: null, output: null, cacheRead: null, reasoning: null, totalOnly: 100 });
+  const unsplit = (await api.request(route, { token })).body.data.total;
+  assert.equal(unsplit.totalOnly, 100);
+  assert.equal(unsplit.input, null);
   source = { status: 'building' };
   assert.deepEqual((await api.request(route, { token })).body.data, { status: 'building' });
   source = example(); source.total.reasoning = 21;

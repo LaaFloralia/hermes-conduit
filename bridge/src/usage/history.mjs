@@ -22,12 +22,13 @@ function count(value) {
 
 function measurement(row) {
   if (row === null) return null;
-  const { input, output, total, cacheRead, cacheWrite, reasoning, display } = row;
-  check(count(input) + count(output) === count(total) && total > 0);
-  for (const n of [cacheRead, cacheWrite, reasoning]) if (n !== null) count(n);
-  check((cacheRead ?? 0) + (cacheWrite ?? 0) <= input && (reasoning ?? 0) <= output);
+  const { input, output, total, totalOnly = 0, cacheRead, cacheWrite, reasoning, display } = row;
+  check((input === null) === (output === null));
+  for (const n of [input, output, cacheRead, cacheWrite, reasoning]) if (n !== null) count(n);
+  check((input ?? 0) + (output ?? 0) + count(totalOnly) === count(total) && total > 0);
+  check((cacheRead ?? 0) + (cacheWrite ?? 0) <= (input ?? 0) && (reasoning ?? 0) <= (output ?? 0));
   check(typeof display === 'string' && /^[\d,]{1,20}(?:\.\d\d)?[億万]?トークン$/u.test(display));
-  return { first: day(row.first), input, output, total, cacheRead, cacheWrite, reasoning, display };
+  return { first: day(row.first), input, output, total, totalOnly, cacheRead, cacheWrite, reasoning, display };
 }
 
 function group(raw) {

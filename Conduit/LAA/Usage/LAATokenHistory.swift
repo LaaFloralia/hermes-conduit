@@ -30,7 +30,7 @@ struct LAATokenHistory: Decodable {
 
     struct Amount: Decodable {
         let total: Int64
-        let input, output: Int64
+        let input, output, totalOnly: Int64?
         let cacheRead, cacheWrite, reasoning: Int64?
         let display, first: String
         var from: String { first.replacingOccurrences(of: "-", with: "/") + " 〜" }
