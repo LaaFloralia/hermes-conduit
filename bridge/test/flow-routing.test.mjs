@@ -85,3 +85,24 @@ test('seat gate: retired opus-max remaps to Neon/Hydrogen and size clamp applies
   assert.equal(route({ title: 'Bridge｜並行制御アーキテクチャ再設計', profile: 'opus-max' }, { size: 'S' }).profile, 'hydrogen-high');
   assert.equal(route({ title: 'Bridge｜並行制御アーキテクチャ再設計', profile: 'opus-max' }, { size: 'M' }).profile, 'neon-high');
 });
+
+test('seat gate (2026-12-13): parent flow packages never launch on pi-gpt-6.3-astra-max/high and redirect to Neon', () => {
+  const allowedWithAstra = ['neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high'];
+  assert.deepEqual(
+    routePackageProfile({ title: 'Hortensia｜デザイン刷新', profile: 'pi-gpt-6.3-astra-max' }, { allowedProfiles: allowedWithAstra, claudeMax: false }),
+    { profile: 'neon-xhigh', rule: 'parent_orchestrator_neon_only', from: 'pi-gpt-6.3-astra-max' },
+  );
+  assert.deepEqual(
+    routePackageProfile({ title: 'Hortensia｜Usage内部タブ実装', profile: 'pi-gpt-6.3-astra-max' }, { allowedProfiles: allowedWithAstra, size: 'M', claudeMax: false }),
+    { profile: 'neon-high', rule: 'parent_orchestrator_neon_only', from: 'pi-gpt-6.3-astra-max' },
+  );
+  assert.deepEqual(
+    routePackageProfile({ title: 'Bridge｜バグ修正', profile: 'pi-gpt-6.3-astra-high' }, { allowedProfiles: allowedWithAstra, claudeMax: false }),
+    { profile: 'neon-high', rule: 'parent_orchestrator_neon_only', from: 'pi-gpt-6.3-astra-high' },
+  );
+  // Explicit pi-neon-high stays untouched
+  assert.equal(
+    routePackageProfile({ title: 'Bridge｜バグ修正', profile: 'pi-neon-high' }, { allowedProfiles: ['pi-neon-high', 'neon-high'], claudeMax: false }).rule,
+    null,
+  );
+});
