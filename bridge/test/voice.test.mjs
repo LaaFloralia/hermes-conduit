@@ -81,7 +81,7 @@ test('summary is scoped, bounded, text-only and reaches the summary worker', asy
   const res = await api.request(path, { method: 'POST', token, body: { text: '本文', language: 'ja' } });
   assert.equal(res.status, 200);
   assert.equal(res.body.data.text, 'summary: 本文');
-  assert.equal(res.body.data.model, 'cf-gemma-4-26b-a4b');
+  assert.equal(res.body.data.model, 'gemini-3.5-flash-lite');
   assert.deepEqual(api.store.read().idempotency, {});
   for (const body of [{ text: 'あ'.repeat(2001) }, { text: '本文', language: 'en' },
                       { text: '本文', messages: [] }]) {
@@ -113,7 +113,7 @@ test('polished text comes back alone, and the request leaves no ledger row', asy
   });
   assert.equal(res.status, 200);
   assert.deepEqual(Object.keys(res.body.data).sort(), ['model', 'text']);
-  assert.equal(res.body.data.model, 'cf-gemma-4-26b-a4b');
+  assert.equal(res.body.data.model, 'gemini-3.5-flash-lite');
   assert.equal(res.body.data.text, `polished: ${secret}`);
   assert.deepEqual(api.store.read().idempotency, {});
 });
@@ -148,10 +148,10 @@ test('Colab reaches the worker only for explicitly public summaries', async (t) 
   assert.deepEqual(seen.map(({ model, publicSummary }) => [model, publicSummary]), [['cf-gemma-4-26b-a4b', undefined], [model, true]]);
 });
 
-test('explicit Cloudflare ZDR models are accepted on polish and summarize', async (t) => {
+test('Gemma on Workers AI and Flash-Lite on the Gemini API are accepted on polish and summarize', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker() });
   for (const kind of ['polish', 'summarize']) {
-    for (const model of ['cf-gemma-4-26b-a4b', 'cf-qwen-3.8-27b', 'gemini-3.5-flash-lite']) {
+    for (const model of ['cf-gemma-4-26b-a4b', 'gemini-3.5-flash-lite']) {
       const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
       assert.equal(res.status, 200, `${kind}:${model}`);
       assert.equal(res.body.data.model, model);
@@ -162,7 +162,7 @@ test('explicit Cloudflare ZDR models are accepted on polish and summarize', asyn
 test('the retired polish model ids from installed apps reach the worker as the standard engine', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker() });
   for (const [kind, expected] of [['polish', 'cf-gemma-4-26b-a4b'], ['summarize', 'cf-gemma-4-26b-a4b']]) {
-    for (const model of ['gemini-4-hydrogen', 'cf-deepseek-v4.1-flash', 'gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3', 'deepseek-v4.1-flash', 'mac-haas', 'mac-deepseek']) {
+    for (const model of ['gemini-4-hydrogen', 'cf-deepseek-v4.1-flash', 'cf-qwen-3.8-27b', 'gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3', 'deepseek-v4.1-flash', 'mac-haas', 'mac-deepseek']) {
       const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
       assert.equal(res.status, 200);
       assert.equal(res.body.data.model, expected);
@@ -636,7 +636,7 @@ test('a nothing reply is a successful no-op, not text', async (t) => {
     body: { text: '嗯 那个 就是 呃' },
   });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body.data, { text: '', nothing: true, model: 'cf-gemma-4-26b-a4b' });
+  assert.deepEqual(res.body.data, { text: '', nothing: true, model: 'gemini-3.5-flash-lite' });
 });
 
 test('a nothing reply carrying text is a protocol failure', async (t) => {
@@ -669,7 +669,7 @@ test('the route returns an empty 200 for a nothing worker result', async () => {
   const route = voiceRoutes({ worker: { request: async () => ({ nothing: true }) } })[0];
   const res = { destroyed: false, writableEnded: false, once() {}, off() {} };
   const result = await route.handler({ rawBody: Buffer.from(JSON.stringify({ text: '嗯' })), res });
-  assert.deepEqual(result, { status: 200, data: { text: '', nothing: true, model: 'cf-gemma-4-26b-a4b' } });
+  assert.deepEqual(result, { status: 200, data: { text: '', nothing: true, model: 'gemini-3.5-flash-lite' } });
 });
 
 test('the route refuses a nothing result that also carries text', async () => {
