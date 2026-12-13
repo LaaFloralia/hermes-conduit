@@ -535,39 +535,33 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertFalse(allows)
     }
 
-    func testRimReflectionAndWorkStatusPauseWhenInactiveOrReduceMotion() {
-        XCTAssertTrue(LAAGlassRimReflection.shouldAnimate(reduceMotion: false, sceneActive: true, visibleActive: true))
-        XCTAssertFalse(LAAGlassRimReflection.shouldAnimate(reduceMotion: true, sceneActive: true, visibleActive: true))
-        XCTAssertFalse(LAAGlassRimReflection.shouldAnimate(reduceMotion: false, sceneActive: false, visibleActive: true))
-        XCTAssertFalse(LAAGlassRimReflection.shouldAnimate(reduceMotion: false, sceneActive: true, visibleActive: false))
-        XCTAssertEqual(LAAGlassRimReflection.litArcs.count, 2)
-
+    func testWorkStatusPausesWhenInactiveOrReduceMotion() {
         XCTAssertTrue(LAAWorkStatusMark.shouldAnimate(status: .running, reduceMotion: false, sceneActive: true, visibleActive: true))
         XCTAssertFalse(LAAWorkStatusMark.shouldAnimate(status: .running, reduceMotion: false, sceneActive: true, visibleActive: false))
         XCTAssertFalse(LAAWorkStatusMark.shouldAnimate(status: .running, reduceMotion: true, sceneActive: true, visibleActive: true))
         XCTAssertFalse(LAAWorkStatusMark.shouldAnimate(status: .waiting, reduceMotion: false, sceneActive: true, visibleActive: true))
     }
 
-    func testRimGlintAndWorkPulseLayersAttachAndRemoveCoreAnimationWithLifecycle() {
+    func testSendUsesStaticGlassEvenInTheActiveWindow() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 120))
+        func hasRotation(_ layer: CALayer) -> Bool {
+            let rotates = (layer.animationKeys() ?? []).contains { key in
+                let path = (layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath ?? ""
+                return path.contains("rotation") || key.contains("glassRimReflection")
+            }
+            return rotates || (layer.sublayers ?? []).contains(where: hasRotation)
+        }
+        for enabled in [false, true] {
+            let host = UIHostingController(rootView: LAAGlassActionButton(systemImage: "arrow.up", label: "Send", enabled: enabled) {})
+            window.rootViewController = host
+            host.view.layoutIfNeeded()
+            XCTAssertTrue(host.view.window === window)
+            XCTAssertFalse(hasRotation(host.view.layer))
+        }
+    }
 
-        let glint = LAAGlassRimGlintUIView(frame: CGRect(x: 0, y: 0, width: 28, height: 28))
-        glint.configure(peakColor: .white, lineWidth: 1, period: LAAGlassRimReflection.period, isAnimating: true)
-        glint.layoutIfNeeded()
-        XCTAssertNotNil(glint.arcLayer.path, "Glint arcs build a non-empty path after layout")
-        XCTAssertFalse(glint.hasActiveRotationAnimation, "Detached view does not attach a Core Animation")
-
-        window.addSubview(glint)
-        XCTAssertTrue(glint.hasActiveRotationAnimation, "Attached active view rotates via CABasicAnimation")
-
-        glint.configure(peakColor: .white, lineWidth: 1, period: LAAGlassRimReflection.period, isAnimating: false)
-        XCTAssertFalse(glint.hasActiveRotationAnimation, "Inactive/unfocused state removes rotation animation")
-
-        glint.configure(peakColor: .white, lineWidth: 1, period: LAAGlassRimReflection.period, isAnimating: true)
-        XCTAssertTrue(glint.hasActiveRotationAnimation, "Returning active restores rotation animation")
-
-        glint.removeFromSuperview()
-        XCTAssertFalse(glint.hasActiveRotationAnimation, "Removing from window stops rotation animation")
+    func testWorkPulseAttachesAndRemovesCoreAnimationWithLifecycle() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 120))
 
         let dot = LAAPulsingDotUIView(frame: CGRect(x: 0, y: 0, width: 8, height: 8))
         dot.configure(color: .systemTeal, isAnimating: true)

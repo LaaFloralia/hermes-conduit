@@ -25,7 +25,7 @@ enum LAAVeinTone: Equatable, CaseIterable {
 extension LAAModelRank {
     var tone: LAAVeinTone {
         switch self {
-        case .mythos: .mythos
+        case .mythos, .carbon: .mythos // strongest violet material, not a provider alias
         case .astra: .astra
         case .neon: .neon
         case .none: .stone

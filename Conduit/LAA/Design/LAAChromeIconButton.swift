@@ -96,7 +96,7 @@ struct LAAChromeIconSurface: View {
     var tint = LAAColor.link
     var interactive = true
     var onGlass = false
-    var rimReflection = false
+    var tinted = false
     var badgeCount = 0
     var badgeStyle: LAANotificationBadgeStyle = .prominent
     var badgeIdentifier: String? = nil
@@ -115,12 +115,12 @@ struct LAAChromeIconSurface: View {
                 circle.laaInteractiveGlass(
                     in: Circle(),
                     interactive: interactive,
+                    tinted: tinted,
                     glassID: glassID,
                     namespace: namespace
                 )
             }
         }
-        .overlay { if rimReflection { LAAGlassRimReflection() } }
         .overlay(alignment: .topTrailing) {
             if badgeCount > 0, badgeDot {
                 LAAChromePresenceDot()

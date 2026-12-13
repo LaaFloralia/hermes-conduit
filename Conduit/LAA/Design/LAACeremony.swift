@@ -27,13 +27,13 @@ enum LAASelectionStep: Equatable {
     }
 }
 
-/// Mythos, Astra and Gemini 4 Neon (2026-11-23) wear the model step;
-/// every other model is plain. Fable left the lineup (owner, 2026-11-23:
-/// Mythos takes its part), so an old chat still on it reads plain.
+/// Gemini 4 progresses from plain Hydrogen through teal Neon to violet Carbon.
+/// Model rank controls appearance, never the model or effort sent to Bridge.
 enum LAAModelRank: Equatable {
-    case mythos, astra, neon, none
+    case mythos, astra, neon, carbon, none
     static func of(_ model: String?) -> LAAModelRank {
         let raw = (model ?? "").lowercased()
+        if raw.contains("gemini") && raw.contains("carbon") { return .carbon }
         if raw.contains("mythos") { return .mythos }
         if raw.contains("astra") { return .astra }
         if raw.contains("gemini") && raw.contains("neon") || raw.hasPrefix("neon") { return .neon }

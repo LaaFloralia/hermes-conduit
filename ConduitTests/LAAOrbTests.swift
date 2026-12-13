@@ -6,7 +6,7 @@ import UIKit
 import XCTest
 @testable import Conduit
 
-/// The particle orb (owner, 2026-11-14) and Send's rim reflection.
+/// The particle orb and the composer's static glass face.
 @MainActor
 final class LAAOrbTests: XCTestCase {
     func testKitOrbKeepsTheHostSlotAtRowAndHeroSizes() {
@@ -320,14 +320,21 @@ final class LAAOrbTests: XCTestCase {
         }
     }
 
-    func testTheRimReflectionIsOneClosedLoopOfLight() {
-        let stops = LAAGlassRimReflection.stops
-        XCTAssertEqual(stops.first?.at, 0)
-        XCTAssertEqual(stops.last?.at, 1)
-        XCTAssertEqual(stops.first?.lit, stops.last?.lit, "the turn closes without a seam")
-        XCTAssertEqual(stops.map(\.at), stops.map(\.at).sorted(), "the stops run round the rim in order")
-        let lit = zip(stops, stops.dropFirst()).filter { $0.lit && $1.lit }.reduce(0.0) { $0 + $1.1.at - $1.0.at }
-        XCTAssertLessThan(lit, 0.15, "the light is a glint, not a lit ring")
+    func testSendFaceUsesTheChromeHitGeometryAndHasNoAnimationHost() throws {
+        XCTAssertEqual(LAAGlassActionButton.size, LAAButtonMetrics.chromeIcon.visual)
+        XCTAssertEqual(LAAGlassActionButton.touch, LAAButtonMetrics.chromeIcon.hit)
+        XCTAssertGreaterThanOrEqual(LAAGlassActionButton.touch, LAAGlassActionButton.size)
+        let face = LAAGlassActionFace(systemImage: "arrow.up", role: .send)
+        XCTAssertTrue(face.enabled)
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Conduit/LAA/Design/LAAGlassActionButton.swift")
+        if FileManager.default.isReadableFile(atPath: source.path) {
+            let swift = try String(contentsOf: source, encoding: .utf8)
+            XCTAssertTrue(swift.contains("LAAChromeIconSurface("))
+            for token in ["CABasicAnimation", "repeatForever", "rotationEffect", "TimelineView", "rimReflection:"] {
+                XCTAssertFalse(swift.contains(token), token)
+            }
+        }
     }
 
     /// Compare the kit orb in a transcript row and at voice size in both appearances.
