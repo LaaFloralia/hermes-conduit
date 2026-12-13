@@ -58,7 +58,7 @@ const defaultHermesEnvFile = () => join(homedir(), '.config/laa/hermes-personal.
 
 // A malformed or partial file changes only what it states clearly: an unknown
 // engine name is dropped, a missing one keeps its place in the default order.
-export function resolveCallEngines(config, { keyReference = false, haruReady = false, haruRuntimeState = null } = {}) {
+export function resolveCallEngines(config, { keyReference = false, haruReady = false, haruRuntimeState = null, missingVoices = [] } = {}) {
   const stated = config !== null && typeof config === 'object' && !Array.isArray(config) ? config : {};
   const listed = Array.isArray(stated.order)
     ? stated.order.filter((name, index, all) => CALL_ENGINES.includes(name) && all.indexOf(name) === index)
@@ -86,7 +86,14 @@ export function resolveCallEngines(config, { keyReference = false, haruReady = f
       : {};
     const promoted = haruBlock.promoted === true;
     const autoStart = haruBlock.autoStart === true;
-    const excludedStaff = enforceHaruExcludedStaff(haruBlock.excludedStaff);
+    const configured = enforceHaruExcludedStaff(haruBlock.excludedStaff);
+    const excludedStaff = enforceHaruExcludedStaff([...configured, ...missingVoices]);
+    // A connected synthetic warm-up is useful in Usage, but cannot answer as
+    // an employee. Keep the app on its normal fallback without another boot.
+    const noStaffVoice = missingVoices.length > 0 && (
+      missingVoices.some((slot) => !excludedStaff.includes(slot))
+      || [...LOCAL_SLOTS].every((slot) => excludedStaff.includes(slot))
+    );
     const requireStaffVoice = haruBlock.requireStaffVoice === false ? false : true;
     const relayHosts = normalizeRelayHosts(haruBlock.relayHosts);
     const haruMeta = {
@@ -101,6 +108,8 @@ export function resolveCallEngines(config, { keyReference = false, haruReady = f
     };
     if (flag('haru_live') !== true) engines.haru_live = { enabled: false, ...haruMeta, ...SWITCHED_OFF };
     else if (!haruReady) engines.haru_live = { enabled: false, ...haruMeta, ...HARU_RUNTIME_UNAVAILABLE };
+    else if (noStaffVoice) engines.haru_live = { enabled: false, ...haruMeta, autoStart: false,
+      code: 'haru_voice_slot_unavailable', reason: 'No eligible staff voice is staged on this runtime' };
     else engines.haru_live = { enabled: true, ...haruMeta };
   }
 
@@ -176,16 +185,22 @@ export function callEngineRoutes({
     } catch { /* No template reads as no key reference. */ }
     let haruReady = false;
     let haruRuntimeState = null;
+    let missingVoices = [];
     if (!lane && haruStatus && config?.haru_live?.enabled === true) {
       try {
         const st = await haruStatus();
         haruReady = st?.available === true && st.state === 'ready' && Number.isFinite(st.expiresInMs) && st.expiresInMs > 0;
         if (typeof st?.state === 'string') haruRuntimeState = st.state;
+        if (haruReady && (st.syntheticOnly === true || config.haru_live.requireStaffVoice !== false)) {
+          const slots = !st.syntheticOnly && Array.isArray(st.voiceSlots) ? st.voiceSlots : [];
+          missingVoices = [...LOCAL_SLOTS].filter((staff) => !slots.some((slot) =>
+            slot?.staff === staff && slot.mode === 'custom_slot' && slot.ready === true));
+        }
       } catch {
         haruReady = false;
       }
     }
-    return { ...resolveCallEngines(config, { keyReference, haruReady, haruRuntimeState }), source };
+    return { ...resolveCallEngines(config, { keyReference, haruReady, haruRuntimeState, missingVoices }), source };
   }
   return [{
     method: 'GET', path: '/v1/calls/engine', auth: true, scope: 'sessions:read',
