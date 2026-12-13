@@ -323,10 +323,9 @@ final class LAACallVoiceRouteTests: XCTestCase {
         let local = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-cto", engine: .localLive, savedVoice: nil))
         XCTAssertNil(store.prewarmLocalSpeech(local))
         await store.refresh()
-        for name in ["monet-dots", "monet-uncensored"] {
-            let plan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-" + name, engine: .localLive, savedVoice: nil))
-            XCTAssertNil(store.prewarmLocalSpeech(plan))
-        }
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-dots", engine: .localLive, savedVoice: nil))
+        let uncensored = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: .localLive, savedVoice: nil))
+        XCTAssertNil(store.prewarmLocalSpeech(uncensored))
         for name in ["cmo", "cpo", "clo"] {
             let plan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-" + name, engine: .localLive, savedVoice: nil))
             await store.prewarmLocalSpeech(plan)?.value
@@ -395,7 +394,8 @@ final class LAACallVoiceRouteTests: XCTestCase {
         let req = try await waitForRequest("laa.voice.prepare", socket, occurrence: 1)
         try socket.reply(req, ["prepared": false, "reason": "already_live"])
         await task?.value
-        XCTAssertTrue(LiveCallTrace.shared.steps.contains { $0.contains("Voice prewarm: skipped (already_live)") })
+        // Commit 2969dd5e8 enforces a strict trace-reason allowlist; non-allowlisted reasons sanitize to "skipped".
+        XCTAssertTrue(LiveCallTrace.shared.steps.contains { $0.contains("Voice prewarm: skipped (skipped)") })
 
         client.disconnect()
         XCTAssertFalse(client.laaHasVoicePrepare)
@@ -557,7 +557,7 @@ final class LAACallVoiceRouteTests: XCTestCase {
             loadSavedConnection: false,
             sessionPresentationCache: SessionPresentationCache(defaults: defaults)
         )
-        app.setVoiceProfilePreferences(VoiceProfilePreferences(), profile: app.activeProfile)
+        app.saveVoiceProfilePreferences(VoiceProfilePreferences(), profile: app.activeProfile)
         XCTAssertFalse(app.liveVoiceSpeakerBargeInEnabled, "non-employee default remains unchanged")
         XCTAssertFalse(app.laaEmployeeCallEchoCancellationEnabled, "without an employee plan, follows standard setting")
 
@@ -566,7 +566,7 @@ final class LAACallVoiceRouteTests: XCTestCase {
 
         var optOut = VoiceProfilePreferences()
         optOut.liveVoiceSpeakerBargeIn = false
-        app.setVoiceProfilePreferences(optOut, profile: app.activeProfile)
+        app.saveVoiceProfilePreferences(optOut, profile: app.activeProfile)
         XCTAssertFalse(app.laaEmployeeCallEchoCancellationEnabled, "explicit false opt-out is respected")
 
         // Fresh verified Local Live status is consumed once to avoid a redundant status RTT on dial.
@@ -697,7 +697,7 @@ private final class RouteTestHaruGrantProvider: HaruGrantProviding {
             gpu: "A100",
             voiceLang: "ja",
             relayRegion: "hnd",
-            framing: ["setup", "pcm_in", "pcm_out"],
+            framing: [HaruLiveProtocol.pcmFramingCapability],
             audioInputRate: 16_000,
             audioOutputRate: 24_000,
             nonConfidentialOnly: true,
