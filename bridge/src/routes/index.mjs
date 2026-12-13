@@ -182,9 +182,9 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     });
   }
   const daemon = sessionOptions.daemon ?? (sessionOptions.live ? daemonAdapter({ now }) : null);
+  const availability = sessionOptions.availability ?? (sessionOptions.live && !sessionOptions.options ? sharedProviderAvailability() : null);
   const sessionChoices = sessionOptions.options ?? sessionOptionsReader({ file: sessionOptions.modelsFile ?? resolveModelsFile(),
-    requirePicker: sessionOptions.live === true,
-    availability: sessionOptions.availability ?? (sessionOptions.live ? sharedProviderAvailability() : null) });
+    requirePicker: sessionOptions.live === true, availability });
   let sessionService;
   let monetFlow = null;
   const verifiedSessionIds = () => {
@@ -645,6 +645,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       supervisorFile: options.supervisorFile,
       refs,
       sessionOptions: sessionChoices,
+      refreshProviders: availability?.refresh,
       daemon,
       reviewerState: monetFlow ? createReviewerStateReader({
         inbox: monetFlow.inbox,

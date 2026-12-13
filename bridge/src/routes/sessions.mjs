@@ -49,7 +49,7 @@ export function sessionsEtag(data, nowMs) {
   return etagForJson({ body: stable, bucket: Math.floor(nowMs / SESSION_ETAG_BUCKET_MS) });
 }
 
-export function createSessionRoutes({ sessions, sessionOptions, supervisorFile, refs = null, daemon = null, reviewerState = null, now = () => Date.now() }) {
+export function createSessionRoutes({ sessions, sessionOptions, refreshProviders, supervisorFile, refs = null, daemon = null, reviewerState = null, now = () => Date.now() }) {
   function refItem(record) {
     return sessionRefItem(record, refs?.refFor);
   }
@@ -141,6 +141,9 @@ export function createSessionRoutes({ sessions, sessionOptions, supervisorFile, 
 
   async function options({ req } = {}) {
     const url = new URL(req?.url ?? '/', 'http://127.0.0.1');
+    // Only explicit New Session refreshes wait for the coalesced engine probe.
+    // Prefetches, Chat and launch validation keep the synchronous cache path.
+    if (url.searchParams.get('refreshProviders') === 'true') await refreshProviders?.();
     const data = sessionOptions();
     if (data.models) {
       // Old clients also read this field for running Sessions and Chat. Never

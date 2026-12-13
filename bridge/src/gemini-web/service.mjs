@@ -11,7 +11,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { BridgeError, badRequest, conflict, markBeforeWrite, notFound } from '../errors.mjs';
-import { createJsonFile } from '../routes/state-file.mjs';
+import { createJsonFile, skipWrite } from '../routes/state-file.mjs';
+import { autoRoute } from './auto-route.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -143,6 +144,32 @@ function normalizeInstructions(value) {
     }
   }
   return s;
+}
+
+const STARTERS = [
+  ['technology', '技術リサーチ', '調べたい技術の用途と制約を整理し、公式仕様・リリースノート・論文を優先して調べてください。結論、対応バージョン、制約、試すべき最小例の順に日本語でまとめ、参照先のURLと日付を添えてください。未検証の点は明示してください。', 'chat', 'carbon', 'high'],
+  ['market', '競合・市場分析', '対象市場・地域・期間を明確にして、各社の公式発表や公的統計を調べてください。主な競合の顧客層、価格、強み、弱みを同じ軸で比較し、出典と基準日を添えてください。事実と仮説を分け、次に検証できる差別化案を提案してください。', 'chat', 'carbon', 'high'],
+  ['writing', '企画と文章', '読者と伝えたいことを整理し、切り口が異なる案を三つ、短い見出しと狙いで示してください。選んだ案は具体例を使った自然な日本語に仕上げ、根拠のない数字や誇張を避けてください。書き直しでは原文の意味と語り口を守ってください。', 'chat', 'neon', 'standard'],
+  ['sandbox', 'Debian 実験室', '公開サンプルまたは合成データだけで、隔離した Debian VM 内に最小の再現環境を作ってください。外部サービスへの書き込み、認証、課金は行わず、環境とバージョン、実行コマンド、期待値と実測値、再現手順を日本語で報告してください。未実行の手順は結果と区別してください。', 'task', 'carbon', null],
+];
+
+function installStarters(doc) {
+  const created = nowIso();
+  for (const [key, name, instructions, surface, model, thinking] of STARTERS) {
+    const id = `starter_${key}`;
+    if (doc.projects.some(p => p.id === id || p.name.trim().normalize('NFKC') === name)) continue;
+    doc.projects.push({ id, name, instructions: normalizeInstructions(instructions), surface, model, thinking,
+      autoRoute: false, accountId: 'ultra1', nonConfidentialOnly: true, geminiThreadUrl: null,
+      createdAt: created, updatedAt: created, messages: [], pendingTurn: null });
+  }
+  doc.starterVersion = 1; // A deletion or rename is an owner choice. Never reseed on restart.
+  return doc;
+}
+
+function routingPreference(body, fallback = false) {
+  if (body.autoRoute === undefined) return fallback;
+  if (typeof body.autoRoute !== 'boolean') throw markBeforeWrite(badRequest('invalid_auto_route', 'autoRoute must be boolean'));
+  return body.autoRoute;
 }
 
 function seedDocument() {
@@ -350,11 +377,11 @@ async function defaultCliEnqueue({
     chmodSync(promptFile, 0o600);
   } catch { /* ignore */ }
   const args = [
-    'enqueue',
+    account === 'ultra2' ? 'delegate' : 'enqueue',
     '--prompt-file', promptFile,
     '--data-class', dataClass,
     '--kind', kind,
-    '--account', account,
+    ...(account === 'ultra2' ? [] : ['--account', account]),
     '--surface', surface,
     '--model', model,
     '--budget-pct', String(budgetPct),
@@ -392,6 +419,7 @@ export function createGeminiWebService({
   queueDir = join(geminiStateDir, 'queue'),
   cliBin = DEFAULT_CLI_BIN,
   enqueueRunner = null,
+  decide,
 } = {}) {
   const file = createJsonFile({
     file: join(stateDir, 'chat-projects.json'),
@@ -399,6 +427,18 @@ export function createGeminiWebService({
     initial: seedDocument,
   });
   const tmpDir = join(stateDir, 'gemini-web-tmp');
+  const sending = new Set();
+  function assertNotSending(id) {
+    if (sending.has(id)) throw markBeforeWrite(conflict('turn_pending', 'A turn is being queued for this project.'));
+  }
+
+  // Migrate on first project access, not during Bridge startup. Recheck under
+  // the file lock so two readers cannot clobber edits or revive a deleted starter.
+  function projectsDocument() {
+    const doc = file.read();
+    if (doc.starterVersion >= 1) return doc;
+    return file.mutate(draft => draft.starterVersion >= 1 ? skipWrite(draft) : installStarters(draft));
+  }
 
   function usageSummary() {
     const raw = readUsageFile(geminiStateDir);
@@ -450,11 +490,12 @@ export function createGeminiWebService({
         surface: summary.surface || pending.surface || project.surface,
         model: summary.model || pending.model || project.model,
         thinking: summary.thinking ?? pending.thinking ?? null,
+        routeSource: pending.routeSource ?? null,
         accountId: 'ultra1',
         threadUrl: summary.threadUrl || project.geminiThreadUrl || null,
         ...UNVERIFIED_PROVENANCE,
       });
-      if (summary.threadUrl) project.geminiThreadUrl = summary.threadUrl;
+      if (summary.threadUrl && !pending.detachThread) project.geminiThreadUrl = summary.threadUrl;
       project.pendingTurn = null;
       project.updatedAt = replyAt;
       return true;
@@ -472,7 +513,7 @@ export function createGeminiWebService({
 
   function reconcileAll() {
     let changed = false;
-    const doc = file.read();
+    const doc = projectsDocument();
     for (const p of doc.projects ?? []) {
       if (p.pendingTurn && !['limit_reached', 'needs_attention', 'refused', 'timeout', 'failed'].includes(p.pendingTurn.status)) {
         const found = readQueueJobRecord(queueDir, p.pendingTurn.jobId);
@@ -532,6 +573,7 @@ export function createGeminiWebService({
       surface,
       model,
       thinking,
+      autoRoute: routingPreference(body),
       accountId: 'ultra1',
       nonConfidentialOnly: true,
       geminiThreadUrl: null,
@@ -549,10 +591,11 @@ export function createGeminiWebService({
   }
 
   function updateProject(id, body = {}) {
+    assertNotSending(id);
     if (body.account && body.account !== 'ultra1') {
       throw markBeforeWrite(badRequest('account_role_mismatch', 'Chat Projects are statically pinned to ultra1.'));
     }
-    const existing = (file.read().projects ?? []).find((p) => p.id === id);
+    const existing = projectsDocument().projects.find(p => p.id === id);
     if (!existing) throw markBeforeWrite(notFound('chat project not found'));
     const nextName = body.name !== undefined ? normalizeName(body.name) : existing.name;
     const nextInstructions = body.instructions !== undefined ? normalizeInstructions(body.instructions) : existing.instructions;
@@ -568,13 +611,18 @@ export function createGeminiWebService({
       const target = (draft.projects ?? []).find((p) => p.id === id);
       if (!target) throw notFound('chat project not found');
       const surfaceChanged = target.surface !== nextSurface;
+      const instructionsChanged = target.instructions !== nextInstructions;
+      target.autoRoute = routingPreference(body, target.autoRoute ?? false);
       target.name = nextName;
       target.instructions = nextInstructions;
       target.surface = nextSurface;
       target.model = nextModel;
       target.thinking = nextThinking;
-      // Switching between Chat and Task/VM starts a clean Gemini thread on the next turn.
-      if (surfaceChanged) target.geminiThreadUrl = null;
+      // Updated instructions must reach Gemini, even if a thread already exists.
+      if (surfaceChanged || instructionsChanged) {
+        target.geminiThreadUrl = null;
+        if (target.pendingTurn) target.pendingTurn.detachThread = true;
+      }
       target.updatedAt = nowIso();
       return target;
     });
@@ -582,10 +630,11 @@ export function createGeminiWebService({
   }
 
   function deleteProject(id) {
+    assertNotSending(id);
     if (id === 'instant') {
       throw markBeforeWrite(conflict('cannot_delete_default_project', 'Default Instant project cannot be deleted; use reset-thread instead.'));
     }
-    const existing = (file.read().projects ?? []).find((p) => p.id === id);
+    const existing = projectsDocument().projects.find(p => p.id === id);
     if (!existing) throw markBeforeWrite(notFound('chat project not found'));
     if (existing.pendingTurn && ['queued', 'running', 'submitted'].includes(existing.pendingTurn.status)) {
       throw markBeforeWrite(conflict('turn_in_progress', 'Wait for the active Gemini Web turn to finish before deleting this project.'));
@@ -598,7 +647,8 @@ export function createGeminiWebService({
   }
 
   function resetThread(id, { clearMessages = false } = {}) {
-    const existing = (file.read().projects ?? []).find((p) => p.id === id);
+    assertNotSending(id);
+    const existing = projectsDocument().projects.find(p => p.id === id);
     if (!existing) throw markBeforeWrite(notFound('chat project not found'));
     if (existing.pendingTurn && ['queued', 'running', 'submitted'].includes(existing.pendingTurn.status)) {
       throw markBeforeWrite(conflict('turn_in_progress', 'A Gemini Web turn is currently active for this project.'));
@@ -616,7 +666,8 @@ export function createGeminiWebService({
   }
 
   function dismissPending(id) {
-    const existing = (file.read().projects ?? []).find((p) => p.id === id);
+    assertNotSending(id);
+    const existing = projectsDocument().projects.find(p => p.id === id);
     if (!existing) throw markBeforeWrite(notFound('chat project not found'));
     if (!existing.pendingTurn) return { project: existing, draftText: null, ultra1: usageSummary().ultra1 };
     if (['queued', 'running', 'submitted'].includes(existing.pendingTurn.status)) {
@@ -642,6 +693,12 @@ export function createGeminiWebService({
   }
 
   async function sendMessage(id, body = {}) {
+    assertNotSending(id);
+    sending.add(id);
+    try { return await enqueueTurn(id, body); } finally { sending.delete(id); }
+  }
+
+  async function enqueueTurn(id, body) {
     if (body.account && body.account !== 'ultra1') {
       throw markBeforeWrite(badRequest('account_role_mismatch', 'Chat Projects are statically pinned to ultra1 (autoFailover=false).'));
     }
@@ -658,21 +715,14 @@ export function createGeminiWebService({
       throw markBeforeWrite(badRequest('message_too_long', `message max ${MAX_MESSAGE_CHARS} chars`));
     }
 
-    const surface = body.surface !== undefined ? normalizeSurface(body.surface, project.surface) : project.surface;
-    const model = body.model !== undefined ? normalizeModel(body.model, project.model) : project.model;
-    const thinking = normalizeThinking(
-      body.thinking !== undefined ? body.thinking : project.thinking,
-      surface,
-      model,
-      'high',
-    );
-    const useThread = surface === project.surface ? project.geminiThreadUrl : null;
-
-    // Layer 1 fail-closed confidentiality check on both instructions & user message.
-    const effectivePrompt = (!useThread && project.instructions)
-      ? `[Project context]\n${project.instructions}\n\n[Request]\n${text}`
-      : text;
-    const gate = checkConfidentialText(effectivePrompt);
+    // Older clients always send a manual surface/model; never silently opt them in.
+    const automatic = routingPreference(body, body.surface === undefined && body.model === undefined && body.thinking === undefined && project.autoRoute === true);
+    const manualSurface = normalizeSurface(body.surface, project.surface);
+    const manualModel = normalizeModel(body.model, project.model);
+    const manualThinking = normalizeThinking(body.thinking ?? project.thinking, manualSurface, manualModel);
+    const firstPrompt = project.instructions ? `[Project context]\n${project.instructions}\n\n[Request]\n${text}` : text;
+    // Always guard both fields before calling any classifier, even for continuations.
+    const gate = checkConfidentialText(firstPrompt);
     if (!gate.ok) {
       throw markBeforeWrite(new BridgeError(422, 'confidential_content_blocked', '非機密ガードにより送信をブロックしました（Brain・秘密・口座・取引・社内コードはGemini Webへ送れません）。', {
         details: { findings: gate.findings },
@@ -694,6 +744,11 @@ export function createGeminiWebService({
       }));
     }
 
+    const { surface, model, thinking, routeSource } = automatic
+      ? await autoRoute(text, { decide })
+      : { surface: manualSurface, model: manualModel, thinking: manualThinking, routeSource: null };
+    const useThread = surface === (project.threadSurface ?? project.surface) ? project.geminiThreadUrl : null;
+    const effectivePrompt = useThread ? text : firstPrompt;
     const turnId = `turn_${randomUUID().replace(/-/g, '').slice(0, 14)}`;
     const userMsgId = `msg_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const runner = enqueueRunner || defaultCliEnqueue;
@@ -741,6 +796,7 @@ export function createGeminiWebService({
       id: userMsgId,
       role: 'user',
       text,
+      routeSource,
       createdAt: ts,
       surface,
       model,
@@ -751,6 +807,7 @@ export function createGeminiWebService({
       turnId,
       jobId: payload.jobId,
       userMessageId: userMsgId,
+      routeSource,
       status: 'queued',
       surface,
       model,
@@ -767,10 +824,14 @@ export function createGeminiWebService({
     const updated = file.mutate((draft) => {
       const target = (draft.projects ?? []).find((p) => p.id === id);
       if (!target) throw notFound('chat project not found');
-      target.surface = surface;
-      target.model = model;
-      target.thinking = thinking;
-      if (surface !== project.surface) target.geminiThreadUrl = null;
+      // Auto decisions belong to a turn, never to the saved manual defaults.
+      if (!automatic) {
+        target.surface = surface;
+        target.model = model;
+        target.thinking = thinking;
+      }
+      target.geminiThreadUrl = useThread;
+      target.threadSurface = surface;
       target.messages.push(userMessage);
       target.pendingTurn = pendingTurn;
       target.updatedAt = ts;
@@ -785,6 +846,7 @@ export function createGeminiWebService({
         status: 'queued',
         accountId: 'ultra1',
         role: STATIC_ROLES.ultra1.role,
+        routeSource,
         surface,
         model,
         thinking,
@@ -833,6 +895,9 @@ export function createGeminiWebService({
     const dataClass = typeof body.dataClass === 'string' && body.dataClass.trim() ? body.dataClass.trim() : 'public';
     if (dataClass !== 'public' && dataClass !== 'synthetic') {
       throw markBeforeWrite(new BridgeError(422, 'confidential_content_blocked', 'Ultra2 delegations only accept public or synthetic dataClass.'));
+    }
+    if (body.sessionId !== undefined && (typeof body.sessionId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(body.sessionId))) {
+      throw markBeforeWrite(badRequest('invalid_session_id', 'Expected a Work session identifier.'));
     }
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     if (!prompt) throw markBeforeWrite(badRequest('prompt_required', 'prompt is required'));
@@ -886,7 +951,7 @@ export function createGeminiWebService({
       thread: null,
       budgetPct,
       metadata: {
-        sessionId: typeof body.sessionId === 'string' ? body.sessionId.slice(0, 80) : undefined,
+        sessionId: body.sessionId,
         routineId: typeof body.routineId === 'string' ? body.routineId.slice(0, 80) : undefined,
         label: typeof body.label === 'string' ? body.label.slice(0, 80) : undefined,
       },

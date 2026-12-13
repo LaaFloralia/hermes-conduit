@@ -69,6 +69,16 @@ export function providerAvailability({ bin, ttlMs = 30_000, timeoutMs = 10_000, 
     get(provider) {
       if (now() - at > ttlMs) void refresh();
       const found = byId.get(provider);
+      if (provider === 'dots') {
+        // A connected relay is not enough: the running engine must also
+        // implement this text-only seat. Never use the staged catalog here.
+        if (!loaded || (found && typeof found.available !== 'boolean')) {
+          return { id: provider, available: false, reasonShort: '確認中', reason: 'Dots の接続を確認しています。' };
+        }
+        if (found?.available && !found.modelIds?.includes('dots')) {
+          return { id: provider, available: false, reasonShort: ENGINE_RELOAD_WAIT_SHORT, reason: ENGINE_RELOAD_WAIT_REASON };
+        }
+      }
       if (found) return found;
       if (loaded && WORK_DYNAMIC_PROVIDERS.has(provider)) {
         return { id: provider, available: false, reasonShort: ENGINE_RELOAD_WAIT_SHORT, reason: ENGINE_RELOAD_WAIT_REASON };
@@ -98,6 +108,9 @@ export function withAvailability(profile, state) {
       available: false,
       unavailableReason: typeof state.reason === 'string' ? state.reason : null,
     };
+  }
+  if (profile.provider === 'dots' && state.available === true && state.modelIds?.includes(profile.model)) {
+    return { ...profile, available: true };
   }
   if (Array.isArray(state.modelIds) && state.modelIds.length > 0 && typeof profile.model === 'string'
     && !state.modelIds.includes(profile.model)) {
