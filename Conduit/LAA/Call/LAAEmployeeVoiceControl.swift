@@ -705,7 +705,11 @@ private extension LAAEmployeeVoiceHost {
                 guard app.isConnected else { return .notReady(.macUnreachable) }
                 do {
                     let voiceStatus = try await app.localLiveClient.status()
-                    if voiceStatus.available { return .ready }
+                    if voiceStatus.available {
+                        app.recordRecentLAALocalLiveStatus(voiceStatus)
+                        return .ready
+                    }
+                    app.clearRecentLAALocalLiveStatus()
                     if voiceStatus.pluginMissing { return .notReady(.noEngine) }
                     let cause = LAACallFailureCause.classify(LAACallFailureInput(
                         isAppConnected: app.isConnected,
@@ -715,6 +719,7 @@ private extension LAAEmployeeVoiceHost {
                     ))
                     return .notReady(cause)
                 } catch {
+                    app.clearRecentLAALocalLiveStatus()
                     return .notReady(classifyAppError(error, isAppConnected: app.isConnected))
                 }
             },

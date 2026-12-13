@@ -136,6 +136,10 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
     /// Whether the current response's transcript came as deltas; if not,
     /// its final transcript is shown instead.
     private var responseHadTranscript = false
+    /// Whether a non-readiness speech response is currently open (`response.created` .. `response.done`).
+    private var responseOpen = false
+    /// Drops trailing audio/transcript frames of an interrupted response until `response.done` or the next `response.created`.
+    private var suppressingInterruptedResponse = false
     /// Frames go out one after another, in order, with bounded audio.
     private var writer: LiveVoiceSocketWriter?
 
@@ -224,6 +228,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
     /// tell from the audio that follows (#1325). It goes out on the
     /// connection's writer, ahead of the microphone audio after the tap.
     func cancelResponse() {
+        if responseOpen { suppressingInterruptedResponse = true }
         onSpeechInterrupted?()
         guard state == .ready, let text = try? LocalLiveProtocol.encode(LocalLiveProtocol.responseCancel) else { return }
         enqueue([text], onSent: nil, onFailure: nil)
@@ -312,6 +317,8 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
         awaitingSetup = nil
         readinessCheck = nil
         readinessResponseOpen = false
+        responseOpen = false
+        suppressingInterruptedResponse = false
         setupTimeoutTask?.cancel()
         setupTimeoutTask = nil
         keepaliveTask?.cancel()
@@ -375,6 +382,8 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
         readinessCheck = nil
         readinessResponseOpen = false
         responseHadTranscript = false
+        responseOpen = false
+        suppressingInterruptedResponse = false
         receiveTask = Task { [weak self] in await self?.receiveLoop(socket, id: id) }
         // A server that neither confirms the session nor closes would leave
         // the call connecting forever.
@@ -431,6 +440,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
             // Stopped first, so no audio already queued plays on; the
             // check's own response is said by no one.
             if !readinessResponseOpen, LocalLiveProtocol.stopsPlayback(data) {
+                if responseOpen { suppressingInterruptedResponse = true }
                 onSpeechInterrupted?()
                 onEvent?(.interrupted)
             }
@@ -522,9 +532,15 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
             localLiveLogger.notice("Local Live error event: \(message, privacy: .private)")
         case .responseStarted:
             if readinessResponseOpen { return }
+            responseOpen = true
+            suppressingInterruptedResponse = false
             responseHadTranscript = false
         case .responseDone:
-            if !readinessResponseOpen { onSpeechResponseDone?() }
+            if !readinessResponseOpen {
+                responseOpen = false
+                suppressingInterruptedResponse = false
+                onSpeechResponseDone?()
+            }
             guard readinessResponseOpen else { return }
             readinessResponseOpen = false
             readinessResponseEnding = true
@@ -537,7 +553,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
         case .acceptedFunctions:
             break
         case .outputTranscriptDone(let text):
-            if readinessResponseOpen { return }
+            if readinessResponseOpen || suppressingInterruptedResponse { return }
             onSpeechTranscriptSegmentDone?(text)
             if !responseHadTranscript {
                 onSpeechTranscriptDelta?(text)
@@ -557,7 +573,17 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
                 default: break
                 }
             }
-            if case .interrupted = event { onSpeechInterrupted?() }
+            if case .interrupted = event {
+                if responseOpen { suppressingInterruptedResponse = true }
+                onSpeechInterrupted?()
+            } else if suppressingInterruptedResponse {
+                // Drop trailing buffered audio/transcript frames from an already-interrupted
+                // response so stale packets never resume playback over the user's voice.
+                switch event {
+                case .audio, .outputTranscription: return
+                default: break
+                }
+            }
             if case .outputTranscription(let text) = event {
                 responseHadTranscript = true
                 onSpeechTranscriptDelta?(text)
@@ -627,6 +653,8 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
         awaitingSetup = nil
         readinessCheck = nil
         readinessResponseOpen = false
+        responseOpen = false
+        suppressingInterruptedResponse = false
         setupTimeoutTask?.cancel()
         setupTimeoutTask = nil
         keepaliveTask?.cancel()
