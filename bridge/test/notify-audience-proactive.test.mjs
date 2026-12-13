@@ -937,3 +937,194 @@ test('proactive deferred: occurredAt forwarded on flush (stale dropped, not rest
   assert.equal(delivered.length, beforeNight + 1);
   assert.equal(delivered.at(-1).body, '夜間の利用枠の状態です。');
 });
+
+test('notify.flush preserves maxAgeMs on pending night_quiet retries within 30m queuedAt cap and drops when maxAgeMs or queuedAt cap is exceeded', async (t) => {
+  const dir = dirFor(t);
+
+  // (a) night_quiet flush hits transient relay failure at 07:00 JST -> retry at 07:10 JST succeeds (including across restart).
+  const ownerFile = join(dir, 'owner-notifications-night-retry.json');
+  const proactiveFile = join(dir, 'monet-proactive-night-retry.json');
+  const enqueuedAt = Date.parse('2026-11-29T13:15:00.000Z'); // 22:15 JST
+  let clock = enqueuedAt;
+  let online = false;
+  const delivered = [];
+  const makeOwner = () => createOwnerNotifier({
+    file: ownerFile,
+    now: () => clock,
+    deliver: async (e) => {
+      if (!online) return { delivered: false, reason: 'offline' };
+      delivered.push(e);
+      return { delivered: true };
+    },
+  });
+  const owner = makeOwner();
+  const proactive = createProactiveNotifier({
+    notify: owner,
+    file: proactiveFile,
+    now: () => clock,
+    mode: 'live',
+    nightBehavior: 'defer',
+    resolveCaller: acceptMonet,
+  });
+
+  const nq = await proactive({
+    caller: MONET_CALLER,
+    topic: 'quota_exhausted',
+    subjectKey: 'nq-retry-1',
+    title: '定額利用枠の待機',
+    body: '夜間の利用枠通知（一時障害後に再送）です。',
+  });
+  assert.equal(nq.queued, true);
+  assert.equal(nq.reason, 'night_quiet');
+
+  const flushAt = Date.parse('2026-11-29T22:00:00.000Z'); // 07:00 JST (~8h45m after enqueue)
+  clock = flushAt;
+  assert.deepEqual(await proactive.flush(), { flushed: 1, remaining: 0 });
+  assert.equal(delivered.length, 0);
+
+  // Verify maxAgeMs and occurredAt were persisted on s.pending[key].
+  const persistedPending = Object.values(JSON.parse(readFileSync(ownerFile, 'utf8')).pending);
+  assert.equal(persistedPending.length, 1);
+  assert.equal(persistedPending[0].queuedAt, flushAt);
+  assert.equal(persistedPending[0].occurredAt, enqueuedAt);
+  assert.equal(persistedPending[0].maxAgeMs, DEFAULT_PROACTIVE_LIMITS.deferredMaxAgeMs);
+
+  // Advance 10m (queuedAt age 10m <= 30m, occurredAt age ~8h55m > 30m stalePendingMs but <= 24h maxAgeMs).
+  clock = flushAt + 10 * 60_000;
+  online = true;
+  const ownerRestarted = makeOwner();
+  await ownerRestarted.flush();
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].body, '夜間の利用枠通知（一時障害後に再送）です。');
+  assert.deepEqual(JSON.parse(readFileSync(ownerFile, 'utf8')).pending, {});
+
+  // Preserved 30m queuedAt cap: if relay stays down >30m after flush, night_quiet pending row is dropped to prevent infinite retries.
+  const capOwnerFile = join(dir, 'owner-notifications-night-cap.json');
+  const capProactiveFile = join(dir, 'monet-proactive-night-cap.json');
+  let capClock = enqueuedAt;
+  let capOnline = false;
+  const capDelivered = [];
+  const capOwner = createOwnerNotifier({
+    file: capOwnerFile,
+    now: () => capClock,
+    deliver: async (e) => {
+      if (!capOnline) return { delivered: false, reason: 'offline' };
+      capDelivered.push(e);
+      return { delivered: true };
+    },
+  });
+  const capProactive = createProactiveNotifier({
+    notify: capOwner,
+    file: capProactiveFile,
+    now: () => capClock,
+    mode: 'live',
+    nightBehavior: 'defer',
+    resolveCaller: acceptMonet,
+  });
+  assert.equal((await capProactive({
+    caller: MONET_CALLER,
+    topic: 'quota_exhausted',
+    subjectKey: 'nq-cap-1',
+    title: '定額利用枠の待機',
+    body: '30分超過で破棄される夜間通知です。',
+  })).reason, 'night_quiet');
+  capClock = flushAt; // 07:00 JST
+  assert.deepEqual(await capProactive.flush(), { flushed: 1, remaining: 0 });
+  assert.equal(Object.keys(JSON.parse(readFileSync(capOwnerFile, 'utf8')).pending).length, 1);
+  capClock = flushAt + 31 * 60_000; // queuedAt age 31m > 30m stalePendingMs (occurredAt age ~9h16m < 24h)
+  capOnline = true;
+  await capOwner.flush();
+  assert.equal(capDelivered.length, 0);
+  assert.deepEqual(JSON.parse(readFileSync(capOwnerFile, 'utf8')).pending, {});
+
+  // (b) Drop when maxAgeMs is exceeded on flush even if queuedAt is still within 30m.
+  const maxAgeOwnerFile = join(dir, 'owner-notifications-maxage-drop.json');
+  const maxAgeProactiveFile = join(dir, 'monet-proactive-maxage-drop.json');
+  let maxClock = enqueuedAt; // 2026-11-29 22:15 JST
+  let maxOnline = false;
+  const maxDelivered = [];
+  const maxOwner = createOwnerNotifier({
+    file: maxAgeOwnerFile,
+    now: () => maxClock,
+    deliver: async (e) => {
+      if (!maxOnline) return { delivered: false, reason: 'offline' };
+      maxDelivered.push(e);
+      return { delivered: true };
+    },
+  });
+  const maxProactive = createProactiveNotifier({
+    notify: maxOwner,
+    file: maxAgeProactiveFile,
+    now: () => maxClock,
+    mode: 'live',
+    nightBehavior: 'defer',
+    resolveCaller: acceptMonet,
+  });
+  assert.equal((await maxProactive({
+    caller: MONET_CALLER,
+    topic: 'quota_exhausted',
+    subjectKey: 'nq-maxage-1',
+    title: '定額利用枠の待機',
+    body: '24時間超過で破棄される夜間通知です。',
+  })).reason, 'night_quiet');
+  // Flush at next day 21:55 JST (daytime JST, occurredAt age 23h40m < 24h) while relay is offline.
+  maxClock = enqueuedAt + (23 * 60 + 40) * 60_000;
+  assert.deepEqual(await maxProactive.flush(), { flushed: 1, remaining: 0 });
+  assert.equal(Object.keys(JSON.parse(readFileSync(maxAgeOwnerFile, 'utf8')).pending).length, 1);
+  // Advance 25m: queuedAt age 25m <= 30m, but occurredAt age 24h05m > 24h maxAgeMs -> dropped.
+  maxClock += 25 * 60_000;
+  maxOnline = true;
+  await maxOwner.flush();
+  assert.equal(maxDelivered.length, 0);
+  assert.deepEqual(JSON.parse(readFileSync(maxAgeOwnerFile, 'utf8')).pending, {});
+
+  // Fallback to stalePendingMs when maxAgeMs is unset (and custom short maxAgeMs drop).
+  const fallbackFile = join(dir, 'owner-notifications-fallback.json');
+  let fbClock = DAY_JST;
+  let fbOnline = false;
+  const fbDelivered = [];
+  const fbOwner = createOwnerNotifier({
+    file: fallbackFile,
+    now: () => fbClock,
+    stalePendingMs: 30 * 60_000,
+    deliver: async (e) => {
+      if (!fbOnline) return { delivered: false, reason: 'offline' };
+      fbDelivered.push(e);
+      return { delivered: true };
+    },
+  });
+  // Unset maxAgeMs: occurredAt 20m old at queue time -> after 11m queuedAt=11m<=30m, occurredAt=31m>stalePendingMs -> dropped.
+  const qUnset = await fbOwner({
+    kind: 'all.staff',
+    title: 'All Staff',
+    body: 'maxAgeMs未指定の通知です。',
+    deepLink: 'laa://chat/all-staff',
+    dedupeKey: 'unset-maxage-1',
+    occurredAt: fbClock - 20 * 60_000,
+    meta: { allStaff: true, group: 'all-staff' },
+  });
+  assert.equal(qUnset.queued, true);
+  // Explicit short maxAgeMs (10m < 30m stalePendingMs): occurredAt=now -> after 11m queuedAt=11m<=30m, occurredAt=11m>10m -> dropped.
+  const qShort = await fbOwner({
+    kind: 'all.staff',
+    title: 'All Staff',
+    body: '短いmaxAgeMsの通知です。',
+    deepLink: 'laa://chat/all-staff',
+    dedupeKey: 'short-maxage-1',
+    occurredAt: fbClock,
+    maxAgeMs: 10 * 60_000,
+    meta: { allStaff: true, group: 'all-staff' },
+  });
+  assert.equal(qShort.queued, true);
+  const pendingByDedupe = Object.fromEntries(
+    Object.values(JSON.parse(readFileSync(fallbackFile, 'utf8')).pending).map((row) => [row.dedupeKey, row]),
+  );
+  assert.equal(pendingByDedupe['unset-maxage-1'].maxAgeMs, undefined);
+  assert.equal(pendingByDedupe['short-maxage-1'].maxAgeMs, 10 * 60_000);
+
+  fbClock += 11 * 60_000;
+  fbOnline = true;
+  await fbOwner.flush();
+  assert.equal(fbDelivered.length, 0);
+  assert.deepEqual(JSON.parse(readFileSync(fallbackFile, 'utf8')).pending, {});
+});

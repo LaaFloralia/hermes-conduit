@@ -116,9 +116,9 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
     if (prefLevel === 'off') return { delivered: false, reason: 'muted' };
     const deferUntil = Number.isFinite(deliverAfter) && deliverAfter > now() ? deliverAfter : null;
     const occurredAtMs = parseEpochMs(occurredAt ?? meta?.occurredAt);
-    const effectiveMaxAgeMs = Number.isFinite(maxAgeMs) && maxAgeMs > 0
-      ? maxAgeMs
-      : (EPHEMERAL_PUSH_KINDS.has(kind) ? stalePendingMs : null);
+    const resolvedMaxAgeMs = Number.isFinite(maxAgeMs) && maxAgeMs > 0 ? maxAgeMs : null;
+    const effectiveMaxAgeMs = resolvedMaxAgeMs
+      ?? (EPHEMERAL_PUSH_KINDS.has(kind) ? stalePendingMs : null);
     if (occurredAtMs !== null && deferUntil === null && effectiveMaxAgeMs !== null && now() - occurredAtMs > effectiveMaxAgeMs) {
       return { delivered: false, reason: 'stale_notification' };
     }
@@ -159,6 +159,7 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
           ...(meta?.group ? { group: meta.group } : {}),
           queuedAt: now(),
           ...(occurredAtMs !== null ? { occurredAt: occurredAtMs } : {}),
+          ...(resolvedMaxAgeMs !== null ? { maxAgeMs: resolvedMaxAgeMs } : {}),
           ...(deferUntil ? { deliverAfter: deferUntil } : {}),
           ...(resolvedExpiresAt !== null ? { expiresAt: resolvedExpiresAt } : {}),
         },
@@ -197,13 +198,19 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
       }).notify;
       const currentNow = now();
       const explicitExpired = Number.isFinite(item.expiresAt) && currentNow > item.expiresAt;
+      const itemMaxAgeMs = Number.isFinite(item.maxAgeMs) && item.maxAgeMs > 0 ? item.maxAgeMs : null;
+      const occurredAtMaxAgeMs = itemMaxAgeMs ?? stalePendingMs;
+      const explicitAgeExpired = !Number.isFinite(item.deliverAfter)
+        && Number.isFinite(item.occurredAt)
+        && itemMaxAgeMs !== null
+        && currentNow - item.occurredAt > itemMaxAgeMs;
       const ephemeralStale = EPHEMERAL_PUSH_KINDS.has(kind) && (
         Number.isFinite(item.deliverAfter)
           ? (currentNow - item.deliverAfter > stalePendingMs || currentNow - item.queuedAt > 24 * 3600_000)
           : (currentNow - item.queuedAt > stalePendingMs
-            || (Number.isFinite(item.occurredAt) && currentNow - item.occurredAt > stalePendingMs))
+            || (Number.isFinite(item.occurredAt) && currentNow - item.occurredAt > occurredAtMaxAgeMs))
       );
-      if (blockedByPolicy || explicitExpired || ephemeralStale || !mayDeliver(kind, item.event.session_id) || notificationLevel(kind, preferences, topic) === 'off' || currentNow - item.queuedAt > 7 * 86400_000) {
+      if (blockedByPolicy || explicitExpired || explicitAgeExpired || ephemeralStale || !mayDeliver(kind, item.event.session_id) || notificationLevel(kind, preferences, topic) === 'off' || currentNow - item.queuedAt > 7 * 86400_000) {
         state.mutate((s) => {
           // Delivery may have happened without an acknowledgement. Retire
           // old report keys even if their pending row is muted or expires.
