@@ -11,13 +11,25 @@ const clip = (value, max = 240) => {
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join('');
 };
 
-// Strips `[Replying to ...]` quoted `> ` blocks so surface extraction analyzes the owner's
-// own directive rather than stale quoted assistant text.
+// Strips `[Replying to your earlier message]` quoted `> ` blocks so surface extraction
+// analyzes the owner's own directive rather than stale quoted assistant text.
+// For `[Replying to my earlier message]`, unwraps `> ` and retains the owner's own
+// quoted text alongside the new body so self-quoted re-assertions keep their surface target.
 export function stripQuotedReplyBlock(text) {
   if (typeof text !== 'string') return '';
   const trimmed = text.trim();
-  if (!/^\[Replying to (?:your|my|an?) earlier message\]/i.test(trimmed)) return trimmed;
+  const match = /^\[Replying to (your|my|an?) earlier message\]/i.exec(trimmed);
+  if (!match) return trimmed;
+  const target = match[1].toLowerCase();
   const lines = trimmed.split(/\r?\n/);
+  if (target === 'my') {
+    const ownerLines = [];
+    for (let i = 1; i < lines.length; i += 1) {
+      const unwrapped = lines[i].replace(/^\s*>\s?/, '').trimEnd();
+      if (unwrapped.trim()) ownerLines.push(unwrapped);
+    }
+    return ownerLines.join('\n').trim() || trimmed;
+  }
   const kept = [];
   let skippingHeader = true;
   for (let i = 1; i < lines.length; i += 1) {

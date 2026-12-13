@@ -57,7 +57,8 @@ export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--al
       [--attention <needs_owner|residual|deliverable|none>] [--require-approval] [--json]
   laa-bridge followups reply <fup_id> (--note-key <key> | --reply-uid <uid> | --turn) [--json]
   laa-bridge followups report-done <fup_id> --summary <text> (--quiet | --reply-key <key> | --reply-uid <uid> | --reply-turn)
-      [--attention <needs_owner|residual|deliverable|none>] [--check "<n>=<evidence>" ...] [--artifact <text> ...] [--linked-session <id>] [--linked-request <id>] [--json]
+      [--attention <needs_owner|residual|deliverable|none>] [--check "<n>=<evidence>" ...] [--artifact <text> ...] [--linked-session <id>] [--linked-request <id>]
+      [--surface-proof <json> ...] [--anti-recurrence-rule <text>] [--regression-test <text>] [--independent-verified-by <id>] [--json]
       (every verbatim owner item still needs its own --check; use --quiet for routine request completions without an All Staff chat post; questions/promises require a chat reply)
   laa-bridge followups debt [--due] [--json]
   laa-bridge followups sweep [--json]
@@ -90,7 +91,33 @@ const BOOLEAN_FLAGS = new Set([
   'awaiting-review',
   'owner-confirmed',
 ]);
-const REPEATED_FLAGS = new Set(['session', 'requirement', 'completed-session', 'artifact', 'item', 'check']);
+const REPEATED_FLAGS = new Set(['session', 'requirement', 'completed-session', 'artifact', 'item', 'check', 'surface-proof']);
+
+function parseSurfaceProofFlags(values) {
+  if (!Array.isArray(values) || values.length === 0) return null;
+  const out = [];
+  for (const raw of values) {
+    let parsed;
+    try {
+      parsed = JSON.parse(String(raw));
+    } catch {
+      throw badRequest('payload_invalid', '--surface-proof must be valid JSON object or array');
+    }
+    if (Array.isArray(parsed)) {
+      for (const entry of parsed) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          throw badRequest('payload_invalid', '--surface-proof array entries must be objects');
+        }
+        out.push(entry);
+      }
+    } else if (parsed && typeof parsed === 'object') {
+      out.push(parsed);
+    } else {
+      throw badRequest('payload_invalid', '--surface-proof must be a JSON object or array');
+    }
+  }
+  return out.length ? out : null;
+}
 
 // "--check 2=commit abc on master" -> { index: 2, evidence: 'commit abc on master' }
 export function parseItemChecks(values) {
@@ -310,7 +337,31 @@ export function linkFollowupsToProjects({
   if (activeProjects.length === 0) return { projectLinks, projectLinkErrors, skippedWithdrawn };
 
   const intakeProjectStore = createProjectStore({ file: join(stateDir, 'projects.json'), now });
-  const sessionsById = lightContext?.sessionsById ?? new Map();
+  const hasAnyLinkedSession = items.some((it) => it && it.kind === 'request' && !it.target?.projectId
+    && Boolean(it.linkedSessionId || it.work?.sessionId || (Array.isArray(it.linkedSessionIds) && it.linkedSessionIds.length)));
+  let sessionsById = lightContext?.sessionsById ?? new Map();
+  let sessionsByDelegate = null;
+  if (hasAnyLinkedSession && sessionsById.size === 0) {
+    try {
+      const sStore = createSessionStore({ file: join(stateDir, 'sessions.json'), now });
+      const rows = sStore.all();
+      sessionsById = new Map(rows.map((s) => [s.id, s]));
+    } catch { /* Best-effort session resolution; projects still link cleanly. */ }
+  }
+  const resolveSessionForProject = (rawId, projectId) => {
+    if (typeof rawId !== 'string' || !rawId.trim()) return null;
+    const direct = sessionsById.get(rawId);
+    if (direct && direct.projectId === projectId) return direct.id;
+    if (!sessionsByDelegate) {
+      sessionsByDelegate = new Map();
+      for (const row of sessionsById.values()) {
+        const did = typeof row?.delegate?.sessionId === 'string' ? row.delegate.sessionId.trim().toLowerCase() : '';
+        if (did) sessionsByDelegate.set(did, row);
+      }
+    }
+    const viaDelegate = sessionsByDelegate.get(rawId.trim().toLowerCase());
+    return viaDelegate && viaDelegate.projectId === projectId ? viaDelegate.id : null;
+  };
   const isoNow = new Date(now()).toISOString();
 
   for (const item of items) {
@@ -341,9 +392,8 @@ export function linkFollowupsToProjects({
           return;
         }
         const approvalPending = item.requiresOwnerApproval === true && item.ownerApprovalState !== 'approved';
-        const linkedSid = item.linkedSessionId && sessionsById.get(item.linkedSessionId)?.projectId === targetProj.id
-          ? item.linkedSessionId
-          : null;
+        const linkedSid = resolveSessionForProject(item.work?.sessionId, targetProj.id)
+          ?? resolveSessionForProject(item.linkedSessionId, targetProj.id);
         const reqStatus = !approvalPending && item.status === 'in_progress' ? 'in_progress' : 'not_started';
         const body = {
           title: clipUtf8Bytes(rawTitle, 600),
@@ -354,6 +404,7 @@ export function linkFollowupsToProjects({
           sessionIds: !approvalPending && linkedSid ? [linkedSid] : [],
           acceptance: [{ id: 'ac_1', text: clipUtf8Bytes(rawInstr, 300), status: 'open', origin: 'owner' }],
           reason: 'All Staff 社長依頼を Projects へ自動登録',
+          ...(item.defectLoop ? { defectLoop: item.defectLoop } : {}),
           ...(approvalPending ? {
             requiresOwnerApproval: true,
             ownerApprovalState: 'pending',
@@ -447,7 +498,7 @@ export async function followupsCommand(
     const syncRequirement = (item, callerKind = 'monet') => {
       if (!item?.target?.projectId || !item?.target?.requirementId) return;
       const projectStore = createProjectStore({ file: join(stateDir, 'projects.json'), now });
-      const hasLinked = Boolean(item.linkedSessionId || (Array.isArray(item.linkedSessionIds) && item.linkedSessionIds.length));
+      const hasLinked = Boolean(item.linkedSessionId || item.work?.sessionId || (Array.isArray(item.linkedSessionIds) && item.linkedSessionIds.length));
       const sessionStore = hasLinked ? createSessionStore({ file: join(stateDir, 'sessions.json'), now }) : null;
       const res = syncTargetRequirementFromFollowup(item, { projectStore, sessionStore, callerKind, now });
       if (res.synced) cachedContext = null;
@@ -624,6 +675,10 @@ export async function followupsCommand(
           reply: replySpec,
           quiet: flags.quiet === true,
           ...(flags.attention !== undefined ? { attentionLevel: flags.attention } : {}),
+          ...(flags['surface-proof'] ? { surfaceProof: parseSurfaceProofFlags(flags['surface-proof']) } : {}),
+          ...(flags['anti-recurrence-rule'] !== undefined ? { antiRecurrenceRule: flags['anti-recurrence-rule'] } : {}),
+          ...(flags['regression-test'] !== undefined ? { regressionTest: flags['regression-test'] } : {}),
+          ...(flags['independent-verified-by'] !== undefined ? { independentVerifiedBy: flags['independent-verified-by'] } : {}),
           callerKind: 'monet',
           projectsById: lightContext.projectsById,
         });
@@ -715,6 +770,10 @@ export async function followupsCommand(
           reply: replySpec,
           quiet: flags.quiet === true,
           ...(flags.attention !== undefined ? { attentionLevel: flags.attention } : {}),
+          ...(flags['surface-proof'] ? { surfaceProof: parseSurfaceProofFlags(flags['surface-proof']) } : {}),
+          ...(flags['anti-recurrence-rule'] !== undefined ? { antiRecurrenceRule: flags['anti-recurrence-rule'] } : {}),
+          ...(flags['regression-test'] !== undefined ? { regressionTest: flags['regression-test'] } : {}),
+          ...(flags['independent-verified-by'] !== undefined ? { independentVerifiedBy: flags['independent-verified-by'] } : {}),
           callerKind: 'monet',
           projectsById: lightContext.projectsById,
         });

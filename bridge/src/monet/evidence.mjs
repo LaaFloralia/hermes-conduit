@@ -10,15 +10,28 @@ export const LAST_MESSAGE_CHARS = 6000;
 
 const tail = (text, chars) => { const all = [...text]; return all.length > chars ? `…${all.slice(-chars).join('')}` : text; };
 
-export function packetFor({ event, session = null, requirement = null, pkg = null, lastMessage = null, unavailable = null }) {
+export function packetFor({ event, session = null, requirement = null, pkg = null, followups = null, lastMessage = null, unavailable = null }) {
   const text = typeof lastMessage === 'string' ? lastMessage : '';
   const parsed = parseSlip(text);
+  const linkedFollowups = Array.isArray(followups) && followups.length
+    ? followups.map((fup) => ({
+      id: fup.id,
+      title: fup.title ?? null,
+      status: fup.status ?? null,
+      instruction: fup.instruction ?? null,
+      ownerItems: Array.isArray(fup.ownerItems) ? fup.ownerItems : [],
+      ...(fup.defectLoop ? { defectLoop: fup.defectLoop } : {}),
+      target: fup.target ?? null,
+    }))
+    : null;
   return {
     ...event.packet,
     title: event.packet?.title ?? session?.name ?? '',
     session: session ? { id: session.id, name: session.name, phase: session.phase, profile: session.profile ?? null, cwd: session.cwd ?? null,
       projectId: session.projectId ?? null } : null,
-    requirement: requirement ? { id: requirement.id, title: requirement.title, status: requirement.status, details: requirement.details ?? null } : null,
+    requirement: requirement ? { id: requirement.id, title: requirement.title, status: requirement.status, details: requirement.details ?? null,
+      ...(requirement.defectLoop ? { defectLoop: requirement.defectLoop } : {}) } : null,
+    ...(linkedFollowups ? { linkedFollowups } : {}),
     acceptance: (requirement?.acceptance ?? []).map(({ id, text: itemText, check, status }) => ({ id, text: itemText, check, status })),
     package: pkg ? { id: pkg.id, title: pkg.title, completion: pkg.task?.completion ?? null, owns: pkg.owns ?? [], rework: pkg.rework ?? 0 } : null,
     slip: parsed.slip, slipPresent: parsed.present, claimedResult: parsed.result, needsOwner: parsed.needsOwner,

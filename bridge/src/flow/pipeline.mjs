@@ -1066,6 +1066,44 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     return reqMatch;
   }
 
+  function linkedFollowupsFor(event, session = null) {
+    if (!followupStore || typeof followupStore.all !== 'function') return [];
+    const seen = new Set();
+    const out = [];
+    const push = (item) => {
+      if (!item || !item.id || seen.has(item.id)) return;
+      seen.add(item.id);
+      out.push(item);
+    };
+    const keys = new Set();
+    for (const raw of [event?.sessionId, session?.id, session?.delegate?.sessionId]) {
+      if (typeof raw === 'string' && raw.trim()) keys.add(raw.trim().toLowerCase());
+    }
+    const reqKey = typeof session?.requestId === 'string' && session.requestId.trim() ? session.requestId.trim() : null;
+    const all = followupStore.all();
+    if (event?.followupId) {
+      const direct = all.find((item) => item && item.id === event.followupId);
+      if (direct) push(direct);
+    }
+    for (const item of all) {
+      if (!item || item.status === 'cancelled') continue;
+      const linkedIds = [item.linkedSessionId, item.work?.sessionId, ...(Array.isArray(item.linkedSessionIds) ? item.linkedSessionIds : [])];
+      if (keys.size > 0 && linkedIds.some((id) => typeof id === 'string' && keys.has(id.trim().toLowerCase()))) {
+        push(item);
+        continue;
+      }
+      if (reqKey && typeof item.linkedRequestId === 'string' && item.linkedRequestId.trim() === reqKey) {
+        push(item);
+        continue;
+      }
+      if (event?.requirementId && item.target?.requirementId === event.requirementId
+        && (!event.projectId || !item.target?.projectId || item.target.projectId === event.projectId)) {
+        push(item);
+      }
+    }
+    return out;
+  }
+
   // Before acknowledgement the supervisor must leave this Session alone. A
   // digest is born acknowledged; otherwise signal only after acceptance. This
   // is a debounced wake, not another inbox item, verdict or direct dispatch.
@@ -1094,13 +1132,20 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       const sessionTitle = String(row?.name ?? input?.packet?.session?.name ?? '');
       const isSuccessorSession = /｜後継\b|後継セッション|continuation|successor/iu.test(sessionTitle);
       const touchesRequestedSurface = extractRequestedSurfaces([sessionTitle]).length > 0;
+      const resolvedRequirementId = requirement?.id ?? matchedFollowup?.target?.requirementId ?? null;
+      const resolvedProjectId = targetProjectId ?? matchedFollowup?.target?.projectId ?? null;
       const verify = Boolean(
         requirement
         || matchedFollowup
         || config().inbox.verifyOrigins.includes(input.origin)
         || (input.kind === 'session.returned' && (isSuccessorSession || touchesRequestedSurface)),
       );
-      linked = { requirementId: requirement?.id ?? null, ...(matchedFollowup ? { followupId: matchedFollowup.id } : {}), handler: verify ? 'monet' : 'digest' };
+      linked = {
+        ...(resolvedProjectId && !input.projectId ? { projectId: resolvedProjectId } : {}),
+        requirementId: resolvedRequirementId,
+        ...(matchedFollowup ? { followupId: matchedFollowup.id } : {}),
+        handler: verify ? 'monet' : 'digest',
+      };
     }
     const { event, created } = inbox.offer({ ...input, ...linked });
     if (created && event.handler === 'digest') wakeReview(event, row);
@@ -1525,13 +1570,16 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const session = event.sessionId ? sessionStore.get(event.sessionId) : null;
     const flow = event.flowId ? flows.get(event.flowId) : null;
     const pkg = flow && event.packageId ? flow.packages.find((item) => item.id === event.packageId) ?? null : null;
-    const projectId = event.projectId ?? session?.projectId ?? null;
-    const requirement = event.requirementId && projectId ? requirements.get(projectId, event.requirementId) : null;
+    const linkedFollowups = linkedFollowupsFor(event, session);
+    const fallbackTarget = linkedFollowups.find((fup) => fup?.target?.projectId && fup?.target?.requirementId)?.target ?? null;
+    const projectId = event.projectId ?? session?.projectId ?? fallbackTarget?.projectId ?? null;
+    const requirementId = event.requirementId ?? fallbackTarget?.requirementId ?? null;
+    const requirement = requirementId && projectId ? requirements.get(projectId, requirementId) : null;
     let lastMessage = null, unavailable = null;
     if (session && event.kind.startsWith('session.')) {
       try { lastMessage = await runners.lastReply(session.id); } catch (error) { unavailable = codeOf(error); }
     }
-    const built = packetFor({ event, session, requirement, pkg, lastMessage, unavailable });
+    const built = packetFor({ event, session, requirement, pkg, followups: linkedFollowups, lastMessage, unavailable });
     const cfg = config();
     const guards = activeGuards(cfg);
     let multiStage = null;
@@ -1540,7 +1588,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       multiStage = {
         enabled: true,
         selection: selectVerifierRoute({ implementingProfile, verifierConfig: cfg.verifier }),
-        originalItems: extractOriginalItems({ flow, requirement, event }),
+        originalItems: extractOriginalItems({ flow, requirement, event, followups: linkedFollowups, session }),
         gate: event.packet?.verification ?? null,
       };
       built.multiStageVerify = multiStage;
@@ -1601,8 +1649,11 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const flow = event.flowId ? flows.get(event.flowId) : null;
     const pkg = flow && event.packageId ? flow.packages.find((item) => item.id === event.packageId) ?? null : null;
     const session = event.sessionId ? sessionStore.get(event.sessionId) : null;
-    const projectId = event.projectId ?? session?.projectId ?? null;
-    const requirement = event.requirementId && projectId ? requirements.get(projectId, event.requirementId) : null;
+    const linkedFollowups = linkedFollowupsFor(event, session);
+    const fallbackTarget = linkedFollowups.find((fup) => fup?.target?.projectId && fup?.target?.requirementId)?.target ?? null;
+    const projectId = event.projectId ?? session?.projectId ?? fallbackTarget?.projectId ?? null;
+    const requirementId = event.requirementId ?? fallbackTarget?.requirementId ?? null;
+    const requirement = requirementId && projectId ? requirements.get(projectId, requirementId) : null;
     const isSession = event.kind.startsWith('session.');
     const merged = () => {
       try { return mergeAcceptance(requirement?.acceptance ?? [], verdict.acceptance, iso); }
@@ -1622,7 +1673,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     // triggers concrete rework when a resumable session is available.
     let triggeredSurfaceAutoRework = false;
     if (isSession && effective === 'verified') {
-      const originalTexts = extractOriginalItems({ flow, requirement, event });
+      const originalTexts = extractOriginalItems({ flow, requirement, event, followups: linkedFollowups, session });
       const surfaceEval = evaluateSurfaceTruth({ originalTexts, verdict, requirement });
       if (!surfaceEval.ok) {
         if (session && typeof runners.send === 'function' && verdict.autoRework !== false) {
@@ -1659,7 +1710,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     // reject the verdict with 422 so Monet supplies the missing stages without sending
     // a bogus rework to the worker, incrementing pkg.rework, or filing failure Findings.
     if (isSession && effective === 'verified' && guards.multiStageVerify.enabled) {
-      const stageEval = evaluateVerificationStages({ verdict, event, flow, pkg, requirement, session, verifierConfig: cfg.verifier });
+      const stageEval = evaluateVerificationStages({ verdict, event, flow, pkg, requirement, followups: linkedFollowups, session, verifierConfig: cfg.verifier });
       if (!stageEval.ok) {
         throw new BridgeError(422, 'verification_stages_missing', missingStagesMessage(stageEval), {
           details: { missing: stageEval.missing, reasons: stageEval.reasons },
@@ -1783,16 +1834,45 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
     if (isSession && effective === 'verified') {
       const verifierActor = verdict.by === 'reviewer' ? 'reviewer' : 'monet';
+      const surfaceProof = verdict.surfaceProof ?? verdict.stages?.stage2?.surfaceProof ?? null;
+      if (verifierActor === 'reviewer' && linkedFollowups.length && typeof followupStore?.recordIndependentVerification === 'function') {
+        const remSid = session?.delegate?.sessionId ?? session?.id ?? null;
+        for (const fup of linkedFollowups) {
+          try {
+            followupStore.recordIndependentVerification(fup.id, {
+              verifiedBy: 'reviewer',
+              surfaceProof,
+              remediationSessionId: remSid,
+            });
+          } catch { /* Best-effort defectLoop sync to linked followups. */ }
+        }
+      }
       if (requirement) {
         const acceptance = merged();
         // With several packages on one requirement, only the last one's verdict completes it.
         const others = flow && pkg ? flow.packages.filter((item) => item.requirementId === pkg.requirementId && item.id !== pkg.id && !PACKAGE_DONE.includes(item.state)) : [];
         const complete = others.length === 0;
-        const surfaceProof = verdict.surfaceProof ?? verdict.stages?.stage2?.surfaceProof ?? null;
         const stageEvidence = verdict.stages?.stage2?.evidence ?? null;
+        const baseDl = requirement.defectLoop ?? linkedFollowups.find((f) => f?.defectLoop)?.defectLoop ?? null;
+        const nextDefectLoop = baseDl
+          ? {
+            ...baseDl,
+            ...(verifierActor === 'reviewer' ? { independentVerifiedBy: 'reviewer' } : {}),
+          }
+          : null;
+        const defectLoopNeedsPrevention = Boolean(
+          nextDefectLoop?.isOwnerCorrection === true
+          && !(nextDefectLoop.antiRecurrenceRule || nextDefectLoop.regressionTest),
+        );
+        const defectLoopNeedsIndependent = Boolean(
+          nextDefectLoop?.isOwnerCorrection === true
+          && !(nextDefectLoop.independentVerifiedBy || verifierActor === 'reviewer'),
+        );
+        const canCompleteReq = complete && !defectLoopNeedsPrevention && !defectLoopNeedsIndependent;
         const body = {
           ...(requirement.acceptance ? { acceptance } : {}),
-          ...(complete ? {
+          ...(nextDefectLoop ? { defectLoop: nextDefectLoop } : {}),
+          ...(canCompleteReq ? {
             status: 'completed',
             verifiedBy: verifierActor,
             note: verdict.note,
@@ -1802,7 +1882,13 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         };
         // The Bridge flow pipeline is the authorized DESIGN_AUTHORS writer ('monet'); preserve `verifiedBy: verifierActor`.
         if (Object.keys(body).length) requirements.update(projectId, requirement.id, body, 'monet');
-        result.requirement = complete ? 'completed' : 'in_progress';
+        result.requirement = canCompleteReq
+          ? 'completed'
+          : defectLoopNeedsPrevention
+            ? 'pending_defect_prevention'
+            : defectLoopNeedsIndependent
+              ? 'pending_independent_verify'
+              : 'in_progress';
       }
       if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'verified', verifiedAt: iso, note: verdict.note,
         ...(result.stages ? { verificationStages: result.stages } : {}) }));

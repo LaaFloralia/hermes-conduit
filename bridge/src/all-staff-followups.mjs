@@ -744,17 +744,61 @@ export function syncTargetRequirementFromFollowup(followup, {
     return chars.length > 200 ? `${chars.slice(0, 199).join('')}…` : value;
   };
   const candidateSessionIds = () => {
-    const raw = [followup.linkedSessionId, ...(Array.isArray(followup.linkedSessionIds) ? followup.linkedSessionIds : [])];
+    const raw = [
+      followup.work?.sessionId,
+      followup.linkedSessionId,
+      ...(Array.isArray(followup.linkedSessionIds) ? followup.linkedSessionIds : []),
+    ];
+    let delegateMap = null;
+    const resolveDelegate = (candidate) => {
+      if (!sessionStore || typeof sessionStore.all !== 'function') return null;
+      if (!delegateMap) {
+        delegateMap = new Map();
+        for (const row of sessionStore.all()) {
+          const did = typeof row?.delegate?.sessionId === 'string' ? row.delegate.sessionId.trim().toLowerCase() : '';
+          if (did) delegateMap.set(did, row);
+        }
+      }
+      return delegateMap.get(candidate.trim().toLowerCase()) ?? null;
+    };
     const out = [];
     for (const id of raw) {
-      if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) continue;
-      if (sessionStore && typeof sessionStore.get === 'function') {
-        const row = sessionStore.get(id);
-        if (!row || row.projectId !== projectId) continue;
+      if (typeof id !== 'string' || !id.trim()) continue;
+      let resolvedId = null;
+      if (SESSION_ID_PATTERN.test(id)) {
+        if (sessionStore && typeof sessionStore.get === 'function') {
+          const row = sessionStore.get(id);
+          if (!row || row.projectId !== projectId) continue;
+        }
+        resolvedId = id;
+      } else {
+        const row = resolveDelegate(id);
+        if (!row || !SESSION_ID_PATTERN.test(row.id) || row.projectId !== projectId) continue;
+        resolvedId = row.id;
       }
-      if (!out.includes(id)) out.push(id);
+      if (resolvedId && !out.includes(resolvedId)) out.push(resolvedId);
     }
     return out;
+  };
+  const mergeDefectLoop = (req) => {
+    const src = followup.defectLoop;
+    if (!src || typeof src !== 'object') return false;
+    if (!req.defectLoop || typeof req.defectLoop !== 'object') {
+      req.defectLoop = { ...src };
+      return true;
+    }
+    let changed = false;
+    for (const key of ['remediationSessionId', 'antiRecurrenceRule', 'regressionTest', 'independentVerifiedBy', 'rootCauseClass', 'originalOwnerQuote', 'sourceMessageUid']) {
+      if (src[key] && src[key] !== req.defectLoop[key]) {
+        req.defectLoop[key] = src[key];
+        changed = true;
+      }
+    }
+    if (src.isOwnerCorrection === true && req.defectLoop.isOwnerCorrection !== true) {
+      req.defectLoop.isOwnerCorrection = true;
+      changed = true;
+    }
+    return changed;
   };
   try {
     return projectStore.mutate((allProjects) => {
@@ -787,6 +831,7 @@ export function syncTargetRequirementFromFollowup(followup, {
       if (followup.status === 'completed') {
         if (locked && callerKind !== 'owner') return { synced: false, reason: 'owner_approval_locked' };
         let changed = attachSessions();
+        if (mergeDefectLoop(req)) changed = true;
         if (req.status !== 'completed') {
           req.status = 'completed';
           if (!req.note) req.note = singleLineNote(followup.completionSummary, 'All Staff完了確認済み');
@@ -804,16 +849,12 @@ export function syncTargetRequirementFromFollowup(followup, {
       if (followup.status === 'completed_pending_owner') {
         if (locked) return { synced: false, reason: 'owner_approval_locked' };
         let changed = attachSessions();
-        if (followup.defectLoop && !req.defectLoop) {
-          req.defectLoop = { ...followup.defectLoop };
-          changed = true;
-        }
+        if (mergeDefectLoop(req)) changed = true;
         if (req.status === 'completed') {
           if (!changed) return { synced: false, reason: 'unchanged' };
           bump();
           return { synced: true, action: 'session_linked', requirementId };
         }
-        const hasOpenAcceptance = Array.isArray(req.acceptance) && req.acceptance.some((a) => a && a.status !== 'passed');
         const flowMissingAcceptance = Boolean(req.flowId) && (!Array.isArray(req.acceptance) || req.acceptance.length === 0);
         const surfaceCheck = evaluateSurfaceTruth({
           originalTexts: [
@@ -841,6 +882,38 @@ export function syncTargetRequirementFromFollowup(followup, {
             || !(dl.independentVerifiedBy || req.verifiedBy === 'reviewer' || req.verifiedBy === 'code:laa-verify')
           ),
         );
+        // For non-flow requirements whose open acceptance entries are exclusively synthetic
+        // owner-intake items (`origin: 'owner'`), reconcile them against verified ownerItemChecks
+        // once Surface-Truth and Defect-Loop gates have passed so completed follow-ups do not leave
+        // their Project requirement permanently stuck in `in_progress`.
+        if (!req.flowId && surfaceCheck.ok && !defectLoopBlocked
+          && Array.isArray(req.acceptance) && req.acceptance.length > 0) {
+          const openAcc = req.acceptance.filter((a) => a && a.status !== 'passed');
+          const allOpenAreSyntheticOwner = openAcc.length > 0 && openAcc.every((a) => a.origin === 'owner');
+          const ownerItemsList = Array.isArray(followup.ownerItems) ? followup.ownerItems : [];
+          const checksList = Array.isArray(followup.ownerItemChecks) ? followup.ownerItemChecks : [];
+          const checkByIndex = new Map(checksList.map((c) => [c?.index, c]));
+          const allOwnerItemsChecked = ownerItemsList.length > 0
+            && ownerItemsList.every((_, i) => {
+              const c = checkByIndex.get(i + 1);
+              return Boolean(c && typeof c.evidence === 'string' && c.evidence.trim());
+            });
+          if (allOpenAreSyntheticOwner && allOwnerItemsChecked) {
+            const passAt = followup.reportedDoneAt ?? iso;
+            req.acceptance = req.acceptance.map((a, idx) => {
+              if (!a || a.status === 'passed') return a;
+              const matchedCheck = checkByIndex.get(idx + 1) ?? checksList[0];
+              return {
+                ...a,
+                status: 'passed',
+                note: singleLineNote(matchedCheck?.evidence ?? followup.completionSummary, 'All Staff確認済み'),
+                checkedAt: passAt,
+              };
+            });
+            changed = true;
+          }
+        }
+        const hasOpenAcceptance = Array.isArray(req.acceptance) && req.acceptance.some((a) => a && a.status !== 'passed');
         if (!hasOpenAcceptance && !flowMissingAcceptance && surfaceCheck.ok && !defectLoopBlocked) {
           req.status = 'completed';
           req.verifiedBy = dl?.independentVerifiedBy === 'reviewer' ? 'reviewer' : 'monet';
@@ -863,6 +936,7 @@ export function syncTargetRequirementFromFollowup(followup, {
       if (followup.status === 'in_progress' || followup.status === 'triggered') {
         if (locked) return { synced: false, reason: 'owner_approval_locked' };
         let changed = attachSessions();
+        if (mergeDefectLoop(req)) changed = true;
         if (req.status === 'not_started') {
           req.status = 'in_progress';
           bump();
@@ -878,6 +952,14 @@ export function syncTargetRequirementFromFollowup(followup, {
         if (!changed) return { synced: false, reason: 'unchanged' };
         bump();
         return { synced: true, action: 'session_linked', requirementId };
+      }
+
+      if (followup.status === 'ready' || followup.status === 'waiting') {
+        let changed = locked ? false : attachSessions();
+        if (mergeDefectLoop(req)) changed = true;
+        if (!changed) return { synced: false, reason: 'unchanged' };
+        bump();
+        return { synced: true, action: 'defect_loop_synced', requirementId };
       }
 
       return { synced: false, reason: 'status_ignored' };
@@ -2117,6 +2199,9 @@ export function createAllStaffFollowupStore({
           const prevLinked = next.linkedSessionId ?? null;
           next.linkedSessionId = normalizeOptionalSessionId(body.linkedSessionId, 'linkedSessionId');
           next.linkedSessionIds = mergeLinkedSessionIds(next.linkedSessionIds, prevLinked, next.linkedSessionId);
+          if (next.defectLoop && next.linkedSessionId && !next.defectLoop.remediationSessionId) {
+            next.defectLoop = { ...next.defectLoop, remediationSessionId: next.linkedSessionId };
+          }
         }
         if (body.linkedRequestId !== undefined) {
           next.linkedRequestId = cleanSingleLine(body.linkedRequestId, 'linkedRequestId', MAX_REQUEST_ID_CHARS, { optional: true });
@@ -2319,6 +2404,9 @@ export function createAllStaffFollowupStore({
         const nextDefectLoop = current.defectLoop
           ? {
             ...current.defectLoop,
+            ...(!current.defectLoop.remediationSessionId && (cleanSession ?? current.linkedSessionId)
+              ? { remediationSessionId: cleanSession ?? current.linkedSessionId }
+              : {}),
             ...(antiRecurrenceRule ? { antiRecurrenceRule } : {}),
             ...(regressionTest ? { regressionTest } : {}),
             ...(independentVerifiedBy ? { independentVerifiedBy } : {}),
@@ -2837,7 +2925,25 @@ export function createAllStaffFollowupStore({
                 throw conflict('owner_items_full', `${entry.followupId} already carries ${MAX_OWNER_ITEMS_PER_FOLLOWUP} owner items`);
               }
               ownerItems.push(ownerItem);
-              const next = { ...current, ownerItems, ownerItemChecks: [], updatedAt: iso };
+              const linkCorrection = !current.defectLoop ? detectOwnerCorrection(ownerItem.text) : null;
+              const next = {
+                ...current,
+                ownerItems,
+                ownerItemChecks: [],
+                ...(linkCorrection ? {
+                  defectLoop: {
+                    isOwnerCorrection: true,
+                    rootCauseClass: linkCorrection.rootCauseClass,
+                    originalOwnerQuote: linkCorrection.originalOwnerQuote,
+                    sourceMessageUid: message.uid,
+                    remediationSessionId: current.linkedSessionId ?? cleanSession ?? null,
+                    antiRecurrenceRule: null,
+                    regressionTest: null,
+                    independentVerifiedBy: null,
+                  },
+                } : {}),
+                updatedAt: iso,
+              };
               // The owner repeating a request reported as done means it is not done (I5: clears ownerReply & pendingReport).
               if (current.status === 'completed_pending_owner') {
                 Object.assign(next, {
@@ -3412,6 +3518,59 @@ export function createAllStaffFollowupStore({
           clearedConfirmations,
           debt: structuredClone(doc.debt ?? finalDebt),
         };
+      });
+    },
+    recordIndependentVerification(id, {
+      verifiedBy = 'reviewer',
+      surfaceProof = null,
+      antiRecurrenceRule = null,
+      regressionTest = null,
+      remediationSessionId = null,
+    } = {}) {
+      if (!FOLLOWUP_ID.test(id ?? '')) return null;
+      const actor = typeof verifiedBy === 'string' && verifiedBy.trim() ? verifiedBy.trim() : 'reviewer';
+      return state.mutate((doc, { skipWrite }) => {
+        doc.items ??= [];
+        const index = doc.items.findIndex((item) => item && item.id === id);
+        if (index === -1) { skipWrite(); return null; }
+        const current = doc.items[index];
+        const nextProof = Array.isArray(surfaceProof) && surfaceProof.length
+          ? surfaceProof
+          : (Array.isArray(current.surfaceProof) ? current.surfaceProof : null);
+        let changed = false;
+        let nextDefectLoop = current.defectLoop;
+        if (current.defectLoop && typeof current.defectLoop === 'object') {
+          nextDefectLoop = { ...current.defectLoop };
+          if (actor && nextDefectLoop.independentVerifiedBy !== actor) {
+            nextDefectLoop.independentVerifiedBy = actor;
+            changed = true;
+          }
+          if (remediationSessionId && !nextDefectLoop.remediationSessionId) {
+            nextDefectLoop.remediationSessionId = remediationSessionId;
+            changed = true;
+          }
+          if (antiRecurrenceRule && !nextDefectLoop.antiRecurrenceRule) {
+            nextDefectLoop.antiRecurrenceRule = antiRecurrenceRule;
+            changed = true;
+          }
+          if (regressionTest && !nextDefectLoop.regressionTest) {
+            nextDefectLoop.regressionTest = regressionTest;
+            changed = true;
+          }
+        }
+        if (nextProof && JSON.stringify(nextProof) !== JSON.stringify(current.surfaceProof ?? null)) {
+          changed = true;
+        }
+        if (!changed) { skipWrite(); return structuredClone(current); }
+        const iso = new Date(now()).toISOString();
+        const next = {
+          ...current,
+          ...(nextDefectLoop ? { defectLoop: nextDefectLoop } : {}),
+          ...(nextProof ? { surfaceProof: nextProof } : {}),
+          updatedAt: iso,
+        };
+        doc.items[index] = next;
+        return structuredClone(next);
       });
     },
     mutate(fn) {

@@ -4,18 +4,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { createAllStaffFollowupStore } from '../src/all-staff-followups.mjs';
-import { detectOwnerCorrection, stripReplyQuote } from '../src/all-staff-intake.mjs';
+import { createAllStaffFollowupStore, syncTargetRequirementFromFollowup } from '../src/all-staff-followups.mjs';
+import { detectOwnerCorrection, ownerTextFromRow, stripReplyQuote } from '../src/all-staff-intake.mjs';
+import { followupsCommand } from '../src/cli-followups.mjs';
 import { createDecisionStore } from '../src/decisions/store.mjs';
 import { createFlowPipeline } from '../src/flow/pipeline.mjs';
 import { createFlowStore } from '../src/flow/store.mjs';
-import { evaluateSurfaceTruth, extractRequestedSurfaces } from '../src/flow/surface-truth.mjs';
+import { evaluateSurfaceTruth, extractRequestedSurfaces, stripQuotedReplyBlock } from '../src/flow/surface-truth.mjs';
 import { createMonetInbox } from '../src/monet/inbox.mjs';
 import { evaluateCompletion, isVerified } from '../src/notify/completion-report.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
 import { changeRequirement } from '../src/routes/project-requirements.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 import { createReviewerStateReader } from '../src/sessions/reviewer-state.mjs';
+import { openBridgeDb } from '../src/store/bridge-db.mjs';
+import { AREAS } from '../src/store/areas.mjs';
+import { mirrorDocument } from '../src/store/mirror.mjs';
 
 function makeTmp(t) {
   const dir = mkdtempSync(join(tmpdir(), 'laa-surface-truth-'));
@@ -637,4 +641,246 @@ test('Real-time Reviewer (Veritas) state projects queued, verifying, rework, ver
   assert.equal(verified.surfaceTruth?.ok, true);
   const summary = snap.summarize([{ ...row, reviewer: verified }]);
   assert.equal(summary.verified, 1);
+});
+
+test('Classifier prevents polite 〜なんですけど...〜ない false positives, preserves [Replying to my earlier message] self-quotes, and filters [System: rows', () => {
+  // Real production false positives from 2026-12-13 (fup_ef4baf4c9a11 & fup_cb4ad6a40f31) MUST NOT trigger defectLoop.
+  const polite1 = '先ほどのカムパニュラの件なんですけど、ウィスパーラージが早いのでそれでいいんじゃないかなというふうに思ってます。音声認識として追加してほしいです。';
+  const polite2 = '了解です、それでお願いします。もし今のアストラだったらできるかもしれないなっていう相談なんですけど、初回タップ遷移を最小化できないかなと。';
+  assert.equal(detectOwnerCorrection(polite1), null, 'polite 〜なんですけど...〜ない must not falsely trigger defectLoop');
+  assert.equal(detectOwnerCorrection(polite2), null, 'polite 相談なんですけど...できないかな must not falsely trigger defectLoop');
+
+  // Real production self-quoted re-assertion (fup_13707628885f) MUST preserve owner's own quoted defect & surface.
+  const selfQuoted = '[Replying to my earlier message]\n> なんで何回いってもHortensiaのやつが完成線のかが全く分からん。\n> 自己改善の仕組みが全くできてないやろ？\n> iPhone TestFlightで配信して\n\nここら辺も';
+  const unwrapped = stripReplyQuote(selfQuoted);
+  assert.match(unwrapped, /自己改善の仕組みが全くできてない/);
+  assert.match(unwrapped, /ここら辺も/);
+  const det = detectOwnerCorrection(selfQuoted);
+  assert.ok(det?.matched, 'self-quoted owner defect must still be detected');
+  assert.equal(det.rootCauseClass, 'self_improvement_gap');
+  assert.match(stripQuotedReplyBlock(selfQuoted), /iPhone TestFlight/);
+  const surfaces = extractRequestedSurfaces([selfQuoted]);
+  assert.ok(surfaces.some((s) => s.surface === 'ios_testflight'), 'self-quoted surface directive must retain ios_testflight');
+
+  // Title-case Hermes runtime system rows MUST be ignored by intake.
+  assert.equal(ownerTextFromRow({
+    content: '[System: The active model for this chat has changed to gemini-4-neon via provider laa-agy.]',
+  }), null);
+});
+
+test('Work UUID session sync, non-flow Surface-Truth enforcement, Veritas independent verify propagation, and CLI defect-loop closure work end-to-end', async (t) => {
+  const dir = makeTmp(t);
+  const nowMs = Date.parse('2026-12-13T04:00:00.000Z');
+  const now = () => nowMs;
+  const iso = new Date(nowMs).toISOString();
+  const projectId = 'prj_d82f97da13e4';
+  const workUuid = '01a26da0-95cd-8e15-86cb-67d3f2d21cb1';
+  const bridgeSid = 'ses_1d56ef3c7cef8aa2';
+
+  const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
+  const sessions = createSessionStore({ file: join(dir, 'sessions.json'), now });
+  const decisions = createDecisionStore({ dir, now });
+  const inbox = createMonetInbox({ dir, now });
+  const flows = createFlowStore({ dir, now });
+  const followups = createAllStaffFollowupStore({ file: join(dir, 'all-staff-followups.json'), now });
+
+  projects.mutate((all) => {
+    all[projectId] = {
+      id: projectId,
+      name: 'Hortensia',
+      nameSource: 'owner',
+      version: 1,
+      createdAt: iso,
+      updatedAt: iso,
+      requirements: [
+        {
+          id: 'req_6fd26eaf76e3',
+          title: 'Hortensia未完・HPトップのポストカード刷新と自己改善',
+          details: 'HPトップのポストカード見本画像を刷新してiPhone TestFlightで配信して。何回いってもできてない。',
+          source: 'owner',
+          status: 'not_started',
+          order: 0,
+          sessionIds: [],
+          acceptance: [{ id: 'ac_1', text: 'HPトップのポストカード刷新とiPhone TestFlight配信', status: 'open', origin: 'owner', note: null, checkedAt: null }],
+          updatedAt: iso,
+        },
+      ],
+    };
+  });
+
+  sessions.create({
+    record: {
+      id: bridgeSid,
+      requestId: 'fup_test_1',
+      projectId,
+      name: 'Hortensia｜自己改善とHPポストカード修正',
+      profile: 'neon-xhigh',
+      phase: 'awaiting_review',
+      version: 1,
+      favorite: false,
+      delegate: { sessionId: workUuid },
+      archivedAt: null,
+      daemonArchivedAt: null,
+      daemonDeletedAt: null,
+      createdAt: iso,
+      updatedAt: iso,
+    },
+  });
+
+  // 1. Intake creates defectLoop followup; linking a Work UUID (not ses_...) syncs Bridge ses_... AND defectLoop into Projects immediately.
+  const intake = followups.recordIntake(
+    { uid: '6171321f4da34060ac35e4c63b54cb71', text: '何回いってもHPトップのポストカード更新ができてないしiPhone TestFlightにも反映されてない' },
+    [{ index: 1, action: 'new', title: 'HPポストカード刷新とiPhone配信の是正' }],
+    { status: 'in_progress' },
+  );
+  const fupId = intake.created[0].id;
+  const updatedFup = followups.update(fupId, {
+    target: { projectId, requirementId: 'req_6fd26eaf76e3' },
+    linkedSessionId: workUuid,
+  }, { callerKind: 'monet' });
+  assert.equal(updatedFup.defectLoop.remediationSessionId, workUuid, 'update() must populate defectLoop.remediationSessionId');
+
+  const syncRes = syncTargetRequirementFromFollowup(updatedFup, { projectStore: projects, sessionStore: sessions, callerKind: 'monet', now });
+  assert.equal(syncRes.synced, true);
+  const syncedReq = projects.get(projectId).requirements[0];
+  assert.deepEqual(syncedReq.sessionIds, [bridgeSid], 'Work agent UUID must resolve to Bridge ses_... in req.sessionIds');
+  assert.equal(syncedReq.status, 'in_progress');
+  assert.equal(syncedReq.defectLoop?.isOwnerCorrection, true, 'defectLoop must propagate to Projects while in_progress');
+
+  // 2. Non-flow standalone session return via offerSession() binds BOTH followupId AND requirementId, and runs Surface-Truth Gate!
+  const requirements = {
+    get: (pid, rid) => (projects.get(pid)?.requirements ?? []).find((r) => r.id === rid) ?? null,
+    list: (pid) => (projects.get(pid)?.requirements ?? []).filter((r) => !r.withdrawnAt),
+    forSession: (pid, sid) => (projects.get(pid)?.requirements ?? []).find((r) => (r.sessionIds ?? []).includes(sid)) ?? null,
+    update: (pid, rid, body, author = 'monet') => {
+      projects.mutate((all) => {
+        changeRequirement(all[pid], { action: 'update', id: rid, body, iso, belongs: () => true, author });
+      });
+      return (projects.get(pid)?.requirements ?? []).find((r) => r.id === rid) ?? null;
+    },
+  };
+  const sent = [];
+  const pipeline = createFlowPipeline({
+    flows,
+    inbox,
+    sessionStore: sessions,
+    decisionStore: decisions,
+    followupStore: followups,
+    requirements,
+    runners: {
+      send: async (payload) => { sent.push(payload); return { ok: true }; },
+      lastReply: async () => 'RESULT: done\nCHANGED: backend updated\nVERIFIED: curl 200\nRESIDUAL: none\nNEEDS_OWNER: none',
+    },
+    now,
+    config: () => ({
+      inbox: { leaseMs: 600000, maxAttempts: 3, verifyOrigins: ['hermes-conduit'] },
+      verifier: { profile: 'laa-reviewer', route: 'pi-gpt-6.3-astra-max', fallbackRoute: 'neon-xhigh' },
+      guards: { failureIndex: { enabled: false }, multiStageVerify: { enabled: true }, limits: {} },
+    }),
+  });
+
+  // Simulate session return even if req.sessionIds hadn't matched (matched via followupStore).
+  pipeline.onTransition({
+    previous: 'running',
+    current: sessions.get(bridgeSid),
+    child: false,
+    labels: null,
+  });
+  const ev = inbox.list({ limit: 10 }).find((e) => e.sessionId === bridgeSid);
+  assert.ok(ev);
+  assert.equal(ev.followupId, fupId);
+  assert.equal(ev.requirementId, 'req_6fd26eaf76e3', 'offerSession must populate requirementId from matched followup');
+
+  // Fake backend-only completion MUST be caught by Surface-Truth Gate even on non-flow standalone sessions!
+  const fakeRes = await pipeline.applyVerdict(ev.id, {
+    verdict: 'verified',
+    by: 'reviewer',
+    note: 'バックエンドの生成エンジンを更新してcurl 200を確認しました',
+    stages: {
+      stage1: { status: 'passed', evidence: 'npm test passed' },
+      stage2: { status: 'passed', evidence: 'curl 200 と git sha を確認', checkedItems: ['curl 200'] },
+      stage3: { status: 'passed', verifierRoute: 'pi-gpt-6.3-astra-max', deterministicCheck: false },
+    },
+  });
+  assert.equal(fakeRes.applied, 'rework');
+  assert.equal(fakeRes.reason, 'surface_truth_mismatch');
+  assert.equal(sent.length, 1);
+
+  // Real surface-verified Veritas review records independentVerifiedBy='reviewer' on BOTH followup & requirement without 422 deadlock (holding req at in_progress until prevention rule/test is supplied).
+  const { event: ev2 } = inbox.offer({
+    kind: 'session.returned',
+    key: `${bridgeSid}:ret:real`,
+    handler: 'monet',
+    projectId,
+    requirementId: 'req_6fd26eaf76e3',
+    followupId: fupId,
+    sessionId: bridgeSid,
+    packet: { session: { id: bridgeSid, name: 'Hortensia｜自己改善とHPポストカード修正' } },
+  });
+  const realVerdict = await pipeline.applyVerdict(ev2.id, {
+    verdict: 'verified',
+    by: 'reviewer',
+    note: '本番トップ https://www.laa-inc.com/ の新見本画像目視とiPhone TestFlight build 2612131400を確認',
+    stages: {
+      stage1: { status: 'passed', evidence: 'npm test passed' },
+      stage2: {
+        status: 'passed',
+        evidence: 'https://www.laa-inc.com/ トップページ実画面で新見本画像をスクリーンショット目視確認、iPhone TestFlight build 2612131400 を ASC VALID で確認',
+        checkedItems: ['トップ / ポストカード実画像', 'iPhone TestFlight build 2612131400'],
+      },
+      stage3: { status: 'passed', verifierRoute: 'pi-gpt-6.3-astra-max', deterministicCheck: false },
+    },
+  });
+  assert.equal(realVerdict.applied, 'verified');
+  assert.equal(realVerdict.requirement, 'pending_defect_prevention');
+  assert.equal(followups.get(fupId).defectLoop.independentVerifiedBy, 'reviewer');
+  assert.equal(projects.get(projectId).requirements[0].defectLoop.independentVerifiedBy, 'reviewer');
+
+  // 3. CLI `followups report-done` now accepts --anti-recurrence-rule, --regression-test, --independent-verified-by, --surface-proof,
+  //    AND reconciles synthetic origin='owner' ac_1 so the Project requirement transitions cleanly to `completed`!
+  let stdout = '';
+  const rc = await followupsCommand([
+    'report-done', fupId,
+    '--summary', 'HPトップ見本画像刷新とiPhone TestFlight build 2612131400を確認済み',
+    '--quiet',
+    '--check', '1=https://www.laa-inc.com/ トップページ実画面で新見本画像をスクリーンショット目視確認し、iPhone TestFlight build 2612131400 を ASC VALID で確認',
+    '--regression-test', 'bridge/test/surface-truth-self-improvement.test.mjs',
+    '--anti-recurrence-rule', 'Non-flow followup sessions enforce Surface-Truth Gate and sync Work UUIDs to Projects',
+    '--independent-verified-by', 'reviewer',
+    '--surface-proof', JSON.stringify({ surface: 'ios_testflight', build: '2612131400', observed: 'ASC VALID IN_BETA_TESTING', verifiedBy: 'reviewer' }),
+    '--json',
+  ], { stateDir: dir, now, out: (s) => { stdout += s; }, errOut: () => {} });
+  assert.equal(rc, 0, stdout);
+  const finalReq = projects.get(projectId).requirements[0];
+  assert.equal(finalReq.status, 'completed', 'synthetic owner ac_1 must reconcile after verified report-done + surfaceProof + defectLoop');
+  assert.equal(finalReq.acceptance[0].status, 'passed');
+  assert.equal(finalReq.verifiedBy, 'reviewer');
+  assert.equal(finalReq.defectLoop.regressionTest, 'bridge/test/surface-truth-self-improvement.test.mjs');
+});
+
+test('Withdrawing an awaiting_decision requirement clears status out of awaiting_decision so bridge.db mirrors with 0 rejects', () => {
+  const project = {
+    id: 'prj_a',
+    name: 'Harness',
+    version: 1,
+    requirements: [
+      { id: 'req_111111111111', title: 'Stale decision req', source: 'owner', status: 'awaiting_decision', order: 0, sessionIds: [], updatedAt: '2026-12-12T00:00:00.000Z' },
+    ],
+  };
+  changeRequirement(project, {
+    action: 'withdraw',
+    id: 'req_111111111111',
+    body: { reason: 'Superseded by owner instruction' },
+    iso: '2026-12-13T04:00:00.000Z',
+    belongs: () => true,
+    author: 'monet',
+  });
+  assert.equal(project.requirements[0].status, 'in_progress');
+  assert.equal(project.requirements[0].withdrawnAt, '2026-12-13T04:00:00.000Z');
+
+  const db = openBridgeDb(':memory:');
+  const projectsArea = AREAS.find((a) => a.area === 'projects');
+  const stats = mirrorDocument(db, projectsArea, { schema: 1, projects: { prj_a: project } });
+  assert.equal(stats.rejected, 0, 'withdrawn awaiting_decision requirement must mirror with 0 rejects');
+  db.close();
 });

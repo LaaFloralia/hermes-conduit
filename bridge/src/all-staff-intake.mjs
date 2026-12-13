@@ -27,7 +27,7 @@ const MAX_SCAN_ROWS = 2000;
 
 const BULLET = /^\s*(?:[・•●○◦▪■□◆◇＊*]|[-‐–—](?=\s)|(?:\d{1,2}|[０-９]{1,2})[.)．）、](?!\d)|[①-⑳]|[（(](?:\d{1,2}|[０-９]{1,2})[)）])\s*/u;
 const OUT_OF_BAND = /^\[OUT-OF-BAND USER MESSAGE[^\]]*\]\s*\n?([\s\S]*?)\n?\[\/OUT-OF-BAND USER MESSAGE\]\s*$/u;
-const SYSTEM_PREFIXES = ['[CONTEXT COMPACTION', '[IMPORTANT:', '[Cron job ', '[SYSTEM', '[LAA intake guard'];
+const SYSTEM_PREFIXES = ['[CONTEXT COMPACTION', '[IMPORTANT:', '[Cron job ', '[SYSTEM', '[System:', '[LAA intake guard'];
 const NON_OWNER_META = ['completion_note', 'conduit_cron_report', 'laa_rotation_handoff', 'laa_rotation_pointer', 'laa_rotation_previous'];
 const HIDDEN_ASSISTANT_KINDS = new Set(['hidden', 'failed_turn', 'steer', 'internal_notification', 'internal', 'context_compression', 'model_change']);
 // The app's own hand-off of an existing Request List item (buildAllStaffHandoffMessage).
@@ -113,13 +113,26 @@ export function detectUnactionedAdoption(text) {
 
 const URL_RE = /https?:\/\/[^\s<>()]+/giu;
 
-// Strips a leading `[Replying to your/my earlier message]` quote block (`> ...` lines)
+// Strips a leading `[Replying to your earlier message]` quote block (`> ...` lines)
 // so owner-intent classifiers analyze only the owner's actual new utterance.
+// When the owner replies to THEIR OWN earlier message (`[Replying to my earlier message]`),
+// unwraps the `> ` prefixes and preserves both the owner's own quoted directive and the
+// new follow-up line (e.g. "ここら辺も"), so self-quoted defect/surface re-assertions are never lost.
 export function stripReplyQuote(text) {
   if (typeof text !== 'string') return '';
   const trimmed = text.trim();
-  if (!/^\[Replying to (?:your|my|an?) earlier message\]/i.test(trimmed)) return trimmed;
+  const match = /^\[Replying to (your|my|an?) earlier message\]/i.exec(trimmed);
+  if (!match) return trimmed;
+  const target = match[1].toLowerCase();
   const lines = trimmed.split(/\r?\n/);
+  if (target === 'my') {
+    const ownerLines = [];
+    for (let i = 1; i < lines.length; i += 1) {
+      const unwrapped = lines[i].replace(/^\s*>\s?/, '').trimEnd();
+      if (unwrapped.trim()) ownerLines.push(unwrapped);
+    }
+    return ownerLines.join('\n').trim();
+  }
   const kept = [];
   let skippingQuote = true;
   for (let i = 1; i < lines.length; i += 1) {
@@ -135,7 +148,8 @@ export function stripReplyQuote(text) {
 // classifies defect callouts, repeated failures, missed surfaces, conversation drops,
 // and seat-allocation complaints so Chat↔Session self-improvement links them to
 // root-cause classification, remediation, anti-recurrence rule/test, and closure gating.
-const OWNER_CORRECTION_RE = /(?:できてない|出来てない|できていない|出来ていない|抜けてる|抜けている|見えない|ないやん|反映されてない|反映されていない|あり得ない|ありえない|何回いっても|何回言っても|自己改善|スルーされ|認識間違え|認識を間違え|完成せん|完成線|全然違う|間違ってる|間違えている|動いてない|動いていない|壊れてる|壊れている|漏れてる|漏れている|バグだらけ|もったいなさすぎ|無駄に.*使|改善されてない|直ってない|直っていない|なんで.*ない|どうやったらこんなこと)/u;
+// Note: avoids matching polite copula `〜なんですけど...〜ない` as interrogative `なんで...ない`.
+const OWNER_CORRECTION_RE = /(?:できてない|出来てない|できていない|出来ていない|抜けてる|抜けている|見えない|ないやん|反映されてない|反映されていない|あり得ない|ありえない|何回いっても|何回言っても|自己改善|スルーされ|認識間違え|認識を間違え|完成せん|完成線|全然違う|間違ってる|間違えている|動いてない|動いていない|壊れてる|壊れている|漏れてる|漏れている|バグだらけ|もったいなさすぎ|無駄に.*使|改善されてない|直ってない|直っていない|(?<![ぁ-んァ-ヶ一-龥])なんで(?!す|しょ|し|も|か)[^。\n]{0,36}(?:できて|出来て|反映されて|表示されて|動いて|直って|されて|終わって|進んで|完成して|入って|ついて|なって|届いて)?ない|どうやったらこんなこと)/u;
 const CORRECTION_NEG_RE = /^(?:ありがとう|了解|OK|ok|よろしく|大丈夫|問題ない|完璧|すごい|助かる)[。！!]*$/u;
 
 export function classifyDefectRootCause(text) {

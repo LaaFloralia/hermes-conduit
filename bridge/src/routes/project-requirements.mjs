@@ -527,6 +527,7 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     assertWithdrawAllowed(item, author);
     if (author === 'agent' && body.reason !== undefined) assertOwnerSurface(body.reason, 'reason');
     logDenominator(project, iso, -1, body.reason);
+    if (item.status === 'awaiting_decision') item.status = 'in_progress';
     item.withdrawnAt = item.updatedAt = iso;
     return true;
   }

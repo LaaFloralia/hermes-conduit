@@ -70,16 +70,22 @@ export function selectVerifierRoute({ implementingProfile = null, verifierConfig
   };
 }
 
-export function extractOriginalItems({ flow = null, requirement = null, event = null } = {}) {
+export function extractOriginalItems({ flow = null, requirement = null, event = null, followups = null, session = null } = {}) {
   const items = [];
   const push = (text) => {
     const clean = typeof text === 'string' ? text.replace(/\s+/gu, ' ').trim() : '';
     if (clean && !items.includes(clean)) items.push(clip(clean, 300));
   };
-  const followups = event?.packet?.linkedFollowups;
-  if (Array.isArray(followups)) {
-    for (const fup of followups) {
-      for (const oi of fup?.ownerItems ?? []) push(oi?.text);
+  const allFollowups = [
+    ...(Array.isArray(followups) ? followups : []),
+    ...(Array.isArray(event?.packet?.linkedFollowups) ? event.packet.linkedFollowups : []),
+  ];
+  for (const fup of allFollowups) {
+    if (!fup || typeof fup !== 'object') continue;
+    for (const oi of fup.ownerItems ?? []) push(oi?.text);
+    if (!fup.ownerItems?.length) {
+      push(fup.instruction);
+      push(fup.title);
     }
   }
   if (typeof flow?.request?.ownerText === 'string' && flow.request.ownerText.trim()) {
@@ -92,7 +98,7 @@ export function extractOriginalItems({ flow = null, requirement = null, event = 
     push(acc?.text);
   }
   if (!items.length) {
-    push(flow?.request?.title ?? requirement?.title ?? '');
+    push(flow?.request?.title ?? requirement?.title ?? session?.name ?? event?.packet?.session?.name ?? '');
   }
   return items.slice(0, 12);
 }
@@ -122,7 +128,7 @@ function evaluateStage1({ verdict, event }) {
   return { ok: true, source: 'verdict', reason: 'stage1_recorded', evidence: clip(evidence || command, 200) };
 }
 
-function evaluateStage2({ verdict, flow = null, requirement = null, event = null }) {
+function evaluateStage2({ verdict, flow = null, requirement = null, event = null, followups = null, session = null }) {
   const s2 = verdict?.stages?.stage2 ?? null;
   if (!s2 || s2.status !== 'passed') {
     return { ok: false, reason: 'stage2_not_passed' };
@@ -149,7 +155,7 @@ function evaluateStage2({ verdict, flow = null, requirement = null, event = null
       return { ok: false, reason: 'stage2_checked_item_invalid' };
     }
   }
-  const originalItems = extractOriginalItems({ flow, requirement, event });
+  const originalItems = extractOriginalItems({ flow, requirement, event, followups, session });
   const surfaceTruth = evaluateSurfaceTruth({
     originalTexts: originalItems,
     verdict,
@@ -233,13 +239,14 @@ export function evaluateVerificationStages({
   flow = null,
   pkg = null,
   requirement = null,
+  followups = null,
   session = null,
   verifierConfig = {},
 } = {}) {
   const implementingProfile = pkg?.effectiveProfile ?? pkg?.profile ?? session?.profile ?? null;
   const selection = selectVerifierRoute({ implementingProfile, verifierConfig });
   const stage1 = evaluateStage1({ verdict, event });
-  const stage2 = evaluateStage2({ verdict, flow, requirement, event });
+  const stage2 = evaluateStage2({ verdict, flow, requirement, event, followups, session });
   const stage3 = evaluateStage3({ verdict, selection, stage1 });
 
   const missing = [];

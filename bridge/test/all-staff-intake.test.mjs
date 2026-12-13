@@ -249,9 +249,17 @@ test('(c) completion is checked item by item against the verbatim owner words', 
     assert.equal(copied.json.error, 'owner_items_unverified');
     const unknown = await run(['report-done', fid, '--summary', '完了', '--reply-key', 'laa-owner-note:evt_doc2', '--check', '3=no such item exists']);
     assert.equal(unknown.json.error, 'payload_invalid');
-    const ok = await run(['report-done', fid, '--summary', '完了', '--reply-key', 'laa-owner-note:evt_doc2',
+    // Re-reporting "できてない" also activates defectLoop (cannot close again without prevention + independent verification).
+    assert.equal(reopened.defectLoop?.isOwnerCorrection, true);
+    const blockedNoRule = await run(['report-done', fid, '--summary', '完了', '--reply-key', 'laa-owner-note:evt_doc2',
       '--check', '1=Inbox row visible on cold launch (TestFlight 2612042)',
       '--check', '2=re-verified on Mac build 2612042 after the owner report']);
+    assert.equal(blockedNoRule.json.error, 'defect_loop_prevention_required');
+    const ok = await run(['report-done', fid, '--summary', '完了', '--reply-key', 'laa-owner-note:evt_doc2',
+      '--check', '1=Inbox row visible on cold launch (TestFlight 2612042)',
+      '--check', '2=re-verified on Mac build 2612042 after the owner report',
+      '--regression-test', 'ConduitTests/DocRootViewTests.swift',
+      '--independent-verified-by', 'reviewer']);
     assert.equal(ok.code, 0, JSON.stringify(ok.json));
   } finally {
     hermes.close();
