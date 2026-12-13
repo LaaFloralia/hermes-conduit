@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import SwiftUI
 import XCTest
 @testable import Conduit
 
@@ -89,6 +90,85 @@ final class LAAAssetsTests: XCTestCase {
         XCTAssertFalse(LAADriveDetailLoadKey.shouldAdopt(requested: fileA, current: fileB, isCancelled: false))
         XCTAssertFalse(LAADriveDetailLoadKey.shouldAdopt(requested: fileA, current: fileANewRevision, isCancelled: false))
         XCTAssertFalse(LAADriveDetailLoadKey.shouldAdopt(requested: fileA, current: fileA, isCancelled: true))
+    }
+
+    func testDriveAccountsFetchGatesOnActiveTabVisibilityAndLoadedStamp() {
+        let stamp0 = "1|0"
+        let stamp1 = "1|1"
+        let rev2 = "2|0"
+
+        // Off-tab iPhone launch must not call /v1/drive/accounts.
+        XCTAssertFalse(LAAAssetsView.shouldFetchDriveAccounts(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            isActive: false, tabActive: false, driveAvailable: true,
+            loadedStamp: nil, currentStamp: stamp0
+        ))
+        XCTAssertFalse(LAAAssetsView.shouldFetchDriveAccounts(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            isActive: true, tabActive: false, driveAvailable: true,
+            loadedStamp: nil, currentStamp: stamp0
+        ))
+        XCTAssertFalse(LAAAssetsView.shouldFetchDriveAccounts(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            isActive: false, tabActive: true, driveAvailable: true,
+            loadedStamp: nil, currentStamp: stamp0
+        ))
+        // Inactive or backgrounded iPhone must stay gated even when Studio tab is selected.
+        XCTAssertFalse(LAAAssetsView.shouldFetchDriveAccounts(
+            scenePhase: .inactive, isOnScreen: true, desktop: false,
+            isActive: true, tabActive: true, driveAvailable: true,
+            loadedStamp: nil, currentStamp: stamp0
+        ))
+        XCTAssertFalse(LAAAssetsView.shouldFetchDriveAccounts(
+            scenePhase: .background, isOnScreen: true, desktop: false,
+            isActive: true, tabActive: true, driveAvailable: true,
+            loadedStamp: nil, currentStamp: stamp0
+        ))
+        // Unavailable Drive skips fetch.
+        XCTAssertFalse(LAAAssetsView.shouldFetchDriveAccounts(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            isActive: true, tabActive: true, driveAvailable: false,
+            loadedStamp: nil, currentStamp: stamp0
+        ))
+        // Active foreground Studio/Drive tab fetches once, then skips duplicate re-fetches for same stamp.
+        XCTAssertTrue(LAAAssetsView.shouldFetchDriveAccounts(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            isActive: true, tabActive: true, driveAvailable: true,
+            loadedStamp: nil, currentStamp: stamp0
+        ))
+        XCTAssertFalse(LAAAssetsView.shouldFetchDriveAccounts(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            isActive: true, tabActive: true, driveAvailable: true,
+            loadedStamp: stamp0, currentStamp: stamp0
+        ))
+        // Explicit Drive reload or bridge revision bump re-enables fetch.
+        XCTAssertTrue(LAAAssetsView.shouldFetchDriveAccounts(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            isActive: true, tabActive: true, driveAvailable: true,
+            loadedStamp: stamp0, currentStamp: stamp1
+        ))
+        XCTAssertTrue(LAAAssetsView.shouldFetchDriveAccounts(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            isActive: true, tabActive: true, driveAvailable: true,
+            loadedStamp: stamp0, currentStamp: rev2
+        ))
+        // Mac desktop keeps visible unfocused windows eligible while gating hidden/backgrounded windows.
+        XCTAssertTrue(LAAAssetsView.shouldFetchDriveAccounts(
+            scenePhase: .inactive, isOnScreen: true, desktop: true,
+            isActive: true, tabActive: true, driveAvailable: true,
+            loadedStamp: nil, currentStamp: stamp0
+        ))
+        XCTAssertFalse(LAAAssetsView.shouldFetchDriveAccounts(
+            scenePhase: .active, isOnScreen: false, desktop: true,
+            isActive: true, tabActive: true, driveAvailable: true,
+            loadedStamp: nil, currentStamp: stamp0
+        ))
+
+        let inactiveKey = LAADriveAccountsRefreshKey(active: false, bridgeRevision: 1, driveRevision: 0, driveAvailable: true)
+        let activeKey = LAADriveAccountsRefreshKey(active: true, bridgeRevision: 1, driveRevision: 0, driveAvailable: true)
+        let reloadedKey = LAADriveAccountsRefreshKey(active: true, bridgeRevision: 1, driveRevision: 1, driveAvailable: true)
+        XCTAssertNotEqual(inactiveKey, activeKey)
+        XCTAssertNotEqual(activeKey, reloadedKey)
     }
 }
 #endif

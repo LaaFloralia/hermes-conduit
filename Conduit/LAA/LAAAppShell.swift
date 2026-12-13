@@ -193,9 +193,8 @@ struct LAAAppShell: View {
                     } catch { return }
                 }
                 guard !Task.isCancelled, scenePhase == .active, LAASpotlightIndexer.isEnabled() else { return }
-                await LAASpotlightIndexer.syncFromApp(appState: appState, bridge: bridge)
-                guard !Task.isCancelled else { return }
                 spotlightSyncGate.markSynced(bridgeRevision: revision, rosterCount: rosterCount, sessionCount: sessionCount)
+                await LAASpotlightIndexer.syncFromApp(appState: appState, bridge: bridge)
             }
             .environment(\.v2Shell, V2ShellContext(
                 pickProfile: { profile in
@@ -430,7 +429,7 @@ private struct LAANonChatTab: View, Equatable {
                         } else if tab == .work {
                             LAAWorkHub(onRequestSettings: onRequestSettings)
                         } else {
-                            LAAAssetsView(onRequestSettings: onRequestSettings, initialSection: .drive)
+                            LAAAssetsView(onRequestSettings: onRequestSettings, initialSection: .drive, isActive: isActive)
                         }
                     }
                     .laaInteractivePopEnabled()

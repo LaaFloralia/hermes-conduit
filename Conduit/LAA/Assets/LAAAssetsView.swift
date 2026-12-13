@@ -10,8 +10,18 @@ private struct LAADriveSelection: Hashable, Identifiable {
     var id: String { "\(account.rawValue):\(entry.id)" }
 }
 
+struct LAADriveAccountsRefreshKey: Equatable, Sendable {
+    let active: Bool
+    let bridgeRevision: Int
+    let driveRevision: Int
+    let driveAvailable: Bool
+}
+
 struct LAAAssetsView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var laaTabActive
     @ObservedObject private var appLanguage = AppLanguageStore.shared
     let onRequestSettings: () -> Void
     @State private var showUpload = false
@@ -21,6 +31,7 @@ struct LAAAssetsView: View {
     @State private var driveIsGrid = true
     @State private var driveAccount: LAADriveAccountID = .workspace
     @State private var driveAccounts: [LAADriveAccountSummary] = []
+    @State private var driveAccountsLoadedStamp: String?
     @State private var section: LAAStudioHomeView.Section
     @State private var atelier = LAAAtelierSession()
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
@@ -49,6 +60,45 @@ struct LAAAssetsView: View {
         self.onRequestSettings = onRequestSettings
         self.isActive = isActive
         _section = State(initialValue: initialSection)
+    }
+
+    nonisolated static func shouldFetchDriveAccounts(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        isActive: Bool,
+        tabActive: Bool,
+        driveAvailable: Bool,
+        loadedStamp: String?,
+        currentStamp: String
+    ) -> Bool {
+        guard driveAvailable, loadedStamp != currentStamp else { return false }
+        return LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: isActive && tabActive
+        )
+    }
+
+    private var driveAccountsStamp: String {
+        "\(bridge.revision)|\(driveRevision)"
+    }
+
+    private var driveAccountsRefreshKey: LAADriveAccountsRefreshKey {
+        let driveAvailable = LAADriveData.available(bridge)
+        let active = LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: isActive && laaTabActive
+        )
+        return LAADriveAccountsRefreshKey(
+            active: active,
+            bridgeRevision: bridge.revision,
+            driveRevision: driveRevision,
+            driveAvailable: driveAvailable
+        )
     }
 
     var body: some View {
@@ -128,13 +178,28 @@ struct LAAAssetsView: View {
         .onChange(of: section) { _, _ in
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
-        .task(id: "\(bridge.revision)|\(driveRevision)|\(LAADriveData.available(bridge))") {
-            guard LAADriveData.available(bridge) else {
+        .task(id: driveAccountsRefreshKey) {
+            let driveAvailable = LAADriveData.available(bridge)
+            guard driveAvailable else {
                 driveAccounts = []
+                driveAccountsLoadedStamp = nil
                 return
             }
+            let stamp = driveAccountsStamp
+            guard Self.shouldFetchDriveAccounts(
+                scenePhase: scenePhase,
+                isOnScreen: windowOnScreen,
+                desktop: laaDesktop,
+                isActive: isActive,
+                tabActive: laaTabActive,
+                driveAvailable: driveAvailable,
+                loadedStamp: driveAccountsLoadedStamp,
+                currentStamp: stamp
+            ) else { return }
             if let loaded = try? await LAADriveData.accounts(bridge: bridge) {
+                guard !Task.isCancelled else { return }
                 driveAccounts = loaded
+                driveAccountsLoadedStamp = stamp
                 let options = LAADriveFolderTaxonomy.accountOptions(from: loaded, selected: driveAccount)
                 if let current = options.first(where: { $0.account == driveAccount }), !current.configured,
                    let fallback = options.first(where: \.configured) {
