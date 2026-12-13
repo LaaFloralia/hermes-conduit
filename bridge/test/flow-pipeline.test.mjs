@@ -553,6 +553,40 @@ test('needs_owner: both owner-only and delegable decisions remain open until an 
   assert.equal(h.flows.get(flow.id).state, 'verifying');
 });
 
+test('a withdrawn verdict AND its withdrawn scope retire only the idle envelope, without consent or Session changes', async (t) => {
+  const h = harness(t);
+  const { flow } = await h.start({ dryStaff: true });
+  await h.settle(); await h.settle();
+  const [pkg] = h.flows.get(flow.id).packages;
+  h.returns(pkg.sessionId, SLIP);
+  const [turn] = (await h.pipeline.claim({ caller: MONET })).events;
+  const result = await h.pipeline.applyVerdict(turn.id, { verdict: 'needs_owner', note: '選択が必要です',
+    decision: { title: '選択', options: ['第一案', '第二案'], recommended: 0, impact: '【任せられる】確認' } }, { caller: MONET });
+  h.decisions.withdraw(result.decisionId, 'No longer applies');
+  await h.settle();
+  assert.equal(h.flows.get(flow.id).state, 'awaiting_decision');
+  const calls = structuredClone(h.calls);
+  h.requirements.withdraw(P, pkg.requirementId, 'Scope withdrawn');
+  const project = h.projects.get(P);
+  const session = h.rows.get(pkg.sessionId);
+  for (const key of ['favorite', 'paused', 'protected']) {
+    session[key] = true;
+    await h.settle();
+    assert.equal(h.flows.get(flow.id).state, 'awaiting_decision');
+    delete session[key];
+  }
+  await h.settle(); await h.settle();
+  const after = h.flows.get(flow.id);
+  assert.equal(after.state, 'withdrawn');
+  assert.equal(after.withdrawalReason, 'withdrawn_verdict_scope');
+  assert.equal(after.decisions[0].answer, null);
+  assert.equal(after.packages[0].state, 'blocked');
+  assert.equal(h.decisionStore.get(result.decisionId).status, 'withdrawn');
+  assert.deepEqual(h.projects.get(P), project);
+  await h.pipeline.reconcileOrphanFlowSessions({ force: true });
+  for (const key of ['start', 'send', 'stop', 'archive', 'reports']) assert.deepEqual(h.calls[key], calls[key]);
+});
+
 test('withdrawn and expired needs_owner records never resume the waiting package', async (t) => {
   for (const kind of ['withdrawn', 'expired']) await t.test(kind, async (t) => {
     const h = harness(t);

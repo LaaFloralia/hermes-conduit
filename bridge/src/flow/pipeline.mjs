@@ -836,7 +836,55 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     }
   }
 
+  // A withdrawn board item is not an answer. If its exact scope has also
+  // been withdrawn and every other scope is verified, the envelope has no
+  // live work left. Retire only that envelope; never call withdraw() here:
+  // it can stop workers, detach requirements or initiate Session archival.
+  function retireWithdrawnWait(flow) {
+    const pending = flow.decisions.filter((item) => !decided(item));
+    if (!pending.length || !flow.packages.length || flow.advisor?.state === 'running'
+        || flow.packages.some((p) => !['verified', 'blocked'].includes(p.state))) return false;
+    const project = projects.get(flow.projectId);
+    if (!project || project.archivedAt || !flow.requirementIds?.length) return false;
+    const scopes = new Map((project.requirements ?? []).filter((r) => r.flowId === flow.id).map((r) => [r.id, r]));
+    if (scopes.size !== flow.requirementIds.length || flow.requirementIds.some((id) => !scopes.has(id)
+        || !flow.packages.some((p) => p.requirementId === id))) return false;
+    const blocked = new Map();
+    const pins = collectPinnedSets(sessionStore.all());
+    for (const pkg of flow.packages) {
+      const req = scopes.get(pkg.requirementId);
+      if (!req || isOwnerApprovalBlocked(req)) return false;
+      if (pkg.state === 'verified') {
+        if (req.withdrawnAt || !isVerified(req)) return false;
+        continue;
+      }
+      const session = pkg.sessionId && sessionStore.get(pkg.sessionId);
+      if (!Number.isFinite(Date.parse(req.withdrawnAt)) || !session || session.phase !== 'awaiting_review'
+          || session.archivedAt || session.daemonArchivedAt || session.daemonDeletedAt || session.stopRequestedAt
+          || session.paused || session.pausedAt || session.protected || isSessionBusy(session)
+          || isSessionRowPinned(session, pins) || decisions?.hasOpen?.(session)) return false;
+      blocked.set(pkg.id, pkg);
+    }
+    if (blocked.size !== pending.length) return false;
+    for (const item of pending) {
+      const pkg = blocked.get(item.packageId);
+      if (!pkg || item.purpose !== 'verdict' || item.applied) return false;
+      let rec;
+      try { rec = decisionStore.get(item.id); } catch { return false; }
+      if (rec?.status !== 'withdrawn' || rec.answer || rec.withdrawReason === 'expired'
+          || rec.origin?.kind !== 'flow' || rec.origin.flowId !== flow.id || rec.origin.packageId !== pkg.id
+          || rec.origin.purpose !== 'verdict' || rec.source?.sessionId !== pkg.sessionId) return false;
+      blocked.delete(pkg.id);
+    }
+    const result = flows.advance(flow.id, 'awaiting_decision', 'withdrawn', {
+      retryAt: null, resume: null, withdrawalReason: 'withdrawn_verdict_scope',
+    }, { by: 'bridge', note: 'withdrawn_verdict_scope' });
+    if (result.moved) report('flow_withdrawn_scope_retired', { flowId: flow.id, count: pending.length });
+    return result.moved;
+  }
+
   async function stepAwaitingDecision(flow) {
+    if (retireWithdrawnWait(flow)) return;
     // The scan normally delivers answers as events; this read covers a missed one.
     await Promise.all(flow.decisions.filter((item) => !decided(item)).map(async (item) => {
       let record = null;
@@ -2354,6 +2402,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     for (const flow of flows.list()) {
       const reopenable = flow.state === 'failed' && flow.failure?.code === 'package_stopped';
       if (CLOSED_STATES.includes(flow.state) && !reopenable) {
+        if (flow.withdrawalReason === 'withdrawn_verdict_scope') continue;
         archived += await archiveFlowSessions(flow, 'closed_flow_orphan', { pendingSessionIds });
       } else if (!CLOSED_STATES.includes(flow.state)) {
         if (flow.advisor?.sessionId && ['done', 'failed'].includes(flow.advisor.state)) {
