@@ -59,13 +59,15 @@ struct LAAChatProject: Identifiable, Codable, Hashable {
     }
 
     enum ThinkingLevel: String, Codable, CaseIterable, Hashable {
+        case xhigh
         case high
         case standard
         case low
 
-        // The browser adapter still speaks `standard`; only the picker says Medium.
+        // The browser adapter still speaks `standard` (Medium) and maps `xhigh`
+        // to Gemini Web's maximum thinking level at the CLI boundary.
         var effort: String { self == .standard ? "medium" : rawValue }
-        var title: String { effort.capitalized }
+        var title: String { LAAEffort.name(effort) ?? effort.capitalized }
         var shortLabel: String { title }
     }
 

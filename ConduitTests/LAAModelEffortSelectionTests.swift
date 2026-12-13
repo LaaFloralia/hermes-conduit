@@ -733,6 +733,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
            {"chatProvider":"laa-pi","chatModel":"laa-colab-open-llm","efforts":["medium","high"],"billing":"Colab L4 · Pi（無検閲 / Mildly Routine）","manual":true,"uncensored":true},
            {"chatProvider":"laa-devin","chatModel":"swe-2-1-medium","efforts":["high","xhigh","max"],"billing":"Devin Pro（12-08まで無料）","manual":true},
            {"chatProvider":"laa-agy","chatModel":"gemini-4-neon","efforts":["high","xhigh"],"billing":"Pro優先 → Ultra · 開始時固定"},
+           {"chatProvider":"laa-agy","chatModel":"gemini-4-carbon","efforts":["low","medium","high","xhigh"],"billing":"Pro優先 → Ultra · 開始時固定"},
            {"chatProvider":"laa-agy","chatModel":"gemini-4-hydrogen","efforts":["low","medium","high","xhigh"],"billing":"Pro優先 → Ultra · 開始時固定"},
            {"chatProvider":"laa-agy","chatModel":"claude-opus-5-5","efforts":["low","medium","high"],"billing":"Pro優先 → Ultra · Claude & GPT別枠"}
          ]}}
@@ -748,6 +749,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(LAAChatModelCatalog.efforts(current: "medium", model: "claude-opus-5-5[1m]", provider: "claude-subscription-directsdk-experimental", table: allow), ["medium", "high", "xhigh", "max"])
         XCTAssertEqual(LAAChatModelCatalog.efforts(current: "medium", model: "claude-opus-5-5", provider: "laa-agy", table: allow), ["low", "medium", "high"])
         XCTAssertEqual(LAAChatModelCatalog.efforts(current: "medium", model: "claude-opus-5-5", provider: "laa-pi", table: allow), ["medium"])
+        XCTAssertEqual(LAAChatModelCatalog.efforts(current: "high", model: "gemini-4-carbon", provider: "laa-agy", table: allow), ["low", "medium", "high", "xhigh"])
         XCTAssertEqual(LAAChatModelCatalog.efforts(current: "high", model: "minimax-m4", provider: "laa-pi", table: allow), ["high", "xhigh", "max"])
 
         // Live Hermes providers including legacy duplicate providers (openai-codex, claude-api, laa-dsh)

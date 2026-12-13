@@ -37,12 +37,14 @@ struct LAAProjectSelection: Equatable, Sendable {
 }
 
 extension LAAChatProject.ThinkingLevel {
-    /// Visual grades only; Medium still travels as `standard`.
+    /// Visual grades only; Medium still travels as `standard` and XHigh maps
+    /// to Gemini Web's maximum thinking level at the browser boundary.
     var visualStep: LAASelectionStep {
         switch self {
         case .low: .plain
         case .standard: .xhigh
         case .high: .max
+        case .xhigh: .ultracode
         }
     }
 }

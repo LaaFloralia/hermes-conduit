@@ -302,11 +302,14 @@ function pickerOptions(table, availability) {
       const mappedProvider = table.employees?.providers?.[provider] ?? (provider === 'dsh' ? 'laa-dsh' : null);
       if (typeof mappedProvider === 'string' && mappedProvider) chatProviders.push(mappedProvider);
     }
+    const chatEfforts = Array.isArray(row.chatEfforts) && row.chatEfforts.length
+      ? [...new Set(row.chatEfforts.filter((e) => typeof e === 'string' && e))]
+      : [...efforts];
     for (const chatProvider of chatProviders) {
       const key = JSON.stringify([chatProvider, modelId]);
       const candidate = { harnessId: chatHarness.id,
         provider, model: first.model, chatProvider, chatModel: modelId, label: table.models[model].label ?? modelId,
-        efforts: [...efforts], defaultEffort,
+        efforts: chatEfforts, defaultEffort,
         ...(first.billing ? { billing: first.billing } : {}),
         ...(anyUncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
         ...(anyNonCommercial ? { nonCommercial: true } : {}),

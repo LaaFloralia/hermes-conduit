@@ -874,3 +874,42 @@ test('Muse Ember 1.1 Free runs under the Pi harness (pi-opencode-free), never De
   assert.ok(!opts.harnesses.some((h) => /deepseek|dsh|opencode/i.test(`${h.id} ${h.name}`)), 'no DeepSeek/OpenCode harness group');
   assert.equal(opts.defaultProfile, 'neon-high');
 });
+
+test('picker chatEfforts exposes Carbon low/medium/high/xhigh in Chat without widening Work session profiles', () => {
+  const table = {
+    models: {
+      'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
+      'gemini-4-carbon': { label: 'Gemini 4 Carbon', modelId: 'gemini-4-carbon' },
+    },
+    profiles: {
+      'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high', pool: 'google-ai-ultra' },
+      'carbon-high': { model: 'gemini-4-carbon', harness: 'antigravity', effort: 'high', pool: 'google-ai-ultra' },
+    },
+    employees: { providers: { antigravity: 'laa-agy' } },
+    picker: {
+      defaultProfile: 'neon-high',
+      harnesses: [
+        { id: 'hermes', name: 'Hermes', order: 0 },
+        { id: 'antigravity', name: 'Antigravity', order: 1 },
+      ],
+      models: [
+        { harnessId: 'antigravity', model: 'gemini-4-neon', profiles: ['neon-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+        {
+          harnessId: 'antigravity',
+          model: 'gemini-4-carbon',
+          profiles: ['carbon-high'],
+          chatEfforts: ['low', 'medium', 'high', 'xhigh'],
+          defaultEffort: 'high',
+          surfaces: ['session', 'chat'],
+        },
+      ],
+    },
+  };
+  const opts = sessionOptionsFrom(table);
+  const workCarbon = opts.models.find((m) => m.model === 'gemini-4-carbon');
+  const chatCarbon = opts.chat.models.find((m) => m.chatProvider === 'laa-agy' && m.chatModel === 'gemini-4-carbon');
+  assert.deepEqual(workCarbon.efforts, ['high']);
+  assert.deepEqual(workCarbon.profiles, ['carbon-high']);
+  assert.deepEqual(chatCarbon.efforts, ['low', 'medium', 'high', 'xhigh']);
+  assert.equal(chatCarbon.defaultEffort, 'high');
+});

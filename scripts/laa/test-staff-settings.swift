@@ -52,6 +52,15 @@ import Foundation
         precondition(decodedA.current == nil && decodedB.current == nil)
         precondition(decodedA.params == nil && decodedB.params == nil)
         precondition(decodedA.selecting(decodedA.choices[0])?.model == "gemini-4-neon")
+        // Gemini 4 Carbon on laa-agy offers low/medium/high/xhigh and preserves xhigh across switch.
+        let carbonChoice: [String: Any] = ["provider": "laa-agy", "model": "gemini-4-carbon", "efforts": ["low", "medium", "high", "xhigh"], "supports_fast": false]
+        let neonXHighChoice: [String: Any] = ["provider": "laa-pi", "model": "gemini-4-neon", "efforts": ["medium", "high", "xhigh"], "supports_fast": false]
+        let monetCarbonRow: [String: Any] = ["profile": "laa-monet", "choices": [neonXHighChoice, carbonChoice], "revision": "c1",
+                                             "provider": "laa-pi", "model": "gemini-4-neon", "effort": "xhigh", "fast": false]
+        let decodedMonet = try LAAStaffModelSetting.decode(["staff_settings": [monetCarbonRow]])[0]
+        let switchedToCarbon = decodedMonet.selecting(decodedMonet.choices[1])!
+        precondition(switchedToCarbon.model == "gemini-4-carbon" && switchedToCarbon.provider == "laa-agy")
+        precondition(switchedToCarbon.effort == "xhigh" && switchedToCarbon.params?["effort"] as? String == "xhigh")
         print("staff settings: capabilities, ordering, duplicate/conflict canonicalization, revision, readback, downgrade and malformed/legacy replies passed")
     }
 }

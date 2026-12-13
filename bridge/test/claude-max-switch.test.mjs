@@ -140,7 +140,9 @@ function assertIndependentPickerRoutes(opts) {
   }
   assert.ok(!opts.chat.models.some(m => m.provider === 'devin' || /opus|sonnet/i.test(m.model)));
   assert.deepEqual(opts.profiles.filter(p => p.id.startsWith('carbon-')).map(p => p.id), ['carbon-high']);
-  assert.ok(opts.chat.models.some(m => m.provider === 'antigravity' && m.model === 'gemini-4-carbon'));
+  const chatCarbon = opts.chat.models.find(m => m.provider === 'antigravity' && m.model === 'gemini-4-carbon');
+  assert.ok(chatCarbon);
+  assert.deepEqual(chatCarbon.efforts, ['low', 'medium', 'high', 'xhigh']);
 }
 
 test('live HQ models.json (manual parents separate from Claude Max, Pi Google first, 4 Colab models): flow config, routing, and picker invariants', () => {

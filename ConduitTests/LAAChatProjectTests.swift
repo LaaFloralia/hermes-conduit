@@ -281,9 +281,12 @@ final class LAAChatProjectTests: XCTestCase {
     }
 
     func testAutoLabelsAndDraftIsolation() async throws {
-        XCTAssertEqual(LAAChatProject.ThinkingLevel.allCases.map(\.title), ["High", "Medium", "Low"])
+        XCTAssertEqual(LAAChatProject.ThinkingLevel.allCases.map(\.title), ["XHigh", "High", "Medium", "Low"])
         XCTAssertEqual(LAAChatProject.ThinkingLevel.standard.rawValue, "standard")
+        XCTAssertEqual(LAAChatProject.ThinkingLevel.xhigh.rawValue, "xhigh")
+        XCTAssertEqual(LAAChatProject.ThinkingLevel.xhigh.effort, "xhigh")
         XCTAssertEqual(LAAChatProject.routeLabel(.chat, .neon, .standard, "d1"), "Auto · Chat · 4 Neon · Medium")
+        XCTAssertEqual(LAAChatProject.routeLabel(.chat, .carbon, .xhigh, nil), "Chat · 4 Carbon · XHigh")
         XCTAssertEqual(LAAChatProject.routeLabel(.task, .carbon, .high, "rules"), "Auto (Rules) · Task VM · 4 Carbon")
         let store = LAAChatProjectStore(transport: MockTransport(), cacheURL: nil)
         await store.refresh()
@@ -339,13 +342,14 @@ final class LAAChatProjectTests: XCTestCase {
     }
 
     func testProjectEffortPaletteTracksAllThreeLevelsWithoutChangingWireValues() {
-        let levels: [LAAChatProject.ThinkingLevel] = [.low, .standard, .high]
-        XCTAssertEqual(levels.map(\.rawValue), ["low", "standard", "high"])
+        let levels: [LAAChatProject.ThinkingLevel] = [.low, .standard, .high, .xhigh]
+        XCTAssertEqual(levels.map(\.rawValue), ["low", "standard", "high", "xhigh"])
         for model in LAAChatProject.Model.allCases {
             let tone = LAAModelRank.of(model.markIdentifier).tone
             let strength = levels.map { LAASelectionStyle(tone: tone, step: $0.visualStep).intensity }
             XCTAssertLessThan(strength[0], strength[1])
             XCTAssertLessThan(strength[1], strength[2])
+            XCTAssertLessThan(strength[2], strength[3])
         }
     }
 

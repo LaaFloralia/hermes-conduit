@@ -989,6 +989,7 @@ private struct LAAGroupMemberRuntimePickers: View {
     @State private var writingEffort = false
     @State private var connected = false
     @State private var cachedRecord: LAAChatRuntimeCache.Record?
+    @State private var allowListRevision = 0
 
     private var listingRuntime: LAAGroupMemberRuntime? { groups.listing?.runtime[profile] }
     private var currentOptions: LAAGroupMemberOptionsResult? { optionsByProfile[profile] }
@@ -1099,7 +1100,7 @@ private struct LAAGroupMemberRuntimePickers: View {
                 display.effort ?? "",
                 modelLock ?? "",
                 effortLock ?? "",
-                "\(connected)|\(choices.count)|\(effortChoices.joined(separator: ","))"
+                "\(connected)|\(choices.count)|\(effortChoices.joined(separator: ","))|\(allowListRevision)"
             ].joined(separator: "\u{1E}"),
             sheetBuilder: .init { modelPickerSnapshot }
         ) {
@@ -1109,6 +1110,9 @@ private struct LAAGroupMemberRuntimePickers: View {
         .onChange(of: profile) { _, _ in readCachedRecord() }
         .onChange(of: dashboardID) { _, _ in readCachedRecord() }
         .onReceive(appState.$isConnected.removeDuplicates()) { connected = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: LAAChatModelAllowList.didChangeNotification)) { _ in
+            allowListRevision &+= 1
+        }
         .task(id: "\(profile)|\(connected)|\(dashboardID?.uuidString ?? "")") {
             await loadOptions(for: profile)
         }
