@@ -8,6 +8,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createMonetInbox } from '../monet/inbox.mjs';
 import { assignSessionProject } from '../sessions/projects.mjs';
+import { buildLifecycleContextMap } from '../sessions/lifecycle.mjs';
+import { conflict } from '../errors.mjs';
 import { flowRoutes } from '../routes/flow.mjs';
 import { flowConfigReader } from './config.mjs';
 import { createFlowPipeline } from './pipeline.mjs';
@@ -125,7 +127,19 @@ export function createMonetFlow({ dir, now, options = {}, projects, sessionStore
   const requirements = createFlowRequirements({ projects, now });
   const runners = options.runners ?? createRunners({ config, sessions: { createSession: (input) => sessions().createSession({ ...input, flow: true }),
     conversation: (id, page) => sessions().conversation(id, page), sendMessage: (input) => sessions().sendMessage(input), stopSession: (id) => sessions().stopSession(id),
-    updateSession: (input) => sessions().updateSession(input) },
+    updateSession: (input) => {
+      // A completed package, successful code check or flow withdrawal is not an
+      // independent review. The HQ reviewer also owns its guarded Work archive.
+      if (input.body?.archived === true) {
+        const row = sessionStore.get(input.id);
+        const ctx = row && buildLifecycleContextMap({ sessionStore, projectStore: projects, followupStore, decisions, flows, inbox }).forSession(row);
+        if (!ctx?.hasReviewerVerdict || ctx.hasOpenDecision || ctx.hasUnackedInbox || ctx.hasBusyFlowPackage
+          || ctx.hasOpenRequirement || ctx.hasOpenFollowup || ctx.activeChildren) {
+          throw conflict('review_required', 'return is not ready for independent closure');
+        }
+      }
+      return sessions().updateSession(input);
+    } },
   attach: (input) => assignSessionProject({ projects, sessionStore, ...input }), ...(options.oneshot ? { oneshot: options.oneshot } : {}) });
   const onMonetEvent = options.onMonetEvent !== undefined
     ? options.onMonetEvent

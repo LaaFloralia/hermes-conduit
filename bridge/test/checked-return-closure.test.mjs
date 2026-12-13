@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reconcileCheckedReturns, returnTarget } from '../src/flow/closure.mjs';
 import { openRequirementsSummary } from '../src/routes/project-requirements.mjs';
+import { buildLifecycleContextMap } from '../src/sessions/lifecycle.mjs';
 
 function fixture() {
   const iso = '2026-12-12T11:29:19.314Z';
@@ -65,6 +66,29 @@ test('idle, stale or partial proof and owner or device guards never authorize re
     assert.deepEqual(reconcileCheckedReturns(state.deps), [], change.toString());
     assert.equal(state.p.version, 2);
   }
+});
+
+test('live store list() and one-sided links guard the Session in both directions', () => {
+  const { deps, req, f, s, e } = fixture();
+  const live = () => buildLifecycleContextMap({ ...deps, projectStore: deps.projects }).forSession(s);
+  req.sessionIds = [];
+  assert.equal(live().hasOpenRequirement, true);
+  req.sessionIds = [s.id];
+  delete f.linkedSessionId;
+  f.status = 'in_progress';
+  assert.equal(live().hasOpenFollowup, true);
+  f.status = 'completed_pending_owner';
+  req.status = 'completed';
+  req.acceptance[0].status = 'passed';
+  assert.equal(live().hasOpenRequirement, false);
+  assert.equal(live().hasOpenFollowup, false);
+  assert.equal(live().hasReviewerVerdict, true);
+  e.at = '2026-12-11T00:00:00Z';
+  e.ackedAt = '2026-12-13T00:00:00Z';
+  assert.equal(live().hasReviewerVerdict, false, 'late acknowledgement of an older event');
+  e.at = e.ackedAt;
+  e.key += ':old';
+  assert.equal(live().hasReviewerVerdict, false, 'wrong return key');
 });
 
 test('execution and acceptance projects cannot be spliced; shared Sessions cannot choose arbitrary siblings', () => {

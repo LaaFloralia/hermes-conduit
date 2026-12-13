@@ -118,7 +118,7 @@ function sanitizeStartPayload(raw, state) {
   };
 }
 
-function sanitizeVoiceSlots(raw) {
+function sanitizeVoiceSlots(raw, { live = false, syntheticOnly = false } = {}) {
   if (!Array.isArray(raw)) return [];
   const out = [];
   for (const item of raw) {
@@ -128,7 +128,11 @@ function sanitizeVoiceSlots(raw) {
     out.push({
       staff,
       mode: item.mode === 'custom_slot' ? 'custom_slot' : 'synthetic',
-      ready: item.ready !== false,
+      // The local voice catalogue can be ready even on a synthetic-only VM.
+      // Never treat a missing/false staging proof as a callable staff voice.
+      ready: live && staff !== 'default'
+        ? !syntheticOnly && item.ready === true && item.stagedOnVm === true
+        : item.ready !== false,
       durationSec: typeof item.durationSec === 'number' && Number.isFinite(item.durationSec) ? item.durationSec : null,
       nonConfidentialAck: item.nonConfidentialAck !== false,
       updatedAtUtc: typeof item.updatedAtUtc === 'string' ? item.updatedAtUtc : null,
@@ -336,7 +340,8 @@ export function createHaruCliAdapter({
       expiresAt,
       expiresInMs,
       realtimeBridge,
-      voiceSlots: sanitizeVoiceSlots(cli.voice_slots ?? cli.voiceSlots),
+      syntheticOnly: st.synthetic_only === true,
+      voiceSlots: sanitizeVoiceSlots(cli.voice_slots ?? cli.voiceSlots, { live: true, syntheticOnly: st.synthetic_only === true }),
       reason,
     };
   }
@@ -725,9 +730,12 @@ export function haruCallRoutes({
           if (!haruConfig.enabled) {
             throw new BridgeError(503, 'haru_disabled', 'haru_live is not enabled in staff-call-engine.json', { retryable: false });
           }
-          // Busy guard (B5): never silently rotate out an active call unless takeover === true.
+          const strictMode = haruConfig.requireStaffVoice || requestedStrict === true;
+          const isStaffSlot = voiceSlot !== null && voiceSlot !== 'default';
+          // Takeover only overrides occupancy. A named call still needs fresh
+          // runtime proof, including on a previously cached engine choice.
+          const liveStatus = !takeover || isStaffSlot ? await adapter.status({ fresh: true }).catch(() => null) : null;
           if (!takeover) {
-            const liveStatus = await adapter.status({ fresh: true }).catch(() => null);
             if (!liveStatus || liveStatus.state !== 'ready' || liveStatus.reason === 'runtime_unreachable' || liveStatus.reason === 'relay_unreachable'
                 || liveStatus.relayOccupancyKnown === false || typeof liveStatus.clientConnected !== 'boolean') {
               throw new BridgeError(503, 'haru_unavailable', 'Haru voice runtime status is unavailable', { retryable: true });
@@ -736,8 +744,13 @@ export function haruCallRoutes({
               throw new BridgeError(409, 'haru_busy', 'Another Haru voice call is already active', { retryable: false });
             }
           }
-          const strictMode = haruConfig.requireStaffVoice || requestedStrict === true;
-          const isStaffSlot = voiceSlot !== null && voiceSlot !== 'default';
+          if (isStaffSlot) {
+            const liveSlot = Array.isArray(liveStatus?.voiceSlots) && liveStatus.voiceSlots.find((item) => item?.staff === voiceSlot);
+            if (liveStatus?.state !== 'ready' || liveStatus.syntheticOnly === true
+                || (strictMode && (liveSlot?.mode !== 'custom_slot' || liveSlot.ready !== true))) {
+              throw new BridgeError(503, 'haru_voice_slot_unavailable', 'Requested staff voice is not staged on the active runtime', { retryable: false });
+            }
+          }
           if (isStaffSlot && strictMode) {
             let slotList = null;
             if (typeof adapter.voiceSlots === 'function') {

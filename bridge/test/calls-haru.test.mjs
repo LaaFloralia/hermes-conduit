@@ -497,6 +497,61 @@ test('haru connect enforces strict custom_slot verification for staff voiceSlot 
   assert.equal(failRes.body.error.code, 'haru_voice_slot_unavailable');
 });
 
+test('a connected synthetic VM is not a staff call; check actual staging before promotion or rotation', async (t) => {
+  const paths = callFiles(t);
+  const config = { order: ['haru_live', 'local_live'], haru_live: { enabled: true, promoted: true, autoStart: true } };
+  writeFileSync(paths.file, JSON.stringify(config));
+  const cliPath = paths.file + '.cli';
+  const snapshot = (synthetic, staged) => {
+    const response = {
+      ok: true, state: { session: 'fixture', gpu: 'L4', model: 'haru-4b', synthetic_only: synthetic },
+      relay_http: 200, relay: { ok: true, origin_connected: true, client_connected: false, expires_in_ms: 600000 },
+      voiceSlots: [
+        { staff: 'default', mode: 'synthetic', ready: true, stagedOnVm: true },
+        { staff: 'monet', mode: 'custom_slot', ready: true, stagedOnVm: staged },
+        { staff: 'cmo', mode: 'custom_slot', ready: true, stagedOnVm: false },
+        { staff: 'cto', mode: 'custom_slot', ready: true },
+      ],
+    };
+    writeFileSync(cliPath, `#!/bin/sh\n[ "$1" = status ] || exit 1\nprintf '%s\\n' '${JSON.stringify(response)}'\n`, { mode: 0o700 });
+  };
+  const fake = fakeAdapter({ slotsOverride: ['monet', 'cmo', 'cto'].map(staff => ({ staff, mode: 'custom_slot', ready: true })) });
+  const adapter = createHaruCliAdapter({ cliPath, statusCacheTtlMs: 0, realtimePort: 0 });
+  const bridge = await startBridge({ calls: paths, haruCalls: { adapter: { ...fake.adapter, status: adapter.status, fastStatus: adapter.fastStatus } } });
+  t.after(() => bridge.close());
+  const token = await bridge.token(['sessions:read', 'sessions:write']);
+  const readEngine = async () => (await bridge.request('/v1/calls/engine', { token })).body.data;
+  const connect = (voiceSlot, takeover = false) => bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token, body: { voiceSlot, takeover },
+  });
+  for (const [synthetic, staged] of [[true, false], [true, true], [false, false]]) {
+    snapshot(synthetic, staged);
+    const status = await adapter.status({ fresh: true });
+    assert.equal(status.available, true, 'the transport still counts as connected in Usage');
+    assert.equal(status.voiceSlots.find((s) => s.staff === 'monet').ready, false);
+    const route = await readEngine();
+    assert.equal(route.engine, 'local_live');
+    assert.equal(route.engines.haru_live.runtimeState, 'ready');
+    assert.equal(route.engines.haru_live.code, 'haru_voice_slot_unavailable');
+    assert.equal(route.engines.haru_live.autoStart, false);
+    for (const takeover of [false, true]) {
+      const denied = await connect('monet', takeover);
+      assert.equal(denied.status, 503);
+      assert.equal(denied.body.error.code, 'haru_voice_slot_unavailable');
+    }
+  }
+  snapshot(false, true);
+  const route = await readEngine();
+  assert.equal(route.engine, 'haru_live');
+  assert.ok(!route.engines.haru_live.excludedStaff.includes('monet'));
+  for (const staff of ['cmo', 'cto', 'monet-uncensored']) assert.ok(route.engines.haru_live.excludedStaff.includes(staff));
+  assert.equal((await connect('cmo')).status, 503);
+  assert.equal((await connect('cto')).status, 503);
+  assert.deepEqual(fake.calls, [], 'no local catalogue or grant issued for missing live voices');
+  assert.equal((await connect('monet')).status, 200);
+  assert.equal(fake.calls.filter((c) => Array.isArray(c) && c[0] === 'connectGrant').length, 1);
+});
+
 test('haru start enforces single-flight, disabled, CU cap, no-store, lane exclusion, and redacts sign-in material', async (t) => {
   const paths = callFiles(t);
   const events = [];
