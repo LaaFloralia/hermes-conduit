@@ -124,15 +124,35 @@ function makeRegistry({ claudeMax = true, keepPickerClaudeRows = false, includeA
   };
 }
 
-test('live HQ models.json (Astra only via Pi, no Claude, mandatory Pi Google first, 4 Colab models): flow config, routing, and picker invariants', () => {
+// Other manual parent providers do not re-enable a Claude subscription, chat,
+// an automatic fallback or a new Carbon effort. Keep these boundaries explicit.
+function assertIndependentPickerRoutes(opts) {
+  const manual = opts.profiles.filter(p => p.provider === 'devin' || p.id.startsWith('agy-opus-'));
+  assert.deepEqual(manual.map(p => p.id).sort(), [
+    'agy-opus-high', 'agy-opus-medium',
+    'devin-gpt-6.3-astra-high', 'devin-gpt-6.3-astra-max', 'devin-gpt-6.3-astra-xhigh',
+    'devin-mythos-high', 'devin-mythos-max', 'devin-mythos-xhigh',
+  ]);
+  for (const p of manual) {
+    assert.equal(p.manual, true);
+    assert.equal(p.provider, p.id.startsWith('agy-opus-') ? 'antigravity' : 'devin');
+    assert.notEqual(p.id, opts.defaultProfile);
+  }
+  assert.ok(!opts.chat.models.some(m => m.provider === 'devin' || /opus|sonnet/i.test(m.model)));
+  assert.deepEqual(opts.profiles.filter(p => p.id.startsWith('carbon-')).map(p => p.id), ['carbon-high']);
+  assert.ok(opts.chat.models.some(m => m.provider === 'antigravity' && m.model === 'gemini-4-carbon'));
+}
+
+test('live HQ models.json (manual parents separate from Claude Max, Pi Google first, 4 Colab models): flow config, routing, and picker invariants', () => {
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
   assert.equal(claudeMaxEnabled(liveTable), false);
   const opts = sessionOptionsFrom(liveTable);
   assert.equal(opts.defaultProfile, 'pi-neon-high');
-  assert.ok(!opts.profiles.some((p) => p.provider === 'devin'));
-  assert.ok(!opts.harnesses.some((h) => h.id === 'devin' || h.id === 'claude'));
+  assertIndependentPickerRoutes(opts);
+  assert.ok(opts.harnesses.some((h) => h.id === 'devin'));
+  assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
   assert.ok(!opts.profiles.some((p) => p.provider === 'claude' || p.provider === 'pi-claude-api'));
-  assert.ok(!opts.profiles.some((p) => p.id.startsWith('agy-sonnet-') || p.id.startsWith('agy-opus-')));
+  assert.ok(!opts.profiles.some((p) => p.id.startsWith('agy-sonnet-')));
   assert.ok(opts.profiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
   assert.ok(opts.profiles.some((p) => p.id === 'dots-max' && p.manual && p.nonConfidential));
   assert.ok(!opts.switchProfiles.some((p) => p.id === 'dots-max'));
@@ -445,7 +465,7 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
   assert.ok(!opts.profiles.some((p) => p.provider === 'claude' || isClaudeSubscriptionProfile(p.id, off)));
   assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
   assert.ok(!opts.chat.models.some((m) => m.provider === 'claude'));
-  assert.ok(!opts.profiles.some((p) => p.id.startsWith('agy-opus-')));
+  assertIndependentPickerRoutes(opts);
   assert.ok(opts.profiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', modelsFile, apiOverride: false });
