@@ -1624,31 +1624,99 @@ export function createSessionService({
       && model === undefined) {
       throw badRequest('payload_invalid', 'favorite, archived, name, model, effort or fast is required');
     }
+    let effectiveModel = model;
+    let effectiveEffort = effort;
+    let effectiveProvider = body.provider;
+    let switchQuotaSubstitution = null;
     if (body.provider !== undefined) {
       if (model === undefined) throw badRequest('payload_invalid', 'provider requires a model');
-      const target = switcher.choice(body, existing);
-      if (target.provider === 'dsh' && !existing.parentId) {
+      const requestedTarget = switcher.choice(body, existing);
+      if (requestedTarget.provider === 'dsh' && !existing.parentId) {
         throw badRequest('model_choice_invalid', 'DSH is only allowed for subagent child sessions');
       }
-      if (target.provider === 'pi-colab-llm' && (existing.parentId || !owner)) {
+      if (requestedTarget.provider === 'pi-colab-llm' && (existing.parentId || !owner)) {
         throw badRequest('model_choice_invalid', 'Colab Open-LLM (pi-colab-llm, public-data-only) is blocked for child and non-owner sessions');
       }
-      if ((target.provider === 'dsh-refuseless' || target.provider === 'pi-refuseless') && (existing.parentId || !owner)) {
+      if ((requestedTarget.provider === 'dsh-refuseless' || requestedTarget.provider === 'pi-refuseless') && (existing.parentId || !owner)) {
         throw badRequest('model_choice_invalid', 'uncensored routes (refuseless) are blocked for child and non-owner sessions');
       }
-      if (target.provider !== (existing.observed?.provider ?? existing.requested?.provider)) {
+      let target = requestedTarget;
+      const currentProvider = existing.observed?.provider ?? existing.requested?.provider;
+      const isColabTarget = target.provider === 'pi-colab-llm';
+      const isLocalTarget = target.provider === 'pi-local';
+      const isOwnerManualAgyOpus = owner && !existing.parentId
+        && target.provider === 'antigravity' && target.model === 'claude-opus-5-5' && target.manual === true;
+      if (target.provider !== currentProvider) {
         if (Object.keys(body).some((key) => !['provider', 'model', 'effort'].includes(key))) {
           throw badRequest('payload_invalid', 'a provider change must be saved separately');
         }
         if (decisions?.hasOpen(existing)) throw conflict('pending_decision_requires_reply', 'answer the pending decision before switching provider');
-        await initialInstruction(id);
-        const switched = await switcher.switchProvider(id, target, { owner });
-        invalidateSync();
-        return { session: switched };
+        const releaseSwitchLock = switcher.acquire(id);
+        try {
+          if (typeof quotaGate === 'function' && !isColabTarget && !isLocalTarget && !isOwnerManualAgyOpus) {
+            const parent = existing.parentId ? sessionStore.get(existing.parentId) : null;
+            const parentProvider = parent?.observed?.provider ?? parent?.requested?.provider ?? null;
+            const parentAgentId = parent?.delegate?.sessionId ?? null;
+            const role = existing.parentId ? 'child' : 'parent';
+            const confidential = Boolean(existing.labels?.['laa.confidential'] === '1' || existing.labels?.['laa.confidential'] === true);
+            const verdict = await quotaGate({
+              profile: target.id,
+              role,
+              isChild: Boolean(existing.parentId),
+              ...(confidential ? { confidential: true } : {}),
+              ...(owner ? { manual: true } : {}),
+              ...(parent && parentProvider && parentAgentId ? { parentProvider, parentAgentId } : {}),
+            });
+            if (verdict?.decision !== 'allow') {
+              const catalog = choices();
+              const allCandidates = [...(catalog.switchProfiles ?? []), ...(catalog.profiles ?? [])];
+              const lookupTarget = (pid) => allCandidates.find((item) => item.id === pid && item.available !== false) ?? null;
+              const allowedSub = verdict?.decision === 'substitute'
+                && (
+                  (!owner && !existing.parentId && verdict.reason === 'parent_astra_redirect_neon' && /^(?:pi-)?neon-/u.test(verdict.profile ?? ''))
+                  || (!owner && verdict.reason === 'chatgpt_sub_exhausted' && /^(?:pi-)?neon-/u.test(verdict.profile ?? ''))
+                  || ['google_route_pi_primary', 'pi_google_concurrency_cap', 'pi_google_exhausted', 'confidential_route_antigravity'].includes(verdict.reason)
+                )
+                && verdict.profile !== target.id;
+              const subTarget = allowedSub ? lookupTarget(verdict.profile) : null;
+              if (!subTarget) throw quotaBlockedError(verdict ?? { reason: 'invalid_verdict' });
+              switchQuotaSubstitution = verdict.substitution ?? {
+                requestedProfile: target.id,
+                resolvedProfile: subTarget.id,
+                provider: subTarget.provider,
+                model: subTarget.model,
+                effort: subTarget.effort,
+                reason: verdict.reason ?? null,
+                detail: verdict.detail ?? null,
+                resetsAt: verdict.resetsAt ?? null,
+              };
+              target = subTarget;
+              effectiveProvider = target.provider;
+              effectiveModel = target.model;
+              effectiveEffort = target.effort;
+            }
+          }
+          if (target.provider !== currentProvider) {
+            await initialInstruction(id);
+            const switched = await switcher.switchProvider(id, target, {
+              owner,
+              requestedTarget,
+              quotaSubstitution: switchQuotaSubstitution,
+              lockHeld: true,
+            });
+            invalidateSync();
+            return { session: switched };
+          }
+        } finally {
+          releaseSwitchLock();
+        }
+      }
+      if (switchQuotaSubstitution) {
+        sessionStore.update(id, (row) => { row.quotaSubstitution = switchQuotaSubstitution; return []; });
       }
     }
     // The model goes first: an effort sent with it is the new model's option.
-    if (model !== undefined) {
+    if (effectiveModel !== undefined) {
       if (!daemon || typeof existing.delegate?.sessionId !== 'string') {
         throw new BridgeError(409, 'model_unsupported', 'the model can only be changed for a Paseo session');
       }
@@ -1657,19 +1725,19 @@ export function createSessionService({
       }
       if (daemon.continuationSource) await daemon.continuationSource(existing.delegate.sessionId, { requireWorkspace: false, relatedIds: (existing.delegateHistory ?? []).map((entry) => entry.sessionId) });
       // The provider's read-back inside setModel is the proof it applied.
-      const status = await daemon.setModel(existing.delegate.sessionId, model);
+      const status = await daemon.setModel(existing.delegate.sessionId, effectiveModel);
       applyObservation(id, status);
       // The request stays as it was made (README: the requested model is never
       // rewritten); the owner's later choice is kept beside it, so the detail
       // compares the observation with what the owner last asked for.
       sessionStore.update(id, (row) => {
-        row.ownerChanged = { ...(row.ownerChanged ?? {}), ...(body.provider ? { provider: body.provider } : {}), model };
+        row.ownerChanged = { ...(row.ownerChanged ?? {}), ...(effectiveProvider ? { provider: effectiveProvider } : {}), model: effectiveModel };
         // The switch the owner asked for is not a provider's own fallback.
-        row.modelLog = markOwnerChange(row.modelLog, model);
+        row.modelLog = markOwnerChange(row.modelLog, effectiveModel);
         return [];
       });
     }
-    if (effort !== undefined) {
+    if (effectiveEffort !== undefined) {
       if (!daemon || typeof existing.delegate?.sessionId !== 'string') {
         throw new BridgeError(409, 'effort_unsupported', 'effort can only be changed for a Paseo session');
       }
@@ -1678,10 +1746,10 @@ export function createSessionService({
       }
       // Do it before any local field so a refused provider change cannot leave
       // a half-applied PATCH. The read-back inside setThinking is the proof.
-      const status = await daemon.setThinking(existing.delegate.sessionId, effort);
+      const status = await daemon.setThinking(existing.delegate.sessionId, effectiveEffort);
       applyObservation(id, status);
       sessionStore.update(id, (row) => {
-        row.ownerChanged = { ...(row.ownerChanged ?? {}), effort };
+        row.ownerChanged = { ...(row.ownerChanged ?? {}), effort: effectiveEffort };
         return [];
       });
     }

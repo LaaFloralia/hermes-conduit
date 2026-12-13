@@ -658,6 +658,7 @@ export function snapshot(a, now) {
     // The runtime reports model/mode in `runtimeInfo` and the applied thinking
     // option separately; checking `runtimeInfo.effort` alone could never verify.
     modelCheck: { observed, runtimeVerified: Boolean(a.runtimeInfo?.model && effort) },
+    ...(a.quotaSubstitution ? { quotaSubstitution: a.quotaSubstitution } : {}),
     // Toggle/select features (Fast) carry their actual provider value, and a
     // select also names its options. Nothing here is derived from the Bridge's
     // request.

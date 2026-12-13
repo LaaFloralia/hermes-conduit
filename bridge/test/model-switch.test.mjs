@@ -448,3 +448,132 @@ test('an imported session uses the engine permission level for provider switchin
   await service.observe(f.record.id, { force: true });
   assert.equal(service.view(f.store.get(f.record.id)).capabilities.providerSwitch, false);
 });
+
+test('parent_astra_redirect_neon during provider switch resolves to antigravity without sending full-access or failing verification', async (t) => {
+  const switchProfiles = [
+    { id: 'pi-gpt-6.3-astra-high', provider: 'pi', model: 'gpt-6.3-astra', effort: 'high' },
+    { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    { id: 'carbon-high', provider: 'antigravity', model: 'gemini-4-carbon', effort: 'high' },
+    { id: 'codex-sol-high', provider: 'codex', model: 'sol', effort: 'high' },
+  ];
+  const localChoices = () => ({ profiles: switchProfiles, switchProfiles });
+  const dir = mkdtempSync(join(tmpdir(), 'model-switch-redirect-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let clock = Date.parse(iso);
+  const store = createSessionStore({ file: join(dir, 'sessions.json'), now: () => clock });
+  store.create({
+    record: {
+      id: 'ses_redirect00000001',
+      initialInstruction: { text: '元の依頼', createdAt: iso, source: 'Bridge' },
+      name: 'redirect check',
+      nameSource: 'owner',
+      favorite: false,
+      parentId: null,
+      projectId: 'prj_111111111111',
+      source: 'paseo',
+      requested: switchProfiles[3],
+      observed: switchProfiles[3],
+      phase: 'awaiting_review',
+      mode: 'bypass',
+      permissionLevel: 2,
+      delegate: { sessionId: 'old-codex' },
+      createdAt: iso,
+      version: 1,
+      modelLog: [{ provider: 'codex', model: 'sol', from: iso, to: iso }],
+    },
+  });
+  const pages = new Map([['old-codex', { items: [{ id: 'u1', role: 'user', text: 'テスト依頼', timestamp: iso }] }]]);
+  const createdCalls = [];
+  const rows = [{ id: 'old-codex', provider: 'codex', model: 'sol', workspaceId: 'w', cwd: '/workspace', title: 'redirect check', status: 'idle', currentModeId: 'full-access', labels: {} }];
+  const client = {
+    fetchAgent: async ({ agentId }) => ({ agent: rows.find((r) => r.id === agentId) }),
+    fetchAgents: async () => ({ entries: rows.map((agent) => ({ agent })), pageInfo: { nextCursor: null } }),
+    fetchWorkspaces: async () => ({ entries: [{ id: 'w', title: 'redirect check' }], pageInfo: {} }),
+    createAgent: async (input) => {
+      createdCalls.push(input);
+      assert.equal(input.provider, 'antigravity');
+      assert.equal(input.modeId, undefined, 'antigravity continuation must never receive Pi full-access modeId');
+      assert.deepEqual(input.featureValues, { auto_accept: true });
+      const row = {
+        ...input,
+        id: input.agentId,
+        status: 'idle',
+        thinkingOptionId: input.thinkingOptionId,
+        runtimeInfo: { model: input.model },
+        labels: input.labels,
+      };
+      rows.push(row);
+      pages.set(input.agentId, { items: [{ id: 'u1', role: 'user', text: input.initialPrompt }, { id: 'a1', role: 'assistant', text: '了解しました。', timestamp: iso }] });
+      return row;
+    },
+    archiveAgent: async (id) => { rows.find((r) => r.id === id).archivedAt = iso; },
+    refreshAgent: async (id) => { rows.find((r) => r.id === id).archivedAt = null; },
+  };
+  const daemon = daemonAdapter({ connect: async () => client });
+  const service = createSessionService({
+    sessionStore: store,
+    adapter: {},
+    daemon,
+    choices: localChoices,
+    history: async (id) => pages.get(id) ?? { items: [] },
+    quotaGate: async ({ profile, manual }) => {
+      if (profile === 'pi-gpt-6.3-astra-high' && !manual) {
+        return {
+          decision: 'substitute',
+          profile: 'neon-high',
+          reason: 'parent_astra_redirect_neon',
+          detail: 'Parent sessions must run on Gemini 4 Neon',
+          resolved: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', profile: 'neon-high' },
+        };
+      }
+      return { decision: 'allow', profile };
+    },
+    now: () => clock,
+    sleep: async () => { clock += 100; },
+    modelSwitchOptions: { timeoutMs: 200, pollMs: 50 },
+    notify: async () => {},
+  });
+  t.after(() => service.close());
+  const { session } = await service.updateSession({
+    id: 'ses_redirect00000001',
+    owner: false,
+    body: { provider: 'pi', model: 'gpt-6.3-astra', effort: 'high' },
+  });
+  assert.equal(createdCalls.length, 1);
+  assert.equal(session.observed.provider, 'antigravity');
+  assert.equal(session.observed.model, 'gemini-4-neon');
+  assert.equal(session.profile, 'neon-high');
+  assert.equal(session.quotaSubstitution.reason, 'parent_astra_redirect_neon');
+});
+
+test('model switcher accepts engine-side quotaSubstitution on continuation without false rollback', async (t) => {
+  const f = fixture(t);
+  const neo = { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' };
+  const astra = { id: 'pi-gpt-6.3-astra-high', provider: 'pi', model: 'gpt-6.3-astra', effort: 'high' };
+  const subChoices = () => ({ profiles: [...profiles, astra, neo], switchProfiles: [...profiles, astra, neo] });
+  const engineSub = {
+    requested: { provider: 'pi', model: 'gpt-6.3-astra', effort: 'high' },
+    resolved: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    reason: 'parent_astra_redirect_neon',
+    detail: 'redirected by engine',
+    resetsAt: null,
+  };
+  f.daemon.startContinuation = async (input) => {
+    f.calls.push(['start', input]);
+    f.pages.set(input.id, { items: [{ id: 'u1', role: 'user', text: input.prompt }, { id: 'a1', role: 'assistant', text: '確認しました。', timestamp: iso }] });
+    return { phase: 'running', daemonStatus: 'running', quotaSubstitution: engineSub };
+  };
+  f.daemon.status = async () => ({
+    phase: 'awaiting_review',
+    daemonStatus: 'idle',
+    quotaSubstitution: engineSub,
+    modelCheck: { observed: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' }, runtimeVerified: true },
+  });
+  const switcher = createModelSwitcher({ store: f.store, daemon: f.daemon, history: f.history, choices: subChoices, now: f.now, sleep: f.sleep, timeoutMs: 200, pollMs: 50 });
+  const switched = await switcher.switchProvider(f.record.id, astra, { owner: false });
+  assert.equal(switched.observed.provider, 'antigravity');
+  assert.equal(switched.observed.model, 'gemini-4-neon');
+  assert.equal(switched.profile, 'neon-high');
+  assert.equal(switched.quotaSubstitution.reason, 'parent_astra_redirect_neon');
+  assert.equal(switched.quotaSubstitution.resolvedProfile, 'neon-high');
+});

@@ -79,6 +79,16 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
   function assertUnlocked(id) {
     if (locks.has(id) || store.get(id)?.modelSwitch) throw fail('model_switch_pending', 'the model switch has not settled yet');
   }
+  function acquire(id) {
+    assertUnlocked(id);
+    locks.add(id);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      locks.delete(id);
+    };
+  }
   async function rollback(id) {
     const transition = store.get(id)?.modelSwitch;
     if (!transition) return;
@@ -95,9 +105,11 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
       finally { locks.delete(row.id); }
     }
   }
-  async function switchProvider(id, target, { owner = false } = {}) {
-    assertUnlocked(id);
-    locks.add(id);
+  async function switchProvider(id, target, { owner = false, requestedTarget = null, quotaSubstitution = null, lockHeld = false } = {}) {
+    if (!lockHeld) {
+      assertUnlocked(id);
+      locks.add(id);
+    }
     try {
       const record = store.get(id);
       if (!daemon?.continuationSource || !daemon?.startContinuation) throw fail('model_unsupported', 'this daemon cannot continue on another provider');
@@ -126,7 +138,27 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
       store.update(id, (row) => { row.modelSwitch = { old: row.delegate, nextId, target,
         transcriptPath, startedAt: new Date(now()).toISOString(), phase: 'starting' };
       return [{ type: 'session.model_switch_started', payload: { provider: target.provider, model: target.model, effort: target.effort } }]; });
-      await daemon.startContinuation({ source: { ...source, title: record.name }, id: nextId, target, prompt, owner });
+      const started = await daemon.startContinuation({ source: { ...source, title: record.name }, id: nextId, target, prompt, owner });
+      const resolveExpected = (status) => {
+        const engineSub = status?.quotaSubstitution ?? started?.quotaSubstitution ?? null;
+        if (engineSub?.resolved?.provider && engineSub?.resolved?.model) {
+          const effort = engineSub.resolved.effort ?? target.effort;
+          return {
+            expected: { provider: engineSub.resolved.provider, model: engineSub.resolved.model, effort },
+            substitution: {
+              requestedProfile: requestedTarget?.id ?? target.id ?? null,
+              resolvedProfile: null,
+              provider: engineSub.resolved.provider,
+              model: engineSub.resolved.model,
+              effort,
+              reason: engineSub.reason ?? quotaSubstitution?.reason ?? null,
+              detail: engineSub.detail ?? quotaSubstitution?.detail ?? null,
+              resetsAt: engineSub.resetsAt ?? quotaSubstitution?.resetsAt ?? null,
+            },
+          };
+        }
+        return { expected: target, substitution: quotaSubstitution };
+      };
       let verified;
       // Colab cold starts can take several minutes; allow up to 15 min when switching onto pi-colab-llm.
       const effectiveTimeoutMs = target.provider === 'pi-colab-llm' && timeoutMs === 60_000 ? 900_000 : timeoutMs;
@@ -138,28 +170,39 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
         const answered = first.items.some((item) => item.role === 'assistant' && item.text?.trim());
         if (['error', 'closed', 'stopped'].includes(status.phase)) throw fail('model_switch_failed', 'the new provider did not start');
         if (status.phase === 'awaiting_decision' || status.pending?.length) throw fail('model_switch_failed', 'the new provider requires a decision');
+        const { expected, substitution } = resolveExpected(status);
         if (answered && status.phase === 'awaiting_review' && !status.activeTurn && status.modelCheck?.runtimeVerified === true
-          && observed?.provider === target.provider && observed?.model === target.model && observed?.effort === target.effort) {
-          verified = status; break;
+          && observed?.provider === expected.provider && observed?.model === expected.model && observed?.effort === expected.effort) {
+          verified = { status, expected, substitution }; break;
         }
         await sleep(pollMs);
       } while (now() < deadline);
       if (!verified) throw fail('model_switch_failed', 'the new provider and its first answer could not be verified');
       // The old agent stays available until both the model and first reply are read back.
       await daemon.archiveDelegate(record.delegate.sessionId, { replacedBy: nextId });
+      const catalog = choices?.();
+      const allProfiles = [...(catalog?.switchProfiles ?? []), ...(catalog?.profiles ?? [])];
+      const matchedProfile = allProfiles.find((item) => item.provider === verified.expected.provider
+        && item.model === verified.expected.model && item.effort === verified.expected.effort);
+      const resolvedProfileId = matchedProfile?.id ?? target.id;
+      const finalSubstitution = verified.substitution
+        ? { ...verified.substitution, ...(resolvedProfileId ? { resolvedProfile: resolvedProfileId } : {}) }
+        : null;
       store.update(id, (row) => {
         row.delegateHistory = [...(row.delegateHistory ?? []), row.delegate];
         row.delegate = { sessionId: nextId, handoff: true };
         row.sentTitle = row.name;
-        row.source = 'paseo'; row.profile = target.id; row.fast = false;
-        row.observed = verified.modelCheck.observed; row.modelCheck = verified.modelCheck; row.runtimeVerified = true;
-        row.ownerChanged = { provider: target.provider, model: target.model, effort: target.effort };
+        row.source = 'paseo'; row.profile = resolvedProfileId; row.fast = false;
+        row.observed = verified.status.modelCheck.observed; row.modelCheck = verified.status.modelCheck; row.runtimeVerified = true;
+        row.ownerChanged = { provider: verified.expected.provider, model: verified.expected.model, effort: verified.expected.effort };
+        if (finalSubstitution) row.quotaSubstitution = finalSubstitution;
+        else delete row.quotaSubstitution;
         const startedAt = row.modelSwitch.startedAt;
-        row.modelLog = markOwnerChange(foldModelLog(row.modelLog, row.observed, startedAt), target.model);
+        row.modelLog = markOwnerChange(foldModelLog(row.modelLog, row.observed, startedAt), verified.expected.model);
         row.modelLog = foldModelLog(row.modelLog, row.observed, new Date(now()).toISOString());
-        row.phase = 'awaiting_review'; row.daemonStatus = verified.daemonStatus; row.pending = null;
+        row.phase = 'awaiting_review'; row.daemonStatus = verified.status.daemonStatus; row.pending = null;
         row.daemonArchivedAt = null; row.modelSwitch = null;
-        return [{ type: 'session.model_changed', payload: { ...row.ownerChanged, byOwner: true } }];
+        return [{ type: 'session.model_changed', payload: { ...row.ownerChanged, byOwner: owner === true } }];
       });
       return store.get(id);
     } catch (error) {
@@ -169,7 +212,7 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
         }
       }
       throw error instanceof BridgeError ? error : fail('model_switch_failed', 'the provider change could not be confirmed');
-    } finally { locks.delete(id); }
+    } finally { if (!lockHeld) locks.delete(id); }
   }
-  return { choice, assertUnlocked, switchProvider, recover, isBusy: (id) => locks.has(id) };
+  return { choice, assertUnlocked, acquire, switchProvider, recover, isBusy: (id) => locks.has(id) };
 }
