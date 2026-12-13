@@ -571,7 +571,8 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
 
     private func wipeUplinkBuffer() {
         if !uplinkBuffer.isEmpty {
-            uplinkBuffer.resetBytes(in: 0..<uplinkBuffer.count)
+            // Pacing and overflow use removeFirst; a partial Data tail need not start at zero.
+            uplinkBuffer.resetBytes(in: uplinkBuffer.indices)
             uplinkBuffer.removeAll(keepingCapacity: false)
         }
     }
