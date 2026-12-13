@@ -32,6 +32,10 @@ struct LAAWorkSessionsSection: View {
     @State private var projects: [LAAWorkProject] = []
     @State private var options: LAAWorkSessionOptions?
     @State private var showArchived = false
+    @State private var archivedTotalCount: Int?
+    @State private var recentArchived: [LAAWorkSession] = []
+    @State private var showRecentArchived = false
+    @State private var loadingRecentArchived = false
     @State private var archivePrompt: LAAWorkArchivePrompt?
     @State private var showLauncher = false
     @State private var opened: LAAWorkSession?
@@ -67,7 +71,7 @@ struct LAAWorkSessionsSection: View {
         }
         .navigationDestination(item: $linkedSessionID) { id in
             LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts,
-                                 seed: sessions.first { $0.id == id })
+                                 seed: sessions.first { $0.id == id } ?? recentArchived.first { $0.id == id })
         }
         .onChange(of: createID, initial: true) { _, value in
             guard value > 0 else { return }; showLauncher = true; onCreateConsumed()
@@ -104,6 +108,13 @@ struct LAAWorkSessionsSection: View {
                 let cachedProjects = LAAWorkSessionCache.read([LAAWorkProject].self, store: drafts, device: bridge.deviceID, target: "projects:list") ?? []
                 if !cachedProjects.isEmpty { projects = cachedProjects }
             }
+            if archivedTotalCount == nil {
+                archivedTotalCount = LAAWorkSessionCache.read(Int.self, store: drafts, device: bridge.deviceID, target: LAAWorkRecentArchive.countCacheTarget)
+            }
+            if recentArchived.isEmpty {
+                let cachedRecent = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: LAAWorkRecentArchive.cacheTarget) ?? []
+                if !cachedRecent.isEmpty { recentArchived = LAAWorkRecentArchive.bounded(cachedRecent) }
+            }
             guard shouldPoll else { return }
             if !sessions.isEmpty {
                 LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: showArchived)
@@ -132,30 +143,8 @@ struct LAAWorkSessionsSection: View {
     }
 
     private var listBody: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x4) {
-            // The list's view is one pulldown labelled with the current
-            // choice, the same control the Tasks list starts with.
-            LAAWorkListPicker(title: viewTitle, identifier: "work.sessions.menu") {
-                LAAWorkPickerItem(title: LAACopy.WorkTab.newest, selected: !projectOrder && !showArchived) {
-                    projectOrder = false
-                    if showArchived { showArchived = false; Task { await load() } }
-                }
-                LAAWorkPickerItem(title: LAACopy.WorkTab.byProject, selected: projectOrder && !showArchived,
-                                  identifier: "work.sessions.byProject") {
-                    projectOrder = true
-                    if showArchived { showArchived = false; Task { await load() } }
-                }
-                Divider()
-                LAAWorkPickerItem(title: LAACopy.WorkTab.archived, selected: showArchived,
-                                  identifier: "work.sessions.archiveToggle") {
-                    showArchived.toggle(); Task { await load() }
-                }
-            }
-            // Only running Sessions are 実行中; the rest wait (BUS-508).
-            if !showArchived && hasLoaded {
-                LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: sessions))
-                LAAWorkReviewer(tally: LAAWorkReviewerTally(sessions: sessions))
-            }
+        VStack(alignment: .leading, spacing: LAASpace.s12) {
+            sessionsHeader
             if let failure { LAAWorkFailure(text: failure) { Task { await load() } } }
             if engineDown && failure == nil { LAAWorkEngineDownLine() }
             if loading && !hasLoaded && sessions.isEmpty { LAALoadingDots() }
@@ -207,7 +196,116 @@ struct LAAWorkSessionsSection: View {
                           shown(sections.recent), children)
                 }
             }
+            if !showArchived && !searching,
+               let totalArchived = LAAWorkRecentArchive.resolvedTotal(reported: archivedTotalCount, loadedCount: recentArchived.count),
+               totalArchived > 0 {
+                recentArchivedDisclosure(total: totalArchived)
+            }
         }
+    }
+
+    private var sessionsHeader: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s2) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: LAASpace.s8) {
+                    viewPicker
+                    Spacer(minLength: LAASpace.s8)
+                    headerStatusTrailing
+                }
+                VStack(alignment: .leading, spacing: LAASpace.s4) {
+                    viewPicker
+                    headerStatusTrailing
+                }
+            }
+            if !showArchived && hasLoaded {
+                LAAWorkReviewer(tally: LAAWorkReviewerTally(sessions: sessions), compact: true)
+            }
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+        }
+    }
+
+    private var viewPicker: some View {
+        // The list's view is one pulldown labelled with the current
+        // choice, the same control the Tasks list starts with.
+        LAAWorkListPicker(title: viewTitle, identifier: "work.sessions.menu", compact: true) {
+            LAAWorkPickerItem(title: LAACopy.WorkTab.newest, selected: !projectOrder && !showArchived) {
+                projectOrder = false
+                if showArchived { showArchived = false; Task { await load() } }
+            }
+            LAAWorkPickerItem(title: LAACopy.WorkTab.byProject, selected: projectOrder && !showArchived,
+                              identifier: "work.sessions.byProject") {
+                projectOrder = true
+                if showArchived { showArchived = false; Task { await load() } }
+            }
+            Divider()
+            LAAWorkPickerItem(title: LAACopy.WorkTab.archivedMenuLabel(archivedTotalCount), selected: showArchived,
+                              identifier: "work.sessions.archiveToggle") {
+                showArchived.toggle(); Task { await load() }
+            }
+        }
+    }
+
+    @ViewBuilder private var headerStatusTrailing: some View {
+        // Only running Sessions are 実行中; the rest wait (BUS-508).
+        if !showArchived && hasLoaded {
+            LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: sessions), compact: true)
+        } else if showArchived && hasLoaded,
+                  let total = LAAWorkRecentArchive.resolvedTotal(reported: archivedTotalCount, loadedCount: sessions.count) {
+            Text(verbatim: total.formatted())
+                .laaTextStyle(.secondary).monospacedDigit()
+                .foregroundStyle(LAAColor.secondaryText)
+                .accessibilityIdentifier("work.sessions.archivedTotal")
+        }
+    }
+
+    private func recentArchivedDisclosure(total: Int) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+            Button {
+                let willExpand = !showRecentArchived
+                withAnimation(.snappy) { showRecentArchived = willExpand }
+                if willExpand { Task { await loadRecentArchived() } }
+            } label: {
+                HStack(spacing: LAASpace.s8) {
+                    Text(verbatim: LAACopy.WorkTab.archived)
+                        .laaTextStyle(.section)
+                        .foregroundStyle(LAAColor.text)
+                    Text(verbatim: total.formatted())
+                        .laaTextStyle(.secondary).monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .accessibilityIdentifier("work.sessions.archivedTotal")
+                    Spacer(minLength: LAASpace.s4)
+                    if showRecentArchived && !recentArchived.isEmpty {
+                        Text(verbatim: LAACopy.WorkTab.recentArchivedLimit(recentArchived.count))
+                            .laaTextStyle(.note).monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                    }
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .rotationEffect(.degrees(showRecentArchived ? 0 : -90))
+                        .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(Text(verbatim: showRecentArchived ? LAACopy.WorkProject.expandedValue : LAACopy.WorkProject.collapsedValue))
+            .accessibilityHint(Text(verbatim: showRecentArchived ? LAACopy.WorkProject.collapseHint : LAACopy.WorkProject.expandHint))
+            .accessibilityIdentifier("work.sessions.archivedDisclosure")
+
+            if showRecentArchived {
+                if loadingRecentArchived && recentArchived.isEmpty {
+                    LAALoadingDots()
+                } else if !recentArchived.isEmpty {
+                    group("", headingID: "", recentArchived, [:])
+                } else {
+                    Text(verbatim: LAACopy.WorkProject.noArchived)
+                        .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                }
+            }
+        }
+        .padding(.top, LAASpace.s4)
     }
 
     /// A search shows every match, so a child it found is not left folded away.
@@ -319,11 +417,16 @@ struct LAAWorkSessionsSection: View {
         loading = true
         defer { loading = false; hasLoaded = true }
         do {
-            let query = archived ? [URLQueryItem(name: "archived", value: "only")] : []
             let sessionTag = sessions.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: sessionsTarget)
             let projectTag = projects.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: projectsTarget)
-            async let page: LAAConditionalPageResult<LAAWorkSession> = LAAWorkPaging.pagesConditional(
-                bridge, "/v1/sessions", query: query, ifNoneMatch: sessionTag)
+            async let page: LAAConditionalSessionPageResult<LAAWorkSession> = archived
+                ? LAAWorkPaging.singlePageConditional(
+                    bridge, "/v1/sessions",
+                    query: [URLQueryItem(name: "archived", value: "only"),
+                            URLQueryItem(name: "limit", value: String(LAAWorkRecentArchive.archivedViewLimit))],
+                    ifNoneMatch: sessionTag)
+                : LAAWorkPaging.pagesConditionalWithMeta(
+                    bridge, "/v1/sessions", query: [], ifNoneMatch: sessionTag)
             async let projectPage: LAAConditionalPageResult<LAAWorkProject> = LAAWorkPaging.pagesConditional(
                 bridge, "/v1/projects", ifNoneMatch: projectTag)
             let (read, loadedProjectsResult) = try await (page, projectPage)
@@ -342,18 +445,25 @@ struct LAAWorkSessionsSection: View {
             switch read {
             case .unchanged(let tag):
                 if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: sessionsTarget) }
-            case .updated(let loaded, let down, let tag):
+            case .updated(let loaded, let down, let tag, let total, let archivedTotal, _):
                 engineDown = down
                 // An older Bridge ignores the filters: keep worktree and archived rows out here too.
                 let visible = loaded.filter { $0.isArchived == archived }
                 let nextSessions = archived ? visible : LAAWorkSessionScope.default(visible, projects: effectiveProjects)
                 if nextSessions != sessions { sessions = nextSessions }
+                if let reportedArchived = archived ? (total ?? archivedTotal) : archivedTotal {
+                    if archivedTotalCount != reportedArchived { archivedTotalCount = reportedArchived }
+                    LAAWorkSessionCache.save(reportedArchived, store: drafts, device: bridge.deviceID, target: LAAWorkRecentArchive.countCacheTarget)
+                }
                 LAAWorkSessionCache.save(nextSessions, store: drafts, device: bridge.deviceID, target: sessionsTarget)
                 LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: sessionsTarget)
                 LAAPerfSignpost.shared.attach(bridge: bridge)
                 LAAWorkPrefetcher.shared.prefetch(sessions: nextSessions, bridge: bridge, drafts: drafts, archived: archived)
             }
             failure = nil
+            if !archived && showRecentArchived {
+                await loadRecentArchived()
+            }
         } catch is CancellationError {
             return
         } catch let error as LAABridgeError {
@@ -364,6 +474,43 @@ struct LAAWorkSessionsSection: View {
             failure = "Macからの応答を読み取れませんでした。"
         }
         if options == nil { options = try? await bridge.read("/v1/session-options") }
+    }
+
+    /// Loads only the most recent ~10 archived sessions on demand without fetching all historical rows.
+    @MainActor private func loadRecentArchived() async {
+        guard bridge.status == .paired else { return }
+        let target = LAAWorkRecentArchive.cacheTarget
+        if recentArchived.isEmpty {
+            let cached = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: target) ?? []
+            if !cached.isEmpty { recentArchived = LAAWorkRecentArchive.bounded(cached) }
+        }
+        let tag = recentArchived.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: target)
+        loadingRecentArchived = true
+        defer { loadingRecentArchived = false }
+        do {
+            let result: LAAConditionalSessionPageResult<LAAWorkSession> = try await LAAWorkPaging.singlePageConditional(
+                bridge, "/v1/sessions",
+                query: [URLQueryItem(name: "archived", value: "only"),
+                        URLQueryItem(name: "limit", value: String(LAAWorkRecentArchive.recentLimit))],
+                ifNoneMatch: tag
+            )
+            guard !Task.isCancelled else { return }
+            switch result {
+            case .unchanged(let newTag):
+                if let newTag { LAAWorkSessionCache.saveETag(newTag, store: drafts, device: bridge.deviceID, target: target) }
+            case .updated(let loaded, _, let newTag, let total, let archivedTotal, _):
+                let bounded = LAAWorkRecentArchive.bounded(loaded)
+                if bounded != recentArchived { recentArchived = bounded }
+                LAAWorkSessionCache.save(bounded, store: drafts, device: bridge.deviceID, target: target)
+                LAAWorkSessionCache.saveETag(newTag, store: drafts, device: bridge.deviceID, target: target)
+                if let count = total ?? archivedTotal {
+                    if archivedTotalCount != count { archivedTotalCount = count }
+                    LAAWorkSessionCache.save(count, store: drafts, device: bridge.deviceID, target: LAAWorkRecentArchive.countCacheTarget)
+                }
+            }
+        } catch {
+            // Keep any cached recent archived rows intact on transient errors.
+        }
     }
 
     @MainActor private func archiveProject(_ project: LAAWorkProject) async {
@@ -403,10 +550,16 @@ struct LAAWorkSessionsSection: View {
             withAnimation(.snappy) {
                 if updated.isArchived != showArchived { sessions.removeAll { $0.id == updated.id } }
                 else if let index = sessions.firstIndex(where: { $0.id == updated.id }) { sessions[index] = updated }
+                if !updated.isArchived {
+                    recentArchived.removeAll { $0.id == updated.id }
+                }
             }
             failure = nil
             // Archiving takes the children along.
-            if archived != nil { await load() }
+            if archived != nil {
+                await load()
+                if showRecentArchived { await loadRecentArchived() }
+            }
         } catch let error as LAABridgeHTTPError {
             // If a session or descendant was pinned on another device since the
             // list loaded, ask once to confirm unpinning and archiving atomically.
@@ -922,6 +1075,92 @@ enum LAAWorkPaging {
         }
         guard cursor == nil else { throw LAABridgeError.invalidResponse }
         return .updated(items: all, engineDown: engineDown, etag: nil)
+    }
+
+    /// Conditional full-list fetch preserving Bridge page-level count metadata (`total` and `archivedTotal`).
+    @MainActor static func pagesConditionalWithMeta<T: Decodable>(
+        _ bridge: LAABridgeSession,
+        _ path: String,
+        query: [URLQueryItem] = [],
+        ifNoneMatch: String?
+    ) async throws -> LAAConditionalSessionPageResult<T> {
+        let firstPath = LAAWorkPresentation.path(path, query: query)
+        let firstResponse: LAABridgeResponse<LAAWorkPage<T>>
+        do {
+            firstResponse = try await bridge.request(method: "GET", path: firstPath, ifNoneMatch: ifNoneMatch)
+        } catch let error as LAABridgeHTTPError where error.status == 304 && ifNoneMatch != nil {
+            return .unchanged(etag: error.currentETag ?? ifNoneMatch)
+        } catch let error as LAABridgeHTTPError {
+            throw error.legacyError
+        }
+        let firstPage = firstResponse.data
+        var all = firstPage.items
+        var engineDown = firstPage.engine?.available == false
+        var cursor = firstPage.nextCursor
+        let total = firstPage.total
+        let archivedTotal = firstPage.archivedTotal
+        guard cursor != nil else {
+            return .updated(items: all, engineDown: engineDown, etag: firstResponse.etag,
+                            total: total, archivedTotal: archivedTotal, hasMore: false)
+        }
+        var seen = Set<String>()
+        if let firstCursor = cursor { seen.insert(firstCursor) }
+        while let nextCursor = cursor, seen.count < 50 {
+            let items = query + [URLQueryItem(name: "cursor", value: nextCursor)]
+            let page: LAAWorkPage<T> = try await bridge.read(LAAWorkPresentation.path(path, query: items))
+            all.append(contentsOf: page.items)
+            if page.engine?.available == false { engineDown = true }
+            cursor = page.nextCursor
+            if let cursor, !seen.insert(cursor).inserted { throw LAABridgeError.invalidResponse }
+        }
+        guard cursor == nil else { throw LAABridgeError.invalidResponse }
+        return .updated(items: all, engineDown: engineDown, etag: nil,
+                        total: total, archivedTotal: archivedTotal, hasMore: false)
+    }
+
+    /// Single-page conditional fetch that never follows `nextCursor` (for bounded recent-10 archive reads).
+    @MainActor static func singlePageConditional<T: Decodable>(
+        _ bridge: LAABridgeSession,
+        _ path: String,
+        query: [URLQueryItem] = [],
+        ifNoneMatch: String?
+    ) async throws -> LAAConditionalSessionPageResult<T> {
+        let firstPath = LAAWorkPresentation.path(path, query: query)
+        let firstResponse: LAABridgeResponse<LAAWorkPage<T>>
+        do {
+            firstResponse = try await bridge.request(method: "GET", path: firstPath, ifNoneMatch: ifNoneMatch)
+        } catch let error as LAABridgeHTTPError where error.status == 304 && ifNoneMatch != nil {
+            return .unchanged(etag: error.currentETag ?? ifNoneMatch)
+        } catch let error as LAABridgeHTTPError {
+            throw error.legacyError
+        }
+        let page = firstResponse.data
+        return .updated(
+            items: page.items,
+            engineDown: page.engine?.available == false,
+            etag: firstResponse.etag,
+            total: page.total,
+            archivedTotal: page.archivedTotal,
+            hasMore: page.nextCursor != nil
+        )
+    }
+}
+
+/// Bounded recent-archive helpers shared by iPhone (`LAAWorkSessionsSection`)
+/// and Mac (`LAAWorkDesktopSessionsView`).
+enum LAAWorkRecentArchive {
+    static let recentLimit = 10
+    static let archivedViewLimit = 50
+    static let cacheTarget = "archived:recent10"
+    static let countCacheTarget = "archived:total"
+
+    static func bounded(_ rows: [LAAWorkSession]) -> [LAAWorkSession] {
+        Array(rows.filter(\.isArchived).prefix(recentLimit))
+    }
+
+    static func resolvedTotal(reported: Int?, loadedCount: Int) -> Int? {
+        if let reported { return max(0, reported) }
+        return loadedCount > 0 ? loadedCount : nil
     }
 }
 

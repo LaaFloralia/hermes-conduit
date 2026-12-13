@@ -84,6 +84,13 @@ extension LAACopy {
         static let unarchive = "Restore"
         static let showArchive = "Archived"
         static let backToRecent = "Recent"
+        static func archivedMenuLabel(_ count: Int?) -> String {
+            guard let count, count > 0 else { return archived }
+            return "\(archived) (\(count.formatted()))"
+        }
+        static func recentArchivedLimit(_ count: Int) -> String {
+            "Latest \(count)"
+        }
     }
 
     /// A project's detail: its requirements, Monet's note and its sessions.

@@ -54,6 +54,13 @@ enum LAAConditionalPageResult<Item> {
     case updated(items: [Item], engineDown: Bool, etag: String?)
 }
 
+/// Conditional GET result carrying page-level count metadata (`total` and
+/// `archivedTotal`) without forcing callers to paginate historical rows.
+enum LAAConditionalSessionPageResult<Item> {
+    case unchanged(etag: String?)
+    case updated(items: [Item], engineDown: Bool, etag: String?, total: Int?, archivedTotal: Int?, hasMore: Bool)
+}
+
 /// Pure SWR + ETag reconciliation helper shared across Work lists and unit tests
 /// (req_3ac6c391f91f): a 304 Not Modified leaves cached state untouched with zero
 /// JSON decoding or UI mutation; a 200 updates and persists both data and ETag;
