@@ -187,6 +187,15 @@ struct LAAUltraAccountStatus: Codable, Hashable {
     let weekly: MeterWindow?
     let preLimitReached: Bool
 
+    /// Two queue classes, not a percentage or a claim about remaining quota.
+    var queuePriority: Int? {
+        switch priority {
+        case "interactive": 2
+        case "batch": 1
+        default: nil
+        }
+    }
+
     var compactBadgeText: String? {
         guard let pct = fiveHour?.usedPercent else { return nil }
         return "Ultra1 5h \(pct)%"
@@ -428,6 +437,59 @@ final class LAAChatProjectStore {
     private var revision: UInt64 = 0
     private var sends: Set<String> = []
     private var drafts: [String: String] = [:]
+    private var desired: [String: LAAProjectSelection] = [:]
+    private var chatEfforts: [String: LAAChatProject.ThinkingLevel] = [:]
+    private(set) var selectionErrors: [String: String] = [:]
+
+    func selection(for project: LAAChatProject) -> LAAProjectSelection {
+        if let pending = desired[project.id] { return pending }
+        var value = LAAProjectSelection(self.project(id: project.id) ?? project)
+        if value.surface == .task, let effort = chatEfforts[project.id] { value.thinking = effort }
+        return value
+    }
+
+    /// List, detail and editor reflect the same optimistic choice. The cache is
+    /// still written only from confirmed Bridge replies, never speculative edits.
+    var displayedProjects: [LAAChatProject] {
+        guard !desired.isEmpty else { return projects }
+        return projects.map { project in
+            guard let value = desired[project.id] else { return project }
+            var row = project
+            row.surface = value.surface
+            row.model = value.model
+            row.thinking = value.wireEffort
+            row.autoRoute = value.automatic
+            return row
+        }
+    }
+
+    func isSavingSelection(_ id: String) -> Bool { desired[id] != nil }
+    func clearSelectionError(_ id: String) { selectionErrors[id] = nil }
+
+    /// Serialize PATCH per project. Coalesce rapid taps without disabling the next
+    /// selector. The writer belongs to the store, not the transient menu or sheet.
+    func select(_ value: LAAProjectSelection, for id: String) {
+        guard let current = project(id: id), !isSending(id), current.pendingTurn?.isActive != true,
+              selection(for: current) != value else { return }
+        let writing = desired[id] != nil
+        desired[id] = value
+        selectionErrors[id] = nil
+        guard !writing else { return }
+        Task {
+            while let next = desired[id] {
+                do {
+                    let saved = try await update(id: id, surface: next.surface, model: next.model,
+                                                 thinking: next.wireEffort, autoRoute: next.automatic)
+                    guard next.matches(saved) else { throw LAAChatProjectError.server(LAAProjectSelection.unconfirmed) }
+                    chatEfforts[id] = next.thinking
+                } catch {
+                    // A stale failure must not revert a more recent visible choice.
+                    if desired[id] == next { selectionErrors[id] = error.localizedDescription }
+                }
+                if desired[id] == next { desired[id] = nil }
+            }
+        }
+    }
 
     func draft(for id: String) -> String { drafts[id] ?? "" }
     func setDraft(_ text: String, for id: String) { drafts[id] = text.isEmpty ? nil : text }
@@ -516,6 +578,8 @@ final class LAAChatProjectStore {
         try await transport.delete(id: id)
         revision &+= 1
         drafts[id] = nil
+        chatEfforts[id] = nil
+        selectionErrors[id] = nil
         projects.removeAll { $0.id == id }
         saveCache()
     }
@@ -524,7 +588,7 @@ final class LAAChatProjectStore {
     func sendMessage(id: String, text: String, surface: LAAChatProject.Surface,
                      model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool = false) async throws -> LAAChatProject {
         guard let transport else { throw LAAChatProjectError.offline }
-        guard project(id: id)?.pendingTurn == nil, sends.insert(id).inserted else {
+        guard !isSavingSelection(id), project(id: id)?.pendingTurn == nil, sends.insert(id).inserted else {
             throw LAAChatProjectError.server("送信中です。")
         }
         defer { sends.remove(id) }

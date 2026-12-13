@@ -13,6 +13,68 @@ final class LAAOwnerCollapsibleTextTests: XCTestCase {
 
     private let sampleShortJapanese = "了解です。そのまま進めてください。"
 
+    func testPicturesParticipateInDisclosureEvenWithoutProse() {
+        for long in [false, true] {
+            for count in [0, 1, 4] {
+                let inline = !long && count == 0
+                for open in [false, true, false] {
+                    XCTAssertEqual(LAAOwnerMessageCollapse.presentation(longText: long, imageCount: count, expanded: open),
+                                   inline ? .inline : (open ? .expanded : .collapsed))
+                }
+            }
+        }
+    }
+
+    func testAllStaffAndDirectPictureDisclosureSnapshots() throws {
+        let suite = "owner-picture-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults, loadSavedConnection: false, clearSessionPresentationCache: {},
+                             sessionPresentationCache: SessionPresentationCache(defaults: defaults))
+        let refs = (1...4).map { "@file:/fixture/example-\($0).png" }.joined(separator: "\n")
+        let parsed = GroupMessageParts(refs)
+        XCTAssertEqual(parsed.files.filter { $0.kind == .image }.count, 4)
+        for (kind, text) in [("only", ""), ("short", "Compare"), ("long", sampleLongJapanese)] {
+            let message = ChatMessage(id: "direct", role: .user, content: text, timestamp: "1", attachments: parsed.files)
+            XCTAssertEqual(LAAEmployeeChatPreview.renderable([message]).map(\.id), [message.id])
+            for room in [false, true] {
+                let id = room ? "all-staff" : message.id
+                let key = LAAOwnerMessageCollapse.disclosureKey(for: id)
+                let disclosure = ChatRowDisclosure()
+                var heights: [CGFloat] = []
+                for (step, open) in [false, true, false].enumerated() {
+                    disclosure.willToggle(key, to: open)
+                    let content = Group {
+                        if room {
+                            GroupUserBubble(text: refs + "\n" + text, members: [], timestamp: nil,
+                                            disclosureID: id) { EmptyView() }
+                        } else {
+                            UserMessageContent(message: message, gatewayResolver: nil,
+                                               sizeCategory: .large, chatTextSize: .default)
+                        }
+                    }
+                    .frame(width: 350).fixedSize(horizontal: false, vertical: true)
+                    .environment(\.chatRowDisclosure, disclosure).environmentObject(state)
+                    let host = UIHostingController(rootView: content)
+                    let fit = host.sizeThatFits(in: CGSize(width: 350, height: 4000))
+                    heights.append(fit.height)
+                    host.view.frame = CGRect(origin: .zero, size: fit)
+                    host.view.layoutIfNeeded()
+                    let image = UIGraphicsImageRenderer(size: fit).image { ctx in host.view.layer.render(in: ctx.cgContext) }
+                    let shot = XCTAttachment(image: image)
+                    shot.name = "\(id)-pictures-\(kind)-\(step)"
+                    shot.lifetime = .keepAlways
+                    add(shot)
+                }
+                XCTAssertEqual(heights[0], heights[2], accuracy: 1)
+                XCTAssertLessThan(heights[0], 150, "No photo or loading row can leak out of the summary")
+                XCTAssertGreaterThan(heights[1], heights[0] + 80, "Expanding must build the four picture rows")
+                XCTAssertEqual(message.attachments, parsed.files)
+                XCTAssertEqual(message.content, text)
+            }
+        }
+    }
+
     func testShortOneAndTwoLineMessagesDoNotCollapse() {
         let font = ChatTypography.font(for: .body, appearance: LAAReadingStyle.reading(.default))
         let width: CGFloat = 260

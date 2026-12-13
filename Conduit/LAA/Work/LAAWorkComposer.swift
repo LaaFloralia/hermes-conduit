@@ -125,7 +125,9 @@ struct LAAWorkComposer: View {
     private var field: some View {
         ZStack(alignment: .topLeading) {
             if text.isEmpty {
-                Text(verbatim: placeholder).foregroundStyle(LAAColor.secondaryText)
+                Text(verbatim: placeholder)
+                    .font(Font(ChatTypography.inputFont(for: nil, size: ChatTypography.inputSize(rawValue: inputSize))))
+                    .foregroundStyle(LAAColor.secondaryText)
                     .padding(.horizontal, LAASpacing.x2).padding(.vertical, LAASpacing.x2).allowsHitTesting(false)
             }
             ComposerPasteTextView(

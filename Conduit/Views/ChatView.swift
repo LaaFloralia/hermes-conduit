@@ -2179,32 +2179,19 @@ struct SteerMessageContent: View, Equatable {
                 .foregroundStyle(.conduitAura)
                 .frame(height: bodyLineHeight)
                 .accessibilityHidden(true)
-            if let reply {
-                VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let reply {
                     ReplyReferenceQuoteCard(quote: reply.quote, onAccentSurface: false,
                                             authorName: reply.isOwnMessage ? AppLocalization.string("You") : nil)
-#if LAA_BUILD
-                    LAAOwnerCollapsibleText(
-                        text: reply.message,
-                        disclosureID: "steer:\(message.id)",
-                        foregroundStyle: LAAColor.text,
-                        accessibilityPrefix: "chat.message.steer"
-                    )
-#else
-                    OwnerVerbatimText(text: reply.message)
-#endif
                 }
-            } else {
-                // A steer is the owner's words: shown exactly as sent.
 #if LAA_BUILD
-                LAAOwnerCollapsibleText(
-                    text: message.content,
-                    disclosureID: "steer:\(message.id)",
-                    foregroundStyle: LAAColor.text,
-                    accessibilityPrefix: "chat.message.steer"
-                )
+                LAAOwnerCollapsibleText(text: reply?.message ?? message.content,
+                                        disclosureID: "steer:\(message.id)", accessibilityPrefix: "chat.message.steer",
+                                        imageCount: message.ownerImageCount) {
+                    SteerAttachments(attachments: message.attachments)
+                }
 #else
-                OwnerVerbatimText(text: message.content)
+                OwnerVerbatimText(text: reply?.message ?? message.content)
 #endif
             }
         }
@@ -2219,8 +2206,41 @@ struct SteerMessageContent: View, Equatable {
                 .strokeBorder(Color.conduitAura.opacity(0.32), lineWidth: 1)
         }
         .textSelection(.enabled)
+#if LAA_BUILD
+        .accessibilityElement(children: .contain)
+#else
         .accessibilityElement(children: .combine)
         .accessibilityLabel(AppLocalization.string("Steered: \(reply?.message ?? message.content)"))
+#endif
+    }
+}
+
+#if LAA_BUILD
+private extension ChatMessage {
+    var ownerImageCount: Int { attachments?.count(where: { $0.kind == .image }) ?? 0 }
+}
+
+private struct SteerAttachments: View {
+    let attachments: [Attachment]?
+    @Environment(\.gatewayMediaFiles) private var resolver
+
+    var body: some View { UserAttachments(attachments: attachments, gatewayResolver: resolver) }
+}
+#endif
+
+private struct UserAttachments: View {
+    let attachments: [Attachment]?
+    let gatewayResolver: GatewayMediaDataURLResolver?
+
+    var body: some View {
+        ForEach(attachments ?? []) { attachment in
+            if attachment.kind == .image {
+                UserImageAttachmentPreview(attachment: attachment, gatewayResolver: gatewayResolver)
+                    .accessibilityIdentifier("chat.message.user.image")
+            } else {
+                UserDocumentAttachmentChip(attachment: attachment, gatewayResolver: gatewayResolver)
+            }
+        }
     }
 }
 
@@ -2269,16 +2289,8 @@ struct UserMessageContent: View, Equatable {
     static var ink: Color { .white }
 #endif
 
-    @ViewBuilder private var attachmentViews: some View {
-        if let attachments = message.attachments {
-            ForEach(attachments) { attachment in
-                if attachment.kind == .image {
-                    UserImageAttachmentPreview(attachment: attachment, gatewayResolver: gatewayResolver)
-                } else {
-                    UserDocumentAttachmentChip(attachment: attachment, gatewayResolver: gatewayResolver)
-                }
-            }
-        }
+    private var attachmentViews: some View {
+        UserAttachments(attachments: message.attachments, gatewayResolver: gatewayResolver)
     }
 
     var body: some View {
@@ -2294,20 +2306,23 @@ struct UserMessageContent: View, Equatable {
                                         authorName: reply.isOwnMessage ? AppLocalization.string("You") : nil)
             }
 
+#if LAA_BUILD
+            if let voice {
+                LAAOwnerCollapsiblePlainText(text: voice.transcript, disclosureID: "voice:\(message.id)",
+                                             foregroundStyle: Self.ink, imageCount: message.ownerImageCount) {
+                    attachmentViews
+                }
+            } else {
+                LAAOwnerCollapsibleText(text: text.allSatisfy(\.isWhitespace) ? "" : text,
+                                        disclosureID: message.id, foregroundStyle: Self.ink,
+                                        imageCount: message.ownerImageCount) {
+                    attachmentViews
+                }
+            }
+#else
             if let voice {
                 attachmentViews
                 if !voice.transcript.isEmpty {
-#if LAA_BUILD
-                    LAAOwnerCollapsiblePlainText(
-                        text: voice.transcript,
-                        disclosureID: "voice:\(message.id)",
-                        font: .subheadline,
-                        textStyle: .subheadline,
-                        foregroundStyle: Self.onAccent ? LAAColor.ownBubbleText : Self.ink,
-                        accessibilityPrefix: "chat.message.user"
-                    )
-                    .accessibilityLabel(AppLocalization.string("Transcript: \(voice.transcript)"))
-#else
                     HugsIdealWidth {
                         Text(verbatim: voice.transcript)
                             .font(.subheadline)
@@ -2315,34 +2330,15 @@ struct UserMessageContent: View, Equatable {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .accessibilityLabel(AppLocalization.string("Transcript: \(voice.transcript)"))
-#endif
                 }
             } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                // The text fills the column for its own layout; a sent
-                // bubble fits a short message instead.
-                // The owner's words exactly as sent: every line break and
-                // blank line stays (owner, 2026-11-28). In Hortensia, long
-                // sent messages default to a 1–2 line collapsed preview while
-                // full text remains intact in storage, copy, search, and APIs.
-#if LAA_BUILD
-                LAAOwnerCollapsibleText(
-                    text: text,
-                    disclosureID: message.id,
-                    foregroundStyle: Self.onAccent ? .white : Self.ink,
-                    usesAccentSurface: Self.onAccent,
-                    accessibilityPrefix: "chat.message.user"
-                )
-#else
                 HugsIdealWidth {
                     OwnerVerbatimText(text: text, foregroundStyle: Self.onAccent ? .white : Self.ink,
                                       usesAccentSurface: Self.onAccent)
                 }
+            }
+            if voice == nil { attachmentViews }
 #endif
-            }
-
-            if voice == nil {
-                attachmentViews
-            }
         }
 #if LAA_BUILD
         // The owner's soft `wash` bubble (LAATranscript), ink on it.
@@ -2419,10 +2415,12 @@ struct HugsIdealWidth: Layout {
     }
 }
 
-private struct UserImageAttachmentPreview: View {
+struct UserImageAttachmentPreview: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
     let attachment: Attachment
     let gatewayResolver: GatewayMediaDataURLResolver?
+    /// Paths parsed from a room's remote @file: envelope are not local file grants.
+    var remoteOnly = false
     @State private var gatewayImage: UIImage?
     /// The cache key `gatewayImage` was loaded for, so a reused view never
     /// shows the picture it held before.
@@ -2512,7 +2510,7 @@ private struct UserImageAttachmentPreview: View {
 
     private var localFileURL: URL? {
         // A picture known only by its place inside its message has no path.
-        guard !attachment.uri.isEmpty else { return nil }
+        guard !remoteOnly, !attachment.uri.isEmpty else { return nil }
         if let url = URL(string: attachment.uri), url.isFileURL { return url }
         let url = URL(fileURLWithPath: attachment.uri)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil

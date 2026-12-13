@@ -44,7 +44,8 @@ final class LAAEmployeeChatPreview: ObservableObject {
             switch message.role {
             case .user, .assistant, .partial:
                 return LAAChatVisibility.shows(message)
-                    && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && (!message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || (message.role == .user && message.attachments?.isEmpty == false))
             default:
                 return false
             }

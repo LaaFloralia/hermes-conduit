@@ -636,6 +636,8 @@ struct LAAEffortCapsule: View {
     var changing = false
     /// The model's colour and strength, so the pair wears one look (LAASelectionStyle).
     var tone: LAAVeinTone = .stone
+    /// A shorter, provider-specific scale can span the same visual range.
+    var visualStep: LAASelectionStep? = nil
     /// In place of 不明 (LAAModelEffortPickers.placeholder).
     var placeholder: String? = nil
     /// False for a fixed effort shown as a value (no menu behind it).
@@ -684,7 +686,7 @@ struct LAAEffortCapsule: View {
         .padding(.leading, LAASpacing.x3).padding(.trailing, LAASpacing.x3)
         .frame(minHeight: LAAPickerMetrics.height)
         .contentShape(Capsule())
-        .laaGlassSelection(step: current ? LAAEffort.step(ranked) : .plain, tone: tone,
+        .laaGlassSelection(step: current ? (visualStep ?? LAAEffort.step(ranked)) : .plain, tone: tone,
                            seed: LAAMarble.seed(ranked), motion: motion,
                            cornerRadius: LAAPickerMetrics.radius)
     }

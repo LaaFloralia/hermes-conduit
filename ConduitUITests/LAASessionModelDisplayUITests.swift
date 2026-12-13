@@ -227,8 +227,13 @@ final class LAASessionModelDisplayUITests: XCTestCase {
         field.typeText("この画像も参考にしてください。")
         app.buttons["work.composer.send"].tap()
         XCTAssertTrue(any("work.session.echo", app).waitForExistence(timeout: 10))
+        let echoToggle = app.buttons["work.message.echo.toggle"].firstMatch
+        XCTAssertTrue(echoToggle.waitForExistence(timeout: 5))
+        XCTAssertTrue(echoToggle.label.contains("画像 1枚"))
+        XCTAssertFalse(any("work.session.echo.image", app).exists)
+        echoToggle.tap()
         XCTAssertTrue(app.staticTexts["この画像も参考にしてください。"].firstMatch.exists)
-        XCTAssertTrue(any("work.session.echo.image", app).exists, "the held message keeps its picture")
+        XCTAssertTrue(any("work.session.echo.image", app).waitForExistence(timeout: 5), "the held message keeps its picture")
         let sentState = fixture("/state")?["followUps"] as? [[String: Any]] ?? []
         XCTAssertEqual(sentState.last?["images"] as? Int, 1, "the picture was sent with the message")
         Thread.sleep(forTimeInterval: 1)

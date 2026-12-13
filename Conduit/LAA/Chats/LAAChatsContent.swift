@@ -391,7 +391,7 @@ struct LAAChatsContent: View {
                     .accessibilityIdentifier("laa.chatProject.new")
                 }
             }
-            if let ultra1Status, selection?.projectID == nil {
+            if let ultra1Status {
                 LAAChatProjectUsage(status: ultra1Status)
             }
             if filteredProjects.isEmpty {
@@ -428,10 +428,12 @@ struct LAAChatsContent: View {
                         .laaTextStyle(.rowTitle)
                         .foregroundStyle(LAAColor.text)
                         .lineLimit(1)
-                    Text(verbatim: project.modeSummary)
-                        .laaTextStyle(.note)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
+                    if project.previewText != project.modeSummary {
+                        Text(verbatim: project.modeSummary)
+                            .laaTextStyle(.note)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .lineLimit(1)
+                    }
                     Spacer(minLength: 0)
                     if project.pendingTurn?.isActive == true {
                         LAALoadingDots()

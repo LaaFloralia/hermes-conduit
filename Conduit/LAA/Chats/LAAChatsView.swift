@@ -205,7 +205,7 @@ struct LAAChatsView: View {
         }, deleteGroup: { group in
             guard !deletingGroup, group.deletable else { return }
             deletion = group
-        }, projects: projectStore.projects, ultra1Status: projectStore.ultra1, openProject: { project in
+        }, projects: projectStore.displayedProjects, ultra1Status: projectStore.ultra1, openProject: { project in
             if let onOpenProject {
                 onOpenProject(project)
             } else {

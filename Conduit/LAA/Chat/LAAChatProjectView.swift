@@ -19,9 +19,7 @@ struct LAAChatProjectView: View {
     var store: LAAChatProjectStore
 
     private var draft: String { store.draft(for: projectID) }
-    @State private var automatic = false
-    @State private var savingMode = false
-    @State private var controlsEdited = false
+    private var savingMode: Bool { store.isSavingSelection(projectID) }
     @State private var composerRevision: UInt64 = 0
     @State private var dismissFocusRequest = 0
     @State private var sending = false
@@ -32,9 +30,17 @@ struct LAAChatProjectView: View {
     @State private var editing = false
     @State private var confirmDelete = false
 
-    @State private var selectedSurface: LAAChatProject.Surface = .chat
-    @State private var selectedModel: LAAChatProject.Model = .carbon
-    @State private var selectedThinking: LAAChatProject.ThinkingLevel = .high
+    @Environment(\.sizeCategory) private var sizeCategory
+    @AppStorage(ChatTypography.preferenceKey) private var responseSize = ChatTypography.defaultSize.rawValue
+    @AppStorage(ChatTypography.inputPreferenceKey) private var inputSize = ChatTypography.defaultInputSize.rawValue
+
+    private var reading: ChatTextAppearance {
+        LAAReadingStyle.reading(ChatTextAppearance(size: ChatTypography.resolve(rawValue: responseSize), style: .standard))
+    }
+
+    private var bodyFont: Font {
+        Font(ChatTypography.font(for: .body, appearance: reading, environmentCategory: sizeCategory))
+    }
 
     private var project: LAAChatProject? { store.project(id: projectID) }
     private var activePending: LAAChatProject.PendingTurn? { project?.pendingTurn }
@@ -70,9 +76,7 @@ struct LAAChatProjectView: View {
         .toolbar { toolbarItems }
         .sheet(isPresented: $editing) {
             if let project {
-                LAAChatProjectEditor(project: project, store: store) { updated in
-                    syncControls(from: updated)
-                }
+                LAAChatProjectEditor(project: project, store: store)
             }
         }
         .confirmationDialog(
@@ -87,10 +91,7 @@ struct LAAChatProjectView: View {
         }
         .task(id: projectID) {
             store.attach(bridge: bridge)
-            if let p = project { syncControls(from: p) }
-            if let fresh = await store.refreshProject(id: projectID), !controlsEdited, !Task.isCancelled {
-                syncControls(from: fresh)
-            }
+            await store.refreshProject(id: projectID)
         }
         .task(id: pendingPollTaskID) {
             guard shouldPoll, activePending?.isActive == true else { return }
@@ -108,6 +109,24 @@ struct LAAChatProjectView: View {
         if let project {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Menu {
+                        Picker(selection: $responseSize) {
+                            ForEach(ChatTextSize.allCases, id: \.rawValue) { size in
+                                Text(verbatim: size.displayName).tag(size.rawValue)
+                            }
+                        } label: { Text(verbatim: "メッセージ") }
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("laa.chatProject.textSize")
+                        Picker(selection: $inputSize) {
+                            ForEach(ChatTextSize.allCases, id: \.rawValue) { size in
+                                Text(verbatim: size.displayName).tag(size.rawValue)
+                            }
+                        } label: { Text(verbatim: "入力欄") }
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("laa.chatProject.inputSize")
+                    } label: {
+                        Label { Text(verbatim: "文字サイズ") } icon: { Image(systemName: "textformat.size") }
+                    }
                     Button {
                         editing = true
                     } label: {
@@ -164,16 +183,13 @@ struct LAAChatProjectView: View {
                 .disabled(project.pendingTurn?.isActive == true || sending || savingMode)
             Divider().overlay(LAAColor.separator)
             transcript(project)
-            if let bannerError {
-                errorBanner(bannerError)
-            }
-            LAAChatProjectControls(surface: $selectedSurface, model: $selectedModel,
-                                   thinking: $selectedThinking, automatic: $automatic) {
-                persistModeChange(project)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if let error = store.selectionErrors[projectID] ?? bannerError { errorBanner(error) }
+            LAAChatProjectControls(selection: Binding(
+                get: { store.selection(for: project) },
+                set: { store.select($0, for: project.id) }
+            ))
             .padding(.horizontal, LAASpace.s12)
-            .disabled(savingMode || sending || instructionsSaving || project.pendingTurn?.isActive == true)
+            .disabled(sending || store.isSending(projectID) || instructionsSaving || project.pendingTurn?.isActive == true)
             composer(project)
         }
     }
@@ -244,7 +260,7 @@ struct LAAChatProjectView: View {
                 LazyVStack(alignment: .leading, spacing: LAASpace.s16) {
                     if project.messages.isEmpty && project.pendingTurn == nil {
                         Text(verbatim: "Gemini Web")
-                            .laaTextStyle(.rowTitle)
+                            .font(bodyFont).fontWeight(.semibold)
                             .foregroundStyle(LAAColor.secondaryText)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, LAASpace.s16)
@@ -283,7 +299,7 @@ struct LAAChatProjectView: View {
         if message.role == .user {
             LAAOwnerMessageRow {
                 Text(verbatim: message.text)
-                    .laaTextStyle(.body)
+                    .font(bodyFont)
                     .foregroundStyle(LAAColor.ownBubbleText)
                     .textSelection(.enabled)
                     .padding(.horizontal, LAASpace.s12)
@@ -299,6 +315,7 @@ struct LAAChatProjectView: View {
                 content: {
                     VStack(alignment: .leading, spacing: LAASpace.s8) {
                         MarkdownText(source: message.text)
+                            .environment(\.chatTextSize, reading)
                             .textSelection(.enabled)
                         HStack(spacing: LAASpace.s12) {
                             Text(verbatim: LAAChatProjectCopy.unverifiedBadge)
@@ -405,6 +422,7 @@ struct LAAChatProjectView: View {
                 .foregroundStyle(LAAColor.text)
             Spacer(minLength: 0)
             Button {
+                store.clearSelectionError(projectID)
                 bannerError = nil
             } label: {
                 Image(systemName: "xmark")
@@ -421,7 +439,8 @@ struct LAAChatProjectView: View {
     }
 
     private func composer(_ project: LAAChatProject) -> some View {
-        let locked = sending || store.isSending(projectID) || savingMode || instructionsSaving || project.pendingTurn != nil
+        let locked = sending || store.isSending(projectID) || instructionsSaving || project.pendingTurn != nil
+        let canSubmit = !locked && !savingMode && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let submit = { Task { await submitMessage(project) } }
         return HStack(alignment: .bottom, spacing: LAASpace.s8) {
             LAAWorkComposer(
@@ -429,7 +448,7 @@ struct LAAChatProjectView: View {
                 revision: $composerRevision,
                 placeholder: LAAChatProjectCopy.composerPlaceholder,
                 enabled: !locked,
-                canSend: !locked,
+                canSend: !savingMode && !locked,
                 onChange: { _ in },
                 onSubmit: { _ = submit() },
                 submitLabel: LAACopy.WorkTab.send,
@@ -438,45 +457,14 @@ struct LAAChatProjectView: View {
                 compact: true,
                 dismissFocusRequest: dismissFocusRequest
             )
-            LAAGlassActionButton(systemImage: "arrow.up", label: LAACopy.WorkTab.send,
-                                 enabled: !locked && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                                 identifier: "laa.chatProject.composer.send") { _ = submit() }
+            LAAGlassActionButton(systemImage: "arrow.up", label: LAACopy.WorkTab.send, role: .send,
+                                 enabled: canSubmit, identifier: "laa.chatProject.composer.send") { _ = submit() }
         }
         .padding(.horizontal, LAASpace.s12)
         .padding(.vertical, LAASpace.s8)
-        .background(LAAColor.surface)
     }
 
     // MARK: - Actions
-
-    private func syncControls(from project: LAAChatProject) {
-        automatic = project.autoRoute == true
-        selectedSurface = project.surface
-        selectedModel = project.model
-        selectedThinking = project.thinking ?? (project.model == .carbon ? .high : .standard)
-    }
-
-    private func persistModeChange(_ project: LAAChatProject) {
-        controlsEdited = true
-        savingMode = true
-        Task {
-            defer { savingMode = false }
-            do {
-                let saved = try await store.update(
-                    id: project.id,
-                    surface: selectedSurface,
-                    model: selectedModel,
-                    thinking: selectedSurface == .chat ? selectedThinking : nil,
-                    autoRoute: automatic
-                )
-                syncControls(from: saved)
-                bannerError = nil
-            } catch {
-                syncControls(from: project)
-                bannerError = error.localizedDescription
-            }
-        }
-    }
 
     private func saveInstructions(_ project: LAAChatProject) async {
         instructionsSaving = true
@@ -497,13 +485,14 @@ struct LAAChatProjectView: View {
         bannerError = nil
         defer { sending = false }
         do {
+            let selection = store.selection(for: project)
             _ = try await store.sendMessage(
                 id: project.id,
                 text: trimmed,
-                surface: selectedSurface,
-                model: selectedModel,
-                thinking: selectedSurface == .chat ? selectedThinking : nil,
-                autoRoute: automatic
+                surface: selection.surface,
+                model: selection.model,
+                thinking: selection.wireEffort,
+                autoRoute: selection.automatic
             )
             if draft.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
                 store.setDraft("", for: project.id)
@@ -559,10 +548,14 @@ struct LAAChatProjectEditor: View {
 
     @State private var name: String
     @State private var instructions: String
-    @State private var surface: LAAChatProject.Surface
-    @State private var model: LAAChatProject.Model
-    @State private var thinking: LAAChatProject.ThinkingLevel
-    @State private var automatic: Bool
+    @State private var selection = LAAProjectSelection()
+
+    private var choice: Binding<LAAProjectSelection> {
+        guard let project else { return $selection }
+        return Binding(get: { store.selection(for: project) }, set: { store.select($0, for: project.id) })
+    }
+
+    private var savingMode: Bool { project.map { store.isSavingSelection($0.id) } ?? false }
     @State private var saving = false
     @State private var errorMessage: String?
 
@@ -572,10 +565,6 @@ struct LAAChatProjectEditor: View {
         self.onSaved = onSaved
         _name = State(initialValue: project?.name ?? "")
         _instructions = State(initialValue: project?.instructions ?? "")
-        _surface = State(initialValue: project?.surface ?? .chat)
-        _model = State(initialValue: project?.model ?? .carbon)
-        _thinking = State(initialValue: project?.thinking ?? .high)
-        _automatic = State(initialValue: project?.autoRoute == true)
     }
 
     var body: some View {
@@ -589,8 +578,11 @@ struct LAAChatProjectEditor: View {
                 }
 
                 Section {
-                    LAAChatProjectControls(surface: $surface, model: $model, thinking: $thinking, automatic: $automatic)
-                } header: { Text(verbatim: "Gemini Web") }
+                    LAAChatProjectControls(selection: choice)
+                        .disabled(saving)
+                } header: { Text(verbatim: "Gemini Web") } footer: {
+                    if project != nil { Text(verbatim: "モード・モデル・思考レベルは選択時に保存されます。") }
+                }
 
                 Section(LAAChatProjectCopy.contextLabel) {
                     TextField(LAAChatProjectCopy.contextPlaceholder, text: $instructions, axis: .vertical)
@@ -598,7 +590,7 @@ struct LAAChatProjectEditor: View {
                         .accessibilityIdentifier("laa.chatProject.editor.instructions")
                 }
 
-                if let errorMessage {
+                if let errorMessage = project.flatMap({ store.selectionErrors[$0.id] }) ?? errorMessage {
                     Section {
                         Text(verbatim: errorMessage)
                             .laaTextStyle(.note)
@@ -616,7 +608,7 @@ struct LAAChatProjectEditor: View {
                     Button(saving ? AppLocalization.string("保存中…") : AppLocalization.string("保存")) {
                         Task { await save() }
                     }
-                    .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(saving || savingMode || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("laa.chatProject.editor.save")
                 }
             }
@@ -625,28 +617,21 @@ struct LAAChatProjectEditor: View {
 
     private func save() async {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, !saving, !savingMode else { return }
         saving = true
         errorMessage = nil
         defer { saving = false }
         do {
             let saved: LAAChatProject
             if let project {
-                saved = try await store.update(
-                    id: project.id,
-                    name: trimmed,
-                    instructions: instructions,
-                    surface: surface,
-                    model: model,
-                    thinking: surface == .chat ? thinking : nil, autoRoute: automatic
-                )
+                saved = try await store.update(id: project.id, name: trimmed, instructions: instructions)
             } else {
                 saved = try await store.create(
                     name: trimmed,
                     instructions: instructions,
-                    surface: surface,
-                    model: model,
-                    thinking: surface == .chat ? thinking : nil, autoRoute: automatic
+                    surface: selection.surface,
+                    model: selection.model,
+                    thinking: selection.wireEffort, autoRoute: selection.automatic
                 )
             }
             onSaved?(saved)
