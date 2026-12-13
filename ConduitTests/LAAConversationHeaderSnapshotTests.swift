@@ -174,6 +174,61 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         XCTAssertLessThanOrEqual(stageWidth, proMaxNameWidth ?? 0)
     }
 
+    /// fup_6e582dd84be4 (owner, 2026-12-13): Horizontal swipes across the compact
+    /// All Staff 3D carousel advance in both directions, reject vertical drags and
+    /// taps/reversed pulls, share live drag displacement between `.principal` and
+    /// `LAAGroupHeader`, and align side tap zones with the peeking side mascots.
+    func testAllStaffCompactCarouselSwipeResolutionDragStateAndSwitchTargets() {
+        func step(_ dx: CGFloat, _ dy: CGFloat, _ predicted: CGFloat,
+                  direction: LayoutDirection = .leftToRight) -> Int {
+            LAAGroupHeader.swipeStep(
+                translation: CGSize(width: dx, height: dy),
+                predictedEndWidth: predicted,
+                layoutDirection: direction
+            )
+        }
+        // Taps, micro-jitter, vertical drags, and reversed pulls must not switch.
+        XCTAssertEqual(step(0, 0, 0), 0)
+        XCTAssertEqual(step(10, 0, 30), 0)
+        XCTAssertEqual(step(18, 60, 120), 0)
+        XCTAssertEqual(step(-24, 24, -60), 0)
+        XCTAssertEqual(step(-18, 0, 30), 0)
+        XCTAssertEqual(step(18, 0, -30), 0)
+        // Left swipe -> next (+1); right swipe -> previous (-1); flicks use same-sign momentum.
+        XCTAssertEqual(step(-14, 2, -45), 1)
+        XCTAssertEqual(step(-32, 4, -32), 1)
+        XCTAssertEqual(step(14, -2, 45), -1)
+        XCTAssertEqual(step(32, 4, 32), -1)
+        // RTL reverses horizontal swipe direction.
+        XCTAssertEqual(step(-32, 0, -40, direction: .rightToLeft), -1)
+        XCTAssertEqual(step(32, 0, 40, direction: .rightToLeft), 1)
+
+        // Shared drag state drives live tracking on iPhone (.principal -> header) and clamps to ±36pt.
+        let drag = LAAGroupHeaderDragState.shared
+        drag.end(groupID: LAAGroup.allStaffID, reduceMotion: true)
+        drag.update(groupID: LAAGroup.allStaffID, translation: CGSize(width: 10, height: 40), reduceMotion: false)
+        XCTAssertEqual(drag.offset(for: LAAGroup.allStaffID), 0)
+        drag.update(groupID: LAAGroup.allStaffID, translation: CGSize(width: -50, height: 4), reduceMotion: false)
+        XCTAssertEqual(drag.offset(for: LAAGroup.allStaffID), -36)
+        XCTAssertEqual(drag.offset(for: "other-group"), 0)
+        drag.end(groupID: LAAGroup.allStaffID, reduceMotion: true)
+        XCTAssertEqual(drag.offset(for: LAAGroup.allStaffID), 0)
+        drag.update(groupID: LAAGroup.allStaffID, translation: CGSize(width: 28, height: 0), reduceMotion: true)
+        XCTAssertEqual(drag.offset(for: LAAGroup.allStaffID), 0)
+
+        // Side tap targets cover the peeking mascots (centered at ±mascotSize * 0.52 = ±42.64pt).
+        let peekOffset = LAAConversationHeaderLayout.mascotSize * 0.52
+        let halfCenter = LAAGroupHeaderSwitchTargets.Metrics.centerTapWidth / 2
+        let halfStage = LAAGroupHeaderSwitchTargets.Metrics.stageWidth / 2
+        XCTAssertEqual(
+            LAAGroupHeaderSwitchTargets.Metrics.sideTapWidth * 2 + LAAGroupHeaderSwitchTargets.Metrics.centerTapWidth,
+            LAAGroupHeaderSwitchTargets.Metrics.stageWidth,
+            accuracy: 0.01
+        )
+        XCTAssertGreaterThan(peekOffset, halfCenter + 8, "Peeking side mascot center stays comfortably inside side tap zone")
+        XCTAssertLessThan(peekOffset, halfStage - 8)
+    }
+
     func testOneOnOneSpecialistHandoffEligibilityAndIdempotentDispatch() async {
         XCTAssertTrue(LAAAllStaffHandoffEligibility.canHandoff(profile: "laa-cto", isAllStaff: false, online: true))
         XCTAssertTrue(LAAAllStaffHandoffEligibility.canHandoff(profile: "laa-design", isAllStaff: false, online: true))

@@ -20,6 +20,43 @@ extension LAACopy.Groups {
 
 // MARK: - Heading
 
+/// Shares live horizontal drag displacement between the navigation bar's
+/// `.principal` touch proxy (`LAAGroupHeaderSwitchTargets`) and the visible
+/// `LAAGroupHeader` carousel beneath it so iPhone swipes track the finger.
+@MainActor
+final class LAAGroupHeaderDragState: ObservableObject {
+    static let shared = LAAGroupHeaderDragState()
+
+    @Published private(set) var activeGroupID: String?
+    @Published private(set) var offset: CGFloat = 0
+
+    func offset(for groupID: String) -> CGFloat {
+        activeGroupID == groupID ? offset : 0
+    }
+
+    func update(groupID: String, translation: CGSize, reduceMotion: Bool) {
+        guard !reduceMotion else { return }
+        let dx = translation.width
+        let dy = translation.height
+        guard abs(dx) > abs(dy) || (activeGroupID == groupID && offset != 0) else { return }
+        activeGroupID = groupID
+        offset = max(-36, min(36, dx))
+    }
+
+    func end(groupID: String, reduceMotion: Bool) {
+        guard activeGroupID == groupID else { return }
+        let reset = {
+            self.offset = 0
+            self.activeGroupID = nil
+        }
+        if reduceMotion || offset == 0 {
+            reset()
+        } else {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82), reset)
+        }
+    }
+}
+
 /// The group's heading: a swipeable 3D mascot stage (the current addressee or
 /// All Staff showcase in front with 1 neighboring member peeking faintly on
 /// each side) above the group's name pill. Swiping horizontally or tapping a
@@ -39,9 +76,17 @@ struct LAAGroupHeader: View {
     var information: AnyView? = nil
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var groups = LAAGroupsStore.shared
+    @ObservedObject private var dragState = LAAGroupHeaderDragState.shared
     @Environment(\.laaClearGlassControls) private var clearGlass
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var showEditor = false
-    @State private var dragOffset: CGFloat = 0
+    @GestureState private var isDragging = false
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
+    private var dragOffset: CGFloat { dragState.offset(for: group.id) }
+    private var canSwipe: Bool { group.isAllStaff || group.memberStaff.count > 1 }
 
     struct HeaderTitle: Equatable {
         let primary: String
@@ -112,6 +157,25 @@ struct LAAGroupHeader: View {
         guard let idx = list.firstIndex(of: resolved), !list.isEmpty else { return defaultAllStaffShowcaseProfile }
         let nextIdx = ((idx + offset) % list.count + list.count) % list.count
         return list[nextIdx]
+    }
+
+    /// Resolves a completed horizontal swipe across the compact 3D carousel into
+    /// a single-step offset (`+1` = next / swipe left, `-1` = previous / swipe right,
+    /// `0` = vertical drag, reversed pull, or insufficient horizontal travel).
+    static func swipeStep(
+        translation: CGSize,
+        predictedEndWidth: CGFloat,
+        layoutDirection: LayoutDirection = .leftToRight
+    ) -> Int {
+        let dx = translation.width
+        let dy = translation.height
+        guard abs(dx) > abs(dy), abs(dx) >= 12 else { return 0 }
+        let sameDirectionPredicted: CGFloat = (dx < 0 && predictedEndWidth < 0) || (dx > 0 && predictedEndWidth > 0)
+            ? abs(predictedEndWidth)
+            : 0
+        guard max(abs(dx), sameDirectionPredicted) >= 24 else { return 0 }
+        let rawStep = dx < 0 ? 1 : -1
+        return layoutDirection == .rightToLeft ? -rawStep : rawStep
     }
 
     @AppStorage(LAAGroupHeader.allStaffShowcaseStorageKey)
@@ -197,6 +261,30 @@ struct LAAGroupHeader: View {
                 .accessibilityIdentifier("laa.group.header")
         }
         .fixedSize(horizontal: false, vertical: true)
+        .contentShape(Rectangle())
+        .laaSwipeNavigationExcluded()
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 12)
+                .updating($isDragging) { _, state, _ in state = true }
+                .onChanged { value in
+                    guard canSwipe else { return }
+                    dragState.update(groupID: group.id, translation: value.translation, reduceMotion: reduceMotion)
+                }
+                .onEnded { value in
+                    dragState.end(groupID: group.id, reduceMotion: reduceMotion)
+                    guard canSwipe else { return }
+                    let step = Self.swipeStep(
+                        translation: value.translation,
+                        predictedEndWidth: value.predictedEndTranslation.width,
+                        layoutDirection: layoutDirection
+                    )
+                    if step != 0 { moveHeaderProfile(step) }
+                }
+        )
+        .onChange(of: isDragging) { _, active in
+            // A system cancellation need not deliver onEnded.
+            if !active { dragState.end(groupID: group.id, reduceMotion: reduceMotion) }
+        }
         .sheet(isPresented: $showEditor) {
             LAAGroupEditor(group: group, information: information, onClose: { showEditor = false })
                 .environmentObject(appState)
@@ -257,26 +345,8 @@ struct LAAGroupHeader: View {
         }
         .frame(minWidth: mascotSize * 1.75, minHeight: mascotSize)
         .contentShape(Rectangle())
-        .laaSwipeNavigationExcluded()
         // DEBUG UI-test fixture only: which view a touch on the stage reaches.
         .laaFixtureHitProbe()
-        .gesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { value in
-                    let dx = value.translation.width
-                    let dy = value.translation.height
-                    guard abs(dx) >= abs(dy) || dragOffset != 0 else { return }
-                    dragOffset = max(-36, min(36, dx))
-                }
-                .onEnded { value in
-                    let width = value.predictedEndTranslation.width
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                        dragOffset = 0
-                    }
-                    if width <= -24 { moveHeaderProfile(1) }
-                    else if width >= 24 { moveHeaderProfile(-1) }
-                }
-        )
     }
 
     private func moveHeaderProfile(_ offset: Int) {
@@ -290,13 +360,18 @@ struct LAAGroupHeader: View {
 
     private func selectHeaderProfile(_ profile: String) {
         Haptics.selection()
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+        let apply = {
             if group.isAllStaff {
                 // Decoupled: never mutates `groups.addressee(in: group)`.
                 storedShowcaseProfile = Self.normalizedShowcaseProfile(profile)
             } else {
                 groups.pick(profile, in: group)
             }
+        }
+        if reduceMotion {
+            apply()
+        } else {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82), apply)
         }
     }
 
@@ -342,36 +417,68 @@ struct LAAGroupHeader: View {
 /// what its tap does there (the next member). Only touches: VoiceOver keeps
 /// the stage's labelled buttons, so this stays out of accessibility.
 struct LAAGroupHeaderSwitchTargets: View {
+    enum Metrics {
+        static let mascotSize: CGFloat = LAAConversationHeaderLayout.mascotSize
+        static let stageWidth: CGFloat = mascotSize * 1.75
+        /// Narrower center tap zone (~73% of 82pt frame) so both peeking side
+        /// mascots (centered at ±42.64pt) sit squarely inside their prev/next targets.
+        static let centerTapWidth: CGFloat = 60
+        static let sideTapWidth: CGFloat = (stageWidth - centerTapWidth) / 2
+    }
+
     let group: LAAGroup
     @ObservedObject private var groups = LAAGroupsStore.shared
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     @AppStorage(LAAGroupHeader.allStaffShowcaseStorageKey)
     private var storedShowcaseProfile = LAAGroupHeader.defaultAllStaffShowcaseProfile
+    @GestureState private var isDragging = false
 
-    // The stage's own geometry (LAAGroupHeader.carouselStage, not compact:
-    // a compact heading takes its own row below the bar).
-    private var mascotSize: CGFloat { LAAConversationHeaderLayout.mascotSize }
-    private var stageWidth: CGFloat { mascotSize * 1.75 }
-    private var sideWidth: CGFloat { (stageWidth - mascotSize) / 2 }
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
+    private var canSwipe: Bool { group.isAllStaff || group.memberStaff.count > 1 }
 
     var body: some View {
         // Where the heading has its own row (Mac, accessibility text) the
         // stage is not under the bar.
         if !laaDesktop, !dynamicTypeSize.isAccessibilitySize {
             HStack(spacing: 0) {
-                target(offset: hasPrevious ? -1 : nil).frame(width: sideWidth)
-                target(offset: group.isAllStaff ? 1 : nil).frame(width: mascotSize)
-                target(offset: 1).frame(width: sideWidth)
+                target(offset: hasPrevious ? -1 : nil).frame(width: Metrics.sideTapWidth)
+                target(offset: group.isAllStaff ? 1 : nil).frame(width: Metrics.centerTapWidth)
+                target(offset: 1).frame(width: Metrics.sideTapWidth)
             }
-            .frame(width: stageWidth, height: LAAConversationHeaderLayout.controlHeight)
+            .frame(width: Metrics.stageWidth, height: LAAConversationHeaderLayout.controlHeight)
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 12).onEnded { value in
-                    let width = value.predictedEndTranslation.width
-                    if width <= -24 { move(1) } else if width >= 24 { move(-1) }
-                }
+            .laaSwipeNavigationExcluded()
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 12)
+                    .updating($isDragging) { _, state, _ in state = true }
+                    .onChanged { value in
+                        guard canSwipe else { return }
+                        LAAGroupHeaderDragState.shared.update(
+                            groupID: group.id,
+                            translation: value.translation,
+                            reduceMotion: reduceMotion
+                        )
+                    }
+                    .onEnded { value in
+                        LAAGroupHeaderDragState.shared.end(groupID: group.id, reduceMotion: reduceMotion)
+                        guard canSwipe else { return }
+                        let step = LAAGroupHeader.swipeStep(
+                            translation: value.translation,
+                            predictedEndWidth: value.predictedEndTranslation.width,
+                            layoutDirection: layoutDirection
+                        )
+                        if step != 0 { move(step) }
+                    }
             )
+            .onChange(of: isDragging) { _, active in
+                if !active {
+                    LAAGroupHeaderDragState.shared.end(groupID: group.id, reduceMotion: reduceMotion)
+                }
+            }
             .accessibilityHidden(true)
         }
     }
@@ -392,13 +499,21 @@ struct LAAGroupHeaderSwitchTargets: View {
         if group.isAllStaff {
             let next = LAAGroupHeader.nextShowcaseProfile(from: storedShowcaseProfile, offset: offset)
             Haptics.selection()
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { storedShowcaseProfile = next }
+            if reduceMotion {
+                storedShowcaseProfile = next
+            } else {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { storedShowcaseProfile = next }
+            }
             return
         }
         guard let next = LAAGroupAddresseeSelection.profile(movingFrom: groups.addressee(in: group),
                                                            offset: offset, in: group) else { return }
         Haptics.selection()
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { groups.pick(next, in: group) }
+        if reduceMotion {
+            groups.pick(next, in: group)
+        } else {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { groups.pick(next, in: group) }
+        }
     }
 }
 

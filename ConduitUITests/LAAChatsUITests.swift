@@ -184,6 +184,14 @@ final class LAAChatsUITests: XCTestCase {
         XCTAssertTrue(prev.waitForExistence(timeout: 5))
         prev.tap()
         expectStaff("Monet")
+
+        // Exercise horizontal swipe gestures in both directions across the compact header stage.
+        let headerCenter = header.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        headerCenter.press(forDuration: 0.05, thenDragTo: headerCenter.withOffset(CGVector(dx: -60, dy: 0)))
+        expectStaff("Shannon")
+        headerCenter.press(forDuration: 0.05, thenDragTo: headerCenter.withOffset(CGVector(dx: 60, dy: 0)))
+        expectStaff("Monet")
+
         header.tap()
         let closeGroup = app.buttons["laa.group.editor.close"]
         XCTAssertTrue(closeGroup.waitForExistence(timeout: 5))
