@@ -205,8 +205,12 @@ struct LAAUltraAccountStatus: Codable, Hashable {
 enum LAAChatProjectError: LocalizedError, Equatable {
     case confidentialBlocked(message: String, findings: [String])
     case ultraLimitReached(message: String, resets: String?)
+    case notFound(String)
+    case alreadySending
     case offline
     case server(String)
+
+    private static let alreadySendingText = "送信中です。"
 
     var errorDescription: String? {
         switch self {
@@ -216,11 +220,20 @@ enum LAAChatProjectError: LocalizedError, Equatable {
                 return AppLocalization.string("\(msg)（リセット予定: \(resets)）")
             }
             return msg
+        case .notFound(let msg):
+            return msg
+        case .alreadySending:
+            return Self.alreadySendingText
         case .offline:
             return AppLocalization.string("Mac mini の Bridge に接続すると Gemini Web Projects が使えます。")
         case .server(let msg):
             return msg
         }
+    }
+
+    var isNotFound: Bool {
+        if case .notFound = self { return true }
+        return false
     }
 }
 
@@ -320,6 +333,9 @@ struct LAAChatProjectBridgeTransport: LAAChatProjectTransport {
                     message: http.message ?? "Ultra1の上限保護（90%）に達しました。Ultra2への自動切替は行いません。",
                     resets: resets
                 )
+            }
+            if http.status == 404 {
+                return LAAChatProjectError.notFound(http.message ?? "Project が見つかりません。")
             }
             if let msg = http.message, !msg.isEmpty {
                 return LAAChatProjectError.server(msg)
@@ -439,6 +455,8 @@ final class LAAChatProjectStore {
     private var drafts: [String: String] = [:]
     private var desired: [String: LAAProjectSelection] = [:]
     private var chatEfforts: [String: LAAChatProject.ThinkingLevel] = [:]
+    private var removedIDs: Set<String> = []
+    private var removalEpochs: [String: UInt64] = [:]
     private(set) var selectionErrors: [String: String] = [:]
 
     func selection(for project: LAAChatProject) -> LAAProjectSelection {
@@ -520,6 +538,16 @@ final class LAAChatProjectStore {
             let payload = try await transport.list()
             guard start == revision else { return }
             revision &+= 1
+            let returnedIDs = Set(payload.projects.map(\.id))
+            let vanishedIDs = Set(projects.map(\.id)).subtracting(returnedIDs)
+            for id in vanishedIDs {
+                removedIDs.insert(id)
+                removalEpochs[id, default: 0] &+= 1
+                desired[id] = nil
+                chatEfforts[id] = nil
+                selectionErrors[id] = nil
+            }
+            removedIDs.subtract(returnedIDs)
             projects = sorted(payload.projects)
             ultra1 = payload.ultra1
             lastError = nil
@@ -532,14 +560,23 @@ final class LAAChatProjectStore {
     @discardableResult
     func refreshProject(id: String) async -> LAAChatProject? {
         guard let transport else { return project(id: id) }
+        let start = revision
+        let startEpoch = removalEpochs[id] ?? 0
         do {
-            let start = revision
             let payload = try await transport.get(id: id)
-            guard start == revision else { return project(id: id) }
+            guard start == revision,
+                  !removedIDs.contains(id),
+                  (removalEpochs[id] ?? 0) == startEpoch else {
+                return project(id: id)
+            }
             upsert(payload.project)
             if let u1 = payload.ultra1 { ultra1 = u1 }
             lastError = nil
             return payload.project
+        } catch let error as LAAChatProjectError where error.isNotFound {
+            markRemoved(id, clearDraft: false)
+            lastError = error.localizedDescription
+            return nil
         } catch {
             lastError = error.localizedDescription
             return project(id: id)
@@ -553,6 +590,7 @@ final class LAAChatProjectStore {
         let payload = try await transport.create(
             name: name, instructions: instructions, surface: surface, model: model, thinking: thinking, autoRoute: autoRoute
         )
+        removedIDs.remove(payload.project.id)
         upsert(payload.project)
         if let u1 = payload.ultra1 { ultra1 = u1 }
         lastError = nil
@@ -564,58 +602,111 @@ final class LAAChatProjectStore {
                 surface: LAAChatProject.Surface? = nil, model: LAAChatProject.Model? = nil,
                 thinking: LAAChatProject.ThinkingLevel? = nil, autoRoute: Bool? = nil) async throws -> LAAChatProject {
         guard let transport else { throw LAAChatProjectError.offline }
-        let payload = try await transport.update(
-            id: id, name: name, instructions: instructions, surface: surface, model: model, thinking: thinking, autoRoute: autoRoute
-        )
-        upsert(payload.project)
-        if let u1 = payload.ultra1 { ultra1 = u1 }
-        lastError = nil
-        return payload.project
+        guard !removedIDs.contains(id) else { throw LAAChatProjectError.notFound("Project が見つかりません。") }
+        let startEpoch = removalEpochs[id] ?? 0
+        do {
+            let payload = try await transport.update(
+                id: id, name: name, instructions: instructions, surface: surface, model: model, thinking: thinking, autoRoute: autoRoute
+            )
+            guard !removedIDs.contains(id), (removalEpochs[id] ?? 0) == startEpoch else {
+                throw LAAChatProjectError.notFound("Project が見つかりません。")
+            }
+            upsert(payload.project)
+            if let u1 = payload.ultra1 { ultra1 = u1 }
+            lastError = nil
+            return payload.project
+        } catch let error as LAAChatProjectError where error.isNotFound {
+            markRemoved(id, clearDraft: false)
+            throw error
+        }
     }
 
     func delete(id: String) async throws {
         guard let transport else { throw LAAChatProjectError.offline }
-        try await transport.delete(id: id)
-        revision &+= 1
-        drafts[id] = nil
-        chatEfforts[id] = nil
-        selectionErrors[id] = nil
-        projects.removeAll { $0.id == id }
-        saveCache()
+        do {
+            try await transport.delete(id: id)
+        } catch let error as LAAChatProjectError where error.isNotFound {
+            // Already absent on the server: retire the local copy cleanly.
+        }
+        markRemoved(id, clearDraft: true)
     }
 
     @discardableResult
     func sendMessage(id: String, text: String, surface: LAAChatProject.Surface,
                      model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool = false) async throws -> LAAChatProject {
         guard let transport else { throw LAAChatProjectError.offline }
-        guard !isSavingSelection(id), project(id: id)?.pendingTurn == nil, sends.insert(id).inserted else {
-            throw LAAChatProjectError.server("送信中です。")
+        guard !removedIDs.contains(id), project(id: id) != nil else {
+            throw LAAChatProjectError.notFound("Project が見つかりません。")
         }
+        guard !isSavingSelection(id), project(id: id)?.pendingTurn == nil, sends.insert(id).inserted else {
+            throw LAAChatProjectError.alreadySending
+        }
+        let startEpoch = removalEpochs[id] ?? 0
         defer { sends.remove(id) }
-        let payload = try await transport.sendMessage(
-            id: id, text: text, surface: surface, model: model, thinking: thinking, autoRoute: autoRoute
-        )
-        upsert(payload.project)
-        if let u1 = payload.ultra1 { ultra1 = u1 }
-        lastError = nil
-        return payload.project
+        do {
+            let payload = try await transport.sendMessage(
+                id: id, text: text, surface: surface, model: model, thinking: thinking, autoRoute: autoRoute
+            )
+            guard !removedIDs.contains(id), (removalEpochs[id] ?? 0) == startEpoch else {
+                throw LAAChatProjectError.notFound("Project が見つかりません。")
+            }
+            upsert(payload.project)
+            if let u1 = payload.ultra1 { ultra1 = u1 }
+            lastError = nil
+            return payload.project
+        } catch let error as LAAChatProjectError where error.isNotFound {
+            markRemoved(id, clearDraft: false)
+            throw error
+        }
     }
 
     @discardableResult
     func resetThread(id: String, clearMessages: Bool = false) async throws -> LAAChatProject {
         guard let transport else { throw LAAChatProjectError.offline }
-        let payload = try await transport.resetThread(id: id, clearMessages: clearMessages)
-        upsert(payload.project)
-        if let u1 = payload.ultra1 { ultra1 = u1 }
-        return payload.project
+        guard !removedIDs.contains(id) else { throw LAAChatProjectError.notFound("Project が見つかりません。") }
+        let startEpoch = removalEpochs[id] ?? 0
+        do {
+            let payload = try await transport.resetThread(id: id, clearMessages: clearMessages)
+            guard !removedIDs.contains(id), (removalEpochs[id] ?? 0) == startEpoch else {
+                throw LAAChatProjectError.notFound("Project が見つかりません。")
+            }
+            upsert(payload.project)
+            if let u1 = payload.ultra1 { ultra1 = u1 }
+            return payload.project
+        } catch let error as LAAChatProjectError where error.isNotFound {
+            markRemoved(id, clearDraft: false)
+            throw error
+        }
     }
 
     func dismissPending(id: String) async throws -> (project: LAAChatProject, draftText: String?) {
         guard let transport else { throw LAAChatProjectError.offline }
-        let payload = try await transport.dismissPending(id: id)
-        upsert(payload.project)
-        if let u1 = payload.ultra1 { ultra1 = u1 }
-        return (payload.project, payload.draftText)
+        guard !removedIDs.contains(id) else { throw LAAChatProjectError.notFound("Project が見つかりません。") }
+        let startEpoch = removalEpochs[id] ?? 0
+        do {
+            let payload = try await transport.dismissPending(id: id)
+            guard !removedIDs.contains(id), (removalEpochs[id] ?? 0) == startEpoch else {
+                throw LAAChatProjectError.notFound("Project が見つかりません。")
+            }
+            upsert(payload.project)
+            if let u1 = payload.ultra1 { ultra1 = u1 }
+            return (payload.project, payload.draftText)
+        } catch let error as LAAChatProjectError where error.isNotFound {
+            markRemoved(id, clearDraft: false)
+            throw error
+        }
+    }
+
+    private func markRemoved(_ id: String, clearDraft: Bool) {
+        revision &+= 1
+        removedIDs.insert(id)
+        removalEpochs[id, default: 0] &+= 1
+        desired[id] = nil
+        chatEfforts[id] = nil
+        selectionErrors[id] = nil
+        if clearDraft { drafts[id] = nil }
+        projects.removeAll { $0.id == id }
+        saveCache()
     }
 
     // MARK: - Cache

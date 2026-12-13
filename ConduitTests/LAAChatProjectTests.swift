@@ -1,4 +1,6 @@
 #if LAA_BUILD
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Conduit
 
@@ -36,21 +38,44 @@ final class LAAChatProjectTests: XCTestCase {
             preLimitReached: false
         )
         var blockNextSendError: Error?
+        var dropNextSendAck = false
+        var autoCompleteOnGet = true
+        var sendDelayNanoseconds: UInt64 = 0
+        var getDelayNanoseconds: UInt64 = 0
+        var updateDelayNanoseconds: UInt64 = 0
 
         func setBlockError(_ err: Error?) { blockNextSendError = err }
+        func setDropNextSendAck(_ drop: Bool) { dropNextSendAck = drop }
+        func setAutoCompleteOnGet(_ complete: Bool) { autoCompleteOnGet = complete }
+        func setDelays(send: UInt64 = 0, get: UInt64 = 0, update: UInt64 = 0) {
+            sendDelayNanoseconds = send
+            getDelayNanoseconds = get
+            updateDelayNanoseconds = update
+        }
+        func setProjects(_ list: [LAAChatProject]) { projects = list }
+        func removeProjectLocally(id: String) { projects.removeAll { $0.id == id } }
+        func currentProject(id: String) -> LAAChatProject? { projects.first { $0.id == id } }
 
         func list() async throws -> LAAChatProjectListPayload {
             LAAChatProjectListPayload(projects: projects, ultra1: ultra1, autoFailover: false, nonConfidentialOnly: true)
         }
 
         func get(id: String) async throws -> LAAChatProjectDetailPayload {
-            guard let idx = projects.firstIndex(where: { $0.id == id }) else {
-                throw LAAChatProjectError.server("not found")
+            let snapshot = projects.first { $0.id == id }
+            if getDelayNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: getDelayNanoseconds)
             }
-            if let pending = projects[idx].pendingTurn, pending.isActive {
+            guard let idx = projects.firstIndex(where: { $0.id == id }) else {
+                if let snapshot, getDelayNanoseconds > 0 {
+                    // Simulate a delayed in-flight response that read the record right before server retirement.
+                    return LAAChatProjectDetailPayload(project: snapshot, ultra1: ultra1)
+                }
+                throw LAAChatProjectError.notFound("chat project not found")
+            }
+            if autoCompleteOnGet, let pending = projects[idx].pendingTurn, pending.isActive {
                 // Simulate worker completion on poll
                 projects[idx].messages.append(LAAChatProject.Message(
-                    id: "msg_reply",
+                    id: "msg_reply_\(projects[idx].messages.count)",
                     role: .assistant,
                     text: "Carbon atomic number is 6.",
                     createdAt: "2026-12-12T00:00:10Z",
@@ -91,8 +116,16 @@ final class LAAChatProjectTests: XCTestCase {
 
         func update(id: String, name: String?, instructions: String?, surface: LAAChatProject.Surface?,
                     model: LAAChatProject.Model?, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool?) async throws -> LAAChatProjectDetailPayload {
+            let snapshot = projects.first { $0.id == id }
+            if updateDelayNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: updateDelayNanoseconds)
+            }
             guard let idx = projects.firstIndex(where: { $0.id == id }) else {
-                throw LAAChatProjectError.server("not found")
+                if var snapshot, updateDelayNanoseconds > 0 {
+                    if let name { snapshot.name = name }
+                    return LAAChatProjectDetailPayload(project: snapshot, ultra1: ultra1)
+                }
+                throw LAAChatProjectError.notFound("chat project not found")
             }
             if let autoRoute { projects[idx].autoRoute = autoRoute }
             if let name { projects[idx].name = name }
@@ -115,16 +148,21 @@ final class LAAChatProjectTests: XCTestCase {
         func sendMessage(id: String, text: String, surface: LAAChatProject.Surface,
                          model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool) async throws -> LAAChatProjectDetailPayload {
             sendCalls += 1
-            await Task.yield()
+            if sendDelayNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: sendDelayNanoseconds)
+            } else {
+                await Task.yield()
+            }
             if let err = blockNextSendError {
                 blockNextSendError = nil
                 throw err
             }
             guard let idx = projects.firstIndex(where: { $0.id == id }) else {
-                throw LAAChatProjectError.server("not found")
+                throw LAAChatProjectError.notFound("chat project not found")
             }
+            let turnIndex = sendCalls
             projects[idx].messages.append(LAAChatProject.Message(
-                id: "msg_user",
+                id: "msg_user_\(turnIndex)",
                 role: .user,
                 text: text,
                 createdAt: "2026-12-12T00:00:05Z",
@@ -137,9 +175,9 @@ final class LAAChatProjectTests: XCTestCase {
                 writebackAllowed: nil
             ))
             projects[idx].pendingTurn = LAAChatProject.PendingTurn(
-                turnId: "turn_1",
-                jobId: "job_1",
-                userMessageId: "msg_user",
+                turnId: "turn_\(turnIndex)",
+                jobId: "job_\(turnIndex)",
+                userMessageId: "msg_user_\(turnIndex)",
                 status: "queued",
                 surface: surface,
                 model: model,
@@ -152,6 +190,10 @@ final class LAAChatProjectTests: XCTestCase {
                 message: nil,
                 resetsAt: nil
             )
+            if dropNextSendAck {
+                dropNextSendAck = false
+                throw LAAChatProjectError.offline
+            }
             return LAAChatProjectDetailPayload(project: projects[idx], ultra1: ultra1)
         }
 
@@ -361,6 +403,277 @@ final class LAAChatProjectTests: XCTestCase {
         XCTAssertTrue(sel.matches(rowID: LAAChatsRowID.project("cp_oss")))
         XCTAssertFalse(sel.matches(rowID: LAAChatsRowID.group("all-staff")))
         XCTAssertFalse(sel.isEmpty)
+    }
+
+    func testLostAcknowledgementReconcilesPendingTurnWithoutDuplicateResubmission() async throws {
+        let transport = MockTransport()
+        await transport.setAutoCompleteOnGet(false)
+        await transport.setDropNextSendAck(true)
+        let store = LAAChatProjectStore(transport: transport, cacheURL: nil)
+        await store.refresh()
+        store.setDraft("Check carbon number", for: "instant")
+
+        // Server enqueues the turn, then the acknowledgement drops before reaching the client.
+        do {
+            _ = try await store.sendMessage(
+                id: "instant",
+                text: "Check carbon number",
+                surface: .chat,
+                model: .carbon,
+                thinking: .high
+            )
+            XCTFail("Expected offline error for lost acknowledgement")
+        } catch let err as LAAChatProjectError {
+            XCTAssertEqual(err, .offline)
+        }
+        // Draft stays intact on transport failure and no automatic resubmission occurs.
+        XCTAssertEqual(store.draft(for: "instant"), "Check carbon number")
+        let callsAfterAckLoss = await transport.sendCalls
+        XCTAssertEqual(callsAfterAckLoss, 1)
+
+        // Reconnect/refresh reconciles the server-side pending turn and single user message.
+        let reconciled = await store.refreshProject(id: "instant")
+        XCTAssertEqual(reconciled?.pendingTurn?.status, "queued")
+        XCTAssertEqual(reconciled?.messages.filter { $0.role == .user }.count, 1)
+
+        // A second send attempt while reconciled pendingTurn is active must be rejected without calling transport.
+        do {
+            _ = try await store.sendMessage(
+                id: "instant",
+                text: "Check carbon number",
+                surface: .chat,
+                model: .carbon,
+                thinking: .high
+            )
+            XCTFail("Expected alreadySending rejection while pending turn is active")
+        } catch let err as LAAChatProjectError {
+            XCTAssertEqual(err, .alreadySending)
+        }
+        let callsAfterDuplicateAttempt = await transport.sendCalls
+        XCTAssertEqual(callsAfterDuplicateAttempt, 1)
+
+        // Once the worker completes, polling reconciles exactly 1 user message and 1 assistant reply.
+        await transport.setAutoCompleteOnGet(true)
+        let completed = await store.refreshProject(id: "instant")
+        XCTAssertNil(completed?.pendingTurn)
+        XCTAssertEqual(completed?.messages.filter { $0.role == .user }.count, 1)
+        XCTAssertEqual(completed?.messages.filter { $0.role == .assistant }.count, 1)
+    }
+
+    func testStaleRemovedProjectCannotBeResurrectedByLateResponseOrRedirectDraft() async throws {
+        let cacheURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chat-projects-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: cacheURL) }
+
+        let starter = LAAChatProject(
+            id: "starter_technology",
+            name: "Technology",
+            instructions: "Public tech template",
+            surface: .chat,
+            model: .carbon,
+            thinking: .high,
+            accountId: "ultra1",
+            nonConfidentialOnly: true,
+            geminiThreadUrl: nil,
+            createdAt: "2026-12-13T05:19:18Z",
+            updatedAt: "2026-12-13T05:19:18Z",
+            messages: [],
+            pendingTurn: nil
+        )
+        let transport = MockTransport()
+        let instantSnapshot = await transport.currentProject(id: "instant")
+        let initialInstant = try XCTUnwrap(instantSnapshot)
+        await transport.setProjects([initialInstant, starter])
+
+        let store = LAAChatProjectStore(transport: transport, cacheURL: cacheURL)
+        await store.refresh()
+        XCTAssertEqual(store.projects.map(\.id), ["instant", "starter_technology"])
+        store.setDraft("keep in instant", for: "instant")
+        store.setDraft("starter draft never redirected", for: "starter_technology")
+
+        // Start delayed get and update for starter_technology before server retires it.
+        await transport.setDelays(get: 80_000_000, update: 80_000_000)
+        async let lateDetail = store.refreshProject(id: "starter_technology")
+        async let lateUpdate: LAAChatProject? = try? await store.update(id: "starter_technology", name: "Renamed late")
+        try await Task.sleep(for: .milliseconds(15))
+
+        // Authoritative list retires starter_technology while the old requests are still in flight.
+        await transport.removeProjectLocally(id: "starter_technology")
+        await store.refresh()
+        XCTAssertNil(store.project(id: "starter_technology"))
+
+        // Late responses must NOT resurrect the retired starter.
+        _ = await lateDetail
+        _ = await lateUpdate
+        XCTAssertNil(store.project(id: "starter_technology"))
+        XCTAssertEqual(store.projects.map(\.id), ["instant"])
+
+        // Draft isolation: Instant's draft is untouched and never receives the retired project's draft.
+        XCTAssertEqual(store.draft(for: "instant"), "keep in instant")
+
+        // Sending to the removed project fails with notFound and makes zero transport calls.
+        do {
+            _ = try await store.sendMessage(
+                id: "starter_technology",
+                text: "stale send",
+                surface: .chat,
+                model: .carbon,
+                thinking: .high
+            )
+            XCTFail("Expected notFound for removed project")
+        } catch let err as LAAChatProjectError {
+            XCTAssertTrue(err.isNotFound)
+        }
+        let calls = await transport.sendCalls
+        XCTAssertEqual(calls, 0)
+
+        // Cache reloaded from disk does not resurrect the removed project.
+        let reloaded = LAAChatProjectStore(transport: transport, cacheURL: cacheURL)
+        XCTAssertEqual(reloaded.projects.map(\.id), ["instant"])
+
+        // Direct 404 on a stale cached project removes it cleanly from store and cache.
+        await transport.setDelays(get: 0, update: 0)
+        let staleCacheStore = LAAChatProjectStore(transport: transport, cacheURL: nil)
+        await transport.setProjects([initialInstant, starter])
+        await staleCacheStore.refresh()
+        await transport.removeProjectLocally(id: "starter_technology")
+        let missing = await staleCacheStore.refreshProject(id: "starter_technology")
+        XCTAssertNil(missing)
+        XCTAssertNil(staleCacheStore.project(id: "starter_technology"))
+
+        // Reversible recovery: if the server later restores the record, refresh() brings it back.
+        await transport.setProjects([initialInstant, starter])
+        await store.refresh()
+        XCTAssertEqual(store.project(id: "starter_technology")?.id, "starter_technology")
+    }
+
+    private final class ProjectHostModel: ObservableObject {
+        @Published var shown = true
+        @Published var projectID = "instant"
+    }
+
+    private struct ProjectHostContainer: View {
+        @ObservedObject var model: ProjectHostModel
+        let store: LAAChatProjectStore
+        let bridge: LAABridgeSession
+        var body: some View {
+            if model.shown {
+                NavigationStack {
+                    LAAChatProjectView(projectID: model.projectID, store: store)
+                }
+                .environmentObject(bridge)
+            } else {
+                Color.clear
+            }
+        }
+    }
+
+    private func findImagePasteTextView(in root: UIView) -> ImagePasteTextView? {
+        if let match = root as? ImagePasteTextView { return match }
+        for child in root.subviews {
+            if let match = findImagePasteTextView(in: child) { return match }
+        }
+        return nil
+    }
+
+    func testHostedLAAChatProjectViewFocusedSendPreservesLaterEditsAndSurvivesDismiss() async throws {
+        let transport = MockTransport()
+        await transport.setDelays(send: 80_000_000)
+        await transport.setAutoCompleteOnGet(true)
+        let store = LAAChatProjectStore(transport: transport, cacheURL: nil)
+        await store.refresh()
+        let bridge = LAABridgeSession(statusForTesting: .paired, readCredentials: { nil })
+
+        let model = ProjectHostModel()
+        let host = UIHostingController(rootView: ProjectHostContainer(model: model, store: store, bridge: bridge))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let textView = try XCTUnwrap(findImagePasteTextView(in: host.view))
+        XCTAssertTrue(textView.becomeFirstResponder())
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(textView.isFirstResponder)
+
+        var syncResignDuringUpdate = false
+        let token = NotificationCenter.default.addObserver(
+            forName: UITextView.textDidEndEditingNotification,
+            object: textView,
+            queue: nil
+        ) { _ in
+            if Thread.callStackSymbols.contains(where: {
+                $0.contains("ComposerPasteTextView") && ($0.contains("updateUIView") || $0.contains("dismantleUIView"))
+            }) {
+                syncResignDuringUpdate = true
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        store.setDraft("First prompt", for: "instant")
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        // Trigger Return twice in the same tick to verify rapid repeat submits only once
+        // and does not resign synchronously during SwiftUI's update pass.
+        textView.returnKeySends = true
+        textView.canSubmitFromReturn = true
+        XCTAssertTrue(textView.handleReturnKeyPress(shiftPressed: false))
+        _ = textView.handleReturnKeyPress(shiftPressed: false)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        XCTAssertFalse(syncResignDuringUpdate)
+
+        // Simulate a user typing a follow-up draft before the in-flight send resolves:
+        // success must NOT erase the newer edit.
+        store.setDraft("Follow-up edit after send", for: "instant")
+
+        try await Task.sleep(for: .milliseconds(160))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+
+        let callsAfterFirstSend = await transport.sendCalls
+        XCTAssertEqual(callsAfterFirstSend, 1)
+        XCTAssertEqual(store.draft(for: "instant"), "Follow-up edit after send")
+        XCTAssertFalse(syncResignDuringUpdate)
+
+        // Dismiss immediately while pending turn exists, then reopen and verify responsive UI.
+        model.shown = false
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertFalse(syncResignDuringUpdate)
+
+        _ = await store.refreshProject(id: "instant")
+        XCTAssertNil(store.project(id: "instant")?.pendingTurn)
+
+        model.shown = true
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        let reopenedTextView = try XCTUnwrap(findImagePasteTextView(in: host.view))
+        XCTAssertTrue(reopenedTextView.isEditable)
+    }
+
+    func testCacheWriteCreatesProtectedAtomicFile() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chat-projects-prot-\(UUID().uuidString)", isDirectory: true)
+        let cacheURL = dir.appendingPathComponent("ChatProjectsCache.json")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = LAAChatProjectStore(transport: MockTransport(), cacheURL: cacheURL)
+        await store.refresh()
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cacheURL.path))
+        let data = try Data(contentsOf: cacheURL)
+        XCTAssertFalse(data.isEmpty)
+        let reloaded = LAAChatProjectStore(transport: MockTransport(), cacheURL: cacheURL)
+        XCTAssertEqual(reloaded.projects.map(\.id), ["instant"])
     }
 }
 #endif

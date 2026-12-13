@@ -441,7 +441,7 @@ struct LAAChatProjectView: View {
     private func composer(_ project: LAAChatProject) -> some View {
         let locked = sending || store.isSending(projectID) || instructionsSaving || project.pendingTurn != nil
         let canSubmit = !locked && !savingMode && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let submit = { Task { await submitMessage(project) } }
+        let submit = { startSubmit(project) }
         return HStack(alignment: .bottom, spacing: LAASpace.s8) {
             LAAWorkComposer(
                 text: Binding(get: { draft }, set: { store.setDraft($0, for: projectID) }),
@@ -450,15 +450,16 @@ struct LAAChatProjectView: View {
                 enabled: !locked,
                 canSend: !savingMode && !locked,
                 onChange: { _ in },
-                onSubmit: { _ = submit() },
+                onSubmit: submit,
                 submitLabel: LAACopy.WorkTab.send,
                 accessibilityPrefix: "laa.chatProject.composer",
                 showsTextSize: false,
                 compact: true,
                 dismissFocusRequest: dismissFocusRequest
             )
+            .id(project.id)
             LAAGlassActionButton(systemImage: "arrow.up", label: LAACopy.WorkTab.send, role: .send,
-                                 enabled: canSubmit, identifier: "laa.chatProject.composer.send") { _ = submit() }
+                                 enabled: canSubmit, identifier: "laa.chatProject.composer.send", action: submit)
         }
         .padding(.horizontal, LAASpace.s12)
         .padding(.vertical, LAASpace.s8)
@@ -478,31 +479,48 @@ struct LAAChatProjectView: View {
         }
     }
 
-    private func submitMessage(_ project: LAAChatProject) async {
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !sending, !savingMode, !instructionsSaving else { return }
+    private func startSubmit(_ project: LAAChatProject) {
+        let targetID = project.id
+        let trimmed = store.draft(for: targetID).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard targetID == projectID,
+              !trimmed.isEmpty,
+              !sending,
+              !savingMode,
+              !instructionsSaving,
+              !store.isSending(targetID),
+              store.project(id: targetID)?.pendingTurn == nil else { return }
         sending = true
         bannerError = nil
+        let selection = store.selection(for: project)
+        Task { await finishSubmit(projectID: targetID, trimmed: trimmed, selection: selection) }
+    }
+
+    private func finishSubmit(projectID targetID: String, trimmed: String, selection: LAAProjectSelection) async {
         defer { sending = false }
         do {
-            let selection = store.selection(for: project)
             _ = try await store.sendMessage(
-                id: project.id,
+                id: targetID,
                 text: trimmed,
                 surface: selection.surface,
                 model: selection.model,
                 thinking: selection.wireEffort,
                 autoRoute: selection.automatic
             )
-            if draft.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
-                store.setDraft("", for: project.id)
+            if store.draft(for: targetID).trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
+                store.setDraft("", for: targetID)
+                if targetID == projectID {
+                    composerRevision &+= 1
+                }
             }
-            composerRevision &+= 1
-            dismissFocusRequest &+= 1
+            if targetID == projectID {
+                dismissFocusRequest &+= 1
+            }
+        } catch LAAChatProjectError.alreadySending {
+            // Another view already owns the in-flight send for this project.
         } catch {
             // A dropped acknowledgement can still mean the job was enqueued.
             bannerError = error.localizedDescription
-            _ = await store.refreshProject(id: project.id)
+            _ = await store.refreshProject(id: targetID)
         }
     }
 
@@ -518,9 +536,11 @@ struct LAAChatProjectView: View {
     private func restorePendingDraft(_ project: LAAChatProject) async {
         do {
             let result = try await store.dismissPending(id: project.id)
-            if let text = result.draftText, draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let text = result.draftText, store.draft(for: project.id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 store.setDraft(text, for: project.id)
-                composerRevision &+= 1
+                if project.id == projectID {
+                    composerRevision &+= 1
+                }
             }
             bannerError = nil
         } catch {

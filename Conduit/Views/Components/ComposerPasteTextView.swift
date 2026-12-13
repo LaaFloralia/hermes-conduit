@@ -113,6 +113,7 @@ struct ComposerPasteTextView: UIViewRepresentable {
     func makeUIView(context: Context) -> ImagePasteTextView {
         let view = ImagePasteTextView()
         view.delegate = context.coordinator
+        view.isEditable = enabled
         view.accessibilityIdentifier = "composer.field"
         view.font = ChatTypography.inputFont(for: view.traitCollection, size: inputTextSize)
         view.adjustsFontForContentSizeCategory = false
@@ -151,6 +152,8 @@ struct ComposerPasteTextView: UIViewRepresentable {
 
     func updateUIView(_ uiView: ImagePasteTextView, context: Context) {
         TranscriptPerf.note(.composerUpdateUIView)
+        context.coordinator.isUpdatingUIView = true
+        defer { context.coordinator.isUpdatingUIView = false }
         updateTypography(uiView)
         context.coordinator.parent = self
         context.coordinator.isActive = true
@@ -161,12 +164,6 @@ struct ComposerPasteTextView: UIViewRepresentable {
             editorIdentity: editorIdentity,
             to: uiView
         )
-        // Layout is requested on text change and editability flip only;
-        // bounds changes re-layout automatically through layoutSubviews.
-        if uiView.isEditable != enabled {
-            uiView.isEditable = enabled
-            uiView.setNeedsLayout()
-        }
         uiView.editorIdentity = editorIdentity
         uiView.onContentHeightChange = { height in
             context.coordinator.updateMeasuredHeight(height)
@@ -177,6 +174,10 @@ struct ComposerPasteTextView: UIViewRepresentable {
         uiView.returnKeySends = returnKeySends
         uiView.canSubmitFromReturn = canSubmitFromReturn
         uiView.onSubmitFromReturn = onSubmitFromReturn
+        // Editability and first-responder transitions run together on the next
+        // main-queue turn: setting UITextView.isEditable = false on a focused
+        // editor synchronously invokes resignFirstResponder() and re-enters
+        // SwiftUI's AttributeGraph mid-update (0x8BADF00D, build 2612131145).
         context.coordinator.scheduleFocusSync(on: uiView)
     }
 
@@ -198,6 +199,7 @@ struct ComposerPasteTextView: UIViewRepresentable {
         var parent: ComposerPasteTextView
         var isApplyingProgrammaticState = false
         var isActive = true
+        var isUpdatingUIView = false
         /// The last text UIKit itself reported through `textViewDidChange`.
         /// A binding value equal to this is the ECHO of a user edit, never a
         /// reason to write into the editor: UIKit's text-input delegate can
@@ -221,6 +223,12 @@ struct ComposerPasteTextView: UIViewRepresentable {
             super.init()
         }
 
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard isActive else { return false }
+            if isApplyingProgrammaticState || parent.enabled { return true }
+            return textView.markedTextRange != nil
+        }
+
         func textViewDidChange(_ textView: UITextView) {
             guard isActive, !isApplyingProgrammaticState else { return }
             // Ownership claim first: this delegate callback is the earliest
@@ -240,33 +248,77 @@ struct ComposerPasteTextView: UIViewRepresentable {
             // The focus sync's own becomeFirstResponder lands here: the
             // binding already says so, and writing it again would be a
             // redundant state change (BUS-464).
-            if !parent.isFocused { parent.isFocused = true }
+            publishFocus(true, for: textView)
         }
         func textViewDidEndEditing(_ textView: UITextView) {
             guard isActive, !isApplyingProgrammaticState else { return }
-            if parent.isFocused { parent.isFocused = false }
+            publishFocus(false, for: textView)
             flushPendingProgrammaticIfCompositionEnded(textView)
             if let view = textView as? ImagePasteTextView { parent.updateTypography(view) }
         }
 
-        /// First-responder changes never run inside a SwiftUI update. UIKit
-        /// answers become/resign synchronously with focus, keyboard and layout
+        private func publishFocus(_ focused: Bool, for textView: UITextView) {
+            guard parent.isFocused != focused else { return }
+            if isUpdatingUIView {
+                DispatchQueue.main.async { [weak self, weak textView] in
+                    guard let self, self.isActive, let textView else { return }
+                    let liveFocus = textView.isFirstResponder
+                    if self.parent.isFocused != liveFocus { self.parent.isFocused = liveFocus }
+                }
+                return
+            }
+            parent.isFocused = focused
+        }
+
+        /// First-responder and editability changes never run inside a SwiftUI
+        /// update. UIKit answers become/resign and `isEditable = false` on a
+        /// focused field synchronously with focus, keyboard and layout
         /// callbacks that re-enter the view graph mid-update; on a long chat
-        /// that nested update held the main thread past the 5 s exit deadline
-        /// and the watchdog killed the app (0x8BADF00D, build 2611291448).
-        /// The change lands on the next main-queue turn, coalesced, against
-        /// the binding's value at that moment.
+        /// or Chat Project submission that nested update held the main thread
+        /// past the 5 s exit deadline and the watchdog killed the app
+        /// (0x8BADF00D, builds 2611291448 and 2612131145).
+        /// Changes land on the next main-queue turn, coalesced, against the
+        /// latest active editor state at that moment.
         private var focusSyncScheduled = false
 
         func scheduleFocusSync(on textView: UITextView) {
-            guard !focusSyncScheduled, parent.isFocused != textView.isFirstResponder else { return }
+            let desiredEnabled = parent.enabled
+            let desiredFocus = desiredEnabled && parent.isFocused
+            let needsEditability = textView.isEditable != desiredEnabled
+            let needsFocus = desiredFocus != textView.isFirstResponder
+            guard !focusSyncScheduled, needsEditability || needsFocus else { return }
             focusSyncScheduled = true
             DispatchQueue.main.async { [weak self, weak textView] in
                 guard let self else { return }
                 self.focusSyncScheduled = false
                 guard self.isActive, let textView else { return }
+                let latestEnabled = self.parent.enabled
+                if !latestEnabled {
+                    if textView.isFirstResponder {
+                        _ = textView.resignFirstResponder()
+                    }
+                    guard self.isActive else { return }
+                    if self.parent.enabled {
+                        self.scheduleFocusSync(on: textView)
+                        return
+                    }
+                    if textView.isEditable {
+                        textView.isEditable = false
+                        textView.setNeedsLayout()
+                    }
+                    if !textView.isFirstResponder, self.parent.isFocused {
+                        self.parent.isFocused = false
+                    }
+                    return
+                }
+                if !textView.isEditable {
+                    textView.isEditable = true
+                    textView.setNeedsLayout()
+                }
                 if self.parent.isFocused {
-                    if !textView.isFirstResponder { textView.becomeFirstResponder() }
+                    if !textView.isFirstResponder {
+                        _ = textView.becomeFirstResponder()
+                    }
                 } else if textView.isFirstResponder {
                     _ = textView.resignFirstResponder()
                 }
@@ -362,6 +414,8 @@ struct ComposerPasteTextView: UIViewRepresentable {
 
         func deactivate(textView: UITextView) {
             isActive = false
+            isUpdatingUIView = false
+            focusSyncScheduled = false
             isApplyingProgrammaticState = false
             pendingProgrammatic = nil
             lastTextReportedByUIKit = ""
@@ -379,7 +433,10 @@ struct ComposerPasteTextView: UIViewRepresentable {
                 textView.onSubmitFromReturn = nil
             }
             if textView.isFirstResponder {
-                textView.resignFirstResponder()
+                DispatchQueue.main.async { [weak textView] in
+                    guard let textView, textView.isFirstResponder else { return }
+                    _ = textView.resignFirstResponder()
+                }
             }
         }
 
@@ -434,7 +491,16 @@ struct ComposerPasteTextView: UIViewRepresentable {
             // have published a newer binding AFTER the intentional source
             // wrote its value; the intentional replacement stays
             // authoritative, so the binding follows the editor.
-            if parent.text != text { parent.text = text }
+            if parent.text != text {
+                if isUpdatingUIView {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.isActive, self.appliedProgrammaticRevision == revision, self.parent.text != text else { return }
+                        self.parent.text = text
+                    }
+                } else {
+                    parent.text = text
+                }
+            }
         }
 
         private func clampedSelectionRange(_ range: NSRange, maxLength: Int) -> NSRange {

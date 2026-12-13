@@ -32,6 +32,9 @@ schemes:
         # preview's error mapping, and the Day timeline's scroll anchors.
         - name: ConduitTests
           selectedTests:
+            - ComposerPasteTextViewTests
+            - ComposerReturnKeyTests
+            - LAAChatProjectTests
             - LAAChatsTests
             - LAADecisionDrivePreviewLoaderTests
             - LAATodayTimelineScrollAnchorTests

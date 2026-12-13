@@ -570,4 +570,144 @@ final class ComposerReturnKeyTests: XCTestCase {
         UserDefaults.standard.set(false, forKey: ComposerReturnKey.preferenceKey)
         XCTAssertFalse(UserDefaults.standard.bool(forKey: ComposerReturnKey.preferenceKey))
     }
+
+    // MARK: - Hosted ReturnKeyTextEditor responder lifecycle
+
+    private final class HostedReturnKeyModel: ObservableObject {
+        @Published var shown = true
+        @Published var text = "draft"
+        @Published var isFocused = false
+        @Published var enabled = true
+        var onFocusWrite: ((Bool, [String]) -> Void)?
+    }
+
+    private struct HostedReturnKeyView: View {
+        @ObservedObject var model: HostedReturnKeyModel
+        var body: some View {
+            if model.shown {
+                ReturnKeyTextEditor(
+                    text: $model.text,
+                    isFocused: Binding(
+                        get: { model.isFocused },
+                        set: { value in
+                            model.onFocusWrite?(value, Thread.callStackSymbols)
+                            model.isFocused = value
+                        }
+                    ),
+                    enabled: model.enabled,
+                    accessibilityLabel: "Message",
+                    canSubmitFromReturn: model.enabled,
+                    onSubmitFromReturn: { false }
+                )
+                .frame(width: 320, height: 60)
+            } else {
+                Color.clear.frame(width: 320, height: 60)
+            }
+        }
+    }
+
+    private func findReturnKeyTextView(in root: UIView) -> ReturnKeyTextView? {
+        if let match = root as? ReturnKeyTextView { return match }
+        for child in root.subviews {
+            if let match = findReturnKeyTextView(in: child) { return match }
+        }
+        return nil
+    }
+
+    func testReturnKeyTextEditorDisablingFocusedFieldDefersResignOutsideUpdateUIView() throws {
+        let model = HostedReturnKeyModel()
+        let host = UIHostingController(rootView: HostedReturnKeyView(model: model))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let field = try XCTUnwrap(findReturnKeyTextView(in: host.view))
+        XCTAssertTrue(field.becomeFirstResponder())
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(field.isFirstResponder)
+        XCTAssertTrue(field.isEditable)
+
+        var syncResignDuringUpdate = false
+        var syncFocusWriteDuringUpdate = false
+        let token = NotificationCenter.default.addObserver(
+            forName: UITextView.textDidEndEditingNotification,
+            object: field,
+            queue: nil
+        ) { _ in
+            if Thread.callStackSymbols.contains(where: { $0.contains("ReturnKeyTextEditor") && $0.contains("updateUIView") }) {
+                syncResignDuringUpdate = true
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        model.onFocusWrite = { _, stack in
+            if stack.contains(where: { $0.contains("ReturnKeyTextEditor") && $0.contains("updateUIView") }) {
+                syncFocusWriteDuringUpdate = true
+            }
+        }
+
+        model.enabled = false
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        XCTAssertFalse(syncResignDuringUpdate)
+        XCTAssertFalse(syncFocusWriteDuringUpdate)
+
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertFalse(field.isFirstResponder)
+        XCTAssertFalse(field.isEditable)
+        XCTAssertFalse(model.isFocused)
+    }
+
+    func testReturnKeyTextEditorRapidDisableThenReenableAndDismissStaySafe() throws {
+        let model = HostedReturnKeyModel()
+        let host = UIHostingController(rootView: HostedReturnKeyView(model: model))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let field = try XCTUnwrap(findReturnKeyTextView(in: host.view))
+        XCTAssertTrue(field.becomeFirstResponder())
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        var endEditingCount = 0
+        let token = NotificationCenter.default.addObserver(
+            forName: UITextView.textDidEndEditingNotification,
+            object: field,
+            queue: nil
+        ) { _ in
+            endEditingCount += 1
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        model.enabled = false
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        model.enabled = true
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+        XCTAssertEqual(endEditingCount, 0)
+        XCTAssertTrue(field.isFirstResponder)
+        XCTAssertTrue(field.isEditable)
+
+        // Dismantle while focused must not resign synchronously inside dismantleUIView.
+        model.shown = false
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertNil(field.delegate)
+    }
 }
