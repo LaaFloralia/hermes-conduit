@@ -133,6 +133,7 @@ test('isolated candidate releases only its integration dependency; actual accept
   h.returns(initial.sessionId, SLIP);
   const [turn] = (await h.pipeline.claim({ caller: MONET })).events;
   assert.equal(turn.packet.integrationTarget, 'wp2');
+  assert.match(turn.prompt, /candidate_ready/);
   const vote = { verdict: 'candidate_ready', note: '候補の変更と試験結果を照合', stages: {
     stage1: { status: 'passed', command: 'node --test', evidence: '3/3' },
     stage2: { status: 'passed', basis: 'observed', checkedItems: ['wp1'], evidence: 'candidate abc1234: inspected the API response and tests' },
@@ -153,12 +154,26 @@ test('isolated candidate releases only its integration dependency; actual accept
   h.returns(last.sessionId, SLIP);
   const [end] = (await h.pipeline.claim({ caller: MONET })).events;
   assert.equal(end.packet.candidateInputs[0].id, first.id);
+  assert.equal(end.packet.candidateInputs[0].hash, 'abc1234');
+  assert.match(last.task.prompt, /wp1@abc1234/);
+  assert.doesNotMatch(last.task.prompt, /inspected the API response|already verified/);
+  assert.match(end.prompt, /wp1@abc1234/);
+  assert.doesNotMatch(end.prompt, /candidate_ready/);
   await assert.rejects(h.pipeline.applyVerdict(end.id, vote, { caller: MONET }), { code: 'candidate_not_transferable' });
-  await assert.rejects(h.pipeline.applyVerdict(end.id, verified(['a1']), { caller: MONET }), { code: 'acceptance_open' });
+  const integrated = { ...verified(['a1', 'a2']), stages: structuredClone(vote.stages) };
+  integrated.stages.stage3.verifierRoute = last.profile.includes('astra') ? 'pi-neon-high' : 'pi-gpt-6.3-astra-max';
+  integrated.stages.stage2.evidence = 'observed the integrated API count in the list header';
+  await assert.rejects(h.pipeline.applyVerdict(end.id, integrated, { caller: MONET }), { code: 'candidate_inputs_unchecked' });
+  integrated.stages.stage2.checkedItems = ['wp1@abc1234', 'count in header'];
+  await assert.rejects(h.pipeline.applyVerdict(end.id, { ...integrated, ...verified(['a1']) }, { caller: MONET }), { code: 'acceptance_open' });
   h.rows.get(first.sessionId).favorite = true;
-  await assert.rejects(h.pipeline.applyVerdict(end.id, verified(['a1', 'a2']), { caller: MONET }), { code: 'candidate_changed' });
+  await assert.rejects(h.pipeline.applyVerdict(end.id, integrated, { caller: MONET }), { code: 'candidate_changed' });
   h.rows.get(first.sessionId).favorite = false;
-  await h.pipeline.applyVerdict(end.id, verified(['a1', 'a2']), { caller: MONET });
+  h.rows.get(last.sessionId).paused = true;
+  await assert.rejects(h.pipeline.applyVerdict(end.id, integrated, { caller: MONET }), { code: 'candidate_changed' });
+  h.rows.get(last.sessionId).paused = false;
+  assert.equal(h.requirementsOf()[0].status, 'in_progress');
+  await h.pipeline.applyVerdict(end.id, integrated, { caller: MONET });
   assert.equal(h.requirementsOf()[0].status, 'completed');
   assert.equal(h.flows.get(flow.id).packages[0].integratedBy, last.id);
   assert.equal(h.calls.reports.length, 1);

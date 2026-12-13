@@ -165,11 +165,17 @@ export function checkCandidateTransfer({ verdict, event, pkg, verifierConfig }) 
   if (!stage1.ok) return stage1;
   const stage2 = checkObservedItems(verdict);
   if (!stage2.ok) return stage2;
-  if (!/\b[\da-f]{7,64}\b/i.test(verdict.stages.stage2.evidence)) return { ok: false, reason: 'candidate_hash_required' };
+  const hash = candidateHash(verdict.stages.stage2.evidence);
+  if (!hash) return { ok: false, reason: 'candidate_hash_required' };
   const selection = selectVerifierRoute({ implementingProfile: pkg.effectiveProfile ?? pkg.profile, verifierConfig });
   const stage3 = evaluateStage3({ verdict, selection, stage1 });
   if (!stage3.ok) return stage3;
-  return { ok: true, stage1, stage2, stage3 };
+  return { ok: true, hash, stage1, stage2, stage3 };
+}
+
+// Pass only the digest (never free text from an inbox receipt) to a worker.
+export function candidateHash(evidence) {
+  return String(evidence ?? '').match(/\b(?:[\da-f]{64}|[\da-f]{40}|[\da-f]{7,39})\b/i)?.[0]?.toLowerCase() ?? null;
 }
 
 function evaluateStage2({ verdict, flow = null, requirement = null, event = null, followups = null, session = null }) {
