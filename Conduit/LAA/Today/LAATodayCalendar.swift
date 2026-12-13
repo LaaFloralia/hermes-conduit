@@ -77,13 +77,20 @@ struct LAACalendarResponse: Codable {
     @Published private(set) var skippedCount = 0
     @Published private(set) var calendars: [LAAGoogleCalendar] = []
     @Published var selectedCalendarIDs: Set<String> = []
+    /// Incremented only on explicit user toggles in the calendar filter menu, never on
+    /// programmatic cache hydration or initial `/v1/calendar/calendars` seeding, so
+    /// SwiftUI `.task(id:)` never cancels and re-runs itself mid-refresh.
+    @Published private(set) var filterSelectionRevision = 0
     @Published var selectedDate = Date()
     /// Today › 予定 opens on the CollectUI Day timeline with its cohesive Liquid Glass
     /// week strip and large date surface; Week, Month, Year and Agenda stay one tap away.
     @Published var mode: LAACalendarMode = .day
     /// Remembers the last non-list calendar mode when toggling between Agenda and Calendar.
     @Published private(set) var lastCalendarMode: LAACalendarMode = .day
+    static let calendarsCacheTTL: TimeInterval = 60
     private var cacheKey: String?
+    private var calendarsFetchedAt: Date?
+    private var calendarsFetchedRevision: Int?
     private var generation = 0
     private var currentDay = Calendar.current.startOfDay(for: Date())
     // LAA personal copy is rendered with Text(verbatim:).
@@ -150,14 +157,45 @@ struct LAACalendarResponse: Codable {
         return parts.string ?? "/v1/calendar/events"
     }
 
-    func refresh(bridge: LAABridgeSession, now: Date = Date()) async {
+    func toggleCalendarSelection(_ id: String) {
+        if selectedCalendarIDs.contains(id) {
+            selectedCalendarIDs.remove(id)
+        } else {
+            selectedCalendarIDs.insert(id)
+        }
+        filterSelectionRevision &+= 1
+    }
+
+    /// Reuses the in-memory calendar list for short navigation bursts (day taps,
+    /// mode switches, filter toggles) within `ttl` on the same bridge revision,
+    /// while forcing a fresh `/v1/calendar/calendars` read on first session load,
+    /// pull-to-refresh, explicit retry, bridge reconnect, or empty calendar list.
+    nonisolated static func shouldFetchCalendars(
+        hasCalendars: Bool,
+        fetchedAt: Date?,
+        fetchedRevision: Int?,
+        bridgeRevision: Int,
+        force: Bool,
+        now: Date = Date(),
+        ttl: TimeInterval = calendarsCacheTTL
+    ) -> Bool {
+        if force || !hasCalendars { return true }
+        guard let fetchedAt, fetchedRevision == bridgeRevision else { return true }
+        let elapsed = now.timeIntervalSince(fetchedAt)
+        return elapsed < 0 || !(elapsed < ttl)
+    }
+
+    func refresh(bridge: LAABridgeSession, forceCalendars: Bool = false, now: Date = Date()) async {
         guard bridge.status == .paired, let deviceID = bridge.deviceID else {
             cacheKey = nil; calendars = []; selectedCalendarIDs = []
+            calendarsFetchedAt = nil; calendarsFetchedRevision = nil
             await refresh(isPaired: false) { LAACalendarResponse(items: []) }; return
         }
         let identity = deviceID + ":calendar"
         if cacheKey != identity {
             cacheKey = identity
+            calendarsFetchedAt = nil
+            calendarsFetchedRevision = nil
             let cached = LAAGoogleCache.read(LAACalendarLocalState.self, key: identity)
             calendars = cached?.calendars ?? []; selectedCalendarIDs = Set(cached?.selectedIDs ?? [])
             events = cached?.events ?? []; skippedCount = cached?.skippedCount ?? 0; loaded = cached != nil
@@ -166,12 +204,23 @@ struct LAACalendarResponse: Codable {
         generation += 1; let current = generation
         defer { if current == generation { isLoading = false } }
         do {
-            let list: LAABridgeResponse<LAAGoogleCalendarList> = try await bridge.request(method: "GET", path: "/v1/calendar/calendars")
-            guard current == generation else { return }
-            let previous = Set(calendars.map(\.id))
-            calendars = list.data.items
-            if previous.isEmpty { selectedCalendarIDs = Set(calendars.filter(\.selected).map(\.id)) }
-            else { selectedCalendarIDs.formIntersection(Set(calendars.map(\.id))) }
+            if Self.shouldFetchCalendars(
+                hasCalendars: !calendars.isEmpty,
+                fetchedAt: calendarsFetchedAt,
+                fetchedRevision: calendarsFetchedRevision,
+                bridgeRevision: bridge.revision,
+                force: forceCalendars,
+                now: now
+            ) {
+                let list: LAABridgeResponse<LAAGoogleCalendarList> = try await bridge.request(method: "GET", path: "/v1/calendar/calendars")
+                guard current == generation, !Task.isCancelled else { return }
+                let previous = Set(calendars.map(\.id))
+                calendars = list.data.items
+                if previous.isEmpty { selectedCalendarIDs = Set(calendars.filter(\.selected).map(\.id)) }
+                else { selectedCalendarIDs.formIntersection(Set(calendars.map(\.id))) }
+                calendarsFetchedAt = now
+                calendarsFetchedRevision = bridge.revision
+            }
             if selectedCalendarIDs.isEmpty {
                 events = []; skippedCount = 0; loaded = true; saveLocal()
                 LAACalendarSnapshot.save(nil)

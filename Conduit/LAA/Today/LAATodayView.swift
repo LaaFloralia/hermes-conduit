@@ -2,10 +2,22 @@
 import LAAKit
 import SwiftUI
 
+struct LAATodayRefreshKey: Equatable, Sendable {
+    let active: Bool
+    let section: LAATodaySection
+    let bridgeRevision: Int
+    let mode: LAACalendarMode
+    let dayStartSeconds: TimeInterval
+    let filterSelectionRevision: Int
+    let dayBoundaryRevision: Int
+}
+
 struct LAATodayView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
     @Environment(\.laaTabBarVisible) private var tabBarVisible
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
@@ -20,6 +32,7 @@ struct LAATodayView: View {
     @State private var paymentsCreateID = 0
     @State private var routineCreateID = 0
     @State private var goalsCreateID = 0
+    @State private var dayBoundaryRevision = 0
     @State private var selectedEvent: LAACalendarEvent?
     @State private var selectedEventID: String?
     @State private var desktopLinkedEvent: LAACalendarEvent?
@@ -30,6 +43,38 @@ struct LAATodayView: View {
     private let automaticallyRefresh: Bool
     let openBrain: () -> Void
     let onRequestSettings: () -> Void
+
+    nonisolated static func allowsSubTabEdgeSwipe(
+        tabActive: Bool,
+        desktop: Bool,
+        behindSettingsCard: Bool,
+        showPairing: Bool,
+        showNewEvent: Bool,
+        hasSelectedEvent: Bool
+    ) -> Bool {
+        tabActive && !desktop && !behindSettingsCard && !showPairing && !showNewEvent && !hasSelectedEvent
+    }
+
+    private var canRefresh: Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: tabActive
+        )
+    }
+
+    private var refreshKey: LAATodayRefreshKey {
+        LAATodayRefreshKey(
+            active: canRefresh,
+            section: section,
+            bridgeRevision: bridge.revision,
+            mode: calendar.mode,
+            dayStartSeconds: Calendar.current.startOfDay(for: calendar.selectedDate).timeIntervalSince1970,
+            filterSelectionRevision: calendar.filterSelectionRevision,
+            dayBoundaryRevision: dayBoundaryRevision
+        )
+    }
 
     init(openBrain: @escaping () -> Void, onRequestSettings: @escaping () -> Void,
          initialEventID: String? = nil, initialCalendarID: String? = nil) {
@@ -78,7 +123,14 @@ struct LAATodayView: View {
         .laaSubTabEdgeSwipe(
             selection: $section,
             items: LAATodaySection.allCases,
-            enabled: !showPairing && !showNewEvent && selectedEvent == nil
+            enabled: Self.allowsSubTabEdgeSwipe(
+                tabActive: tabActive,
+                desktop: laaDesktop,
+                behindSettingsCard: behindSettingsCard,
+                showPairing: showPairing,
+                showNewEvent: showNewEvent,
+                hasSelectedEvent: selectedEvent != nil
+            )
         )
         .background(LAAColor.background)
         .environment(\.locale, LAADateText.locale)
@@ -112,11 +164,13 @@ struct LAATodayView: View {
         .task(id: "\(initialCalendarID ?? ""):dedupe:\(initialEventID ?? ""):rev:\(bridge.revision)") {
             await openLinkedEvent()
         }
-        .refreshable { await refresh() }
-        .task(id: "\(section.rawValue):\(bridge.revision):\(calendar.mode.rawValue):\(Calendar.current.startOfDay(for: calendar.selectedDate).timeIntervalSince1970):\(calendar.selectedCalendarIDs.sorted().joined())") {
+        .refreshable { await refresh(forceCalendars: true) }
+        .task(id: refreshKey) {
             #if DEBUG
             await debugLaunch()
             #endif
+            guard canRefresh else { return }
+            calendar.updateToday()
             await refresh()
         }
         .onChange(of: calendar.mode) { _, mode in
@@ -125,23 +179,23 @@ struct LAATodayView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 calendar.updateToday()
-                Task { await refresh() }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             calendar.updateToday()
-            Task { await refresh() }
+            if canRefresh { dayBoundaryRevision &+= 1 }
         }
-        .task(id: scenePhase) {
-            guard automaticallyRefresh, scenePhase == .active else { return }
+        .task(id: canRefresh) {
+            guard automaticallyRefresh, canRefresh else { return }
             calendar.updateToday()
             while !Task.isCancelled {
                 let now = Date()
                 let midnight = Calendar.current.date(byAdding: .day, value: 1,
                                                      to: Calendar.current.startOfDay(for: now))!
                 do { try await Task.sleep(for: .seconds(max(1, midnight.timeIntervalSince(now)))) } catch { return }
+                guard !Task.isCancelled, canRefresh else { return }
                 calendar.updateToday()
-                await refresh()
+                dayBoundaryRevision &+= 1
             }
         }
     }
@@ -175,11 +229,7 @@ struct LAATodayView: View {
         LAAChromeIconMenu(icon: .more, label: LAACopy.Today.visibleCalendars, identifier: "laa.calendar.filter") {
             ForEach(calendar.calendars) { item in
                 Button {
-                    if calendar.selectedCalendarIDs.contains(item.id) {
-                        calendar.selectedCalendarIDs.remove(item.id)
-                    } else {
-                        calendar.selectedCalendarIDs.insert(item.id)
-                    }
+                    calendar.toggleCalendarSelection(item.id)
                 } label: {
                     Label { Text(verbatim: item.title) } icon: {
                         Image(systemName: calendar.selectedCalendarIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
@@ -326,7 +376,7 @@ struct LAATodayView: View {
             }
             if let message = calendar.errorMessage {
                 VStack(alignment: .leading, spacing: LAASpace.s8) {
-                    LAAInlineFailure(reason: message) { Task { await refresh() } }
+                    LAAInlineFailure(reason: message) { Task { await refresh(forceCalendars: true) } }
                         .accessibilityIdentifier("laa.today.error")
                     if bridge.status != .paired {
                         Button { showPairing = true } label: { Text(verbatim: LAACopy.pairingTitle) }
@@ -466,11 +516,11 @@ struct LAATodayView: View {
         }
     }
 
-    private func refresh() async {
+    private func refresh(forceCalendars: Bool = false) async {
         guard automaticallyRefresh else { return }
         switch section {
         case .schedule:
-            await calendar.refresh(bridge: bridge)
+            await calendar.refresh(bridge: bridge, forceCalendars: forceCalendars)
         case .payments:
             await payments.refresh(bridge: bridge)
         case .routine:
