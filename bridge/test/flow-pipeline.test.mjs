@@ -905,8 +905,8 @@ test('a package whose profile cannot take a session falls back once to neon-high
   assert.notEqual(current.state, 'failed');
   assert.deepEqual(h.calls.start.filter((call) => call.requestId === `${flow.id}:wp1`).map((call) => call.profile), ['hydrogen-high', 'neon-high']);
 
-  // A fixed package fails visibly without forwarding the task to the default provider.
-  for (const fixed of ['mythos-high', 'pi-gpt-6.3-astra-max']) for (const code of ['model_choice_invalid', 'profile_unsupported']) {
+  // A fixed mythos package fails visibly without forwarding the task to the default provider.
+  for (const fixed of ['mythos-high']) for (const code of ['model_choice_invalid', 'profile_unsupported']) {
     const mh = harness(t, { claudeMax: true, config: {
       advisorProfiles: [{ profile: 'neon-xhigh', enabled: true }],
       implementation: { allowedProfiles: ['neon-high', 'hydrogen-high', fixed], defaultProfile: 'neon-high' },
@@ -927,6 +927,26 @@ test('a package whose profile cannot take a session falls back once to neon-high
     assert.deepEqual([mcurrent.failure.step, mcurrent.failure.code], ['dispatch:wp1', code]);
     assert.deepEqual(mh.calls.start.filter((call) => call.requestId === `${mflow.id}:wp1`).map((call) => call.profile), [fixed]);
     assert.deepEqual(mh.inbox.list({ kind: 'flow.step' }).map((ev) => [ev.key, ev.packet.code]), [[`${mflow.id}:failed`, code]]);
+  }
+
+  // Owner 2026-12-13: a parent package proposed on pi-gpt-6.3-astra-max is rewritten to Neon before dispatch.
+  {
+    const ah = harness(t, { claudeMax: false, config: {
+      advisorProfiles: [{ profile: 'neon-xhigh', enabled: true }],
+      implementation: { allowedProfiles: ['neon-high', 'neon-xhigh', 'hydrogen-high', 'pi-gpt-6.3-astra-max'], defaultProfile: 'neon-high' },
+    } });
+    const { flow: aflow } = await ah.start({ requestId: 'r-astra-parent-neon', size: 'M', dryStaff: true });
+    await ah.settle(); await ah.settle();
+    const aadviser = ah.flows.get(aflow.id).advisor.sessionId;
+    ah.returns(aadviser, designReply({
+      packages: [{ id: 'wp1', requirement: 0, title: '設計｜重要デザイン', profile: 'pi-gpt-6.3-astra-max', repo: '/Users/laa/dev/hermes-conduit', owns: ['docs/x.md'], after: [], purpose: 'p1', completion: 'c1', scope: 's1', prompt: 'design direction' }],
+    }));
+    await ah.settle(); await ah.settle(); await ah.settle();
+    const acurrent = ah.flows.get(aflow.id);
+    const awp1 = acurrent.packages.find((item) => item.id === 'wp1');
+    assert.equal(awp1.profile, 'neon-high');
+    assert.equal(awp1.state, 'running');
+    assert.deepEqual(ah.calls.start.filter((call) => call.requestId === `${aflow.id}:wp1`).map((call) => call.profile), ['neon-high']);
   }
 });
 

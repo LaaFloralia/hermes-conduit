@@ -438,3 +438,58 @@ test('planRoute treats pi-google and laa-pi parents as native Google for child d
   const claudeChild = planRoute({ tier: 'M', domain: 'implementation' }, { isChild: true, parentProvider: 'claude' });
   assert.equal(claudeChild.hold, 'child_transport_unavailable');
 });
+
+test('2026-12-13 parent Neon guard: non-owner parent Astra redirects to Neon (pi-google primary), while advisor keeps Astra Max', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-parent-neon-guard-'));
+  const profiles = [
+    { id: 'pi-neon-xhigh', provider: 'pi-google', model: 'gemini-4-neon', effort: 'xhigh', manual: true },
+    { id: 'pi-neon-high', provider: 'pi-google', model: 'gemini-4-neon', effort: 'high', manual: true },
+    { id: 'neon-xhigh', provider: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' },
+    { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    { id: 'pi-gpt-6.3-astra-max', provider: 'pi', model: 'gpt-6.3-astra', effort: 'max' },
+    { id: 'pi-gpt-6.3-astra-high', provider: 'pi', model: 'gpt-6.3-astra', effort: 'high' },
+  ];
+  const launched = [];
+  const gateSeen = [];
+  const service = createSessionService({
+    homeCwd: dir,
+    sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
+    choices: () => ({ profiles, switchProfiles: profiles }),
+    quotaGate: async (req) => {
+      gateSeen.push(req);
+      if (req.profile === 'neon-xhigh') {
+        return { decision: 'substitute', profile: 'pi-neon-xhigh', reason: 'google_route_pi_primary',
+          resolved: { provider: 'pi-google', model: 'gemini-4-neon', effort: 'xhigh', profile: 'pi-neon-xhigh' } };
+      }
+      return { decision: 'allow', profile: req.profile };
+    },
+    adapter: {
+      supportsParent: true,
+      create: async (args) => {
+        launched.push(args.profile);
+        return { sessionId: `work-${launched.length}`, requested: { ...profiles.find((p) => p.id === args.profile), profile: args.profile } };
+      },
+    },
+  });
+
+  // 1. Non-owner flow/agent parent requesting pi-gpt-6.3-astra-max redirects to Neon -> pi-neon-xhigh
+  const sParent = await service.createSession({
+    body: { requestId: 'flow_parent_astra', profile: 'pi-gpt-6.3-astra-max', prompt: 'Implement feature' },
+    deviceId: 'requirement-flow',
+    flow: true,
+  });
+  assert.equal(sParent.session.profile, 'pi-neon-xhigh');
+  assert.equal(launched.at(-1), 'pi-neon-xhigh');
+  assert.equal(sParent.session.quotaSubstitution?.reason, 'parent_orchestrator_neon_only');
+
+  // 2. Flow advisor requesting pi-gpt-6.3-astra-max keeps Astra Max untouched
+  const sAdv = await service.createSession({
+    body: { requestId: 'flow_advisor_astra', profile: 'pi-gpt-6.3-astra-max', prompt: 'Design review' },
+    deviceId: 'requirement-flow',
+    flow: true,
+    launchRole: 'advisor',
+  });
+  assert.equal(sAdv.session.profile, 'pi-gpt-6.3-astra-max');
+  assert.equal(launched.at(-1), 'pi-gpt-6.3-astra-max');
+  assert.equal(gateSeen.at(-1).role, 'advisor');
+});
