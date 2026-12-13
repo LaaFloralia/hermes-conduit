@@ -7,13 +7,22 @@
 // Bridge's single authenticated `notifyOwner` push egress (`kind: 'all.staff'`,
 // opening `laa://chat/all-staff`) plus `GET /v1/alerts/personal` for Hortensia/Monet.
 
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, openSync, readFileSync, readSync, closeSync, statSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { promisify } from 'node:util';
 import { createJsonFile } from '../routes/state-file.mjs';
 import { resolveStateDir } from '../config.mjs';
+
+const execFileAsync = promisify(execFile);
+const DEFAULT_PYTHON_PROJECTION = join(homedir(), '.local', 'state', 'laa-orchestrate', 'personal-alerts-projection.json');
+const DEFAULT_PYTHON_CLI = '/Users/laa/hq/harness/personal_alert_watch.py';
+const DEFAULT_PYTHON_BIN = '/usr/bin/python3';
+const PROJECTION_STALE_MS = 15 * 60_000;
+const ALERT_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
 
 const DEFAULT_MAIL_CONFIG = '/Users/laa/hq/harness/hermes-personal-mail.json';
 const DEFAULT_APPLE_INDEX = join(homedir(), 'Library', 'Mail', 'V10', 'MailData', 'Envelope Index');
@@ -803,5 +812,119 @@ export function createPersonalAlertWatcher({
     status: statusView,
     start,
     file: state.file,
+  };
+}
+
+// Sanitized Python-sensing projection reader for Bridge live mode.
+// Python (`com.laa.supervisor-tick` -> `orch/sensing`) owns all Full-Disk-Access Apple Mail,
+// Thunderbird, Vercel, GitHub, Cloudflare, Calendar, Campaigns, and App Ops polling + All Staff delivery.
+// Bridge serves the sanitized projection (`personal-alerts-projection.json`) and delegates manual
+// scans / acks to `personal_alert_watch.py` without running a duplicate TCC-blocked Node poller.
+export function createPythonProjectionPersonalAlerts({
+  projectionFile = DEFAULT_PYTHON_PROJECTION,
+  pythonCli = DEFAULT_PYTHON_CLI,
+  pythonBin = DEFAULT_PYTHON_BIN,
+  staleAfterMs = PROJECTION_STALE_MS,
+  stateDir = null,
+  execFileImpl = execFileAsync,
+  now = () => Date.now(),
+  log = null,
+} = {}) {
+  function statusView() {
+    if (!projectionFile || !existsSync(projectionFile)) {
+      return {
+        enabled: true,
+        producer: 'python-sensing',
+        degraded: true,
+        reason: 'projection_missing',
+        monitoredAccounts: [],
+        initializedAt: null,
+        lastMailScanAt: null,
+        lastVercelScanAt: null,
+        vercel: null,
+        collectors: {},
+        unackedCount: 0,
+        recentAlerts: [],
+        stats: { scannedMail: 0, alerted: 0, suppressed: {} },
+      };
+    }
+    try {
+      const doc = JSON.parse(readFileSync(projectionFile, 'utf8'));
+      const updatedMs = Date.parse(doc?.updatedAt || '');
+      const stale = !Number.isFinite(updatedMs) || (now() - updatedMs) > staleAfterMs;
+      return {
+        enabled: true,
+        producer: 'python-sensing',
+        ...doc,
+        degraded: Boolean(doc?.degraded || stale),
+        ...(stale ? { reason: 'projection_stale' } : {}),
+      };
+    } catch {
+      return {
+        enabled: true,
+        producer: 'python-sensing',
+        degraded: true,
+        reason: 'projection_unreadable',
+        monitoredAccounts: [],
+        initializedAt: null,
+        lastMailScanAt: null,
+        lastVercelScanAt: null,
+        vercel: null,
+        collectors: {},
+        unackedCount: 0,
+        recentAlerts: [],
+        stats: { scannedMail: 0, alerted: 0, suppressed: {} },
+      };
+    }
+  }
+
+  async function runCli(args, timeout = 30_000) {
+    const fullArgs = [pythonCli, ...args, ...(stateDir ? ['--state-dir', stateDir] : []), '--json'];
+    const { stdout } = await execFileImpl(pythonBin, fullArgs, { timeout, maxBuffer: 2 * 1024 * 1024 });
+    return JSON.parse(String(stdout || '{}').trim() || '{}');
+  }
+
+  async function scanAll({ dryRun = false, includeVercel = true, lookbackMinutes = null } = {}) {
+    const args = ['scan', '--force'];
+    if (dryRun) args.push('--dry-run');
+    if (includeVercel === false) args.push('--no-vercel');
+    if (Number.isFinite(lookbackMinutes)) {
+      args.push('--lookback-hours', String(Math.max(0.25, Number(lookbackMinutes) / 60)));
+    }
+    try {
+      const res = await runCli(args, 35_000);
+      return {
+        producer: 'python-sensing',
+        sources: res?.sources ?? {},
+        delivered: Number(res?.delivered ?? 0),
+        mail: res?.sources?.mail ?? null,
+        vercel: res?.sources?.vercel ?? null,
+        ...(dryRun && Array.isArray(res?.preview) ? { preview: res.preview } : {}),
+      };
+    } catch (error) {
+      log?.({ level: 'warn', event: 'python_sensing_scan_failed', error: String(error?.message || error).slice(0, 120) });
+      return { producer: 'python-sensing', error: 'scan_unavailable', sources: {}, delivered: 0 };
+    }
+  }
+
+  async function acknowledge(alertId) {
+    const clean = typeof alertId === 'string' ? alertId.trim() : '';
+    if (!ALERT_ID_RE.test(clean)) return null;
+    try {
+      const res = await runCli(['ack', clean], 10_000);
+      return res?.ok ? res.alert : null;
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    scanAll,
+    scanMail: (opts) => scanAll({ ...opts, includeVercel: false }),
+    scanVercel: (opts) => scanAll({ ...opts, includeVercel: true }),
+    acknowledge,
+    status: statusView,
+    start: () => () => {},
+    file: projectionFile,
   };
 }

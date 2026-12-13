@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {
   classifyEmailHeader,
   createPersonalAlertWatcher,
+  createPythonProjectionPersonalAlerts,
   sanitizeUntrustedHeader,
 } from '../src/notify/personal-alerts.mjs';
 import { createStore } from '../src/store.mjs';
@@ -224,6 +225,61 @@ describe('PersonalAlertWatcher delivery, dedupe, ack, and HTTP routes', () => {
       assert.equal(missingAck.status, 404);
     } finally {
       await bridge.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('serves sanitized Python sensing projection in live mode and flags missing/stale projections explicitly', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'laa-py-proj-'));
+    const projFile = join(dir, 'personal-alerts-projection.json');
+    let clock = Date.parse('2026-12-13T04:00:00.000Z');
+    const cliCalls = [];
+    const reader = createPythonProjectionPersonalAlerts({
+      projectionFile: projFile,
+      now: () => clock,
+      execFileImpl: async (_bin, args) => {
+        cliCalls.push(args);
+        if (args.includes('ack')) {
+          return { stdout: JSON.stringify({ ok: true, alert: { id: 'alt_12345678', ackedAt: '2026-12-13T04:01:00Z' } }) };
+        }
+        return { stdout: JSON.stringify({ delivered: 0, sources: { mail: { ran: true, ok: true } } }) };
+      },
+    });
+    try {
+      // Missing projection -> explicit degraded: true (never silent healthy zeros)
+      const missing = reader.status();
+      assert.equal(missing.degraded, true);
+      assert.equal(missing.reason, 'projection_missing');
+
+      // Fresh projection -> healthy read
+      writeFileSync(projFile, JSON.stringify({
+        schema: 'laa.personal-alerts.projection.v2',
+        updatedAt: '2026-12-13T03:58:00.000Z',
+        degraded: false,
+        monitoredAccounts: [{ account: 'floralia@laa-inc.com', source: 'apple-mail' }],
+        unackedCount: 1,
+        recentAlerts: [{ id: 'alt_12345678', category: 'infra_quota' }],
+        stats: { scannedMail: 42, alerted: 1, suppressed: {} },
+      }));
+      const fresh = reader.status();
+      assert.equal(fresh.degraded, false);
+      assert.equal(fresh.producer, 'python-sensing');
+      assert.equal(fresh.stats.scannedMail, 42);
+
+      // Stale projection (>15m) -> explicit degraded: true
+      clock += 20 * 60_000;
+      const stale = reader.status();
+      assert.equal(stale.degraded, true);
+      assert.equal(stale.reason, 'projection_stale');
+
+      // Scan & ack delegate cleanly to Python CLI
+      const scanRes = await reader.scanAll({ dryRun: true, includeVercel: true });
+      assert.equal(scanRes.producer, 'python-sensing');
+      assert.equal(scanRes.sources.mail.ok, true);
+      const ackRes = await reader.acknowledge('alt_12345678');
+      assert.equal(ackRes.id, 'alt_12345678');
+      assert.equal(cliCalls.length, 2);
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

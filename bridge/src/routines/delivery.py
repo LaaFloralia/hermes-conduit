@@ -33,7 +33,22 @@ FIX_ROLE = {'laa-monet': 'COS', 'laa-cmo': 'CMO', 'laa-cfo': 'CFO', 'laa-cpo': '
 FAILURE_MARKS = ('[CRON_FAILURE]', '障害:', '障害：')
 CODE = re.compile(r'\b([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+)\b')  # snake_case or UPPER_SNAKE reason codes
 LAA_AGENT = Path.home() / '.local/bin/laa-agent'
+BRIDGE_PREFS_PATH = Path(os.environ.get('LAA_BRIDGE_STATE_DIR') or (Path.home() / '.local/state/laa-bridge')) / 'notification-preferences.json'
 MONET, ROUTINES = 'laa-monet', 'routines'
+
+
+def routine_push_level(prefs_path=None):
+    """Read Bridge notification-preferences.json `kinds.routine` (default `off`: 定期実行 is quiet archive-only)."""
+    target = Path(prefs_path) if prefs_path is not None else BRIDGE_PREFS_PATH
+    try:
+        doc = json.loads(target.read_text(encoding='utf-8'))
+        kinds = doc.get('kinds') if isinstance(doc, dict) else None
+        level = str(kinds.get('routine') or '').strip().lower() if isinstance(kinds, dict) else ''
+        if level in ('alert', 'quiet', 'off'):
+            return level
+    except (OSError, ValueError, TypeError):
+        pass
+    return 'off'
 
 # Low-signal housekeeping routines suppressed from owner reports/pushes unless failing or recovering.
 NOISY_JOB_PATTERNS = (
@@ -348,11 +363,13 @@ def shadow_notify_compress(*, for_failure=False, decider=None, log_path=None, no
 
 
 def store_report(job, content, profile, *, write_note, send, receipt_path, muted=False,
-                 for_failure=False, fix=open_fix, now=time.time, shadow=None):
+                 push_enabled=True, push_level=None, for_failure=False, fix=open_fix, now=time.time, shadow=None):
     """Show one run's report in 定期実行 once, as the staff member's; retries never duplicate it.
 
-    `shadow` (optional) records the notify-compress shadow for a first delivery; its result and
-    any error are ignored, so the note and push are the same with or without it."""
+    `push_enabled=False` (or `push_level='off'`) records the card quietly in 定期実行 without emitting
+    an iPhone push (`notification_status: 'archive_only'`). `push_level='quiet'` passes
+    `level='passive'` so iOS delivers passively without banner/sound. `shadow` (optional) records
+    the notify-compress shadow for a first delivery; its result and any error are ignored."""
     if not handles(profile):
         raise ValueError('unsupported routine owner')
     execution = job.get('execution_id')
@@ -386,17 +403,27 @@ def store_report(job, content, profile, *, write_note, send, receipt_path, muted
                 shadow(for_failure=for_failure)
             except Exception:  # noqa: BLE001 - record-only; never alters or blocks the delivery
                 pass
+        resolved_level = str(push_level or '').strip().lower()
+        should_push = (not muted) and bool(push_enabled) and resolved_level != 'off'
         if previous is None:
-            if not muted:
+            if should_push:
                 job_title = clean_job_name(job.get('name') or job['id'])
-                send({'event_id': event_id, 'profile': MONET, 'speaker': profile, 'session_id': chat,
-                      'title': f"{STAFF[profile]} · {job_title}",
-                      'body': text[:360]})
-            db.execute('INSERT INTO notifications VALUES (?,?)', (event_id, None if muted else now()))
-            sent_at = None if muted else now()
+                payload = {'event_id': event_id, 'profile': MONET, 'speaker': profile, 'session_id': chat,
+                           'title': f"{STAFF[profile]} · {job_title}",
+                           'body': text[:360]}
+                if resolved_level == 'quiet':
+                    payload['level'] = 'passive'
+                send(payload)
+            db.execute('INSERT INTO notifications VALUES (?,?)', (event_id, now() if should_push else None))
+            sent_at = now() if should_push else None
         else:
             sent_at = previous[0]
-    receipt['notification_status'] = 'muted' if sent_at is None else 'accepted'
+    if sent_at is not None:
+        receipt['notification_status'] = 'accepted'
+    elif muted:
+        receipt['notification_status'] = 'muted'
+    else:
+        receipt['notification_status'] = 'archive_only'
     receipt['session_id'] = chat
     job.setdefault('_bot_chat_delivery_receipts', {})['bot-chat:' + profile] = receipt
     return receipt
@@ -490,16 +517,21 @@ def show(job, content, profile, *, for_failure=False):
             # Monet's pairing, so the tap opens 定期実行 (the app opens a group by its conversation id).
             token = set_hermes_home_override(str(home))
             try:
+                level = 'passive' if event.get('level') == 'passive' else None
                 client.send_now(push_event('response.ready', identifier=event['event_id'],
                     session_id=event['session_id'], profile=MONET, profile_name=STAFF[profile],
                     title=event['title'], title_label='response.ready', session_title='定期実行',
-                    body=plain_text(event['body'])))
+                    body=plain_text(event['body']), level=level))
             finally:
                 reset_hermes_home_override(token)
 
+        push_level = routine_push_level()
         store_report(view, content, profile, write_note=write_note, send=send,
                      receipt_path=root / 'conduit-routine-notifications.db',
-                     muted=CronStore(running).is_muted(job['id']), for_failure=for_failure,
+                     muted=CronStore(running).is_muted(job['id']),
+                     push_enabled=(push_level in ('alert', 'quiet')),
+                     push_level=push_level,
+                     for_failure=for_failure,
                      shadow=shadow_notify_compress if os.environ.get('LAA_ROUTINE_NOTIFY_SHADOW', '1') != '0' else None)
         for key in ('_bot_chat_delivery_receipts', '_notification_all_targets_suppressed'):
             if key in view:

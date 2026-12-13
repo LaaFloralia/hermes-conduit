@@ -279,25 +279,74 @@ test('decorateFollowup exposes linkedSessionPhase and linkedSessionUpdatedAt', (
   assert.equal(decorated.linkedSessionUpdatedAt, '2026-12-09T00:10:00.000Z');
 });
 
-test('createWorkPulseWriter prioritizes awaiting_decision/running, skips archived, and deduplicates unchanged writes', (t) => {
+test('createWorkPulseWriter prioritizes awaiting_decision/running, skips archived, exports all live sessions with seat/project/repo metadata, and deduplicates unchanged writes', (t) => {
   const dir = makeDir(t, 'work-pulse-');
   const file = join(dir, 'work-pulse.json');
   let clock = Date.parse('2026-12-09T01:00:00Z');
-  let rows = [
-    { id: 'ses_0000000000000001', name: '稼働中', phase: 'running', updatedAt: '2026-12-09T00:59:00Z' },
-    { id: 'ses_0000000000000002', name: '判断待ち', phase: 'awaiting_decision', updatedAt: '2026-12-09T00:58:00Z' },
-    { id: 'ses_0000000000000003', name: 'アーカイブ済', phase: 'closed', archivedAt: '2026-12-09T00:50:00Z', updatedAt: '2026-12-09T00:50:00Z' },
+  const projects = [
+    { id: 'prj_hq0000000001', name: 'HQ基盤' },
+    { id: 'prj_hc0000000002', name: 'Hortensia' },
   ];
-  const pulse = buildWorkPulse(rows, { refs: (_k, id) => (id.endsWith('2') ? 'W2' : 'W1'), now: () => clock });
-  assert.deepEqual(pulse.counts, { running: 1, awaitingDecision: 1, blocked: 0, finishedRecent: 0 });
-  assert.deepEqual(pulse.active.map((r) => r.id), ['ses_0000000000000002', 'ses_0000000000000001']);
-  assert.equal(pulse.active[0].ref, 'W2');
+  let rows = [
+    {
+      id: 'ses_0000000000000001',
+      name: 'Hortensia｜稼働中',
+      phase: 'running',
+      projectId: 'prj_hc0000000002',
+      cwd: '/Users/laa',
+      observed: { provider: 'pi', model: 'gpt-6.3-astra', effort: 'max' },
+      runtimeVerified: true,
+      updatedAt: '2026-12-09T00:59:00Z',
+    },
+    {
+      id: 'ses_0000000000000002',
+      name: 'HQ｜判断待ち',
+      phase: 'awaiting_decision',
+      projectId: 'prj_hq0000000001',
+      requested: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' },
+      updatedAt: '2026-12-09T00:58:00Z',
+    },
+    { id: 'ses_0000000000000003', name: 'アーカイブ済', phase: 'closed', archivedAt: '2026-12-09T00:50:00Z', updatedAt: '2026-12-09T00:50:00Z' },
+    { id: 'ses_0000000000000004', name: 'レビュー待ち', phase: 'awaiting_review', updatedAt: '2026-12-09T00:55:00Z' },
+  ];
+  const refs = (kind, id) => {
+    if (kind === 'project') return id.endsWith('1') ? 'P1' : 'P2';
+    return id.endsWith('2') ? 'S2' : (id.endsWith('1') ? 'S1' : 'S4');
+  };
+  const pulse = buildWorkPulse(rows, { refs, projects, now: () => clock });
+  assert.equal(pulse.schema, 2);
+  assert.equal(pulse.complete, true);
+  assert.deepEqual(pulse.counts, { running: 1, queued: 0, awaitingDecision: 1, blocked: 0, review: 1, finishedRecent: 0 });
+  assert.deepEqual(pulse.active.slice(0, 2).map((r) => r.id), ['ses_0000000000000002', 'ses_0000000000000001']);
+  assert.equal(pulse.active[0].ref, 'S2');
+  assert.equal(pulse.active[0].verified, false);
+  assert.equal(pulse.active[0].model, 'gemini-4-neon');
+  assert.equal(pulse.active[0].effort, 'xhigh');
+  assert.equal(pulse.active[1].verified, true);
+  assert.equal(pulse.active[1].projectName, 'Hortensia');
+  assert.deepEqual(pulse.active[1].repos, ['hermes-conduit']);
 
-  const writer = createWorkPulseWriter({ file, readSessions: () => rows, now: () => clock, debounceMs: 0 });
+  // Verify 30 concurrent live sessions are ALL exported without the old 8-item truncation.
+  const many = Array.from({ length: 30 }, (_, idx) => ({
+    id: `ses_${String(idx + 1).padStart(16, '0')}`,
+    name: `HQ｜並列作業${idx + 1}`,
+    phase: 'running',
+    projectId: 'prj_hq0000000001',
+    observed: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' },
+    runtimeVerified: true,
+    updatedAt: new Date(clock - idx * 1000).toISOString(),
+  }));
+  const pulse30 = buildWorkPulse(many, { refs: (_k, id) => `S${Number(id.slice(4))}`, projects, now: () => clock });
+  assert.equal(pulse30.complete, true);
+  assert.equal(pulse30.counts.running, 30);
+  assert.equal(pulse30.active.length, 30);
+
+  const writer = createWorkPulseWriter({ file, readSessions: () => rows, readProjects: () => projects, refs, now: () => clock, debounceMs: 0 });
   assert.equal(writer.writeNow(), true);
   assert.equal(writer.writeNow(), false, 'unchanged snapshot skips redundant disk write');
   const saved = JSON.parse(readFileSync(file, 'utf8'));
-  assert.equal(saved.active.length, 2);
+  assert.equal(saved.schema, 2);
+  assert.equal(saved.active.length, 3);
   writer.close();
 });
 

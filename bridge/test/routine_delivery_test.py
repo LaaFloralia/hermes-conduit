@@ -234,6 +234,62 @@ class RoutineDeliveryTests(unittest.TestCase):
         self.assertIn('・2026-12-10 / D-4 / 現職 / 年末調整提出', concise)
         self.assertLessEqual(len(concise.splitlines()), 6)
 
+    def test_archive_only_mode_writes_note_without_push_and_prefs_default_off(self):
+        # Missing or unset routine preference defaults to 'off' (quiet archive-only).
+        missing_prefs = self.root / 'no-prefs.json'
+        self.assertEqual(delivery.routine_push_level(missing_prefs), 'off')
+        prefs_file = self.root / 'prefs.json'
+        prefs_file.write_text(json.dumps({'kinds': {'all_staff': 'alert'}}), encoding='utf-8')
+        self.assertEqual(delivery.routine_push_level(prefs_file), 'off')
+        prefs_file.write_text(json.dumps({'kinds': {'routine': 'alert'}}), encoding='utf-8')
+        self.assertEqual(delivery.routine_push_level(prefs_file), 'alert')
+
+        # store_report with push_enabled=False still stores card in 定期実行 and tracks failures, with zero push.
+        def write_note(body, key):
+            self.notes.append(('laa-cto', body, key))
+            return 'chat-routines'
+
+        receipt = delivery.store_report(
+            {'id': 'job-arch', 'name': 'Daily Audit', 'execution_id': 'run-arch-1'},
+            '確認必要: 1件',
+            'laa-cto',
+            write_note=write_note,
+            send=self.sent.append,
+            receipt_path=self.root / 'arch.db',
+            push_enabled=False,
+            fix=self.fix,
+            now=lambda: self.clock,
+        )
+        self.assertEqual(receipt['status'], 'shown')
+        self.assertEqual(receipt['notification_status'], 'archive_only')
+        self.assertEqual(len(self.notes), 1)
+        self.assertEqual(self.sent, [])
+
+    def test_quiet_push_level_emits_passive_level_while_off_suppresses_push(self):
+        def write_note(body, key):
+            self.notes.append(('laa-cto', body, key))
+            return 'chat-routines'
+
+        receipt_path = self.root / 'quiet-level.db'
+        job_q = {'id': 'job-quiet', 'name': '静穏テスト', 'execution_id': 'exec-q1'}
+        receipt_q = delivery.store_report(
+            job_q, '更新あり: 1件確認しました。', 'laa-cto',
+            write_note=write_note, send=self.sent.append, receipt_path=receipt_path,
+            push_enabled=True, push_level='quiet', fix=self.fix, now=lambda: self.clock,
+        )
+        self.assertEqual(receipt_q['notification_status'], 'accepted')
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0].get('level'), 'passive')
+
+        job_off = {'id': 'job-off', 'name': 'オフテスト', 'execution_id': 'exec-o1'}
+        receipt_off = delivery.store_report(
+            job_off, '更新あり: 1件確認しました。', 'laa-cto',
+            write_note=write_note, send=self.sent.append, receipt_path=receipt_path,
+            push_enabled=True, push_level='off', fix=self.fix, now=lambda: self.clock,
+        )
+        self.assertEqual(receipt_off['notification_status'], 'archive_only')
+        self.assertEqual(len(self.sent), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

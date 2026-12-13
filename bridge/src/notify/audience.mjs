@@ -16,6 +16,14 @@ export const OWNER_CHAT_KINDS = Object.freeze([
   'atelier.completed',
 ]);
 
+// Operational Monet proactive alerts explicitly permitted to reach the owner.
+// Generic `monet.proactive` (without an allowlisted topic) remains fail-closed.
+export const PROACTIVE_ALLOWED_TOPICS = Object.freeze(new Set([
+  'owner_decision_stale',
+  'quota_exhausted',
+  'missed_execution',
+]));
+
 const INTERNAL_EXACT_KINDS = new Set([
   'monet.inbox',
   'monet.report',
@@ -81,6 +89,13 @@ export function classifyAudience(event) {
       return { audience: 'internal', notify: false, reason: 'delegable_decision' };
     }
     return { audience: 'internal', notify: false, reason: 'unmarked_decision' };
+  }
+  if (kind === 'monet.proactive') {
+    const topic = typeof event?.topic === 'string' ? event.topic.trim() : '';
+    if (topic && PROACTIVE_ALLOWED_TOPICS.has(topic)) {
+      return { audience: 'owner_chat', notify: true, reason: `monet_proactive:${topic}` };
+    }
+    return { audience: 'internal', notify: false, reason: 'internal_event' };
   }
   if (SESSION_INTERNAL_KINDS.has(kind) || kind.startsWith('session.')) {
     return { audience: 'internal', notify: false, reason: 'session_internal' };

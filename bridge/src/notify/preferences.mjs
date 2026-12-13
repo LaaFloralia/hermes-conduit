@@ -2,12 +2,16 @@ import { join } from 'node:path';
 import { createJsonFile } from '../routes/state-file.mjs';
 import { resolveStateDir } from '../config.mjs';
 import { badRequest } from '../errors.mjs';
-// Fixed 5-category notification allowlist (owner directive 2026-12-07):
-// 1) All Staff, 2) Routine (定期実行), 3) Decision Board (判断ボード),
-// 4) Calendar Events (カレンダー予定), 5) Atelier Deliverable Completion (Atelier依頼完成).
+import { PROACTIVE_ALLOWED_TOPICS } from './audience.mjs';
+// Fixed 5-category notification allowlist (owner directives 2026-12-07 & 2026-12-13):
+// 1) All Staff (real-time high-signal alerts + chat, push ON),
+// 2) Routine (定期実行: quiet archive-only by default, push OFF unless owner enables),
+// 3) Decision Board (判断ボード, unmutable),
+// 4) Calendar Events (カレンダー予定),
+// 5) Atelier Deliverable Completion (Atelier依頼完成).
 export const DEFAULT_KINDS = Object.freeze({
   all_staff: 'alert',
-  routine: 'alert',
+  routine: 'off',
   decision: 'alert',
   calendar: 'alert',
   atelier: 'alert',
@@ -69,7 +73,13 @@ export function createNotificationPreferences({ file = join(resolveStateDir(), '
     },
   };
 }
-export function notificationLevel(kind, preferences) {
+export function notificationLevel(kind, preferences, topic = null) {
+  if (kind === 'monet.proactive') {
+    const cleanTopic = typeof topic === 'string' ? topic.trim() : '';
+    if (!cleanTopic || !PROACTIVE_ALLOWED_TOPICS.has(cleanTopic)) return 'off';
+    const prefKey = cleanTopic === 'owner_decision_stale' ? 'decision' : 'all_staff';
+    return preferences.get().kinds[prefKey];
+  }
   const key = {
     'all.staff': 'all_staff',
     all_staff: 'all_staff',
