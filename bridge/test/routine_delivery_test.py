@@ -290,6 +290,23 @@ class RoutineDeliveryTests(unittest.TestCase):
         self.assertEqual(receipt_off['notification_status'], 'archive_only')
         self.assertEqual(len(self.sent), 1)
 
+    def test_deliverable_video_and_hp_links_pass_importance_and_are_preserved(self):
+        raw_video = (
+            'PR動画が完成しました。\n'
+            'https://drive.google.com/file/d/1cr1z44jWQ54OrTM5M5v0PMZ2LkIaYcWl/view?usp=sharing\n'
+        )
+        self.assertTrue(delivery.is_important_routine_report({'id': 'job-vid', 'name': '動画確認'}, raw_video))
+        concise_video = delivery.format_concise_report(raw_video)
+        self.assertIn('hortensia://drive?account=workspace&id=1cr1z44jWQ54OrTM5M5v0PMZ2LkIaYcWl&kind=file', concise_video)
+
+        raw_hp = (
+            'HP更新を公開しました。\n'
+            'https://www.laa-inc.com/works\n'
+        )
+        self.assertTrue(delivery.is_important_routine_report({'id': 'job-hp', 'name': 'HP確認'}, raw_hp))
+        concise_hp = delivery.format_concise_report(raw_hp)
+        self.assertIn('https://www.laa-inc.com/works', concise_hp)
+
 
 if __name__ == '__main__':
     unittest.main()

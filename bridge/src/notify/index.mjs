@@ -53,7 +53,19 @@ export function deliverWithPlugin(event) {
     child.stdin.end(JSON.stringify(event));
   });
 }
-export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(resolveStateDir(), 'owner-notifications.json'), now = () => Date.now(), preferences = createNotificationPreferences({ file: join(dirname(file), 'notification-preferences.json'), now }), policyEnabled = () => resolveNotifyPolicyEnabled() } = {}) {
+export const DEFAULT_EPHEMERAL_STALE_MS = 30 * 60_000;
+const EPHEMERAL_PUSH_KINDS = new Set(['all.staff', 'all_staff', 'staff.chat', 'monet.proactive']);
+
+function parseEpochMs(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(resolveStateDir(), 'owner-notifications.json'), now = () => Date.now(), preferences = createNotificationPreferences({ file: join(dirname(file), 'notification-preferences.json'), now }), policyEnabled = () => resolveNotifyPolicyEnabled(), stalePendingMs = DEFAULT_EPHEMERAL_STALE_MS } = {}) {
   const isPolicyEnabled = () => (typeof policyEnabled === 'function' ? policyEnabled() : Boolean(policyEnabled));
   const state = createJsonFile({ file, initial: () => ({ delivered: {}, pending: {} }) });
   // Monet reports are at most once per key for good (C-2.2), so they get their own ledger
@@ -77,7 +89,7 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
     inflight.set(key, pending);
     return pending;
   }
-  const notify = async ({ kind, title, body, deepLink, dedupeKey, meta, author, level: requestedLevel, deliverAfter } = {}) => {
+  const notify = async ({ kind, title, body, deepLink, dedupeKey, meta, author, level: requestedLevel, deliverAfter, occurredAt, maxAgeMs, expiresAt } = {}) => {
     if (typeof kind !== 'string' || typeof title !== 'string' || typeof body !== 'string'
       || typeof deepLink !== 'string'
       || !/^(?:laa:\/\/(work|today|brain|assets|drive|chat)(\/|\?|$)|hortensia:\/\/drive(\/|\?|$))/.test(deepLink)
@@ -91,6 +103,9 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
         impact: meta?.impact,
         allStaff: meta?.allStaff,
         group: meta?.group,
+        title,
+        body,
+        dedupeKey,
       });
       if (!verdict.notify) return { delivered: false, reason: 'blocked_by_policy' };
     }
@@ -99,6 +114,18 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
       && dedupeKey === `${REPORT}:${meta.projectId}:${meta.requestId}`)) return { delivered: false, reason: 'invalid_notification' };
     const prefLevel = notificationLevel(kind, preferences, meta?.topic);
     if (prefLevel === 'off') return { delivered: false, reason: 'muted' };
+    const deferUntil = Number.isFinite(deliverAfter) && deliverAfter > now() ? deliverAfter : null;
+    const occurredAtMs = parseEpochMs(occurredAt ?? meta?.occurredAt);
+    const effectiveMaxAgeMs = Number.isFinite(maxAgeMs) && maxAgeMs > 0
+      ? maxAgeMs
+      : (EPHEMERAL_PUSH_KINDS.has(kind) ? stalePendingMs : null);
+    if (occurredAtMs !== null && deferUntil === null && effectiveMaxAgeMs !== null && now() - occurredAtMs > effectiveMaxAgeMs) {
+      return { delivered: false, reason: 'stale_notification' };
+    }
+    const resolvedExpiresAt = Number.isFinite(expiresAt) ? expiresAt : null;
+    if (resolvedExpiresAt !== null && now() > resolvedExpiresAt) {
+      return { delivered: false, reason: 'stale_notification' };
+    }
     const level = requestedLevel === 'quiet' ? 'quiet' : prefLevel;
     if (author === 'agent' || kind === REPORT || kind === PROACTIVE) {
       assertOwnerSurface(title, 'title');
@@ -113,7 +140,6 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
     if (sessionId === null) return { delivered: false, reason: 'invalid_notification' };
     const event = { type: 'response.ready', event_id: `laa-bridge:${key}`, profile: 'laa-monet',
       session_id: sessionId, title: title.slice(0, 120), body: body.slice(0, 500) };
-    const deferUntil = Number.isFinite(deliverAfter) && deliverAfter > now() ? deliverAfter : null;
     const claim = state.mutate((s) => {
       if (kind === REPORT) {
         if (Object.hasOwn(s.reports ?? {}, key) || s.pending?.[key] || Object.hasOwn(s.delivered, key)) return { reason: 'duplicate' };
@@ -126,12 +152,15 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
         row: (s.pending ??= {})[key] ??= {
           event,
           kind,
+          dedupeKey,
           ...(meta?.topic ? { topic: meta.topic } : {}),
           ...(meta?.category ? { category: meta.category } : {}),
           ...(meta?.allStaff === true ? { allStaff: true } : {}),
           ...(meta?.group ? { group: meta.group } : {}),
           queuedAt: now(),
+          ...(occurredAtMs !== null ? { occurredAt: occurredAtMs } : {}),
           ...(deferUntil ? { deliverAfter: deferUntil } : {}),
+          ...(resolvedExpiresAt !== null ? { expiresAt: resolvedExpiresAt } : {}),
         },
       };
     });
@@ -156,17 +185,34 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
         allStaff ??= parsed.allStaff;
         group ??= parsed.group;
       } catch { /* Legacy queued links have no metadata. */ }
-      const blockedByPolicy = isPolicyEnabled() && !classifyAudience({ kind, topic, category, allStaff, group }).notify;
-      if (blockedByPolicy || !mayDeliver(kind, item.event.session_id) || notificationLevel(kind, preferences, topic) === 'off' || now() - item.queuedAt > 7 * 86400_000) {
+      const blockedByPolicy = isPolicyEnabled() && !classifyAudience({
+        kind,
+        topic,
+        category,
+        allStaff,
+        group,
+        title: item.event?.title,
+        body: item.event?.body,
+        dedupeKey: item.dedupeKey,
+      }).notify;
+      const currentNow = now();
+      const explicitExpired = Number.isFinite(item.expiresAt) && currentNow > item.expiresAt;
+      const ephemeralStale = EPHEMERAL_PUSH_KINDS.has(kind) && (
+        Number.isFinite(item.deliverAfter)
+          ? (currentNow - item.deliverAfter > stalePendingMs || currentNow - item.queuedAt > 24 * 3600_000)
+          : (currentNow - item.queuedAt > stalePendingMs
+            || (Number.isFinite(item.occurredAt) && currentNow - item.occurredAt > stalePendingMs))
+      );
+      if (blockedByPolicy || explicitExpired || ephemeralStale || !mayDeliver(kind, item.event.session_id) || notificationLevel(kind, preferences, topic) === 'off' || currentNow - item.queuedAt > 7 * 86400_000) {
         state.mutate((s) => {
           // Delivery may have happened without an acknowledgement. Retire
           // old report keys even if their pending row is muted or expires.
-          if (kind === REPORT && s.pending?.[key]) (s.reports ??= {})[key] = now();
+          if (kind === REPORT && s.pending?.[key]) (s.reports ??= {})[key] = currentNow;
           delete s.pending?.[key];
         });
         continue;
       }
-      if (Number.isFinite(item.deliverAfter) && now() < item.deliverAfter) continue;
+      if (Number.isFinite(item.deliverAfter) && currentNow < item.deliverAfter) continue;
       await deliverPending(key, item.event);
     }
   };

@@ -60,9 +60,31 @@ NOISY_JOB_PATTERNS = (
 IMPORTANT_CONTENT_RE = re.compile(
     r'(障害|失敗|エラー|error|failed|exception|timeout|警告|アラート|期限|締切|当選|'
     r'読めなかった|確認不能|確認必要|要確認|要対応|未処理|更新あり|新着\s*[1-9]|'
-    r'必要(?:な物|あり)|動く必要|直りました|修理|BUS-\d+|blocked|critical|urgent)',
+    r'必要(?:な物|あり)|動く必要|直りました|修理|BUS-\d+|blocked|critical|urgent|'
+    r'hortensia://drive\?|https://(?:www\.|[a-z0-9-]+\.)?laa-inc\.com(?:/|\b)|'
+    r'動画.{0,12}(?:完成|納品|公開|共有)|(?:ホームページ|HP).{0,12}(?:更新|公開|完成))',
     re.IGNORECASE,
 )
+_DRIVE_FOLDER_URL_RE = re.compile(
+    r'https?://drive\.google\.com/drive/(?:u/\d+/)?folders/([A-Za-z0-9_-]{8,128})(?:[/?#][^\s)\]>\"\'。、]*)?'
+)
+_DRIVE_FILE_URL_RE = re.compile(
+    r'https?://(?:drive|docs)\.google\.com/(?:file/d/|document/d/|spreadsheets/d/|presentation/d/|open\?id=)([A-Za-z0-9_-]{8,128})(?:[/?#&][^\s)\]>\"\'。、]*)?'
+)
+DELIVERABLE_DIRECT_LINK_LINE_RE = re.compile(
+    r'^(?:hortensia://drive\?\S+|https://(?:www\.|[a-z0-9-]+\.)?laa-inc\.com(?:/\S*)?)$',
+    re.IGNORECASE,
+)
+
+
+def normalize_deliverable_drive_links(text):
+    """Rewrite raw Google Drive/Docs web URLs into clickable Hortensia in-app Drive links."""
+    raw = str(text or '')
+    if 'google.com' not in raw:
+        return raw
+    out = _DRIVE_FOLDER_URL_RE.sub(r'hortensia://drive?account=workspace&id=\1&kind=folder', raw)
+    out = _DRIVE_FILE_URL_RE.sub(r'hortensia://drive?account=workspace&id=\1&kind=file', out)
+    return out
 # Low-signal "nothing to report / all clear / housekeeping completed" statements.
 NOOP_LINE_RE = re.compile(
     r'^(?:[-*・•]\s*)?(?:'
@@ -112,7 +134,7 @@ def is_important_routine_report(job, content, *, for_failure=False):
     """Filter routine reports to important/actionable updates only (failures always pass)."""
     if for_failure or failure_signature(content, for_failure) is not None:
         return True
-    raw = str(content or '').strip()
+    raw = normalize_deliverable_drive_links(content).strip()
     if not raw or raw == 'NO_REPORT':
         return False
     if _is_noisy_job(job):
@@ -136,7 +158,7 @@ def is_important_routine_report(job, content, *, for_failure=False):
 
 def format_concise_report(content, *, max_lines=6, max_chars=420):
     """Keep only essential content lines in a compact format suitable for chat cards & pushes."""
-    raw = str(content or '').strip()
+    raw = normalize_deliverable_drive_links(content).strip()
     if not raw:
         return ''
     out = []
@@ -171,8 +193,9 @@ def format_concise_report(content, *, max_lines=6, max_chars=420):
         plain_check = re.sub(r'\*\*([^*]+)\*\*', r'\1', line).strip()
         if BOILERPLATE_LINE_RE.match(plain_check):
             continue
-        # Skip bare URL lines when we already have a description line above.
-        if re.match(r'^https?://\S+$', line) and out:
+        # Skip generic bare URL lines when we already have a description line above,
+        # while always preserving clickable LAA deliverable links (Drive / HP).
+        if re.match(r'^https?://\S+$', line) and not DELIVERABLE_DIRECT_LINK_LINE_RE.match(line) and out:
             continue
         if len(out) >= max_lines or total_chars + len(line) > max_chars:
             if not out:

@@ -633,3 +633,115 @@ test('proactive notifier: defers night_quiet/cooldown pushes and flushes them wh
   assert.equal(resolveProactiveNightBehavior({ LAA_BRIDGE_PROACTIVE_NIGHT_BEHAVIOR: 'QUIET' }), 'quiet');
   assert.equal(resolveProactiveNightBehavior({ LAA_BRIDGE_PROACTIVE_NIGHT_BEHAVIOR: 'invalid' }), 'defer');
 });
+
+test('All Staff blocks routine TestFlight/Mac release notices and expires stale queued pushes without 2h+ replay', async (t) => {
+  const dir = dirFor(t);
+  const file = join(dir, 'owner-notifications.json');
+  let clock = Date.parse('2026-12-13T05:00:00.000Z');
+  let online = true;
+  const sent = [];
+  const notify = createOwnerNotifier({
+    file,
+    now: () => clock,
+    stalePendingMs: 30 * 60_000,
+    deliver: async (e) => {
+      if (!online) return { delivered: false, reason: 'offline' };
+      sent.push(e);
+      return { delivered: true };
+    },
+  });
+
+  // 1. Routine TestFlight/Mac release notices are rejected from All Staff at classifyAudience and notify egress.
+  for (const rel of [
+    { kind: 'all.staff', body: 'HortensiaのTestFlight版（2612131145）とMac版で配信を確認しました。' },
+    { kind: 'staff.chat', allStaff: true, body: 'CampanulaのTestFlight版（2026121305）で配信を確認しました。' },
+    { kind: 'all.staff', topic: 'release', body: '配信完了' },
+    { kind: 'all.staff', dedupeKey: 'release:abc123', body: '配信完了' },
+    { kind: 'all.staff', body: 'LAA 0.1.15 (2612131145) for iOS is now available to test.' },
+  ]) {
+    const res = classifyAudience(rel);
+    assert.equal(res.notify, false, JSON.stringify(rel));
+    assert.equal(res.reason, 'release_notice_disallowed_in_all_staff', JSON.stringify(rel));
+  }
+  // Routine channel (non-All-Staff) stays permitted under its own preference.
+  assert.equal(classifyAudience({ kind: 'routine.report', body: 'HortensiaのTestFlight版（2612131145）とMac版で配信を確認しました。' }).notify, true);
+
+  const blocked = await notify({
+    kind: 'all.staff',
+    title: '進展',
+    body: 'HortensiaのTestFlight版（2612131145）とMac版で配信を確認しました。',
+    deepLink: 'laa://chat/all-staff',
+    dedupeKey: 'release:2612131145',
+    meta: { allStaff: true, group: 'all-staff', topic: 'release' },
+  });
+  assert.deepEqual(blocked, { delivered: false, reason: 'blocked_by_policy' });
+  assert.equal(sent.length, 0);
+
+  // 2. Priority All Staff deliverable link (video / HP) and email alerts pass cleanly when fresh.
+  const deliverable = await notify({
+    kind: 'all.staff',
+    title: '動画納品完了',
+    body: 'PR動画の検証が完了しました。',
+    deepLink: 'hortensia://drive?account=workspace&id=1cr1z44jWQ54OrTM5M5v0PMZ2LkIaYcWl&kind=file',
+    dedupeKey: 'deliverable:video-1',
+    occurredAt: clock - 5 * 60_000,
+    meta: { allStaff: true, group: 'all-staff' },
+  });
+  assert.equal(deliverable.delivered, true);
+
+  // 3. Stale All Staff event (>30m old at ingress) is refused instead of firing 2h+ late.
+  const staleIngress = await notify({
+    kind: 'all.staff',
+    title: '遅延イベント',
+    body: '2時間前の通知です。',
+    deepLink: 'laa://chat/all-staff',
+    dedupeKey: 'stale-ingress-1',
+    occurredAt: clock - 2 * 3600_000,
+    meta: { allStaff: true, group: 'all-staff' },
+  });
+  assert.deepEqual(staleIngress, { delivered: false, reason: 'stale_notification' });
+
+  // 4. Queued All Staff notice expires after stalePendingMs (30m) on flush, while durable owner decisions survive.
+  online = false;
+  await notify({
+    kind: 'all.staff',
+    title: 'All Staff',
+    body: '一時オフライン中の通知',
+    deepLink: 'laa://chat/all-staff',
+    dedupeKey: 'queued-ephemeral-1',
+    meta: { allStaff: true, group: 'all-staff' },
+  });
+  await notify({
+    kind: 'decision.new',
+    title: '本人認証',
+    body: 'パスキーの承認をお願いします。',
+    deepLink: 'laa://work/decisions/dec_0123456789abcdef',
+    dedupeKey: 'queued-decision-1',
+    meta: { category: 'owner' },
+  });
+  // Inject a legacy queued release notice to verify flush drains it without replay.
+  const raw = JSON.parse(readFileSync(file, 'utf8'));
+  raw.pending['legacy-release'] = {
+    event: {
+      type: 'response.ready',
+      event_id: 'laa-bridge:legacy-release',
+      profile: 'laa-monet',
+      session_id: 'laa-bridge:laa://chat/all-staff',
+      title: '進展',
+      body: 'HortensiaのTestFlight版（2612131145）とMac版で配信を確認しました。',
+    },
+    kind: 'all.staff',
+    dedupeKey: 'release:legacy',
+    queuedAt: clock,
+  };
+  writeFileSync(file, JSON.stringify(raw));
+
+  // Advance 2 hours (120m > 30m stalePendingMs) and bring relay back online.
+  clock += 2 * 3600_000;
+  online = true;
+  const beforeFlush = sent.length;
+  await notify.flush();
+  assert.equal(sent.length, beforeFlush + 1);
+  assert.equal(sent.at(-1).title, '本人認証');
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).pending, {});
+});

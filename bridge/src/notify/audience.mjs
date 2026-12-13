@@ -24,6 +24,23 @@ export const PROACTIVE_ALLOWED_TOPICS = Object.freeze(new Set([
   'missed_execution',
 ]));
 
+// Routine TestFlight / Mac app release confirmations must never post to All Staff
+// (owner directive 2026-12-13); route only to non-All-Staff archival/routines channels.
+export const RELEASE_NOTICE_RE = /(?:(?:TestFlight版|Mac版)(?:（[^）]{1,40}）)?(?:と(?:TestFlight版|Mac版)(?:（[^）]{1,40}）)?)?で配信を確認しました|\bis\s+now\s+(?:available|ready)\s+to\s+test\b|\bhas\s+completed\s+processing\b|アプリ配信の完了を確認しました|テストの準備ができました)/iu;
+
+export function isReleaseDeliveryNotice(event) {
+  if (!event || typeof event !== 'object') return false;
+  const topic = typeof event.topic === 'string' ? event.topic.trim().toLowerCase() : '';
+  const category = typeof event.category === 'string' ? event.category.trim().toLowerCase() : '';
+  const dedupeKey = typeof event.dedupeKey === 'string' ? event.dedupeKey.trim().toLowerCase() : '';
+  if (topic === 'release' || category === 'app_release' || dedupeKey.startsWith('release:')) {
+    return true;
+  }
+  const title = typeof event.title === 'string' ? event.title : '';
+  const body = typeof event.body === 'string' ? event.body : '';
+  return RELEASE_NOTICE_RE.test(body) || RELEASE_NOTICE_RE.test(title);
+}
+
 const INTERNAL_EXACT_KINDS = new Set([
   'monet.inbox',
   'monet.report',
@@ -69,6 +86,9 @@ export function classifyAudience(event) {
 
   if (kind === 'all.staff' || kind === 'all_staff'
     || (kind === 'staff.chat' && (event?.allStaff === true || event?.group === 'all-staff'))) {
+    if (isReleaseDeliveryNotice(event)) {
+      return { audience: 'internal', notify: false, reason: 'release_notice_disallowed_in_all_staff' };
+    }
     return { audience: 'owner_chat', notify: true, reason: 'all_staff' };
   }
   if (kind === 'routine.report' || kind === 'routine') {
