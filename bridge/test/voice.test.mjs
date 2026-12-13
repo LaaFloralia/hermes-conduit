@@ -148,10 +148,10 @@ test('Colab reaches the worker only for explicitly public summaries', async (t) 
   assert.deepEqual(seen.map(({ model, publicSummary }) => [model, publicSummary]), [['cf-gemma-4-26b-a4b', undefined], [model, true]]);
 });
 
-test('explicit Cloudflare ZDR models are accepted on polish and summarize', async (t) => {
+test('Gemma on Workers AI and Flash-Lite on the Gemini API are accepted on polish and summarize', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker() });
   for (const kind of ['polish', 'summarize']) {
-    for (const model of ['cf-gemma-4-26b-a4b', 'cf-qwen-3.8-27b', 'gemini-3.5-flash-lite']) {
+    for (const model of ['cf-gemma-4-26b-a4b', 'gemini-3.5-flash-lite']) {
       const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
       assert.equal(res.status, 200, `${kind}:${model}`);
       assert.equal(res.body.data.model, model);
@@ -162,7 +162,7 @@ test('explicit Cloudflare ZDR models are accepted on polish and summarize', asyn
 test('the retired polish model ids from installed apps reach the worker as the standard engine', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker() });
   for (const [kind, expected] of [['polish', 'cf-gemma-4-26b-a4b'], ['summarize', 'cf-gemma-4-26b-a4b']]) {
-    for (const model of ['gemini-4-hydrogen', 'cf-deepseek-v4.1-flash', 'gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3', 'deepseek-v4.1-flash', 'mac-haas', 'mac-deepseek']) {
+    for (const model of ['gemini-4-hydrogen', 'cf-deepseek-v4.1-flash', 'cf-qwen-3.8-27b', 'gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3', 'deepseek-v4.1-flash', 'mac-haas', 'mac-deepseek']) {
       const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
       assert.equal(res.status, 200);
       assert.equal(res.body.data.model, expected);
