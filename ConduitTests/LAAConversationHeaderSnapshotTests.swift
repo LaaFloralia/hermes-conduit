@@ -139,15 +139,16 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
             var seen = Set<String>()
             for _ in roster {
                 XCTAssertTrue(seen.insert(profile).inserted)
-                let slots = LAAAllStaffCarousel.slots(around: profile)
-                XCTAssertEqual(Set(slots.map(\.id)).count, slots.count)
-                XCTAssertEqual(slots.first { $0.offset == 0 }?.id, profile)
+                let prev = LAAGroupHeader.nextShowcaseProfile(from: profile, offset: -1)
+                let next = LAAGroupHeader.nextShowcaseProfile(from: profile, offset: direction)
+                XCTAssertNotEqual(prev, profile)
+                XCTAssertNotEqual(next, profile)
+                XCTAssertNotEqual(LAAGroupHeader.nextShowcaseProfile(from: profile, offset: -1),
+                                  LAAGroupHeader.nextShowcaseProfile(from: profile, offset: 1))
                 let art = StaffAssetResolver.bundled.resolve(profile: profile)
                 XCTAssertNotNil(art.avatar, profile)
                 XCTAssertNotNil(art.turn, profile)
                 XCTAssertNotNil(art.thinkingLoop, profile)
-                let next = LAAGroupHeader.nextShowcaseProfile(from: profile, offset: direction)
-                XCTAssertEqual(slots.first { $0.offset == direction }?.id, next)
                 XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: next, offset: -direction), profile)
                 XCTAssertEqual(store.addressee(in: group), "laa-cfo")
                 profile = next
@@ -157,16 +158,20 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         }
     }
 
-    func testAllStaffSwipeRejectsVerticalMotionAndRecognizesFlicksAndLongPulls() {
-        func steps(_ x: CGFloat, _ y: CGFloat, _ projected: CGFloat) -> Int {
-            LAAAllStaffCarousel.steps(translation: CGSize(width: x, height: y), predicted: projected, pitch: 56)
-        }
-        XCTAssertEqual(steps(0, 0, 0), 0)
-        XCTAssertEqual(steps(20, 60, 180), 0)
-        XCTAssertEqual(steps(12, 1, 15), 0)
-        XCTAssertEqual(steps(-12, 1, -60), 1)
-        XCTAssertEqual(steps(60, 1, 110), -1)
-        XCTAssertEqual(steps(-140, 2, -300), 2)
+    /// fup_2f64088f61f6 (owner, 2026-12-13): All Staff keeps the compact
+    /// three-slot stage (~1 neighbor peeking left and right) tucked into the
+    /// navigation control row (`topOverlap`), never adding an extra row below.
+    func testAllStaffCompactStageFitsNavigationRowOnNarrowAndProMaxWidths() {
+        let stageWidth = LAAConversationHeaderLayout.mascotSize * 1.75
+        XCTAssertEqual(LAAConversationHeaderLayout.topOverlap,
+                       LAAConversationHeaderLayout.controlHeight + LAAConversationHeaderLayout.topLift)
+        XCTAssertGreaterThan(LAAConversationHeaderLayout.topOverlap, LAAConversationHeaderLayout.topLift)
+        let narrowNameWidth = LAAConversationHeaderLayout.nameWidth(screenWidth: 375)
+        let proMaxNameWidth = LAAConversationHeaderLayout.nameWidth(screenWidth: 440)
+        XCTAssertNotNil(narrowNameWidth)
+        XCTAssertNotNil(proMaxNameWidth)
+        XCTAssertLessThanOrEqual(stageWidth, narrowNameWidth ?? 0)
+        XCTAssertLessThanOrEqual(stageWidth, proMaxNameWidth ?? 0)
     }
 
     /// All Staff top header displays the currently selected staff member's name
@@ -214,7 +219,8 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         XCTAssertEqual(onCallA11y.value, "On Call")
     }
 
-    /// The interactive All Staff row below Back/Call, lifting only its margin, idle
+    /// The All Staff heading as Chat lays it out on iPhone: a bar over the
+    /// content, pulled up over the Back and Call row by `topOverlap`, idle
     /// (one-line pill) and on a call (status kept), at 375 and 440 pt,
     /// default and accessibility text, light and dark. Pre-seeds the legacy
     /// `laa.allStaff.headerShowcaseProfile = "laa-monet"` key to verify
@@ -251,8 +257,9 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                                 .safeAreaInset(edge: .top, spacing: 0) {
                                     LAAGroupHeader(group: allStaff, status: status, isObscured: true,
                                                    compact: size.isAccessibilitySize)
+                                        .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: width))
                                         .frame(maxWidth: .infinity)
-                                        .padding(.top, -LAAConversationHeaderLayout.topLift)
+                                        .padding(.top, -LAAConversationHeaderLayout.topOverlap)
                                 }
                         }
                         .defaultAppStorage(defaults)
@@ -281,8 +288,9 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                     .safeAreaInset(edge: .top, spacing: 0) {
                         LAAGroupHeader(group: allStaff, status: "", activity: .lively, motionState: .thinking,
                                        isObscured: true, compact: false)
+                            .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: 440))
                             .frame(maxWidth: .infinity)
-                            .padding(.top, -LAAConversationHeaderLayout.topLift)
+                            .padding(.top, -LAAConversationHeaderLayout.topOverlap)
                     }
             }
             .defaultAppStorage(defaults)

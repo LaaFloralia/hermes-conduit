@@ -244,7 +244,7 @@ struct LAAEmployeeChatOpeningView: View {
                 }
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, -(showcase == nil ? LAAConversationHeaderLayout.controlHeight : LAAConversationHeaderLayout.topLift))
+                    .padding(.top, -(showcase == nil ? LAAConversationHeaderLayout.controlHeight : LAAConversationHeaderLayout.topOverlap))
                     #if DEBUG
                     .background { LAAConnectionWaitTestHook(words: preview.failure == nil ? connectingWords : "",
                         identifier: "laa.chats.opening.connecting") }

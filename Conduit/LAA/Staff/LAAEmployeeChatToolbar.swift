@@ -48,9 +48,9 @@ struct LAAEmployeeChatToolbar: ToolbarContent {
         }
         LAAChromeToolbarItem(placement: .topBarTrailing) { LAAConversationBackgroundButton() }
         #else
-        // Only custom/routine stages overlap the bar. An invisible principal
-        // item here would steal All Staff's pan and profile taps on iPhone.
-        if let group = toolbarGroup, !group.isAllStaff {
+        // A group heading's carousel sits under the bar's center: the bar
+        // takes the touches there, so its switch targets live in the bar.
+        if let group = toolbarGroup {
             LAAChromeToolbarItem(placement: .principal) { LAAGroupHeaderSwitchTargets(group: group) }
         }
         // Single hidden-background slot keeps adjacent 36 pt circles 8 pt apart instead of UIKit's ~24 pt inter-slot gap.
@@ -170,11 +170,11 @@ struct LAAEmployeeConversationHeader: View {
                 .accessibilityIdentifier("laa.employee.header.retry")
             }
         }
-            .frame(maxWidth: headerGroup?.isAllStaff == true ? nil : LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth))
+            .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth))
             .frame(maxWidth: .infinity)
-            // Only lift the transparent margin on All Staff: the artwork and
-            // its pan surface must stay below UIKit's navigation hit region.
-            .padding(.top, -(headerGroup?.isAllStaff == true ? LAAConversationHeaderLayout.topLift : LAAConversationHeaderLayout.topOverlap))
+            // The mascot starts above the navigation controls' top by
+            // `topLift`; only what hangs below that row insets the transcript.
+            .padding(.top, -LAAConversationHeaderLayout.topOverlap)
             .laaConnectionWait(connectingTarget, scope: connectingScope, fired: $connectingFired,
                                stalled: $connectingStalled)
             #if DEBUG
