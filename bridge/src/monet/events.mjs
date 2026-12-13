@@ -39,6 +39,30 @@ export function sessionEvent({ previous = null, current, child = false, labels =
   };
 }
 
+// One event per stale-running stall window of a root session (keyed by its last
+// daemon progress timestamp so repeated ticks never emit duplicates).
+export function stalledSessionEvent({ current, child = false, labels = null, hasOpenDecision = false }) {
+  if (!current || current.archivedAt || current.daemonArchivedAt || current.daemonDeletedAt || current.routine) return null;
+  if (child || current.parentId || hasOpenDecision) return null;
+  const staleSince = current.sourceUpdatedAt ?? current.updatedAt ?? current.lastActivityAt ?? '';
+  if (!staleSince) return null;
+  return {
+    kind: 'session.stalled',
+    audience: classifyAudience({ kind: 'session.stalled' }).audience,
+    key: `${current.id}:session.stalled:${staleSince}`,
+    sessionId: current.id,
+    projectId: current.projectId ?? null,
+    origin: sessionOrigin(current, labels),
+    packet: {
+      title: String(current.name ?? '').slice(0, 120),
+      phase: current.phase ?? 'running',
+      daemonStatus: current.daemonStatus ?? null,
+      staleSince,
+      profile: current.profile ?? null,
+    },
+  };
+}
+
 // Decision-board facts since the inbox began. `link(record)` lets the caller
 // attach what it knows about a decision: `fields` (flowId, projectId…),
 // `answered` — who consumes the answer ('pipeline' for a decision the flow

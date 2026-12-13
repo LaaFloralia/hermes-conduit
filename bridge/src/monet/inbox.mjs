@@ -105,7 +105,7 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
         return { event, created: true };
       });
     },
-    reconcile({ isDecisionOpen = null, isSessionLive = null } = {}) {
+    reconcile({ isDecisionOpen = null, isSessionLive = null, isSessionStillStalled = null } = {}) {
       return mutate((doc) => {
         const ackedAt = stamp();
         let decisionsAcked = 0;
@@ -125,8 +125,8 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
         }
         const bySession = new Map();
         doc.events.forEach((event, index) => {
-          if (event.state !== 'new' || event.kind !== 'session.returned' || !event.sessionId) return;
-          const groupKey = `${event.handler}:${event.sessionId}`;
+          if (event.state !== 'new' || !['session.returned', 'session.stalled'].includes(event.kind) || !event.sessionId) return;
+          const groupKey = `${event.handler}:${event.kind}:${event.sessionId}`;
           const list = bySession.get(groupKey) ?? [];
           list.push({ event, index, ts: Date.parse(event.at) || 0 });
           bySession.set(groupKey, list);
@@ -147,6 +147,15 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
             if (!['new', 'claimed', 'failed'].includes(event.state) || !['session.returned', 'session.error', 'session.stalled'].includes(event.kind) || !event.sessionId) continue;
             if (!isSessionLive(event.sessionId)) {
               ackNote(event, '対象会話はアーカイブ・削除済み');
+              sessionsAcked += 1;
+            }
+          }
+        }
+        if (typeof isSessionStillStalled === 'function') {
+          for (const event of doc.events) {
+            if (!['new', 'claimed', 'failed'].includes(event.state) || event.kind !== 'session.stalled' || !event.sessionId) continue;
+            if (!isSessionStillStalled(event.sessionId, event)) {
+              ackNote(event, '対象会話の滞留が解消');
               sessionsAcked += 1;
             }
           }

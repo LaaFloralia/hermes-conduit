@@ -126,7 +126,7 @@ export function createMonetFlow({ dir, now, options = {}, projects, sessionStore
   const flows = options.store ?? createFlowStore({ dir, now });
   const requirements = createFlowRequirements({ projects, now });
   const runners = options.runners ?? createRunners({ config, sessions: { createSession: (input) => sessions().createSession({ ...input, flow: true }),
-    conversation: (id, page) => sessions().conversation(id, page), sendMessage: (input) => sessions().sendMessage(input), stopSession: (id) => sessions().stopSession(id),
+    conversation: (id, page) => sessions().conversation(id, page), observe: (id, opts) => sessions().observe(id, opts), sendMessage: (input) => sessions().sendMessage(input), stopSession: (id) => sessions().stopSession(id),
     updateSession: (input) => {
       // A completed package, successful code check or flow withdrawal is not an
       // independent review. The HQ reviewer also owns its guarded Work archive.

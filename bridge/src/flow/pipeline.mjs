@@ -16,9 +16,9 @@ import { assertValidDecisionMediaLinks } from '../decisions/links.mjs';
 import { isOwnerSurface } from '../owner-surface.mjs';
 import { assertOwnerApprovalUnlocked, isOwnerApprovalBlocked, projectRequirements, REQUIREMENT_ID, REQUEST_ID_PATTERN } from '../routes/project-requirements.mjs';
 import { isVerified } from '../notify/completion-report.mjs';
-import { decisionEvents, findingEvents, sessionEvent } from '../monet/events.mjs';
+import { decisionEvents, findingEvents, sessionEvent, stalledSessionEvent } from '../monet/events.mjs';
 import { monetDigest } from '../monet/inbox.mjs';
-import { isContinuousSessionRow, noteSignalsResidual, isSessionBusy } from '../sessions/lifecycle.mjs';
+import { buildLifecycleContextMap, DEFAULT_STALE_RUNNING_MS, isContinuousSessionRow, isSessionBusy, isStaleRunningSession, noteSignalsResidual } from '../sessions/lifecycle.mjs';
 import { packetFor } from '../monet/evidence.mjs';
 import { CODE_VERIFIER, GATE_HANDLER, gateChecks, MAX_CODE_REWORK, reworkText, verificationSummary } from '../verify/gate.mjs';
 import { acceptancePatch, MECHANICAL } from '../verify/laa-verify.mjs';
@@ -48,7 +48,10 @@ const PACKAGE_DONE = ['verified', 'waived'];
 const PACKAGE_SETTLED = ['verified', 'waived', 'stopped'];
 const NO_RETRY = ['model_choice_invalid', 'profile_unsupported', 'payload_invalid', 'project_default_unavailable', 'owner_approval_required'];
 const ORPHAN_ARCHIVE_INTERVAL_MS = 5 * 60_000;
+const SESSION_RECONCILE_INTERVAL_MS = 60_000;
+const NOTED_REVIEW_REENTRY_MS = 10 * 60_000;
 const MISSING_SESSION_GRACE_MS = 60_000;
+const TERMINAL_NOTED_RE = /統合|アーカイブ|削除済み|照合済みの同一作業包|免除済み|停止済み/u;
 const CAPACITY_NOTICE_RE = /^\s*\[Notice\]\s*Waiting for Mac mini capacity\b/i;
 const MAX_EMPTY_RETRIES = 2;
 const CLOSED_FOLLOWUP_STATUSES = new Set(['completed', 'cancelled', 'completed_pending_owner']);
@@ -1233,6 +1236,22 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     try { onMonetEvent?.({ id: event.id, kind: 'review.ready' }); } catch { /* The periodic sweep remains authoritative. */ }
   }
 
+  function shouldVerifyStandaloneSession(input, row, { requirement = null, matchedFollowup = null, cfg = config() } = {}) {
+    const sessionTitle = String(row?.name ?? input?.packet?.session?.name ?? input?.packet?.title ?? '');
+    const isSuccessorSession = Boolean(
+      row?.labels?.['laa.successor-of']
+      || row?.labels?.['laa.successorOf']
+      || /(?:｜後継(?=$|\s|[（(｜])|後継セッション|\b(?:continuation|successor)\b)/iu.test(sessionTitle),
+    );
+    const touchesRequestedSurface = extractRequestedSurfaces([sessionTitle]).length > 0;
+    return Boolean(
+      requirement
+      || matchedFollowup
+      || cfg.inbox.verifyOrigins.includes(input.origin)
+      || (input.kind === 'session.returned' && (isSuccessorSession || touchesRequestedSurface)),
+    );
+  }
+
   // Decide who consumes a session event and attach what links it to a requirement.
   function offerSession(input, row) {
     if (input.kind === 'session.returned' && isSessionCapacityWaiting(row)) return { event: null, created: false };
@@ -1244,20 +1263,23 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const targetProjectId = hit?.flow?.projectId ?? input.projectId ?? null;
     const matchedFollowup = findActiveFollowupForSession(input.sessionId, row, { requirementId: targetReqId, projectId: targetProjectId });
     let linked;
-    if (hit?.role === 'advisor') linked = { flowId: hit.flow.id, projectId: hit.flow.projectId, handler: 'pipeline', packet: { ...input.packet, role: 'advisor' } };
+    if (input.kind === 'session.stalled') {
+      const resolvedRequirementId = targetReqId ?? matchedFollowup?.target?.requirementId ?? null;
+      const resolvedProjectId = hit?.flow?.projectId ?? (requirement ? targetProjectId : matchedFollowup?.target?.projectId ?? targetProjectId);
+      linked = {
+        ...(hit?.flow?.id ? { flowId: hit.flow.id } : {}),
+        ...(hit?.role === 'package' && hit?.pkg?.id ? { packageId: hit.pkg.id } : {}),
+        ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+        ...(resolvedRequirementId ? { requirementId: resolvedRequirementId } : {}),
+        ...(matchedFollowup ? { followupId: matchedFollowup.id } : {}),
+        handler: 'monet',
+      };
+    } else if (hit?.role === 'advisor') linked = { flowId: hit.flow.id, projectId: hit.flow.projectId, handler: 'pipeline', packet: { ...input.packet, role: 'advisor' } };
     else if (hit) linked = { flowId: hit.flow.id, projectId: hit.flow.projectId, packageId: hit.pkg.id, requirementId: hit.pkg.requirementId, ...(matchedFollowup ? { followupId: matchedFollowup.id } : {}), handler: 'monet' };
     else {
-      const sessionTitle = String(row?.name ?? input?.packet?.session?.name ?? '');
-      const isSuccessorSession = /｜後継\b|後継セッション|continuation|successor/iu.test(sessionTitle);
-      const touchesRequestedSurface = extractRequestedSurfaces([sessionTitle]).length > 0;
       const resolvedRequirementId = requirement?.id ?? matchedFollowup?.target?.requirementId ?? null;
       const resolvedProjectId = requirement ? targetProjectId : matchedFollowup?.target?.projectId ?? targetProjectId;
-      const verify = Boolean(
-        requirement
-        || matchedFollowup
-        || config().inbox.verifyOrigins.includes(input.origin)
-        || (input.kind === 'session.returned' && (isSuccessorSession || touchesRequestedSurface)),
-      );
+      const verify = shouldVerifyStandaloneSession(input, row, { requirement, matchedFollowup });
       linked = {
         ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
         requirementId: resolvedRequirementId,
@@ -1275,7 +1297,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       }
       return { event, created };
     }
-    if (created && hit?.role === 'package') {
+    if (created && hit?.role === 'package' && input.kind !== 'session.stalled') {
       flows.setPackage(hit.flow.id, hit.pkg.id, (draft) => { if (draft.state === 'running') Object.assign(draft, { state: 'returned', returnedAt: stamp() }); });
     }
     return { event, created };
@@ -1533,6 +1555,17 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
           return Boolean(row && !row.archivedAt && !row.daemonArchivedAt && !row.daemonDeletedAt);
         }
         : null,
+      isSessionStillStalled: sessionsById
+        ? (id, event) => {
+          const row = sessionsById.get(id);
+          if (!row || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt) return false;
+          if (row.phase !== 'running' && row.daemonStatus !== 'running') return false;
+          if (['paused', 'stopped', 'stop_unconfirmed', 'waiting_capacity', 'error', 'idle', 'closed'].includes(row.phase)) return false;
+          const curStamp = row.sourceUpdatedAt ?? row.updatedAt ?? row.lastActivityAt ?? '';
+          if (event?.packet?.staleSince && curStamp && curStamp !== event.packet.staleSince) return false;
+          return true;
+        }
+        : null,
     });
     // A duplicate may arrive while the real return is claimed. Closing that
     // event must not depend on the (now independently reviewed) archive.
@@ -1697,6 +1730,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     }
     const built = packetFor({ event, session, requirement, pkg, followups: linkedFollowups, lastMessage, unavailable });
     if (event.packet?.packageCheckFor) built.packageCheckFor = event.packet.packageCheckFor;
+    if (event.packet?.reviewRecheckFor) built.reviewRecheckFor = event.packet.reviewRecheckFor;
+    if (event.packet?.staleSince) built.staleSince = event.packet.staleSince;
     const integration = pkg && integrationFor(flow, pkg);
     if (integration) built.integrationTarget = integration.id;
     if (pkg) {
@@ -1796,6 +1831,18 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       }
       if (['noted', 'not_mine'].includes(effective)) {
         throw conflict('package_verdict_required', 'check package evidence: verified, rework or needs_owner; a note cannot resume an idle worker');
+      }
+    } else if (event.packet?.reviewRecheckFor) {
+      const stampKey = session ? `${session.id}:session.returned:${session.attentionTimestamp ?? session.sourceUpdatedAt ?? session.updatedAt ?? ''}` : null;
+      const stillStuckIdle = Boolean(
+        session
+        && !session.archivedAt && !session.daemonArchivedAt && !session.daemonDeletedAt
+        && session.phase === 'awaiting_review' && !isSessionBusy(session)
+        && !session.paused && !session.pausedAt && !session.stopRequestedAt
+        && (!event.packet.returnKey || event.packet.returnKey === stampKey),
+      );
+      if (stillStuckIdle && ['noted', 'not_mine'].includes(effective)) {
+        throw conflict('review_verdict_required', 'resolve this awaiting_review session with verified, rework, or needs_owner; noted leaves it stuck');
       }
     }
 
@@ -2423,6 +2470,129 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     return archived;
   }
 
+  let lastStaleReconcileAt = -Infinity;
+  async function reconcileStaleRunningSessions({ force = false, staleRunningMs = DEFAULT_STALE_RUNNING_MS } = {}) {
+    if (typeof sessionStore?.all !== 'function') return { selfHealed: 0, stalled: 0 };
+    const t = now();
+    if (!force && t - lastStaleReconcileAt < SESSION_RECONCILE_INTERVAL_MS) return { selfHealed: 0, stalled: 0 };
+    lastStaleReconcileAt = t;
+    const ctxMap = buildLifecycleContextMap({ sessionStore, projectStore: projects, followupStore, decisions, flows, inbox });
+    let selfHealed = 0;
+    let stalled = 0;
+    for (const row of sessionStore.all()) {
+      if (!row) continue;
+      const ctx = ctxMap.forSession(row);
+      if (ctx.hasUnackedInbox) continue;
+      if (!isStaleRunningSession(row, { now: t, staleRunningMs, ctx })) continue;
+      let freshRow = row;
+      if (typeof runners?.observeStatus === 'function') {
+        const observed = await runners.observeStatus(row.id).catch(() => null);
+        const reloaded = sessionStore.get?.(row.id) ?? null;
+        if (reloaded) {
+          freshRow = reloaded;
+        } else if (observed && typeof observed === 'object') {
+          freshRow = { ...row, ...observed };
+        }
+        if (freshRow.phase !== 'running' && freshRow.daemonStatus !== 'running') {
+          selfHealed += 1;
+          report('session_stale_running_self_healed', { sessionId: freshRow.id, phase: freshRow.phase ?? null, daemonStatus: freshRow.daemonStatus ?? null });
+          if (freshRow.phase === 'awaiting_review' || freshRow.phase === 'error') {
+            onTransition({ previous: 'running', current: freshRow, child: Boolean(freshRow.parentId), labels: freshRow.labels ?? null });
+          }
+          continue;
+        }
+        const freshCtx = buildLifecycleContextMap({ sessionStore, projectStore: projects, followupStore, decisions, flows, inbox }).forSession(freshRow);
+        if (freshCtx.hasUnackedInbox || !isStaleRunningSession(freshRow, { now: now(), staleRunningMs, ctx: freshCtx })) continue;
+      }
+      const stalledInput = stalledSessionEvent({
+        current: freshRow,
+        child: false,
+        labels: freshRow.labels ?? null,
+        hasOpenDecision: Boolean(decisions?.hasOpen?.(freshRow)),
+      });
+      if (!stalledInput) continue;
+      const offered = offerSession({ ...stalledInput, packet: { ...stalledInput.packet, reconciled: true } }, freshRow);
+      if (offered.created && offered.event?.state === 'new') {
+        stalled += 1;
+        report('session_stale_running_detected', {
+          sessionId: freshRow.id,
+          eventId: offered.event.id,
+          staleSince: stalledInput.packet.staleSince,
+        });
+        wake(offered.event.id);
+      }
+    }
+    return { selfHealed, stalled };
+  }
+
+  let lastNotedReviewReconcileAt = -Infinity;
+  function reconcileStuckAwaitingReview({ force = false, graceMs = NOTED_REVIEW_REENTRY_MS } = {}) {
+    if (typeof sessionStore?.all !== 'function') return 0;
+    const t = now();
+    if (!force && t - lastNotedReviewReconcileAt < SESSION_RECONCILE_INTERVAL_MS) return 0;
+    lastNotedReviewReconcileAt = t;
+    const ctxMap = buildLifecycleContextMap({ sessionStore, projectStore: projects, followupStore, decisions, flows, inbox });
+    const cfg = config();
+    const byKey = new Map();
+    for (const ev of inbox.list({ kind: 'session.returned', limit: 500 })) {
+      if (ev?.key) byKey.set(ev.key, ev);
+    }
+    let reentered = 0;
+    for (const row of sessionStore.all()) {
+      if (!row || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt || row.parentId || row.routine) continue;
+      if (row.phase !== 'awaiting_review' || isSessionBusy(row) || row.paused || row.pausedAt || row.stopRequestedAt) continue;
+      if (row.favorite === true || isPinnedLabel(row.labels) || row.labels?.['laa.owner']) continue;
+      const ctx = ctxMap.forSession(row);
+      if (ctx.isWorkspacePinned || ctx.hasPinnedDescendant || ctx.activeChildren > 0 || ctx.hasOpenDecision || ctx.hasUnackedInbox) continue;
+      if (isContinuousSessionRow(row)) continue;
+      // Active/stopped flow packages have their own bounded package-check / stop semantics.
+      if (findBySession(row.id) || findClosedStoppedBySession(row.id)) continue;
+      const input = sessionEvent({ current: row, reconciled: true, hasOpenDecision: false, labels: row.labels ?? null });
+      if (!input || input.kind !== 'session.returned') continue;
+      const recheckKey = `${input.key}:review-recheck`;
+      if (byKey.has(recheckKey)) continue;
+      const prior = byKey.get(input.key);
+      if (!prior || prior.state !== 'acked' || prior.decisionId) continue;
+      if (!['noted', 'not_mine'].includes(prior.verdict?.verdict)) continue;
+      if (TERMINAL_NOTED_RE.test(prior.verdict?.note ?? '')) continue;
+      const ackedMs = Date.parse(prior.ackedAt ?? prior.at ?? '');
+      if (!Number.isFinite(ackedMs) || t - ackedMs < graceMs) continue;
+      const requirement = row.projectId ? requirements.forSession(row.projectId, row.id) : null;
+      const targetReqId = requirement?.id ?? prior.requirementId ?? null;
+      const targetProjectId = row.projectId ?? prior.projectId ?? null;
+      const matchedFollowup = findActiveFollowupForSession(row.id, row, { requirementId: targetReqId, projectId: targetProjectId });
+      if (prior.handler === 'digest' && !shouldVerifyStandaloneSession(input, row, { requirement, matchedFollowup, cfg })) continue;
+      const resolvedRequirementId = requirement?.id ?? matchedFollowup?.target?.requirementId ?? prior.requirementId ?? null;
+      const resolvedProjectId = requirement ? targetProjectId : (matchedFollowup?.target?.projectId ?? targetProjectId);
+      const next = inbox.offer({
+        ...input,
+        key: recheckKey,
+        handler: 'monet',
+        ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+        ...(resolvedRequirementId ? { requirementId: resolvedRequirementId } : {}),
+        ...(matchedFollowup ? { followupId: matchedFollowup.id } : prior.followupId ? { followupId: prior.followupId } : {}),
+        packet: {
+          ...input.packet,
+          reconciled: true,
+          reviewRecheckFor: prior.id,
+          returnKey: input.key,
+        },
+      });
+      if (next.created) {
+        byKey.set(recheckKey, next.event);
+        reentered += 1;
+        report('session_noted_review_reentered', {
+          sessionId: row.id,
+          eventId: next.event.id,
+          priorEventId: prior.id,
+          priorHandler: prior.handler,
+        });
+        wake(next.event.id);
+      }
+    }
+    return reentered;
+  }
+
   let ticking = null;
   let lastClosureAt = -Infinity;
   function tick() {
@@ -2439,6 +2609,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         } catch (error) { report('checked_returns_retry', { code: codeOf(error) }); }
       }
       for (const flow of flows.list({ open: true })) await run(flow.id);
+      try { await reconcileStaleRunningSessions(); } catch (error) { report('flow_stale_running_reconcile_failed', { code: codeOf(error) }); }
+      try { reconcileStuckAwaitingReview(); } catch (error) { report('flow_noted_review_reconcile_failed', { code: codeOf(error) }); }
       try { await reconcileOrphanFlowSessions(); } catch (error) { report('flow_orphan_archive_failed', { code: codeOf(error) }); }
     })().finally(() => { ticking = null; });
     return ticking;
@@ -2459,7 +2631,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     failure: flow.failure, report: flow.report, createdAt: flow.createdAt, updatedAt: flow.updatedAt, reportedAt: flow.reportedAt });
 
   return {
-    start, tick, run, onTransition, scan, consume, claim, applyVerdict, settle, withdraw, resolvePackage, reconcileStoppedPackages, reconcileOrphanFlowSessions, summary, settledDecisions, withdrawSettled,
+    start, tick, run, onTransition, scan, consume, claim, applyVerdict, settle, withdraw, resolvePackage, reconcileStoppedPackages, reconcileOrphanFlowSessions, reconcileStaleRunningSessions, reconcileStuckAwaitingReview, summary, settledDecisions, withdrawSettled,
     failureIndex: resolvedFailureIndex,
     // A synthetic return for one session, to exercise the verification path on a real conversation.
     replay(sessionId) {

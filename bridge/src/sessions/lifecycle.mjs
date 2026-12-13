@@ -10,9 +10,41 @@ const NEGATED_RESIDUAL_NOTE_RE = /残件(?:は|も)?(?:なし|ゼロ|0件?|あ�
 const RESIDUAL_NOTE_RE = /残件|一部完了|保留|未反映|未解決|未完|未達|継続中|要再確認|ブロッカー|【残件】|\b(?:partial|blocked|residual|caveat|milestone)\b/iu;
 
 const ACTIVE_PHASES = new Set(['running', 'starting', 'working', 'created', 'queued', 'waiting_capacity', 'pending']);
+export const DEFAULT_STALE_RUNNING_MS = 120 * 60_000;
+const STALE_NON_RUNNING_PHASES = new Set(['paused', 'stopped', 'stop_unconfirmed', 'waiting_capacity', 'error', 'idle', 'closed']);
+
 export function isSessionBusy(row) {
   return ACTIVE_PHASES.has(row.phase) || ACTIVE_PHASES.has(row.daemonStatus)
     || Boolean(row.waiting) || Number(row.queued) > 0 || Number(row.pending?.count) > 0;
+}
+
+export function lastSessionProgressMs(session, ctx = {}) {
+  if (!session || typeof session !== 'object') return NaN;
+  const candidates = [session.sourceUpdatedAt, session.updatedAt, session.lastActivityAt, ctx?.lastActivityAt];
+  let best = NaN;
+  for (const raw of candidates) {
+    const ms = typeof raw === 'number' ? raw : Date.parse(raw ?? '');
+    if (Number.isFinite(ms) && (!Number.isFinite(best) || ms > best)) best = ms;
+  }
+  return best;
+}
+
+export function isStaleRunningSession(session, { now = null, staleRunningMs = DEFAULT_STALE_RUNNING_MS, ctx = {} } = {}) {
+  if (!session || typeof session !== 'object' || !Number.isFinite(now) || !(staleRunningMs > 0)) return false;
+  if (session.archivedAt || session.daemonArchivedAt || session.daemonDeletedAt || session.parentId || session.routine) return false;
+  const isRunning = (session.phase === 'running' || session.daemonStatus === 'running')
+    && !STALE_NON_RUNNING_PHASES.has(session.phase)
+    && session.daemonStatus !== 'waiting_capacity';
+  if (!isRunning) return false;
+  if (session.waiting || Number(session.queued) > 0 || Number(session.pending?.count) > 0) return false;
+  if (session.stopRequestedAt || session.pausedAt || session.paused) return false;
+  if (session.favorite === true || isPinnedLabel(session.labels) || session.labels?.['laa.owner']
+    || ctx.isWorkspacePinned || ctx.hasPinnedDescendant) return false;
+  if (isContinuousSessionRow(session, ctx.extraContinuousTexts ?? [])) return false;
+  if (Number(ctx.activeChildren ?? 0) > 0) return false;
+  if (ctx.hasOpenDecision) return false;
+  const progressMs = lastSessionProgressMs(session, ctx);
+  return Number.isFinite(progressMs) && (now - progressMs) >= staleRunningMs;
 }
 const OPEN_FOLLOWUP_STATUSES = new Set(['waiting', 'ready', 'in_progress', 'triggered']);
 const CLOSED_FLOW_STATES = new Set(['reported', 'completed', 'withdrawn', 'cancelled']);
@@ -71,7 +103,22 @@ export function sessionDisposition(session, ctx = {}) {
   if (ctx.hasUnackedInbox) blockers.push('unacked_inbox');
   if (ctx.hasBusyFlowPackage) blockers.push('busy_package');
 
+  const staleRunning = Number.isFinite(ctx.now) && isStaleRunningSession(session, {
+    now: ctx.now,
+    staleRunningMs: ctx.staleRunningMs ?? DEFAULT_STALE_RUNNING_MS,
+    ctx,
+  });
+
   if (blockers.length > 0) {
+    if (staleRunning) {
+      const protective = blockers.filter((b) => !['running', 'busy_package', 'unacked_inbox'].includes(b));
+      if (protective.length === 0) {
+        if (blockers.includes('unacked_inbox')) {
+          return { state: 'verifying', action: 'keep', reason: 'unacked_inbox', blockers: ['unacked_inbox'] };
+        }
+        return { state: 'stalled', action: 'recover', reason: 'stale_running', blockers: ['stale_running'] };
+      }
+    }
     const state = blockers.includes('running') ? 'running'
       : blockers.includes('open_decision') ? 'awaiting_decision'
         : blockers.includes('unacked_inbox') ? 'verifying'
@@ -134,8 +181,17 @@ export function sessionDisposition(session, ctx = {}) {
     return { state: 'error', action: 'recover', reason: 'error_needs_recovery', blockers: ['error'] };
   }
 
+  const notedAwaitingReview = session.phase === 'awaiting_review' && ['noted', 'not_mine'].includes(ctx.latestVerdict);
+  const awaitingReviewerVerdict = session.phase === 'awaiting_review' && ctx.hasVerifiedVerdict && !ctx.hasReviewerVerdict;
+
   if (silentReturn) {
+    if (notedAwaitingReview) return review('noted_awaiting_review');
+    if (awaitingReviewerVerdict) return review('awaiting_reviewer_verdict');
     return review('silent_return_needs_review');
+  }
+
+  if (notedAwaitingReview && !ctx.hasVerifiedVerdict) {
+    return review('noted_awaiting_review');
   }
 
   const hasVerifiedClosure = Boolean(
@@ -285,6 +341,7 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
         requirementRehomedOrClosed: hasAny(rehomedOrClosedSids),
         hasOpenFollowup: hasAny(openFollowupSids),
         hasVerifiedVerdict: latest?.verdict === 'verified',
+        latestVerdict: latest?.verdict ?? null,
         hasReviewerVerdict: latest?.reviewer === true && latest.verdict === 'verified'
           && latest.ts >= (Date.parse(row.sourceUpdatedAt ?? row.attentionTimestamp ?? row.updatedAt) || 0)
           && (!row.attentionTimestamp || latest.key === `${row.id}:session.returned:${row.attentionTimestamp}`),
@@ -296,14 +353,14 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
   };
 }
 
-export function reconcileSessions({ sessionStore, projectStore, followupStore, decisions, flows, inbox, now = () => Date.now() }) {
+export function reconcileSessions({ sessionStore, projectStore, followupStore, decisions, flows, inbox, now = () => Date.now(), staleRunningMs = DEFAULT_STALE_RUNNING_MS }) {
   const ctxMap = buildLifecycleContextMap({ sessionStore, projectStore, followupStore, decisions, flows, inbox });
   const nowMs = now();
   const rows = [];
   for (const row of sessionStore?.all?.() ?? []) {
     if (!row || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt || row.parentId) continue;
-    const disp = sessionDisposition(row, ctxMap.forSession(row));
-    const updatedMs = Date.parse(row.updatedAt ?? row.lastActivityAt ?? '');
+    const disp = sessionDisposition(row, { ...ctxMap.forSession(row), now: nowMs, staleRunningMs });
+    const updatedMs = lastSessionProgressMs(row);
     const idleMinutes = Number.isFinite(updatedMs) ? Math.max(0, Math.floor((nowMs - updatedMs) / 60_000)) : 0;
     rows.push({
       sessionId: row.id,

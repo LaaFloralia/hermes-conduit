@@ -420,7 +420,7 @@ export function verifyPrompt({ event, packet, multiStage = null }) {
     'Answer by running exactly one command with a JSON file:',
     `  laa-bridge monet ack ${event.id} --verdict-file <path>`,
     'VERDICT JSON',
-    `{"verdict": "verified | rework | needs_owner${packet.integrationTarget ? ' | candidate_ready' : ''}${packet.packageCheckFor ? '' : ' | not_mine | noted'}",`,
+    `{"verdict": "verified | rework | needs_owner${packet.integrationTarget ? ' | candidate_ready' : ''}${packet.packageCheckFor || packet.reviewRecheckFor ? '' : ' | not_mine | noted'}",`,
     ' "acceptance": [{"id": "a1", "status": "passed | failed", "note": "一行・200字以内"}],',
     ' "note": "一行・200字以内・日本語（要件の確認メモになる）",',
     ' "followup": "rework の時だけ: セッションへ送る具体的な直し（English可）",',
@@ -429,6 +429,8 @@ export function verifyPrompt({ event, packet, multiStage = null }) {
     '- verified: every acceptance item is listed as passed and you checked CHANGED/VERIFIED against the real thing. "note" is required.',
     '- rework: something concrete is wrong or unchecked; "followup" is required. After the rework limit the Bridge raises a 【任せられる】 decision instead.',
     '- needs_owner: ONLY for the four owner-only kinds — marked 【必ず社長：本人の物理操作】, 【必ず社長：本人認証】, 【必ず社長：実口座の売買開始】 or 【必ず社長：最終採用】 — or for a new billing/contract/external publish/irreversible deletion action marked with its kind; "decision" is required. For every other choice (design, technical or audio-source selection, parameters, verification start, implementation approach), decide yourself and choose verified or rework instead of raising a board item.',
-    packet.packageCheckFor ? '- This is a package recheck. Note-only verdicts do not resolve it.' : '- not_mine / noted: nothing to verify (not a requirement of yours, or information only).',
+    packet.packageCheckFor ? '- This is a package recheck. Note-only verdicts do not resolve it.'
+      : packet.reviewRecheckFor ? '- This is a review recheck for an awaiting_review session previously closed as noted. Resolve it with verified, rework, or needs_owner.'
+      : '- not_mine / noted: nothing to verify (not a requirement of yours, or information only).',
   ].join('\n');
 }
