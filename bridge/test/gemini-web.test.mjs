@@ -103,7 +103,11 @@ test('Chat Projects: seeded Instant project, CRUD, async submit -> reconcile -> 
   // List seeds Instant (Carbon max-thinking on Ultra1)
   const listed = await bridge.request('/v1/chat-projects', { token });
   assert.equal(listed.status, 200);
-  assert.equal(listed.body.data.projects.length, 1);
+  assert.equal(listed.body.data.projects.length, 5);
+  const starters = listed.body.data.projects.slice(1);
+  assert.deepEqual(starters.map(p => p.id), ['starter_technology', 'starter_market', 'starter_writing', 'starter_sandbox']);
+  assert.ok(starters.every(p => p.instructions.length > 50 && p.nonConfidentialOnly && p.accountId === 'ultra1'));
+  assert.equal(starters[3].surface, 'task');
   assert.equal(listed.body.data.projects[0].id, 'instant');
   assert.equal(listed.body.data.projects[0].surface, 'chat');
   assert.equal(listed.body.data.projects[0].model, 'carbon');

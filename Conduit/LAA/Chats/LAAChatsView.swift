@@ -22,6 +22,9 @@ struct LAAChatsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaSettingsAction) private var settings
     @State private var showingGroupEditor = false
+    @State private var deletion: LAAGroup?
+    @State private var deletingGroup = false
+    @State private var deletionFailure: String?
     @State private var showingProjectEditor = false
     @State private var openedProjectID: String?
     @State private var ownedProjectStore = LAAChatProjectStore()
@@ -199,6 +202,9 @@ struct LAAChatsView: View {
             _ = appState.routeWidgetLaunchURL(link.url)
         }, openGroup: { group in
             appState.laaOpenGroup(group)
+        }, deleteGroup: { group in
+            guard !deletingGroup, group.deletable else { return }
+            deletion = group
         }, projects: projectStore.projects, ultra1Status: projectStore.ultra1, openProject: { project in
             if let onOpenProject {
                 onOpenProject(project)
@@ -224,6 +230,18 @@ struct LAAChatsView: View {
             LAAChatProjectView(projectID: projectID, store: projectStore)
                 .laaHidesTabBar()
         }
+        .onChange(of: appState.activeDashboardID) { _, _ in deletion = nil }
+        .confirmationDialog(LAACopy.Groups.deleteTitle, isPresented: Binding(
+            get: { deletion != nil }, set: { if !$0 { deletion = nil } }
+        ), titleVisibility: .visible, presenting: deletion) { group in
+            Button(LAACopy.Groups.delete, role: .destructive) { deleteGroup(group) }
+            Button("キャンセル", role: .cancel) {}
+        } message: { group in
+            Text(verbatim: "「\(group.name)」\n\(LAACopy.Groups.deleteNote)")
+        }
+        .alert(LAACopy.Groups.delete, isPresented: Binding(
+            get: { deletionFailure != nil }, set: { if !$0 { deletionFailure = nil } }
+        )) { Button("OK", role: .cancel) {} } message: { Text(verbatim: deletionFailure ?? "") }
         .sheet(isPresented: $showingGroupEditor) {
             LAAGroupEditor(group: nil) { showingGroupEditor = false }
                 .environmentObject(appState)
@@ -285,6 +303,33 @@ struct LAAChatsView: View {
 
     /// The groups section's one read: All Staff, 定期実行 and the owner's
     /// own groups, with Monet's 1:1, from the dashboard's Hermes.
+    private func deleteGroup(_ group: LAAGroup) {
+        guard !deletingGroup, group.deletable,
+              let client = appState.client, let dashboard = appState.activeDashboardID,
+              let current = groupsStore.group(id: group.id), current.sessionID == group.sessionID,
+              current.name == group.name, current.deletable else {
+            deletionFailure = LAACopy.Groups.unavailable
+            return
+        }
+        let wasOpen = appState.laaActiveGroup?.id == group.id
+        deletingGroup = true
+        Task {
+            defer { deletingGroup = false }
+            do {
+                try await groupsStore.delete(client, dashboardID: dashboard, id: group.id)
+                if wasOpen, appState.activeDashboardID == dashboard,
+                   appState.laaActiveSessionIDs.contains(group.sessionID), selection?.groupID == group.id {
+                    appState.laaOpenGroup(id: LAAGroup.allStaffID)
+                }
+            } catch {
+                guard appState.activeDashboardID == dashboard else { return }
+                deletionFailure = LAAGroupsFailure.message(error)
+                // A disconnected response may have committed. Read, never replay a delete.
+                await groupsStore.load(client, dashboardID: dashboard, force: true)
+            }
+        }
+    }
+
     private func loadGroups() async {
         guard appState.isConnected, let client = appState.client,
               let dashboard = appState.activeDashboardID else { return }

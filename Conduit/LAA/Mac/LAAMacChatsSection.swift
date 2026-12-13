@@ -194,6 +194,7 @@ struct LAAMacChatsSection: View {
         if let selectedProjectID {
             NavigationStack {
                 LAAChatProjectView(projectID: selectedProjectID, store: projectStore)
+                    .id(selectedProjectID)
             }
             .modifier(LAAMacFlatTopEdge())
             .accessibilityIdentifier("laa.mac.chatProject")

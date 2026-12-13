@@ -45,7 +45,7 @@ struct LAAGroup: Identifiable, Equatable, Hashable, Codable {
     }
 
     /// All Staff and 定期実行 always exist; only the owner's own groups go.
-    var deletable: Bool { kind == .custom }
+    var deletable: Bool { kind == .custom && id != Self.allStaffID && id != Self.routinesID }
     /// True only for the All Staff group chat (never 定期実行, custom groups, or 1:1 chats).
     var isAllStaff: Bool { kind == .allStaff || id == Self.allStaffID }
     var mainStaff: LAAStaff { LAAStaff(profile: main) ?? .monet }
@@ -361,11 +361,11 @@ final class LAAGroupsStore: ObservableObject {
             do {
                 let wire = try await client.laaGroupsRPC("laa.groups.list")
                 guard let listing = LAAGroupsDecoder.listing(wire) else { throw LAAGroupsFailure.unreadable }
-                guard self.dashboardID == dashboardID else { return }
+                guard !Task.isCancelled, self.dashboardID == dashboardID else { return }
                 self.adopt(listing, dashboardID: dashboardID)
                 self.lastLoadedClient = (dashboardID: dashboardID, clientID: clientID, at: ContinuousClock.now)
             } catch {
-                guard self.dashboardID == dashboardID else { return }
+                guard !Task.isCancelled, self.dashboardID == dashboardID else { return }
                 if self.listing == nil { self.phase = .failed(LAAGroupsFailure.message(error)) }
             }
         }
@@ -411,9 +411,14 @@ final class LAAGroupsStore: ObservableObject {
 
     func delete(_ client: HermesClient, dashboardID: UUID, id: String) async throws {
         guard client.laaHasGroups else { throw LAAGroupsFailure.unsupported }
+        guard self.dashboardID == dashboardID, group(id: id)?.deletable == true else { throw LAAGroupsFailure.unreadable }
         let wire = try await client.laaGroupsRPC("laa.groups.delete", params: ["id": id])
-        if let listing = LAAGroupsDecoder.listing(wire) { adopt(listing, dashboardID: dashboardID) }
-        picks[id] = nil
+        guard self.dashboardID == dashboardID, let listing = LAAGroupsDecoder.listing(wire),
+              listing.group(id: id) == nil else { throw LAAGroupsFailure.unreadable }
+        // An older list request must not put the deleted group back.
+        inFlightLoad?.task.cancel()
+        inFlightLoad = nil
+        adopt(listing, dashboardID: dashboardID)
     }
 
     // MARK: Addressee

@@ -63,21 +63,10 @@ struct LAAChatProject: Identifiable, Codable, Hashable {
         case standard
         case low
 
-        var title: String {
-            switch self {
-            case .high: return AppLocalization.string("高（最大思考）")
-            case .standard: return AppLocalization.string("標準")
-            case .low: return AppLocalization.string("低（高速）")
-            }
-        }
-
-        var shortLabel: String {
-            switch self {
-            case .high: return "最大思考"
-            case .standard: return "標準思考"
-            case .low: return "高速思考"
-            }
-        }
+        // The browser adapter still speaks `standard`; only the picker says Medium.
+        var effort: String { self == .standard ? "medium" : rawValue }
+        var title: String { effort.capitalized }
+        var shortLabel: String { title }
     }
 
     struct Message: Identifiable, Codable, Hashable {
@@ -94,15 +83,9 @@ struct LAAChatProject: Identifiable, Codable, Hashable {
         let unverified: Bool?
         let writebackAllowed: Bool?
 
+        var routeSource: String?
         var senderTitle: String {
-            let modelName = (model ?? .carbon).shortLabel
-            if (surface ?? .chat) == .task {
-                return "Gemini Web · Task VM (\(modelName))"
-            }
-            if let thinking {
-                return "Gemini Web · \(modelName) \(thinking.shortLabel)"
-            }
-            return "Gemini Web · \(modelName)"
+            LAAChatProject.routeLabel(surface, model, thinking, routeSource)
         }
     }
 
@@ -121,6 +104,8 @@ struct LAAChatProject: Identifiable, Codable, Hashable {
         let error: String?
         let message: String?
         let resetsAt: String?
+        var routeSource: String?
+        var routeLabel: String { LAAChatProject.routeLabel(surface, model, thinking, routeSource) }
 
         var isActive: Bool {
             status == "queued" || status == "running" || status == "submitted"
@@ -140,12 +125,21 @@ struct LAAChatProject: Identifiable, Codable, Hashable {
     var updatedAt: String
     var messages: [Message]
     var pendingTurn: PendingTurn?
+    var autoRoute: Bool?
+
+    static func routeLabel(_ surface: Surface?, _ model: Model?, _ thinking: ThinkingLevel?, _ source: String?) -> String {
+        let mode = surface ?? .chat
+        let auto = source == nil ? nil : (source == "rules" ? "Auto (Rules)" : "Auto")
+        return [auto, mode.shortLabel, model?.title, mode == .chat ? thinking?.title : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
 
     static let instantID = "instant"
 
     var isDefault: Bool { id == Self.instantID }
 
     var modeSummary: String {
+        if autoRoute == true { return "Auto" }
         if surface == .task {
             return "Task VM · \(model.shortLabel)"
         }
@@ -156,11 +150,11 @@ struct LAAChatProject: Identifiable, Codable, Hashable {
     var previewText: String {
         if let pending = pendingTurn {
             switch pending.status {
-            case "queued": return "待機中（Ultra1 単一キュー）"
+            case "queued": return "待機中"
             case "running", "submitted": return "Gemini Web で生成中…"
             case "limit_reached": return "Ultra1 上限保護（リセット待ち）"
             case "needs_attention": return "Gemini Web の確認待ち"
-            case "refused": return "非機密ガードにより停止"
+            case "refused": return "送信を停止しました"
             default: return "実行エラー（下書き復元可）"
             }
         }
@@ -252,12 +246,12 @@ protocol LAAChatProjectTransport: Sendable {
     func list() async throws -> LAAChatProjectListPayload
     func get(id: String) async throws -> LAAChatProjectDetailPayload
     func create(name: String, instructions: String, surface: LAAChatProject.Surface,
-                model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProjectDetailPayload
+                model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool) async throws -> LAAChatProjectDetailPayload
     func update(id: String, name: String?, instructions: String?, surface: LAAChatProject.Surface?,
-                model: LAAChatProject.Model?, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProjectDetailPayload
+                model: LAAChatProject.Model?, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool?) async throws -> LAAChatProjectDetailPayload
     func delete(id: String) async throws
     func sendMessage(id: String, text: String, surface: LAAChatProject.Surface,
-                     model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProjectDetailPayload
+                     model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool) async throws -> LAAChatProjectDetailPayload
     func resetThread(id: String, clearMessages: Bool) async throws -> LAAChatProjectDetailPayload
     func dismissPending(id: String) async throws -> LAAChatProjectDismissPayload
 }
@@ -266,6 +260,7 @@ struct LAAChatProjectBridgeTransport: LAAChatProjectTransport {
     let session: LAABridgeSession
 
     private struct CreateBody: Encodable {
+        let autoRoute: Bool
         let name: String
         let instructions: String
         let surface: String
@@ -274,6 +269,7 @@ struct LAAChatProjectBridgeTransport: LAAChatProjectTransport {
     }
 
     private struct UpdateBody: Encodable {
+        let autoRoute: Bool?
         let name: String?
         let instructions: String?
         let surface: String?
@@ -282,6 +278,7 @@ struct LAAChatProjectBridgeTransport: LAAChatProjectTransport {
     }
 
     private struct SendBody: Encodable {
+        let autoRoute: Bool
         let text: String
         let surface: String
         let model: String
@@ -300,7 +297,7 @@ struct LAAChatProjectBridgeTransport: LAAChatProjectTransport {
         if let http = error as? LAABridgeHTTPError {
             if http.code == "confidential_content_blocked" {
                 return LAAChatProjectError.confidentialBlocked(
-                    message: http.message ?? "非機密ガードにより送信をブロックしました（Brain・秘密・口座・取引・社内コードはGemini Webへ送れません）。",
+                    message: "送信できない情報が含まれています。内容を確認してください。",
                     findings: []
                 )
             }
@@ -354,8 +351,8 @@ struct LAAChatProjectBridgeTransport: LAAChatProjectTransport {
     }
 
     func create(name: String, instructions: String, surface: LAAChatProject.Surface,
-                model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProjectDetailPayload {
-        let body = try JSONEncoder().encode(CreateBody(
+                model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool) async throws -> LAAChatProjectDetailPayload {
+        let body = try JSONEncoder().encode(CreateBody(autoRoute: autoRoute,
             name: name, instructions: instructions, surface: surface.rawValue,
             model: model.rawValue, thinking: surface == .chat ? thinking?.rawValue : nil
         ))
@@ -366,9 +363,9 @@ struct LAAChatProjectBridgeTransport: LAAChatProjectTransport {
     }
 
     func update(id: String, name: String?, instructions: String?, surface: LAAChatProject.Surface?,
-                model: LAAChatProject.Model?, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProjectDetailPayload {
+                model: LAAChatProject.Model?, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool?) async throws -> LAAChatProjectDetailPayload {
         let eid = encodedID(id)
-        let body = try JSONEncoder().encode(UpdateBody(
+        let body = try JSONEncoder().encode(UpdateBody(autoRoute: autoRoute,
             name: name, instructions: instructions, surface: surface?.rawValue,
             model: model?.rawValue, thinking: surface == .task ? nil : thinking?.rawValue
         ))
@@ -387,9 +384,9 @@ struct LAAChatProjectBridgeTransport: LAAChatProjectTransport {
     }
 
     func sendMessage(id: String, text: String, surface: LAAChatProject.Surface,
-                     model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProjectDetailPayload {
+                     model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool) async throws -> LAAChatProjectDetailPayload {
         let eid = encodedID(id)
-        let body = try JSONEncoder().encode(SendBody(
+        let body = try JSONEncoder().encode(SendBody(autoRoute: autoRoute,
             text: text, surface: surface.rawValue, model: model.rawValue,
             thinking: surface == .chat ? thinking?.rawValue : nil
         ))
@@ -428,6 +425,13 @@ final class LAAChatProjectStore {
 
     private var transport: (any LAAChatProjectTransport)?
     private let cacheURL: URL?
+    private var revision: UInt64 = 0
+    private var sends: Set<String> = []
+    private var drafts: [String: String] = [:]
+
+    func draft(for id: String) -> String { drafts[id] ?? "" }
+    func setDraft(_ text: String, for id: String) { drafts[id] = text.isEmpty ? nil : text }
+    func isSending(_ id: String) -> Bool { sends.contains(id) }
 
     init(transport: (any LAAChatProjectTransport)? = nil, cacheURL: URL? = LAAChatProjectStore.defaultCacheURL) {
         self.transport = transport
@@ -446,10 +450,14 @@ final class LAAChatProjectStore {
 
     func refresh() async {
         guard let transport else { return }
+        guard !isLoading else { return }
+        let start = revision
         isLoading = true
         defer { isLoading = false }
         do {
             let payload = try await transport.list()
+            guard start == revision else { return }
+            revision &+= 1
             projects = sorted(payload.projects)
             ultra1 = payload.ultra1
             lastError = nil
@@ -463,7 +471,9 @@ final class LAAChatProjectStore {
     func refreshProject(id: String) async -> LAAChatProject? {
         guard let transport else { return project(id: id) }
         do {
+            let start = revision
             let payload = try await transport.get(id: id)
+            guard start == revision else { return project(id: id) }
             upsert(payload.project)
             if let u1 = payload.ultra1 { ultra1 = u1 }
             lastError = nil
@@ -476,10 +486,10 @@ final class LAAChatProjectStore {
 
     @discardableResult
     func create(name: String, instructions: String, surface: LAAChatProject.Surface,
-                model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProject {
+                model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool = false) async throws -> LAAChatProject {
         guard let transport else { throw LAAChatProjectError.offline }
         let payload = try await transport.create(
-            name: name, instructions: instructions, surface: surface, model: model, thinking: thinking
+            name: name, instructions: instructions, surface: surface, model: model, thinking: thinking, autoRoute: autoRoute
         )
         upsert(payload.project)
         if let u1 = payload.ultra1 { ultra1 = u1 }
@@ -490,10 +500,10 @@ final class LAAChatProjectStore {
     @discardableResult
     func update(id: String, name: String? = nil, instructions: String? = nil,
                 surface: LAAChatProject.Surface? = nil, model: LAAChatProject.Model? = nil,
-                thinking: LAAChatProject.ThinkingLevel? = nil) async throws -> LAAChatProject {
+                thinking: LAAChatProject.ThinkingLevel? = nil, autoRoute: Bool? = nil) async throws -> LAAChatProject {
         guard let transport else { throw LAAChatProjectError.offline }
         let payload = try await transport.update(
-            id: id, name: name, instructions: instructions, surface: surface, model: model, thinking: thinking
+            id: id, name: name, instructions: instructions, surface: surface, model: model, thinking: thinking, autoRoute: autoRoute
         )
         upsert(payload.project)
         if let u1 = payload.ultra1 { ultra1 = u1 }
@@ -504,16 +514,22 @@ final class LAAChatProjectStore {
     func delete(id: String) async throws {
         guard let transport else { throw LAAChatProjectError.offline }
         try await transport.delete(id: id)
+        revision &+= 1
+        drafts[id] = nil
         projects.removeAll { $0.id == id }
         saveCache()
     }
 
     @discardableResult
     func sendMessage(id: String, text: String, surface: LAAChatProject.Surface,
-                     model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProject {
+                     model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?, autoRoute: Bool = false) async throws -> LAAChatProject {
         guard let transport else { throw LAAChatProjectError.offline }
+        guard project(id: id)?.pendingTurn == nil, sends.insert(id).inserted else {
+            throw LAAChatProjectError.server("送信中です。")
+        }
+        defer { sends.remove(id) }
         let payload = try await transport.sendMessage(
-            id: id, text: text, surface: surface, model: model, thinking: thinking
+            id: id, text: text, surface: surface, model: model, thinking: thinking, autoRoute: autoRoute
         )
         upsert(payload.project)
         if let u1 = payload.ultra1 { ultra1 = u1 }
@@ -541,6 +557,7 @@ final class LAAChatProjectStore {
     // MARK: - Cache
 
     private func upsert(_ project: LAAChatProject) {
+        revision &+= 1
         if let idx = projects.firstIndex(where: { $0.id == project.id }) {
             projects[idx] = project
         } else {
@@ -587,14 +604,10 @@ final class LAAChatProjectStore {
 
 enum LAAChatProjectCopy {
     static let sectionTitle = "Projects"
-    static let sectionCaption = "Gemini Web · 非機密のみ"
-    static let newProject = "新規Project"
-    static let guardBanner = "公開・非機密のみ（Ultra1固定・Brain/秘密/口座/取引/社内コードは送信ブロック）"
+    static let newProject = "新規プロジェクト"
     static let contextLabel = "プロジェクト指示"
-    static let contextPlaceholder = "公開前提の役割・出力形式など（秘密・Brain・口座情報は不可）"
-    static let emptyTitle = "Gemini Web で非機密の対話・Task VM を開始"
-    static let emptyBody = "Carbon 最大思考チャットや Debian VM 付き Task モードを単一キューで非同期実行します。画面を閉じても Mac mini 側で完了します。"
-    static let composerPlaceholder = "公開・非機密の内容を入力…"
+    static let contextPlaceholder = "目的、参考にする資料、回答の形式など"
+    static let composerPlaceholder = "メッセージ"
     static let unverifiedBadge = "未検証の外部出力"
     static let openInGemini = "Gemini で開く"
     static let restoreDraft = "下書きに戻す"

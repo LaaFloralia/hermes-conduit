@@ -1154,12 +1154,22 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(localCopy.compactLabel, "ローカル拡大")
     }
 
-    func testDotsIsAlwaysNonConfidentialAndNeverInitialDefault() throws {
+    @MainActor func testDotsIsAlwaysNonConfidentialAndNeverInitialDefault() throws {
         let dots = profile("dots-max", "dots", "dots", "Dots", "max")
         let neon = profile("neon-high", "antigravity", "gemini-4-neon", "Gemini 4 Neon", "high")
         let opts = LAAWorkSessionOptions(profiles: [dots, neon], defaultProfile: "dots-max", defaultMode: "bypass")
         let dotsModel = try XCTUnwrap(LAAWorkModelSelection.model(of: "dots-max", in: opts))
         XCTAssertTrue(dotsModel.nonConfidential, "Dots must remain non-confidential even without Bridge metadata")
+        let groups = LAAWorkModelSelection.harnesses(LAAWorkModelSelection.models(opts), picker: opts)
+        var picked: String?
+        let sheet = LAAWorkModelSelection.pickerSnapshot(groups: groups, current: nil, chosen: nil,
+                                                        identifier: "work.launch.harness") { _, model in
+            picked = LAAWorkModelSelection.profile(switchingTo: model, from: neon)?.id
+        }
+        let row = try XCTUnwrap((sheet.categories.flatMap(\.items) + sheet.onHoldItems).first { $0.model == "dots" })
+        XCTAssertFalse(row.isDisabled)
+        row.onSelect()
+        XCTAssertEqual(picked, "dots-max")
         XCTAssertFalse(LAAWorkModelSelection.isAllowedInitialDefault(dots), "Dots must never be chosen as initial default")
         let initial = LAAWorkModelSelection.initialDefaultProfile(in: opts, last: .init(profile: "dots-max", fast: false))
         XCTAssertEqual(initial.profile, "neon-high")

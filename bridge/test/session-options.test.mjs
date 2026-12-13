@@ -292,6 +292,53 @@ test('Monet (Dots) is an explicit non-confidential text Session choice only', ()
   assert.ok(!options.switchProfiles.some((item) => item.provider === 'dots'));
 });
 
+test('New Session explicitly refreshes missing, disconnected, and recovered Dots against the live engine', async t => {
+  const { providerAvailability } = await import('../src/sessions/availability.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'session-dots-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'catalog.json');
+  writeFileSync(file, JSON.stringify({
+    profiles: { 'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high' },
+      'dots-max': { model: 'dots', harness: 'dots', effort: 'max', manual: true } },
+    models: { 'gemini-4-neon': { modelId: 'gemini-4-neon', label: 'Neon' }, dots: { modelId: 'dots', label: 'Dots' } },
+    entrances: [{ kind: 'work', status: 'manual', work: { provider: 'dots', model: 'dots', thinking: 'max' } }],
+    picker: { defaultProfile: 'neon-high',
+      harnesses: [{ id: 'antigravity', name: 'Antigravity', order: 0 }, { id: 'dots', name: 'Dots', order: 1 }],
+      models: [{ harnessId: 'antigravity', model: 'gemini-4-neon', profiles: ['neon-high'], defaultEffort: 'high', surfaces: ['session'] },
+        { harnessId: 'dots', model: 'dots', profiles: ['dots-max'], defaultEffort: 'max', surfaces: ['session'] }] },
+  }));
+  let live = [];
+  const availability = providerAvailability({ bin: '/fake/laa-work', run: (_bin, args, _opts, done) => {
+    const result = args[1] === 'ls' ? live : [{ id: 'dots' }];
+    setImmediate(() => done(null, JSON.stringify(result)));
+  } });
+  assert.equal(availability.get('dots').available, false);
+  await availability.refresh();
+  const bridge = await startBridge({ sessions: { modelsFile: file, availability } });
+  t.after(() => bridge.close());
+  const token = await bridge.token(['sessions:read']);
+  async function dots(probe) {
+    const reply = await bridge.request(`/v1/session-options?catalogOnly=true&refreshProviders=${probe}`, { token });
+    assert.equal(reply.status, 200);
+    const data = reply.body.data;
+    assert.notEqual(data.defaultProfile, 'dots-max');
+    assert.ok(!data.switchProfiles.some(p => p.provider === 'dots'));
+    return data.profiles.find(p => p.id === 'dots-max');
+  }
+  assert.equal((await dots(false)).available, false);
+  live = [{ id: 'dots', available: true, modelIds: [] }];
+  assert.equal((await dots(true)).available, false);
+  live = [{ id: 'dots', available: false, reason: 'connector offline' }];
+  assert.equal((await dots(true)).unavailableReason, 'connector offline');
+  live = [{ id: 'dots', available: true, models: 1 }];
+  assert.equal((await dots(false)).available, false);
+  const ready = await dots(true);
+  assert.equal(ready.available, true);
+  assert.equal(ready.manual, true);
+  assert.equal(ready.nonConfidential, true);
+  assert.equal(ready.effort, 'max');
+});
+
 test('a provider the engine cannot run now stays listed with its reason on the label', () => {
   const engine = {
     dsh: { id: 'dsh', available: false, reason: 'Dotが接続していません。', reasonShort: 'Dotsの契約切れか未接続' },

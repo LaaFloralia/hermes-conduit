@@ -18,7 +18,10 @@ struct LAAChatProjectView: View {
     let projectID: String
     var store: LAAChatProjectStore
 
-    @State private var draft = ""
+    private var draft: String { store.draft(for: projectID) }
+    @State private var automatic = false
+    @State private var savingMode = false
+    @State private var controlsEdited = false
     @State private var composerRevision: UInt64 = 0
     @State private var dismissFocusRequest = 0
     @State private var sending = false
@@ -85,7 +88,7 @@ struct LAAChatProjectView: View {
         .task(id: projectID) {
             store.attach(bridge: bridge)
             if let p = project { syncControls(from: p) }
-            if let fresh = await store.refreshProject(id: projectID) {
+            if let fresh = await store.refreshProject(id: projectID), !controlsEdited, !Task.isCancelled {
                 syncControls(from: fresh)
             }
         }
@@ -110,6 +113,7 @@ struct LAAChatProjectView: View {
                     } label: {
                         Label(LAAChatProjectCopy.editProject, systemImage: "slider.horizontal.3")
                     }
+                    .disabled(project.pendingTurn?.isActive == true)
                     Button {
                         Task { await resetThread(clearMessages: false) }
                     } label: {
@@ -143,6 +147,7 @@ struct LAAChatProjectView: View {
                         .foregroundStyle(LAAColor.text)
                 }
                 .accessibilityLabel(Text(verbatim: LAAChatProjectCopy.editProject))
+                .disabled(savingMode || sending || instructionsSaving)
                 .accessibilityIdentifier("laa.chatProject.menu")
             }
         }
@@ -150,130 +155,27 @@ struct LAAChatProjectView: View {
 
     private func content(_ project: LAAChatProject) -> some View {
         VStack(spacing: 0) {
-            modeBar(project)
-            Divider().overlay(LAAColor.separator)
-            guardStrip
+            if let status = store.ultra1 {
+                LAAChatProjectUsage(status: status)
+                    .padding(.horizontal, LAASpace.s16)
+                    .padding(.top, LAASpace.s8)
+            }
             instructionsBar(project)
+                .disabled(project.pendingTurn?.isActive == true || sending || savingMode)
             Divider().overlay(LAAColor.separator)
             transcript(project)
             if let bannerError {
                 errorBanner(bannerError)
             }
-            Divider().overlay(LAAColor.separator)
+            LAAChatProjectControls(surface: $selectedSurface, model: $selectedModel,
+                                   thinking: $selectedThinking, automatic: $automatic) {
+                persistModeChange(project)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, LAASpace.s12)
+            .disabled(savingMode || sending || instructionsSaving || project.pendingTurn?.isActive == true)
             composer(project)
         }
-    }
-
-    private func modeBar(_ project: LAAChatProject) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: LAASpace.s8) {
-                Menu {
-                    ForEach(LAAChatProject.Surface.allCases, id: \.self) { surface in
-                        Button {
-                            selectedSurface = surface
-                            persistModeChange(project)
-                        } label: {
-                            Label(surface.title, systemImage: surface.symbol)
-                        }
-                    }
-                } label: {
-                    modePill(icon: selectedSurface.symbol, text: selectedSurface.title)
-                }
-                .disabled(project.pendingTurn?.isActive == true)
-                .accessibilityIdentifier("laa.chatProject.surface")
-
-                Menu {
-                    ForEach(LAAChatProject.Model.allCases, id: \.self) { model in
-                        Button {
-                            selectedModel = model
-                            if selectedSurface == .chat && model == .carbon {
-                                selectedThinking = .high
-                            }
-                            persistModeChange(project)
-                        } label: {
-                            Text(verbatim: model.title)
-                        }
-                    }
-                } label: {
-                    modePill(icon: "sparkles", text: selectedModel.title)
-                }
-                .disabled(project.pendingTurn?.isActive == true)
-                .accessibilityIdentifier("laa.chatProject.model")
-
-                if selectedSurface == .chat {
-                    Menu {
-                        ForEach(LAAChatProject.ThinkingLevel.allCases, id: \.self) { level in
-                            Button {
-                                selectedThinking = level
-                                persistModeChange(project)
-                            } label: {
-                                Text(verbatim: level.title)
-                            }
-                        }
-                    } label: {
-                        modePill(icon: "brain.head.profile", text: selectedThinking.shortLabel)
-                    }
-                    .disabled(project.pendingTurn?.isActive == true)
-                    .accessibilityIdentifier("laa.chatProject.thinking")
-                }
-
-                Spacer(minLength: LAASpace.s8)
-
-                if let ultra1 = store.ultra1, let label = ultra1.compactBadgeText {
-                    HStack(spacing: LAASpace.s4) {
-                        Circle()
-                            .fill(ultra1.preLimitReached ? LAAColor.caution : LAAColor.positive)
-                            .frame(width: 6, height: 6)
-                        Text(verbatim: label)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(ultra1.preLimitReached ? LAAColor.caution : LAAColor.secondaryText)
-                    }
-                    .padding(.horizontal, LAASpace.s8)
-                    .padding(.vertical, LAASpace.s4)
-                    .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.medium))
-                    .accessibilityIdentifier("laa.chatProject.ultra1Meter")
-                }
-            }
-            .padding(.horizontal, LAASpace.s16)
-            .padding(.vertical, LAASpace.s8)
-        }
-        .background(LAAColor.surface)
-    }
-
-    private func modePill(icon: String, text: String) -> some View {
-        HStack(spacing: LAASpace.s4) {
-            Image(systemName: icon)
-                .font(.caption.weight(.medium))
-            Text(verbatim: text)
-                .laaTextStyle(.note)
-            Image(systemName: "chevron.down")
-                .font(.caption)
-                .foregroundStyle(LAAColor.secondaryText)
-        }
-        .foregroundStyle(LAAColor.text)
-        .padding(.horizontal, LAASpace.s12)
-        .frame(minHeight: LAASpacing.minimumTouchTarget)
-        .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.medium))
-        .overlay(RoundedRectangle(cornerRadius: LAARadius.medium).strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule))
-        .contentShape(RoundedRectangle(cornerRadius: LAARadius.medium))
-    }
-
-    private var guardStrip: some View {
-        HStack(spacing: LAASpace.s8) {
-            Image(systemName: "shield.lefthalf.filled")
-                .font(.caption)
-                .foregroundStyle(LAAColor.secondaryText)
-                .accessibilityHidden(true)
-            Text(verbatim: LAAChatProjectCopy.guardBanner)
-                .laaTextStyle(.note)
-                .foregroundStyle(LAAColor.secondaryText)
-                .lineLimit(2)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, LAASpace.s16)
-        .padding(.vertical, LAASpace.s8)
-        .background(LAAColor.subtleSurface)
-        .accessibilityIdentifier("laa.chatProject.guardBanner")
     }
 
     private func instructionsBar(_ project: LAAChatProject) -> some View {
@@ -341,7 +243,11 @@ struct LAAChatProjectView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: LAASpace.s16) {
                     if project.messages.isEmpty && project.pendingTurn == nil {
-                        emptyState
+                        Text(verbatim: "Gemini Web")
+                            .laaTextStyle(.rowTitle)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, LAASpace.s16)
                     } else {
                         ForEach(project.messages) { msg in
                             messageRow(msg)
@@ -370,24 +276,6 @@ struct LAAChatProjectView: View {
                 }
             }
         }
-    }
-
-    private var emptyState: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s12) {
-            HStack(spacing: LAASpace.s8) {
-                LAAModelMark(model: selectedModel.markIdentifier, provider: "gemini", size: 28)
-                Text(verbatim: LAAChatProjectCopy.emptyTitle)
-                    .laaTextStyle(.rowTitle)
-                    .foregroundStyle(LAAColor.text)
-            }
-            Text(verbatim: LAAChatProjectCopy.emptyBody)
-                .laaTextStyle(.secondary)
-                .foregroundStyle(LAAColor.secondaryText)
-        }
-        .padding(LAASpace.s16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card))
-        .overlay(RoundedRectangle(cornerRadius: LAARadius.card).strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule))
     }
 
     @ViewBuilder
@@ -438,12 +326,13 @@ struct LAAChatProjectView: View {
 
     private func pendingTurnRow(_ pending: LAAChatProject.PendingTurn, project: LAAChatProject) -> some View {
         VStack(alignment: .leading, spacing: LAASpace.s8) {
+            Text(verbatim: pending.routeLabel)
+                .laaTextStyle(.secondary).foregroundStyle(LAAColor.text)
             if pending.isActive {
                 HStack(spacing: LAASpace.s8) {
                     LAALoadingDots()
                     Text(verbatim: pending.status == "queued"
-                         ? "Ultra1 単一キューで待機中（画面を閉じても継続）"
-                         : "Gemini Web で生成中（画面を閉じても継続）")
+                         ? "待機中" : "生成中")
                         .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.text)
                     Spacer(minLength: 0)
@@ -499,7 +388,7 @@ struct LAAChatProjectView: View {
         case "needs_attention":
             return "Gemini Web 側で確認操作が必要です"
         case "refused":
-            return "非機密ガードにより送信を停止しました"
+            return "送信できない情報が含まれています"
         case "timeout":
             return "Gemini Web の応答がタイムアウトしました"
         default:
@@ -532,21 +421,27 @@ struct LAAChatProjectView: View {
     }
 
     private func composer(_ project: LAAChatProject) -> some View {
-        let locked = sending || project.pendingTurn != nil
-        return LAAWorkComposer(
-            text: $draft,
-            revision: $composerRevision,
-            placeholder: LAAChatProjectCopy.composerPlaceholder,
-            enabled: !locked,
-            canSend: !locked,
-            onChange: { _ in },
-            onSubmit: { Task { await submitMessage(project) } },
-            submitLabel: LAACopy.WorkTab.send,
-            accessibilityPrefix: "laa.chatProject.composer",
-            showsTextSize: false,
-            compact: false,
-            dismissFocusRequest: dismissFocusRequest
-        )
+        let locked = sending || store.isSending(projectID) || savingMode || instructionsSaving || project.pendingTurn != nil
+        let submit = { Task { await submitMessage(project) } }
+        return HStack(alignment: .bottom, spacing: LAASpace.s8) {
+            LAAWorkComposer(
+                text: Binding(get: { draft }, set: { store.setDraft($0, for: projectID) }),
+                revision: $composerRevision,
+                placeholder: LAAChatProjectCopy.composerPlaceholder,
+                enabled: !locked,
+                canSend: !locked,
+                onChange: { _ in },
+                onSubmit: { _ = submit() },
+                submitLabel: LAACopy.WorkTab.send,
+                accessibilityPrefix: "laa.chatProject.composer",
+                showsTextSize: false,
+                compact: true,
+                dismissFocusRequest: dismissFocusRequest
+            )
+            LAAGlassActionButton(systemImage: "arrow.up", label: LAACopy.WorkTab.send,
+                                 enabled: !locked && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                 identifier: "laa.chatProject.composer.send") { _ = submit() }
+        }
         .padding(.horizontal, LAASpace.s12)
         .padding(.vertical, LAASpace.s8)
         .background(LAAColor.surface)
@@ -555,22 +450,29 @@ struct LAAChatProjectView: View {
     // MARK: - Actions
 
     private func syncControls(from project: LAAChatProject) {
+        automatic = project.autoRoute == true
         selectedSurface = project.surface
         selectedModel = project.model
         selectedThinking = project.thinking ?? (project.model == .carbon ? .high : .standard)
     }
 
     private func persistModeChange(_ project: LAAChatProject) {
+        controlsEdited = true
+        savingMode = true
         Task {
+            defer { savingMode = false }
             do {
-                _ = try await store.update(
+                let saved = try await store.update(
                     id: project.id,
                     surface: selectedSurface,
                     model: selectedModel,
-                    thinking: selectedSurface == .chat ? selectedThinking : nil
+                    thinking: selectedSurface == .chat ? selectedThinking : nil,
+                    autoRoute: automatic
                 )
+                syncControls(from: saved)
                 bannerError = nil
             } catch {
+                syncControls(from: project)
                 bannerError = error.localizedDescription
             }
         }
@@ -590,7 +492,7 @@ struct LAAChatProjectView: View {
 
     private func submitMessage(_ project: LAAChatProject) async {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !sending else { return }
+        guard !trimmed.isEmpty, !sending, !savingMode, !instructionsSaving else { return }
         sending = true
         bannerError = nil
         defer { sending = false }
@@ -600,14 +502,18 @@ struct LAAChatProjectView: View {
                 text: trimmed,
                 surface: selectedSurface,
                 model: selectedModel,
-                thinking: selectedSurface == .chat ? selectedThinking : nil
+                thinking: selectedSurface == .chat ? selectedThinking : nil,
+                autoRoute: automatic
             )
-            draft = ""
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
+                store.setDraft("", for: project.id)
+            }
             composerRevision &+= 1
             dismissFocusRequest &+= 1
         } catch {
-            // Preserve draft on confidentiality block or Ultra1 pre-limit stop!
+            // A dropped acknowledgement can still mean the job was enqueued.
             bannerError = error.localizedDescription
+            _ = await store.refreshProject(id: project.id)
         }
     }
 
@@ -624,7 +530,7 @@ struct LAAChatProjectView: View {
         do {
             let result = try await store.dismissPending(id: project.id)
             if let text = result.draftText, draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                draft = text
+                store.setDraft(text, for: project.id)
                 composerRevision &+= 1
             }
             bannerError = nil
@@ -656,6 +562,7 @@ struct LAAChatProjectEditor: View {
     @State private var surface: LAAChatProject.Surface
     @State private var model: LAAChatProject.Model
     @State private var thinking: LAAChatProject.ThinkingLevel
+    @State private var automatic: Bool
     @State private var saving = false
     @State private var errorMessage: String?
 
@@ -668,6 +575,7 @@ struct LAAChatProjectEditor: View {
         _surface = State(initialValue: project?.surface ?? .chat)
         _model = State(initialValue: project?.model ?? .carbon)
         _thinking = State(initialValue: project?.thinking ?? .high)
+        _automatic = State(initialValue: project?.autoRoute == true)
     }
 
     var body: some View {
@@ -678,29 +586,11 @@ struct LAAChatProjectEditor: View {
                         .accessibilityIdentifier("laa.chatProject.editor.name")
                 } header: {
                     Text(verbatim: "名称")
-                } footer: {
-                    Text(verbatim: LAAChatProjectCopy.guardBanner)
                 }
 
-                Section("Gemini Web（Ultra1 固定）") {
-                    Picker("モード", selection: $surface) {
-                        ForEach(LAAChatProject.Surface.allCases, id: \.self) { s in
-                            Text(verbatim: s.title).tag(s)
-                        }
-                    }
-                    Picker("モデル", selection: $model) {
-                        ForEach(LAAChatProject.Model.allCases, id: \.self) { m in
-                            Text(verbatim: m.title).tag(m)
-                        }
-                    }
-                    if surface == .chat {
-                        Picker("思考レベル", selection: $thinking) {
-                            ForEach(LAAChatProject.ThinkingLevel.allCases, id: \.self) { t in
-                                Text(verbatim: t.title).tag(t)
-                            }
-                        }
-                    }
-                }
+                Section {
+                    LAAChatProjectControls(surface: $surface, model: $model, thinking: $thinking, automatic: $automatic)
+                } header: { Text(verbatim: "Gemini Web") }
 
                 Section(LAAChatProjectCopy.contextLabel) {
                     TextField(LAAChatProjectCopy.contextPlaceholder, text: $instructions, axis: .vertical)
@@ -748,7 +638,7 @@ struct LAAChatProjectEditor: View {
                     instructions: instructions,
                     surface: surface,
                     model: model,
-                    thinking: surface == .chat ? thinking : nil
+                    thinking: surface == .chat ? thinking : nil, autoRoute: automatic
                 )
             } else {
                 saved = try await store.create(
@@ -756,7 +646,7 @@ struct LAAChatProjectEditor: View {
                     instructions: instructions,
                     surface: surface,
                     model: model,
-                    thinking: surface == .chat ? thinking : nil
+                    thinking: surface == .chat ? thinking : nil, autoRoute: automatic
                 )
             }
             onSaved?(saved)

@@ -248,12 +248,19 @@ extension LAAWorkModelSelection {
         if !force, let entry = entries[key], Date().timeIntervalSince(entry.fetchedAt) < 60 {
             return entry.value
         }
-        if let load = loads[key] { return try await load.value }
+        // A normal prefetch must not swallow a request to recheck an unavailable connector.
+        let probeKey = key + "|providers"
+        if let load = loads[probeKey] { return try await load.value }
+        if !force, let load = loads[key] { return try await load.value }
+        let loadKey = force ? probeKey : key
+        let previous = loads[key]
         let load = Task<LAAWorkSessionOptions, Error> {
-            try await bridge.read("/v1/session-options?catalogOnly=true")
+            if force, let previous { _ = try? await previous.value }
+            let query = force ? "&refreshProviders=true" : ""
+            return try await bridge.read("/v1/session-options?catalogOnly=true" + query)
         }
-        loads[key] = load
-        defer { loads[key] = nil }
+        loads[loadKey] = load
+        defer { loads[loadKey] = nil }
         let value = try await load.value
         guard key == "\(bridge.address)|\(bridge.deviceID ?? "")|\(bridge.revision)" else {
             throw CancellationError()
