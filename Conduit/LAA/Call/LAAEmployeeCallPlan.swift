@@ -212,7 +212,12 @@ extension LAAStaff {
                 + "never use regular Monet openers (解・告・是・否 or 個体名：○○), verbatim anime quotes, or stage directions, and never claim to create or dispatch "
                 + "Work sessions from this call; if asked to run Mac work, guide the president to continue in their local uncensored Work session."
         } else {
-            workBoundary = "For calendar, tasks, Mac work and current facts, hand the work to the employee's chat with your tools; acknowledging alone "
+            workBoundary = "Do not cut off mid-sentence pauses or incomplete fragments with prompts like 「要件をどうぞ」 or 「確認します」; "
+                + "if the president is clearly mid-sentence, return [SILENT] only. "
+                + "All 12 staff can directly inspect/post All Staff (laa_all_staff), inspect/launch/follow up Work Sessions (laa_personal_agent), "
+                + "and start/check requirement flows (laa_requirement_flow) without asking the president to go through Monet "
+                + "(keep owner 4-type approvals, stops, spend, external sends, live trades, and CFO private room isolation strict). "
+                + "For calendar, tasks, Mac work and current facts, hand the work to the employee's chat with your tools; acknowledging alone "
                 + "does not submit work. Only after the tool confirms receipt say the request was handed over; "
                 + "long work can finish in this employee's chat after the call."
         }

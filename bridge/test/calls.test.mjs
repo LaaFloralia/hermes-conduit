@@ -244,3 +244,89 @@ test('haru_live engine config exposes sanitized autoStart, excludedStaff, and re
   const omitted = (await bridge.request(endpoint, { token: await bridge.token() })).body.data;
   assert.deepEqual(omitted.engines.haru_live.excludedStaff, ['monet-uncensored']);
 });
+
+test('GET /v1/calls/engine surfaces sanitized Haru telemetry and logs concise fallback events', async (t) => {
+  const paths = files(t);
+  writeFileSync(paths.file, JSON.stringify({
+    order: ['haru_live', 'local_live'],
+    haru_live: { enabled: true, excludedStaff: ['laa-cfo'] },
+  }));
+  let currentStatus = {
+    available: false,
+    state: 'stopped',
+    reason: 'no_active_session',
+    coldStartS: null,
+    fallbackUsed: true,
+    allocationErrorCount: 2,
+    stagedVoiceSlots: ['monet', 'bad@example.invalid', '../secret'],
+  };
+  const events = [];
+  const bridge = await startBridge({
+    calls: paths,
+    log: (entry) => events.push(entry),
+    haruCalls: {
+      adapter: {
+        async fastStatus() { return currentStatus; },
+        async status() { return currentStatus; },
+      },
+    },
+  });
+  t.after(() => bridge.close());
+  const token = await bridge.token(['sessions:read']);
+
+  const offlineRes = (await bridge.request(endpoint, { token })).body.data;
+  assert.equal(offlineRes.engine, 'local_live');
+  assert.equal(offlineRes.engines.haru_live.coldStartS, null);
+  assert.equal(offlineRes.engines.haru_live.fallbackUsed, true);
+  assert.equal(offlineRes.engines.haru_live.allocationErrorCount, 2);
+  assert.deepEqual(offlineRes.engines.haru_live.stagedVoiceSlots, ['monet']);
+  assert.doesNotMatch(JSON.stringify(offlineRes), /example\.invalid|\.\.\/secret/);
+
+  const fallbackLogs1 = events.filter((e) => e.event === 'haru_engine_fallback');
+  assert.deepEqual(fallbackLogs1, [{
+    level: 'info',
+    event: 'haru_engine_fallback',
+    reason: 'no_active_session',
+    state: 'stopped',
+    coldStartS: null,
+    fallbackUsed: true,
+    stagedCount: 1,
+  }]);
+
+  events.length = 0;
+  currentStatus = {
+    available: true,
+    state: 'ready',
+    expiresInMs: 600_000,
+    coldStartS: 19.2,
+    fallbackUsed: false,
+    allocationErrorCount: 0,
+    stagedVoiceSlots: ['monet', 'cto'],
+    voiceSlots: [
+      { staff: 'monet', mode: 'custom_slot', ready: true },
+      { staff: 'cto', mode: 'custom_slot', ready: true },
+    ],
+  };
+
+  // Ready runtime with non-excluded staff does not emit fallback log
+  const readyRes = (await bridge.request(`${endpoint}?staff=monet`, { token })).body.data;
+  assert.equal(readyRes.engine, 'haru_live');
+  assert.equal(readyRes.engines.haru_live.coldStartS, 19.2);
+  assert.equal(readyRes.engines.haru_live.fallbackUsed, false);
+  assert.equal(readyRes.engines.haru_live.allocationErrorCount, 0);
+  assert.deepEqual(readyRes.engines.haru_live.stagedVoiceSlots, ['monet', 'cto']);
+  assert.equal(events.filter((e) => e.event === 'haru_engine_fallback').length, 0);
+
+  // Ready runtime with excluded staff requested emits single concise fallback log
+  await bridge.request(`${endpoint}?staff=laa-cfo`, { token });
+  const fallbackLogs2 = events.filter((e) => e.event === 'haru_engine_fallback');
+  assert.deepEqual(fallbackLogs2, [{
+    level: 'info',
+    event: 'haru_engine_fallback',
+    reason: 'staff_excluded',
+    state: 'ready',
+    coldStartS: 19.2,
+    fallbackUsed: false,
+    stagedCount: 2,
+  }]);
+});

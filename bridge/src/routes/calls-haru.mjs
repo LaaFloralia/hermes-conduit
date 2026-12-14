@@ -13,7 +13,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { BridgeError, badRequest } from '../errors.mjs';
@@ -25,6 +25,7 @@ const DEFAULT_REALTIME_PORT = 18767;
 const CLI_TIMEOUT_MS = 30_000;
 const STATUS_CLI_TIMEOUT_MS = 6_000;
 const STATUS_CACHE_TTL_MS = 10_000;
+const TRANSIENT_UNAVAILABLE_CACHE_TTL_MS = 2_000;
 const POSITIVE_STATUS_CACHE_TTL_MS = 3_000;
 const FAST_STATUS_TIMEOUT_MS = 1_200; // allow active Cloudflare relay /v1/status RTT within Conduit's 2s engine refresh window even under CPU load
 const STOP_TIMEOUT_MS = 120_000;
@@ -141,6 +142,112 @@ function sanitizeVoiceSlots(raw, { live = false, syntheticOnly = false } = {}) {
   return out;
 }
 
+export function buildCliPath(existingPath = process.env.PATH, homeDir = homedir()) {
+  const preferred = [
+    ...(homeDir ? [join(homeDir, '.local', 'bin')] : []),
+    '/opt/homebrew/bin',
+  ];
+  const existing = typeof existingPath === 'string' && existingPath.length > 0
+    ? existingPath.split(':').filter(Boolean)
+    : ['/usr/bin', '/bin'];
+  const merged = [];
+  for (const entry of [...preferred, ...existing]) {
+    if (!merged.includes(entry)) merged.push(entry);
+  }
+  return merged.join(':');
+}
+
+function currentUsername() {
+  try {
+    return userInfo().username || '';
+  } catch {
+    return '';
+  }
+}
+
+function isFailedAllocationAttempt(attempt) {
+  if (!attempt || typeof attempt !== 'object') return false;
+  if (attempt.ok === false || attempt.success === false || attempt.allocated === false) return true;
+  if (attempt.ok === true || attempt.success === true || attempt.allocated === true) return false;
+  if (typeof attempt.status === 'string' && ['failed', 'error', 'unavailable', 'rejected'].includes(attempt.status.toLowerCase())) {
+    return true;
+  }
+  if (typeof attempt.outcome === 'string' && ['failed', 'error', 'unavailable', 'rejected'].includes(attempt.outcome.toLowerCase())) {
+    return true;
+  }
+  if (attempt.error !== undefined && attempt.error !== null && attempt.error !== false && attempt.error !== '') {
+    return true;
+  }
+  return false;
+}
+
+export function sanitizeStagedVoiceSlotList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    const normalized = normalizeStaffSlot(item);
+    if (normalized && !out.includes(normalized)) out.push(normalized);
+  }
+  return out;
+}
+
+function extractStagedVoiceSlots(cli) {
+  const rawStaged = cli?.staged_voice_slots ?? cli?.stagedVoiceSlots;
+  if (Array.isArray(rawStaged)) {
+    return sanitizeStagedVoiceSlotList(rawStaged);
+  }
+  const out = [];
+  const addSlot = (raw) => {
+    const normalized = normalizeStaffSlot(raw);
+    if (normalized && !out.includes(normalized)) out.push(normalized);
+  };
+  const rawSlots = cli?.voice_slots ?? cli?.voiceSlots;
+  if (Array.isArray(rawSlots)) {
+    for (const item of rawSlots) {
+      if (item && typeof item === 'object' && (item.stagedOnVm === true || item.staged_on_vm === true)) {
+        addSlot(item.staff ?? item.slot ?? item.name);
+      }
+    }
+    return out;
+  }
+  if (rawSlots && typeof rawSlots === 'object') {
+    for (const [key, val] of Object.entries(rawSlots)) {
+      if (val && typeof val === 'object' && (val.stagedOnVm === true || val.staged_on_vm === true)) {
+        addSlot(key);
+      }
+    }
+  }
+  return out;
+}
+
+function extractHaruTelemetry(cli) {
+  const lastStart = cli?.last_start && typeof cli.last_start === 'object' && !Array.isArray(cli.last_start)
+    ? cli.last_start
+    : null;
+  const rawColdStart = lastStart?.cold_start_s ?? cli?.cold_start_s ?? lastStart?.coldStartS ?? cli?.coldStartS;
+  const coldStartS = typeof rawColdStart === 'number' && Number.isFinite(rawColdStart) && rawColdStart >= 0
+    ? rawColdStart
+    : null;
+  const rawFallback = lastStart?.fallback_used ?? cli?.fallback_used ?? lastStart?.fallbackUsed ?? cli?.fallbackUsed;
+  const fallbackUsed = rawFallback === true;
+  let allocationErrorCount = 0;
+  const attempts = Array.isArray(lastStart?.allocation_attempts)
+    ? lastStart.allocation_attempts
+    : (Array.isArray(cli?.allocation_attempts) ? cli.allocation_attempts : null);
+  const rawErrCount = lastStart?.allocation_error_count ?? cli?.allocation_error_count;
+  if (attempts) {
+    allocationErrorCount = attempts.filter(isFailedAllocationAttempt).length;
+  } else if (typeof rawErrCount === 'number' && Number.isFinite(rawErrCount) && rawErrCount >= 0) {
+    allocationErrorCount = Math.floor(rawErrCount);
+  }
+  return {
+    coldStartS,
+    fallbackUsed,
+    allocationErrorCount,
+    stagedVoiceSlots: extractStagedVoiceSlots(cli),
+  };
+}
+
 function parseOptionalObject(rawBody, allowed) {
   if (!rawBody || rawBody.length === 0) return {};
   let parsed;
@@ -193,13 +300,14 @@ async function readHaruConfig(configFile) {
 async function runCliJson(cliPath, args, timeoutMs) {
   let stdout = '';
   try {
+    const user = process.env.USER || currentUsername();
     const res = await execFileAsync(cliPath, args, {
       timeout: timeoutMs,
       maxBuffer: 2 * 1024 * 1024,
       env: {
-        PATH: process.env.PATH || '/Users/laa/.local/bin:/opt/homebrew/bin:/usr/bin:/bin',
+        PATH: buildCliPath(),
         HOME: process.env.HOME || homedir(),
-        USER: process.env.USER || 'laa',
+        ...(user ? { USER: user } : {}),
       },
     });
     stdout = res.stdout || '';
@@ -240,6 +348,7 @@ export function createHaruCliAdapter({
   cliPath = defaultCliPath(),
   realtimePort = DEFAULT_REALTIME_PORT,
   statusCacheTtlMs = STATUS_CACHE_TTL_MS,
+  transientUnavailableCacheTtlMs = TRANSIENT_UNAVAILABLE_CACHE_TTL_MS,
   fastStatusTimeoutMs = FAST_STATUS_TIMEOUT_MS,
   monotonicNow = () => performance.now(),
 } = {}) {
@@ -249,7 +358,10 @@ export function createHaruCliAdapter({
 
   function recentStatus() {
     const age = Math.ceil(monotonicNow() - cachedAt);
-    if (!cachedStatus || age >= statusCacheTtlMs) return null;
+    const negativeTtl = cachedStatus?.reason === 'status_timeout'
+      ? Math.min(statusCacheTtlMs, transientUnavailableCacheTtlMs)
+      : statusCacheTtlMs;
+    if (!cachedStatus || age >= negativeTtl) return null;
     if (!cachedStatus.available) return cachedStatus;
     const remaining = Math.min(cachedStatus.expiresInMs - age,
       cachedStatus.expiresAt ? Date.parse(cachedStatus.expiresAt) - Date.now() : Infinity);
@@ -278,6 +390,10 @@ export function createHaruCliAdapter({
         expiresInMs: 0,
         realtimeBridge,
         voiceSlots: [],
+        coldStartS: null,
+        fallbackUsed: false,
+        allocationErrorCount: 0,
+        stagedVoiceSlots: [],
         reason: 'runtime_unreachable',
       };
     }
@@ -323,6 +439,7 @@ export function createHaruCliAdapter({
       state = 'starting';
       reason = 'starting';
     }
+    const telemetry = extractHaruTelemetry(cli);
     return {
       available: state === 'ready',
       state,
@@ -342,6 +459,7 @@ export function createHaruCliAdapter({
       realtimeBridge,
       syntheticOnly: st.synthetic_only === true,
       voiceSlots: sanitizeVoiceSlots(cli.voice_slots ?? cli.voiceSlots, { live: true, syntheticOnly: st.synthetic_only === true }),
+      ...telemetry,
       reason,
     };
   }
@@ -369,6 +487,9 @@ export function createHaruCliAdapter({
               : { ...res, available: false, state: 'expired', expiresInMs: 0, reason: 'session_expired' };
           }
           if (probe !== inFlightStatus) return { ...res, available: false, state: 'unavailable', expiresInMs: 0, reason: 'superseded' };
+          if (!res.available && res.reason === 'runtime_unreachable' && cachedStatus?.reason === 'status_timeout') {
+            res = { ...res, reason: 'status_timeout' };
+          }
           cachedStatus = res;
           cachedAt = monotonicNow();
           return res;
@@ -414,6 +535,10 @@ export function createHaruCliAdapter({
                 expiresInMs: 0,
                 realtimeBridge: { ready: false, port: realtimePort },
                 voiceSlots: [],
+                coldStartS: null,
+                fallbackUsed: false,
+                allocationErrorCount: 0,
+                stagedVoiceSlots: [],
                 reason: 'status_timeout',
               };
               if (pending === inFlightStatus) {
@@ -572,6 +697,15 @@ export function haruCallRoutes({
             expiresInMs: typeof status?.expiresInMs === 'number' ? Math.max(0, Math.floor(status.expiresInMs)) : 0,
             realtimeBridge: status?.realtimeBridge ?? { ready: false, port: DEFAULT_REALTIME_PORT },
             voiceSlots: sanitizeVoiceSlots(status?.voiceSlots),
+            coldStartS: typeof status?.coldStartS === 'number' && Number.isFinite(status.coldStartS) && status.coldStartS >= 0
+              ? status.coldStartS
+              : null,
+            fallbackUsed: status?.fallbackUsed === true,
+            allocationErrorCount: typeof status?.allocationErrorCount === 'number'
+              && Number.isFinite(status.allocationErrorCount) && status.allocationErrorCount >= 0
+              ? Math.floor(status.allocationErrorCount)
+              : 0,
+            stagedVoiceSlots: sanitizeStagedVoiceSlotList(status?.stagedVoiceSlots),
             nonConfidentialOnly: true,
             recordingDisabled: true,
             reason: !haruConfig.enabled

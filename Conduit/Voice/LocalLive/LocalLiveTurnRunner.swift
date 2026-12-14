@@ -176,7 +176,7 @@ final class LocalLiveTurnRunner {
     static let progressLine = "確認しています。"
     // A neutral cue, never a claim that a request was accepted. Don't inspect tool payloads.
     private static let workTools: Set<String> = [
-        "laa_personal_agent", "laa_ref", "laa_requirement_flow", "laa_monet_handoff", "laa_group_invite"
+        "laa_personal_agent", "laa_all_staff", "laa_ref", "laa_requirement_flow", "laa_monet_handoff", "laa_group_invite"
     ]
     private static let progressTools: Set<String> = [
         "brain_search", "mcp__laa_brain__brain_search", "mcp__laa_brain__brain_read",
@@ -184,7 +184,7 @@ final class LocalLiveTurnRunner {
         "terminal", "conduit_settings", "session_search"
     ]
 
-    init(backend: Backend, followUpGrace: Duration = .seconds(4), progressDelay: Duration = .milliseconds(450)) {
+    init(backend: Backend, followUpGrace: Duration = .seconds(4), progressDelay: Duration = .milliseconds(1800)) {
         self.progressDelay = progressDelay
         self.backend = backend
         self.followUpGrace = followUpGrace
@@ -353,8 +353,8 @@ final class LocalLiveTurnRunner {
             let following = Reply(runtimeID: chat.runtimeID, profile: chat.profile)
             reply = following
             sentToken = following.token
-            // Include model startup and time to the first tool, not only tool runtime.
-            scheduleProgress(for: following, delay: .seconds(2))
+            // Only speak the progress cue when a real slow tool runs (avoid premature
+            // "確認しています。" cut-ins during ordinary conversational turns).
             switch try await backend.submit(chat, words) {
             case .started(let runtimeID):
                 if reply?.token == following.token, !runtimeID.isEmpty { reply?.runtimeID = runtimeID }

@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startBridge } from './helpers.mjs';
 import {
   ALWAYS_HARU_EXCLUDED_STAFF,
+  buildCliPath,
   createHaruCliAdapter,
   enforceHaruExcludedStaff,
 } from '../src/routes/calls-haru.mjs';
@@ -834,4 +835,148 @@ JSON
   assert.equal(st.available, true);
   assert.equal(st.state, 'ready');
   assert.equal(st.model, 'haru-122b');
+});
+
+test('runCliJson prepends .local/bin and /opt/homebrew/bin without duplicates even when process.env.PATH is minimal', async (t) => {
+  assert.equal(
+    buildCliPath('/usr/bin:/bin:/usr/sbin:/sbin', '/Users/testuser'),
+    '/Users/testuser/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+  );
+  assert.equal(
+    buildCliPath('/usr/bin:/opt/homebrew/bin:/Users/testuser/.local/bin:/bin', '/Users/testuser'),
+    '/Users/testuser/.local/bin:/opt/homebrew/bin:/usr/bin:/bin',
+  );
+
+  const dir = mkdtempSync(join(tmpdir(), 'laa-haru-cli-path-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const seenPathFile = join(dir, 'seen-path.txt');
+  const fakeCli = join(dir, 'laa-colab-haru');
+  writeFileSync(fakeCli, `#!/bin/sh
+printf '%s' "$PATH" > "${seenPathFile}"
+printf '%s\n' '{"ok":true,"state":{"stopped":true}}'
+`);
+  chmodSync(fakeCli, 0o755);
+
+  const prevPath = process.env.PATH;
+  process.env.PATH = '/usr/bin:/bin';
+  t.after(() => {
+    if (prevPath === undefined) delete process.env.PATH;
+    else process.env.PATH = prevPath;
+  });
+
+  const adapter = createHaruCliAdapter({ cliPath: fakeCli, realtimePort: 1 });
+  const st = await adapter.status({ fresh: true });
+  assert.equal(st.state, 'stopped');
+  const seenPath = readFileSync(seenPathFile, 'utf8');
+  const expectedPrefix = `${join(homedir(), '.local', 'bin')}:/opt/homebrew/bin:/usr/bin:/bin`;
+  assert.equal(seenPath, expectedPrefix);
+});
+
+test('transient status_timeout uses shorter 2000ms negative cache TTL and recovers on next check', async (t) => {
+  const cliPath = callFiles(t).file;
+  let ms = 0;
+  const adapter = createHaruCliAdapter({
+    cliPath,
+    realtimePort: 1,
+    monotonicNow: () => ms,
+    fastStatusTimeoutMs: 500,
+  });
+
+  writeFileSync(cliPath, '#!/bin/sh\nsleep 0.75\nexit 1\n', { mode: 0o700 });
+  const timedOut = await adapter.fastStatus();
+  assert.equal(timedOut.available, false);
+  assert.equal(timedOut.reason, 'status_timeout');
+
+  // Allow the slow background child process to finish before checking cache/recovery.
+  await new Promise((resolve) => setTimeout(resolve, 950));
+
+  const readyPayload = {
+    ok: true,
+    state: { session: 's-recover', model: 'haru-122b', gpu: 'A100', voice_lang: 'ja', expires_at_ms: Date.now() + 600_000 },
+    relay_http: 200,
+    relay: { ok: true, origin_connected: true, client_connected: false, expires_in_ms: 600_000 },
+  };
+  writeFileSync(cliPath, `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify(readyPayload)}'\n`, { mode: 0o700 });
+
+  ms += 1500;
+  const stillCached = await adapter.fastStatus();
+  assert.equal(stillCached.available, false);
+  assert.equal(stillCached.reason, 'status_timeout');
+
+  // Past 2000ms transient TTL (well below 10000ms STATUS_CACHE_TTL_MS), recovers on next check.
+  ms += 500;
+  const recovered = await adapter.fastStatus();
+  assert.equal(recovered.available, true);
+  assert.equal(recovered.state, 'ready');
+  assert.equal(recovered.model, 'haru-122b');
+});
+
+test('sanitized Haru telemetry fields propagate cleanly without leaking private fields', async (t) => {
+  const paths = callFiles(t);
+  writeFileSync(paths.file, JSON.stringify({ order: ['haru_live', 'local_live'], haru_live: { enabled: true } }));
+  const dir = mkdtempSync(join(tmpdir(), 'laa-haru-telemetry-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fakeCli = join(dir, 'laa-colab-haru');
+  const statusJson = join(dir, 'status.json');
+  writeFileSync(fakeCli, `#!/bin/sh
+cat "${statusJson}"
+`);
+  chmodSync(fakeCli, 0o755);
+
+  writeFileSync(statusJson, JSON.stringify({
+    ok: true,
+    state: {
+      session: 's-tel',
+      account: 'private-account@example.invalid',
+      model: 'haru-122b',
+      gpu: 'L4',
+      voice_lang: 'ja',
+      expires_at_ms: Date.now() + 600_000,
+    },
+    relay_http: 200,
+    relay: { ok: true, origin_connected: true, client_connected: false, expires_in_ms: 600_000 },
+    last_start: {
+      cold_start_s: 23.5,
+      fallback_used: true,
+      allocation_attempts: [
+        { gpu: 'A100', ok: false, error: 'https://internal.example.invalid/secret?token=LEAK_ME' },
+        { gpu: 'L4', ok: true },
+      ],
+    },
+    staged_voice_slots: ['laa-monet', 'cto', 'user@example.invalid', '../evil', 'https://bad.example'],
+  }));
+
+  const adapter = createHaruCliAdapter({ cliPath: fakeCli, realtimePort: 1, statusCacheTtlMs: 0 });
+  const bridge = await startBridge({ calls: paths, haruCalls: { adapter } });
+  t.after(() => bridge.close());
+  const token = await bridge.token(['sessions:read']);
+
+  const statusRes = await bridge.request('/v1/calls/haru/status', { token });
+  assert.equal(statusRes.status, 200);
+  assert.equal(statusRes.body.data.coldStartS, 23.5);
+  assert.equal(statusRes.body.data.fallbackUsed, true);
+  assert.equal(statusRes.body.data.allocationErrorCount, 1);
+  assert.deepEqual(statusRes.body.data.stagedVoiceSlots, ['monet', 'cto']);
+  assert.doesNotMatch(JSON.stringify(statusRes.body), /private-account|example\.invalid|LEAK_ME|\.\.\/evil/);
+
+  // Also test top-level fallback fields and object-map voice_slots where stagedOnVm === true
+  writeFileSync(statusJson, JSON.stringify({
+    ok: true,
+    state: { session: 's-tel-2', expires_at_ms: Date.now() + 600_000 },
+    relay_http: 200,
+    relay: { ok: true, origin_connected: true, client_connected: false, expires_in_ms: 600_000 },
+    cold_start_s: 12,
+    fallback_used: false,
+    allocation_error_count: 2,
+    voice_slots: {
+      'laa-argus': { stagedOnVm: true },
+      cfo: { stagedOnVm: false },
+      'bad@email.invalid': { stagedOnVm: true },
+    },
+  }));
+  const st2 = await adapter.status({ fresh: true });
+  assert.equal(st2.coldStartS, 12);
+  assert.equal(st2.fallbackUsed, false);
+  assert.equal(st2.allocationErrorCount, 2);
+  assert.deepEqual(st2.stagedVoiceSlots, ['argus']);
 });

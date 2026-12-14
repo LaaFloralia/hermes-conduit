@@ -698,6 +698,19 @@ private final class LocalLiveTurnScript {
 
 @MainActor
 extension VoiceConversationControllerTests {
+    func testLocalLiveDoesNotInterruptPlainConversationalTurnWithProgressCue() async throws {
+        let script = LocalLiveTurnScript()
+        script.chat.profile = "laa-monet"
+        let runner = script.makeRunner(progressDelay: .milliseconds(15))
+        runner.start(turnID: "t", text: "いま話している途中なんだけど")
+        await localLiveSettle(until: { !script.submitted.isEmpty })
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertTrue(script.spoken.isEmpty, "Plain turns without slow tools must not emit premature progress cue")
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m", content: "はい、続けてください。", reasoning: nil))
+        XCTAssertEqual(script.spoken, ["t:はい、続けてください。"])
+        XCTAssertEqual(script.done, ["t"])
+    }
+
     func testLocalLiveProgressOnceAndCompletionOnlyAnswerStillSpoken() async throws {
         let script = LocalLiveTurnScript()
         script.chat.profile = "laa-cto"
