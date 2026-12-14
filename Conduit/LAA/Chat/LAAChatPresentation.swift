@@ -496,10 +496,16 @@ struct LAAGroupMemberMessage: View {
                 VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 8) {
                     if let reply { ReplyReferenceQuoteCard(quote: reply.quote, onAccentSurface: false, authorName: reply.author) }
-                    if case .card(let digest) = LAAChatDigest.presentation(text: ownText, speaker: member?.profile) {
-                        LAAChatDigestCard(messageID: eventID ?? name, model: digest)
-                    } else {
+                    switch LAAChatDigest.presentation(text: ownText, speaker: member?.profile) {
+                    case .plain:
                         HugsIdealWidth { MarkdownText(source: LAAChatLinks.linkified(GroupRoomMentions.linkingMarkdown(ownText, members: members))) }
+                    case .card(let digest):
+                        LAAChatDigestCard(messageID: eventID ?? name, model: digest)
+                    case .proseWithEmbeddedCard(let prose, let digest):
+                        VStack(alignment: .leading, spacing: LAAChatDigestCard.embeddedSpacing) {
+                            HugsIdealWidth { MarkdownText(source: LAAChatLinks.linkified(GroupRoomMentions.linkingMarkdown(prose, members: members))) }
+                            LAAChatDigestCard(messageID: eventID ?? name, model: digest)
+                        }
                     }
                     // Preserve attachment rendering through the original component.
                     if !parts.files.isEmpty { GroupMessageFilesForLAA(text: text) }

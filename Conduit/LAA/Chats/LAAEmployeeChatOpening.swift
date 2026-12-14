@@ -203,10 +203,16 @@ struct LAAEmployeeChatOpeningView: View {
                             ) {
                                 LAATranscriptAvatar(author: author, size: LAATranscriptMetrics.speakerAvatar)
                             } content: {
-                                if case .card(let digest) = LAAChatDigest.presentation(for: message) {
-                                    LAAChatDigestCard(messageID: message.id, model: digest)
-                                } else {
+                                switch LAAChatDigest.presentation(for: message) {
+                                case .plain:
                                     MarkdownText(source: message.content)
+                                case .card(let digest):
+                                    LAAChatDigestCard(messageID: message.id, model: digest)
+                                case .proseWithEmbeddedCard(let prose, let digest):
+                                    VStack(alignment: .leading, spacing: LAAChatDigestCard.embeddedSpacing) {
+                                        MarkdownText(source: prose)
+                                        LAAChatDigestCard(messageID: message.id, model: digest)
+                                    }
                                 }
                             }.laaChatColumn(.leading)
                         }

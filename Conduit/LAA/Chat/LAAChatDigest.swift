@@ -1,15 +1,21 @@
 #if LAA_BUILD
 import Foundation
 
-/// Structured, low-cognitive-load presentation for dense Chat messages
-/// (completion reports, proactive alerts, and multi-paragraph status walls).
+/// Structured, low-cognitive-load presentation for automated Chat reports
+/// (completion reports and proactive alerts).
+///
+/// Conversational replies (including replies with Markdown tables, headings,
+/// bullets, or technical references) stay native in `MarkdownText` so they are
+/// never compressed or truncated mid-sentence. When an automated completion
+/// report is appended to the tail of a normal reply, the prose renders natively
+/// and only the trailing report is isolated into a digest card.
 ///
 /// Underlying message storage, copy/reply/quote, and search keep 100% of the
-/// original raw text. Only the primary Chat visual surface is condensed, with
-/// full original Markdown and extracted technical strings one tap away.
+/// original raw text.
 enum LAAChatDigestPresentation: Equatable {
     case plain
     case card(LAAChatDigestCardModel)
+    case proseWithEmbeddedCard(prose: String, card: LAAChatDigestCardModel)
 }
 
 struct LAAChatDigestCardModel: Equatable {
@@ -17,20 +23,18 @@ struct LAAChatDigestCardModel: Equatable {
         case completionReport
         case importantAlert
         case recoveryAlert
-        case denseSummary
 
         var eyebrow: String {
             switch self {
             case .completionReport: "DONE"
             case .importantAlert: "IMPORTANT"
             case .recoveryAlert: "RECOVERY"
-            case .denseSummary: "SUMMARY"
             }
         }
 
         var glyph: String {
             switch self {
-            case .completionReport, .recoveryAlert, .denseSummary: "●"
+            case .completionReport, .recoveryAlert: "●"
             case .importantAlert: "▲"
             }
         }
@@ -100,7 +104,7 @@ enum LAAChatDigest {
         pattern: #"^【\s*重要\s*】\s*"#
     )
     private static let rxRecoveryHeader = try! NSRegularExpression(
-        pattern: #"^【\s*(復旧|異常|注意|通知)\s*[｜|]\s*([^】]+)】\s*"#
+        pattern: #"^【\s*(復旧|異常|注意|通知|緊急(?:アラート)?|障害|警告)\s*[｜|]\s*([^】]+)】\s*"#
     )
     private static let rxBulletBoldPrefix = try! NSRegularExpression(
         pattern: #"^[-*・•]\s*\*\*([^*\n]+?)\*\*\s*[:：]\s*(.+)$"#
@@ -270,11 +274,6 @@ enum LAAChatDigest {
                 return headline
             }
             return model.items.first?.title
-        case .denseSummary:
-            if let headline = model.headline, !headline.isEmpty {
-                return headline
-            }
-            return model.items.first?.title
         }
     }
 
@@ -303,7 +302,7 @@ enum LAAChatDigest {
             }
         }
 
-        // 2. Proactive alerts & structured system banners (【重要】 / 【復旧｜...】 / source_kind == .proactiveAlert).
+        // 2. Proactive alerts & structured system banners (【重要】 / 【復旧｜...】 / 【緊急アラート｜...】 / source_kind == .proactiveAlert).
         if message.laaSourceKind == .proactiveAlert
             || matches(rxImportantPrefix, in: normalized)
             || matches(rxRecoveryHeader, in: normalized) {
@@ -312,9 +311,10 @@ enum LAAChatDigest {
             }
         }
 
-        // 3. Dense walls of text, embedded completion reports, or heavily technical chat outputs.
-        if let card = parseDenseMessageIfNeeded(normalized, speaker: message.laaSpeaker) {
-            return .card(card)
+        // 3. Embedded completion report appended to the tail of a normal reply:
+        // keep the conversational prose native in MarkdownText and isolate only the trailing report.
+        if let embedded = parseEmbeddedCompletionReportIfPresent(normalized) {
+            return embedded
         }
 
         return .plain
@@ -410,6 +410,11 @@ enum LAAChatDigest {
             )
         }
 
+        // Preserve Markdown tables in native MarkdownText rather than flattening rows.
+        if raw.contains("\n|") {
+            return nil
+        }
+
         // Case 1C: Structured multi-section work_report (e.g. lead sentence + `1. ...` / `### ...` sections)
         let sections = parseSections(raw)
         let headedCount = sections.filter { $0.heading != nil }.count
@@ -423,7 +428,7 @@ enum LAAChatDigest {
                     allDetails.append(contentsOf: leadProcessed.details)
                     sectionLinks.append(contentsOf: leadProcessed.links)
                     if !leadProcessed.clean.isEmpty {
-                        headline = truncateClean(leadProcessed.clean, maxLength: 140)
+                        headline = truncateClean(leadProcessed.clean, maxLength: 200)
                     }
                 } else if let item = makeSectionItem(sec, id: "report-sec-\(offset)", details: &allDetails) {
                     sectionItems.append(item)
@@ -444,7 +449,14 @@ enum LAAChatDigest {
         }
 
         // Case 1D: General single-paragraph work_report (e.g. "解。Hortensia（prj_...）の残要件を完遂し...")
+        // Keep short, clean single-sentence work reports with zero technical noise in plain MarkdownText
+        // since the turn header already carries the 完了報告 badge.
         let processed = cleanReportBody(raw, titleForDedup: nil)
+        let hasStructuredSignal = !processed.details.isEmpty
+            || !processed.tags.isEmpty
+            || !processed.links.isEmpty
+            || raw.count >= 180
+        guard hasStructuredSignal else { return nil }
         allDetails.append(contentsOf: processed.details)
         let split = splitLeadAndDetail(processed.fullCleanText)
         let item = LAAChatDigestItem(
@@ -655,121 +667,52 @@ enum LAAChatDigest {
         )
     }
 
-    // MARK: - 3. Dense Wall / Embedded Report Parser
+    // MARK: - 3. Embedded Completion Report Splitter
 
-    private static func parseDenseMessageIfNeeded(_ raw: String, speaker: String?) -> LAAChatDigestCardModel? {
-        let embeddedRange = firstMatch(rxEmbeddedReportSplit, in: raw)
-        let proseWithoutLinks = extractLinks(from: raw).withoutLinks
-        let techScan = stripTechnicalStrings(from: proseWithoutLinks)
-        let isSpecialistStaff = isNonMonetStaff(speaker)
-
-        // Split into logical blocks (paragraphs / markdown sections).
-        let rawParagraphs = splitParagraphs(raw)
-        let hasCompactTable = raw.contains("\n|") && raw.count < 480 && embeddedRange == nil && techScan.details.count < 3
-        if hasCompactTable {
+    /// Splits a trailing automated completion report (`検証済みの完了報告をお届けします：...`)
+    /// concatenated onto a normal conversational reply so the prose stays untouched in
+    /// `MarkdownText` while only the appended report renders as a structured `DONE` card.
+    private static func parseEmbeddedCompletionReportIfPresent(_ raw: String) -> LAAChatDigestPresentation? {
+        guard let embeddedRange = firstMatch(rxEmbeddedReportSplit, in: raw),
+              let range = Range(embeddedRange.range, in: raw) else {
             return nil
         }
 
-        let headingCount = raw.components(separatedBy: "\n")
-            .filter { matches(rxMarkdownHeading, in: $0.trimmingCharacters(in: .whitespaces)) }
-            .count
-        let maxSingleParagraph = rawParagraphs.map(\.count).max() ?? 0
+        let mainPart = String(raw[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let embeddedRaw = String(raw[range.lowerBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let embeddedBody = String(raw[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !embeddedBody.isEmpty else { return nil }
 
-        let hasEmbeddedReport = embeddedRange != nil
-        let isHeavyTechnicalWall = raw.count >= 140 && techScan.details.count >= 3
-        let denseCharThreshold = isSpecialistStaff ? 900 : 480
-        let isDenseProseWall = raw.count >= denseCharThreshold
-            && (rawParagraphs.count >= 3 || headingCount >= 2 || maxSingleParagraph >= 260)
-
-        guard hasEmbeddedReport || isHeavyTechnicalWall || isDenseProseWall else {
-            return nil
-        }
-
-        var mainPart = raw
-        var embeddedReportPart: String? = nil
-        if let embeddedRange {
-            let range = Range(embeddedRange.range, in: raw)!
-            mainPart = String(raw[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            embeddedReportPart = String(raw[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        var allDetails: [LAAChatTechnicalDetail] = []
-        var cardLinks: [LAAChatDigestLink] = []
-        var items: [LAAChatDigestItem] = []
-
-        // Parse main prose into a crisp lead headline + up to 3 concise scannable points.
-        let mainSections = parseSections(mainPart)
-        var headline: String? = nil
-
-        if !mainSections.isEmpty {
-            if mainSections[0].heading == nil {
-                let firstProcessed = cleanProseBlock(mainSections[0].body)
-                allDetails.append(contentsOf: firstProcessed.details)
-                cardLinks.append(contentsOf: firstProcessed.links)
-                let split = splitLeadAndDetail(firstProcessed.clean)
-                headline = truncateClean(split.lead, maxLength: 140)
-                if let detail = split.detail, !detail.isEmpty {
-                    items.append(LAAChatDigestItem(
-                        id: "sec-0-detail",
-                        badge: nil,
-                        title: truncateClean(detail, maxLength: 120),
-                        summary: nil,
-                        metaTags: firstProcessed.tags,
-                        links: []
-                    ))
-                }
-                for (offset, sec) in mainSections.dropFirst().enumerated() {
-                    if let item = makeSectionItem(sec, id: "sec-\(offset + 1)", details: &allDetails) {
-                        items.append(item)
-                    }
-                }
-            } else {
-                for (offset, sec) in mainSections.enumerated() {
-                    if let item = makeSectionItem(sec, id: "sec-\(offset)", details: &allDetails) {
-                        items.append(item)
-                    }
-                }
-            }
-        }
-
-        // If an embedded completion report was concatenated at the end (Screenshot 2!),
-        // isolate it into its own clean completion row inside the card.
-        if let embedded = embeddedReportPart, !embedded.isEmpty {
-            let lines = embedded.components(separatedBy: "\n")
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-            let rawTitle = lines.first ?? embedded
-            let rawBody = lines.dropFirst().joined(separator: " ")
-            let title = repairAndCleanTitle(rawTitle, fullBody: rawBody)
-            let processed = cleanReportBody(rawBody.isEmpty ? rawTitle : rawBody, titleForDedup: title)
-            allDetails.append(contentsOf: processed.details)
-            items.append(LAAChatDigestItem(
-                id: "embedded-report",
-                badge: "DONE",
-                title: title,
-                summary: processed.summary,
-                metaTags: processed.tags,
-                links: processed.links
-            ))
-        }
-
-        // Guard: only render a card when we actually produced meaningful structured content.
-        guard headline != nil || !items.isEmpty else { return nil }
-        if headline == nil, items.count == 1, items[0].summary == nil, allDetails.isEmpty {
-            return nil
-        }
-
-        let countMeta = items.count >= 2 ? "\(items.count)項目" : nil
-        return LAAChatDigestCardModel(
-            kind: .denseSummary,
-            headline: headline,
-            trailMeta: countMeta,
-            items: items,
-            initialVisibleItemCount: defaultInitialItems,
-            links: dedupeLinks(cardLinks),
-            technicalDetails: dedupeDetails(allDetails),
-            rawMarkdown: raw
+        let lines = embeddedBody.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let rawTitle = lines.first ?? embeddedBody
+        let rawBody = lines.dropFirst().joined(separator: " ")
+        let title = repairAndCleanTitle(rawTitle, fullBody: rawBody)
+        let processed = cleanReportBody(rawBody.isEmpty ? rawTitle : rawBody, titleForDedup: title)
+        let item = LAAChatDigestItem(
+            id: "embedded-report",
+            badge: nil,
+            title: title,
+            summary: processed.summary,
+            metaTags: processed.tags,
+            links: processed.links
         )
+        let card = LAAChatDigestCardModel(
+            kind: .completionReport,
+            headline: nil,
+            trailMeta: nil,
+            items: [item],
+            initialVisibleItemCount: 1,
+            links: [],
+            technicalDetails: dedupeDetails(processed.details),
+            rawMarkdown: embeddedRaw
+        )
+
+        if mainPart.isEmpty {
+            return .card(card)
+        }
+        return .proseWithEmbeddedCard(prose: mainPart, card: card)
     }
 
     private struct RawSection {
@@ -833,7 +776,7 @@ enum LAAChatDigest {
         if let heading = sec.heading, !heading.isEmpty {
             let cleanHeading = stripTechnicalStrings(from: heading)
             details.append(contentsOf: cleanHeading.details)
-            let summary = processed.clean.isEmpty ? nil : truncateClean(firstSentence(processed.clean), maxLength: 130)
+            let summary = processed.clean.isEmpty ? nil : truncateClean(firstSentence(processed.clean), maxLength: 180)
             return LAAChatDigestItem(
                 id: id,
                 badge: nil,
@@ -848,8 +791,8 @@ enum LAAChatDigest {
         return LAAChatDigestItem(
             id: id,
             badge: nil,
-            title: truncateClean(split.lead, maxLength: 110),
-            summary: split.detail.map { truncateClean($0, maxLength: 120) },
+            title: truncateClean(split.lead, maxLength: 140),
+            summary: split.detail.map { truncateClean($0, maxLength: 180) },
             metaTags: processed.tags,
             links: processed.links
         )
@@ -884,7 +827,7 @@ enum LAAChatDigest {
         } else if let titleForDedup, isEffectivelyDuplicate(titleForDedup, text) {
             summary = nil
         } else {
-            summary = truncateClean(text, maxLength: 132)
+            summary = truncateClean(text, maxLength: 180)
         }
 
         return CleanedBodyResult(
@@ -950,7 +893,7 @@ enum LAAChatDigest {
         if cleaned.isEmpty {
             cleaned = stripMarkdownEmphasis(rawTitle).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return truncateClean(cleaned, maxLength: 52)
+        return truncateClean(cleaned, maxLength: 72)
     }
 
     private static func looksMidWordCut(_ title: String) -> Bool {
@@ -1178,20 +1121,8 @@ enum LAAChatDigest {
 
     // MARK: - Small text utilities
 
-    private static func isNonMonetStaff(_ speaker: String?) -> Bool {
-        guard let speaker = speaker?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !speaker.isEmpty else { return false }
-        return speaker != "laa-monet" && speaker != "laa-monet-uncensored" && speaker != "laa-monet-dots"
-    }
-
     private static func isBulletLine(_ trimmed: String) -> Bool {
         trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("・") || trimmed.hasPrefix("• ")
-    }
-
-    private static func splitParagraphs(_ text: String) -> [String] {
-        text.components(separatedBy: "\n\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
     }
 
     private static func splitLeadAndDetail(_ text: String) -> (lead: String, detail: String?) {
@@ -1232,8 +1163,35 @@ enum LAAChatDigest {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count > maxLength else { return trimmed }
         let idx = trimmed.index(trimmed.startIndex, offsetBy: maxLength)
-        let slice = String(trimmed[..<idx])
-            .trimmingCharacters(in: CharacterSet(charactersIn: " ・、,.:：-（("))
+        var slice = String(trimmed[..<idx])
+
+        // Avoid cutting right inside an unclosed parenthetical or quotation.
+        let unclosedOpeners: [(Character, Character)] = [("（", "）"), ("(", ")"), ("「", "」"), ("『", "』")]
+        for (open, close) in unclosedOpeners {
+            if let openIdx = slice.lastIndex(of: open) {
+                let tail = slice[openIdx...]
+                if !tail.contains(close) {
+                    let prefix = String(slice[..<openIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if prefix.count >= max(12, maxLength / 2) {
+                        slice = prefix
+                    }
+                }
+            }
+        }
+
+        // Prefer a natural clause/punctuation boundary near the cut so words aren't chopped mid-token.
+        let naturalDelimiters: [Character] = ["。", "、", "・", "）", ")", "」", "』", " "]
+        let searchWindow = min(20, slice.count / 3)
+        if searchWindow >= 4,
+           let startSearch = slice.index(slice.endIndex, offsetBy: -searchWindow, limitedBy: slice.startIndex),
+           let boundary = slice[startSearch...].lastIndex(where: { naturalDelimiters.contains($0) }) {
+            let candidate = String(slice[...boundary]).trimmingCharacters(in: CharacterSet(charactersIn: " ・、,.:：-（(「『"))
+            if candidate.count >= max(12, maxLength / 2) {
+                slice = candidate
+            }
+        }
+
+        slice = slice.trimmingCharacters(in: CharacterSet(charactersIn: " ・、,.:：-（(「『"))
         return slice + "…"
     }
 

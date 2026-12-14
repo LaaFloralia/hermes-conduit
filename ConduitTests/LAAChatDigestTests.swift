@@ -110,7 +110,7 @@ final class LAAChatDigestTests: XCTestCase {
         XCTAssertEqual(model.items.first?.metaTags, ["追加対応は不要です。"])
     }
 
-    func testDenseMultiParagraphReplyWithEmbeddedCompletionReportBecomesStructuredCard() {
+    func testConversationalReplyWithEmbeddedCompletionReportKeepsProsePlainAndIsolatesReportCard() {
         let raw = """
         是。ご指定の3階層配分と Web 版 Gemini・個体名：Dots の適材適所活用で全プロジェクトを100%まで完遂する自動起動計画を登録しました（個体名：Gemini 4 Carbon は上流仕様の上限が High のため偽装せず **Carbon High**＋個体名：**Gemini 4 Neon XHigh** とし、Google AI Ultra 経由の個体名：Claude Opus 5.5 を誤遮断していた旧解約ガードの解除も基盤段へ組み込み済みです）。
 
@@ -123,14 +123,101 @@ final class LAAChatDigestTests: XCTestCase {
         var msg = ChatMessage(id: "dense-1", role: .assistant, content: raw, timestamp: "")
         msg.laaSpeaker = "laa-monet"
 
-        guard case .card(let model) = LAAChatDigest.presentation(for: msg) else {
-            return XCTFail("Expected dense summary card")
+        guard case .proseWithEmbeddedCard(let prose, let model) = LAAChatDigest.presentation(for: msg) else {
+            return XCTFail("Expected proseWithEmbeddedCard so conversational prose stays plain and trailing report is isolated")
         }
-        XCTAssertEqual(model.kind, .denseSummary)
-        XCTAssertNotNil(model.headline)
-        XCTAssertTrue(model.headline?.contains("個体名：Dots") == true, "Must preserve owner-approved Monet SOUL speech style")
-        XCTAssertTrue(model.items.contains(where: { $0.badge == "DONE" }), "Embedded completion report must split into its own DONE item")
+        XCTAssertTrue(prose.contains("個体名：Dots"), "Must preserve owner-approved Monet SOUL speech style untouched")
+        XCTAssertTrue(prose.contains("All Staff へご報告します。"), "Must preserve full conversational prose without truncation")
+        XCTAssertFalse(prose.contains("検証済みの完了報告をお届けします"), "Embedded report header must split out of prose")
+        XCTAssertEqual(model.kind, .completionReport)
+        XCTAssertEqual(model.items.count, 1)
         XCTAssertTrue(model.technicalDetails.contains(where: { $0.value.contains("models.json") }))
+    }
+
+    func testAllStaffRepliesWithMarkdownTablesAndLongProseStayPlain() {
+        let tableReply = """
+        是。**個体名：Colab** の通話利用を即時停止して **ローカルライブ** へ切り替え、ご指示の2件を進める **個体名：Gemini 4 Neon（High / XHigh）＋ 個体名：Muse Ember 1.1（子）** のSessionをそれぞれ起動しました。
+
+        | 対象 | 対応状況 |
+        |---|---|
+        | **通話のColab停止・切替** | **完了**（稼働中のHaruセッション撤収・定期起動停止・ローカルライブ優先へ切替済み） |
+        | **All Staff 発言カード改善** | **起動済み**（社長発言が見づらくなるカード圧縮を解消し、iPhone優先で修正） |
+        | **無料GPU（Haru）試験・ローカルLLM比較** | **起動済み**（従量課金OFF・1Password保存・ローカルLLM安定化比較） |
+
+        ### 無料枠GPUの事前調査（重要点）
+        - **Modal（Starter・月$30無料枠）**：予算上限設定は可能ですが、**公式仕様上クレジットカード等の支払い方法の事前登録が必須**です。
+        - **カード不要候補**：**Lightning AI** や **Hugging Face ZeroGPU** が該当します。
+
+        課金やカード入力・本人認証が必須となる箇所は勝手に入力せず手前で止め、判断ボードでお知らせします。
+        """
+        var monetReply = ChatMessage(id: "allstaff-table-1", role: .assistant, content: tableReply, timestamp: "")
+        monetReply.laaSpeaker = "laa-monet"
+        XCTAssertEqual(LAAChatDigest.presentation(for: monetReply), .plain)
+        XCTAssertNil(LAAChatDigest.listPreview(for: tableReply))
+
+        // Multi-mention staff coordination messages with technical IDs must also stay plain.
+        var coordination = ChatMessage(
+            id: "allstaff-coord-1",
+            role: .assistant,
+            content: "@Ada @Veritas 通話中の社長からの確認指示です。16:15に起動したDots常時稼働の仕組み（ses_9205d8a651bc293b）の現状を確認してください。要件が unused=4 / running=1（req_dcdacc5d34ac） / used=4 となっています。",
+            timestamp: ""
+        )
+        coordination.laaSpeaker = "laa-monet"
+        XCTAssertEqual(LAAChatDigest.presentation(for: coordination), .plain)
+
+        // Owner messages must never be cardified even if they contain report phrases.
+        let ownerMessage = ChatMessage(
+            id: "owner-1",
+            role: .user,
+            content: "検証済みの完了項目（3件）をお届けします。All Staffでの会話で私が指示したときの文言がカード形式になって見づらいので直してください。",
+            timestamp: ""
+        )
+        XCTAssertEqual(LAAChatDigest.presentation(for: ownerMessage), .plain)
+    }
+
+    func testShortCleanWorkReportAndTableWorkReportStayPlain() {
+        var shortReport = ChatMessage(
+            id: "short-work-report",
+            role: .assistant,
+            content: "解。DotsのAstra 6.3（6並列）常時連続オーケストレーションの復旧と公開限定ゲートの正常稼働を確認しました。",
+            timestamp: ""
+        )
+        shortReport.laaSourceKind = .workReport
+        XCTAssertEqual(LAAChatDigest.presentation(for: shortReport), .plain)
+
+        var tableReport = ChatMessage(
+            id: "table-work-report",
+            role: .assistant,
+            content: """
+            解。対象2件の対応を完了しました。
+
+            | 対象 | 状態 |
+            |---|---|
+            | 項目A | 完了 |
+            | 項目B | 完了 |
+            """,
+            timestamp: ""
+        )
+        tableReport.laaSourceKind = .workReport
+        XCTAssertEqual(LAAChatDigest.presentation(for: tableReport), .plain)
+    }
+
+    func testEmergencyBannerAlertParsesAsImportantAlertCard() {
+        let raw = """
+        【緊急アラート｜Gazania】
+        ・対象：gazania
+        ・内容：配信監視で遅延を検知しました。
+        ・検知：2026-12-14 14:49 JST
+        """
+        var msg = ChatMessage(id: "emergency-1", role: .assistant, content: raw, timestamp: "")
+        msg.laaSourceKind = .proactiveAlert
+
+        guard case .card(let model) = LAAChatDigest.presentation(for: msg) else {
+            return XCTFail("Expected emergency banner alert card")
+        }
+        XCTAssertEqual(model.kind, .importantAlert)
+        XCTAssertEqual(model.trailMeta, "2026-12-14 14:49")
+        XCTAssertEqual(model.items.first?.title, "Gazania（緊急アラート）")
     }
 
     func testShortConciseRepliesAndSpecialistDiscussionsAndCodeBlocksStayPlain() {

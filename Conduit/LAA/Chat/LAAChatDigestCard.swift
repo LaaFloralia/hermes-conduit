@@ -2,17 +2,20 @@
 import LAAKit
 import SwiftUI
 
-/// Scannable, low-cognitive-load card for Chat completion reports, proactive
-/// alerts, and dense status walls.
+/// Scannable, low-cognitive-load card for automated Chat completion reports
+/// and proactive alerts.
 ///
 /// Adheres strictly to LAA DESIGN.md: opaque `LAAColor.surface`, 1px `rule`
 /// border, `LAARadius.card` corners, internal 1px dividers (no nested cards,
-/// no glass, no shadows, no pill chips), with full original Markdown and
-/// technical references tucked behind a single secondary disclosure.
+/// no glass, no shadows, no pill chips), calm editorial hierarchy with open
+/// line spacing, and full original Markdown / technical references tucked
+/// behind a single secondary disclosure.
 struct LAAChatDigestCard: View {
     let messageID: String
     let model: LAAChatDigestCardModel
     var gatewayResolver: GatewayMediaDataURLResolver? = nil
+
+    static var embeddedSpacing: CGFloat { LAASpace.s12 * LAAType.platformScale }
 
     @Environment(\.chatRowDisclosure) private var disclosure
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -23,6 +26,7 @@ struct LAAChatDigestCard: View {
     private var scale: CGFloat { LAAType.platformScale }
     private var padH: CGFloat { LAASpace.s16 * scale }
     private var padV: CGFloat { LAASpace.s12 * scale }
+    private var itemPadV: CGFloat { LAASpace.s16 * scale }
 
     private var itemsKey: String { "digest-items:" + messageID }
     private var detailsKey: String { "digest-details:" + messageID }
@@ -67,11 +71,11 @@ struct LAAChatDigestCard: View {
                 ruleLine
                 Text(verbatim: headline)
                     .laaTextStyle(.body)
-                    .fontWeight(.medium)
+                    .lineSpacing(LAASpace.s4 * scale)
                     .foregroundStyle(LAAColor.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, padH)
-                    .padding(.vertical, padV)
+                    .padding(.vertical, itemPadV)
                     .accessibilityIdentifier("chat.digest.headline")
             }
 
@@ -85,7 +89,7 @@ struct LAAChatDigestCard: View {
                     }
                     itemRow(item, isSingle: model.items.count == 1 && model.headline == nil)
                         .padding(.horizontal, padH)
-                        .padding(.vertical, padV)
+                        .padding(.vertical, itemPadV)
                         .accessibilityIdentifier("chat.digest.item")
                 }
             }
@@ -157,14 +161,13 @@ struct LAAChatDigestCard: View {
         switch model.kind {
         case .completionReport, .recoveryAlert: LAAColor.positive
         case .importantAlert: LAAColor.attention
-        case .denseSummary: LAAColor.link
         }
     }
 
     // MARK: - Item Row
 
     private func itemRow(_ item: LAAChatDigestItem, isSingle: Bool) -> some View {
-        VStack(alignment: .leading, spacing: LAASpace.s4 * scale) {
+        VStack(alignment: .leading, spacing: LAASpace.s8 * scale) {
             if let badge = item.badge, !badge.isEmpty {
                 HStack(spacing: LAASpace.s4 * scale) {
                     Text(verbatim: "●")
@@ -181,16 +184,18 @@ struct LAAChatDigestCard: View {
 
             Text(verbatim: item.title)
                 .laaTextStyle(.rowTitle)
-                .fontWeight(.semibold)
+                .fontWeight(.medium)
+                .lineSpacing(LAASpace.s4 * scale)
                 .foregroundStyle(LAAColor.text)
-                .lineLimit(isSingle ? 3 : 2)
+                .lineLimit(isSingle ? 5 : 3)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let summary = item.summary, !summary.isEmpty {
                 Text(verbatim: summary)
                     .laaTextStyle(.secondary)
+                    .lineSpacing(LAASpace.s4 * scale)
                     .foregroundStyle(LAAColor.secondaryText)
-                    .lineLimit(isSingle ? 3 : 2)
+                    .lineLimit(isSingle ? 6 : 3)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -199,12 +204,10 @@ struct LAAChatDigestCard: View {
                     .laaTextStyle(.note)
                     .foregroundStyle(LAAColor.secondaryText)
                     .lineLimit(1)
-                    .padding(.top, LAASpace.s4 * scale)
             }
 
             if !item.links.isEmpty {
                 linksRow(item.links)
-                    .padding(.top, LAASpace.s4 * scale)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
