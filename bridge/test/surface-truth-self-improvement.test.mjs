@@ -1143,3 +1143,56 @@ test('MAC_APP_RE ignores bare Mac mini execution-host/non-app references while e
   });
   assert.equal(verified.ok, true);
 });
+
+test('Surface-Truth meta-specification sentences about surface-truth.mjs regexes/tests do not self-deadlock while mixed delivery requests stay enforced', () => {
+  // Exact req_c790353428f4 Bridge meta-requirement must NOT self-trigger mac_app.
+  const bridgeMetaReq = {
+    title: 'Bridge｜surface-truth.mjs の MAC_APP_RE による bare Mac mini 誤判定修正',
+    details: 'Session 01a2741b-3b71-8d6a-88f6-c264b79e4ccb（req_4e9eae2bedf6）の独立検収で確定した Bridge 不具合の修正。/Users/laa/dev/hermes-conduit/bridge/src/flow/surface-truth.mjs:54 の MAC_APP_RE が単体の「Mac mini」記述（例：Mac miniで取得・実測）に一致し、非アプリ要件（hq Python/MLXベンチマーク・CLI・プローブ等）へ surface: mac_app を誤付与して surface_truth_mac_unverified で誤ブロックする。修正内容：(1) MAC_APP_RE を .app・Mac版アプリ配信/ビルド/導入/署名/公証/laa-mac-place 等と結び付く表現に厳格化し、ハードウェア実行先としての bare Mac mini 記述では mac_app を要求しないようにする（一方で Hortensia/Campanula/Triteleia 等の実際の Mac アプリ配信・導入要件は確実に捕捉維持）。(2) surface-truth の既存テストおよび bare Mac mini 非アプリ要件（誤検知しない）＋ Mac アプリ配信要件（捕捉する）の回帰テストを追加して通過確認し、dev/hermes-conduit の master へ統合・push・Bridge 実適用を確認する。',
+  };
+  assert.deepEqual(extractRequestedSurfaces([bridgeMetaReq.title, bridgeMetaReq.details]), []);
+  const bridgeMetaEval = evaluateSurfaceTruth({
+    requirement: bridgeMetaReq,
+    evidenceTexts: ['surface-truth-self-improvement.test.mjs 15/15 PASS, npm test PASS, master push, laa-service-reload com.laa.bridge ok, smoke:stability 8/8 PASS'],
+  });
+  assert.equal(bridgeMetaEval.ok, true);
+  assert.deepEqual(bridgeMetaEval.required, []);
+
+  // Other surface-truth.mjs regex/test specs (EN/JP) do not self-trigger.
+  assert.deepEqual(extractRequestedSurfaces([
+    'Tighten surface-truth.mjs MAC_APP_RE regex false-positive matching on bare Mac mini while preserving .app / notarization / laa-mac-place regression tests.',
+  ]), []);
+  assert.deepEqual(extractRequestedSurfaces([
+    'Bridge｜surface-truth.mjs の HP_SITE_RE と IOS_TESTFLIGHT_RE の誤検知修正。HP本番 や iPhone TestFlight を捕捉維持する回帰テストを追加する。',
+  ]), []);
+
+  // Anti-bypass guard: mixed requests that ALSO request real surface delivery MUST keep full enforcement!
+  const mixedMultiJp = extractRequestedSurfaces([
+    'surface-truth.mjs の MAC_APP_RE を厳格化して回帰テストを追加する。あわせて Hortensia を iPhone TestFlight と Mac mini へ配信する。',
+  ]);
+  assert.ok(mixedMultiJp.some((s) => s.surface === 'ios_testflight'), `mixed JP multi-sentence must require ios_testflight: ${JSON.stringify(mixedMultiJp)}`);
+  assert.ok(mixedMultiJp.some((s) => s.surface === 'mac_app'), `mixed JP multi-sentence must require mac_app: ${JSON.stringify(mixedMultiJp)}`);
+
+  const mixedSingleJp = extractRequestedSurfaces([
+    'Surface-Truth の誤判定を修正して、Hortensia を iPhone TestFlight と Mac mini へ配信して',
+  ]);
+  assert.ok(mixedSingleJp.some((s) => s.surface === 'ios_testflight'), `mixed JP single-sentence must require ios_testflight: ${JSON.stringify(mixedSingleJp)}`);
+  assert.ok(mixedSingleJp.some((s) => s.surface === 'mac_app'), `mixed JP single-sentence must require mac_app: ${JSON.stringify(mixedSingleJp)}`);
+
+  const mixedMultiEn = extractRequestedSurfaces([
+    'Fix surface-truth.mjs MAC_APP_RE false positive. Deliver Hortensia build to TestFlight, Mac mini and MacBook.',
+  ]);
+  assert.ok(mixedMultiEn.some((s) => s.surface === 'ios_testflight'));
+  assert.ok(mixedMultiEn.some((s) => s.surface === 'mac_app'));
+
+  const mixedSingleEn = extractRequestedSurfaces([
+    'Fix surface-truth.mjs MAC_APP_RE false positive and deliver Hortensia build to Mac mini.',
+  ]);
+  assert.ok(mixedSingleEn.some((s) => s.surface === 'mac_app'), `mixed EN single-sentence must require mac_app: ${JSON.stringify(mixedSingleEn)}`);
+
+  const mixedHp = extractRequestedSurfaces([
+    'surface-truth.mjs の HP_SITE_RE の誤判定修正と回帰テスト追加。あわせて HP本番トップのポストカード見本画像を刷新する。',
+  ]);
+  assert.ok(mixedHp.some((s) => s.surface === 'web_top_route'));
+  assert.ok(mixedHp.some((s) => s.surface === 'web_visual_asset'));
+});
