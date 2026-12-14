@@ -182,8 +182,30 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     const { requestId, previousAttempt, ...visible } = record;
     return { ...visible, audience: record.category === 'owner' ? 'owner' : 'monet', ref: refs?.('decision', record.id) ?? record.ref, sourceRef: sessionRef(record.source.sessionId) };
   }
-  const hasOpen = (session) => store.all().some((r) => r.status === 'open' &&
-    (r.source.sessionId === session.id || (r.source.paseoAgentId && r.source.paseoAgentId === session.delegate?.sessionId)));
+  const recordsView = () => (typeof store.allView === 'function' ? store.allView() : store.all());
+  const openDecisionKeysCache = new WeakMap();
+  function openDecisionKeys(records) {
+    if (!records || typeof records !== 'object') return new Set();
+    let keys = openDecisionKeysCache.get(records);
+    if (!keys) {
+      keys = new Set();
+      for (const r of records) {
+        if (r?.status !== 'open') continue;
+        if (r.source?.sessionId) keys.add(`s:${r.source.sessionId}`);
+        if (r.source?.paseoAgentId) keys.add(`a:${r.source.paseoAgentId}`);
+      }
+      openDecisionKeysCache.set(records, keys);
+    }
+    return keys;
+  }
+  const hasOpen = (session) => {
+    if (!session) return false;
+    const keys = openDecisionKeys(recordsView());
+    return Boolean(
+      (session.id && keys.has(`s:${session.id}`))
+      || (session.delegate?.sessionId && keys.has(`a:${session.delegate.sessionId}`)),
+    );
+  };
   const notificationRetry = new Map();
   let syncing, syncRetryAt = -Infinity;
   const report = (event, fields = {}, level = 'error') => { try { log?.({ level, event, ...fields }); } catch {} };
@@ -195,7 +217,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       // Number new decisions before announcing them, so the notice carries J….
       await observeRefs?.();
       const due = new Set();
-      const records = store.all();
+      const records = recordsView();
       for (let r of records) {
         // An interrupted Bridge must not leave an accepted answer pending forever.
         // A waiting answer is not interrupted: `deliverWaiting` owns it.
@@ -292,7 +314,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
           || Boolean(target?.sessionId && deleted.get(target.sessionId) === target.agentId);
       } catch { return false; }
     };
-    const records = store.expireAndReadOpen();
+    const records = store.expireAndReadOpen({ clone: false });
     let settled = new Set();
     if (settledDecisions) {
       try {
@@ -365,7 +387,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       else pass.catch((err) => report('decision_list_background_sync_failed', { code: err?.code ?? null }));
     }
     const currentTime = now();
-    const allRecords = store.all();
+    const allRecords = recordsView();
     let monetOpen = 0;
     let oldestOpenAt = null;
     let oldestOpenMs = Infinity;
@@ -385,7 +407,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     const includeBoard = (r) => (audience === 'all' || r.category === 'owner'
       ? onDecisionBoard(r, currentTime)
       : isRecentSettledAnswer(r, currentTime));
-    const items = allRecords.filter(includeBoard).map((r) => withRelated({ kind: 'board', ...view(r) }, related, r.source ?? {}));
+    const items = allRecords.filter(includeBoard).map((r) => withRelated({ kind: 'board', ...view(structuredClone(r)) }, related, r.source ?? {}));
     if (audience === 'all') {
       const nativeSessions = allSessions ? allSessions.filter(awaitingNative) : [];
       const nativeDetails = !local && nativeSessions.length
@@ -455,7 +477,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     delivering = (async () => {
       store.requeueBusy();
       store.requeueMonetFailed?.({ maxMs: limits.maxMs, maxHolds: limits.maxHolds });
-      const waiting = store.all().filter((r) => isWaiting(r) && r.delivery.waiting);
+      const waiting = recordsView().filter((r) => isWaiting(r) && r.delivery.waiting);
       const waitingSessions = waiting.length ? readAllSessions() : null;
       for (const key of nextCheck.keys()) if (!waiting.some((r) => r.delivery.messageId === key)) { nextCheck.delete(key); unavailableSince.delete(key); }
       let settled = false;

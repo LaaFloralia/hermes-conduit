@@ -80,6 +80,10 @@ export function createProjectStore({ file, now = () => Date.now(), onRequirement
       const raw = (state.readView().projects ?? {})[id];
       return raw ? (displayed(structuredClone(raw)) ?? null) : null;
     },
+    getView(id) {
+      const raw = (state.readView().projects ?? {})[id];
+      return raw ? (displayed(raw) ?? null) : null;
+    },
     list() {
       return Object.values(all()).map(displayed);
     },

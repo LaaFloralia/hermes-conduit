@@ -21,15 +21,23 @@ export function createFlowRequirements({ projects, now = () => Date.now() }) {
       return structuredClone(row ?? null);
     });
   }
+  const listView = (projectId) => {
+    const project = typeof projects.getView === 'function' ? projects.getView(projectId) : projects.get(projectId);
+    return project ? projectRequirements(project) : [];
+  };
   const list = (projectId) => { const project = projects.get(projectId); return project ? projectRequirements(project) : []; };
   return {
     list,
-    get: (projectId, id) => list(projectId).find((item) => item.id === id) ?? null,
+    get: (projectId, id) => {
+      const found = listView(projectId).find((item) => item.id === id);
+      return found ? structuredClone(found) : null;
+    },
     // The requirement a session is linked to, preferring an active/incomplete
     // requirement over already completed/withdrawn ones when a session spans multiple.
     forSession(projectId, sessionId) {
-      const linked = list(projectId).filter((item) => (item.sessionIds ?? []).includes(sessionId));
-      return linked.find((item) => item.status !== 'completed' && item.status !== 'withdrawn') ?? linked[0] ?? null;
+      const linked = listView(projectId).filter((item) => (item.sessionIds ?? []).includes(sessionId));
+      const found = linked.find((item) => item.status !== 'completed' && item.status !== 'withdrawn') ?? linked[0] ?? null;
+      return found ? structuredClone(found) : null;
     },
     add: (projectId, body, author = 'bridge') => change(projectId, 'add', { body, author }),
     update: (projectId, id, body, author = 'bridge') => change(projectId, 'update', { id, body, author }),

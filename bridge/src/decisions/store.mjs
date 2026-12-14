@@ -310,6 +310,29 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
     return changed;
   }
   // Older records have no category field. Re-read their original prefix instead of guessing.
+  let cachedRecordsView = { rawView: null, nextExpiryMs: Infinity, records: null };
+  function recordsView() {
+    const view = checkedView(file.readView());
+    const time = now();
+    if (view === cachedRecordsView.rawView && time < cachedRecordsView.nextExpiryMs) {
+      return cachedRecordsView.records;
+    }
+    let nextExpiryMs = Infinity;
+    const records = [];
+    for (const raw of view.records) {
+      if (raw.status !== 'open') {
+        const updatedMs = Date.parse(raw.updatedAt);
+        if (!(time - updatedMs < RETENTION)) continue;
+        const exp = updatedMs + RETENTION;
+        if (exp < nextExpiryMs) nextExpiryMs = exp;
+      }
+      const copy = structuredClone(raw);
+      withCategory(copy);
+      records.push(copy);
+    }
+    cachedRecordsView = { rawView: view, nextExpiryMs, records };
+    return records;
+  }
   const read = () => {
     const view = checkedView(file.readView());
     const s = structuredClone(view);
@@ -370,11 +393,12 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
   return {
     file: file.file,
     // `read()` already returns a fresh clone via `file.read()`, so no second structuredClone is needed.
-    all: () => access(() => read().records),
-    expireAndReadOpen() {
+    all: () => access(() => structuredClone(recordsView())),
+    allView: () => access(() => recordsView()),
+    expireAndReadOpen({ clone = true } = {}) {
       const due = (r) => r.status === 'open' && r.deadline !== null && Date.parse(r.deadline) <= now();
-      const records = access(() => read().records);
-      if (!records.some(due)) return records;
+      const viewRecords = access(() => recordsView());
+      if (!viewRecords.some(due)) return clone ? structuredClone(viewRecords) : viewRecords;
       return mutate((s, { markDirty }) => {
         for (const r of s.records.filter(due)) {
           r.status = 'withdrawn';
@@ -385,10 +409,10 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
         return s.records;
       });
     },
-    get: (id) => access(() => find(read(), id)),
+    get: (id) => access(() => structuredClone(find({ records: recordsView() }, id))),
     image(id, imgId, size) {
       if (!DECISION_ID.test(id) || !IMAGE_ID.test(imgId)) throw imageNotFound();
-      return access(() => images.read(read().records.find((r) => r.id === id), imgId, size, now()));
+      return access(() => images.read(recordsView().find((r) => r.id === id), imgId, size, now()));
     },
     add(body, imageInputs = [], { origin = null } = {}) {
       if (decisionCategory(body?.impact).category === 'unmarked') throw new BridgeError(428, 'decision_category_required',

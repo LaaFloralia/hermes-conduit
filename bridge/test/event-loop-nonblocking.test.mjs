@@ -13,13 +13,14 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createJsonFile, flushAsyncFsyncQueue } from '../src/routes/state-file.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
 import { createAllStaffFollowupStore, syncTargetRequirementFromFollowup } from '../src/all-staff-followups.mjs';
 import { createActionGate } from '../src/business/actions.mjs';
+import { createDecisionService } from '../src/decisions/service.mjs';
 import { createDecisionStore } from '../src/decisions/store.mjs';
 import { createFindingStore } from '../src/findings/store.mjs';
 import { loadFlowConfig } from '../src/flow/config.mjs';
@@ -674,4 +675,91 @@ test('flowStore, projectStore, and followupStore read-only views avoid full-docu
   });
   const ctx = ctxMap.forSession(sessionStore.get('ses_aaaa1111bbbb2222'));
   assert.equal(ctx.hasOpenDecision, false);
+});
+
+test('decisions.hasOpen and pipeline 60s session reconciliation run in O(1) per session without N*structuredClone stalls', async (t) => {
+  const dir = makeTmpDir(t, 'laa-hasopen-o1-');
+  const decisionStore = createDecisionStore({ dir });
+  const templateAdded = decisionStore.add({
+    requestId: 'req-template',
+    title: '判断項目テンプレート',
+    summary: 'テスト判断の本文 '.repeat(60),
+    impact: '【任せられる】検証用',
+    options: [{ label: 'はい', detail: null }, { label: 'いいえ', detail: null }],
+    recommended: 0,
+    source: { sessionId: 'ses_closed_template', paseoAgentId: 'agent-template', name: '検証' },
+  });
+  decisionStore.withdraw(templateAdded.decision.id, 'test_seed');
+  decisionStore.add({
+    requestId: 'req-open',
+    title: '公開中の判断項目',
+    summary: 'テスト判断の本文',
+    impact: '【任せられる】検証用',
+    options: [{ label: 'はい', detail: null }, { label: 'いいえ', detail: null }],
+    recommended: 0,
+    source: { sessionId: 'ses_0000000000000002', paseoAgentId: 'agent-2', name: '検証' },
+  });
+
+  // Expand persisted valid records to 400 realistic decisions (~1 MB payload) on disk.
+  const baseDoc = JSON.parse(readFileSync(join(dir, 'decisions.json'), 'utf8'));
+  const withdrawnTemplate = baseDoc.records.find((r) => r.id === templateAdded.decision.id);
+  for (let i = 0; i < 398; i += 1) {
+    baseDoc.records.push({
+      ...structuredClone(withdrawnTemplate),
+      id: `dec_${i.toString(16).padStart(16, '0')}`,
+      requestId: `req-${i}`,
+      source: {
+        ...withdrawnTemplate.source,
+        sessionId: `ses_f${i.toString(16).padStart(15, '0')}`,
+        paseoAgentId: `agent-closed-${i}`,
+      },
+    });
+  }
+  writeFileSync(join(dir, 'decisions.json'), JSON.stringify(baseDoc));
+
+  const sessionStore = createSessionStore({ file: join(dir, 'sessions.json') });
+  const seededSessions = {};
+  for (let i = 0; i < 4000; i += 1) {
+    const id = `ses_${String(i).padStart(16, '0')}`;
+    const active = i < 5;
+    seededSessions[id] = {
+      id,
+      requestId: `req-s-${i}`,
+      projectId: 'prj_000000000000',
+      workspaceId: 'ws_0000000000000000',
+      name: `検証｜セッション${i}`,
+      phase: active ? 'running' : 'closed',
+      daemonStatus: active ? 'running' : 'idle',
+      favorite: false,
+      archivedAt: active ? null : '2026-12-14T00:00:00.000Z',
+      delegate: { sessionId: `agent-${i}` },
+      createdAt: '2026-12-14T00:00:00.000Z',
+      updatedAt: '2026-12-14T06:00:00.000Z',
+    };
+  }
+  writeFileSync(join(dir, 'sessions.json'), JSON.stringify({ schema: 1, sessions: seededSessions, streams: {} }));
+
+  const decisions = createDecisionService({ store: decisionStore, sessionStore, notify: null });
+  const projectStore = createProjectStore({ file: join(dir, 'projects.json') });
+  projectStore.ensureDefault();
+  const followupStore = createAllStaffFollowupStore({ file: join(dir, 'all-staff-followups.json') });
+  const flowStore = createFlowStore({ dir });
+  const inbox = createMonetInbox({ dir });
+
+  const t0 = performance.now();
+  const ctxMap = buildLifecycleContextMap({
+    sessionStore,
+    projectStore,
+    followupStore,
+    decisions,
+    flows: flowStore,
+    inbox,
+  });
+  let openCount = 0;
+  for (const row of sessionStore.all()) {
+    if (ctxMap.forSession(row).hasOpenDecision) openCount += 1;
+  }
+  const elapsedMs = performance.now() - t0;
+  assert.equal(openCount, 1);
+  assert.ok(elapsedMs < 150, `4,000 ctxMap.forSession + decisions.hasOpen checks must take <150ms (took ${elapsedMs.toFixed(1)}ms)`);
 });

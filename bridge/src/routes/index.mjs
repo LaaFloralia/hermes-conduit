@@ -242,7 +242,8 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     .map(projectRefItem));
   // Keep J stable while an item is open, needs delivery, or has a Monet
   // answer the owner can still change.
-  refs.registerSource('decision', () => decisionStore.all()
+  const readDecisionRecords = () => (decisionStore.allView ? decisionStore.allView() : decisionStore.all());
+  refs.registerSource('decision', () => readDecisionRecords()
     .filter((d) => onDecisionBoard(d, now()))
     .map((d) => ({ key: d.id, title: d.title, createdAt: d.createdAt, external: { sessionId: d.source?.sessionId ?? null } })));
 
@@ -351,7 +352,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   const report = createCompletionReporter({
     notify: monetNotify,
     readProject: async (id) => { await sessionService.syncDaemon(); return projectStore.get(id); },
-    readOpenDecisions: () => decisionStore.all(), readSessions: () => sessionStore.all(), resolveCaller: resolveMonetTrigger,
+    readOpenDecisions: () => readDecisionRecords(), readSessions: () => sessionStore.all(), resolveCaller: resolveMonetTrigger,
     deliveryFile: `${store.dir}/monet-report-delivery.json`,
     now,
     nightBehavior: reportOptions.reportNightBehavior ?? reportOptions.proactiveNightBehavior,
@@ -437,7 +438,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     policyFile: lane ? null : (options.brain?.policyFile ?? resolveBrainPolicyPath()),
     hqRoot: lane ? null : (searchOptions.hqRoot ?? join(homedir(), 'hq')),
     readSessions: searchOptions.readSessions ?? (() => sessionService.visibleRecords()),
-    readDecisions: searchOptions.readDecisions ?? (() => decisionStore.all()),
+    readDecisions: searchOptions.readDecisions ?? (() => readDecisionRecords()),
     readProjects: searchOptions.readProjects ?? (() => (projectStore.listView ? projectStore.listView() : projectStore.list()).filter((row) => !row.archivedAt)),
     readFindings: searchOptions.readFindings ?? (() => findingStore.all()),
     readOwnerTasks: searchOptions.readOwnerTasks ?? (() => {
@@ -656,7 +657,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       monetTokenHash,
       onRequirementApprovalChange: ({ projectId, requirementId, blocked }) => followupStore.syncRequirementApproval({ projectId, requirementId, blocked }),
       projectSessions: (id) => projectSessionViews(sessionStore, id,
-        decisionStore.all().filter((row) => row.status === 'open' || isWaiting(row)
+        readDecisionRecords().filter((row) => row.status === 'open' || isWaiting(row)
           || (row.status === 'answered' && row.delivery?.state === 'failed'))),
       sessionMembership: () => new Map(sessionStore.all().map((row) => [row.id, row.projectId])),
     }),
