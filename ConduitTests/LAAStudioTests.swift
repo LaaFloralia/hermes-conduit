@@ -761,6 +761,140 @@ final class LAAStudioTests: XCTestCase {
         XCTAssertNil(LAAAtelierModelCatalog.footerNote(for: googleImage))
     }
 
+    func testStudioPhonePollingGatesOffTabAndCoveredStates() {
+        XCTAssertTrue(LAAStudioPollKey.isForeground(
+            isActive: true, tabActive: true, desktop: false, scenePhase: .active, isOnScreen: true, covered: false
+        ))
+        XCTAssertFalse(LAAStudioPollKey.isForeground(
+            isActive: true, tabActive: false, desktop: false, scenePhase: .active, isOnScreen: true, covered: false
+        ))
+        XCTAssertFalse(LAAStudioPollKey.isForeground(
+            isActive: true, tabActive: true, desktop: false, scenePhase: .active, isOnScreen: true, covered: true
+        ))
+        XCTAssertFalse(LAAStudioPollKey.isForeground(
+            isActive: true, tabActive: false, desktop: false, scenePhase: .active, isOnScreen: true, fixtureActive: true
+        ))
+        // Mac split view does not use iPhone's covered flag.
+        XCTAssertTrue(LAAStudioPollKey.isForeground(
+            isActive: true, tabActive: true, desktop: true, scenePhase: .inactive, isOnScreen: true, covered: true
+        ))
+    }
+
+    func testStudioIrisAnimationAndTabChromeGatePhoneCoveringStates() {
+        XCTAssertTrue(LAAStudioHomeView.allowsIrisAnimation(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: false,
+            hasPhoneDetail: false, hasLibraryPage: false, hasPreview: false, showingPairing: false
+        ))
+        XCTAssertFalse(LAAStudioHomeView.allowsIrisAnimation(
+            isActive: true, tabActive: false, desktop: false, behindSettingsCard: false,
+            hasPhoneDetail: false, hasLibraryPage: false, hasPreview: false, showingPairing: false
+        ))
+        XCTAssertFalse(LAAStudioHomeView.allowsIrisAnimation(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: true,
+            hasPhoneDetail: false, hasLibraryPage: false, hasPreview: false, showingPairing: false
+        ))
+        XCTAssertFalse(LAAStudioHomeView.allowsIrisAnimation(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: false,
+            hasPhoneDetail: true, hasLibraryPage: false, hasPreview: false, showingPairing: false
+        ))
+        XCTAssertFalse(LAAStudioHomeView.allowsIrisAnimation(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: false,
+            hasPhoneDetail: false, hasLibraryPage: true, hasPreview: false, showingPairing: false
+        ))
+        XCTAssertFalse(LAAStudioHomeView.allowsIrisAnimation(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: false,
+            hasPhoneDetail: false, hasLibraryPage: false, hasPreview: true, showingPairing: false
+        ))
+        XCTAssertFalse(LAAStudioHomeView.allowsIrisAnimation(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: false,
+            hasPhoneDetail: false, hasLibraryPage: false, hasPreview: false, showingPairing: true
+        ))
+        XCTAssertTrue(LAAStudioTabChrome.showsHeaderActions(behindSettingsCard: false))
+        XCTAssertFalse(LAAStudioTabChrome.showsHeaderActions(behindSettingsCard: true))
+    }
+
+    func testAtelierIrisMotionGatesClipAnimationAndElapsedTimer() {
+        XCTAssertTrue(LAAAtelierIrisMotion.shouldPlayClip(
+            allowsClip: true, tabActive: true, scenePhase: .active, isVisibleActive: true, reduceMotion: false, lowPower: false
+        ))
+        XCTAssertFalse(LAAAtelierIrisMotion.shouldPlayClip(
+            allowsClip: true, tabActive: false, scenePhase: .active, isVisibleActive: true, reduceMotion: false, lowPower: false
+        ))
+        XCTAssertFalse(LAAAtelierIrisMotion.shouldPlayClip(
+            allowsClip: true, tabActive: true, scenePhase: .active, isVisibleActive: false, reduceMotion: false, lowPower: false
+        ))
+        XCTAssertFalse(LAAAtelierIrisMotion.shouldPlayClip(
+            allowsClip: true, tabActive: true, scenePhase: .active, isVisibleActive: true, reduceMotion: true, lowPower: false
+        ))
+        XCTAssertFalse(LAAAtelierIrisMotion.shouldPlayClip(
+            allowsClip: true, tabActive: true, scenePhase: .active, isVisibleActive: true, reduceMotion: false, lowPower: true
+        ))
+
+        XCTAssertTrue(LAAAtelierIrisMotion.shouldAnimate(
+            isActive: true, tabActive: true, scenePhase: .active, isVisibleActive: true, reduceMotion: false, lowPower: false
+        ))
+        XCTAssertFalse(LAAAtelierIrisMotion.shouldAnimate(
+            isActive: true, tabActive: false, scenePhase: .active, isVisibleActive: true, reduceMotion: false, lowPower: false
+        ))
+
+        XCTAssertTrue(LAAAtelierIrisMotion.shouldTickElapsed(
+            isActive: true, tabActive: true, scenePhase: .active, isOnScreen: true, desktop: false
+        ))
+        XCTAssertFalse(LAAAtelierIrisMotion.shouldTickElapsed(
+            isActive: true, tabActive: false, scenePhase: .active, isOnScreen: true, desktop: false
+        ))
+        XCTAssertFalse(LAAAtelierIrisMotion.shouldTickElapsed(
+            isActive: true, tabActive: true, scenePhase: .background, isOnScreen: true, desktop: false
+        ))
+        XCTAssertFalse(LAAAtelierIrisMotion.shouldTickElapsed(
+            isActive: false, tabActive: true, scenePhase: .active, isOnScreen: true, desktop: false
+        ))
+        XCTAssertTrue(LAAAtelierIrisMotion.shouldTickElapsed(
+            isActive: true, tabActive: true, scenePhase: .inactive, isOnScreen: true, desktop: true
+        ))
+        XCTAssertFalse(LAAAtelierIrisMotion.shouldTickElapsed(
+            isActive: true, tabActive: true, scenePhase: .inactive, isOnScreen: false, desktop: true
+        ))
+
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(LAAAtelierIrisMotion.formattedElapsed(since: start, now: start.addingTimeInterval(65)), "1:05")
+        XCTAssertEqual(LAAAtelierIrisMotion.formattedElapsed(since: start, now: start.addingTimeInterval(-10)), "0:00")
+    }
+
+    func testStudioRequestViewGatesLoadAndActivePollingOnTabAndLifecycle() {
+        XCTAssertTrue(LAAStudioRequestView.shouldLoad(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        XCTAssertFalse(LAAStudioRequestView.shouldLoad(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false
+        ))
+        XCTAssertFalse(LAAStudioRequestView.shouldLoad(
+            scenePhase: .background, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        XCTAssertFalse(LAAStudioRequestView.shouldLoad(
+            scenePhase: .inactive, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        XCTAssertTrue(LAAStudioRequestView.shouldLoad(
+            scenePhase: .inactive, isOnScreen: true, desktop: true, tabActive: true
+        ))
+        XCTAssertFalse(LAAStudioRequestView.shouldLoad(
+            scenePhase: .inactive, isOnScreen: false, desktop: true, tabActive: true
+        ))
+
+        XCTAssertTrue(LAAStudioRequestView.shouldPoll(
+            recordActive: true, scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        XCTAssertFalse(LAAStudioRequestView.shouldPoll(
+            recordActive: false, scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        XCTAssertFalse(LAAStudioRequestView.shouldPoll(
+            recordActive: true, scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false
+        ))
+        XCTAssertFalse(LAAStudioRequestView.shouldPoll(
+            recordActive: true, scenePhase: .background, isOnScreen: true, desktop: false, tabActive: true
+        ))
+    }
+
     private func project(driveURL: String? = nil, deliveredRevision: Int? = nil,
                          pages: [LAAStudioPage] = [], assets: [LAAStudioAsset]? = nil) -> LAAStudioProject {
         .init(id: "work-1", title: "Work title", revision: 1, pages: pages, assets: assets,

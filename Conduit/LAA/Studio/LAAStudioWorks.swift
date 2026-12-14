@@ -81,11 +81,19 @@ struct LAAStudioAllWorksView: View {
                     }
                     if works.pageCount > 1 {
                         HStack {
-                            Button(String("Previous")) { page = works.index - 1 }.disabled(works.index == 0)
+                            Button { page = works.index - 1 } label: {
+                                Text(verbatim: "Previous").laaControlHitTarget()
+                            }
+                            .disabled(works.index == 0)
+                            .accessibilityIdentifier("laa.studio.works.previous")
                             Spacer()
                             Text(verbatim: "\(works.index + 1) / \(works.pageCount)").monospacedDigit()
                             Spacer()
-                            Button(String("Next")) { page = works.index + 1 }.disabled(works.index + 1 == works.pageCount)
+                            Button { page = works.index + 1 } label: {
+                                Text(verbatim: "Next").laaControlHitTarget()
+                            }
+                            .disabled(works.index + 1 == works.pageCount)
+                            .accessibilityIdentifier("laa.studio.works.next")
                         }
                         .padding(.vertical, LAASpacing.x2)
                     }

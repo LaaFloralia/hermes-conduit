@@ -38,20 +38,77 @@ private final class LAAAtelierIrisHeroCache: @unchecked Sendable {
     }
 }
 
+/// Pure lifecycle policy for Iris Atelier clip playback, 30 fps aura/craft
+/// animations, and the 1 s elapsed timer so inactive iPhone tabs, backgrounded
+/// scenes, and occluded windows do not burn GPU or run periodic timelines.
+enum LAAAtelierIrisMotion {
+    nonisolated static func shouldPlayClip(
+        allowsClip: Bool,
+        tabActive: Bool,
+        scenePhase: ScenePhase,
+        isVisibleActive: Bool,
+        reduceMotion: Bool,
+        lowPower: Bool
+    ) -> Bool {
+        allowsClip && tabActive && scenePhase == .active && isVisibleActive && !reduceMotion && !lowPower
+    }
+
+    nonisolated static func shouldAnimate(
+        isActive: Bool,
+        tabActive: Bool,
+        scenePhase: ScenePhase,
+        isVisibleActive: Bool,
+        reduceMotion: Bool,
+        lowPower: Bool
+    ) -> Bool {
+        isActive && tabActive && scenePhase == .active && isVisibleActive && !reduceMotion && !lowPower
+    }
+
+    nonisolated static func shouldTickElapsed(
+        isActive: Bool,
+        tabActive: Bool,
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool
+    ) -> Bool {
+        guard isActive else { return false }
+        return LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive
+        )
+    }
+
+    nonisolated static func formattedElapsed(since start: Date, now: Date) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(start)))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
 /// Renders Iris in Atelier with crisp 1024px artwork and optional silent 768px
 /// Atelier idle clip (`design-idle-768.mov`, verified zero audio tracks).
 /// Never alters Iris's eyes, mouth, or hands; Reduce Motion and Low Power
 /// Mode stay on the crisp hero illustration.
 struct LAAAtelierIrisMascot: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaTabActive) private var tabActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var heroImage: UIImage? = LAAAtelierIrisHeroCache.shared.cached
     let size: CGFloat
     var allowsClip = true
 
     private var playsClip: Bool {
-        allowsClip && scenePhase == .active && !reduceMotion && !lowPower
+        LAAAtelierIrisMotion.shouldPlayClip(
+            allowsClip: allowsClip,
+            tabActive: tabActive,
+            scenePhase: scenePhase,
+            isVisibleActive: appActivity.isVisibleActive,
+            reduceMotion: reduceMotion,
+            lowPower: lowPower
+        )
     }
 
     var body: some View {
@@ -102,6 +159,7 @@ struct LAAAtelierIrisMascot: View {
 /// Reduce Motion and Low Power Mode stay on the static 1024px hero illustration.
 struct LAAAtelierIrisIdleStage: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaTabActive) private var tabActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -112,7 +170,14 @@ struct LAAAtelierIrisIdleStage: View {
     var promptActive = false
 
     private var animate: Bool {
-        isActive && scenePhase == .active && appActivity.isVisibleActive && !reduceMotion && !lowPower
+        LAAAtelierIrisMotion.shouldAnimate(
+            isActive: isActive,
+            tabActive: tabActive,
+            scenePhase: scenePhase,
+            isVisibleActive: appActivity.isVisibleActive,
+            reduceMotion: reduceMotion,
+            lowPower: lowPower
+        )
     }
 
     var body: some View {
@@ -242,6 +307,9 @@ struct LAAAtelierIrisIdleStage: View {
 
 struct LAAAtelierIrisCraftView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaDesktop) private var desktop
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject private var appActivity = LAAAppActivity.shared
@@ -253,7 +321,25 @@ struct LAAAtelierIrisCraftView: View {
     var isActive = false
     var centered = false
 
-    private var animate: Bool { isActive && scenePhase == .active && appActivity.isVisibleActive && !reduceMotion && !lowPower }
+    private var animate: Bool {
+        LAAAtelierIrisMotion.shouldAnimate(
+            isActive: isActive,
+            tabActive: tabActive,
+            scenePhase: scenePhase,
+            isVisibleActive: appActivity.isVisibleActive,
+            reduceMotion: reduceMotion,
+            lowPower: lowPower
+        )
+    }
+    private var ticksElapsed: Bool {
+        LAAAtelierIrisMotion.shouldTickElapsed(
+            isActive: isActive,
+            tabActive: tabActive,
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: desktop
+        )
+    }
     private var canvasHeight: CGFloat { min(size, 116) }
     private var canvasWidth: CGFloat { canvasHeight * 1.12 }
 
@@ -287,10 +373,12 @@ struct LAAAtelierIrisCraftView: View {
 
     @ViewBuilder private var statusContent: some View {
         if let start {
-            TimelineView(.periodic(from: start, by: 1)) { context in
-                let seconds = max(0, Int(context.date.timeIntervalSince(start)))
-                let elapsed = String(format: "%d:%02d", seconds / 60, seconds % 60)
-                statusLabel(elapsed)
+            if ticksElapsed {
+                TimelineView(.periodic(from: start, by: 1)) { context in
+                    statusLabel(LAAAtelierIrisMotion.formattedElapsed(since: start, now: context.date))
+                }
+            } else {
+                statusLabel(LAAAtelierIrisMotion.formattedElapsed(since: start, now: Date()))
             }
         } else {
             statusLabel(nil)

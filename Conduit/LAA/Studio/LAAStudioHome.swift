@@ -13,17 +13,26 @@ struct LAAStudioPollKey: Equatable {
 
     static func isForeground(
         isActive: Bool,
+        tabActive: Bool = true,
         desktop: Bool,
         scenePhase: ScenePhase,
         isOnScreen: Bool,
+        covered: Bool = false,
         section: LAAStudioHomeView.Section = .atelier,
         hasPendingStudioTarget: Bool = false,
         fixtureActive: Bool = false
     ) -> Bool {
-        guard isActive else { return false }
+        guard isActive && tabActive else { return false }
+        if !desktop && covered { return false }
         if section == .drive && !hasPendingStudioTarget { return false }
         if fixtureActive { return true }
-        return LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: isOnScreen, desktop: desktop)
+        return LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: isActive && tabActive,
+            covered: !desktop && covered
+        )
     }
 }
 
@@ -59,6 +68,8 @@ struct LAAStudioHomeView: View {
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @Environment(\.laaTabBarVisible) private var tabBarVisible
     let isActive: Bool
     let atelier: LAAAtelierSession
@@ -175,6 +186,36 @@ struct LAAStudioHomeView: View {
         )
     }
 
+    nonisolated static func allowsIrisAnimation(
+        isActive: Bool,
+        tabActive: Bool,
+        desktop: Bool,
+        behindSettingsCard: Bool,
+        hasPhoneDetail: Bool,
+        hasLibraryPage: Bool,
+        hasPreview: Bool,
+        showingPairing: Bool
+    ) -> Bool {
+        guard isActive && tabActive && !hasPreview && !showingPairing else { return false }
+        if !desktop && (behindSettingsCard || hasPhoneDetail || hasLibraryPage) {
+            return false
+        }
+        return true
+    }
+
+    private var irisAnimationActive: Bool {
+        Self.allowsIrisAnimation(
+            isActive: isActive,
+            tabActive: tabActive,
+            desktop: desktop,
+            behindSettingsCard: behindSettingsCard,
+            hasPhoneDetail: phoneDetail != nil,
+            hasLibraryPage: libraryPage != nil,
+            hasPreview: preview != nil,
+            showingPairing: pairing
+        )
+    }
+
     private var currentPresentation: PresentationKey {
         .init(revision: bridge.revision, address: bridge.address, deviceID: bridge.deviceID, authorized: LAAStudioData.available(bridge))
     }
@@ -191,20 +232,25 @@ struct LAAStudioHomeView: View {
         let fixtureActive = false
         #endif
         let hasPendingStudioTarget = !(searchRouter.pendingStudioID?.isEmpty ?? true)
+        let phoneCovered = !desktop && (phoneDetail != nil || libraryPage != nil || preview != nil || pairing)
         let foreground = LAAStudioPollKey.isForeground(
             isActive: isActive,
+            tabActive: tabActive,
             desktop: desktop,
             scenePhase: scenePhase,
             isOnScreen: windowOnScreen,
+            covered: phoneCovered,
             section: section,
             hasPendingStudioTarget: hasPendingStudioTarget,
             fixtureActive: fixtureActive
         )
         let jobForeground = LAAStudioPollKey.isForeground(
             isActive: isActive,
+            tabActive: tabActive,
             desktop: desktop,
             scenePhase: scenePhase,
             isOnScreen: windowOnScreen,
+            covered: phoneCovered,
             fixtureActive: fixtureActive
         )
         let authorization = currentPresentation
@@ -551,7 +597,7 @@ struct LAAStudioHomeView: View {
             size: desktop ? 124 : 164,
             status: "Sending",
             phase: .drafting,
-            isActive: isActive && phoneDetail == nil && libraryPage == nil && preview == nil,
+            isActive: irisAnimationActive,
             centered: true
         )
         .frame(maxWidth: .infinity)
@@ -564,7 +610,7 @@ struct LAAStudioHomeView: View {
         return VStack(spacing: LAASpacing.x2) {
             LAAAtelierIrisIdleStage(
                 size: irisSize,
-                isActive: isActive && phoneDetail == nil && libraryPage == nil && preview == nil,
+                isActive: irisAnimationActive,
                 promptActive: promptFocused || !atelier.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             )
             VStack(spacing: LAASpacing.x1) {
@@ -628,7 +674,7 @@ struct LAAStudioHomeView: View {
                         status: LAAStudioPresentation.status(job.status),
                         phase: phase,
                         start: atelier.firstSeen[job.id] ?? MessageTimestampFormatter.date(from: job.updatedAt),
-                        isActive: isActive && phase != nil && phoneDetail == nil && libraryPage == nil && preview == nil,
+                        isActive: irisAnimationActive && phase != nil,
                         centered: true
                     )
                     if job.canStop {
@@ -1198,10 +1244,15 @@ struct LAAStudioTabChrome: View {
     let reload: () -> Void
 
     @Environment(\.laaDesktop) private var desktop
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Namespace private var highlight
     @State private var hovered: LAAStudioHomeView.Section?
+
+    nonisolated static func showsHeaderActions(behindSettingsCard: Bool) -> Bool {
+        !behindSettingsCard
+    }
 
     private var hitHeight: CGFloat {
         desktop ? LAAControl.Mac.hitArea * LAAType.platformScale : LAAControl.IPhone.hitArea
@@ -1214,20 +1265,22 @@ struct LAAStudioTabChrome: View {
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
             LAATabHeaderRow(title: LAACopy.tabTitle(.studio), identifier: "laa.assets.title") {
-                HStack(spacing: LAAButtonMetrics.clusterSpacing) {
-                    if section == .drive && showsDriveLayoutToggle, let onToggleDriveLayout {
-                        LAAChromeIconButton(
-                            systemName: driveIsGrid ? "list.bullet" : "square.grid.2x2",
-                            label: driveIsGrid ? "List View" : "Grid View",
-                            identifier: "laa.drive.layout",
-                            action: onToggleDriveLayout
-                        )
+                if Self.showsHeaderActions(behindSettingsCard: behindSettingsCard) {
+                    HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                        if section == .drive && showsDriveLayoutToggle, let onToggleDriveLayout {
+                            LAAChromeIconButton(
+                                systemName: driveIsGrid ? "list.bullet" : "square.grid.2x2",
+                                label: driveIsGrid ? "List View" : "Grid View",
+                                identifier: "laa.drive.layout",
+                                action: onToggleDriveLayout
+                            )
+                        }
+                        LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.Studio.refresh,
+                                            identifier: "laa.studio.refresh", action: reload)
+                            .disabled(!canReload)
                     }
-                    LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.Studio.refresh,
-                                        identifier: "laa.studio.refresh", action: reload)
-                        .disabled(!canReload)
+                    .fixedSize()
                 }
-                .fixedSize()
             }
             sectionSelector
         }

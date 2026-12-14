@@ -141,6 +141,7 @@ struct LAAStudioCreateView: View {
                 if let error { Text(verbatim: error).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
             }.padding(LAASpacing.horizontal).laaPageWidth()
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(LAAColor.background.ignoresSafeArea())
         .tint(LAAColor.link)
         .modifier(LAAStudioRequestNavigation(embedded: embedded, cancel: { dismiss() }))
@@ -238,9 +239,10 @@ struct LAAStudioCreateView: View {
                 .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
                 .padding(.horizontal, LAASpacing.x3)
                 .frame(minHeight: 36)
-                .contentShape(Capsule())
                 // laa-design:allow pill Interactive Liquid Glass kind chip follows OS glass capsule geometry.
                 .laaInteractiveGlass(in: Capsule(), interactive: true, tinted: selected)
+                .frame(minHeight: LAAControl.IPhone.hitArea)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(editingBlocked)

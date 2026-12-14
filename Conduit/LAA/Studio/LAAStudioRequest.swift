@@ -81,7 +81,17 @@ enum LAAStudioActionGuard {
 }
 
 struct LAAStudioRequestView: View {
+    private struct RequestPollKey: Equatable {
+        let recordID: String
+        let bridgeRevision: Int
+        let canLoad: Bool
+    }
+
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaDesktop) private var desktop
     @State private var record: LAAStudioRecord
     @State private var pending: LAAStudioPendingAction?
     @State private var unchangedChecks = 0
@@ -94,6 +104,40 @@ struct LAAStudioRequestView: View {
     private let atelierBlocked: Bool
     private let onAtelierRevision: (LAAStudioRecord) -> Void
     private var device: String { bridge.deviceID ?? "fixture" }
+
+    nonisolated static func shouldLoad(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        tabActive: Bool,
+        fixtureActive: Bool = false
+    ) -> Bool {
+        guard tabActive else { return false }
+        if fixtureActive { return true }
+        return LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive
+        )
+    }
+
+    nonisolated static func shouldPoll(
+        recordActive: Bool,
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        tabActive: Bool,
+        fixtureActive: Bool = false
+    ) -> Bool {
+        recordActive && shouldLoad(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive,
+            fixtureActive: fixtureActive
+        )
+    }
     init(initial: LAAStudioRecord, initialProject: LAAStudioProject?, snapshot: LAAStudioSnapshot,
          atelierBlocked: Bool, onAtelierRevision: @escaping (LAAStudioRecord) -> Void) {
         _record = State(initialValue: initial)
@@ -103,6 +147,23 @@ struct LAAStudioRequestView: View {
         self.onAtelierRevision = onAtelierRevision
     }
     var body: some View {
+        #if DEBUG
+        let fixtureActive = LAAStudioData.snapshotFixture != nil
+        #else
+        let fixtureActive = false
+        #endif
+        let canLoad = Self.shouldLoad(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: desktop,
+            tabActive: tabActive,
+            fixtureActive: fixtureActive
+        )
+        let pollKey = RequestPollKey(
+            recordID: record.id,
+            bridgeRevision: bridge.revision,
+            canLoad: canLoad
+        )
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.x6) {
                 Text(verbatim: LAAStudioPresentation.title(for: record, project: project))
@@ -173,6 +234,7 @@ struct LAAStudioRequestView: View {
                 if record.canRequestAgain { revisionAction }
             }.padding(LAASpacing.horizontal).laaPageWidth()
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(LAAColor.background.ignoresSafeArea()).navigationTitle(Text(verbatim: LAACopy.Studio.requestDetail))
         .tint(LAAColor.link)
         .navigationBarTitleDisplayMode(.inline)
@@ -180,11 +242,13 @@ struct LAAStudioRequestView: View {
             Button(LAACopy.Studio.stop, role: .destructive) { Task { await perform(.init(action: "stop", id: record.id)) } }
             Button(LAACopy.Studio.cancel, role: .cancel) { }
         }
-        .task(id: record.id) {
+        .task(id: pollKey) {
             pending = LAAStudioActionGuard.load(device: device, id: record.id)
+            guard pollKey.canLoad else { return }
             await refresh()
-            if let snapshot = try? await LAAStudioData.snapshot(bridge) {
-                project = snapshot.projects.first { $0.id == record.request.projectId }
+            if project == nil || project?.id != record.request.projectId,
+               let latestSnapshot = try? await LAAStudioData.snapshot(bridge) {
+                project = latestSnapshot.projects.first { $0.id == record.request.projectId }
             }
             while !Task.isCancelled && record.active {
                 do { try await Task.sleep(for: .seconds(3)) } catch { break }
