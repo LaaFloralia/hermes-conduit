@@ -81,6 +81,8 @@ struct LAADriveBrowserView: View {
     @State private var resolutionTask: Task<Void, Never>?
     @State private var consumedDeepLinkToken: UInt64 = 0
     @FocusState private var searchFocused: Bool
+    @FocusState private var listFocused: Bool
+    @State private var keyboardFocusedID: String?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var dropTargeted = false
     @State private var droppedFile: DroppedFile?
@@ -147,8 +149,11 @@ struct LAADriveBrowserView: View {
     }
 
     private var browser: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x4) {
-            searchField
+        let taxonomy = taxonomyResult
+        let partitioned = LAADriveDesktopNavigation.partition(taxonomy.visible, isGrid: layout == .grid)
+        let orderedIDs = partitioned.ordered.map(\.id)
+        return VStack(alignment: .leading, spacing: LAASpacing.x4) {
+            searchField(firstItemID: orderedIDs.first)
             driveControlsRow
             if folders.isEmpty && search.isEmpty && bucket != .all {
                 Text(verbatim: bucket.caption)
@@ -168,10 +173,20 @@ struct LAADriveBrowserView: View {
             if folders.isEmpty && search.isEmpty {
                 studioLibraryShortcuts
             }
-            results
-            if taxonomyResult.hiddenSystemCount > 0 && !showSystemFolders {
+            VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                results(partitioned)
+            }
+            .modifier(LAADriveDesktopKeyboardModifier(
+                enabled: desktop,
+                focused: $listFocused,
+                searchFocused: searchFocused,
+                onUp: { stepKeyboardSelection(by: -1, orderedIDs: orderedIDs) },
+                onDown: { stepKeyboardSelection(by: 1, orderedIDs: orderedIDs) },
+                onReturn: { handleReturnKey(orderedItems: partitioned.ordered) }
+            ))
+            if taxonomy.hiddenSystemCount > 0 && !showSystemFolders {
                 HStack(spacing: LAASpace.s8) {
-                    Text(verbatim: "システム・バックアップ \(taxonomyResult.hiddenSystemCount)件を非表示")
+                    Text(verbatim: "システム・バックアップ \(taxonomy.hiddenSystemCount)件を非表示")
                         .laaTextStyle(.note)
                         .foregroundStyle(LAAColor.secondaryText)
                     Spacer(minLength: 0)
@@ -190,6 +205,9 @@ struct LAADriveBrowserView: View {
             }
         }
         .tint(LAAColor.link)
+        .modifier(LAADriveDesktopEscapeModifier(enabled: desktop) {
+            handleEscapeKey()
+        })
         .refreshable { await reload(key, debounce: false) }
         .task(id: preferenceKey) {
             layout = Layout(rawValue: UserDefaults.standard.string(forKey: preferenceKey + ".layout") ?? "") ?? (desktop ? .list : .grid)
@@ -220,6 +238,7 @@ struct LAADriveBrowserView: View {
             section = .my
             fileType = .all
             availableKinds = []
+            keyboardFocusedID = nil
         }
         .onChange(of: account) { _, _ in
             search = ""
@@ -227,6 +246,7 @@ struct LAADriveBrowserView: View {
             fileType = .all
             availableKinds = []
             navigationError = nil
+            keyboardFocusedID = nil
             cancelResolution()
             if deepLinkToken != consumedDeepLinkToken, let deepLinkTrail {
                 folders = deepLinkTrail
@@ -241,6 +261,7 @@ struct LAADriveBrowserView: View {
             search = ""
             folders = deepLinkTrail
             navigationError = nil
+            keyboardFocusedID = nil
             consumedDeepLinkToken = deepLinkToken
         }
         .onChange(of: key) { previous, current in
@@ -248,6 +269,17 @@ struct LAADriveBrowserView: View {
             if previous.account != current.account || previous.folderID != current.folderID || previous.section != current.section {
                 fileType = .all
                 availableKinds = []
+                keyboardFocusedID = nil
+            }
+        }
+        .onChange(of: orderedIDs) { _, ids in
+            guard desktop else { return }
+            let reconciled = LAADriveDesktopNavigation.reconcileFocus(
+                currentKeyboardID: keyboardFocusedID,
+                orderedIDs: ids
+            )
+            if keyboardFocusedID != reconciled {
+                keyboardFocusedID = reconciled
             }
         }
         .onChange(of: controller.items) { _, items in
@@ -273,7 +305,7 @@ struct LAADriveBrowserView: View {
             focusSearch: { searchFocused = true },
             canReload: !waiting && !controller.loading,
             reload: { Task { await reload(key, debounce: false) } }
-        ))
+        ), enabled: droppedFile == nil)
     }
 
     /// Compact dropdown bar for dynamic Drive selection + category filter + Drive menu,
@@ -438,13 +470,7 @@ struct LAADriveBrowserView: View {
     private var folderBreadcrumb: some View {
         HStack(spacing: LAASpacing.x1) {
             Button {
-                dismissSearchFocus()
-                if !folders.isEmpty {
-                    folders.removeLast()
-                } else {
-                    section = .my
-                }
-                search = ""
+                navigateBack()
             } label: {
                 Image(systemName: "arrow.left")
                     .font(.system(size: LAAIconSize.inline, weight: .semibold))
@@ -517,7 +543,7 @@ struct LAADriveBrowserView: View {
         }
     }
 
-    private var searchField: some View {
+    private func searchField(firstItemID: String?) -> some View {
         LAASearchField(
             placeholder: LAACopy.chatsSearch,
             text: $search,
@@ -526,6 +552,24 @@ struct LAADriveBrowserView: View {
             showsDismissWhenFocused: true
         )
         .laaTabBarKeepsVisibleDuringKeyboard(searchFocused)
+        .modifier(LAADriveDesktopSearchKeysModifier(
+            enabled: desktop,
+            onEscape: {
+                if !search.isEmpty {
+                    search = ""
+                }
+                dismissSearchFocus()
+                listFocused = true
+                return .handled
+            },
+            onDownArrow: {
+                guard let firstItemID else { return .ignored }
+                dismissSearchFocus()
+                keyboardFocusedID = firstItemID
+                listFocused = true
+                return .handled
+            }
+        ))
     }
 
     private var fileMenu: some View {
@@ -556,7 +600,7 @@ struct LAADriveBrowserView: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
-    @ViewBuilder private var results: some View {
+    @ViewBuilder private func results(_ partitioned: LAADriveDesktopNavigation.PartitionedItems) -> some View {
         if (waiting || displayedKey != key || controller.loading) && controller.items.isEmpty {
             LAALoadingDots()
         } else {
@@ -574,14 +618,16 @@ struct LAADriveBrowserView: View {
             if controller.incompleteSearch == true {
                 Text(verbatim: "表示は一部のみです。検索語を絞ってもう一度お試しください。").laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
             }
-            rows(visibleItems.filter { $0.item.isFolder })
+            rows(partitioned.folders)
             if layout == .grid {
-                LazyVGrid(columns: columns, spacing: LAASpacing.x4) {
-                    ForEach(visibleItems.filter { !$0.item.isFolder && ($0.item.isImage || $0.item.isMedia) }) { cell($0, grid: true) }
+                if !partitioned.gridMedia.isEmpty {
+                    LazyVGrid(columns: columns, spacing: LAASpacing.x4) {
+                        ForEach(partitioned.gridMedia) { cell($0, grid: true) }
+                    }
                 }
-                rows(visibleItems.filter { !$0.item.isFolder && !$0.item.isImage && !$0.item.isMedia })
+                rows(partitioned.listFiles)
             } else {
-                rows(visibleItems.filter { !$0.item.isFolder })
+                rows(partitioned.listFiles)
             }
             if controller.cursor != nil && controller.error == nil {
                 Button("More") { Task { await controller.loadMore(using: load) } }
@@ -601,9 +647,16 @@ struct LAADriveBrowserView: View {
     }
 
     @ViewBuilder private func cell(_ entry: LAADriveListingItem, grid: Bool) -> some View {
-        let selected = Self.isSelected(selectedID: selectedID, entryID: entry.id, account: account)
+        let openSelected = Self.isSelected(selectedID: selectedID, entryID: entry.id, account: account)
+        let highlighted = LAADriveDesktopNavigation.isHighlighted(
+            entryID: entry.id,
+            keyboardFocusedID: desktop ? keyboardFocusedID : nil,
+            selectedID: selectedID,
+            account: account
+        )
         Button { select(entry) } label: {
             if grid {
+                let cardShape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
                 VStack(alignment: .leading, spacing: LAASpacing.x2) {
                     thumbnail(entry).aspectRatio(4.0 / 3, contentMode: .fit)
                         .overlay(alignment: .bottomTrailing) {
@@ -615,6 +668,13 @@ struct LAADriveBrowserView: View {
                         }
                     Text(verbatim: entry.item.name).laaTextStyle(.body).fontWeight(.medium).foregroundStyle(LAAColor.text)
                         .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(desktop ? LAASpace.s4 : 0)
+                .background(highlighted ? LAAColor.selectionFill : .clear, in: cardShape)
+                .overlay {
+                    if desktop && highlighted {
+                        cardShape.strokeBorder(LAAColor.link, lineWidth: LAAStroke.rule)
+                    }
                 }
             } else {
                 let canvas = desktop ? LAACanvas.mac : .iphone
@@ -629,7 +689,7 @@ struct LAADriveBrowserView: View {
                     }
                 }
                 .frame(minHeight: canvas.rowMinHeight)
-                .background(selected ? LAAColor.selectionFill : .clear)
+                .background(highlighted ? LAAColor.selectionFill : .clear)
                 .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
                 .contentShape(Rectangle())
             }
@@ -637,7 +697,7 @@ struct LAADriveBrowserView: View {
         .buttonStyle(LAAListRowStyle()).disabled(resolvingID != nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: entry.item.name)).accessibilityValue(Text(verbatim: kind(entry)))
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits(highlighted || openSelected ? .isSelected : [])
         .accessibilityIdentifier("laa.drive.browser.item.\(entry.id)")
         .contextMenu {
             if let url = entry.safeWebViewURL {
@@ -709,6 +769,71 @@ struct LAADriveBrowserView: View {
         }
     }
 
+    private func navigateBack() {
+        dismissSearchFocus()
+        keyboardFocusedID = nil
+        if !folders.isEmpty {
+            folders.removeLast()
+        } else {
+            section = .my
+        }
+        search = ""
+        if desktop { listFocused = true }
+    }
+
+    private func stepKeyboardSelection(by delta: Int, orderedIDs: [String]) -> KeyPress.Result {
+        guard !searchFocused else { return .ignored }
+        guard let next = LAADriveDesktopNavigation.step(
+            currentKeyboardID: keyboardFocusedID,
+            selectedID: selectedID,
+            account: account,
+            orderedIDs: orderedIDs,
+            delta: delta
+        ) else { return .ignored }
+        keyboardFocusedID = next
+        return .handled
+    }
+
+    private func handleReturnKey(orderedItems: [LAADriveListingItem]) -> KeyPress.Result {
+        guard !searchFocused, resolvingID == nil else { return .ignored }
+        guard let action = LAADriveDesktopNavigation.returnAction(
+            currentKeyboardID: keyboardFocusedID,
+            selectedID: selectedID,
+            account: account,
+            orderedIDs: orderedItems.map(\.id)
+        ) else { return .ignored }
+        switch action {
+        case .open(let id):
+            guard let target = orderedItems.first(where: { $0.id == id }) else { return .ignored }
+            select(target)
+            return .handled
+        case .highlight(let id):
+            keyboardFocusedID = id
+            return .handled
+        }
+    }
+
+    private func handleEscapeKey() -> KeyPress.Result {
+        guard let action = LAADriveDesktopNavigation.escapeAction(
+            searchFocused: searchFocused,
+            searchText: search,
+            keyboardFocusedID: keyboardFocusedID,
+            hasFolderTrail: !folders.isEmpty,
+            sectionIsMy: section == .my
+        ) else { return .ignored }
+        switch action {
+        case .dismissSearch(let clearText):
+            if clearText { search = "" }
+            dismissSearchFocus()
+            listFocused = true
+        case .clearKeyboardFocus:
+            keyboardFocusedID = nil
+        case .navigateUp:
+            navigateBack()
+        }
+        return .handled
+    }
+
     private func navigateOrOpen(_ entry: LAADriveListingItem) {
         dismissSearchFocus()
         if entry.item.isFolder {
@@ -716,9 +841,15 @@ struct LAADriveBrowserView: View {
                 navigationError = AppLocalization.string("This folder is already in the current path.")
                 return
             }
+            keyboardFocusedID = nil
             folders.append(entry)
             search = ""
+            if desktop { listFocused = true }
         } else {
+            if desktop {
+                keyboardFocusedID = entry.id
+                listFocused = true
+            }
             var images = visibleItems.map(\.item).filter { entry.item.isMedia ? $0.isMedia : $0.isImage }
             if entry.item.isImage && !images.contains(where: { $0.id == entry.id }) { images.append(entry.item) }
             open(entry, images)
@@ -810,6 +941,232 @@ struct LAADriveBrowserView: View {
         } catch is CancellationError {
             if key == requested { waiting = false }
         } catch { waiting = false }
+    }
+}
+
+/// Pure visual ordering and keyboard-navigation logic for Mac Drive browser.
+/// Keeps keyboard traversal aligned with rendered folder/grid/list sections,
+/// supports ↑/↓ highlight stepping, Return activation, and layered Escape
+/// (search dismissal → focus clear → parent folder navigation).
+enum LAADriveDesktopNavigation {
+    enum ReturnAction: Equatable, Sendable {
+        case open(String)
+        case highlight(String)
+    }
+
+    enum EscapeAction: Equatable, Sendable {
+        case dismissSearch(clearText: Bool)
+        case clearKeyboardFocus
+        case navigateUp
+    }
+
+    struct PartitionedItems {
+        let folders: [LAADriveListingItem]
+        let gridMedia: [LAADriveListingItem]
+        let listFiles: [LAADriveListingItem]
+        let ordered: [LAADriveListingItem]
+    }
+
+    static func partition(_ items: [LAADriveListingItem], isGrid: Bool) -> PartitionedItems {
+        var seen = Set<String>()
+        let unique = items.filter { seen.insert($0.id).inserted }
+        let folders = unique.filter { $0.item.isFolder }
+        if isGrid {
+            let gridMedia = unique.filter { !$0.item.isFolder && ($0.item.isImage || $0.item.isMedia) }
+            let listFiles = unique.filter { !$0.item.isFolder && !$0.item.isImage && !$0.item.isMedia }
+            return PartitionedItems(
+                folders: folders,
+                gridMedia: gridMedia,
+                listFiles: listFiles,
+                ordered: folders + gridMedia + listFiles
+            )
+        } else {
+            let listFiles = unique.filter { !$0.item.isFolder }
+            return PartitionedItems(
+                folders: folders,
+                gridMedia: [],
+                listFiles: listFiles,
+                ordered: folders + listFiles
+            )
+        }
+    }
+
+    static func deduplicated(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        result.reserveCapacity(ids.count)
+        for id in ids where seen.insert(id).inserted {
+            result.append(id)
+        }
+        return result
+    }
+
+    /// Reconciles `keyboardFocusedID` against currently visible item IDs.
+    static func reconcileFocus(currentKeyboardID: String?, orderedIDs: [String]) -> String? {
+        guard let currentKeyboardID, deduplicated(orderedIDs).contains(currentKeyboardID) else {
+            return nil
+        }
+        return currentKeyboardID
+    }
+
+    /// Returns the active highlighted entry ID: explicit keyboard focus takes
+    /// precedence, falling back to the open `selectedID` when visible.
+    static func activeHighlightID(
+        keyboardFocusedID: String?,
+        selectedID: String?,
+        account: LAADriveAccountID,
+        orderedIDs: [String]
+    ) -> String? {
+        let unique = deduplicated(orderedIDs)
+        if let keyboardFocusedID, unique.contains(keyboardFocusedID) {
+            return keyboardFocusedID
+        }
+        if let selectedID {
+            return unique.first {
+                LAADriveBrowserView.isSelected(selectedID: selectedID, entryID: $0, account: account)
+            }
+        }
+        return nil
+    }
+
+    /// Steps ↑ (`delta: -1`) or ↓ (`delta: 1`) through `orderedIDs`, anchoring
+    /// from `keyboardFocusedID` or the currently opened `selectedID`.
+    static func step(
+        currentKeyboardID: String?,
+        selectedID: String?,
+        account: LAADriveAccountID,
+        orderedIDs: [String],
+        delta: Int
+    ) -> String? {
+        let unique = deduplicated(orderedIDs)
+        guard !unique.isEmpty else { return nil }
+        let anchor = activeHighlightID(
+            keyboardFocusedID: currentKeyboardID,
+            selectedID: selectedID,
+            account: account,
+            orderedIDs: unique
+        )
+        let index = anchor.flatMap { unique.firstIndex(of: $0) }
+        guard let next = LAAWorkDesktopList.next(current: index, count: unique.count, delta: delta) else {
+            return nil
+        }
+        return unique[next]
+    }
+
+    /// Determines Return key behavior: activates the highlighted entry, or
+    /// highlights the first entry when none is active yet.
+    static func returnAction(
+        currentKeyboardID: String?,
+        selectedID: String?,
+        account: LAADriveAccountID,
+        orderedIDs: [String]
+    ) -> ReturnAction? {
+        let unique = deduplicated(orderedIDs)
+        guard !unique.isEmpty else { return nil }
+        if let active = activeHighlightID(
+            keyboardFocusedID: currentKeyboardID,
+            selectedID: selectedID,
+            account: account,
+            orderedIDs: unique
+        ) {
+            return .open(active)
+        }
+        return unique.first.map(ReturnAction.highlight)
+    }
+
+    /// Determines Escape key behavior in priority order:
+    /// 1) dismiss search focus (clearing query when non-empty),
+    /// 2) clear keyboard focus highlight,
+    /// 3) navigate up one folder or back to My Drive.
+    static func escapeAction(
+        searchFocused: Bool,
+        searchText: String,
+        keyboardFocusedID: String?,
+        hasFolderTrail: Bool,
+        sectionIsMy: Bool
+    ) -> EscapeAction? {
+        if searchFocused {
+            return .dismissSearch(clearText: !searchText.isEmpty)
+        }
+        if keyboardFocusedID != nil {
+            return .clearKeyboardFocus
+        }
+        if hasFolderTrail || !sectionIsMy {
+            return .navigateUp
+        }
+        return nil
+    }
+
+    /// Returns whether an entry row/card should render with the active highlight.
+    /// While keyboard navigation has an explicit cursor, only that entry highlights
+    /// so the Return target stays unambiguous; otherwise follows `selectedID`.
+    static func isHighlighted(
+        entryID: String,
+        keyboardFocusedID: String?,
+        selectedID: String?,
+        account: LAADriveAccountID
+    ) -> Bool {
+        if let keyboardFocusedID, !keyboardFocusedID.isEmpty {
+            return keyboardFocusedID == entryID
+        }
+        return LAADriveBrowserView.isSelected(selectedID: selectedID, entryID: entryID, account: account)
+    }
+}
+
+private struct LAADriveDesktopKeyboardModifier: ViewModifier {
+    let enabled: Bool
+    let focused: FocusState<Bool>.Binding
+    let searchFocused: Bool
+    let onUp: () -> KeyPress.Result
+    let onDown: () -> KeyPress.Result
+    let onReturn: () -> KeyPress.Result
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .focusable()
+                .focusEffectDisabled()
+                .focused(focused)
+                .onAppear {
+                    if !searchFocused {
+                        focused.wrappedValue = true
+                    }
+                }
+                .onKeyPress(.upArrow, action: onUp)
+                .onKeyPress(.downArrow, action: onDown)
+                .onKeyPress(.return, action: onReturn)
+        } else {
+            content
+        }
+    }
+}
+
+private struct LAADriveDesktopEscapeModifier: ViewModifier {
+    let enabled: Bool
+    let onEscape: () -> KeyPress.Result
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onKeyPress(.escape, action: onEscape)
+        } else {
+            content
+        }
+    }
+}
+
+private struct LAADriveDesktopSearchKeysModifier: ViewModifier {
+    let enabled: Bool
+    let onEscape: () -> KeyPress.Result
+    let onDownArrow: () -> KeyPress.Result
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .onKeyPress(.escape, action: onEscape)
+                .onKeyPress(.downArrow, action: onDownArrow)
+        } else {
+            content
+        }
     }
 }
 

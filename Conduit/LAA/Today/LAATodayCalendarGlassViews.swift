@@ -1318,8 +1318,18 @@ struct LAATodayDayTimelineView: View {
 
     @Environment(\.laaPalette) private var palette
     @Environment(\.laaDesktop) private var desktop
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @ScaledMetric(relativeTo: .footnote) private var scaledMinBlockHeight: CGFloat = 44
     @State private var measuredWidth: CGFloat = 0
+
+    nonisolated static func shouldTickTimeline(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool
+    ) -> Bool {
+        LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: isOnScreen, desktop: desktop)
+    }
 
     var body: some View {
         let metrics = LAATodayTimelineMetrics(desktop: desktop, scaledMinBlockHeight: scaledMinBlockHeight)
@@ -1431,62 +1441,89 @@ struct LAATodayDayTimelineView: View {
         }
     }
 
+    @ViewBuilder
     private func timelineGrid(plan: LAATodayTimelineLayout.DayPlan, metrics: LAATodayTimelineMetrics, canvasWidth: CGFloat) -> some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            let nowDate = LAATodayClock.now(fallback: context.date)
-            let nowMins = LAATodayTimelineLayout.nowMinutes(now: nowDate, on: day)
-
-            ZStack(alignment: .topLeading) {
-                LAATodayTimelineScrollAnchors(scale: plan.scale, prefix: "hour-")
-
-                LAATodayTimelineAxisLayer(
-                    scale: plan.scale,
+        if Self.shouldTickTimeline(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: desktop) {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                timelineGridCanvas(
+                    plan: plan,
                     metrics: metrics,
                     canvasWidth: canvasWidth,
-                    nowMinutes: nowMins
-                )
-
-                ForEach(plan.timed) { placed in
-                    let hFrame = placed.horizontalFrame(canvasWidth: Double(canvasWidth), columnGap: Double(metrics.columnGap))
-                    let blockWidth = CGFloat(hFrame.width)
-                    let blockHeight = CGFloat(placed.height)
-                    let blockPalette = LAATodayCalendarPalette.blockPalette(for: placed.event, in: calendars, palette: palette)
-                    let blockState = scheduleState(for: placed, nowMinutes: nowMins)
-                    let isSelected = selectedEventID == placed.event.id
-                    let calName = LAATodayCalendarPalette.calendarName(for: placed.event, in: calendars)
-
-                    LAATodayTimelineBlockView(
-                        title: placed.event.title,
-                        categoryName: calName,
-                        timeRange: placed.timeRangeLabel,
-                        blockPalette: blockPalette,
-                        state: blockState,
-                        isSelected: isSelected,
-                        isGoalLinked: false,
-                        hasCheckSlot: false,
-                        blockWidth: blockWidth,
-                        blockHeight: blockHeight,
-                        metrics: metrics,
-                        accessibilityIdentifier: "laa.calendar.event.\(placed.event.googleID ?? placed.event.id)",
-                        onSelect: { onSelect(placed.event) }
-                    )
-                    .offset(x: metrics.canvasOriginX + CGFloat(hFrame.x), y: CGFloat(placed.y))
-                }
-
-                LAATodayTimelineNowOverlay(
-                    scale: plan.scale,
-                    metrics: metrics,
-                    nowMinutes: nowMins
+                    nowDate: LAATodayClock.now(fallback: context.date)
                 )
             }
-            .frame(width: metrics.canvasOriginX + canvasWidth, height: CGFloat(plan.scale.totalHeight), alignment: .topLeading)
+        } else {
+            timelineGridCanvas(
+                plan: plan,
+                metrics: metrics,
+                canvasWidth: canvasWidth,
+                nowDate: LAATodayClock.now()
+            )
         }
     }
 
-    private func scheduleState(for placed: LAATodayTimelineLayout.PlacedEvent, nowMinutes: Double?) -> LAATodayTimelineBlockState {
+    private func timelineGridCanvas(
+        plan: LAATodayTimelineLayout.DayPlan,
+        metrics: LAATodayTimelineMetrics,
+        canvasWidth: CGFloat,
+        nowDate: Date
+    ) -> some View {
+        let nowMins = LAATodayTimelineLayout.nowMinutes(now: nowDate, on: day)
+
+        return ZStack(alignment: .topLeading) {
+            LAATodayTimelineScrollAnchors(scale: plan.scale, prefix: "hour-")
+
+            LAATodayTimelineAxisLayer(
+                scale: plan.scale,
+                metrics: metrics,
+                canvasWidth: canvasWidth,
+                nowMinutes: nowMins
+            )
+
+            ForEach(plan.timed) { placed in
+                let hFrame = placed.horizontalFrame(canvasWidth: Double(canvasWidth), columnGap: Double(metrics.columnGap))
+                let blockWidth = CGFloat(hFrame.width)
+                let blockHeight = CGFloat(placed.height)
+                let blockPalette = LAATodayCalendarPalette.blockPalette(for: placed.event, in: calendars, palette: palette)
+                let blockState = scheduleState(for: placed, nowMinutes: nowMins, nowDate: nowDate)
+                let isSelected = selectedEventID == placed.event.id
+                let calName = LAATodayCalendarPalette.calendarName(for: placed.event, in: calendars)
+
+                LAATodayTimelineBlockView(
+                    title: placed.event.title,
+                    categoryName: calName,
+                    timeRange: placed.timeRangeLabel,
+                    blockPalette: blockPalette,
+                    state: blockState,
+                    isSelected: isSelected,
+                    isGoalLinked: false,
+                    hasCheckSlot: false,
+                    blockWidth: blockWidth,
+                    blockHeight: blockHeight,
+                    metrics: metrics,
+                    accessibilityIdentifier: "laa.calendar.event.\(placed.event.googleID ?? placed.event.id)",
+                    onSelect: { onSelect(placed.event) }
+                )
+                .offset(x: metrics.canvasOriginX + CGFloat(hFrame.x), y: CGFloat(placed.y))
+            }
+
+            LAATodayTimelineNowOverlay(
+                scale: plan.scale,
+                metrics: metrics,
+                nowMinutes: nowMins
+            )
+        }
+        .frame(width: metrics.canvasOriginX + canvasWidth, height: CGFloat(plan.scale.totalHeight), alignment: .topLeading)
+    }
+
+    private func scheduleState(
+        for placed: LAATodayTimelineLayout.PlacedEvent,
+        nowMinutes: Double?,
+        nowDate: Date
+    ) -> LAATodayTimelineBlockState {
         let cal = Calendar.current
         let dayStart = cal.startOfDay(for: day)
-        let todayStart = cal.startOfDay(for: LAATodayClock.now())
+        let todayStart = cal.startOfDay(for: nowDate)
         if dayStart < todayStart {
             return .past
         }

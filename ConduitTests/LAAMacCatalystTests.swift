@@ -1575,5 +1575,228 @@ final class LAAMacCatalystTests: XCTestCase {
             ["g_overdue", "g_short", "g_any", "g_done"]
         )
     }
+
+    func testAllStaffFollowupDesktopSelectionHandlesReconcileEscapeSteppingAndDetailConsistency() {
+        // Initial reconcile selects first visible item; valid selection is retained.
+        XCTAssertEqual(
+            LAAAllStaffFollowupDesktopSelection.reconcile(
+                current: nil,
+                navigableIDs: ["req-1", "req-2", "req-3"],
+                userCleared: false
+            ),
+            "req-1"
+        )
+        XCTAssertEqual(
+            LAAAllStaffFollowupDesktopSelection.reconcile(
+                current: "req-2",
+                navigableIDs: ["req-1", "req-2", "req-3"],
+                userCleared: false
+            ),
+            "req-2"
+        )
+        // Explicit Escape stays cleared across store refreshes until user selects or changes tab.
+        XCTAssertNil(
+            LAAAllStaffFollowupDesktopSelection.reconcile(
+                current: nil,
+                navigableIDs: ["req-1", "req-2"],
+                userCleared: true
+            )
+        )
+        // Closing/removing the selected item advances to the next available visible item, or nil if empty.
+        XCTAssertEqual(
+            LAAAllStaffFollowupDesktopSelection.reconcile(
+                current: "req-closed",
+                navigableIDs: ["req-2", "req-3"],
+                userCleared: false
+            ),
+            "req-2"
+        )
+        XCTAssertNil(
+            LAAAllStaffFollowupDesktopSelection.reconcile(
+                current: "req-last",
+                navigableIDs: [],
+                userCleared: false
+            )
+        )
+        // Up/Down stepping deduplicates, starts from first (Down) or last (Up) after Escape, and clamps at bounds.
+        XCTAssertEqual(
+            LAAAllStaffFollowupDesktopSelection.step(current: nil, navigableIDs: ["req-1", "req-1", "req-2", "req-3"], delta: 1),
+            "req-1"
+        )
+        XCTAssertEqual(
+            LAAAllStaffFollowupDesktopSelection.step(current: nil, navigableIDs: ["req-1", "req-2", "req-3"], delta: -1),
+            "req-3"
+        )
+        XCTAssertEqual(
+            LAAAllStaffFollowupDesktopSelection.step(current: "req-1", navigableIDs: ["req-1", "req-1", "req-2", "req-3"], delta: 1),
+            "req-2"
+        )
+        XCTAssertEqual(
+            LAAAllStaffFollowupDesktopSelection.step(current: "req-1", navigableIDs: ["req-1", "req-2"], delta: -1),
+            "req-1"
+        )
+        XCTAssertEqual(
+            LAAAllStaffFollowupDesktopSelection.step(current: "req-3", navigableIDs: ["req-1", "req-2", "req-3"], delta: 1),
+            "req-3"
+        )
+        XCTAssertNil(
+            LAAAllStaffFollowupDesktopSelection.step(current: nil, navigableIDs: [], delta: 1)
+        )
+        // Return re-opens the first visible item only when selection was cleared.
+        XCTAssertEqual(
+            LAAAllStaffFollowupDesktopSelection.returnSelection(current: nil, navigableIDs: ["req-1", "req-2"]),
+            "req-1"
+        )
+        XCTAssertNil(
+            LAAAllStaffFollowupDesktopSelection.returnSelection(current: "req-2", navigableIDs: ["req-1", "req-2"])
+        )
+        XCTAssertNil(
+            LAAAllStaffFollowupDesktopSelection.returnSelection(current: nil, navigableIDs: [])
+        )
+        // Detail resolution strictly requires membership in the active tab's visible rows.
+        XCTAssertEqual(
+            LAAAllStaffFollowupDesktopSelection.resolvedDetailID(current: "req-2", navigableIDs: ["req-1", "req-2"]),
+            "req-2"
+        )
+        XCTAssertNil(
+            LAAAllStaffFollowupDesktopSelection.resolvedDetailID(current: "req-other-tab", navigableIDs: ["req-1", "req-2"])
+        )
+        XCTAssertNotEqual(
+            LAAAllStaffFollowupDesktopSelection.rowScrollID("req-1"),
+            LAAAllStaffFollowupDesktopSelection.rowScrollID("req-2")
+        )
+    }
+
+    func testDriveDesktopNavigationPartitionsOrdersStepsReturnsAndEscapes() throws {
+        func makeEntry(id: String, name: String, mimeType: String, kind: String) throws -> LAADriveListingItem {
+            let json = """
+            {
+              "id": "\(id)",
+              "name": "\(name)",
+              "mimeType": "\(mimeType)",
+              "kind": "\(kind)",
+              "size": 1024,
+              "modifiedAt": "2026-12-14T00:00:00Z"
+            }
+            """
+            return try JSONDecoder().decode(LAADriveListingItem.self, from: Data(json.utf8))
+        }
+
+        let doc = try makeEntry(id: "doc-1", name: "Spec.pdf", mimeType: "application/pdf", kind: "file")
+        let img = try makeEntry(id: "img-1", name: "Hero.png", mimeType: "image/png", kind: "image")
+        let folder = try makeEntry(id: "dir-1", name: "Brand", mimeType: "application/vnd.google-apps.folder", kind: "folder")
+        let vid = try makeEntry(id: "vid-1", name: "Cut.mp4", mimeType: "video/mp4", kind: "video")
+        let dupFolder = try makeEntry(id: "dir-1", name: "Brand", mimeType: "application/vnd.google-apps.folder", kind: "folder")
+
+        // Grid order matches rendered sections: folders -> media grid -> non-media files (deduplicated).
+        let grid = LAADriveDesktopNavigation.partition([doc, img, folder, vid, dupFolder], isGrid: true)
+        XCTAssertEqual(grid.folders.map(\.id), ["dir-1"])
+        XCTAssertEqual(grid.gridMedia.map(\.id), ["img-1", "vid-1"])
+        XCTAssertEqual(grid.listFiles.map(\.id), ["doc-1"])
+        XCTAssertEqual(grid.ordered.map(\.id), ["dir-1", "img-1", "vid-1", "doc-1"])
+
+        // List order matches rendered sections: folders -> all files in input order.
+        let list = LAADriveDesktopNavigation.partition([doc, img, folder, vid], isGrid: false)
+        XCTAssertEqual(list.folders.map(\.id), ["dir-1"])
+        XCTAssertTrue(list.gridMedia.isEmpty)
+        XCTAssertEqual(list.listFiles.map(\.id), ["doc-1", "img-1", "vid-1"])
+        XCTAssertEqual(list.ordered.map(\.id), ["dir-1", "doc-1", "img-1", "vid-1"])
+
+        let orderedIDs = list.ordered.map(\.id)
+
+        // Stepping starts from first (Down) or last (Up) when unanchored, or anchors from account-scoped selectedID.
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.step(currentKeyboardID: nil, selectedID: nil, account: .workspace, orderedIDs: orderedIDs, delta: 1),
+            "dir-1"
+        )
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.step(currentKeyboardID: nil, selectedID: nil, account: .workspace, orderedIDs: orderedIDs, delta: -1),
+            "vid-1"
+        )
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.step(currentKeyboardID: nil, selectedID: "workspace:doc-1", account: .workspace, orderedIDs: orderedIDs, delta: 1),
+            "img-1"
+        )
+        // Cross-account selectedID is ignored as anchor.
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.step(currentKeyboardID: nil, selectedID: "ultra:doc-1", account: .workspace, orderedIDs: orderedIDs, delta: 1),
+            "dir-1"
+        )
+        // Explicit keyboard cursor overrides selectedID and clamps cleanly at ends.
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.step(currentKeyboardID: "dir-1", selectedID: "workspace:img-1", account: .workspace, orderedIDs: orderedIDs, delta: -1),
+            "dir-1"
+        )
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.step(currentKeyboardID: "vid-1", selectedID: nil, account: .workspace, orderedIDs: orderedIDs, delta: 1),
+            "vid-1"
+        )
+        XCTAssertNil(
+            LAADriveDesktopNavigation.step(currentKeyboardID: nil, selectedID: nil, account: .workspace, orderedIDs: [], delta: 1)
+        )
+
+        // Return activates the highlighted entry, or highlights the first entry if nothing is focused/selected.
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.returnAction(currentKeyboardID: "dir-1", selectedID: nil, account: .workspace, orderedIDs: orderedIDs),
+            .open("dir-1")
+        )
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.returnAction(currentKeyboardID: nil, selectedID: "workspace:img-1", account: .workspace, orderedIDs: orderedIDs),
+            .open("img-1")
+        )
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.returnAction(currentKeyboardID: nil, selectedID: nil, account: .workspace, orderedIDs: orderedIDs),
+            .highlight("dir-1")
+        )
+        XCTAssertNil(
+            LAADriveDesktopNavigation.returnAction(currentKeyboardID: nil, selectedID: nil, account: .workspace, orderedIDs: [])
+        )
+
+        // Layered Escape priority: search -> keyboard focus -> parent folder/section -> nil.
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.escapeAction(searchFocused: true, searchText: "logo", keyboardFocusedID: "dir-1", hasFolderTrail: true, sectionIsMy: false),
+            .dismissSearch(clearText: true)
+        )
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.escapeAction(searchFocused: true, searchText: "", keyboardFocusedID: nil, hasFolderTrail: true, sectionIsMy: true),
+            .dismissSearch(clearText: false)
+        )
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.escapeAction(searchFocused: false, searchText: "", keyboardFocusedID: "dir-1", hasFolderTrail: true, sectionIsMy: true),
+            .clearKeyboardFocus
+        )
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.escapeAction(searchFocused: false, searchText: "", keyboardFocusedID: nil, hasFolderTrail: true, sectionIsMy: true),
+            .navigateUp
+        )
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.escapeAction(searchFocused: false, searchText: "", keyboardFocusedID: nil, hasFolderTrail: false, sectionIsMy: false),
+            .navigateUp
+        )
+        XCTAssertNil(
+            LAADriveDesktopNavigation.escapeAction(searchFocused: false, searchText: "", keyboardFocusedID: nil, hasFolderTrail: false, sectionIsMy: true)
+        )
+
+        // Highlight exclusivity and focus reconciliation.
+        XCTAssertTrue(LAADriveDesktopNavigation.isHighlighted(entryID: "dir-1", keyboardFocusedID: "dir-1", selectedID: "workspace:doc-1", account: .workspace))
+        XCTAssertFalse(LAADriveDesktopNavigation.isHighlighted(entryID: "doc-1", keyboardFocusedID: "dir-1", selectedID: "workspace:doc-1", account: .workspace))
+        XCTAssertTrue(LAADriveDesktopNavigation.isHighlighted(entryID: "doc-1", keyboardFocusedID: nil, selectedID: "workspace:doc-1", account: .workspace))
+        XCTAssertEqual(LAADriveDesktopNavigation.reconcileFocus(currentKeyboardID: "img-1", orderedIDs: orderedIDs), "img-1")
+        XCTAssertNil(LAADriveDesktopNavigation.reconcileFocus(currentKeyboardID: "gone", orderedIDs: orderedIDs))
+    }
+
+    func testDayTimelineTicksOnlyWhenOnScreenAndForeground() {
+        // Mac Catalyst: ticks when on-screen (active or unfocused side-by-side), pauses when off-screen or background.
+        XCTAssertTrue(LAATodayDayTimelineView.shouldTickTimeline(scenePhase: .active, isOnScreen: true, desktop: true))
+        XCTAssertTrue(LAATodayDayTimelineView.shouldTickTimeline(scenePhase: .inactive, isOnScreen: true, desktop: true))
+        XCTAssertFalse(LAATodayDayTimelineView.shouldTickTimeline(scenePhase: .active, isOnScreen: false, desktop: true))
+        XCTAssertFalse(LAATodayDayTimelineView.shouldTickTimeline(scenePhase: .inactive, isOnScreen: false, desktop: true))
+        XCTAssertFalse(LAATodayDayTimelineView.shouldTickTimeline(scenePhase: .background, isOnScreen: true, desktop: true))
+
+        // iPhone: ticks only when scenePhase is active.
+        XCTAssertTrue(LAATodayDayTimelineView.shouldTickTimeline(scenePhase: .active, isOnScreen: true, desktop: false))
+        XCTAssertFalse(LAATodayDayTimelineView.shouldTickTimeline(scenePhase: .inactive, isOnScreen: true, desktop: false))
+        XCTAssertFalse(LAATodayDayTimelineView.shouldTickTimeline(scenePhase: .background, isOnScreen: true, desktop: false))
+    }
 }
 #endif
