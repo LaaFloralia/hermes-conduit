@@ -35,8 +35,12 @@ schemes:
             - ComposerPasteTextViewTests
             - ComposerReturnKeyTests
             - LAAChatProjectTests
+            - LAAChatRuntimeTests
             - LAAChatsTests
             - LAADecisionDrivePreviewLoaderTests
+            - LAAModelEffortSelectionTests
+            - LAAStaffPlacementTests
+            - LAAStaffThinkingTests
             - LAATodayTimelineScrollAnchorTests
         - name: ConduitUITests
           selectedTests:
