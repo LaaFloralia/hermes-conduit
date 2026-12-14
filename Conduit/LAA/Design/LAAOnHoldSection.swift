@@ -10,15 +10,13 @@ enum LAAHeldServicesCopy {
 }
 
 /// Canonical held-service classification shared across Usage and Chat/Session
-/// model pickers (OpenCode, Refuseless — pending cancellation).
-/// Active ChatGPT Pro (`pi` / `codex`), Mac mini local (`pi-local`) and Colab
-/// (`pi-colab-llm`) Pi tiers are never classified as On Hold.
+/// model pickers (Claude Ultra, Claude API; OpenCode Go and Refuseless restored
+/// to active Usage on 2026-12-14).
 enum LAAOnHoldPolicy {
     /// Usage card provider IDs placed inside the bottom collapsed `On Hold` section.
     static let heldUsageProviders: Set<String> = [
-        "opencode-go",
+        "claude",
         "claude-api",
-        "refuseless",
     ]
 
     static func isHeldUsageProvider(_ provider: String) -> Bool {
@@ -26,56 +24,51 @@ enum LAAOnHoldPolicy {
     }
 
     /// True when a Chat or Session model choice belongs in the bottom collapsed
-    /// `On Hold` disclosure (OpenCode, Refuseless, or legacy non-Pi Codex).
+    /// `On Hold` disclosure (legacy non-Pi Codex or retired Refuseless routes).
+    /// OpenCode Go was restored from On Hold on 2026-12-14.
     static func isHeldModel(
         explicitFlag: Bool? = nil,
         provider: String?,
         model: String?,
         harness: LAAHarness? = nil
     ) -> Bool {
-        if let explicitFlag {
-            return explicitFlag
-        }
         let cleanProvider = (provider ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .replacingOccurrences(of: "custom:", with: "")
         let normalizedModel = model.map(LAAModelFilter.normalizeKey) ?? ""
 
-        // Active ChatGPT Pro (Pi), Mac mini local (regular + uncensored) & Colab Pi routes are never On Hold.
+        // Active ChatGPT Pro (Pi), Colab Pi, and restored OpenCode Go routes are never On Hold.
         if cleanProvider == "pi"
-            || cleanProvider == "pi-local"
-            || cleanProvider == "local"
+            || cleanProvider == "pi-opencode-go"
+            || cleanProvider == "opencode-go"
+            || cleanProvider == "dsh"
+            || cleanProvider == "laa-dsh"
             || cleanProvider == "laa-monet-uncensored"
             || cleanProvider == "pi-colab-llm"
             || normalizedModel.hasPrefix("laa-colab-open-llm")
             || normalizedModel.hasPrefix("colab-")
-            || normalizedModel.hasPrefix("qwen3-5:")
-            || normalizedModel.hasPrefix("qwen3-5-abliterated")
-            || normalizedModel.hasPrefix("local-qwen3-5") {
+            || normalizedModel == "deepseek-v4-1-flash"
+            || normalizedModel == "minimax-m4" {
             return false
         }
+        if let explicitFlag {
+            return explicitFlag
+        }
 
-        // Held providers: legacy direct codex, OpenCode Go, legacy Refuseless.
+        // Held providers: legacy direct codex, legacy Refuseless.
         if harness?.kind == .dshOrchestrator
             || [
                 "codex",
                 "openai-codex",
-                "pi-opencode-go",
-                "opencode-go",
-                "dsh",
-                "laa-dsh",
                 "pi-refuseless",
                 "dsh-refuseless",
             ].contains(cleanProvider) {
             return true
         }
 
-        // Chat `laa-pi` hosts both active (GPT Pro, Google, API, Colab) and held (OpenCode, Refuseless) models.
         if cleanProvider == "laa-pi" {
-            if normalizedModel == "deepseek-v4-1-flash"
-                || normalizedModel == "minimax-m4"
-                || normalizedModel.hasPrefix("kimi-k3-1-pro-abliterated")
+            if normalizedModel.hasPrefix("kimi-k3-1-pro-abliterated")
                 || normalizedModel.hasPrefix("deepseek-v4-1-flash-abliterated") {
                 return true
             }

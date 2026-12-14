@@ -118,6 +118,17 @@ usage-meters の `/widget` は `{id: "google-ai-ultra-others", kind: "benefits",
 - **Colab 標準メーターカード統一（`LAAColabCard`）**: 旧テキスト専用ボックスを廃止し、`LAAUsageProviderCard` + `LAAUsageWindowGrid`（`cpu` シンボル・接続状態バッジ・稼働中 GPU/モデル/アカウント表示）へ統一する。Ultra 1 / Ultra 2 の Colab 残量 CU（`provider.google-ai-ultra[<N>]-others.colab`）および Haru 月次枠（`provider.colab.status` の `monthCU` / `monthlyCapCU` から算出した残率%と使用量）を標準メーターバーで描画し、欠測・期限超過時は「未取得」と空トラックにする。
 - **5月前トークン遡及（`usage-meters`）**: Claude Desktop `local-agent-mode-sessions/.../.claude/projects/*.jsonl`（`audit.jsonl` 除外、グローバル `message.id` 重複排除）を取り込み、観測開始日を 2026-03-22 JST へ拡張した。OpenAI Admin API は 364 日上限に丸めて旧キャッシュを保持し、Web チャット（トークン数非公開）と未観測の 2025 年は推測しない。
 
+### 2026-12-14 仕様改定（Usage 6項目改修・Devin/Local LLM UI整理、社長 `req_77cfbe175a9a`）
+
+- **Liveタブの累計トークン非表示**: `LAATokenHeroCard` は `Tokens` タブのみへ移動し、`Live` タブでは累計トークン数および `/v1/usage/history` 自動更新を行わない。
+- **Pi Google を各 AI Ultra カード内へネスト表示**: 独立した `Pi Google` カードを廃止し、`usage-meters`（`usage-proxy.py`）および Bridge（`bridge/src/usage/proxy.mjs`）が各 `google-ai-pro-ultra[<N>]` 行へ `detail.piGoogle` を付与、Hortensia は各 `AI Ultra` / `AI Ultra 2` カード内に `LAAPiGoogleNestedSection` を表示する（旧 Bridge 互換のため `provider.pi-google.status` からのフォールバックも維持）。
+- **Colab カードの Haru 月次枠削除**: `LAAColabCard` から `Haru 月次枠`（`colab.haru`）および概算使用量注記を削除し、`Ultra 1 CU` / `Ultra 2 CU` メーターと接続状態・稼働ランタイム表示のみを残す。
+- **AI Ultra (Others) から Colab を非表示**: 専用の Colab カードと重複するため `LAAUsageCardModel.benefitRows` から `Colab` 行を削除（`provider.google-ai-ultra[<N>]-others.colab` 自体は `LAAColabCard` の `Ultra 1/2 CU` ソースとして継続供給）。
+- **OpenCode Go を On Hold からアクティブへ復活**: `usage-meters`（`codexbar-provider-settings.json`）・`LAAWidgetUsageBuilder.slots`・`LAAOnHoldPolicy` を更新し、`OpenCode` カードをアクティブ領域へ復帰。
+- **Refuseless をアクティブ Usage へ追加**: Bridge `USAGE_PROVIDERS` で `refuseless` を常時投影（APIキー未設定時は `availability: "unavailable", nullReason: "not_configured"`、残高捏造・無断課金ゼロ）、Hortensia に `Refuseless` カード（未設定時は「未設定 / APIキー未設定（設定後に残高を表示）」および請求画面リンク）を配置。
+- **Devin / Local LLM の UI 整理**: `usage-meters` で `devin` を `RETIRED_UPSTREAM` へ移し、Bridge `/v1/session-options` および Hortensia モデルピッカー（`LAAModelFilter.isHiddenByPolicy`）から Devin（`swe-*`）および Mac mini Local LLM（`pi-local` / `qwen3.5:*`）を除外（Colab Open-LLM は継続）。
+
+
 ## 5. 認証境界
 
 | 経路 | 方式 |

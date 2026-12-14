@@ -329,12 +329,13 @@ struct LAAUsageGroup: Identifiable {
         return links[id].flatMap(URL.init(string:))
     }
 
-    /// Where the owner checks an API balance by hand. Only Claude API
-    /// publishes a billing page; every other reading uses serviceURL.
+    /// Where the owner checks an API balance by hand.
     static func billingURL(for itemID: String) -> URL? {
         switch itemID {
         case "provider.claude-api.balance":
             return URL(string: "https://platform.claude.com/settings/billing")
+        case "provider.refuseless.balance":
+            return URL(string: "https://refuseless.com/console/billing")
         default:
             return nil
         }

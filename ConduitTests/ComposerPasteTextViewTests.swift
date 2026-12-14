@@ -805,7 +805,7 @@ final class ComposerPasteTextViewTests: XCTestCase {
             focusWriteStacks.append((value, stack))
         }
 
-        // Trigger the exact LAAChatProjectView send-lock transition: enabled true -> false.
+        // Trigger the exact composer send-lock transition: enabled true -> false.
         model.enabled = false
         host.view.setNeedsLayout()
         host.view.layoutIfNeeded()

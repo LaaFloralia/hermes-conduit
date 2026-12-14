@@ -42,23 +42,22 @@ enum LAAWidgetUsageBuilder {
         // ChatGPT Pro subscription (owner, 2026-12-12): restored to active Usage & Widget
         // alongside AI Ultra, reading weekly Pro quota via CodexBar OAuth.
         Slot(provider: "codex", name: chatGPTName, reading: .weeklyQuota, showsInWidget: true, isOnHold: false),
+        // OpenCode Go (owner, 2026-12-14): restored from On Hold to active Usage.
+        Slot(provider: "opencode-go", name: "OpenCode", reading: .weeklyQuota, showsInWidget: false, isOnHold: false),
         // The subscription's extras with a meter: the API development
-        // credit, prepaid balance and month spend, Flow, Flow Music, Colab
-        // and storage (hq/harness/benefits.json through the feed), one card
-        // per Ultra account: AI Ultra (Others), then AI Ultra 2 (Others).
+        // credit, Flow, Flow Music and storage (hq/harness/benefits.json through the feed),
+        // one card per Ultra account: AI Ultra (Others), then AI Ultra 2 (Others).
+        // Colab is shown in its dedicated Colab card, not inside Others (owner, 2026-12-14).
         Slot(provider: benefitsGroup, name: aiUltraOthersName, reading: .benefits, showsInWidget: false),
         // Unified Muse entry (owner, 2026-12-07): single consolidated weekly Free allowance card.
         Slot(provider: "muse", name: "Muse", reading: .weeklyQuota, showsInWidget: false),
-        // Claude Ultra (owner, 2026-12-09): On Hold and off the widget. The
-        // subscription stays in use through 2026-12-13; its card keeps
-        // reading 7d and Mythos inside the disclosure.
+        // Refuseless /v1/credits balance (owner, 2026-12-14): restored to active Usage;
+        // renders an honest unconfigured state when no API key is configured.
+        Slot(provider: "refuseless", name: "Refuseless", reading: .balance, showsInWidget: false, isOnHold: false),
+        // Claude Ultra (owner, 2026-12-09): On Hold and off the widget.
         Slot(provider: "claude", name: claudeName, reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
-        // OpenCode Go (On Hold / pending cancellation, 2026-12-05).
-        Slot(provider: "opencode-go", name: "OpenCode", reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
         // Claude API moved to On Hold (owner, 2026-12-07).
         Slot(provider: "claude-api", name: "Claude API", reading: .balance, showsInWidget: false, isOnHold: true),
-        // Refuseless /v1/credits balance (On Hold / pending cancellation, 2026-12-05).
-        Slot(provider: "refuseless", name: "Refuseless", reading: .balance, showsInWidget: false, isOnHold: true),
     ]
 
     /// The subscription meters' names (owner, 2026-11-29): no account name

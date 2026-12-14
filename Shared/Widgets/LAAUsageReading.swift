@@ -58,7 +58,8 @@ struct LAAUsageItem: Codable, Identifiable {
         let inputTokens: Double?
         let outputTokens: Double?
     }
-    /// Per-account operational status for Pi Google AI Ultra (`provider.pi-google.status`).
+    /// Per-account operational status for Pi Google AI Ultra (`provider.pi-google.status`
+    /// or nested inside `provider.google-ai-pro-ultra[<N>].quota` `detail.piGoogle`).
     struct PiGoogleAccount: Codable, Equatable, Identifiable {
         let id: String
         let label: String?
@@ -70,6 +71,12 @@ struct LAAUsageItem: Codable, Identifiable {
         let cooldownUntil: String?
         let cooldownKind: String?
         let cooldownReason: String?
+        var poolState: String? = nil
+        var fallbackProvider: String? = nil
+        var fallbackActive: Bool? = nil
+        var fallbackAvailable: Bool? = nil
+        var meterAvailable: Bool? = nil
+        var updatedAt: String? = nil
     }
     struct Detail: Codable {
         let windows: [Window]?
@@ -126,6 +133,8 @@ struct LAAUsageItem: Codable, Identifiable {
         var resetsAt: String? = nil
         var meterAvailable: Bool? = nil
         var accounts: Lenient<[PiGoogleAccount]>? = nil
+        /// Per-seat Pi Google status nested directly on `provider.google-ai-pro-ultra[<N>].quota` (2026-12-14).
+        var piGoogle: Lenient<PiGoogleAccount>? = nil
     }
     static let fableWindowID = "claude-weekly-scoped-fable"
     static let thirdPartyFiveHourID = "3p-5h"

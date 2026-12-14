@@ -289,10 +289,11 @@ final class LAAHarnessSelectionTests: XCTestCase {
         let options = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(json.utf8))
         let models = LAAWorkModelSelection.models(options)
         let groups = LAAWorkModelSelection.harnesses(models, picker: options)
+        // Retired Devin (swe-2.1) is filtered out by LAAModelFilter.isHiddenByPolicy (2026-12-14).
         XCTAssertEqual(groups.map(\.harness.name), [
-            "Claude Code", "Antigravity（AI Ultra / Pro1–3）", "Pi（API）", "DeepSeek", "Devin（手動・12-08終了）"
+            "Claude Code", "Antigravity（AI Ultra / Pro1–3）", "Pi（API）", "DeepSeek"
         ])
-        XCTAssertEqual(groups.map(\.harness.kind), [.claudeCode, .antigravity, .pi, .dsh, .devin])
+        XCTAssertEqual(groups.map(\.harness.kind), [.claudeCode, .antigravity, .pi, .dsh])
         // Retired Refuseless DeepSeek Abliterated is hidden by policy; only active OpenCode Go DeepSeek remains.
         let deepSeek = groups[3].models
         XCTAssertEqual(deepSeek.map(\.label), ["DeepSeek V4.1 Flash"])

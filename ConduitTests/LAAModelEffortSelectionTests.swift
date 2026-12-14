@@ -476,10 +476,13 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("[\"openrouter\",\"moonshotai/kimi-k2.5\"]"))
         // 2026-12-07: Refuseless retired; all Kimi cloud models (including abliterated) are hidden by policy.
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("kimi-k2.5-abliterated"))
+        // 2026-12-14: Devin (swe-*) and Mac mini Local LLM (pi-local / qwen3.5:*) are hidden by policy.
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("swe-2"))
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("swe-2-high"))
-        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("swe-2.1"))
-        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("swe-2-1-medium"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("swe-2.1"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("swe-2-1-medium"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(model: "devin-pro", provider: "devin"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(model: "qwen3.5:4b", provider: "pi-local"))
 
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("qwen3:4b"))
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("local-qwen-4b"))
@@ -499,9 +502,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
 
         let claudeHarness = try XCTUnwrap(LAAHarness.work("claude"))
         let piGeminiHarness = try XCTUnwrap(LAAHarness.work("pi-gemini-api"))
-        let piLocalHarness = try XCTUnwrap(LAAHarness.work("pi-local"))
         let piColabHarness = try XCTUnwrap(LAAHarness.work("pi-colab-llm"))
-        let devinHarness = try XCTUnwrap(LAAHarness.work("devin"))
 
         XCTAssertEqual(
             LAAModelPickerCategorizer.category(
@@ -512,6 +513,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             ),
             .uncensoredLocal
         )
+        XCTAssertEqual(LAAModelPickerCategory.Kind.uncensoredLocal.heading, "Colab")
 
         XCTAssertEqual(
             LAAModelPickerCategorizer.category(
@@ -530,24 +532,6 @@ final class LAAModelEffortSelectionTests: XCTestCase {
                 metered: true
             ),
             .piAndApi
-        )
-        XCTAssertEqual(
-            LAAModelPickerCategorizer.category(
-                harness: piLocalHarness,
-                model: "local-qwen3",
-                provider: "pi-local",
-                metered: false
-            ),
-            .uncensoredLocal
-        )
-        XCTAssertEqual(
-            LAAModelPickerCategorizer.category(
-                harness: devinHarness,
-                model: "swe-2.1",
-                provider: "devin",
-                metered: false
-            ),
-            .limitedTime
         )
 
         // Pi + ChatGPT Pro OAuth subscription models are active in Pi (2026-12-12) for both Work and Chat.
@@ -779,10 +763,11 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             allowed: allow,
             profile: "laa-monet"
         )
-        XCTAssertEqual(choices.count, 16, "16 active non-retired non-uncensored models appear in regular Staff Chat (retired Refuseless Kimi hidden; uncensored Colab isolated to Monet Uncensored)")
-        XCTAssertFalse(choices.contains { ["openai-codex", "claude-api", "laa-dsh"].contains($0.provider) })
+        XCTAssertEqual(choices.count, 15, "15 active non-retired non-uncensored models appear in regular Staff Chat (retired Refuseless Kimi & Devin SWE-2.1 hidden; uncensored Colab isolated to Monet Uncensored)")
+        XCTAssertFalse(choices.contains { ["openai-codex", "claude-api", "laa-dsh", "laa-devin"].contains($0.provider) })
         XCTAssertFalse(choices.contains { $0.model == "kimi-k3.1-pro-abliterated" })
         XCTAssertFalse(choices.contains { $0.model == "laa-colab-open-llm" })
+        XCTAssertFalse(choices.contains { $0.model == "swe-2-1-medium" })
 
         let snapshot = LAAChatModelCatalog.pickerSnapshot(
             choices: choices,
@@ -792,9 +777,9 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         ) { _ in }
         let activeItems = snapshot.categories.flatMap(\.items)
         let allItems = activeItems + snapshot.onHoldItems
-        XCTAssertEqual(allItems.count, 16)
-        XCTAssertEqual(activeItems.count, 14, "14 active non-uncensored models (including Pi ChatGPT Pro GPT-6.2 Astra/Sol/Terra) stay in primary categories")
-        XCTAssertEqual(snapshot.onHoldItems.count, 2, "Only OpenCode Go models fold into bottom On Hold (GPT Pro active, Refuseless retired)")
+        XCTAssertEqual(allItems.count, 15)
+        XCTAssertEqual(activeItems.count, 15, "All 15 active models (including Pi ChatGPT Pro and restored OpenCode Go) stay in primary categories")
+        XCTAssertEqual(snapshot.onHoldItems.count, 0, "OpenCode Go restored to active (2026-12-14); no On Hold models in this active lineup")
         // 3. Every staff picker item (especially Staff Neon on laa-agy) displays Hermes icon — matching post-selection capsule
         for item in allItems {
             XCTAssertEqual(item.harness.kind, .hermes, "Staff picker item \(item.id) must display Hermes icon")
@@ -803,7 +788,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(neonItem.harness.kind, .hermes)
         XCTAssertTrue(neonItem.isCurrent)
 
-        let minimaxItem = try XCTUnwrap(snapshot.onHoldItems.first { $0.provider == "laa-pi" && $0.model == "minimax-m4" })
+        let minimaxItem = try XCTUnwrap(activeItems.first { $0.provider == "laa-pi" && $0.model == "minimax-m4" })
         XCTAssertEqual(minimaxItem.title, "MiniMax M4")
         XCTAssertTrue(minimaxItem.nonConfidential)
         XCTAssertEqual(minimaxItem.subtitle, "OpenCode Go 定額 · Pi（手動・非機密専用）")
@@ -817,8 +802,10 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.2-astra"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.2-sol"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.1-terra"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
+        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}deepseek-v4.1-flash"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
+        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}minimax-m4"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
         XCTAssertNil(categoryByID["hermes|laa-pi\u{1F}laa-colab-open-llm"])
-        XCTAssertEqual(categoryByID["hermes|laa-devin\u{1F}swe-2-1-medium"], LAAModelPickerCategory.Kind.limitedTime.rawValue)
+        XCTAssertNil(categoryByID["hermes|laa-devin\u{1F}swe-2-1-medium"])
 
         let uncChoices = LAAChatModelCatalog.choices(
             providers,
@@ -842,8 +829,8 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.2-astra"))
         XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.2-sol"))
         XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.1-terra"))
-        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}deepseek-v4.1-flash"))
-        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}minimax-m4"))
+        XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}deepseek-v4.1-flash"))
+        XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}minimax-m4"))
         XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}kimi-k3.1-pro-abliterated"))
 
         // Work Session harness icons stay distinct (Antigravity / Claude Code / Pi / Devin)
@@ -862,14 +849,15 @@ final class LAAModelEffortSelectionTests: XCTestCase {
     func testOnHoldDisclosurePartitionAndTwoTierPiLocalColabModels() throws {
         XCTAssertEqual(LAAHeldServicesCopy.sectionTitle, "On Hold")
 
-        // Colon-preserving normalization keeps active `qwen3.5:4b` distinct from retired `qwen3:4b`.
+        // Colon-preserving normalization keeps `qwen3.5:4b` distinct from `qwen3:4b`;
+        // both Mac mini Local LLM families are hidden by policy (2026-12-14).
         XCTAssertEqual(LAAModelFilter.normalizeKey("qwen3.5:4b"), "qwen3-5:4b")
         XCTAssertEqual(LAAModelFilter.normalizeKey("qwen3:4b"), "qwen3:4b")
         XCTAssertEqual(LAAChatModelAllowList.key("qwen3.5:4b"), "qwen3-5:4b")
-        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("qwen3.5:4b"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("qwen3.5:4b"))
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("qwen3:4b"))
 
-        // Readable names and uncensored flags for two-tier local/Colab models.
+        // Readable names and uncensored flags for Colab models.
         XCTAssertEqual(LAAModelCapsule.readableName("qwen3.5:4b"), "Qwen 3.5 4B")
         XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm"), "Gemma 4 26B-A4B Abliterated")
         XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm-qwen36"), "Qwen 3.6 35B-A3B Abliterated")
@@ -888,12 +876,11 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertFalse(LAAModelFilter.isUncensored(model: "laa-colab-open-llm-qwen4", provider: "pi-colab-llm", explicit: false))
         XCTAssertFalse(LAAModelFilter.isUncensored(model: "colab-qwen4-35b-a3b-std", provider: "pi-colab-llm"))
         XCTAssertFalse(LAAModelFilter.isUncensored(model: "laa-colab-open-llm-future-std", provider: "pi-colab-llm"), "pi-colab-llm must not blanket-flag unknown Colab models as uncensored")
-        for retired in ["laa-colab-open-llm-qwen36", "laa-colab-open-llm-heavy", "colab-qwen3.6-35b-a3b", "colab-qwen3.5-122b-a10b"] {
+        for retired in ["laa-colab-open-llm-qwen36", "laa-colab-open-llm-heavy", "colab-qwen3.6-35b-a3b", "colab-qwen3.5-122b-a10b", "qwen3.5:4b", "qwen3.5-abliterated:9b", "qwen3.5-abliterated:4b"] {
             XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(retired), retired)
         }
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("laa-colab-open-llm-qwen4-std"))
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("laa-colab-open-llm-qwen4"))
-        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("qwen3.5:4b"))
 
         let json = #"""
         {"profiles":[
@@ -943,8 +930,8 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             .first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?
             .items ?? []
         let sessionLocalModels = Set(sessionLocalItems.map(\.model))
+        // Mac mini Local LLM (`qwen3.5:4b` / `pi-local`) is hidden; Colab Open-LLM models stay active.
         XCTAssertEqual(sessionLocalModels, [
-            "qwen3.5:4b",
             "laa-colab-open-llm",
             "laa-colab-open-llm-qwen4",
             "laa-colab-open-llm-qwen4-std",
@@ -955,7 +942,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(sessionLocalByModel["laa-colab-open-llm"]?.uncensored, true)
         XCTAssertEqual(sessionLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored, true)
         XCTAssertEqual(sessionLocalByModel["laa-colab-open-llm-qwen4-std"]?.uncensored, false)
-        XCTAssertNil(sessionLocalByModel["qwen3.5:4b"]?.uncensored)
+        XCTAssertNil(sessionLocalByModel["qwen3.5:4b"])
         XCTAssertFalse(LAAModelFilter.isUncensored(
             model: sessionLocalByModel["laa-colab-open-llm-qwen4-std"]?.model,
             provider: sessionLocalByModel["laa-colab-open-llm-qwen4-std"]?.provider,
@@ -975,8 +962,8 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         )
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("kimi-k3.1-pro-abliterated"))
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("deepseek-v4.1-flash-abliterated-fast"))
-        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("qwen3.5-abliterated:9b"))
-        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("qwen3.5-abliterated:4b"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("qwen3.5-abliterated:9b"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("qwen3.5-abliterated:4b"))
         XCTAssertEqual(LAAModelCapsule.readableName("qwen3.5-abliterated:9b"), "Qwen 3.5 9B Abliterated")
         XCTAssertEqual(LAAModelCapsule.readableName("qwen3.5-abliterated:4b"), "Qwen 3.5 4B Abliterated")
 
@@ -1015,9 +1002,8 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             .first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?
             .items ?? []
         let chatLocalModels = Set(chatLocalItems.map(\.model))
-        // Regular Staff Chat hides retired Qwen 3.6/3.5 ids AND isolates uncensored Colab models to Monet(無検閲), keeping standard Qwen 4 + Qwen 3.5 4B.
+        // Regular Staff Chat hides retired Local LLM & Qwen 3.6/3.5 ids AND isolates uncensored Colab models to Monet(無検閲), keeping standard Qwen 4.
         XCTAssertEqual(chatLocalModels, [
-            "qwen3.5:4b",
             "laa-colab-open-llm-qwen4-std",
         ])
         let chatLocalByModel = Dictionary(uniqueKeysWithValues: chatLocalItems.compactMap { item in
@@ -1027,7 +1013,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertNil(chatLocalByModel["laa-colab-open-llm-qwen4"])
         XCTAssertEqual(chatLocalByModel["laa-colab-open-llm-qwen4-std"]?.uncensored, false)
         XCTAssertEqual(chatLocalByModel["laa-colab-open-llm-qwen4-std"]?.title, "Qwen 4 35B-A3B")
-        XCTAssertNil(chatLocalByModel["qwen3.5:4b"]?.uncensored)
+        XCTAssertNil(chatLocalByModel["qwen3.5:4b"])
 
         let uncChatChoices = LAAChatModelCatalog.choices(
             providers,
@@ -1057,41 +1043,40 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             ["gpt-6.2-sol", "minimax-m4"]
         )
 
-        // Monet(無検閲) shows local uncensored models in active uncensoredLocal category (not On Hold, not metered).
+        // Monet(無検閲) hides retired Mac mini Local LLM rows (`qwen3.5-abliterated:*`) unless currently running.
         let monetUncJson = #"""
         {"profiles":[
           {"id":"opus-medium","label":"Claude Opus 5.5","provider":"claude","model":"claude-opus-5-5","effort":"medium","fast":true,"billing":"Claude 定額"}
         ],"defaultProfile":"opus-medium","defaultMode":"bypass",
          "chat":{"models":[
-           {"chatProvider":"laa-monet-uncensored","chatModel":"qwen3.5-abliterated:9b","efforts":["medium","high"],"billing":"Mac mini ローカル · 無検閲（従量0）","manual":true,"uncensored":true},
-           {"chatProvider":"laa-monet-uncensored","chatModel":"qwen3.5-abliterated:4b","efforts":["medium","high"],"billing":"Mac mini ローカル · 無検閲（従量0）","manual":true,"uncensored":true}
+           {"chatProvider":"laa-monet-uncensored","chatModel":"laa-colab-open-llm","efforts":["medium","high"],"billing":"Colab L4 · Pi（公開データ専用・無検閲）","manual":true,"uncensored":true,"nonConfidential":true},
+           {"chatProvider":"laa-monet-uncensored","chatModel":"qwen3.5-abliterated:9b","efforts":["medium","high"],"billing":"Mac mini ローカル · 無検閲（従量0）","manual":true,"uncensored":true}
          ]}}
         """#
         let monetUncDecoded = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(monetUncJson.utf8))
         let monetUncAllow = try XCTUnwrap(LAAChatModelAllowList(options: monetUncDecoded))
         let monetUncProviders = [
-            ProviderInfo(name: "laa-monet-uncensored", models: ["qwen3.5-abliterated:9b", "qwen3.5-abliterated:4b"].map(info)),
+            ProviderInfo(name: "laa-monet-uncensored", models: ["laa-colab-open-llm", "qwen3.5-abliterated:9b"].map(info)),
         ]
         let monetUncChoices = LAAChatModelCatalog.choices(
             monetUncProviders,
             visibility: ModelVisibility(),
-            runningModel: "qwen3.5-abliterated:9b",
+            runningModel: "laa-colab-open-llm",
             runningProvider: "laa-monet-uncensored",
             allowed: monetUncAllow,
             profile: "laa-monet-uncensored"
         )
-        XCTAssertEqual(monetUncChoices.map(\.model), ["qwen3.5-abliterated:9b", "qwen3.5-abliterated:4b"])
-        XCTAssertEqual(monetUncChoices.map(\.label), ["Qwen 3.5 9B Abliterated", "Qwen 3.5 4B Abliterated"])
+        XCTAssertEqual(monetUncChoices.map(\.model), ["laa-colab-open-llm"])
         XCTAssertTrue(monetUncChoices.allSatisfy { !$0.metered })
         let monetUncSnapshot = LAAChatModelCatalog.pickerSnapshot(
             choices: monetUncChoices,
             runningHarness: LAAHarness.chat(provider: "laa-monet-uncensored"),
-            currentChoiceID: "laa-monet-uncensored\u{1F}qwen3.5-abliterated:9b",
+            currentChoiceID: "laa-monet-uncensored\u{1F}laa-colab-open-llm",
             identifier: "test.monetUnc"
         ) { _ in }
-        XCTAssertTrue(monetUncSnapshot.onHoldItems.isEmpty, "Local uncensored Monet models must never fold into On Hold")
+        XCTAssertTrue(monetUncSnapshot.onHoldItems.isEmpty, "Colab uncensored Monet models must never fold into On Hold")
         let monetUncLocal = monetUncSnapshot.categories.first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?.items ?? []
-        XCTAssertEqual(Set(monetUncLocal.map(\.model)), ["qwen3.5-abliterated:9b", "qwen3.5-abliterated:4b"])
+        XCTAssertEqual(Set(monetUncLocal.map(\.model)), ["laa-colab-open-llm"])
     }
 
     func testQwen4JaFixedNonCommercialAndMonetUncensoredColabSelection() throws {
@@ -1116,6 +1101,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         ],"defaultProfile":"opus-medium","defaultMode":"bypass",
          "chat":{"models":[
            {"chatProvider":"laa-monet-uncensored","chatModel":"laa-colab-open-llm-qwen4-ja","efforts":["medium","high"],"billing":"Colab A100/L4 · Pi（非商用専用 CC-BY-NC-4.0・非機密専用・無検閲）","manual":true,"uncensored":true,"nonConfidential":true,"nonCommercial":true},
+           {"chatProvider":"laa-monet-uncensored","chatModel":"laa-colab-open-llm-qwen4","efforts":["medium","high"],"billing":"Colab A100/L4 · Pi（Apache-2.0・公開データ専用・無検閲）","manual":true,"uncensored":true,"nonConfidential":true},
            {"chatProvider":"laa-monet-uncensored","chatModel":"qwen3.5-abliterated:9b","efforts":["medium","high"],"billing":"Mac mini ローカル · 無検閲（従量0）","manual":true,"uncensored":true}
          ]}}
         """#
@@ -1131,7 +1117,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         let allow = try XCTUnwrap(LAAChatModelAllowList(options: decoded))
         let info: (String) -> ModelInfo = { ModelInfo(id: $0, label: nil, reasoningCapable: true) }
         let providers = [
-            ProviderInfo(name: "laa-monet-uncensored", models: ["laa-colab-open-llm-qwen4-ja", "qwen3.5-abliterated:9b"].map(info)),
+            ProviderInfo(name: "laa-monet-uncensored", models: ["laa-colab-open-llm-qwen4-ja", "laa-colab-open-llm-qwen4", "qwen3.5-abliterated:9b"].map(info)),
         ]
         let choices = LAAChatModelCatalog.choices(
             providers,
@@ -1141,13 +1127,13 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             allowed: allow,
             profile: "laa-monet-uncensored"
         )
-        XCTAssertEqual(choices.map(\.model), ["laa-colab-open-llm-qwen4-ja", "qwen3.5-abliterated:9b"])
+        XCTAssertEqual(choices.map(\.model), ["laa-colab-open-llm-qwen4-ja", "laa-colab-open-llm-qwen4"])
         XCTAssertEqual(choices[0].label, "Qwen 4 35B-A3B Uncensored ja-fixed")
         XCTAssertTrue(choices[0].nonCommercial)
         XCTAssertTrue(choices[0].nonConfidential)
         XCTAssertEqual(choices[0].uncensored, true)
         XCTAssertFalse(choices[1].nonCommercial)
-        XCTAssertFalse(choices[1].nonConfidential)
+        XCTAssertTrue(choices[1].nonConfidential)
 
         let snap = LAAChatModelCatalog.pickerSnapshot(
             choices: choices,
@@ -1157,11 +1143,12 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         ) { _ in }
         let items = snap.categories.first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?.items ?? []
         let jaItem = try XCTUnwrap(items.first { $0.model == "laa-colab-open-llm-qwen4-ja" })
-        let localItem = try XCTUnwrap(items.first { $0.model == "qwen3.5-abliterated:9b" })
+        let apacheItem = try XCTUnwrap(items.first { $0.model == "laa-colab-open-llm-qwen4" })
         XCTAssertTrue(jaItem.nonCommercial)
         XCTAssertTrue(jaItem.nonConfidential)
-        XCTAssertFalse(localItem.nonCommercial)
-        XCTAssertFalse(localItem.nonConfidential)
+        XCTAssertFalse(apacheItem.nonCommercial)
+        XCTAssertTrue(apacheItem.nonConfidential)
+        XCTAssertNil(items.first { $0.model == "qwen3.5-abliterated:9b" })
     }
 
     /// Owner 2026-12-05 (fup_24642ce99de6): Magnific is removed completely from Atelier;

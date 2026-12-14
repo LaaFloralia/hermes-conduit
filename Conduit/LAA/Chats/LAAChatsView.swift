@@ -12,8 +12,6 @@ struct LAAChatsView: View {
     /// The Mac's list column asks for a highlighted row and forwards the
     /// menu bar's search, reload and new-chat requests. The phone passes none.
     var selection: LAAChatsListSelection? = nil
-    var sharedProjectStore: LAAChatProjectStore? = nil
-    var onOpenProject: ((LAAChatProject) -> Void)? = nil
     var showsGlassTabBar = false
     var onOpenUsage: ((LAAUsagePresentation) -> Void)? = nil
     var onOpenSearch: (() -> Void)? = nil
@@ -25,15 +23,10 @@ struct LAAChatsView: View {
     @State private var deletion: LAAGroup?
     @State private var deletingGroup = false
     @State private var deletionFailure: String?
-    @State private var showingProjectEditor = false
-    @State private var openedProjectID: String?
-    @State private var ownedProjectStore = LAAChatProjectStore()
     /// Kept previews: a staff profile's latest chat by profile, and Monet's
     /// conversations (its 1:1 and every group) by session id.
     @State private var cachedPreviews: [String: OfflineCachedMessage] = [:]
     @State private var previewDashboard: UUID?
-
-    private var projectStore: LAAChatProjectStore { sharedProjectStore ?? ownedProjectStore }
 
     private struct PreviewRequest: Hashable {
         let dashboard: UUID?
@@ -58,7 +51,7 @@ struct LAAChatsView: View {
         return [listing.direct[LAAGroup.monet]].compactMap { $0 } + listing.groups.map(\.sessionID)
     }
 
-    private var isRootCovered: Bool { shell.isRootCovered || openedProjectID != nil }
+    private var isRootCovered: Bool { shell.isRootCovered }
     private var shown: Bool { shell.isTabActive && !isRootCovered }
 
     private var snapshot: LAAChatsSnapshot {
@@ -183,8 +176,6 @@ struct LAAChatsView: View {
         // (LAAChatModelAllowList); read it when the list is first shown.
         .task(id: bridge.revision) {
             await LAAChatModelAllowList.refresh(bridge)
-            projectStore.attach(bridge: bridge)
-            await projectStore.refresh()
         }
     }
 
@@ -204,14 +195,6 @@ struct LAAChatsView: View {
         }, deleteGroup: { group in
             guard !deletingGroup, group.deletable else { return }
             deletion = group
-        }, projects: projectStore.displayedProjects, ultra1Status: projectStore.ultra1, openProject: { project in
-            if let onOpenProject {
-                onOpenProject(project)
-            } else {
-                openedProjectID = project.id
-            }
-        }, newProject: {
-            showingProjectEditor = true
         }, newChat: {
             appState.startNewChat()
         }, newGroup: {
@@ -224,11 +207,6 @@ struct LAAChatsView: View {
             if shown { appState.noteChatListInteraction() }
         })
         .laaTabBarClearance(showsGlassTabBar)
-        .transformEnvironment(\.v2Shell) { $0.isRootCovered = $0.isRootCovered || openedProjectID != nil }
-        .navigationDestination(item: $openedProjectID) { projectID in
-            LAAChatProjectView(projectID: projectID, store: projectStore)
-                .laaHidesTabBar()
-        }
         .onChange(of: appState.activeDashboardID) { _, _ in deletion = nil }
         .confirmationDialog(LAACopy.Groups.deleteTitle, isPresented: Binding(
             get: { deletion != nil }, set: { if !$0 { deletion = nil } }
@@ -244,15 +222,6 @@ struct LAAChatsView: View {
         .sheet(isPresented: $showingGroupEditor) {
             LAAGroupEditor(group: nil) { showingGroupEditor = false }
                 .environmentObject(appState)
-        }
-        .sheet(isPresented: $showingProjectEditor) {
-            LAAChatProjectEditor(store: projectStore) { created in
-                if let onOpenProject {
-                    onOpenProject(created)
-                } else {
-                    openedProjectID = created.id
-                }
-            }
         }
         .task(id: "\(appState.activeDashboardID?.uuidString ?? "-")|\(appState.activeProfile)|\(appState.isConnected)|\(appState.turnState == .synchronizing)|\(shown)") {
             guard shown else { return }
@@ -284,20 +253,16 @@ struct LAAChatsView: View {
     }
 
     private func refresh() async {
-        projectStore.attach(bridge: bridge)
-        async let projectsRefresh: Void = projectStore.refresh()
         // Pulling the offline list tries to connect again; the task keyed on
         // isConnected reloads everything once it succeeds.
         guard appState.isConnected else {
             if !appState.isConnecting { await appState.reconnect() }
-            await projectsRefresh
             return
         }
         await appState.loadSessions(forceRefresh: true)
         await appState.refreshBotRoster()
         await loadGroups()
         if appState.isAllProfilesChatsOn { appState.refreshAllProfilesCatalog() }
-        await projectsRefresh
     }
 
     /// The groups section's one read: All Staff, 定期実行 and the owner's

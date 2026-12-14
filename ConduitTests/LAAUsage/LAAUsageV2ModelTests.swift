@@ -80,9 +80,13 @@ final class LAAUsageV2ModelTests: XCTestCase {
 
     func testFableNeverMovesTheWorkGauge() throws {
         let items = try F.items(fable: F.fable(0.0))
-        // Claude Ultra, Codex and OpenCode are On Hold (2026-12-09): the needle
-        // reads AI Ultra's 88, never Fable's 0 or Claude's 49.
-        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items), 88)
+        // Active weekly quotas are ChatGPT Pro (66), OpenCode Go (72) and AI Ultra (88);
+        // Claude Ultra (49) is On Hold and Fable (0) never moves the needle.
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items), 66)
+        let withoutCodex = items.filter { !$0.id.hasPrefix("provider.codex.") }
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(withoutCodex), 72, "Active OpenCode Go moves the needle when lower than AI Ultra")
+        let ultraAndClaudeOnly = withoutCodex.filter { !$0.id.hasPrefix("provider.opencode-go.") }
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(ultraAndClaudeOnly), 88, "Claude Ultra is On Hold: the gauge reads AI Ultra")
         // The legacy pool accounts (sub2–sub4) stay out of Work's gauge.
         XCTAssertNil(LAAUsageGauge.lowestWeeklyRemaining(try F.decode(Array(F.rows()[4...6]))))
     }
@@ -103,7 +107,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
         let item = try claude(items)
         XCTAssertEqual(item.ordinaryWindows.count, 2)
         XCTAssertEqual(item.weeklyWindow?.remainingPercent, 49)
-        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items), 88, "Claude Ultra is On Hold: the gauge reads AI Ultra")
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items), 66, "Claude Ultra is On Hold and scoped windows are ignored")
         // Claude Ultra is On Hold (2026-12-09): no widget row carries it.
         let widget = LAAWidgetUsageBuilder.make(items: items, receivedAt: now)
         XCTAssertNil(widget.meters.first { $0.id.hasPrefix("provider.claude.") })
@@ -151,20 +155,21 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertFalse(slot.showsInWidget)
     }
 
-    /// Owner, 2026-11-29 / 2026-12-05 / 2026-12-09 / 2026-12-12: every active service is a
-    /// card (AI Ultra, ChatGPT Pro, AI Ultra (Others), Muse); held providers (Claude Ultra,
-    /// OpenCode, Claude API, Refuseless) fold into the bottom collapsed `On Hold` disclosure;
+    /// Owner, 2026-11-29 / 2026-12-05 / 2026-12-09 / 2026-12-12 / 2026-12-14:
+    /// every active service is a card (AI Ultra, ChatGPT Pro, OpenCode,
+    /// AI Ultra (Others), Muse, Refuseless); held providers (Claude Ultra,
+    /// Claude API) fold into the bottom collapsed `On Hold` disclosure;
     /// retired providers stay gone. AI Ultra and ChatGPT Pro reach the widget.
     func testEveryServiceIsACardAndTheRetiredOnesAreGone() {
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["google-ai-pro", "codex"])
         XCTAssertEqual(LAAWidgetUsageBuilder.cardSlots.map(\.name),
-                       ["AI Ultra", "ChatGPT Pro", "AI Ultra (Others)", "Muse", "Claude Ultra", "OpenCode", "Claude API", "Refuseless"])
+                       ["AI Ultra", "ChatGPT Pro", "OpenCode", "AI Ultra (Others)", "Muse", "Refuseless", "Claude Ultra", "Claude API"])
         XCTAssertEqual(LAAWidgetUsageBuilder.activeCardSlots.map(\.name),
-                       ["AI Ultra", "ChatGPT Pro", "AI Ultra (Others)", "Muse"])
+                       ["AI Ultra", "ChatGPT Pro", "OpenCode", "AI Ultra (Others)", "Muse", "Refuseless"])
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.provider),
-                       ["claude", "opencode-go", "claude-api", "refuseless"])
+                       ["claude", "claude-api"])
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.name),
-                       ["Claude Ultra", "OpenCode", "Claude API", "Refuseless"])
+                       ["Claude Ultra", "Claude API"])
         XCTAssertEqual(LAAHeldServicesCopy.sectionTitle, "On Hold")
         XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { ["liquid", "deepseek", "magnific"].contains($0.provider) })
         XCTAssertFalse(WidgetUsageSnapshot.shownProviders.contains("magnific"))
@@ -483,13 +488,32 @@ final class LAAUsageV2ModelTests: XCTestCase {
              "source": "codexbar-usage-proxy", "observedAt": F.iso(-86_400 * 15), "availability": "available",
              "stale": false, "estimated": false, "expired": false,
              "detail": ["sourceKind": "verified", "grantedAmount": 160.25, "expiresOnUtc": "2099-12-13"]],
+            ["id": "provider.refuseless.balance", "kind": "balance", "label": "Refuseless", "value": NSNull(), "unit": "usd",
+             "source": "codexbar-usage-proxy", "observedAt": NSNull(), "availability": "unavailable",
+             "stale": false, "estimated": false, "expired": false, "nullReason": "not_configured"],
         ])
         let claudeAPI = LAAUsageCardModel.amount(provider: "claude-api", items: items, now: now)
         XCTAssertEqual(claudeAPI.amount, "$160.24")
         XCTAssertEqual(claudeAPI.note, "Expires 2099/12/13")
         let refuseless = LAAUsageCardModel.amount(provider: "refuseless", items: items, now: now)
-        XCTAssertNil(refuseless.amount, "no reading is unknown, never $0")
+        XCTAssertNil(refuseless.amount, "unconfigured Refuseless is unknown, never $0")
+        XCTAssertEqual(refuseless.unreadLabel, "未設定")
+        XCTAssertEqual(refuseless.note, "APIキー未設定（設定後に残高を表示）")
+        XCTAssertEqual(LAAUsageGroup.billingURL(for: "provider.refuseless.balance")?.absoluteString,
+                       "https://refuseless.com/console/billing")
         XCTAssertEqual(LAAUsageCardModel.fetched(items[0], now: now), "15d Ago")
+
+        // Configured Refuseless balance renders cleanly when an API key is restored later.
+        let configuredItems = try F.decode([
+            ["id": "provider.refuseless.balance", "kind": "balance", "label": "Refuseless", "value": 12.50, "unit": "usd",
+             "source": "codexbar-usage-proxy", "observedAt": F.iso(-120), "availability": "available",
+             "stale": false, "estimated": false, "expired": false,
+             "detail": ["sourceKind": "live", "grantedAmount": 20.0]],
+        ])
+        let configuredRefuseless = LAAUsageCardModel.amount(provider: "refuseless", items: configuredItems, now: now)
+        XCTAssertEqual(configuredRefuseless.amount, "$12.50")
+        XCTAssertEqual(try XCTUnwrap(configuredRefuseless.amountFraction), 0.625, accuracy: 0.001)
+        XCTAssertNil(configuredRefuseless.unreadLabel)
     }
 
     func testCardWindows() throws {
@@ -557,12 +581,12 @@ final class LAAUsageV2ModelTests: XCTestCase {
         // Round-trip through JSON coding preserves thirdPartyWindows, and widget slots stay unchanged.
         let recoded = try JSONDecoder().decode([LAAUsageItem].self, from: JSONEncoder().encode(items))
         XCTAssertEqual(recoded[1].thirdPartyWindows(at: now).map(\.remainingPercent), [88.2, 94.1])
-        XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["google-ai-pro"])
+        XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["google-ai-pro", "codex"])
     }
 
-    /// AI Ultra 2 (Others) (2026-12-09): the second account's extras are their
-    /// own card after AI Ultra (Others), read from `google-ai-ultra2-others`
-    /// only; neither account's readings ever fill the other's rows.
+    /// AI Ultra 2 (Others) (2026-12-09 / 2026-12-14): the second account's extras are their
+    /// own card after AI Ultra (Others), read from `google-ai-ultra2-others` only; Colab is
+    /// omitted from AI Ultra (Others) because Colab has its own dedicated card.
     func testEachUltraAccountHasItsOwnOthersCard() throws {
         let items = try F.decode(F.benefitRows(seat: 1) + F.benefitRows(seat: 2, flow: nil, apiCredit: nil))
         XCTAssertEqual(LAAUsageCardModel.additionalBenefitSeats(items), [2])
@@ -575,10 +599,12 @@ final class LAAUsageV2ModelTests: XCTestCase {
         }
         let first = LAAUsageCardModel.benefits(items, now: now)
         let second = LAAUsageCardModel.benefits(items, now: now, group: "google-ai-ultra2-others")
+        XCTAssertEqual(first.map(\.label), ["API credit", "Flow", "Flow Music", "Storage"])
         XCTAssertEqual(first.map(\.label), second.map(\.label))
-        XCTAssertEqual(first.prefix(4).map(\.amount), ["¥17,358", "18,000 / 25,000 credits", nil, "1,500 / 2,000 CU"])
-        XCTAssertEqual(second.prefix(4).map(\.amount), [nil, nil, nil, "2,617.52 / 2,000 CU"])
-        XCTAssertTrue([first[4], second[4]].allSatisfy { $0.amount?.hasPrefix("Free ") == true })
+        XCTAssertFalse(first.contains { $0.id == "colab" || $0.label == "Colab" })
+        XCTAssertEqual(first.prefix(3).map(\.amount), ["¥17,358", "18,000 / 25,000 credits", nil])
+        XCTAssertEqual(second.prefix(3).map(\.amount), [nil, nil, nil])
+        XCTAssertTrue([first[3], second[3]].allSatisfy { $0.amount?.hasPrefix("Free ") == true })
         // Without any second account's extras, only the first card stands.
         XCTAssertTrue(LAAUsageCardModel.additionalBenefitSeats(try F.decode(F.benefitRows(seat: 1))).isEmpty)
     }
@@ -657,18 +683,18 @@ final class LAAUsageV2ModelTests: XCTestCase {
             web(2, "gemini-web-weekly", 63, reset: -60),
         ])
         let first = LAAUsageCardModel.benefits(items, now: now)
-        XCTAssertEqual(first.map(\.label), ["API credit", "Flow", "Flow Music", "Colab", "Storage", "Gemini Web 5h", "Gemini Web 7d"])
-        XCTAssertEqual(first[5].remainingPercent, 99)
-        XCTAssertEqual(first[5].resetsAt, LAAUsageItem.date(F.iso(3600)))
-        XCTAssertEqual(first[6].remainingPercent, 100)
+        XCTAssertEqual(first.map(\.label), ["API credit", "Flow", "Flow Music", "Storage", "Gemini Web 5h", "Gemini Web 7d"])
+        XCTAssertEqual(first[4].remainingPercent, 99)
+        XCTAssertEqual(first[4].resetsAt, LAAUsageItem.date(F.iso(3600)))
+        XCTAssertEqual(first[5].remainingPercent, 100)
         let second = LAAUsageCardModel.benefits(items, now: now, group: "google-ai-ultra2-others")
-        XCTAssertNil(second[5].remainingPercent, "a reading waiting for its refresh is never a stale number")
+        XCTAssertNil(second[4].remainingPercent, "a reading waiting for its refresh is never a stale number")
+        XCTAssertEqual(second[4].unreadLabel, "更新待ち")
+        XCTAssertEqual(second[4].note, LAAUsageCardModel.geminiWebRefreshHint)
+        XCTAssertNil(second[5].remainingPercent, "a window whose reset passed since the read waits too")
         XCTAssertEqual(second[5].unreadLabel, "更新待ち")
-        XCTAssertEqual(second[5].note, LAAUsageCardModel.geminiWebRefreshHint)
-        XCTAssertNil(second[6].remainingPercent, "a window whose reset passed since the read waits too")
-        XCTAssertEqual(second[6].unreadLabel, "更新待ち")
         let without = LAAUsageCardModel.benefits(try F.decode(F.benefitRows(seat: 1)), now: now)
-        XCTAssertEqual(without.count, 5, "a feed without Web Gemini adds no 「未取得」 rows")
+        XCTAssertEqual(without.count, 4, "a feed without Web Gemini adds no 「未取得」 rows and omits Colab")
     }
 
     /// ChatGPT (Pi) and Refuseless stopped reading (2026-12-11): their On Hold cards
@@ -777,7 +803,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
         let items = try F.decode([row])
         let live = try XCTUnwrap(LAAColabDisplay(items: items, now: now))
         XCTAssertEqual(live.runtime, "Haru 122B · A100 · Ultra 2")
-        XCTAssertTrue(live.usage?.hasSuffix(" CU") == true)
+        XCTAssertNil(live.usage, "Haru monthly usage line removed (owner 2026-12-14)")
         let old = try XCTUnwrap(LAAColabDisplay(items: items, now: now.addingTimeInterval(31)))
         XCTAssertNil(old.runtime)
         XCTAssertNil(old.usage)
@@ -914,11 +940,58 @@ final class LAAUsageV2ModelTests: XCTestCase {
 
         // Older Bridges without provider.pi-google.status return nil cleanly.
         XCTAssertNil(LAAUsageCardModel.piGoogleStatus(in: try F.multiUltraItems(), now: now))
+
+        // Nested per-Ultra Pi Google status (owner 2026-12-14): reads directly from
+        // item.detail.piGoogle or falls back to matching seat in provider.pi-google.status.
+        var nestedUltraRows = F.multiUltraRows()
+        var u1Detail = try XCTUnwrap(nestedUltraRows[1]["detail"] as? [String: Any])
+        u1Detail["piGoogle"] = [
+            "id": "ultra", "label": "AI Ultra", "state": "open",
+            "signedIn": true, "ready": true, "activeSessions": 2, "perAccountCap": 3,
+            "fallbackActive": false, "meterAvailable": false, "updatedAt": F.iso(-30),
+        ] as [String: Any]
+        nestedUltraRows[1]["detail"] = u1Detail
+        var u2Detail = try XCTUnwrap(nestedUltraRows[2]["detail"] as? [String: Any])
+        u2Detail["piGoogle"] = [
+            "id": "ultra2", "label": "AI Ultra 2", "state": "exhausted",
+            "signedIn": true, "ready": false, "activeSessions": 0, "perAccountCap": 3,
+            "cooldownUntil": F.iso(3600), "cooldownKind": "quota_exhausted",
+            "cooldownReason": "monthly_third_party_allowance_exhausted",
+            "fallbackActive": true, "fallbackAvailable": true, "meterAvailable": false, "updatedAt": F.iso(-30),
+        ] as [String: Any]
+        nestedUltraRows[2]["detail"] = u2Detail
+        let nestedItems = try F.decode(nestedUltraRows)
+        let seat1 = try XCTUnwrap(LAAUsageCardModel.piGoogleSeat(seat: 1, item: nestedItems[1], items: nestedItems, now: now))
+        XCTAssertEqual(seat1.id, "ultra")
+        XCTAssertEqual(seat1.stateText, "使用中")
+        XCTAssertEqual(seat1.tone, .active)
+        XCTAssertEqual(seat1.sessionsText, "実行 2/3")
+        XCTAssertNil(seat1.fallbackText)
+        XCTAssertEqual(seat1.meterNote, "残量% APIなし")
+
+        let seat2 = try XCTUnwrap(LAAUsageCardModel.piGoogleSeat(seat: 2, item: nestedItems[2], items: nestedItems, now: now))
+        XCTAssertEqual(seat2.id, "ultra2")
+        XCTAssertEqual(seat2.stateText, "上限到達")
+        XCTAssertEqual(seat2.tone, .critical)
+        XCTAssertEqual(seat2.sessionsText, "実行 0/3")
+        XCTAssertEqual(seat2.fallbackText, "Antigravity へ自動フォールバック中")
+        XCTAssertEqual(seat2.cooldownNote, "月次サードパーティ枠到達")
+        XCTAssertNotNil(seat2.resetsAt)
+
+        // Fallback to legacy provider.pi-google.status when detail.piGoogle is absent.
+        let legacyCombined = try F.multiUltraItems() + openItems
+        let legacySeat2 = try XCTUnwrap(LAAUsageCardModel.piGoogleSeat(seat: 2, item: legacyCombined[2], items: legacyCombined, now: now))
+        XCTAssertEqual(legacySeat2.stateText, "稼働可能")
+        XCTAssertEqual(legacySeat2.sessionsText, "実行 0/3")
+
+        // Without any Pi Google source, returns nil cleanly.
+        let bareUltras = try F.multiUltraItems()
+        XCTAssertNil(LAAUsageCardModel.piGoogleSeat(seat: 1, item: bareUltras[1], items: bareUltras, now: now))
     }
 
-    // MARK: Unified Colab meter card & Top Token Hero (2026-12-13)
+    // MARK: Unified Colab meter card & Top Token Hero (2026-12-13 / 2026-12-14)
 
-    func testColabUnifiedMeterCardBuildsUltraAndHaruWindows() throws {
+    func testColabUnifiedMeterCardBuildsUltraWindowsWithoutHaruMonthlyQuota() throws {
         let statusRow: [String: Any] = [
             "id": "provider.colab.status", "kind": "status", "source": "bridge-haru",
             "label": "Colab", "unit": "count", "value": 1, "availability": "available",
@@ -931,21 +1004,21 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(display.connection, "接続中")
         XCTAssertEqual(display.tone, .active)
         XCTAssertEqual(display.runtime, "Haru 122B · A100 · Ultra 1")
-        XCTAssertEqual(display.windows.map(\.id), ["colab.ultra1", "colab.ultra2", "colab.haru"])
+        XCTAssertNil(display.usage)
+        XCTAssertEqual(display.windows.map(\.id), ["colab.ultra1", "colab.ultra2"])
         XCTAssertEqual(display.windows[0].label, "Ultra 1 CU")
         XCTAssertEqual(display.windows[0].amount, "1,500 CU")
         XCTAssertEqual(try XCTUnwrap(display.windows[0].fraction), 0.75, accuracy: 0.001)
         XCTAssertEqual(display.windows[1].label, "Ultra 2 CU")
         XCTAssertEqual(try XCTUnwrap(display.windows[1].fraction), 1.0, accuracy: 0.001)
-        XCTAssertEqual(display.windows[2].label, "Haru 月次枠")
-        XCTAssertEqual(try XCTUnwrap(display.windows[2].remainingPercent), 90.0, accuracy: 0.001)
-        XCTAssertEqual(display.windows[2].note, "使用 380.0 / 3,800 CU")
+        XCTAssertFalse(display.windows.contains { $0.id == "colab.haru" || $0.label.contains("Haru") })
         XCTAssertEqual(LAAUsageProviderMark.symbol(for: "colab"), "cpu")
 
-        // Stale Colab status falls back to unknown Haru meter (never 0%) while retaining available Ultra CU bars.
+        // Stale Colab status clears live runtime while retaining available Ultra CU bars.
         let stale = try XCTUnwrap(LAAColabDisplay(items: items, now: now.addingTimeInterval(61)))
         XCTAssertEqual(stale.tone, .muted)
-        XCTAssertNil(stale.windows.last?.remainingPercent)
+        XCTAssertNil(stale.runtime)
+        XCTAssertEqual(stale.windows.map(\.id), ["colab.ultra1", "colab.ultra2"])
     }
 
     func testTokenHistoryHeroSummaryReflectsCurrentAndMissingLastYear() throws {

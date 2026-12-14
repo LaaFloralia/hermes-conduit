@@ -118,9 +118,9 @@ export const USAGE_PROVIDERS = Object.freeze([
   // DeepSeek API and Liquid AI left Usage on 2026-11-29 (owner); usage-meters
   // still collects Liquid AI for the availability watch, and the Bridge skips it.
   { id: 'grok-bot', label: 'Grok Bot', kind: 'quota' },
-  // Refuseless was retired on 2026-12-07 (API key deleted; usage-meters reports `not_configured`):
-  // shown only if it reads again, never as a permanent 「未取得」 row (owner, 2026-12-11).
-  { id: 'refuseless', label: 'Refuseless', kind: 'balance', optional: true, hideUnlessAvailable: true },
+  // Refuseless (2026-12-14 owner): restored to active Usage list; reads live /v1/credits
+  // when configured and reports honest `not_configured` (never zero) when key is absent.
+  { id: 'refuseless', label: 'Refuseless', kind: 'balance' },
 ]);
 
 const SHAPES = Object.freeze({
@@ -439,6 +439,70 @@ function observedAtOf(row, feedFetchedAt) {
   return isoTime(row.updatedAt);
 }
 
+function normalizeNestedPiGoogle(raw, providerId, now, piGoogleRow) {
+  let accountId = null;
+  if (providerId === ULTRA_PRIMARY_ID) {
+    accountId = 'ultra';
+  } else {
+    const m = ULTRA_PEER_RE.exec(providerId);
+    if (m) accountId = `ultra${m[1]}`;
+  }
+  if (!accountId) return null;
+
+  let entry = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  let poolSource = entry;
+  if (!entry && piGoogleRow && piGoogleRow.available === true && Array.isArray(piGoogleRow.accounts)) {
+    const matched = piGoogleRow.accounts.find((a) => a && typeof a === 'object' && a.id === accountId);
+    if (matched) {
+      entry = matched;
+      poolSource = piGoogleRow;
+    }
+  }
+  if (!entry) return null;
+  const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+  if (id !== accountId || !PI_GOOGLE_ACCOUNT_ID_RE.test(id)) return null;
+  const state = typeof entry.state === 'string' && PI_GOOGLE_ACCOUNT_STATES.includes(entry.state) ? entry.state : null;
+  if (state === null) return null;
+  const freshUntil = entry.freshUntil == null ? (poolSource?.freshUntil == null ? null : isoTime(poolSource.freshUntil)) : isoTime(entry.freshUntil);
+  if (freshUntil !== null && Date.parse(freshUntil) <= now) return null;
+  const updatedAt = isoTime(entry.updatedAt ?? poolSource?.updatedAt);
+  if (updatedAt !== null && (Date.parse(updatedAt) > now + 120_000 || now - Date.parse(updatedAt) >= 10 * 60 * 1000)) return null;
+
+  const perAccountCap = Math.trunc(finiteNumber(entry.perAccountCap ?? poolSource?.perAccountCap, { min: 1, max: 64 }) ?? 3);
+  const activeSessions = Math.trunc(finiteNumber(entry.activeSessions, { min: 0, max: 256 }) ?? 0);
+  const cooldownUntil = entry.cooldownUntil == null ? null : isoTime(entry.cooldownUntil);
+  const cooldownKind = typeof entry.cooldownKind === 'string' && PI_GOOGLE_COOLDOWN_KINDS.includes(entry.cooldownKind)
+    ? entry.cooldownKind
+    : null;
+  const cooldownReason = typeof entry.cooldownReason === 'string' && PI_GOOGLE_REASONS.includes(entry.cooldownReason)
+    ? entry.cooldownReason
+    : null;
+  const poolState = typeof poolSource?.poolState === 'string' && PI_GOOGLE_POOL_STATES.includes(poolSource.poolState)
+    ? poolSource.poolState
+    : null;
+  const fallbackActive = poolSource?.fallbackActive === true;
+  const fallbackProvider = fallbackActive && poolSource?.fallbackProvider === 'antigravity' ? 'antigravity' : null;
+  const fallbackAvailable = typeof poolSource?.fallbackAvailable === 'boolean' ? poolSource.fallbackAvailable : null;
+  return {
+    id,
+    label: piGoogleAccountLabel(id),
+    state,
+    signedIn: entry.signedIn === true,
+    ready: entry.ready === true,
+    activeSessions,
+    perAccountCap,
+    cooldownUntil,
+    cooldownKind,
+    cooldownReason,
+    ...(poolState ? { poolState } : {}),
+    fallbackProvider,
+    fallbackActive,
+    fallbackAvailable,
+    meterAvailable: false,
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+}
+
 function quotaItem(row, provider, context) {
   const windows = normalizeWindows(row);
   if (!windows || windows.length === 0) {
@@ -459,6 +523,8 @@ function quotaItem(row, provider, context) {
       detail.thirdPartyWindows = thirdPartyWindows;
       if (typeof row.active3p === 'boolean') detail.active3p = row.active3p;
     }
+    const piGoogle = normalizeNestedPiGoogle(row.piGoogle, provider.id, context.now, context.piGoogleRow);
+    if (piGoogle !== null) detail.piGoogle = piGoogle;
   }
   if (row.source === 'verified') detail.sourceKind = 'verified';
   const extraCredits = finiteNumber(row.credits?.remaining);
@@ -828,7 +894,7 @@ export function usageItemsFromFeed(raw, { now = Date.now(), receivedAt = now, ob
     if (provider.kind === 'balance' && row.balance) return confirmedBalanceItem(row.balance, provider, now);
     const prior = observationAnchors.get(provider.id);
     const rowReceivedAt = prior?.observedAt === Date.parse(row.updatedAt) ? Math.min(prior.receivedAt, receivedAt) : receivedAt;
-    const context = { now, fetchedAt, receivedAt: rowReceivedAt, autoStaleMs: autoLimit };
+    const context = { now, fetchedAt, receivedAt: rowReceivedAt, autoStaleMs: autoLimit, piGoogleRow: byId.get('pi-google') ?? null };
     if (row.available === true && (isStale(row, fetchedAt, now, context.autoStaleMs, context.receivedAt) ||
         now - context.receivedAt >= context.autoStaleMs)) {
       return unavailableItem({ ...baseOf(provider), reason: row.source === 'verified' ? 'not_auto' : 'fetch_failed' });

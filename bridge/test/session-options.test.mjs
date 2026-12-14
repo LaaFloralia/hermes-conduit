@@ -616,13 +616,10 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and uncens
   const opts = sessionOptionsFrom(twoTier);
   assert.equal(opts.defaultProfile, 'opus-medium');
   const byModel = Object.fromEntries(opts.models.map((m) => [m.model, m]));
-  assert.equal(byModel['qwen3.5:4b'].billing, 'Mac mini ローカル · Pi（私的データ可・従量0）');
-  assert.equal(byModel['qwen3.5:4b'].nonConfidential, undefined);
-  assert.equal(byModel['qwen3.5:4b'].onHold, undefined);
-  assert.equal(byModel['qwen3.5-abliterated:9b'].billing, 'Mac mini ローカル · 無検閲（従量0）');
-  assert.equal(byModel['qwen3.5-abliterated:9b'].uncensored, true);
-  assert.equal(byModel['qwen3.5-abliterated:9b'].onHold, undefined);
-  assert.equal(byModel['qwen3.5-abliterated:4b'].uncensored, true);
+  // 2026-12-14: Mac mini Local LLM (pi-local) is retired from pickers; Colab Open-LLM models stay active.
+  assert.equal(byModel['qwen3.5:4b'], undefined, 'retired pi-local must not appear');
+  assert.equal(byModel['qwen3.5-abliterated:9b'], undefined, 'retired pi-local must not appear');
+  assert.equal(byModel['qwen3.5-abliterated:4b'], undefined, 'retired pi-local must not appear');
   assert.equal(byModel['kimi-k3.1-pro-abliterated'], undefined, 'retired Refuseless must not appear');
   assert.equal(byModel['laa-colab-open-llm-qwen4-ja'].billing, 'Colab A100/L4 · Pi（非商用専用 CC-BY-NC-4.0・非機密専用・無検閲）');
   assert.equal(byModel['laa-colab-open-llm-qwen4-ja'].nonConfidential, true);
@@ -652,14 +649,14 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and uncens
   const monetUncChat = opts.chat.models.filter((m) => m.chatProvider === 'laa-monet-uncensored');
   assert.deepEqual(
     monetUncChat.map((m) => m.chatModel).sort(),
-    ['laa-colab-open-llm', 'laa-colab-open-llm-qwen4', 'laa-colab-open-llm-qwen4-ja', 'qwen3.5-abliterated:4b', 'qwen3.5-abliterated:9b'],
+    ['laa-colab-open-llm', 'laa-colab-open-llm-qwen4', 'laa-colab-open-llm-qwen4-ja'],
   );
   assert.ok(monetUncChat.every((m) => m.uncensored === true && m.onHold === undefined && m.metered === undefined));
   assert.equal(monetUncChat.find((m) => m.chatModel === 'laa-colab-open-llm-qwen4-ja').nonCommercial, true);
   assert.equal(monetUncChat.find((m) => m.chatModel === 'laa-colab-open-llm-qwen4-ja').nonConfidential, true);
   assert.equal(monetUncChat.some((m) => m.chatModel === 'laa-colab-open-llm-qwen4-std'), false, 'standard Qwen 4 must never enter laa-monet-uncensored');
   const piChatByModel = Object.fromEntries(opts.chat.models.filter((m) => m.chatProvider === 'laa-pi').map((m) => [m.chatModel, m]));
-  assert.equal(piChatByModel['qwen3.5:4b'].chatProvider, 'laa-pi');
+  assert.equal(piChatByModel['qwen3.5:4b'], undefined, 'retired pi-local must not appear in Staff Chat');
   // h1-3b: uncensored Colab/local models stay strictly on laa-monet-uncensored and never leak onto laa-pi.
   assert.equal(piChatByModel['laa-colab-open-llm'], undefined);
   assert.equal(piChatByModel['laa-colab-open-llm-qwen4'], undefined);

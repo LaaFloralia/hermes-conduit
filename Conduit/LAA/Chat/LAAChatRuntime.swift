@@ -288,8 +288,8 @@ enum LAAChatModelCatalog {
         LAAModelFilter.isUncensored(model: id)
     }
 
-    static func offered(_ id: String, uncensoredProfile: Bool, explicitUncensored: Bool? = nil) -> Bool {
-        if LAAModelFilter.isHiddenByPolicy(id) { return false }
+    static func offered(_ id: String, provider: String? = nil, uncensoredProfile: Bool, explicitUncensored: Bool? = nil) -> Bool {
+        if LAAModelFilter.isHiddenByPolicy(model: id, provider: provider) { return false }
         let key = LAAChatModelAllowList.key(id)
         if key.hasSuffix("-900k") { return false }
         if explicitUncensored ?? isUncensoredModelID(id) { return uncensoredProfile }
@@ -303,15 +303,14 @@ enum LAAChatModelCatalog {
         return ["muse", "dots"].contains(model) || ["custom:laa-muse", "custom:laa-dots", "laa-muse", "laa-dots"].contains { provider.matches($0) }
     }
 
-    /// Hermes' providers for Gemini, Pi, Devin, OpenCode Go, and Claude API,
+    /// Hermes' providers for Gemini, Pi, OpenCode Go, and Claude API,
     /// as LAA names them.
     static let routeNames = [
         "laa-agy": "Gemini",
         "laa-pi": "Pi",
-        "laa-devin": "Devin",
         "opencode-go": "OpenCode Go",
         "claude-api": "Claude API",
-        "laa-monet-uncensored": "無検閲（Colab / ローカル）",
+        "laa-monet-uncensored": "無検閲（Colab）",
     ]
 
     /// The menu heading for a provider: LAA's name for those routes,
@@ -344,7 +343,7 @@ enum LAAChatModelCatalog {
                     if isUncensored && !uncensoredProfile {
                         return $0.id == runningModel && running
                     }
-                    return offered($0.id, uncensoredProfile: uncensoredProfile, explicitUncensored: meta?.uncensored)
+                    return offered($0.id, provider: provider.name, uncensoredProfile: uncensoredProfile, explicitUncensored: meta?.uncensored)
                         || ($0.id == runningModel && running)
                 }
                 .map { model in
@@ -485,7 +484,7 @@ enum LAAChatModelCatalog {
                     : group.harness.name
                 for choice in section.choices {
                     let isCurrent = choice.id == currentChoiceID
-                    if LAAModelFilter.isHiddenByPolicy(choice.model) && !isCurrent { continue }
+                    if LAAModelFilter.isHiddenByPolicy(model: choice.model, provider: choice.provider, harness: group.harness) && !isCurrent { continue }
                     let isMetered = choice.metered || isSectionMetered
                     let routeLabel = choice.billing ?? fallbackRoute
                     let notes = [routeLabel, other ? "Hands over" : nil].compactMap { $0 }
@@ -581,11 +580,14 @@ struct LAAChatModelAllowList: Equatable, Codable {
     }
 
     init?(options: LAAWorkSessionOptions) {
-        let chatRows = options.chat?.models ?? []
+        let chatRows = (options.chat?.models ?? []).filter {
+            !LAAModelFilter.isHiddenByPolicy(model: $0.chatModel, provider: $0.chatProvider)
+        }
         // Prefer Bridge's Chat-only catalog when present; fall back to Work profiles only for older Bridges.
         let ids = chatRows.isEmpty
-            ? (options.profiles.map(\.model) + (options.switchProfiles ?? []).map(\.model)
-                + (options.efforts ?? []).map(\.model))
+            ? (options.profiles.filter { !LAAModelFilter.isHiddenByPolicy(model: $0.model, provider: $0.provider) }.map(\.model)
+                + (options.switchProfiles ?? []).filter { !LAAModelFilter.isHiddenByPolicy(model: $0.model, provider: $0.provider) }.map(\.model)
+                + (options.efforts ?? []).filter { !LAAModelFilter.isHiddenByPolicy(model: $0.model) }.map(\.model))
             : chatRows.map(\.chatModel)
         let keys = Set(ids.map(Self.key).filter { !$0.isEmpty })
         guard !keys.isEmpty else { return nil }

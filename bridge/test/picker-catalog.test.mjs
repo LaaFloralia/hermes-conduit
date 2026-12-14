@@ -371,7 +371,8 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
   };
   const options = sessionOptionsFrom(table, () => ({ available: true }));
   assert.equal(options.defaultProfile, 'opus-medium');
-  assert.deepEqual(options.harnesses.map((h) => h.id), ['claude', 'antigravity', 'pi', 'deepseek', 'devin']);
+  assert.deepEqual(options.harnesses.map((h) => h.id), ['claude', 'antigravity', 'pi', 'deepseek']);
+  assert.ok(!options.models.some((m) => m.provider === 'devin'), 'retired Devin excluded');
   assert.ok(options.models.every((m) => typeof m.billing === 'string' && m.billing.length > 0));
   const dsRows = options.models.filter((m) => m.harnessId === 'deepseek');
   assert.equal(dsRows.length, 1);
@@ -480,10 +481,10 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
     },
   };
   const opt = sessionOptionsFrom(table, () => ({ available: true }));
-  assert.equal(opt.models.length, 10);
+  assert.equal(opt.models.length, 9);
   const staffChatModels = opt.chat.models.filter((row) => row.chatProvider !== 'laa-monet-uncensored');
   const monetUncChatModels = opt.chat.models.filter((row) => row.chatProvider === 'laa-monet-uncensored');
-  assert.equal(staffChatModels.length, 9, 'every active non-retired, non-uncensored Session model must be published in ordinary Staff Chat');
+  assert.equal(staffChatModels.length, 8, 'every active non-retired, non-uncensored Session model must be published in ordinary Staff Chat');
   assert.deepEqual(
     monetUncChatModels.map((row) => row.chatModel),
     ['laa-colab-open-llm'],
@@ -513,8 +514,8 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
   const chatColabStd = staffChatModels.find((m) => m.provider === 'pi-colab-llm' && m.chatModel === 'laa-colab-open-llm-qwen4-std');
   assert.deepEqual([chatColabStd.chatProvider, chatColabStd.chatModel, chatColabStd.uncensored, chatColabStd.nonConfidential, chatColabStd.manual],
     ['laa-pi', 'laa-colab-open-llm-qwen4-std', false, true, true]);
-  const chatDevin = opt.chat.models.find((m) => m.provider === 'devin');
-  assert.deepEqual([chatDevin.chatProvider, chatDevin.chatModel, chatDevin.manual], ['laa-devin', 'swe-2-1-medium', true]);
+  assert.equal(opt.chat.models.find((m) => m.provider === 'devin'), undefined, 'retired Devin is excluded from Chat picker');
+  assert.equal(opt.models.find((m) => m.provider === 'devin'), undefined, 'retired Devin is excluded from Session picker');
   const chatAgy3p = opt.chat.models.find((m) => m.provider === 'antigravity' && m.chatModel === 'claude-opus-5-5');
   assert.deepEqual([chatAgy3p.chatProvider, chatAgy3p.efforts], ['laa-agy', ['low', 'medium', 'high']]);
 

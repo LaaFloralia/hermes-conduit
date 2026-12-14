@@ -9,8 +9,6 @@ struct LAAMacChatsSection: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @EnvironmentObject private var employeeCalls: LAAEmployeeCallCoordinator
     @Binding var conversationShown: Bool
-    @State private var projectStore = LAAChatProjectStore()
-    @State private var selectedProjectID: String?
     /// The conversation column holds keyboard focus when it opens, so Escape
     /// returns to the list before a click has landed anywhere in it.
     @FocusState private var conversationFocused: Bool
@@ -21,12 +19,9 @@ struct LAAMacChatsSection: View {
         appState.activeRoomSurface != nil || appState.activeSessionId != nil
     }
 
-    /// The highlighted row: a project if open, else a group by the conversation
-    /// open (it is one of Monet's), a room by its id, or a person by profile.
+    /// The highlighted row: a group by the conversation open (it is one of
+    /// Monet's), a room by its id, or a person by profile.
     private var selection: LAAChatsListSelection {
-        if let selectedProjectID {
-            return LAAChatsListSelection(projectID: selectedProjectID)
-        }
         let openChat = conversationShown && appState.activeRoomSurface == nil
         let group = openChat && appState.laaOpeningEmployeeChat == nil ? appState.laaActiveGroup : nil
         return LAAChatsListSelection(
@@ -111,12 +106,7 @@ struct LAAMacChatsSection: View {
         LAAMacListDetail(listWidth: LAADesktopMetrics.listIdealWidth) {
             LAAChatsView(
                 appState: appState,
-                selection: selection,
-                sharedProjectStore: projectStore,
-                onOpenProject: { project in
-                    selectedProjectID = project.id
-                    conversationShown = false
-                }
+                selection: selection
             )
                 // The list polls only while it is the shown tab, exactly as
                 // the phone's Chats tab does.
@@ -140,12 +130,10 @@ struct LAAMacChatsSection: View {
         }
         .onChange(of: appState.activeSessionId) { _, id in
             guard id != nil else { return }
-            selectedProjectID = nil
             conversationShown = true
         }
         .onChange(of: appState.activeRoomSurface?.room.roomID) { _, id in
             guard id != nil else { return }
-            selectedProjectID = nil
             conversationShown = true
         }
         // A tapped employee answers at once in the detail column; the chat
@@ -153,7 +141,6 @@ struct LAAMacChatsSection: View {
         // lands and the launch uncovers it.
         .onChange(of: appState.laaOpeningEmployeeChat, initial: true) { _, opening in
             if opening != nil {
-                selectedProjectID = nil
                 if !appState.showSidebar { appState.showSidebar = true }
             }
         }
@@ -191,18 +178,7 @@ struct LAAMacChatsSection: View {
 
     @ViewBuilder
     private var detail: some View {
-        if let selectedProjectID {
-            NavigationStack {
-                LAAChatProjectView(projectID: selectedProjectID, store: projectStore)
-                    .id(selectedProjectID)
-            }
-            .modifier(LAAMacFlatTopEdge())
-            .accessibilityIdentifier("laa.mac.chatProject")
-            .onKeyPress(.escape) {
-                self.selectedProjectID = nil
-                return .handled
-            }
-        } else if let opening = appState.laaOpeningEmployeeChat {
+        if let opening = appState.laaOpeningEmployeeChat {
             LAAEmployeeChatOpeningView(profile: opening, preview: appState.laaEmployeeChatPreview)
                 .modifier(LAAMacFlatTopEdge())
         } else {

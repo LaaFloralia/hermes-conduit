@@ -125,20 +125,21 @@ function makeRegistry({ claudeMax = true, keepPickerClaudeRows = false, includeA
 }
 
 // Other manual parent providers do not re-enable a Claude subscription, chat,
-// an automatic fallback or a new Carbon effort. Keep these boundaries explicit.
+// an automatic fallback or a new Carbon effort. Devin and Local LLM are retired
+// from Hortensia picker routes (2026-12-14). Keep these boundaries explicit.
 function assertIndependentPickerRoutes(opts) {
-  const manual = opts.profiles.filter(p => p.provider === 'devin' || p.id.startsWith('agy-opus-'));
+  assert.ok(!opts.profiles.some(p => p.provider === 'devin' || p.provider === 'pi-local' || p.provider === 'local'));
+  assert.ok(!opts.harnesses.some(h => h.id === 'devin' || h.id === 'pi-local' || h.id === 'local'));
+  const manual = opts.profiles.filter(p => p.id.startsWith('agy-opus-'));
   assert.deepEqual(manual.map(p => p.id).sort(), [
     'agy-opus-high', 'agy-opus-medium',
-    'devin-gpt-6.3-astra-high', 'devin-gpt-6.3-astra-max', 'devin-gpt-6.3-astra-xhigh',
-    'devin-mythos-high', 'devin-mythos-max', 'devin-mythos-xhigh',
   ]);
   for (const p of manual) {
     assert.equal(p.manual, true);
-    assert.equal(p.provider, p.id.startsWith('agy-opus-') ? 'antigravity' : 'devin');
+    assert.equal(p.provider, 'antigravity');
     assert.notEqual(p.id, opts.defaultProfile);
   }
-  assert.ok(!opts.chat.models.some(m => m.provider === 'devin' || /opus|sonnet/i.test(m.model)));
+  assert.ok(!opts.chat.models.some(m => m.provider === 'devin' || m.provider === 'pi-local' || /opus|sonnet/i.test(m.model)));
   assert.deepEqual(opts.profiles.filter(p => p.id.startsWith('carbon-')).map(p => p.id), ['carbon-high']);
   const chatCarbon = opts.chat.models.find(m => m.provider === 'antigravity' && m.model === 'gemini-4-carbon');
   assert.ok(chatCarbon);
@@ -151,7 +152,7 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   const opts = sessionOptionsFrom(liveTable);
   assert.equal(opts.defaultProfile, 'pi-neon-high');
   assertIndependentPickerRoutes(opts);
-  assert.ok(opts.harnesses.some((h) => h.id === 'devin'));
+  assert.ok(!opts.harnesses.some((h) => h.id === 'devin'));
   assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
   assert.ok(!opts.profiles.some((p) => p.provider === 'claude' || p.provider === 'pi-claude-api'));
   assert.ok(!opts.profiles.some((p) => p.id.startsWith('agy-sonnet-')));

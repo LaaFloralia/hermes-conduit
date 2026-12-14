@@ -90,7 +90,7 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'hermes-openai-api': { prefix: 'openai-api:', suffix: '（API）' },
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
-const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'pi-refuseless', 'dots']);
+const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'pi-refuseless', 'dots', 'devin', 'pi-local', 'local']);
 const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api']);
 const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'pi-colab-llm', 'pi-local', 'pi-google']);
 const UNCENSORED_ROUTES = new Set();
@@ -195,7 +195,7 @@ function pickerOptions(table, availability) {
   const mandatoryPiGoogle = piGoogleMandatory(table);
   const disabledHarnesses = disabledClaudeHarnesses(table);
   const harnesses = (Array.isArray(picker?.harnesses) ? picker.harnesses : [])
-    .filter((row) => typeof row?.id === 'string' && typeof row.name === 'string' && Number.isFinite(row.order))
+    .filter((row) => typeof row?.id === 'string' && typeof row.name === 'string' && Number.isFinite(row.order) && !RETIRED_PROVIDERS.has(row.id))
     .map(({ id, name, order, kind }) => ({ id, name, order, kind: kind ?? id }))
     .sort((a, b) => a.order - b.order);
   const knownHarnesses = new Set(harnesses.map((row) => row.id));

@@ -146,9 +146,11 @@ struct LAAUsageView: View {
         .task(id: "\(bridge.revision)|\(scenePhase == .active)") {
             guard automaticallyRefresh, scenePhase == .active else { return }
             evaluatedAt = Date()
-            async let liveTask: () = state.refreshWhileVisible(bridge: bridge)
-            async let historyTask: () = refreshHistoryLoop()
-            _ = await (liveTask, historyTask)
+            await state.refreshWhileVisible(bridge: bridge)
+        }
+        .task(id: "\(bridge.revision)|\(scenePhase == .active)|\(showingHistory)") {
+            guard automaticallyRefresh, scenePhase == .active, showingHistory else { return }
+            await refreshHistoryLoop()
         }
         .accessibilityIdentifier(laaDesktop ? "laa.usage.desktop" : "laa.usage")
     }
@@ -163,16 +165,14 @@ struct LAAUsageView: View {
                 if bridge.status != .paired {
                     connection
                 } else {
-                    VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                    LAAUsageTabs(showingHistory: $showingHistory)
+                    if showingHistory {
                         LAATokenHeroCard(
                             history: history,
                             evaluatedAt: evaluatedAt,
                             showingHistory: $showingHistory,
                             selectedInterval: $historyInterval
                         )
-                        LAAUsageTabs(showingHistory: $showingHistory)
-                    }
-                    if showingHistory {
                         LAATokenHistoryView(history: history, interval: $historyInterval, showsHeaderSummary: false)
                     } else {
                         feedError
@@ -340,11 +340,7 @@ struct LAAUsageView: View {
     @ViewBuilder private func slotCard(_ slot: LAAWidgetUsageBuilder.Slot, items: [LAAUsageItem]) -> some View {
         switch slot.reading {
         case .accountGroup:
-            accountCard(slot, accounts: LAAUsageCardModel.accounts(items, group: slot.provider))
-            if slot.provider == LAAWidgetUsageBuilder.googleGroup,
-               let piGoogle = LAAUsageCardModel.piGoogleStatus(in: items, now: evaluatedAt) {
-                LAAPiGoogleStatusCard(display: piGoogle, now: evaluatedAt)
-            }
+            accountCard(slot, accounts: LAAUsageCardModel.accounts(items, group: slot.provider), allItems: items)
             if slot.provider == LAAWidgetUsageBuilder.googleGroup,
                let runtime = LAAColabDisplay(items: items, now: evaluatedAt) {
                 LAAColabCard(display: runtime, now: evaluatedAt)
@@ -376,10 +372,9 @@ struct LAAUsageView: View {
     }
 
     /// AI Ultra (primary + sibling cards for ultra2, ultra3, ...) and Muse.
-    /// Primary AI Ultra shows `ultra` with its Active badge, age, 5h/7d/3p windows,
-    /// and a disclosure chevron only when legacy poolAccounts (`sub2`–`sub4`) exist.
+    /// Each Ultra card nests its own Pi Google operational status row (owner, 2026-12-14).
     /// Additional Ultra seats render immediately as sibling top-level cards.
-    @ViewBuilder private func accountCard(_ slot: LAAWidgetUsageBuilder.Slot, accounts: [LAAUsageItem]) -> some View {
+    @ViewBuilder private func accountCard(_ slot: LAAWidgetUsageBuilder.Slot, accounts: [LAAUsageItem], allItems: [LAAUsageItem]) -> some View {
         let id = "provider.\(slot.provider)"
         let google = slot.provider == LAAWidgetUsageBuilder.googleGroup
         let listed = google ? LAAUsageCardModel.poolAccounts(accounts) : accounts
@@ -390,6 +385,7 @@ struct LAAUsageView: View {
         let note: String? = google ? shown.flatMap(age)
             : shown.map { account in LAAUsageCardModel.accountName(account) + (age(account).map { " · " + $0 } ?? "") }
         let primaryPriority = google ? LAAUsageCardModel.ultraPriorityLabel(for: shown, in: accounts) : nil
+        let primaryPiGoogle = google ? LAAUsageCardModel.piGoogleSeat(seat: 1, item: shown, items: allItems, now: evaluatedAt) : nil
         LAAUsageProviderCard(provider: slot.provider, name: slot.name,
                              windows: LAAUsageCardModel.windows(provider: slot.provider, item: shown, now: evaluatedAt),
                              note: note, now: evaluatedAt) {
@@ -398,6 +394,9 @@ struct LAAUsageView: View {
             }
             if expandable { chevron(open: open, id: id, name: slot.name + " " + LAACopy.Usage.accounts) }
         } extra: {
+            if let primaryPiGoogle {
+                LAAPiGoogleNestedSection(display: primaryPiGoogle, now: evaluatedAt)
+            }
             if open {
                 ForEach(listed) { account in
                     VStack(alignment: .leading, spacing: 8) {
@@ -425,11 +424,17 @@ struct LAAUsageView: View {
             ForEach(extraUltras) { extraUltra in
                 let cardProvider = LAAUsageCardModel.cardProviderID(for: extraUltra)
                 let extraPriority = LAAUsageCardModel.ultraPriorityLabel(for: extraUltra, in: accounts)
+                let seat = LAAWidgetUsageBuilder.ultraSeatNumber(forItemID: extraUltra.id) ?? 2
+                let extraPiGoogle = LAAUsageCardModel.piGoogleSeat(seat: seat, item: extraUltra, items: allItems, now: evaluatedAt)
                 LAAUsageProviderCard(provider: cardProvider,
                                      name: LAAUsageCardModel.accountName(extraUltra),
                                      windows: LAAUsageCardModel.windows(provider: cardProvider, item: extraUltra, now: evaluatedAt),
                                      note: age(extraUltra), now: evaluatedAt) {
                     ultraHeaderAccessory(item: extraUltra, priority: extraPriority)
+                } extra: {
+                    if let extraPiGoogle {
+                        LAAPiGoogleNestedSection(display: extraPiGoogle, now: evaluatedAt)
+                    }
                 }
             }
         }
@@ -660,9 +665,7 @@ struct LAAUsageView: View {
             await history.refresh(bridge)
             return
         }
-        async let live: () = state.refreshAndPublish(bridge: bridge, manual: true)
-        async let hist: () = history.refresh(bridge)
-        _ = await (live, hist)
+        await state.refreshAndPublish(bridge: bridge, manual: true)
         evaluatedAt = Date()
     }
 

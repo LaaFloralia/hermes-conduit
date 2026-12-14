@@ -750,21 +750,47 @@ struct LAAWrapRow: Layout {
     }
 }
 
-/// Defense-in-depth policy filter hiding regular Kimi (non-abliterated) and
-/// legacy SWE-2 across all LAA model pickers.
+/// Defense-in-depth policy filter hiding retired Devin, Mac mini Local LLM,
+/// regular Kimi, retired Refuseless cloud models, and retired Colab models
+/// across all LAA model pickers.
 enum LAAModelFilter {
     static func isHiddenByPolicy(_ modelID: String) -> Bool {
-        let key = normalizeKey(modelID)
-        if key == "qwen3:4b" || (key == "4b" && modelID.lowercased().contains("qwen3:4b")) || key == "local-qwen-4b" {
+        isHiddenByPolicy(model: modelID, provider: nil, harness: nil)
+    }
+
+    static func isHiddenByPolicy(
+        model modelID: String,
+        provider: String? = nil,
+        harness: LAAHarness? = nil
+    ) -> Bool {
+        let cleanProvider = (provider ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "custom:", with: "")
+        // 2026-12-14: Devin and Mac mini Local LLM retired from Hortensia UI pickers
+        // (Colab Open-LLM models on `pi-colab-llm` remain active).
+        if harness?.kind == .devin
+            || cleanProvider == "devin"
+            || cleanProvider == "laa-devin"
+            || cleanProvider == "pi-local"
+            || cleanProvider == "local" {
             return true
         }
-        // 2026-12-07: Refuseless retired after API key deletion; hide all Refuseless cloud models.
+        let lower = modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let key = normalizeKey(modelID)
+        if key.hasPrefix("devin-")
+            || key == "swe-2"
+            || key.hasPrefix("swe-")
+            || key.hasPrefix("local-")
+            || key.hasPrefix("qwen3-5")
+            || key == "qwen3:4b"
+            || (key == "4b" && lower.contains("qwen3")) {
+            return true
+        }
+        // 2026-12-07: Refuseless cloud models retired after API key deletion.
         if key.contains("kimi")
             || key == "deepseek-v4-1-flash-abliterated"
             || key == "deepseek-v4-1-flash-abliterated-fast" {
-            return true
-        }
-        if key == "swe-2" || (key.hasPrefix("swe-2-") && !key.hasPrefix("swe-2-1")) {
             return true
         }
         // 2026-12-07: Colab Qwen 3.6 35B / Qwen 3.5 122B retired (history-only in HQ).
@@ -898,15 +924,13 @@ struct LAAModelPickerCategory: Identifiable {
         case mainSubscription
         case piAndApi
         case uncensoredLocal
-        case limitedTime
         case onHold
 
         var heading: String {
             switch self {
             case .mainSubscription: return "メイン（定額）"
             case .piAndApi: return "Pi（API・専用）"
-            case .uncensoredLocal: return "ローカル / Colab"
-            case .limitedTime: return "期間限定（12-08迄）"
+            case .uncensoredLocal: return "Colab"
             case .onHold: return LAAHeldServicesCopy.sectionTitle
             }
         }
@@ -948,32 +972,13 @@ enum LAAModelPickerCategorizer {
         let rawModel = (model ?? "").lowercased()
         let rawProvider = (provider ?? "").lowercased()
         let cleanProvider = rawProvider.replacingOccurrences(of: "custom:", with: "")
-        let normalizedModel = LAAModelFilter.normalizeKey(rawModel)
-        let rawHarness = harness.raw.lowercased()
-        let rawTitle = harness.name.lowercased()
-        let rawBilling = (billing ?? "").lowercased()
 
-        if harness.kind == .devin
-            || cleanProvider == "devin"
-            || cleanProvider == "laa-devin"
-            || normalizedModel.hasPrefix("swe-")
-            || rawHarness.contains("12-08")
-            || rawTitle.contains("12-08")
-            || rawBilling.contains("12-08") {
-            return .limitedTime
-        }
         if cleanProvider == "pi-colab-llm"
-            || cleanProvider == "pi-local"
-            || cleanProvider == "local"
             || cleanProvider == "laa-monet-uncensored"
             || rawModel.hasPrefix("laa-colab-open-llm")
             || rawModel.hasPrefix("colab-")
-            || rawModel.hasPrefix("qwen3.5:")
-            || rawModel.hasPrefix("qwen3.5-abliterated")
             || rawModel.contains("uncensored")
-            || rawModel.contains("abliterated")
-            || rawModel.hasPrefix("local-")
-            || rawModel.contains("\"local\"") {
+            || rawModel.contains("abliterated") {
             return .uncensoredLocal
         }
         if harness.kind == .pi

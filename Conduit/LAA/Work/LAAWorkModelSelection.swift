@@ -45,7 +45,7 @@ enum LAAWorkModelSelection {
         var order: [String] = []
         var byKey: [String: [LAAWorkSessionOptions.Profile]] = [:]
         for item in options.profiles {
-            if LAAModelFilter.isHiddenByPolicy(item.model) { continue }
+            if LAAModelFilter.isHiddenByPolicy(model: item.model, provider: item.provider) { continue }
             let key = item.provider + "\u{1F}" + item.model
             if byKey[key] == nil { order.append(key) }
             byKey[key, default: []].append(item)
@@ -360,7 +360,7 @@ extension LAAWorkModelSelection {
             let other = handsOver && current != nil && group.id != current?.id
             for section in sections {
                 for model in section.models {
-                    if LAAModelFilter.isHiddenByPolicy(model.model) && model.id != chosen?.id { continue }
+                    if LAAModelFilter.isHiddenByPolicy(model: model.model, provider: model.provider, harness: group.harness) && model.id != chosen?.id { continue }
                     let isMetered = metered(model)
                     let reason = model.available ? nil : (model.profiles.compactMap(\.unavailableReason).first ?? "Unavailable")
                     let routeNote = model.billing ?? (sections.count > 1 || isMetered ? section.name + (isMetered ? " · Metered" : "") : group.harness.name)

@@ -113,7 +113,7 @@ struct LAAWorkSessionLauncher: View {
         submissions.hasActivePhase(for: activeRequests.map(\.id)) ?? (starting || resolving ? .submitting : nil)
     }
     private var textOnly: Bool {
-        ["pi-colab-llm", "pi-local"].contains(selected?.provider ?? "")
+        selected?.provider == "pi-colab-llm"
     }
     private var requestText: String {
         if !attachments.isEmpty && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "添付画像を確認してください。" }

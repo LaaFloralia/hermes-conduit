@@ -6,8 +6,9 @@ enum LAAColabTone: Equatable {
     case active, caution, critical, muted
 }
 
-/// Unified Colab display combining live Haru runtime state (`provider.colab.status`)
-/// with standard Usage CU meter bars across Ultra accounts and Haru's monthly CU cap.
+/// Unified Colab display combining live runtime state (`provider.colab.status`)
+/// with standard Usage CU meter bars across Ultra accounts.
+/// Haru monthly quota (`Haru 月次枠`) was retired on 2026-12-14.
 struct LAAColabDisplay: Equatable {
     let connection: String
     let tone: LAAColabTone
@@ -28,9 +29,7 @@ struct LAAColabDisplay: Equatable {
             tone = .muted
             runtime = nil
             usage = nil
-            windows = accountMeters + [
-                LAAUsageCardWindow(id: "colab.haru", label: "Haru 月次枠", remainingPercent: nil, resetsAt: nil)
-            ]
+            windows = accountMeters
             return
         }
 
@@ -64,33 +63,8 @@ struct LAAColabDisplay: Equatable {
         runtime = state == "starting" || (state == "ready" && item.value == 1)
             ? [model ?? "Haru", gpu, account].compactMap { $0 }.joined(separator: " · ") : nil
 
-        let haruWindow: LAAUsageCardWindow
-        if let used = detail.monthCU, let cap = detail.monthlyCapCU,
-           used.isFinite, used >= 0, cap.isFinite, cap > 0 {
-            let locale = Locale(identifier: "ja_JP")
-            let amount = used.formatted(.number.locale(locale).precision(.fractionLength(1)))
-            let capText = cap.formatted(.number.locale(locale))
-            usage = "Haru 今月の概算 \(amount) / \(capText) CU"
-            let remaining = max(0, cap - used)
-            let remainingPercent = min(100, max(0, (remaining / cap) * 100))
-            haruWindow = LAAUsageCardWindow(
-                id: "colab.haru",
-                label: "Haru 月次枠",
-                remainingPercent: remainingPercent,
-                resetsAt: nil,
-                note: "使用 \(amount) / \(capText) CU"
-            )
-        } else {
-            usage = nil
-            haruWindow = LAAUsageCardWindow(
-                id: "colab.haru",
-                label: "Haru 月次枠",
-                remainingPercent: nil,
-                resetsAt: nil
-            )
-        }
-
-        windows = accountMeters + [haruWindow]
+        usage = nil
+        windows = accountMeters
     }
 
     private static func accountColabWindows(in items: [LAAUsageItem], now: Date) -> [LAAUsageCardWindow] {

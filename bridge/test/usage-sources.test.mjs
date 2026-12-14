@@ -870,14 +870,18 @@ test('AI Ultra (Others) maps code-owned benefit meters without prepaid/month-spe
   assert.equal(none.filter((item) => item.group === 'google-ai-ultra-others' && item.value === null).length, 5);
 });
 
-test('Active ChatGPT Pro stays listed while retired Refuseless appears only when reading (2026-12-12)', () => {
+test('Active ChatGPT Pro and Refuseless stay listed; unconfigured Refuseless reports not_configured (never zero)', () => {
   const unread = projection([
     { id: 'codex', name: 'Codex', available: false, reason: 'fetch_failed', updatedAt: null },
     { id: 'refuseless', name: 'Refuseless', available: false, reason: 'not_configured', updatedAt: null, source: 'live' },
   ]);
   assert.equal(byId(unread, 'provider.codex.quota').label, 'ChatGPT Pro');
   assert.equal(byId(unread, 'provider.codex.quota').availability, 'unavailable');
-  assert.equal(unread.some(item => item.id.startsWith('provider.refuseless.')), false);
+  const ref = byId(unread, 'provider.refuseless.balance');
+  assert.equal(ref.label, 'Refuseless');
+  assert.equal(ref.availability, 'unavailable');
+  assert.equal(ref.nullReason, 'not_configured');
+  assert.equal(ref.value, null);
   const reading = projection([
     { id: 'codex', available: true, source: 'live', updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 80, windowMinutes: 10080, resetsAt: '2026-11-02T00:00:00Z' }] },
@@ -886,8 +890,47 @@ test('Active ChatGPT Pro stays listed while retired Refuseless appears only when
   assert.equal(byId(reading, 'provider.codex.quota').value, 80);
   assert.equal(unavailableUsageItems().some(item => item.id === 'provider.codex.quota'), true,
     'active ChatGPT Pro keeps an unavailable placeholder when the feed is unreachable');
-  assert.equal(unavailableUsageItems().some(item => item.id.startsWith('provider.refuseless.')), false,
-    'retired Refuseless does not appear when the feed is unreachable');
+  assert.equal(unavailableUsageItems().some(item => item.id === 'provider.refuseless.balance'), true,
+    'active Refuseless keeps an unavailable placeholder when the feed is unreachable');
+});
+
+test('Pi Google status nests per-account inside each Google AI Ultra item (from row.piGoogle or pi-google row)', () => {
+  const items = projection([
+    {
+      id: 'google-ai-pro-ultra', name: 'Google AI Ultra', group: 'google-ai-pro', groupName: 'Google AI',
+      kind: 'quota', source: 'agy-usage', available: true, active: true, updatedAt: '2026-10-29T04:58:00Z',
+      windows: [{ label: '5時間', remaining: 75, windowMinutes: 300, resetsAt: '2026-10-29T08:00:00Z' }],
+      piGoogle: {
+        id: 'ultra', label: 'AI Ultra', state: 'exhausted', signedIn: true, ready: false,
+        activeSessions: 0, perAccountCap: 3, cooldownUntil: '2026-11-01T08:00:00Z',
+        cooldownKind: 'quota_exhausted', cooldownReason: 'monthly_third_party_allowance_exhausted',
+        poolState: 'exhausted', fallbackProvider: 'antigravity', fallbackActive: true,
+        fallbackAvailable: true, meterAvailable: false, updatedAt: '2026-10-29T04:58:00Z',
+        freshUntil: '2026-10-29T05:08:00Z',
+      },
+    },
+    {
+      id: 'google-ai-pro-ultra2', name: 'Google AI Ultra 2', group: 'google-ai-pro', groupName: 'Google AI',
+      kind: 'quota', source: 'agy-usage', available: true, active: false, updatedAt: '2026-10-29T04:58:00Z',
+      windows: [{ label: '5時間', remaining: 90, windowMinutes: 300, resetsAt: '2026-10-29T08:00:00Z' }],
+    },
+    {
+      id: 'pi-google', name: 'Pi Google', kind: 'status', source: 'pi-google-pool',
+      available: true, updatedAt: '2026-10-29T04:58:00Z', freshUntil: '2026-10-29T05:08:00Z',
+      poolState: 'cooling', reason: 'burst_rate_limit', fallbackActive: false,
+      accounts: [
+        { id: 'ultra2', label: 'AI Ultra 2', state: 'open', signedIn: true, ready: true, activeSessions: 1, perAccountCap: 3 },
+      ],
+    },
+  ]);
+  const u1 = byId(items, 'provider.google-ai-pro-ultra.quota');
+  const u2 = byId(items, 'provider.google-ai-pro-ultra2.quota');
+  assert.equal(u1.detail.piGoogle.id, 'ultra');
+  assert.equal(u1.detail.piGoogle.state, 'exhausted');
+  assert.equal(u1.detail.piGoogle.fallbackActive, true);
+  assert.equal(u2.detail.piGoogle.id, 'ultra2');
+  assert.equal(u2.detail.piGoogle.state, 'open');
+  assert.equal(u2.detail.piGoogle.activeSessions, 1);
 });
 
 test('Web Gemini 5h and 7d sit inside each AI Ultra (N) (Others) card as percent-remaining quotas (2026-12-11)', () => {

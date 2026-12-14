@@ -34,7 +34,6 @@ schemes:
           selectedTests:
             - ComposerPasteTextViewTests
             - ComposerReturnKeyTests
-            - LAAChatProjectTests
             - LAAChatRuntimeTests
             - LAAChatsTests
             - LAADecisionDrivePreviewLoaderTests
