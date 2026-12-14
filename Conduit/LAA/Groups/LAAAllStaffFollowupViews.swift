@@ -137,6 +137,66 @@ private struct LAAAllStaffDetailSelection: Identifiable, Equatable {
     let id: String
 }
 
+/// Pure selection reconciliation and keyboard-navigation logic for the Mac
+/// All Staff request list split view. Keeps row highlights synchronized with
+/// the active tab's visual order, preserves explicit Escape clearing across
+/// refreshes, and steps cleanly with ↑/↓/Return.
+enum LAAAllStaffFollowupDesktopSelection {
+    static func rowScrollID(_ id: String) -> String {
+        "laa.allStaff.followup.scroll.\(id)"
+    }
+
+    static func deduplicated(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        result.reserveCapacity(ids.count)
+        for id in ids where seen.insert(id).inserted {
+            result.append(id)
+        }
+        return result
+    }
+
+    /// Reconciles the current desktop selection against the active tab's
+    /// displayed items. Keeps `current` if still visible; keeps `nil` after
+    /// an explicit Escape (`userCleared == true`); otherwise selects the
+    /// first visible item.
+    static func reconcile(
+        current: String?,
+        navigableIDs: [String],
+        userCleared: Bool
+    ) -> String? {
+        let unique = deduplicated(navigableIDs)
+        if let current, unique.contains(current) { return current }
+        guard !userCleared else { return nil }
+        return unique.first
+    }
+
+    /// Steps through deduplicated `navigableIDs` for ↑ (`delta: -1`) or ↓ (`delta: 1`).
+    static func step(current: String?, navigableIDs: [String], delta: Int) -> String? {
+        let unique = deduplicated(navigableIDs)
+        guard !unique.isEmpty else { return nil }
+        let index = current.flatMap { unique.firstIndex(of: $0) }
+        guard let next = LAAWorkDesktopList.next(current: index, count: unique.count, delta: delta) else {
+            return nil
+        }
+        return unique[next]
+    }
+
+    /// Re-opens the first visible item on Return after Escape, leaving an
+    /// existing selection unchanged.
+    static func returnSelection(current: String?, navigableIDs: [String]) -> String? {
+        guard current == nil else { return nil }
+        return deduplicated(navigableIDs).first
+    }
+
+    /// Resolves the detail pane's item ID strictly within the active tab's
+    /// visible rows so the detail pane never diverges from list selection.
+    static func resolvedDetailID(current: String?, navigableIDs: [String]) -> String? {
+        guard let current, deduplicated(navigableIDs).contains(current) else { return nil }
+        return current
+    }
+}
+
 /// All Staff Request List sheet: scannable 3-tab list (`確認待ち` / `進行中` / `完了履歴`),
 /// swipe-to-close and bulk confirm, and a concise deliverable-first detail view
 /// (modal sheet on iPhone, side-by-side detail pane on Mac).
@@ -146,6 +206,8 @@ struct LAAAllStaffFollowupSheet: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject private var store = LAAAllStaffFollowupsStore.shared
     @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
 
     private enum Tab: String, CaseIterable, Identifiable {
         case pendingOwner, inProgress, history
@@ -164,11 +226,15 @@ struct LAAAllStaffFollowupSheet: View {
     @State private var hasAppliedInitialTab = false
     @State private var phoneSelection: LAAAllStaffDetailSelection?
     @State private var desktopSelectedID: String?
+    @State private var userClearedSelection = false
+    @FocusState private var listFocused: Bool
     @State private var editorItem: LAAAllStaffFollowup?
     @State private var showingCreate = false
     @State private var confirmingBulkClose = false
     @State private var actionError: String?
     @State private var feedbackNotice: String?
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     init(onClose: @escaping () -> Void) {
         self.onClose = onClose
@@ -179,10 +245,17 @@ struct LAAAllStaffFollowupSheet: View {
 
     private var visibleItems: [LAAAllStaffFollowup] {
         switch selectedTab {
-        case .pendingOwner: return store.pendingOwnerItems
+        case .pendingOwner:
+            return store.pendingQuietItems.isEmpty
+                ? store.pendingOwnerItems
+                : store.pendingAttentionItems + store.pendingQuietItems
         case .inProgress: return store.workingItems
         case .history: return store.historyItems
         }
+    }
+
+    private var visibleItemIDs: [String] {
+        LAAAllStaffFollowupDesktopSelection.deduplicated(visibleItems.map(\.id))
     }
 
     var body: some View {
@@ -198,8 +271,34 @@ struct LAAAllStaffFollowupSheet: View {
                 } else if laaDesktop {
                     LAAMacListDetail(listWidth: 370) {
                         listColumn
+                            .focusable()
+                            .focusEffectDisabled()
+                            .focused($listFocused)
+                            .onAppear { listFocused = true }
+                            .onKeyPress(.upArrow) {
+                                stepDesktopSelection(by: -1)
+                            }
+                            .onKeyPress(.downArrow) {
+                                stepDesktopSelection(by: 1)
+                            }
+                            .onKeyPress(.return) {
+                                guard let next = LAAAllStaffFollowupDesktopSelection.returnSelection(
+                                    current: desktopSelectedID,
+                                    navigableIDs: visibleItemIDs
+                                ) else { return .ignored }
+                                userClearedSelection = false
+                                desktopSelectedID = next
+                                return .handled
+                            }
                     } detail: {
                         desktopDetailPane
+                    }
+                    .onKeyPress(.escape) {
+                        guard desktopSelectedID != nil else { return .ignored }
+                        userClearedSelection = true
+                        desktopSelectedID = nil
+                        listFocused = true
+                        return .handled
                     }
                 } else {
                     listColumn
@@ -233,6 +332,9 @@ struct LAAAllStaffFollowupSheet: View {
                 applyInitialSelectionIfNeeded()
             }
             .onChange(of: selectedTab) { _, _ in
+                syncDesktopSelection(resetUserCleared: true)
+            }
+            .onChange(of: visibleItemIDs, initial: true) { _, _ in
                 syncDesktopSelection()
             }
             .onChange(of: store.items) { _, _ in
@@ -429,69 +531,77 @@ struct LAAAllStaffFollowupSheet: View {
                 )
             }
         } else {
-            List {
-                if selectedTab == .pendingOwner, !store.pendingQuietItems.isEmpty {
-                    if !store.pendingAttentionItems.isEmpty {
+            ScrollViewReader { scrollProxy in
+                List {
+                    if selectedTab == .pendingOwner, !store.pendingQuietItems.isEmpty {
+                        if !store.pendingAttentionItems.isEmpty {
+                            Section {
+                                ForEach(store.pendingAttentionItems) { item in
+                                    listRow(item)
+                                }
+                            } header: {
+                                sectionHeader(
+                                    LAACopy.AllStaffFollowups.pendingAttentionSection,
+                                    count: store.pendingAttentionItems.count
+                                )
+                            }
+                        }
                         Section {
-                            ForEach(store.pendingAttentionItems) { item in
+                            ForEach(store.pendingQuietItems) { item in
                                 listRow(item)
                             }
                         } header: {
                             sectionHeader(
-                                LAACopy.AllStaffFollowups.pendingAttentionSection,
-                                count: store.pendingAttentionItems.count
+                                LAACopy.AllStaffFollowups.pendingQuietSection,
+                                count: store.pendingQuietItems.count
                             )
                         }
-                    }
-                    Section {
-                        ForEach(store.pendingQuietItems) { item in
+                    } else if selectedTab == .inProgress, hasMultipleWorkingSubgroups {
+                        if !store.inProgressItems.isEmpty {
+                            Section {
+                                ForEach(store.inProgressItems) { item in
+                                    listRow(item)
+                                }
+                            } header: {
+                                sectionHeader(LAACopy.AllStaffFollowups.inProgressSection, count: store.inProgressItems.count)
+                            }
+                        }
+                        if !store.readyItems.isEmpty {
+                            Section {
+                                ForEach(store.readyItems) { item in
+                                    listRow(item)
+                                }
+                            } header: {
+                                sectionHeader(LAACopy.AllStaffFollowups.readySection, count: store.readyItems.count)
+                            }
+                        }
+                        if !store.waitingItems.isEmpty {
+                            Section {
+                                ForEach(store.waitingItems) { item in
+                                    listRow(item)
+                                }
+                            } header: {
+                                sectionHeader(LAACopy.AllStaffFollowups.waitingSection, count: store.waitingItems.count)
+                            }
+                        }
+                    } else {
+                        ForEach(visibleItems) { item in
                             listRow(item)
                         }
-                    } header: {
-                        sectionHeader(
-                            LAACopy.AllStaffFollowups.pendingQuietSection,
-                            count: store.pendingQuietItems.count
-                        )
-                    }
-                } else if selectedTab == .inProgress, hasMultipleWorkingSubgroups {
-                    if !store.inProgressItems.isEmpty {
-                        Section {
-                            ForEach(store.inProgressItems) { item in
-                                listRow(item)
-                            }
-                        } header: {
-                            sectionHeader(LAACopy.AllStaffFollowups.inProgressSection, count: store.inProgressItems.count)
-                        }
-                    }
-                    if !store.readyItems.isEmpty {
-                        Section {
-                            ForEach(store.readyItems) { item in
-                                listRow(item)
-                            }
-                        } header: {
-                            sectionHeader(LAACopy.AllStaffFollowups.readySection, count: store.readyItems.count)
-                        }
-                    }
-                    if !store.waitingItems.isEmpty {
-                        Section {
-                            ForEach(store.waitingItems) { item in
-                                listRow(item)
-                            }
-                        } header: {
-                            sectionHeader(LAACopy.AllStaffFollowups.waitingSection, count: store.waitingItems.count)
-                        }
-                    }
-                } else {
-                    ForEach(visibleItems) { item in
-                        listRow(item)
                     }
                 }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .background(LAAColor.background)
-            .refreshable {
-                await store.refresh(bridge)
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(LAAColor.background)
+                .refreshable {
+                    await store.refresh(bridge)
+                }
+                .onChange(of: desktopSelectedID) { _, id in
+                    guard laaDesktop, let id else { return }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                        scrollProxy.scrollTo(LAAAllStaffFollowupDesktopSelection.rowScrollID(id))
+                    }
+                }
             }
         }
     }
@@ -524,7 +634,9 @@ struct LAAAllStaffFollowupSheet: View {
         return Button {
             Haptics.selection()
             if laaDesktop {
+                userClearedSelection = false
                 desktopSelectedID = item.id
+                listFocused = true
             } else {
                 phoneSelection = LAAAllStaffDetailSelection(id: item.id)
             }
@@ -532,6 +644,7 @@ struct LAAAllStaffFollowupSheet: View {
             LAAAllStaffFollowupRow(item: item, isSelected: isSelected)
         }
         .buttonStyle(.plain)
+        .id(LAAAllStaffFollowupDesktopSelection.rowScrollID(item.id))
         .listRowInsets(EdgeInsets(top: 0, leading: LAASpacing.horizontal, bottom: 0, trailing: LAASpacing.horizontal))
         .listRowBackground(isSelected ? LAAColor.selectionFill : LAAColor.background)
         .listRowSeparatorTint(LAAColor.separator)
@@ -577,7 +690,10 @@ struct LAAAllStaffFollowupSheet: View {
 
     @ViewBuilder
     private var desktopDetailPane: some View {
-        if let selectedID = desktopSelectedID, store.item(id: selectedID) != nil {
+        if let selectedID = LAAAllStaffFollowupDesktopSelection.resolvedDetailID(
+            current: desktopSelectedID,
+            navigableIDs: visibleItemIDs
+        ), store.item(id: selectedID) != nil {
             LAAAllStaffRequestDetailView(
                 itemID: selectedID,
                 embeddedInSplit: true,
@@ -611,12 +727,30 @@ struct LAAAllStaffFollowupSheet: View {
         syncDesktopSelection()
     }
 
-    private func syncDesktopSelection() {
+    private func syncDesktopSelection(resetUserCleared: Bool = false) {
         guard laaDesktop else { return }
-        if let current = desktopSelectedID, visibleItems.contains(where: { $0.id == current }) {
-            return
+        if resetUserCleared {
+            userClearedSelection = false
         }
-        desktopSelectedID = visibleItems.first?.id
+        let next = LAAAllStaffFollowupDesktopSelection.reconcile(
+            current: desktopSelectedID,
+            navigableIDs: visibleItemIDs,
+            userCleared: userClearedSelection
+        )
+        if desktopSelectedID != next {
+            desktopSelectedID = next
+        }
+    }
+
+    private func stepDesktopSelection(by delta: Int) -> KeyPress.Result {
+        guard let next = LAAAllStaffFollowupDesktopSelection.step(
+            current: desktopSelectedID,
+            navigableIDs: visibleItemIDs,
+            delta: delta
+        ) else { return .ignored }
+        userClearedSelection = false
+        desktopSelectedID = next
+        return .handled
     }
 
     private func quickClose(_ item: LAAAllStaffFollowup) {
@@ -1296,6 +1430,11 @@ struct LAAAllStaffRequestDetailView: View {
         .padding(.top, LAASpacing.x2)
         .overlay(alignment: .top) {
             Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
+        }
+        .onKeyPress(.escape) {
+            showingReopenInput = false
+            reopenNote = ""
+            return .handled
         }
     }
 
