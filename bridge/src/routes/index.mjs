@@ -457,7 +457,9 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   });
   sessionOptions.registerCleanup?.(() => searchService.close());
 
-  const haruAdapter = lane ? null : (options.haruCalls?.adapter ?? createHaruCliAdapter(options.haruCalls));
+  const haruAdapter = lane
+    ? null
+    : (options.haruCalls?.adapter ?? createHaruCliAdapter({ file: options.calls?.file, ...(options.haruCalls ?? {}) }));
   const paymentService = options.payments?.service ?? createPaymentService({
     dir: store.dir,
     now,

@@ -980,3 +980,137 @@ cat "${statusJson}"
   assert.equal(st2.allocationErrorCount, 2);
   assert.deepEqual(st2.stagedVoiceSlots, ['argus']);
 });
+
+test('haru_live backend:modal dynamically routes CLI calls to modalCliPath, invalidates cache on switch, and keeps monet-uncensored excluded', async (t) => {
+  const paths = callFiles(t);
+  const dir = mkdtempSync(join(tmpdir(), 'laa-haru-modal-backend-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const modalCli = join(dir, 'laa-modal-haru');
+  const expiresAtMs = Date.now() + 600_000;
+  writeFileSync(modalCli, `#!/bin/sh
+if [ "$1" = "status" ]; then
+  echo '${JSON.stringify({
+    ok: true,
+    backend: 'modal',
+    state: {
+      session: 'modal-laa-haru-4b-voice',
+      stopped: false,
+      model: 'haru-4b',
+      gpu: 'L4',
+      voice_lang: 'ja',
+      relay_region: 'modal',
+      expires_at_ms: expiresAtMs,
+      synthetic_only: false,
+      account: 'modal-starter',
+    },
+    relay_http: 200,
+    relay: { ok: true, origin_connected: true, client_connected: false, expires_in_ms: 600000, location_hint: 'modal' },
+    voiceSlots: [
+      { staff: 'default', mode: 'synthetic', ready: true, stagedOnVm: true },
+      { staff: 'monet', mode: 'custom_slot', ready: true, stagedOnVm: true, durationSec: 25.86, nonConfidentialAck: true },
+    ],
+    stagedVoiceSlots: ['monet'],
+  })}'
+elif [ "$1" = "voice-slot" ]; then
+  echo '${JSON.stringify({
+    ok: true,
+    defaultMode: 'synthetic',
+    slots: [
+      { staff: 'default', mode: 'synthetic', ready: true },
+      { staff: 'monet', mode: 'custom_slot', ready: true, durationSec: 25.86, nonConfidentialAck: true },
+    ],
+  })}'
+elif [ "$1" = "client-grant" ]; then
+  echo '${JSON.stringify({
+    ok: true,
+    originConnected: true,
+    webSocketUrl: 'wss://modal-test.example.modal.run/v1/client',
+    protocol: 'laa-haru.v1',
+    token: VALID_TOKEN,
+    rotated: true,
+    kicked: false,
+    expiresAt: new Date(expiresAtMs).toISOString(),
+    expiresInMs: 600000,
+    connectExpiresAt: new Date(Date.now() + 300_000).toISOString(),
+    connectExpiresInMs: 300000,
+    model: 'haru-4b',
+    gpu: 'L4',
+    voiceLang: 'ja',
+    relayRegion: 'modal',
+    framing: ['pcm16-binary-v1'],
+    audioInputRate: 16000,
+    audioOutputRate: 24000,
+    nonConfidentialOnly: true,
+    recordingDisabled: true,
+    voiceSlots: [{ staff: 'monet', mode: 'custom_slot', ready: true }],
+  })}'
+else
+  echo '{"ok":true}'
+fi
+`);
+  chmodSync(modalCli, 0o755);
+
+  writeFileSync(paths.file, JSON.stringify({
+    order: ['local_live', 'haru_live', 'gemini_live'],
+    local_live: { enabled: true },
+    haru_live: {
+      enabled: true,
+      backend: 'modal',
+      promoted: false,
+      requireStaffVoice: true,
+      relayHosts: ['modal-test.example.modal.run'],
+    },
+  }));
+
+  const bridge = await startBridge({
+    calls: paths,
+    haruCalls: { modalCliPath: modalCli, realtimePort: 1 },
+  });
+  t.after(() => bridge.close());
+  const token = await bridge.token(['sessions:read', 'sessions:write']);
+
+  // Local Live remains primary when order puts local_live first; haru_live reports backend:modal + enabled:true
+  const engineRes = await bridge.request('/v1/calls/engine', { token });
+  assert.equal(engineRes.status, 200);
+  assert.equal(engineRes.body.data.engine, 'local_live');
+  assert.equal(engineRes.body.data.engines.haru_live.enabled, true);
+  assert.equal(engineRes.body.data.engines.haru_live.backend, 'modal');
+  assert.deepEqual(engineRes.body.data.engines.haru_live.relayHosts, ['modal-test.example.modal.run']);
+
+  const statusRes = await bridge.request('/v1/calls/haru/status', { token });
+  assert.equal(statusRes.status, 200);
+  assert.equal(statusRes.body.data.available, true);
+  assert.equal(statusRes.body.data.backend, 'modal');
+  assert.equal(statusRes.body.data.model, 'haru-4b');
+  assert.equal(statusRes.body.data.gpu, 'L4');
+  assert.equal(statusRes.body.data.relayRegion, 'modal');
+
+  // Connect grant succeeds for monet custom_slot and rejects monet-uncensored fail-closed with 403
+  const grantRes = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST',
+    token,
+    body: { voiceSlot: 'monet', strict: true },
+  });
+  assert.equal(grantRes.status, 200);
+  assert.equal(grantRes.body.data.webSocketUrl, 'wss://modal-test.example.modal.run/v1/client');
+  assert.equal(grantRes.body.data.model, 'haru-4b');
+  assert.equal(grantRes.body.data.voiceSlot, 'monet');
+
+  const blockedUncensored = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST',
+    token,
+    body: { voiceSlot: 'monet-uncensored', strict: true },
+  });
+  assert.equal(blockedUncensored.status, 403);
+  assert.equal(blockedUncensored.body.error.code, 'haru_staff_excluded');
+
+  // Switching backend away from modal invalidates cached ready status immediately
+  writeFileSync(paths.file, JSON.stringify({
+    order: ['local_live', 'haru_live'],
+    local_live: { enabled: true },
+    haru_live: { enabled: true, backend: 'colab' },
+  }));
+  const switchedStatus = await bridge.request('/v1/calls/haru/status', { token });
+  assert.equal(switchedStatus.status, 200);
+  assert.equal(switchedStatus.body.data.backend, 'colab');
+});

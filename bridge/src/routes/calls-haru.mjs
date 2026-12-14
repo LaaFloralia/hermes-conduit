@@ -27,7 +27,7 @@ const STATUS_CLI_TIMEOUT_MS = 6_000;
 const STATUS_CACHE_TTL_MS = 10_000;
 const TRANSIENT_UNAVAILABLE_CACHE_TTL_MS = 2_000;
 const POSITIVE_STATUS_CACHE_TTL_MS = 3_000;
-const FAST_STATUS_TIMEOUT_MS = 1_200; // allow active Cloudflare relay /v1/status RTT within Conduit's 2s engine refresh window even under CPU load
+const FAST_STATUS_TIMEOUT_MS = 1_750; // allow cross-region Modal / Cloudflare relay /v1/status RTT within Conduit's 2s engine refresh window
 const STOP_TIMEOUT_MS = 120_000;
 const REALTIME_PROBE_TIMEOUT_MS = 300;
 const CONNECT_FIELDS = new Set(['rotate', 'takeover', 'ttlMinutes', 'voiceSlot', 'strict']);
@@ -40,9 +40,15 @@ const SAFE_VOICE_SLOT_RE = /^[a-z][a-z0-9_-]{0,23}$/;
 const CU_CAP_REASONS = new Set(['cu_floor', 'daily_cap', 'monthly_cap']);
 const MAX_EXCLUDED_STAFF = 32;
 export const ALWAYS_HARU_EXCLUDED_STAFF = Object.freeze(['monet-uncensored']);
+export const HARU_BACKENDS = Object.freeze(['colab', 'modal']);
+
+export function normalizeHaruBackend(raw) {
+  return raw === 'modal' ? 'modal' : 'colab';
+}
 
 const defaultConfigFile = () => join(homedir(), '.config/laa/staff-call-engine.json');
 const defaultCliPath = () => process.env.LAA_HARU_CLI || join(homedir(), '.local/bin/laa-colab-haru');
+const defaultModalCliPath = () => process.env.LAA_HARU_MODAL_CLI || join(homedir(), '.local/bin/laa-modal-haru');
 
 export function normalizeRelayHosts(raw) {
   if (!Array.isArray(raw)) return [];
@@ -268,6 +274,7 @@ function parseOptionalObject(rawBody, allowed) {
 async function readHaruConfig(configFile) {
   const defaults = {
     enabled: false,
+    backend: 'colab',
     promoted: false,
     autoStart: false,
     excludedStaff: enforceHaruExcludedStaff([]),
@@ -286,6 +293,7 @@ async function readHaruConfig(configFile) {
       : null;
     return {
       enabled: haru?.enabled === true,
+      backend: normalizeHaruBackend(haru?.backend),
       promoted: haru?.promoted === true,
       autoStart: haru?.autoStart === true,
       excludedStaff: enforceHaruExcludedStaff(haru?.excludedStaff),
@@ -345,16 +353,38 @@ async function probeRealtimeBridge(port = DEFAULT_REALTIME_PORT) {
 }
 
 export function createHaruCliAdapter({
-  cliPath = defaultCliPath(),
+  cliPath = null,
+  modalCliPath = null,
+  file = process.env.LAA_STAFF_CALL_ENGINE_FILE,
   realtimePort = DEFAULT_REALTIME_PORT,
   statusCacheTtlMs = STATUS_CACHE_TTL_MS,
   transientUnavailableCacheTtlMs = TRANSIENT_UNAVAILABLE_CACHE_TTL_MS,
   fastStatusTimeoutMs = FAST_STATUS_TIMEOUT_MS,
   monotonicNow = () => performance.now(),
 } = {}) {
+  const configFile = file || defaultConfigFile();
   let cachedStatus = null;
   let cachedAt = -Infinity;
   let inFlightStatus = null;
+  let cachedBackend = null;
+
+  async function resolveCliPath() {
+    if (typeof cliPath === 'string' && cliPath.length > 0) return { path: cliPath, backend: 'explicit' };
+    const cfg = await readHaruConfig(configFile);
+    const backend = cfg.backend;
+    if (cachedBackend !== null && cachedBackend !== backend) {
+      cachedStatus = null;
+      inFlightStatus = null;
+    }
+    cachedBackend = backend;
+    if (backend === 'modal') {
+      return {
+        path: (typeof modalCliPath === 'string' && modalCliPath.length > 0) ? modalCliPath : defaultModalCliPath(),
+        backend: 'modal',
+      };
+    }
+    return { path: defaultCliPath(), backend: 'colab' };
+  }
 
   function recentStatus() {
     const age = Math.ceil(monotonicNow() - cachedAt);
@@ -371,8 +401,9 @@ export function createHaruCliAdapter({
   }
 
   async function fetchStatusFresh() {
+    const { path: activeCliPath } = await resolveCliPath();
     const [cli, realtimeBridge] = await Promise.all([
-      runCliJson(cliPath, ['status', '--relay-only', '--json'], STATUS_CLI_TIMEOUT_MS).catch(() => null),
+      runCliJson(activeCliPath, ['status', '--relay-only', '--json'], STATUS_CLI_TIMEOUT_MS).catch(() => null),
       probeRealtimeBridge(realtimePort),
     ]);
     if (!cli || cli.ok !== true) {
@@ -469,10 +500,11 @@ export function createHaruCliAdapter({
     inFlightStatus = null;
   }
 
-  function mutate(args, timeout) {
+  async function mutate(args, timeout) {
     // A read spanning stop/revoke must not repopulate a post-mutation lease.
     invalidateStatus();
-    return runCliJson(cliPath, args, timeout).finally(invalidateStatus);
+    const { path: activeCliPath } = await resolveCliPath();
+    return runCliJson(activeCliPath, args, timeout).finally(invalidateStatus);
   }
 
   function refreshStatus() {
@@ -507,10 +539,12 @@ export function createHaruCliAdapter({
       // An older fast read might predate another client's connection. Never
       // reuse it for a mutation's authoritative busy/slot checks.
       if (fresh) invalidateStatus();
+      else await resolveCliPath();
       return recentStatus() || refreshStatus();
     },
 
     async fastStatus() {
+      await resolveCliPath();
       const recent = recentStatus();
       if (recent) return recent;
       const pending = refreshStatus();
@@ -567,7 +601,8 @@ export function createHaruCliAdapter({
     },
 
     async voiceSlots() {
-      return runCliJson(cliPath, ['voice-slot', 'list', '--json'], STATUS_CLI_TIMEOUT_MS);
+      const { path: activeCliPath } = await resolveCliPath();
+      return runCliJson(activeCliPath, ['voice-slot', 'list', '--json'], STATUS_CLI_TIMEOUT_MS);
     },
 
     async start() {
@@ -679,6 +714,7 @@ export function haruCallRoutes({
           data: {
             available,
             enabled: haruConfig.enabled,
+            backend: haruConfig.backend,
             promoted: haruConfig.promoted,
             autoStart: haruConfig.autoStart,
             excludedStaff: haruConfig.excludedStaff,

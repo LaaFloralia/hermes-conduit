@@ -20,6 +20,7 @@ import { lanePath } from '../lane/guard.mjs';
 import { badRequest } from '../errors.mjs';
 import {
   enforceHaruExcludedStaff,
+  normalizeHaruBackend,
   normalizeRelayHosts,
   normalizeStaffSlot,
   sanitizeStagedVoiceSlotList,
@@ -130,6 +131,7 @@ export function resolveCallEngines(
     const relayHosts = normalizeRelayHosts(haruBlock.relayHosts);
     const sanitizedTelemetry = sanitizeHaruTelemetry(haruTelemetry);
     const haruMeta = {
+      backend: normalizeHaruBackend(haruBlock.backend),
       promoted,
       autoStart,
       excludedStaff,
