@@ -779,9 +779,10 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             allowed: allow,
             profile: "laa-monet"
         )
-        XCTAssertEqual(choices.count, 17, "all 17 active non-retired models appear in Staff Chat (retired Refuseless Kimi hidden)")
+        XCTAssertEqual(choices.count, 16, "16 active non-retired non-uncensored models appear in regular Staff Chat (retired Refuseless Kimi hidden; uncensored Colab isolated to Monet Uncensored)")
         XCTAssertFalse(choices.contains { ["openai-codex", "claude-api", "laa-dsh"].contains($0.provider) })
         XCTAssertFalse(choices.contains { $0.model == "kimi-k3.1-pro-abliterated" })
+        XCTAssertFalse(choices.contains { $0.model == "laa-colab-open-llm" })
 
         let snapshot = LAAChatModelCatalog.pickerSnapshot(
             choices: choices,
@@ -791,8 +792,8 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         ) { _ in }
         let activeItems = snapshot.categories.flatMap(\.items)
         let allItems = activeItems + snapshot.onHoldItems
-        XCTAssertEqual(allItems.count, 17)
-        XCTAssertEqual(activeItems.count, 15, "15 active models (including Pi ChatGPT Pro GPT-6.2 Astra/Sol/Terra) stay in primary categories")
+        XCTAssertEqual(allItems.count, 16)
+        XCTAssertEqual(activeItems.count, 14, "14 active non-uncensored models (including Pi ChatGPT Pro GPT-6.2 Astra/Sol/Terra) stay in primary categories")
         XCTAssertEqual(snapshot.onHoldItems.count, 2, "Only OpenCode Go models fold into bottom On Hold (GPT Pro active, Refuseless retired)")
         // 3. Every staff picker item (especially Staff Neon on laa-agy) displays Hermes icon — matching post-selection capsule
         for item in allItems {
@@ -816,8 +817,27 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.2-astra"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.2-sol"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.1-terra"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
-        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}laa-colab-open-llm"], LAAModelPickerCategory.Kind.uncensoredLocal.rawValue)
+        XCTAssertNil(categoryByID["hermes|laa-pi\u{1F}laa-colab-open-llm"])
         XCTAssertEqual(categoryByID["hermes|laa-devin\u{1F}swe-2-1-medium"], LAAModelPickerCategory.Kind.limitedTime.rawValue)
+
+        let uncChoices = LAAChatModelCatalog.choices(
+            providers,
+            visibility: ModelVisibility(),
+            runningModel: "gemini-4-neon",
+            runningProvider: "laa-agy",
+            allowed: allow,
+            profile: "laa-monet-uncensored"
+        )
+        let uncSnapshot = LAAChatModelCatalog.pickerSnapshot(
+            choices: uncChoices,
+            runningHarness: LAAHarness.chat(provider: "laa-agy"),
+            currentChoiceID: "laa-agy\u{1F}gemini-4-neon",
+            identifier: "composer.runtime.uncensored"
+        ) { _ in }
+        let uncCategoryByID = Dictionary(uniqueKeysWithValues: uncSnapshot.categories.flatMap { cat in
+            cat.items.map { ($0.id, cat.id) }
+        })
+        XCTAssertEqual(uncCategoryByID["hermes|laa-pi\u{1F}laa-colab-open-llm"], LAAModelPickerCategory.Kind.uncensoredLocal.rawValue)
         let onHoldIDs = Set(snapshot.onHoldItems.map(\.id))
         XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.2-astra"))
         XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.2-sol"))
@@ -995,21 +1015,43 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             .first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?
             .items ?? []
         let chatLocalModels = Set(chatLocalItems.map(\.model))
-        // Hermes still lists the retired Qwen 3.6/3.5 ids; Chat hides them.
+        // Regular Staff Chat hides retired Qwen 3.6/3.5 ids AND isolates uncensored Colab models to Monet(無検閲), keeping standard Qwen 4 + Qwen 3.5 4B.
         XCTAssertEqual(chatLocalModels, [
             "qwen3.5:4b",
-            "laa-colab-open-llm",
-            "laa-colab-open-llm-qwen4",
             "laa-colab-open-llm-qwen4-std",
         ])
         let chatLocalByModel = Dictionary(uniqueKeysWithValues: chatLocalItems.compactMap { item in
             item.model.map { ($0, item) }
         })
-        XCTAssertEqual(chatLocalByModel["laa-colab-open-llm"]?.uncensored, true)
-        XCTAssertEqual(chatLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored, true)
+        XCTAssertNil(chatLocalByModel["laa-colab-open-llm"])
+        XCTAssertNil(chatLocalByModel["laa-colab-open-llm-qwen4"])
         XCTAssertEqual(chatLocalByModel["laa-colab-open-llm-qwen4-std"]?.uncensored, false)
         XCTAssertEqual(chatLocalByModel["laa-colab-open-llm-qwen4-std"]?.title, "Qwen 4 35B-A3B")
         XCTAssertNil(chatLocalByModel["qwen3.5:4b"]?.uncensored)
+
+        let uncChatChoices = LAAChatModelCatalog.choices(
+            providers,
+            visibility: ModelVisibility(),
+            runningModel: "claude-opus-5-5[1m]",
+            runningProvider: "claude-subscription-directsdk-experimental",
+            allowed: allow,
+            profile: "laa-monet-uncensored"
+        )
+        let uncChatSnapshot = LAAChatModelCatalog.pickerSnapshot(
+            choices: uncChatChoices,
+            runningHarness: LAAHarness.chat(provider: "claude-subscription-directsdk-experimental"),
+            currentChoiceID: "claude-subscription-directsdk-experimental\u{1F}claude-opus-5-5[1m]",
+            identifier: "test.chat.uncensored"
+        ) { _ in }
+        let uncChatLocalItems = uncChatSnapshot.categories
+            .first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?
+            .items ?? []
+        let uncChatLocalByModel = Dictionary(uniqueKeysWithValues: uncChatLocalItems.compactMap { item in
+            item.model.map { ($0, item) }
+        })
+        XCTAssertEqual(uncChatLocalByModel["laa-colab-open-llm"]?.uncensored, true)
+        XCTAssertEqual(uncChatLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored, true)
+        XCTAssertEqual(uncChatLocalByModel["laa-colab-open-llm-qwen4-std"]?.uncensored, false)
         XCTAssertEqual(
             Set(chatSnapshot.onHoldItems.map(\.model)),
             ["gpt-6.2-sol", "minimax-m4"]

@@ -680,14 +680,15 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         .foregroundStyle(selected ? palette.accent : palette.textMuted)
     }
 
-    @ViewBuilder
     private func badge(_ count: Int) -> some View {
-        if count > 0 {
-            LAANotificationBadge(count: count, style: .prominent, size: .compact)
-                .alignmentGuide(.trailing) { $0[.leading] + LAAGlassTabBarLayout.badgeLeadingInset }
-                .alignmentGuide(.top) { $0[.bottom] - LAAGlassTabBarLayout.badgeTopOverlap }
-                .accessibilityHidden(true)
-        }
+        // Keep the badge directly returned (no `if count > 0` Optional wrapper) with both alignment
+        // guides outermost: SwiftUI's `.overlay(alignment:)` drops alignment guides nested inside an
+        // Optional/@ViewBuilder branch, falling back to default `.topTrailing` over the 24 pt icon.
+        // `LAANotificationBadge` renders empty when `count <= 0`.
+        LAANotificationBadge(count: count, style: .prominent, size: .compact)
+            .accessibilityHidden(true)
+            .alignmentGuide(.trailing) { $0[.leading] + LAAGlassTabBarLayout.badgeLeadingInset }
+            .alignmentGuide(.top) { $0[.bottom] - LAAGlassTabBarLayout.badgeTopOverlap }
     }
 
     /// Only the profile and the non-scrolling card header participate. Leave the rows, system home

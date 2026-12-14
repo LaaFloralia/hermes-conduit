@@ -784,9 +784,11 @@ enum LAAModelFilter {
     /// never blanket-flagging `pi-colab-llm` or standard `laa-colab-open-llm-qwen4-std`).
     static let uncensoredColabModelKeys: Set<String> = [
         "laa-colab-open-llm",
+        "laa-colab-open-llm-qwen4-huihui",
         "laa-colab-open-llm-qwen4-ja",
         "laa-colab-open-llm-qwen4",
         "colab-gemma-4-26b-a4b",
+        "colab-qwen4-35b-a3b-abliterated",
         "colab-qwen4-35b-a3b-ja-fixed",
         "colab-qwen4-35b-a3b",
     ]

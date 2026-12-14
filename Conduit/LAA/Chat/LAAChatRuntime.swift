@@ -282,21 +282,17 @@ enum LAAChatModelCatalog {
 
     /// Never offered here (C2, 2026-11-23): GPT's `-900k` variants, even of
     /// the newest name, and any uncensored/Colab-abliterated model outside the
-    /// uncensored Monet's own chat.
+    /// uncensored Monet's own chat (standard `laa-colab-open-llm-qwen4-std` is
+    /// non-uncensored and allowed in regular Chat).
     static func isUncensoredModelID(_ id: String) -> Bool {
-        let key = LAAChatModelAllowList.key(id)
-        let lower = id.lowercased()
-        return key.contains("uncensored") || key.contains("abliterated")
-            || lower.hasPrefix("laa-colab-open-llm")
-            || lower.hasPrefix("colab-qwen4-35b-a3b-ja")
-            || lower.hasPrefix("colab-gemma-4-26b-a4b")
+        LAAModelFilter.isUncensored(model: id)
     }
 
-    static func offered(_ id: String, uncensoredProfile: Bool) -> Bool {
+    static func offered(_ id: String, uncensoredProfile: Bool, explicitUncensored: Bool? = nil) -> Bool {
         if LAAModelFilter.isHiddenByPolicy(id) { return false }
         let key = LAAChatModelAllowList.key(id)
         if key.hasSuffix("-900k") { return false }
-        if isUncensoredModelID(id) { return uncensoredProfile }
+        if explicitUncensored ?? isUncensoredModelID(id) { return uncensoredProfile }
         return true
     }
 
@@ -344,11 +340,12 @@ enum LAAChatModelCatalog {
                 .filter { allowed?.allows($0.id, provider: provider.name) != false || ($0.id == runningModel && running) }
                 .filter {
                     let meta = allowed?.meta(for: $0.id, provider: provider.name)
-                    let isUncensored = (meta?.uncensored == true) || isUncensoredModelID($0.id)
+                    let isUncensored = meta?.uncensored ?? isUncensoredModelID($0.id)
                     if isUncensored && !uncensoredProfile {
                         return $0.id == runningModel && running
                     }
-                    return offered($0.id, uncensoredProfile: uncensoredProfile) || ($0.id == runningModel && running)
+                    return offered($0.id, uncensoredProfile: uncensoredProfile, explicitUncensored: meta?.uncensored)
+                        || ($0.id == runningModel && running)
                 }
                 .map { model in
                     let meta = allowed?.meta(for: model.id, provider: provider.name)
@@ -364,7 +361,7 @@ enum LAAChatModelCatalog {
                         current: model.id == runningModel && running,
                         billing: meta?.billing,
                         metered: meta?.metered ?? LAAHarness.metered(chatProvider: provider.name),
-                        uncensored: meta?.uncensored,
+                        uncensored: meta?.uncensored ?? (LAAModelFilter.isUncensored(model: model.id, provider: provider.name) ? true : nil),
                         nonConfidential: meta?.nonConfidential ?? (defaultNonConfidential || isColabID),
                         nonCommercial: isNonComm,
                         onHold: meta?.onHold

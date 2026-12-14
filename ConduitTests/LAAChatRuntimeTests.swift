@@ -250,5 +250,61 @@ final class LAAChatRuntimeTests: XCTestCase {
         XCTAssertEqual(ctoCache.provider, "claude")
         XCTAssertEqual(ctoCache.effort, "medium")
     }
+
+    func testRegularChatOffersStandardColabQwen4WhileRestrictingUncensoredColabModels() throws {
+        XCTAssertFalse(LAAChatModelCatalog.isUncensoredModelID("laa-colab-open-llm-qwen4-std"))
+        XCTAssertTrue(LAAChatModelCatalog.isUncensoredModelID("laa-colab-open-llm-qwen4-huihui"))
+        XCTAssertTrue(LAAChatModelCatalog.isUncensoredModelID("laa-colab-open-llm-qwen4-ja"))
+        XCTAssertTrue(LAAChatModelCatalog.isUncensoredModelID("laa-colab-open-llm"))
+
+        XCTAssertTrue(LAAChatModelCatalog.offered("laa-colab-open-llm-qwen4-std", uncensoredProfile: false))
+        XCTAssertFalse(LAAChatModelCatalog.offered("laa-colab-open-llm-qwen4-huihui", uncensoredProfile: false))
+        XCTAssertTrue(LAAChatModelCatalog.offered("laa-colab-open-llm-qwen4-huihui", uncensoredProfile: true))
+
+        let info: (String) -> ModelInfo = { ModelInfo(id: $0, label: nil, reasoningCapable: true) }
+        let providers = [
+            ProviderInfo(
+                name: "laa-pi",
+                models: [
+                    "laa-colab-open-llm-qwen4-std",
+                    "laa-colab-open-llm-qwen4-huihui",
+                    "laa-colab-open-llm-qwen4-ja",
+                    "laa-colab-open-llm",
+                ].map(info)
+            ),
+        ]
+        let visibility = ModelVisibility()
+
+        let regularChoices = LAAChatModelCatalog.choices(
+            providers,
+            visibility: visibility,
+            runningModel: nil,
+            runningProvider: nil,
+            allowed: nil,
+            profile: "laa-monet"
+        )
+        XCTAssertEqual(regularChoices.map(\.model), ["laa-colab-open-llm-qwen4-std"])
+        XCTAssertNotEqual(regularChoices.first?.uncensored, true)
+        XCTAssertEqual(regularChoices.first?.nonConfidential, true)
+
+        let uncensoredChoices = LAAChatModelCatalog.choices(
+            providers,
+            visibility: visibility,
+            runningModel: nil,
+            runningProvider: nil,
+            allowed: nil,
+            profile: "laa-monet-uncensored"
+        )
+        XCTAssertEqual(
+            uncensoredChoices.map(\.model),
+            [
+                "laa-colab-open-llm-qwen4-std",
+                "laa-colab-open-llm-qwen4-huihui",
+                "laa-colab-open-llm-qwen4-ja",
+                "laa-colab-open-llm",
+            ]
+        )
+        XCTAssertEqual(uncensoredChoices[1].uncensored, true)
+    }
 }
 #endif
