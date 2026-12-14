@@ -20,7 +20,7 @@ import { decisionEvents, findingEvents, sessionEvent, stalledSessionEvent } from
 import { monetDigest } from '../monet/inbox.mjs';
 import { buildLifecycleContextMap, DEFAULT_STALE_RUNNING_MS, isContinuousSessionRow, isSessionBusy, isStaleRunningSession, noteSignalsResidual } from '../sessions/lifecycle.mjs';
 import { packetFor } from '../monet/evidence.mjs';
-import { CODE_VERIFIER, GATE_HANDLER, gateChecks, MAX_CODE_REWORK, reworkText, verificationSummary } from '../verify/gate.mjs';
+import { CODE_VERIFIER, GATE_HANDLER, gateChecks, hasGateCandidate, MAX_CODE_REWORK, reworkText, verificationSummary } from '../verify/gate.mjs';
 import { acceptancePatch, MECHANICAL } from '../verify/laa-verify.mjs';
 import { clampFlowLimits, needsAdvisor, pickAdvisor, RISKS, SHIPPED_LIMITS, SIZES } from './config.mjs';
 import { createFailureIndex, proposeImprovement } from './failure-index.mjs';
@@ -1336,9 +1336,30 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const projectId = event.projectId ?? row?.projectId ?? null;
     if (!event.requirementId || !projectId) return false;
     const requirement = requirements.get(projectId, event.requirementId);
+    if (!hasGateCandidate(requirement)) return false;
     const flow = event.flowId ? flows.get(event.flowId) : null;
     const pkg = flow && event.packageId ? flow.packages.find((item) => item.id === event.packageId) ?? null : null;
-    const checks = gateChecks(requirement, { cwd: pkg?.repo ?? flow?.request?.repo ?? undefined });
+    const targetCwd = pkg?.repo ?? flow?.request?.repo ?? undefined;
+    if (typeof verifyGate.prepare === 'function') {
+      const startedAt = stamp();
+      inbox.annotate(event.id, { handler: GATE_HANDLER, projectId, packet: { verification: { state: 'running', by: CODE_VERIFIER, startedAt } } });
+      track((async () => {
+        const checks = await verifyGate.prepare({ requirement, cwd: targetCwd });
+        const latest = inbox.get(event.id);
+        if (latest.state !== 'new' || latest.handler !== GATE_HANDLER) return;
+        if (!Array.isArray(checks) || !checks.length) {
+          inbox.annotate(event.id, { handler: 'monet', packet: { verification: { state: 'skipped', by: CODE_VERIFIER } } });
+          wake(event.id);
+          return;
+        }
+        inbox.annotate(event.id, { handler: GATE_HANDLER, projectId, packet: { verification: { state: 'running', by: CODE_VERIFIER, startedAt, checks: checks.length } } });
+        report('verify_gate_started', { inboxEventId: event.id, requirementId: requirement.id, checks: checks.length });
+        const { evidence, path } = await verifyGate.run({ checks, sessionId: event.sessionId, requirementId: requirement.id, projectId });
+        await applyCodeVerdict(event.id, evidence, path);
+      })().catch((error) => handBack(event.id, { state: 'error', by: CODE_VERIFIER, error: chars(String(error?.message ?? error), 160) })));
+      return true;
+    }
+    const checks = gateChecks(requirement, { cwd: targetCwd });
     if (!checks.length) return false;
     inbox.annotate(event.id, { handler: GATE_HANDLER, projectId, packet: { verification: { state: 'running', by: CODE_VERIFIER, startedAt: stamp(), checks: checks.length } } });
     report('verify_gate_started', { inboxEventId: event.id, requirementId: requirement.id, checks: checks.length });

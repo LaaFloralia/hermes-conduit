@@ -83,22 +83,36 @@ export function createFindingStore({ dir, now = () => Date.now() }) {
   function access(fn) {
     try { return fn(); } catch { throw unavailable(); }
   }
-  const read = () => access(() => checked(file.read()));
+  let validatedViewRef = null;
+  function readView() {
+    return access(() => {
+      const view = file.readView();
+      if (view !== validatedViewRef) {
+        checked(view);
+        validatedViewRef = view;
+      }
+      return view.records;
+    });
+  }
+  const read = () => structuredClone(readView());
   function mutate(fn) {
     try {
-      return file.mutate((doc) => {
+      return file.mutate((doc, ctx) => {
         const rows = access(() => checked(doc));
         const at = now();
+        let lifecycleChanged = false;
         for (const row of rows) {
           if (!stale(row, at)) continue;
           const dismissedAt = new Date(at).toISOString();
           Object.assign(row, { status: 'dismissed', dismissedBy: 'stale', result: STALE_RESULT, dismissedAt, updatedAt: dismissedAt });
+          lifecycleChanged = true;
         }
         if (rows.some((row) => expired(row, at))) {
           images.prune(rows, at);
           doc.records = rows.filter((row) => !expired(row, at));
+          lifecycleChanged = true;
         }
-        return fn(doc.records);
+        return fn(doc.records, { lifecycleChanged, skipWrite: ctx.skipWrite });
       });
     } catch (error) {
       if (error instanceof BridgeError) throw error;
@@ -118,9 +132,12 @@ export function createFindingStore({ dir, now = () => Date.now() }) {
     });
   }
   function all() {
-    const rows = read(), at = now();
-    if (!rows.some((row) => expired(row, at) || stale(row, at))) return rows;
-    return mutate((retained) => retained);
+    const viewRows = readView(), at = now();
+    if (!viewRows.some((row) => expired(row, at) || stale(row, at))) return structuredClone(viewRows);
+    return mutate((retained, { lifecycleChanged, skipWrite }) => {
+      if (!lifecycleChanged) skipWrite();
+      return retained;
+    });
   }
   function stage(imageInputs) {
     try { return images.stage(imageInputs, []); }
@@ -132,8 +149,14 @@ export function createFindingStore({ dir, now = () => Date.now() }) {
   return {
     all,
     sweep() {
-      if (existsSync(join(dir, imageDirectory))) mutate((rows) => { images.prune(rows, now()); });
-      else all();
+      const viewRows = readView();
+      const at = now();
+      if (existsSync(join(dir, imageDirectory))) images.prune(viewRows, at);
+      if (viewRows.some((row) => expired(row, at) || stale(row, at))) {
+        mutate((_rows, { lifecycleChanged, skipWrite }) => {
+          if (!lifecycleChanged) skipWrite();
+        });
+      }
     },
     image: (id, imgId, size) => images.read(read().find((row) => row.id === id), imgId, size, now()),
     add(body, imageInputs = []) {

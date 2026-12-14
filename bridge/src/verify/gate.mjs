@@ -10,7 +10,7 @@
 // <stateDir>/evidence/<sessionId>/<contentHash>.json. Switch: one word in
 // <stateDir>/verify-gate.mode (`on` | `off`, default on).
 
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
@@ -73,6 +73,37 @@ function isExactCaseEntry(target) {
   try { return readdirSync(dirname(target)).includes(name); } catch { return true; }
 }
 
+function resolveExecutableOnPath(word, env, cwd) {
+  const pathStr = typeof env?.PATH === 'string' ? env.PATH : '';
+  if (!pathStr) return null;
+  for (const dir of pathStr.split(':')) {
+    if (!dir) continue;
+    const candidate = join(dir, word);
+    if (isExecutableRegularFile(candidate, { cwd, env })) return candidate;
+  }
+  return null;
+}
+
+function execProbeAsync(execFileFn, cmd, args, { cwd, env }) {
+  return new Promise((resolve) => {
+    try {
+      execFileFn(cmd, args, { cwd, env, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS }, (error, stdout, stderr) => {
+        if (!error) {
+          resolve({ status: 0, stdout: stdout ?? '', stderr: stderr ?? '', error: null });
+          return;
+        }
+        if (typeof error.code === 'number') {
+          resolve({ status: error.code, stdout: stdout ?? '', stderr: stderr ?? '', error: null });
+          return;
+        }
+        resolve({ status: null, stdout: stdout ?? '', stderr: stderr ?? '', error });
+      });
+    } catch (error) {
+      resolve({ status: null, stdout: '', stderr: '', error });
+    }
+  });
+}
+
 // Environment probes for legacy string command candidates:
 // (a) `/bin/sh -n -c <run>` must exit 0, else human (shell_syntax);
 // (b) first command word after leading `!` and VAR=value assignments must be a
@@ -105,6 +136,9 @@ export function probeCommandCheck(run, { cwd = homedir(), env = minimalEnv(), pr
   const probeEnv = extraPaths.length
     ? { ...env, PATH: [...extraPaths, env?.PATH].filter(Boolean).join(':') }
     : env;
+  if (probe === spawnSync && resolveExecutableOnPath(word, probeEnv, cwd)) {
+    return { ok: true, reason: null };
+  }
   const lookup = runProbe('/bin/sh', ['-c', 'command -v -- "$1"', '_', word], probeEnv);
   if (!lookup || lookup.error || lookup.status === null || lookup.status === undefined) {
     return { ok: true, reason: null };
@@ -115,6 +149,54 @@ export function probeCommandCheck(run, { cwd = homedir(), env = minimalEnv(), pr
     return { ok: false, reason: 'first_word_not_executable' };
   }
   return { ok: true, reason: null };
+}
+
+export async function probeCommandCheckAsync(run, { cwd = homedir(), env = minimalEnv(), execFileFn = execFile } = {}) {
+  const syntax = await execProbeAsync(execFileFn, '/bin/sh', ['-n', '-c', run], { cwd, env });
+  if (!syntax || syntax.error || syntax.status === null || syntax.status === undefined) {
+    return { ok: true, reason: null };
+  }
+  if (syntax.status !== 0) return { ok: false, reason: 'shell_syntax' };
+
+  const { word, extraPaths } = extractFirstCommandWord(run);
+  if (!word) return { ok: false, reason: 'first_word_not_executable' };
+  if (SHELL_BUILTIN_SET.has(word)) return { ok: true, reason: null };
+  if (word.includes('/')) {
+    return isExecutableRegularFile(word, { cwd, env })
+      ? { ok: true, reason: null }
+      : { ok: false, reason: 'first_word_not_executable' };
+  }
+
+  const probeEnv = extraPaths.length
+    ? { ...env, PATH: [...extraPaths, env?.PATH].filter(Boolean).join(':') }
+    : env;
+  if (execFileFn === execFile && resolveExecutableOnPath(word, probeEnv, cwd)) {
+    return { ok: true, reason: null };
+  }
+  const lookup = await execProbeAsync(execFileFn, '/bin/sh', ['-c', 'command -v -- "$1"', '_', word], { cwd, env: probeEnv });
+  if (!lookup || lookup.error || lookup.status === null || lookup.status === undefined) {
+    return { ok: true, reason: null };
+  }
+  if (lookup.status !== 0) return { ok: false, reason: 'first_word_not_executable' };
+  const resolved = String(lookup.stdout ?? '').trim();
+  if (resolved.startsWith('/') && !isExactCaseEntry(resolved)) {
+    return { ok: false, reason: 'first_word_not_executable' };
+  }
+  return { ok: true, reason: null };
+}
+
+// Fast pure-JS lexical pre-check (zero subprocesses): returns true iff the
+// requirement holds at least one typed mechanical item or legacy command candidate.
+export function hasGateCandidate(requirement) {
+  if (!requirement || ['completed'].includes(requirement.status) || requirement.withdrawnAt) return false;
+  const items = Array.isArray(requirement.acceptance) ? requirement.acceptance : [];
+  for (const item of items) {
+    try {
+      const check = fromAcceptance(item);
+      if (MECHANICAL.includes(check.type)) return true;
+    } catch { /* ignore malformed item */ }
+  }
+  return false;
 }
 
 // The checks laa-verify can run for a requirement: typed mechanical items, or a
@@ -136,6 +218,39 @@ export function gateChecks(requirement, options = {}) {
     if (!isAbsolute(check.cwd ?? '')) check.cwd = defaultCwd;
     if (!isTyped && check.type === 'command') {
       const probed = probeCommandCheck(check.run, { cwd: check.cwd, env, probe });
+      if (!probed.ok) {
+        check = {
+          id: check.id,
+          type: 'human_visual',
+          text: check.text ?? null,
+          check: check.run,
+          deferReason: probed.reason,
+          cwd: check.cwd,
+        };
+      }
+    }
+    checks.push(check);
+  }
+  return checks.some((check) => MECHANICAL.includes(check.type)) ? checks : [];
+}
+
+// Non-blocking async equivalent of `gateChecks` used on the live Bridge event loop.
+export async function gateChecksAsync(requirement, options = {}) {
+  const { home = homedir(), cwd = null, repo = null, env = minimalEnv(), execFileFn = execFile } = options ?? {};
+  if (!requirement || ['completed'].includes(requirement.status) || requirement.withdrawnAt) return [];
+  const items = Array.isArray(requirement.acceptance) ? requirement.acceptance : [];
+  const defaultCwd = isAbsolute(requirement.verifyCwd ?? '') ? requirement.verifyCwd
+    : isExistingDir(cwd) ? cwd
+    : isExistingDir(repo) ? repo
+    : home;
+  const checks = [];
+  for (const item of items) {
+    const isTyped = Boolean(item && CHECK_TYPES.includes(item.type));
+    let check;
+    try { check = fromAcceptance(item); } catch { continue; }
+    if (!isAbsolute(check.cwd ?? '')) check.cwd = defaultCwd;
+    if (!isTyped && check.type === 'command') {
+      const probed = await probeCommandCheckAsync(check.run, { cwd: check.cwd, env, execFileFn });
       if (!probed.ok) {
         check = {
           id: check.id,

@@ -362,7 +362,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     if (!local && age >= LIST_FRESH_MS) {
       const pass = startListSync();
       if (age >= LIST_STALE_MAX_MS) await pass;
-      else pass.catch(() => report('decision_list_background_sync_failed'));
+      else pass.catch((err) => report('decision_list_background_sync_failed', { code: err?.code ?? null }));
     }
     const currentTime = now();
     const allRecords = store.all();

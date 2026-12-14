@@ -57,6 +57,33 @@ import { admitRoute, gradeSession, raiseGrade, planRoute, isStandingProfile, isP
 // without the service; the shapes themselves live in features.mjs.
 export { fastValue } from './features.mjs';
 
+function shouldFoldSessionModelLog({
+  prevLog,
+  observed,
+  previousPhase,
+  effectivePhase,
+  daemonStatus,
+  archived = false,
+  updatedAt,
+  nowMs,
+}) {
+  if (!observed || typeof observed.model !== 'string' || observed.model === '') return false;
+  const lastSpan = Array.isArray(prevLog) ? prevLog.at(-1) : null;
+  const sameHead = lastSpan && lastSpan.provider === (observed.provider ?? null) && lastSpan.model === observed.model;
+  if (!sameHead) return true;
+  if (previousPhase !== effectivePhase) return true;
+  const lastToMs = Date.parse(lastSpan.to);
+  const updatedMs = Date.parse(updatedAt ?? '');
+  if (Number.isFinite(updatedMs) && updatedMs > lastToMs) return true;
+  const isInactive = archived || daemonStatus === 'closed'
+    || effectivePhase === 'stopped' || effectivePhase === 'closed';
+  const isActivelyRunning = !isInactive
+    && (daemonStatus === 'running' || effectivePhase === 'running' || effectivePhase === 'created');
+  if (!isActivelyRunning) return false;
+  if (!Number.isFinite(lastToMs)) return true;
+  return Math.floor(nowMs / 60_000) > Math.floor(lastToMs / 60_000);
+}
+
 // D5: map `waiting_capacity` (and capacity-held snapshots with no active turn) to `'waiting'`
 // rather than `'working'`, so the composer stays enabled for owner-jump without interrupting.
 export function sessionReadiness(status) {
@@ -773,6 +800,17 @@ export function createSessionService({
         // unless the agent named itself after a title the Bridge sent.
         const renamed = previous?.sentTitle !== undefined && previous.sentTitle !== a.title;
         const paseoTitle = !isNamedTitle(a.title) && !renamed && rootAgents === 1 && !a.labels?.['paseo.parent-agent-id'] ? workspaceTitle : null;
+        const dirObs = state.modelCheck.observed;
+        const keepVerified = !state.modelCheck.runtimeVerified
+          && previous?.runtimeVerified === true
+          && Boolean(dirObs && previous?.observed)
+          && previous.observed.provider === dirObs.provider
+          && previous.observed.model === dirObs.model
+          && (dirObs.effort == null || dirObs.effort === previous.observed.effort);
+        const mergedObserved = keepVerified && dirObs.effort == null && previous.observed.effort != null
+          ? { ...dirObs, effort: previous.observed.effort }
+          : dirObs;
+        const mergedRuntimeVerified = Boolean(state.modelCheck.runtimeVerified || keepVerified);
         return { id: ids.get(a.id), requestId: `paseo-${a.id}`, source: previous ? (previous.source ?? 'bridge') : 'paseo',
           parentId: ids.get(a.labels?.['paseo.parent-agent-id']) ?? previous?.parentId ?? null,
           routine: routines.get(a.id) ?? null,
@@ -781,31 +819,32 @@ export function createSessionService({
           // The detail read (applyObservation) uses the same two fields to reach
           // the same name, so a list row and its detail cannot disagree.
           workspaceTitle, workspaceRootCount: rootAgents,
-          requested: model, observed: state.modelCheck.observed, phase: state.phase,
+          requested: model, observed: mergedObserved, phase: state.phase,
           // Which model was running when: the conversation names a reply only
-          // from these spans (model-log.mjs). Avoid rewriting sessions.json on
-          // every few-second poll of an unchanged idle session by extending the
-          // tail span at most once per minute while idle unless the session
-          // updated or changed model/phase.
+          // from these spans (model-log.mjs). Idle/awaiting_review/error/stopped
+          // sessions never rewrite sessions.json on periodic polls unless their
+          // model, phase, or updatedAt changed; actively running sessions coalesce
+          // heartbeat extensions onto shared wall-clock minute boundaries.
           modelLog: (() => {
             const prevLog = previous?.modelLog;
-            const lastSpan = Array.isArray(prevLog) ? prevLog.at(-1) : null;
-            const obs = state.modelCheck.observed;
-            const sameHead = lastSpan && obs && lastSpan.provider === (obs.provider ?? null) && lastSpan.model === obs.model;
-            const lastToMs = lastSpan ? Date.parse(lastSpan.to) : -Infinity;
-            const updatedMs = Date.parse(a.updatedAt ?? '');
+            const obs = mergedObserved;
             // Match store.mjs: a session with stopRequestedAt preserves previous.phase ('stopped')
-            // even when the daemon reports 'closed'. Comparing against raw state.phase caused
-            // stopped sessions to re-fold modelLog and rewrite sessions.json on every 4s poll.
+            // even when the daemon reports 'closed'.
             const effectivePhase = previous?.stopRequestedAt ? previous.phase : state.phase;
-            const isInactive = a.status === 'closed' || a.archivedAt != null
-              || effectivePhase === 'stopped' || effectivePhase === 'closed';
-            const shouldFold = !sameHead || previous?.phase !== effectivePhase
-              || (Number.isFinite(updatedMs) && updatedMs > lastToMs)
-              || (!isInactive && now() - lastToMs >= 60_000);
-            return shouldFold ? foldModelLog(prevLog, obs, new Date(now()).toISOString()) : prevLog;
+            const nowMs = now();
+            const shouldFold = shouldFoldSessionModelLog({
+              prevLog,
+              observed: obs,
+              previousPhase: previous?.phase,
+              effectivePhase,
+              daemonStatus: a.status,
+              archived: a.archivedAt != null || previous?.archivedAt != null,
+              updatedAt: a.updatedAt,
+              nowMs,
+            });
+            return shouldFold ? foldModelLog(prevLog, obs, new Date(nowMs).toISOString()) : prevLog;
           })(),
-          pending: summarizePending(state.pending), runtimeVerified: state.modelCheck.runtimeVerified,
+          pending: summarizePending(state.pending), runtimeVerified: mergedRuntimeVerified,
           permissionLevel: state.permissionLevel ?? previous?.permissionLevel ?? null,
           observedFast: fastValue(state.features), fastAvailable: fastAvailable(state.features),
           persistent: previous?.persistent === true || persistentValue(state.features),
@@ -2184,16 +2223,17 @@ export function createSessionService({
         record.observed = status.modelCheck.observed;
         record.runtimeVerified = status.modelCheck.runtimeVerified === true;
         const prevLog = record.modelLog;
-        const lastSpan = Array.isArray(prevLog) ? prevLog.at(-1) : null;
         const obs = status.modelCheck.observed;
-        const sameHead = lastSpan && obs && lastSpan.provider === (obs.provider ?? null) && lastSpan.model === obs.model;
-        const lastToMs = lastSpan ? Date.parse(lastSpan.to) : -Infinity;
-        const updatedMs = Date.parse(status.updatedAt ?? '');
-        const isInactive = status.daemonStatus === 'closed' || record.archivedAt != null || record.daemonArchivedAt != null
-          || phase === 'stopped' || phase === 'closed';
-        const shouldFold = !sameHead || record.phase !== phase
-          || (Number.isFinite(updatedMs) && updatedMs > lastToMs)
-          || (!isInactive && now() - lastToMs >= 60_000);
+        const shouldFold = shouldFoldSessionModelLog({
+          prevLog,
+          observed: obs,
+          previousPhase: record.phase,
+          effectivePhase: phase,
+          daemonStatus: status.daemonStatus,
+          archived: record.archivedAt != null || record.daemonArchivedAt != null,
+          updatedAt: status.updatedAt,
+          nowMs: now(),
+        });
         if (shouldFold) record.modelLog = foldModelLog(prevLog, obs, observedAt);
       }
       if (status.daemonStatus) record.daemonStatus = status.daemonStatus;
@@ -2251,7 +2291,7 @@ export function createSessionService({
       if (status.updatedAt) record.sourceUpdatedAt = status.updatedAt;
       record.observedAt = observedAt;
       return events;
-    }, { skipIfUnchanged: true });
+    }, { skipIfUnchanged: true, touchUpdatedAt: false });
     if (updated?.events?.length) invalidateSync();
     return observedAt;
   }

@@ -13,8 +13,8 @@ export function createStudioQueue({ store, backend, now, intervalMs, registerCle
     request: entry.request, status: entry.status, bootId: null,
     updatedAt: new Date(entry.updatedAt).toISOString(), report: null,
   });
-  const entryFor = (id) => store.read().studioQueue[key(id)];
-  const all = (deviceId) => Object.values(store.read().studioQueue)
+  const entryFor = (id) => (store.readView ? store.readView() : store.read()).studioQueue[key(id)];
+  const all = (deviceId) => Object.values((store.readView ? store.readView() : store.read()).studioQueue)
     .filter((entry) => entry.deviceId === deviceId)
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, 60)
@@ -64,7 +64,7 @@ export function createStudioQueue({ store, backend, now, intervalMs, registerCle
 
   async function tick() {
     if (dispatching !== null) return;
-    const entries = Object.entries(store.read().studioQueue);
+    const entries = Object.entries((store.readView ? store.readView() : store.read()).studioQueue);
     const t = now();
     const expired = entries.filter(([, entry]) => entry.status === 'bridge_waiting' && t - entry.createdAt >= DAY_MS);
     const old = entries.filter(([, entry]) => entry.status !== 'bridge_waiting' && t - entry.updatedAt >= KEEP_TERMINAL_MS);

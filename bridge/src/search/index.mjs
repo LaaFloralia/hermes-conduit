@@ -138,6 +138,7 @@ export function createSearchIndex({ dbPath, now = () => Date.now() } = {}) {
     END;
     CREATE INDEX IF NOT EXISTS docs_source_id ON docs(source_kind, id);
     CREATE INDEX IF NOT EXISTS docs_domain ON docs(domain, updated_at_ms DESC, rowid DESC);
+    CREATE INDEX IF NOT EXISTS docs_domain_public ON docs(restricted, domain, updated_at_ms DESC, rowid DESC);
     CREATE INDEX IF NOT EXISTS docs_ref ON docs(ref);
     DELETE FROM docs
       WHERE mtime_ms > ${MAX_SAFE_INT} OR mtime_ms < -${MAX_SAFE_INT}

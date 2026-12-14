@@ -362,7 +362,7 @@ export function createSessionStore({
     // record in place and returns the events to append. Version increments once
     // per change set; when `skipIfUnchanged` is set, unchanged observations
     // skip cloning/rewriting the entire sessions.json document.
-    update(id, mutate, { skipIfUnchanged = false } = {}) {
+    update(id, mutate, { skipIfUnchanged = false, touchUpdatedAt = true } = {}) {
       if (skipIfUnchanged) {
         const view = state.readView();
         const existing = view.sessions?.[id];
@@ -402,7 +402,9 @@ export function createSessionStore({
             appended.push(entry);
           }
         }
-        record.updatedAt = new Date(now()).toISOString();
+        if (touchUpdatedAt || events.length > 0) {
+          record.updatedAt = new Date(now()).toISOString();
+        }
         return { record, events: appended };
       }, { tag: id });
     },
@@ -497,7 +499,7 @@ export function createSessionStore({
           requestId: previous.requestId ?? row.requestId,
           source: previous.source ?? row.source,
           projectId: importedProject(row),
-        } : { ...row, daemonDeletedAt: row.daemonDeletedAt ?? null, projectId: importedProject(row) };
+        } : { ...row, favorite: row.favorite === true, daemonDeletedAt: row.daemonDeletedAt ?? null, projectId: importedProject(row) };
         if (previous?.stopRequestedAt) current.phase = previous.phase;
         if (current.favorite !== true && current.daemonArchivedAt && current.phase === 'awaiting_review') {
           current.phase = 'closed';

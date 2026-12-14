@@ -119,20 +119,58 @@ export function createProactiveNotifier({
     return raw === 'quiet' ? 'quiet' : 'defer';
   };
 
+  function needsPrune(doc, time) {
+    if (!Array.isArray(doc?.sent) || !Array.isArray(doc?.suppressions) || !Array.isArray(doc?.deferred)) return true;
+    if (doc.sent.length > cfg.maxSentRecords) return true;
+    for (const entry of doc.sent) {
+      if (!entry || !Number.isFinite(entry.at) || time - entry.at >= retentionMs) return true;
+    }
+    if (doc.suppressions.length > cfg.maxSuppressions) return true;
+    if (doc.deferred.length > cfg.maxDeferred) return true;
+    for (const entry of doc.deferred) {
+      if (!entry || !Number.isFinite(entry.enqueuedAt)) return true;
+      const maxAgeMs = entry.reason === 'night_quiet' ? deferredMaxAgeMs : cooldownDeferredMaxAgeMs;
+      if (time - entry.enqueuedAt >= maxAgeMs) return true;
+    }
+    return false;
+  }
+
   function prune(doc, time) {
-    doc.sent = Array.isArray(doc.sent)
-      ? doc.sent.filter((entry) => entry && Number.isFinite(entry.at) && time - entry.at < retentionMs).slice(-cfg.maxSentRecords)
-      : [];
-    doc.suppressions = Array.isArray(doc.suppressions)
-      ? doc.suppressions.slice(-cfg.maxSuppressions)
-      : [];
-    doc.deferred = Array.isArray(doc.deferred)
-      ? doc.deferred.filter((entry) => {
-          if (!entry || !Number.isFinite(entry.enqueuedAt)) return false;
-          const maxAgeMs = entry.reason === 'night_quiet' ? deferredMaxAgeMs : cooldownDeferredMaxAgeMs;
-          return time - entry.enqueuedAt < maxAgeMs;
-        }).slice(-cfg.maxDeferred)
-      : [];
+    let changed = false;
+    if (!Array.isArray(doc.sent)) {
+      doc.sent = [];
+      changed = true;
+    } else {
+      const beforeLen = doc.sent.length;
+      const filtered = doc.sent.filter((entry) => entry && Number.isFinite(entry.at) && time - entry.at < retentionMs).slice(-cfg.maxSentRecords);
+      if (filtered.length !== beforeLen) {
+        doc.sent = filtered;
+        changed = true;
+      }
+    }
+    if (!Array.isArray(doc.suppressions)) {
+      doc.suppressions = [];
+      changed = true;
+    } else if (doc.suppressions.length > cfg.maxSuppressions) {
+      doc.suppressions = doc.suppressions.slice(-cfg.maxSuppressions);
+      changed = true;
+    }
+    if (!Array.isArray(doc.deferred)) {
+      doc.deferred = [];
+      changed = true;
+    } else {
+      const beforeLen = doc.deferred.length;
+      const filtered = doc.deferred.filter((entry) => {
+        if (!entry || !Number.isFinite(entry.enqueuedAt)) return false;
+        const maxAgeMs = entry.reason === 'night_quiet' ? deferredMaxAgeMs : cooldownDeferredMaxAgeMs;
+        return time - entry.enqueuedAt < maxAgeMs;
+      }).slice(-cfg.maxDeferred);
+      if (filtered.length !== beforeLen) {
+        doc.deferred = filtered;
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   function recordSuppression(doc, { at, hash, topic, reason }) {
@@ -327,15 +365,20 @@ export function createProactiveNotifier({
     if (flushing) return flushing;
     flushing = (async () => {
       const activeMode = currentMode();
-      if (activeMode !== 'live') return { flushed: 0, remaining: state.read().deferred?.length ?? 0 };
+      if (activeMode !== 'live') return { flushed: 0, remaining: state.readView().deferred?.length ?? 0 };
       const quietOnNight = currentNightBehavior() === 'quiet';
       let flushed = 0;
       while (true) {
         const time = now();
+        const view = state.readView();
+        if ((!Array.isArray(view?.deferred) || view.deferred.length === 0) && !needsPrune(view, time)) {
+          break;
+        }
         const at = new Date(time).toISOString();
         const reservationId = `flush:${time}:${Math.random().toString(16).slice(2, 10)}`;
-        const claimed = state.mutate((doc) => {
-          prune(doc, time);
+        const claimed = state.mutate((doc, ctx) => {
+          let dirty = prune(doc, time);
+          const beforeLen = doc.deferred.length;
           const next = [];
           let picked = null;
           for (const item of doc.deferred) {
@@ -347,8 +390,14 @@ export function createProactiveNotifier({
               next.push(item);
             }
           }
-          doc.deferred = next;
-          if (!picked) return null;
+          if (picked || next.length !== beforeLen) {
+            doc.deferred = next;
+            dirty = true;
+          }
+          if (!picked) {
+            if (!dirty) ctx.skipWrite();
+            return null;
+          }
           doc.sent.push({
             at: time,
             iso: at,
@@ -392,7 +441,7 @@ export function createProactiveNotifier({
         });
         break;
       }
-      return { flushed, remaining: state.read().deferred?.length ?? 0 };
+      return { flushed, remaining: state.readView().deferred?.length ?? 0 };
     })();
     try { return await flushing; } finally { flushing = null; }
   }

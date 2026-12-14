@@ -132,7 +132,7 @@ export function createBrainService({
       // or inherits the narrower policy for agent/automatic processing.
       if (owner) {
         if (typeof ownerSearch === 'function') {
-          const hits = ownerSearch({ query: text, k, policy: policy(), vault: vault() });
+          const hits = await ownerSearch({ query: text, k, policy: policy(), vault: vault() });
           if (hits) {
             return { query: text, found: hits.length > 0, matchBasis: 'lexical_only',
               areas: [], optionalAreas: [], rerank: false, results: hits, nextCursor: null };

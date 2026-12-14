@@ -16,7 +16,7 @@ import { createFlowPipeline } from './pipeline.mjs';
 import { createFlowRequirements } from './requirements.mjs';
 import { createRunners } from './runners.mjs';
 import { createFlowStore } from './store.mjs';
-import { createVerifyRunner, gateEnabled } from '../verify/gate.mjs';
+import { createVerifyRunner, gateChecksAsync, gateEnabled } from '../verify/gate.mjs';
 
 const DEFAULT_SUPERVISOR_SCRIPT = join(homedir(), 'hq/harness/monet_supervisor.py');
 const DEFAULT_PYTHON = existsSync('/opt/homebrew/bin/python3') ? '/opt/homebrew/bin/python3' : 'python3';
@@ -149,7 +149,13 @@ export function createMonetFlow({ dir, now, options = {}, projects, sessionStore
   // laa-verify runs acceptance checks before Monet is woken (production, or a test that passes its own gate).
   const verifyGate = options.verifyGate !== undefined
     ? options.verifyGate
-    : (options.live === true ? { enabled: () => gateEnabled(dir), run: createVerifyRunner({ stateDir: dir }) } : null);
+    : (options.live === true
+      ? {
+        enabled: () => gateEnabled(dir),
+        prepare: ({ requirement, cwd }) => gateChecksAsync(requirement, { cwd }),
+        run: createVerifyRunner({ stateDir: dir }),
+      }
+      : null);
   const pipeline = createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions, findingStore, followupStore, runners, config, reporter, onMonetEvent, verifyGate, now, log });
   return {
     pipeline, inbox, flows, config,

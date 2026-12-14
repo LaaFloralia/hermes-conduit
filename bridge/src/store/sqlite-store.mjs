@@ -88,10 +88,11 @@ export function createStateFile(options) {
   const mode = forcedMode ?? resolveDbMode(env, dirname(json.file));
   if (!area || mode === 'off') return json;
 
-  const status = { mode, area: area.area, mirrors: 0, errors: 0, lastStats: null, lastShadow: null, lastError: null };
+  const status = { mode, area: area.area, mirrors: 0, errors: 0, busyDeferrals: 0, lastStats: null, lastShadow: null, lastError: null };
   let db = injectedDb;
   let dbFailed = false;
   let timer = null;
+  let busyRetries = 0;
   let lastShadowKey = null;
   let lastShadowAt = 0;
   let warned = false;
@@ -118,25 +119,50 @@ export function createStateFile(options) {
     if (db) recordMirrorError(db, area, error);
   }
 
-  function mirrorNow() {
+  function isSqliteBusy(error) {
+    if (!error) return false;
+    if (typeof error.errcode === 'number' && (error.errcode & 0xff) === 5) return true;
+    return /database is locked|SQLITE_BUSY/i.test(String(error.message ?? error));
+  }
+
+  function mirrorNow({ nonBlocking = false } = {}) {
     timer = null;
     const handle = database();
     if (!handle) return null;
+    if (nonBlocking) {
+      try { handle.exec('PRAGMA busy_timeout = 35'); } catch { /* ignore */ }
+    }
     try {
       // Read the file inside the transaction: see mirrorDocument.
       status.lastStats = mirrorDocument(handle, area, () => ({ sourceKey: statKey(json.file), doc: json.readView() }), { file: json.file });
       status.mirrors += 1;
+      busyRetries = 0;
       return status.lastStats;
     } catch (error) {
+      if (nonBlocking && isSqliteBusy(error) && busyRetries < 15) {
+        busyRetries += 1;
+        status.busyDeferrals += 1;
+        if (!timer) {
+          const retryMs = Math.min(250, Math.max(50, mirrorDelayMs));
+          timer = setTimeout(() => mirrorNow({ nonBlocking: true }), retryMs);
+          timer.unref?.();
+        }
+        return null;
+      }
+      busyRetries = 0;
       fail(error);
       return null;
+    } finally {
+      if (nonBlocking) {
+        try { handle.exec('PRAGMA busy_timeout = 2000'); } catch { /* ignore */ }
+      }
     }
   }
 
   function scheduleMirror() {
-    if (mirrorDelayMs <= 0) return mirrorNow();
+    if (mirrorDelayMs <= 0) return mirrorNow({ nonBlocking: false });
     if (timer) return null; // the pending pass reads the newest file anyway
-    timer = setTimeout(mirrorNow, mirrorDelayMs);
+    timer = setTimeout(() => mirrorNow({ nonBlocking: true }), mirrorDelayMs);
     timer.unref?.();
     return null;
   }

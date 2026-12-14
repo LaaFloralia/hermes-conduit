@@ -411,7 +411,12 @@ export function createBridge({
       }
 
       streamingUpload = route.streamBody === true;
-      const rawBody = route.streamBody ? Buffer.alloc(0) : await readBody(req, route.bodyLimit ?? BODY_LIMIT_BYTES);
+      const bodylessGetHead = (req.method === 'GET' || req.method === 'HEAD')
+        && req.headers['content-length'] === undefined
+        && req.headers['transfer-encoding'] === undefined;
+      const rawBody = (route.streamBody || bodylessGetHead)
+        ? Buffer.alloc(0)
+        : await readBody(req, route.bodyLimit ?? BODY_LIMIT_BYTES);
       if (route.streamBody) res.shouldKeepAlive = false;
 
       let device = null;

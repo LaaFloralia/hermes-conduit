@@ -161,11 +161,23 @@ export function createToolProposalStore({ dir, now = () => Date.now() }) {
     return changed;
   }
 
+  function needsLifecycle(doc, atMs) {
+    const rows = readRows(doc);
+    const today = todayJst(atMs);
+    for (const row of rows) {
+      if (row.status === 'deferred' && typeof row.deferUntil === 'string' && row.deferUntil <= today) return true;
+      if (row.status === 'open' && atMs - Date.parse(row.updatedAt) >= STALE_OPEN_DAYS * DAY) return true;
+      if (row.status === 'dismissed' && row.dismissedAt && atMs - Date.parse(row.dismissedAt) >= DISMISSED_KEEP_DAYS * DAY) return true;
+      if (row.status === 'done' && row.doneAt && atMs - Date.parse(row.doneAt) >= DONE_KEEP_DAYS * DAY) return true;
+    }
+    return false;
+  }
+
   function mutate(fn) {
     try {
-      return file.mutate((doc) => {
-        applyLifecycle(doc, now());
-        return fn(readRows(doc));
+      return file.mutate((doc, ctx) => {
+        const lifecycleChanged = applyLifecycle(doc, now());
+        return fn(readRows(doc), { lifecycleChanged, skipWrite: ctx.skipWrite });
       });
     } catch (error) {
       if (error instanceof BridgeError) throw error;
@@ -174,24 +186,35 @@ export function createToolProposalStore({ dir, now = () => Date.now() }) {
   }
 
   function all() {
-    let doc;
+    let view;
     try {
-      doc = file.read();
+      view = file.readView();
     } catch {
       throw unavailable();
     }
-    const copy = structuredClone(doc);
-    if (applyLifecycle(copy, now())) {
-      return mutate((rows) => structuredClone(rows));
+    if (needsLifecycle(view, now())) {
+      return mutate((rows, { lifecycleChanged, skipWrite }) => {
+        if (!lifecycleChanged) skipWrite();
+        return structuredClone(rows);
+      });
     }
-    return readRows(doc);
+    return structuredClone(readRows(view));
   }
 
   return {
     all,
 
     sweep() {
-      mutate(() => {});
+      let view;
+      try {
+        view = file.readView();
+      } catch {
+        throw unavailable();
+      }
+      if (!needsLifecycle(view, now())) return;
+      mutate((_rows, { lifecycleChanged, skipWrite }) => {
+        if (!lifecycleChanged) skipWrite();
+      });
     },
 
     get(id) {

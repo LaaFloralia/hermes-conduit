@@ -136,25 +136,43 @@ export function resolveActionFromDecision(action, decisionRecord, nowMs) {
 }
 
 export function createActionGate({ actionsFile, decisions, getWorkstreamAndCompliance, getAwaitingCap, now = () => Date.now() }) {
-  function syncRecord(row, nowMs) {
-    if (!row.decisionId || !decisions) return row;
+  function previewNext(row, nowMs) {
+    if (!row?.decisionId || !decisions) return row;
     let dec = null;
     try {
       dec = decisions.get(row.decisionId);
     } catch {
       dec = null;
     }
-    const next = resolveActionFromDecision(row, dec, nowMs);
-    if (next !== row) Object.assign(row, next);
-    return row;
+    return resolveActionFromDecision(row, dec, nowMs);
+  }
+
+  function syncRecord(row, nowMs) {
+    const next = previewNext(row, nowMs);
+    if (next !== row) {
+      Object.assign(row, next);
+      return { row, changed: true };
+    }
+    return { row, changed: false };
   }
 
   return {
     sweep() {
       const nowMs = now();
-      actionsFile.mutate((doc) => {
-        if (!Array.isArray(doc.actions)) doc.actions = [];
-        for (const row of doc.actions) syncRecord(row, nowMs);
+      const view = actionsFile.readView();
+      if (Array.isArray(view?.actions) && !view.actions.some((row) => previewNext(row, nowMs) !== row)) {
+        return;
+      }
+      actionsFile.mutate((doc, ctx) => {
+        let dirty = false;
+        if (!Array.isArray(doc.actions)) {
+          doc.actions = [];
+          dirty = true;
+        }
+        for (const row of doc.actions) {
+          if (syncRecord(row, nowMs).changed) dirty = true;
+        }
+        if (!dirty) ctx.skipWrite();
       });
     },
 
@@ -164,7 +182,7 @@ export function createActionGate({ actionsFile, decisions, getWorkstreamAndCompl
       const rows = Array.isArray(doc.actions) ? doc.actions : [];
       const out = [];
       for (const raw of rows) {
-        const synced = syncRecord({ ...raw }, nowMs);
+        const { row: synced } = syncRecord({ ...raw }, nowMs);
         if (synced.status === 'awaiting_decision' && synced.decisionId) {
           out.push({
             actionId: synced.id,
@@ -185,7 +203,7 @@ export function createActionGate({ actionsFile, decisions, getWorkstreamAndCompl
       const rows = Array.isArray(doc.actions) ? doc.actions : [];
       return rows
         .filter((r) => r.workstreamId === workstreamId)
-        .map((r) => syncRecord({ ...r }, nowMs))
+        .map((r) => syncRecord({ ...r }, nowMs).row)
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     },
 
@@ -194,11 +212,16 @@ export function createActionGate({ actionsFile, decisions, getWorkstreamAndCompl
         throw new BridgeError(404, 'action_not_found', 'アクション要求が見つかりません。');
       }
       const nowMs = now();
-      return actionsFile.mutate((doc) => {
+      const view = actionsFile.readView();
+      const viewRow = Array.isArray(view?.actions) ? view.actions.find((r) => r.id === actionId) : null;
+      if (!viewRow) throw new BridgeError(404, 'action_not_found', 'アクション要求が見つかりません。');
+      if (previewNext(viewRow, nowMs) === viewRow) return structuredClone(viewRow);
+      return actionsFile.mutate((doc, ctx) => {
         const rows = Array.isArray(doc.actions) ? doc.actions : [];
         const row = rows.find((r) => r.id === actionId);
         if (!row) throw new BridgeError(404, 'action_not_found', 'アクション要求が見つかりません。');
-        syncRecord(row, nowMs);
+        const { changed } = syncRecord(row, nowMs);
+        if (!changed) ctx.skipWrite();
         return structuredClone(row);
       });
     },

@@ -119,16 +119,47 @@ export function createTaskRunStore({ dir, now = () => Date.now() }) {
         || !/^[0-9a-f]{64}$/.test(o.digest) || !s.completions[o.taskId])) throw unavailable();
     return s;
   }
+  let validatedViewRef = null;
+  function checkedView(s) {
+    if (s === validatedViewRef) return s;
+    checked(s);
+    validatedViewRef = s;
+    return s;
+  }
+  function needsPrune(s) {
+    const time = now();
+    for (const r of s.records) {
+      if (r.completedAt && time - Date.parse(r.completedAt) >= RETENTION) return true;
+    }
+    for (const c of Object.values(s.completions)) {
+      if (c.stage === 7 && time - Date.parse(c.updatedAt) >= RETENTION) return true;
+    }
+    return false;
+  }
   function prune(s) {
     const expired = new Set(s.records.filter((r) => r.completedAt && now() - Date.parse(r.completedAt) >= RETENTION).map((r) => r.taskId));
     for (const [id, c] of Object.entries(s.completions)) if (c.stage === 7 && now() - Date.parse(c.updatedAt) >= RETENTION) expired.add(id);
+    if (!expired.size) return false;
     s.records = s.records.filter((r) => !expired.has(r.taskId));
     for (const id of expired) { delete s.pickups[id]; delete s.completions[id]; }
     for (const [key, o] of Object.entries(s.operations)) if (expired.has(o.taskId)) delete s.operations[key];
+    return true;
   }
   const access = (fn) => { try { return fn(); } catch (e) { if (e instanceof BridgeError) throw e; throw unavailable(); } };
-  const read = (fn) => access(() => { const s = checked(file.read()); prune(s); return structuredClone(fn(s)); });
-  const mutate = (fn) => access(() => file.mutate((s) => { checked(s); prune(s); const result = fn(s); checked(s); return structuredClone(result); }));
+  const read = (fn) => access(() => {
+    const view = checkedView(file.readView());
+    if (!needsPrune(view)) return structuredClone(fn(view));
+    const s = structuredClone(view);
+    prune(s);
+    return structuredClone(fn(s));
+  });
+  const mutate = (fn) => access(() => file.mutate((s, ctx) => {
+    checked(s);
+    const pruned = prune(s);
+    const result = fn(s, { pruned, skipWrite: ctx.skipWrite });
+    checked(s);
+    return structuredClone(result);
+  }));
   const find = (s, id) => { const r = s.records.find((r) => r.taskId === id); if (!r) throw missing(); return r; };
   const opKey = (deviceId, key) => JSON.stringify([deviceId, key]);
   return {
@@ -136,10 +167,11 @@ export function createTaskRunStore({ dir, now = () => Date.now() }) {
     all: () => read((s) => s.records),
     get: (id) => read((s) => s.records.find((r) => r.taskId === id) ?? null),
     record({ task, deviceId, assignee, profile }) {
-      return mutate((s) => {
+      return mutate((s, { pruned, skipWrite }) => {
         const existing = s.records.find((r) => r.taskId === task.id.toLowerCase());
         if (existing) {
           if (JSON.stringify(existing.assignee) !== JSON.stringify(assignee) || existing.profile !== profile) throw conflict('task_assignment_conflict', 'the task already has a different assignee or profile');
+          if (!pruned) skipWrite();
           return existing;
         }
         const r = { taskId: task.id.toLowerCase(), identifier: task.identifier, creator: 'owner', deviceId, assignee, profile,
@@ -171,7 +203,14 @@ export function createTaskRunStore({ dir, now = () => Date.now() }) {
       });
     },
     advance(id, stage, patch = {}) { return mutate((s) => { const c = s.completions[id]; if (!c) throw missing(); Object.assign(c, patch, { stage, updatedAt: stamp() }); return c; }); },
-    prune: () => mutate(() => null),
+    prune: () => access(() => {
+      const view = checkedView(file.readView());
+      if (!needsPrune(view)) return null;
+      return mutate((_s, { pruned, skipWrite }) => {
+        if (!pruned) skipWrite();
+        return null;
+      });
+    }),
   };
 }
 

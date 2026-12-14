@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { loadPolicy, zoneOf } from '../brain/policy.mjs';
 import { fileId } from '../brain/vault.mjs';
@@ -52,30 +53,46 @@ function clean(values) {
   return values.filter((value) => typeof value === 'string' && value.trim() !== '').join('\n').slice(0, 64 * 1024);
 }
 
-function walkMarkdown(root) {
+async function walkMarkdown(root) {
   if (!root) return [];
   const base = resolve(root);
   if (base === TRITELEIA_ROOT || base.startsWith(`${TRITELEIA_ROOT}${sep}`)) return [];
   const out = [];
-  function walk(dir, depth) {
+  async function walk(dir, depth) {
     if (depth > 8 || out.length >= 4000) return;
     let entries;
-    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    const subdirs = [];
+    const mdFiles = [];
     for (const entry of entries) {
       if (out.length >= 4000) return;
       if (entry.name.startsWith('.') || SCAN_SKIP.has(entry.name) || entry.isSymbolicLink()) continue;
       const absolute = join(dir, entry.name);
-      if (entry.isDirectory()) { walk(absolute, depth + 1); continue; }
+      if (entry.isDirectory()) { subdirs.push(absolute); continue; }
       if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) continue;
-      try {
-        const info = statSync(absolute);
-        const rel = relative(base, absolute).split(sep).join('/');
-        if (rel.includes('sync-conflict-')) continue;
-        out.push({ absolute, rel, mtimeMs: Math.floor(info.mtimeMs), sizeBytes: info.size });
-      } catch { /* vanished between listing and stat */ }
+      const rel = relative(base, absolute).split(sep).join('/');
+      if (rel.includes('sync-conflict-')) continue;
+      mdFiles.push({ absolute, rel });
+    }
+    if (mdFiles.length > 0) {
+      const stats = await Promise.all(mdFiles.map(async (item) => {
+        try {
+          const info = await stat(item.absolute);
+          return { ...item, mtimeMs: Math.floor(info.mtimeMs), sizeBytes: info.size };
+        } catch { return null; }
+      }));
+      for (const item of stats) {
+        if (!item) continue;
+        if (out.length >= 4000) break;
+        out.push(item);
+      }
+    }
+    for (const subdir of subdirs) {
+      if (out.length >= 4000) break;
+      await walk(subdir, depth + 1);
     }
   }
-  walk(base, 0);
+  await walk(base, 0);
   return out;
 }
 
@@ -125,6 +142,8 @@ export function createSearchService({
   alstroemeriaUrl = null,
   index = null,
   timeoutMs = 1500,
+  docScanIntervalMs = 15_000,
+  spotlightStaleMaxMs = 30_000,
 } = {}) {
   const searchIndex = index ?? createSearchIndex({ dbPath: `${storeDir}/search-index.sqlite`, now });
   let policy = null;
@@ -133,15 +152,16 @@ export function createSearchService({
     try { policy = loadPolicy(policyFile); } catch (error) { policyError = error; }
   }
   let lastSync = null;
+  let lastDocScan = null;
   let lastBrainSync = null;
   const markdownCache = new Map();
   let syncing = null;
 
-  function brainDocuments() {
-    if (lane || !brainRoot || !policy || policyError) return [];
+  async function brainDocuments(activePolicy = policy) {
+    if (lane || !brainRoot || !activePolicy || (!callerPolicyOverride(activePolicy) && policyError)) return [];
     const docs = [];
-    for (const file of walkMarkdown(brainRoot)) {
-      const zone = zoneOf(policy, file.rel);
+    for (const file of await walkMarkdown(brainRoot)) {
+      const zone = zoneOf(activePolicy, file.rel);
       docs.push({
         id: `doc:${fileId(file.rel)}`,
         domain: 'doc',
@@ -162,10 +182,14 @@ export function createSearchService({
     return docs;
   }
 
-  function hqDocuments() {
+  function callerPolicyOverride(activePolicy) {
+    return activePolicy && activePolicy !== policy;
+  }
+
+  async function hqDocuments() {
     if (lane || !hqRoot) return [];
     const docs = [];
-    for (const file of walkMarkdown(hqRoot)) {
+    for (const file of await walkMarkdown(hqRoot)) {
       const rel = `hq/${file.rel}`;
       docs.push({
         id: `doc:${fileId(rel)}`,
@@ -218,8 +242,27 @@ export function createSearchService({
   }
 
   async function workDocuments() {
+    const [
+      sessionsRows,
+      decisionsRows,
+      projectsRows,
+      findingsRows,
+      ownerTaskRows,
+      linearTaskRows,
+      calendarRows,
+      studioRows,
+    ] = await Promise.all([
+      readArray(readSessions),
+      readArray(readDecisions),
+      readArray(readProjects),
+      readArray(readFindings),
+      readArray(readOwnerTasks),
+      readArray(readLinearTasks),
+      readArray(readCalendar),
+      readArray(readStudio),
+    ]);
     const docs = [];
-    for (const row of await readArray(readSessions)) {
+    for (const row of sessionsRows) {
       const id = row.id ?? row.sessionId;
       docs.push(workDocument({
         domain: 'session', kind: 'session', id,
@@ -229,7 +272,7 @@ export function createSearchService({
         link: `laa://work/sessions/${id}`, updatedAt: row.updatedAt ?? row.lastActiveAt ?? row.createdAt,
       }));
     }
-    for (const row of await readArray(readDecisions)) {
+    for (const row of decisionsRows) {
       const id = row.id ?? row.decisionId;
       docs.push(workDocument({
         domain: 'decision', kind: 'decision', id,
@@ -239,7 +282,7 @@ export function createSearchService({
         link: `laa://work/decisions/${id}`, updatedAt: row.updatedAt ?? row.createdAt,
       }));
     }
-    for (const row of await readArray(readProjects)) {
+    for (const row of projectsRows) {
       const id = row.id ?? row.projectId;
       const requirements = arrayOf(row.requirements).filter((req) => !req?.withdrawnAt).map((req) => clean([req.title, req.text, req.details]));
       docs.push(workDocument({
@@ -250,7 +293,7 @@ export function createSearchService({
         link: `laa://work/projects/${id}`, updatedAt: row.updatedAt ?? row.createdAt,
       }));
     }
-    for (const row of await readArray(readFindings)) {
+    for (const row of findingsRows) {
       const id = row.id ?? row.findingId;
       docs.push(workDocument({
         domain: 'decision', kind: 'decision', id,
@@ -260,8 +303,8 @@ export function createSearchService({
         link: `laa://work/decisions/${id}`, updatedAt: row.updatedAt ?? row.createdAt,
       }));
     }
-    for (const [reader, prefix] of [[readOwnerTasks, 'owner'], [readLinearTasks, 'linear']]) {
-      for (const row of await readArray(reader)) {
+    for (const [taskRows, prefix] of [[ownerTaskRows, 'owner'], [linearTaskRows, 'linear']]) {
+      for (const row of taskRows) {
         const id = row.id ?? row.identifier ?? row.taskId;
         docs.push(workDocument({
           domain: 'task', kind: 'task', id,
@@ -272,7 +315,7 @@ export function createSearchService({
         }));
       }
     }
-    for (const row of await readArray(readCalendar)) {
+    for (const row of calendarRows) {
       const id = row.id ?? row.eventId;
       const calendar = row.calendarId ?? row.calendar ?? 'main';
       docs.push(workDocument({
@@ -284,7 +327,7 @@ export function createSearchService({
         updatedAt: row.updatedAt ?? row.startAt ?? row.start,
       }));
     }
-    for (const row of await readArray(readStudio)) {
+    for (const row of studioRows) {
       const id = row.id ?? row.workId;
       docs.push(workDocument({
         domain: 'studio', kind: 'studio', id,
@@ -301,10 +344,21 @@ export function createSearchService({
     if (!force && lastSync !== null && now() - lastSync < 1000) return;
     if (syncing) return syncing;
     syncing = (async () => {
-      searchIndex.syncSource('brain', brainDocuments());
-      lastBrainSync = now();
-      searchIndex.syncSource('hq', hqDocuments());
-      searchIndex.syncSource('work', await workDocuments());
+      const shouldScanDocs = force || lastDocScan === null || now() - lastDocScan >= docScanIntervalMs;
+      const [brainDocs, hqDocs, workDocs] = await Promise.all([
+        shouldScanDocs ? brainDocuments() : Promise.resolve(null),
+        shouldScanDocs ? hqDocuments() : Promise.resolve(null),
+        workDocuments(),
+      ]);
+      if (brainDocs !== null) {
+        searchIndex.syncSource('brain', brainDocs);
+        lastBrainSync = now();
+      }
+      if (hqDocs !== null) {
+        searchIndex.syncSource('hq', hqDocs);
+      }
+      if (shouldScanDocs) lastDocScan = now();
+      searchIndex.syncSource('work', workDocs);
       lastSync = now();
     })().finally(() => { syncing = null; });
     return syncing;
@@ -418,12 +472,14 @@ export function createSearchService({
     } catch { return null; }
   }
 
-  function searchBrainOwner({ query, k = 50, policy: callerPolicy = null } = {}) {
+  async function searchBrainOwner({ query, k = 50, policy: callerPolicy = null } = {}) {
     if (lane) return null;
     const activePolicy = callerPolicy ?? policy;
     if (!brainRoot || !activePolicy) return null;
-    searchIndex.syncSource('brain', brainDocuments());
-    lastBrainSync = now();
+    if (lastBrainSync === null || now() - lastBrainSync >= docScanIntervalMs || callerPolicyOverride(activePolicy)) {
+      searchIndex.syncSource('brain', await brainDocuments(activePolicy));
+      lastBrainSync = now();
+    }
     return searchIndex.searchBrainDocs({ query, k, includeRestricted: true }).map((hit) => ({
       ...hit,
       zone: zoneOf(activePolicy, hit.path).zone,
@@ -431,7 +487,12 @@ export function createSearchService({
   }
 
   async function spotlight({ limit = 150 } = {}) {
-    await sync();
+    const age = lastSync === null ? Infinity : now() - lastSync;
+    if (age >= spotlightStaleMaxMs) {
+      await sync();
+    } else if (age >= 1000) {
+      sync().catch(() => {});
+    }
     return { items: searchIndex.spotlightItems({ limit }), updatedAt: new Date(now()).toISOString() };
   }
 

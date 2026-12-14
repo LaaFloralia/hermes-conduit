@@ -76,14 +76,15 @@ export function createProjectStore({ file, now = () => Date.now(), onRequirement
   return {
     file,
     get(id) {
-      return displayed(all()[id]) ?? null;
+      const raw = (state.readView().projects ?? {})[id];
+      return raw ? (displayed(structuredClone(raw)) ?? null) : null;
     },
     list() {
       return Object.values(all()).map(displayed);
     },
     ensureDefault() {
-      const existing = all()[DEFAULT_PROJECT_ID];
-      if (existing) return existing;
+      const existing = (state.readView().projects ?? {})[DEFAULT_PROJECT_ID];
+      if (existing) return structuredClone(existing);
       return state.mutate(({ projects }) => {
         const iso = new Date(now()).toISOString();
         return projects[DEFAULT_PROJECT_ID] ??= {
@@ -100,14 +101,20 @@ export function createProjectStore({ file, now = () => Date.now(), onRequirement
     },
     mutate(fn) {
       let completed = [];
-      const out = state.mutate((doc) => {
+      let skipped = false;
+      const out = state.mutate((doc, controls) => {
         doc.projects ??= {};
         const before = onRequirementCompleted ? completedRequirementIds(doc.projects) : null;
-        const result = fn(doc.projects);
-        if (before) completed = [...completedRequirementIds(doc.projects)].filter((id) => !before.has(id));
+        const result = fn(doc.projects, {
+          skipWrite() {
+            skipped = true;
+            controls.skipWrite();
+          },
+        });
+        if (!skipped && before) completed = [...completedRequirementIds(doc.projects)].filter((id) => !before.has(id));
         return result;
       });
-      if (completed.length) queueMicrotask(() => { try { onRequirementCompleted(completed); } catch { /* never fails a write */ } });
+      if (!skipped && completed.length) queueMicrotask(() => { try { onRequirementCompleted(completed); } catch { /* never fails a write */ } });
       return out;
     },
     // The instructions a session must apply: the stored body only. A legacy

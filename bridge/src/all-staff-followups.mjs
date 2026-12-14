@@ -844,12 +844,16 @@ export function syncTargetRequirementFromFollowup(followup, {
     return changed;
   };
   try {
-    return projectStore.mutate((allProjects) => {
+    return projectStore.mutate((allProjects, controls = {}) => {
+      const abortNoWrite = (reason) => {
+        controls.skipWrite?.();
+        return { synced: false, reason };
+      };
       const project = allProjects?.[projectId];
-      if (!project || !Array.isArray(project.requirements)) return { synced: false, reason: 'project_not_found' };
-      if (project.archivedAt) return { synced: false, reason: 'project_archived' };
+      if (!project || !Array.isArray(project.requirements)) return abortNoWrite('project_not_found');
+      if (project.archivedAt) return abortNoWrite('project_archived');
       const req = project.requirements.find((row) => row && row.id === requirementId && !row.withdrawnAt);
-      if (!req) return { synced: false, reason: 'requirement_not_found' };
+      if (!req) return abortNoWrite('requirement_not_found');
       const iso = new Date(now()).toISOString();
       const locked = isOwnerApprovalBlocked(req);
       const bump = () => {
@@ -873,7 +877,7 @@ export function syncTargetRequirementFromFollowup(followup, {
       };
 
       if (followup.status === 'completed') {
-        if (locked && callerKind !== 'owner') return { synced: false, reason: 'owner_approval_locked' };
+        if (locked && callerKind !== 'owner') return abortNoWrite('owner_approval_locked');
         let changed = attachSessions();
         if (mergeDefectLoop(req)) changed = true;
         if (req.status !== 'completed') {
@@ -885,22 +889,23 @@ export function syncTargetRequirementFromFollowup(followup, {
           }
           changed = true;
         }
-        if (!changed) return { synced: false, reason: 'unchanged' };
+        if (!changed) return abortNoWrite('unchanged');
         bump();
         return { synced: true, action: 'completed', requirementId };
       }
 
       if (followup.status === 'completed_pending_owner') {
-        if (locked) return { synced: false, reason: 'owner_approval_locked' };
+        if (locked) return abortNoWrite('owner_approval_locked');
         let changed = attachSessions();
         if (mergeDefectLoop(req)) changed = true;
         if (req.status === 'completed') {
-          if (!changed) return { synced: false, reason: 'unchanged' };
+          if (!changed) return abortNoWrite('unchanged');
           bump();
           return { synced: true, action: 'session_linked', requirementId };
         }
         if (req.status === 'awaiting_decision' || ['residual', 'needs_owner'].includes(followup.attentionLevel)) {
           if (changed) bump();
+          else controls.skipWrite?.();
           return { synced: changed, reason: 'open_work' };
         }
         const flowMissingAcceptance = Boolean(req.flowId) && (!Array.isArray(req.acceptance) || req.acceptance.length === 0);
@@ -950,13 +955,13 @@ export function syncTargetRequirementFromFollowup(followup, {
           bump();
           return { synced: true, action: 'in_progress', requirementId };
         }
-        if (!changed) return { synced: false, reason: 'unchanged' };
+        if (!changed) return abortNoWrite('unchanged');
         bump();
         return { synced: true, action: 'session_linked', requirementId };
       }
 
       if (followup.status === 'in_progress' || followup.status === 'triggered') {
-        if (locked) return { synced: false, reason: 'owner_approval_locked' };
+        if (locked) return abortNoWrite('owner_approval_locked');
         let changed = attachSessions();
         if (mergeDefectLoop(req)) changed = true;
         if (req.status === 'not_started') {
@@ -971,7 +976,7 @@ export function syncTargetRequirementFromFollowup(followup, {
           bump();
           return { synced: true, action: 'reopened', requirementId };
         }
-        if (!changed) return { synced: false, reason: 'unchanged' };
+        if (!changed) return abortNoWrite('unchanged');
         bump();
         return { synced: true, action: 'session_linked', requirementId };
       }
@@ -979,12 +984,12 @@ export function syncTargetRequirementFromFollowup(followup, {
       if (followup.status === 'ready' || followup.status === 'waiting') {
         let changed = locked ? false : attachSessions();
         if (mergeDefectLoop(req)) changed = true;
-        if (!changed) return { synced: false, reason: 'unchanged' };
+        if (!changed) return abortNoWrite('unchanged');
         bump();
         return { synced: true, action: 'defect_loop_synced', requirementId };
       }
 
-      return { synced: false, reason: 'status_ignored' };
+      return abortNoWrite('status_ignored');
     });
   } catch {
     return { synced: false, reason: 'sync_failed' };
