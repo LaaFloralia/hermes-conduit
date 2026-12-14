@@ -286,7 +286,7 @@ extension View {
 
 #if DEBUG
 /// `-LAA_FIXTURE_STAFF_THINKING`: canonical thinking words synced with
-/// `hq/roles/roster.yaml` (all 10 seated staff, aligned with voice clones
+/// `hq/roles/roster.yaml` (all 12 seated C-Suite staff, aligned with voice clones
 /// and SOUL personas; emoji-free per VQ-01). Debug only; the shipped app
 /// reads them dynamically from the Bridge (`GET /v1/staff`).
 enum LAAStaffThinkingFixture {
