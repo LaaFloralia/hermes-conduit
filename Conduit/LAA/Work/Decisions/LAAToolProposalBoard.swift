@@ -19,6 +19,7 @@ import SwiftUI
     private var loadsStarted = 0
     private var dismissedHere = Set<String>()
     private var writeRevision = 0
+    private var visibleLoadCount = 0
 
     var openCount: Int {
         phase == .loaded ? items.filter(\.isOpen).count : 0
@@ -37,20 +38,33 @@ import SwiftUI
         readIsStale = false
     }
 
-    func refreshIfStale(_ bridge: LAABridgeSession) async {
+    func refreshIfStale(_ bridge: LAABridgeSession, quiet: Bool = false) async {
         if let loadedAt, Date().timeIntervalSince(loadedAt) < 5, phase == .loaded { return }
-        await load(bridge)
+        await load(bridge, quiet: quiet)
     }
 
-    func load(_ bridge: LAABridgeSession) async {
+    func load(_ bridge: LAABridgeSession, quiet: Bool = false) async {
         guard bridge.status == .paired else {
-            items = []
-            phase = .idle
-            readIsStale = false
+            if !items.isEmpty { items = [] }
+            if phase != .idle { phase = .idle }
+            if readIsStale { readIsStale = false }
             return
         }
-        loading = true
-        defer { loading = false }
+        let showLoading = LAADecisionDesktopSelection.showsVisibleLoading(
+            isLoaded: phase == .loaded,
+            hasItems: !items.isEmpty,
+            quiet: quiet
+        )
+        if showLoading {
+            visibleLoadCount += 1
+            if !loading { loading = true }
+        }
+        defer {
+            if showLoading {
+                visibleLoadCount = max(0, visibleLoadCount - 1)
+                if visibleLoadCount == 0 && loading { loading = false }
+            }
+        }
         loadsStarted += 1
         let start = loadsStarted
         let revision = writeRevision
@@ -59,35 +73,40 @@ import SwiftUI
             guard start == loadsStarted, revision == writeRevision else { return }
             apply(page.items)
             loadedAt = Date()
-            readIsStale = false
+            if readIsStale { readIsStale = false }
         } catch is CancellationError {
         } catch let error as LAABridgeHTTPError {
             guard start == loadsStarted, revision == writeRevision, !Task.isCancelled else { return }
             if error.status == 404 {
-                items = []
-                phase = .unsupported
+                if !items.isEmpty { items = [] }
+                if phase != .unsupported { phase = .unsupported }
             } else {
-                phase = .failed(LAAToolProposalCopy.actionError(error))
+                let nextPhase: Phase = .failed(LAAToolProposalCopy.actionError(error))
+                if phase != nextPhase { phase = nextPhase }
             }
         } catch let error as LAABridgeError {
             guard start == loadsStarted, revision == writeRevision, !Task.isCancelled else { return }
-            readIsStale = error.isConnectionInterrupted
+            let stale = error.isConnectionInterrupted
+            if readIsStale != stale { readIsStale = stale }
             if case .other(status: 404, code: _) = error {
-                items = []
-                phase = .unsupported
+                if !items.isEmpty { items = [] }
+                if phase != .unsupported { phase = .unsupported }
             } else {
-                phase = .failed(error.japaneseText)
+                let nextPhase: Phase = .failed(error.japaneseText)
+                if phase != nextPhase { phase = nextPhase }
             }
         } catch {
             guard start == loadsStarted, revision == writeRevision, !Task.isCancelled else { return }
-            readIsStale = false
-            phase = .failed(LAABridgeError.invalidResponse.japaneseText)
+            if readIsStale { readIsStale = false }
+            let nextPhase: Phase = .failed(LAABridgeError.invalidResponse.japaneseText)
+            if phase != nextPhase { phase = nextPhase }
         }
     }
 
     private func apply(_ fresh: [LAAToolProposal]) {
-        items = Self.visible(fresh, dismissedHere: dismissedHere)
-        phase = .loaded
+        let next = Self.visible(fresh, dismissedHere: dismissedHere)
+        if next != items { items = next }
+        if phase != .loaded { phase = .loaded }
     }
 
     static func visible(_ items: [LAAToolProposal], dismissedHere: Set<String>) -> [LAAToolProposal] {

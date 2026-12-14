@@ -263,11 +263,11 @@ struct LAAWorkHub: View {
             guard shouldPollBoard,
                   reads.campaigns || reads.proposals else { return }
             if section == .decisions && campaigns.phase == .idle {
-                await campaigns.refreshIfStale(bridge)
+                await campaigns.refreshIfStale(bridge, quiet: true)
             }
             while !Task.isCancelled {
-                if reads.campaigns { await campaigns.refreshIfStale(bridge) }
-                if reads.proposals { await proposals.refreshIfStale(bridge) }
+                if reads.campaigns { await campaigns.refreshIfStale(bridge, quiet: true) }
+                if reads.proposals { await proposals.refreshIfStale(bridge, quiet: true) }
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }

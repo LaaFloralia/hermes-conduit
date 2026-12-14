@@ -11,6 +11,7 @@ struct LAAToolProposalBoardView: View {
     @State private var filter: LAAToolProposalFilter = .open
     @State private var selectedPhone: LAAToolProposal?
     @State private var selectedDesktopID: String?
+    @State private var userClearedSelection = false
     @FocusState private var listFocused: Bool
 
     private var filteredItems: [LAAToolProposal] {
@@ -50,10 +51,14 @@ struct LAAToolProposalBoardView: View {
             }
             .laaMacSectionCommands(LAAMacSectionCommands(
                 canCreate: false,
-                canReload: bridge.status == .paired && !board.loading,
+                canReload: Self.macReloadEnabled(paired: bridge.status == .paired, loading: board.loading),
                 reload: { Task { await board.load(bridge) } }
             ))
             .accessibilityIdentifier("work.proposals")
+    }
+
+    static func macReloadEnabled(paired: Bool, loading: Bool) -> Bool {
+        paired && !loading
     }
 
     @ViewBuilder private var content: some View {
@@ -231,8 +236,13 @@ struct LAAToolProposalBoardView: View {
             .onAppear { listFocused = true }
             .onKeyPress(.upArrow) { move(-1); return .handled }
             .onKeyPress(.downArrow) { move(1); return .handled }
-            .onKeyPress(.return) { if selectedDesktopID == nil { selectedDesktopID = rowIDs.first }; return .handled }
-            .onKeyPress(.escape) { selectedDesktopID = nil; return .handled }
+            .onKeyPress(.return) {
+                if let next = LAADecisionDesktopSelection.returnSelection(current: selectedDesktopID, navigableIDs: rowIDs) {
+                    userClearedSelection = false
+                    selectedDesktopID = next
+                }
+                return .handled
+            }
             .accessibilityIdentifier("work.proposals.list")
         } detail: {
             if let item = selectedDesktopItem {
@@ -241,6 +251,12 @@ struct LAAToolProposalBoardView: View {
             } else {
                 LAAMacEmptyDetail(symbol: "wrench.and.screwdriver", title: LAAToolProposalCopy.chooseProposal)
             }
+        }
+        .onKeyPress(.escape) {
+            guard selectedDesktopID != nil else { return .ignored }
+            userClearedSelection = true
+            selectedDesktopID = nil
+            return .handled
         }
         .accessibilityIdentifier("work.proposals.desktop")
     }
@@ -272,15 +288,23 @@ struct LAAToolProposalBoardView: View {
             selected: selected,
             desktop: laaDesktop,
             open: {
-                if laaDesktop { selectedDesktopID = item.id }
-                else { selectedPhone = item }
+                if laaDesktop {
+                    userClearedSelection = false
+                    selectedDesktopID = item.id
+                } else {
+                    selectedPhone = item
+                }
             },
             accessibilityLabel: LAAToolProposalCopy.accessibilityLabel(item),
             accessibilityIdentifier: "work.proposal.\(item.id)",
             contextMenu: {
                 Button {
-                    if laaDesktop { selectedDesktopID = item.id }
-                    else { selectedPhone = item }
+                    if laaDesktop {
+                        userClearedSelection = false
+                        selectedDesktopID = item.id
+                    } else {
+                        selectedPhone = item
+                    }
                 } label: {
                     Text(verbatim: "Open")
                 }
@@ -344,27 +368,33 @@ struct LAAToolProposalBoardView: View {
         if found.status == .deferred { filter = .deferred }
         else if found.status == .adopted || found.status == .done { filter = .adopted }
         else { filter = .open }
-        if laaDesktop { selectedDesktopID = found.id }
-        else { selectedPhone = found }
+        if laaDesktop {
+            userClearedSelection = false
+            selectedDesktopID = found.id
+        } else {
+            selectedPhone = found
+        }
         board.linkedID = nil
     }
 
     private func selectFirstIfNeeded(_ ids: [String]) {
         guard laaDesktop else { return }
-        if let selectedDesktopID, ids.contains(selectedDesktopID) { return }
+        let next = LAADecisionDesktopSelection.reconcile(
+            current: selectedDesktopID,
+            availableIDs: ids,
+            navigableIDs: ids,
+            userCleared: userClearedSelection
+        )
+        guard next != selectedDesktopID else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-            selectedDesktopID = ids.first
+            selectedDesktopID = next
         }
     }
 
     private func move(_ delta: Int) {
-        let ids = rowIDs
-        guard !ids.isEmpty else { return }
-        guard let current = selectedDesktopID.flatMap(ids.firstIndex(of:)) else {
-            selectedDesktopID = delta > 0 ? ids.first : ids.last
-            return
-        }
-        selectedDesktopID = ids[min(max(current + delta, 0), ids.count - 1)]
+        guard let next = LAADecisionDesktopSelection.step(current: selectedDesktopID, navigableIDs: rowIDs, delta: delta) else { return }
+        userClearedSelection = false
+        selectedDesktopID = next
     }
 }
 #endif

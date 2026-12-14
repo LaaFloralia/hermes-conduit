@@ -1,7 +1,41 @@
 #if LAA_BUILD
+import Combine
 import SwiftUI
 import XCTest
 @testable import Conduit
+
+private final class DecisionPollProtocol: URLProtocol {
+    struct Reply {
+        let status: Int
+        let headers: [String: String]
+        let body: Data
+    }
+    nonisolated(unsafe) static var replies: [Reply] = []
+    nonisolated(unsafe) static var ifNoneMatchValues: [String?] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.ifNoneMatchValues.append(request.value(forHTTPHeaderField: "If-None-Match"))
+        let reply = Self.replies.isEmpty
+            ? Reply(status: 503, headers: [:], body: Data())
+            : Self.replies.removeFirst()
+        var headers = reply.headers
+        if headers["Content-Type"] == nil { headers["Content-Type"] = "application/json" }
+        client?.urlProtocol(
+            self,
+            didReceive: HTTPURLResponse(
+                url: request.url!,
+                statusCode: reply.status,
+                httpVersion: nil,
+                headerFields: headers
+            )!,
+            cacheStoragePolicy: .notAllowed
+        )
+        client?.urlProtocol(self, didLoad: reply.body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
 
 private final class DecisionAnswerProtocol: URLProtocol {
     nonisolated(unsafe) static var replies: [(Int, Data)] = []
@@ -721,6 +755,112 @@ final class LAADecisionTests: XCTestCase {
         XCTAssertTrue(board.settled.isEmpty)
         XCTAssertEqual(board.records[failed.id]?.delivery?.state, "gone")
         XCTAssertEqual(board.records[failed.id]?.answer?.label, "サインインする")
+    }
+
+    func testQuiet304PollEmitsZeroObjectWillChangeAndSkipsSnapshotRevisionBump() async throws {
+        let pageV1 = Data(#"{"data":{"items":[{"kind":"board","id":"dec_0000000000000101","status":"open","title":"案を確認","summary":"","category":"owner","audience":"owner"}]},"requestId":"req_1"}"#.utf8)
+        let pageV2 = Data(#"{"data":{"items":[{"kind":"board","id":"dec_0000000000000101","status":"open","title":"案を確認","summary":"","category":"owner","audience":"owner"},{"kind":"board","id":"dec_0000000000000102","status":"open","title":"追加の確認","summary":"","category":"owner","audience":"owner"}]},"requestId":"req_2"}"#.utf8)
+        DecisionPollProtocol.ifNoneMatchValues = []
+        DecisionPollProtocol.replies = [
+            .init(status: 200, headers: ["ETag": #"W/"dec-v1""#], body: pageV1),
+            .init(status: 304, headers: ["ETag": #"W/"dec-v1""#], body: Data()),
+            .init(status: 200, headers: ["ETag": #"W/"dec-v1""#], body: pageV1),
+            .init(status: 304, headers: ["ETag": #"W/"dec-v1""#], body: Data()),
+            .init(status: 304, headers: ["ETag": #"W/"dec-v1""#], body: Data()),
+            .init(status: 200, headers: ["ETag": #"W/"dec-v2""#], body: pageV2),
+        ]
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DecisionPollProtocol.self]
+        let credentials = LAABridgeCredentials(baseURL: URL(string: "http://127.0.0.1:9")!, deviceID: UUID().uuidString, token: "fixture")
+        let bridge = LAABridgeSession(client: LAABridgeClient(session: URLSession(configuration: config)),
+                                      readCredentials: { credentials })
+        let board = LAADecisionBoard()
+
+        // Initial load populates items and bumps snapshotRevision once.
+        await board.load(bridge, quiet: true)
+        XCTAssertEqual(board.phase, .loaded)
+        XCTAssertFalse(board.loading)
+        XCTAssertEqual(board.items.map(\.id), ["dec_0000000000000101"])
+        XCTAssertEqual(board.snapshotRevision, 1)
+        let initialLoadStart = board.lastLoadStart
+
+        var changes = 0
+        let cancellable = board.objectWillChange.sink { _ in changes += 1 }
+        defer { cancellable.cancel() }
+
+        // Steady-state 304 poll: zero objectWillChange, no loading flicker, no snapshotRevision bump.
+        await board.load(bridge, quiet: true)
+        XCTAssertEqual(changes, 0, "steady-state 304 must not emit objectWillChange")
+        XCTAssertEqual(board.snapshotRevision, 1)
+        XCTAssertEqual(board.lastLoadStart, initialLoadStart)
+        XCTAssertEqual(DecisionPollProtocol.ifNoneMatchValues[1], #"W/"dec-v1""#)
+
+        // Unchanged 200 with same ETag also emits zero objectWillChange.
+        await board.load(bridge, quiet: true)
+        XCTAssertEqual(changes, 0, "unchanged quiet 200 must not emit objectWillChange")
+        XCTAssertEqual(board.snapshotRevision, 1)
+
+        // After a local answer/link insert requests prune, the next 304 advances lastLoadStart once
+        // (without bumping snapshotRevision), and the following 304 returns to zero emissions.
+        board.markNeedsAnsweredPrune()
+        await board.load(bridge, quiet: true)
+        XCTAssertGreaterThan(board.lastLoadStart, initialLoadStart)
+        XCTAssertEqual(board.snapshotRevision, 1)
+
+        changes = 0
+        await board.load(bridge, quiet: true)
+        XCTAssertEqual(changes, 0, "subsequent 304 after prune must emit zero objectWillChange")
+
+        // Real change on 200 updates items and bumps snapshotRevision.
+        await board.load(bridge, quiet: true)
+        XCTAssertEqual(board.items.count, 2)
+        XCTAssertEqual(board.snapshotRevision, 2)
+        XCTAssertGreaterThan(changes, 0)
+    }
+
+    func testCampaignAndProposalBoardsQuietPollEmitsZeroObjectWillChangeWhenUnchanged() async throws {
+        let campaignsJSON = Data(#"{"data":{"count":1,"items":[{"key":"k1","eligible":true,"kind":"site","status":"needs_owner","title":"応募A","url":"https://example.invalid/a"}]},"requestId":"req_c1"}"#.utf8)
+        let proposalsJSON = Data(#"{"data":{"items":[{"id":"tpr_0000000000000099","status":"open","title":"提案A","targetApp":"hortensia","targetAppLabel":"Hortensia","tool":{"name":"ToolA"},"pricingType":"free","requiresOwnerPurchaseApproval":false,"expectedOutcome":"効果","rationale":"根拠"}]},"requestId":"req_p1"}"#.utf8)
+        DecisionPollProtocol.ifNoneMatchValues = []
+        DecisionPollProtocol.replies = [
+            .init(status: 200, headers: [:], body: campaignsJSON),
+            .init(status: 200, headers: [:], body: campaignsJSON),
+            .init(status: 200, headers: [:], body: campaignsJSON),
+            .init(status: 200, headers: [:], body: proposalsJSON),
+            .init(status: 200, headers: [:], body: proposalsJSON),
+            .init(status: 200, headers: [:], body: proposalsJSON),
+        ]
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DecisionPollProtocol.self]
+        let credentials = LAABridgeCredentials(baseURL: URL(string: "http://127.0.0.1:9")!, deviceID: UUID().uuidString, token: "fixture")
+        let bridge = LAABridgeSession(client: LAABridgeClient(session: URLSession(configuration: config)),
+                                      readCredentials: { credentials })
+
+        let campaigns = LAACampaignBoard()
+        await campaigns.load(bridge, quiet: true)
+        XCTAssertEqual(campaigns.phase, .loaded)
+        XCTAssertEqual(campaigns.items.count, 1)
+
+        var campaignChanges = 0
+        let c1 = campaigns.objectWillChange.sink { _ in campaignChanges += 1 }
+        await campaigns.load(bridge, quiet: true)
+        XCTAssertEqual(campaignChanges, 0, "unchanged quiet campaign poll must not emit objectWillChange")
+        await campaigns.load(bridge, quiet: false)
+        XCTAssertGreaterThan(campaignChanges, 0, "explicit campaign reload still signals loading state")
+        c1.cancel()
+
+        let proposals = LAAToolProposalBoard()
+        await proposals.load(bridge, quiet: true)
+        XCTAssertEqual(proposals.phase, .loaded)
+        XCTAssertEqual(proposals.items.count, 1)
+
+        var proposalChanges = 0
+        let c2 = proposals.objectWillChange.sink { _ in proposalChanges += 1 }
+        await proposals.load(bridge, quiet: true)
+        XCTAssertEqual(proposalChanges, 0, "unchanged quiet proposal poll must not emit objectWillChange")
+        await proposals.load(bridge, quiet: false)
+        XCTAssertGreaterThan(proposalChanges, 0, "explicit proposal reload still signals loading state")
+        c2.cancel()
     }
 }
 #endif

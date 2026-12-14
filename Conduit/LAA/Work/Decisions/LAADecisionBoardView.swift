@@ -15,6 +15,9 @@ struct LAADecisionBoardView: View {
     @State private var selected: LAADecision?
     /// The decision shown in the Mac detail column.
     @State private var selectedID: String?
+    /// True after an explicit Escape in the Mac split view so later board
+    /// updates do not re-open the first row until the user selects again.
+    @State private var userClearedSelection = false
     /// Answers sent from this screen. A delivered answer leaves the board, so
     /// the list keeps its own record for the Answered section and the detail.
     @State private var answered: [LAADecision] = []
@@ -52,11 +55,14 @@ struct LAADecisionBoardView: View {
                 #if DEBUG
                 guard loadsOnAppear else { return }
                 #endif
-                await board.refreshIfStale(bridge)
+                await board.refreshIfStale(bridge, quiet: true)
             }
             .onChange(of: board.linkedID, initial: true) { _, _ in openLinked() }
             .onChange(of: board.items) { _, _ in openLinked() }
             .onChange(of: knownIDs, initial: true) { _, _ in selectFirstIfNeeded() }
+            .onChange(of: selectedID) { _, _ in
+                if !linkedOnly.isEmpty { pruneAnswered(after: board.lastLoadStart) }
+            }
             .onChange(of: board.lastLoadStart) { _, start in pruneAnswered(after: start) }
             .laaPhoneDetail(desktop: laaDesktop, item: $selected) { item in
                 NavigationStack {
@@ -288,13 +294,21 @@ struct LAADecisionBoardView: View {
             }
             .onKeyPress(.upArrow) { move(-1); return .handled }
             .onKeyPress(.downArrow) { move(1); return .handled }
-            .onKeyPress(.return) { if selectedID == nil { selectedID = rowIDs.first }; return .handled }
-            .onKeyPress(.escape) { guard !viewerOpen else { return .ignored }; selectedID = nil; return .handled }
+            .onKeyPress(.return) {
+                if let next = LAADecisionDesktopSelection.returnSelection(current: selectedID, navigableIDs: rowIDs) {
+                    userClearedSelection = false
+                    selectedID = next
+                }
+                return .handled
+            }
             .accessibilityIdentifier("work.decisions.list")
         } detail: {
             if let item = selectedItem {
                 LAADecisionDetailView(item: item, board: board, drafts: drafts, onAnswered: remember) { removed in
-                    if removed { selectedID = nil }
+                    if removed {
+                        userClearedSelection = false
+                        selectedID = nil
+                    }
                 }
                     // A retry that went through is a new record: the screen
                     // starts over, so no stale failure line can stay.
@@ -303,6 +317,12 @@ struct LAADecisionBoardView: View {
             } else {
                 LAAMacEmptyDetail(symbol: "tray", title: "判断を選んでください。")
             }
+        }
+        .onKeyPress(.escape) {
+            guard !viewerOpen, selectedID != nil else { return .ignored }
+            userClearedSelection = true
+            selectedID = nil
+            return .handled
         }
         .accessibilityIdentifier("work.decisions.desktop")
     }
@@ -480,6 +500,7 @@ struct LAADecisionBoardView: View {
                 if !board.settled.contains(where: { $0.id == item.id }) { store(item) }
                 setSettled(true)
             }
+            userClearedSelection = false
             selectedID = item.id
         } else {
             selected = item
@@ -493,6 +514,7 @@ struct LAADecisionBoardView: View {
         }
         answeredMark[item.id] = board.loadsStarted
         linkedOnly.insert(item.id)
+        board.markNeedsAnsweredPrune()
     }
 
     /// An answer that left for the conversation: the row moves to Answered
@@ -529,22 +551,23 @@ struct LAADecisionBoardView: View {
         }
     }
 
-    /// A selection inside a closed 回答済み stays; a vanished one moves to the
-    /// first row the keys can reach.
+    /// A selection inside a closed 回答済み stays; an explicit Escape stays
+    /// cleared; a vanished selection moves to the first row the keys can reach.
     private func selectFirstIfNeeded() {
         guard laaDesktop else { return }
-        if let selectedID, knownIDs.contains(selectedID) { return }
-        selectedID = rowIDs.first
+        let next = LAADecisionDesktopSelection.reconcile(
+            current: selectedID,
+            availableIDs: knownIDs,
+            navigableIDs: rowIDs,
+            userCleared: userClearedSelection
+        )
+        if next != selectedID { selectedID = next }
     }
 
     private func move(_ delta: Int) {
-        let ids = rowIDs
-        guard !ids.isEmpty else { return }
-        guard let current = selectedID.flatMap(ids.firstIndex(of:)) else {
-            selectedID = delta > 0 ? ids.first : ids.last
-            return
-        }
-        selectedID = ids[min(max(current + delta, 0), ids.count - 1)]
+        guard let next = LAADecisionDesktopSelection.step(current: selectedID, navigableIDs: rowIDs, delta: delta) else { return }
+        userClearedSelection = false
+        selectedID = next
     }
 
     private func openLinked() {

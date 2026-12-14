@@ -175,10 +175,42 @@ enum LAACampaignSchedule {
         let items: [LAACampaign]
     }
 
-    private static var calendar: Calendar {
+    static let tokyoTimeZone: TimeZone = TimeZone(identifier: "Asia/Tokyo") ?? .current
+
+    static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Tokyo") ?? .current
+        calendar.timeZone = tokyoTimeZone
         return calendar
+    }()
+
+    private static let formatterLock = NSLock()
+    private static let deadlineDayFormatter: DateFormatter = {
+        let format = DateFormatter()
+        format.calendar = calendar
+        format.timeZone = tokyoTimeZone
+        format.locale = Locale(identifier: "ja_JP")
+        format.dateFormat = "M月d日（E）"
+        return format
+    }()
+    private static let addedMonthDayFormatter: DateFormatter = {
+        let format = DateFormatter()
+        format.calendar = calendar
+        format.timeZone = tokyoTimeZone
+        format.locale = Locale(identifier: "ja_JP")
+        format.dateFormat = "M月d日"
+        return format
+    }()
+
+    static func formatDeadlineDay(_ date: Date) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return deadlineDayFormatter.string(from: date)
+    }
+
+    static func formatAddedMonthDay(_ date: Date) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return addedMonthDayFormatter.string(from: date)
     }
 
     /// `2026-11-30`, `2026-11-30 23:59` or `11月30日` → that day; anything else
@@ -257,14 +289,11 @@ enum LAACampaignSchedule {
             guard let day = day(item.deadline, now: now) else { undated.append(item); continue }
             dated[day, default: []].append(item)
         }
-        let format = DateFormatter()
-        format.calendar = calendar; format.timeZone = calendar.timeZone
-        format.locale = Locale(identifier: "ja_JP"); format.dateFormat = "M月d日（E）"
         var out = dated.keys.sorted().map { day -> Group in
             let isToday = day == today
             let isTomorrow = calendar.date(byAdding: .day, value: 1, to: today) == day
             let suffix = isToday ? " 今日まで" : isTomorrow ? " 明日まで" : "まで"
-            return Group(id: "day-\(Int(day.timeIntervalSince1970))", title: format.string(from: day) + suffix,
+            return Group(id: "day-\(Int(day.timeIntervalSince1970))", title: Self.formatDeadlineDay(day) + suffix,
                          urgent: isToday || isTomorrow, items: dated[day] ?? [])
         }
         if !undated.isEmpty { out.append(Group(id: "undated", title: "締切なし・要確認", urgent: false, items: undated)) }
@@ -356,8 +385,7 @@ enum LAACampaignCopy {
     static func cardDeadline(_ item: LAACampaign, now: Date = Date()) -> (text: String, urgent: Bool)? {
         guard let raw = item.deadline?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
         guard let target = LAACampaignSchedule.day(raw, now: now) else { return (raw, false) }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Tokyo") ?? .current
+        let calendar = LAACampaignSchedule.calendar
         let today = calendar.startOfDay(for: now)
         if target < today { return ("期限を過ぎています", true) }
         let days = calendar.dateComponents([.day], from: today, to: target).day ?? 0
@@ -387,10 +415,7 @@ enum LAACampaignCopy {
     /// `追加 11月15日`: when the row was first listed.
     static func added(_ item: LAACampaign) -> String? {
         guard let date = LAAWorkFreshness.date(item.addedAt ?? item.at) else { return nil }
-        let format = DateFormatter()
-        format.timeZone = TimeZone(identifier: "Asia/Tokyo"); format.locale = Locale(identifier: "ja_JP")
-        format.dateFormat = "M月d日"
-        return "追加 " + format.string(from: date)
+        return "追加 " + LAACampaignSchedule.formatAddedMonthDay(date)
     }
 
     /// Every row says its category, what it gives, its deadline and when it
@@ -456,6 +481,7 @@ enum LAACampaignCopy {
     @Published private(set) var sending: String?
     @Published private(set) var failures: [String: String] = [:]
     private var loadedAt: Date?
+    private var visibleLoadCount = 0
     private var now: () -> Date = { Date() }
 
     /// Expiration also advances locally between reads from the Bridge.
@@ -488,26 +514,49 @@ enum LAACampaignCopy {
 
     func reset() { items = []; phase = .idle; loadedAt = nil; failures = [:] }
 
-    func refreshIfStale(_ bridge: LAABridgeSession) async {
+    func refreshIfStale(_ bridge: LAABridgeSession, quiet: Bool = false) async {
         if let loadedAt, Date().timeIntervalSince(loadedAt) < 5, phase == .loaded { return }
-        await load(bridge)
+        await load(bridge, quiet: quiet)
     }
 
-    func load(_ bridge: LAABridgeSession) async {
-        guard bridge.status == .paired else { items = []; phase = .idle; return }
-        loading = true
-        defer { loading = false }
+    func load(_ bridge: LAABridgeSession, quiet: Bool = false) async {
+        guard bridge.status == .paired else {
+            if !items.isEmpty { items = [] }
+            if phase != .idle { phase = .idle }
+            return
+        }
+        let showLoading = LAADecisionDesktopSelection.showsVisibleLoading(
+            isLoaded: phase == .loaded,
+            hasItems: !items.isEmpty,
+            quiet: quiet
+        )
+        if showLoading {
+            visibleLoadCount += 1
+            if !loading { loading = true }
+        }
+        defer {
+            if showLoading {
+                visibleLoadCount = max(0, visibleLoadCount - 1)
+                if visibleLoadCount == 0 && loading { loading = false }
+            }
+        }
         do {
             let page: LAACampaignPage = try await bridge.read("/v1/campaigns?kind=all&status=all")
-            items = page.items
-            phase = .loaded
+            if page.items != items { items = page.items }
+            if phase != .loaded { phase = .loaded }
             loadedAt = Date()
         } catch is CancellationError {
         } catch let error as LAABridgeError {
-            if case .other(status: 404, code: _) = error { items = []; phase = .unsupported }
-            else { phase = .failed(error.japaneseText) }
+            if case .other(status: 404, code: _) = error {
+                if !items.isEmpty { items = [] }
+                if phase != .unsupported { phase = .unsupported }
+            } else {
+                let nextPhase: Phase = .failed(error.japaneseText)
+                if phase != nextPhase { phase = nextPhase }
+            }
         } catch {
-            phase = .failed(LAABridgeError.invalidResponse.japaneseText)
+            let nextPhase: Phase = .failed(LAABridgeError.invalidResponse.japaneseText)
+            if phase != nextPhase { phase = nextPhase }
         }
     }
 
@@ -553,6 +602,7 @@ struct LAACampaignBoardView: View {
     @State private var query = ""
     @State private var selectedPhone: LAACampaign?
     @State private var selectedDesktopID: String?
+    @State private var userClearedSelection = false
     @State private var browser: LAADecisionBrowserPage?
     @FocusState private var searching: Bool
     @FocusState private var listFocused: Bool
@@ -602,7 +652,7 @@ struct LAACampaignBoardView: View {
                 #if DEBUG
                 guard loadsOnAppear else { return }
                 #endif
-                await board.refreshIfStale(bridge)
+                await board.refreshIfStale(bridge, quiet: true)
             }
             .onChange(of: orderedVisibleIDs, initial: true) { _, ids in selectFirstIfNeeded(ids) }
             .laaPhoneDetail(desktop: laaDesktop, item: $selectedPhone) { item in
@@ -801,8 +851,13 @@ struct LAACampaignBoardView: View {
             .onAppear { listFocused = true }
             .onKeyPress(.upArrow) { move(-1); return .handled }
             .onKeyPress(.downArrow) { move(1); return .handled }
-            .onKeyPress(.return) { if selectedDesktopID == nil { selectedDesktopID = orderedVisibleIDs.first }; return .handled }
-            .onKeyPress(.escape) { selectedDesktopID = nil; return .handled }
+            .onKeyPress(.return) {
+                if let next = LAADecisionDesktopSelection.returnSelection(current: selectedDesktopID, navigableIDs: orderedVisibleIDs) {
+                    userClearedSelection = false
+                    selectedDesktopID = next
+                }
+                return .handled
+            }
             .accessibilityIdentifier("work.campaigns.list")
         } detail: {
             if let item = selectedDesktopItem {
@@ -811,6 +866,12 @@ struct LAACampaignBoardView: View {
             } else {
                 LAAMacEmptyDetail(symbol: "megaphone", title: "応募を選んでください。")
             }
+        }
+        .onKeyPress(.escape) {
+            guard selectedDesktopID != nil else { return .ignored }
+            userClearedSelection = true
+            selectedDesktopID = nil
+            return .handled
         }
         .accessibilityIdentifier("work.campaigns.desktop")
     }
@@ -933,8 +994,12 @@ struct LAACampaignBoardView: View {
     }
 
     private func show(_ item: LAACampaign) {
-        if laaDesktop { selectedDesktopID = item.id }
-        else { selectedPhone = item }
+        if laaDesktop {
+            userClearedSelection = false
+            selectedDesktopID = item.id
+        } else {
+            selectedPhone = item
+        }
     }
 
     private func openLink(_ item: LAACampaign) {
@@ -952,20 +1017,26 @@ struct LAACampaignBoardView: View {
 
     private func selectFirstIfNeeded(_ ids: [String]) {
         guard laaDesktop else { return }
-        if let selectedDesktopID, ids.contains(selectedDesktopID) { return }
+        let next = LAADecisionDesktopSelection.reconcile(
+            current: selectedDesktopID,
+            availableIDs: ids,
+            navigableIDs: ids,
+            userCleared: userClearedSelection
+        )
+        guard next != selectedDesktopID else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-            selectedDesktopID = ids.first
+            selectedDesktopID = next
         }
     }
 
     private func move(_ delta: Int) {
-        let ids = orderedVisibleIDs
-        guard !ids.isEmpty else { return }
-        guard let current = selectedDesktopID.flatMap(ids.firstIndex(of:)) else {
-            selectedDesktopID = delta > 0 ? ids.first : ids.last
-            return
-        }
-        selectedDesktopID = ids[min(max(current + delta, 0), ids.count - 1)]
+        guard let next = LAADecisionDesktopSelection.step(
+            current: selectedDesktopID,
+            navigableIDs: orderedVisibleIDs,
+            delta: delta
+        ) else { return }
+        userClearedSelection = false
+        selectedDesktopID = next
     }
 
     static func cardTrailingStatus(_ item: LAACampaign, deadline: (text: String, urgent: Bool)? = nil,

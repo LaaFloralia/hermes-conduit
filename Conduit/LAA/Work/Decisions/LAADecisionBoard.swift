@@ -3,6 +3,41 @@ import Foundation
 import SwiftUI
 import UserNotifications
 
+/// Shared polling and Mac split-view selection rules for Work › Decisions
+/// (Decisions, Campaigns, Proposals): quiet background polls keep `loading`
+/// steady once loaded, and explicit Escape clears stay cleared across polls
+/// while still auto-selecting on initial load or when the selected item leaves.
+enum LAADecisionDesktopSelection {
+    static func showsVisibleLoading(isLoaded: Bool, hasItems: Bool, quiet: Bool) -> Bool {
+        if !quiet { return true }
+        return !isLoaded && !hasItems
+    }
+
+    static func reconcile(
+        current: String?,
+        availableIDs: [String],
+        navigableIDs: [String],
+        userCleared: Bool
+    ) -> String? {
+        if let current, availableIDs.contains(current) { return current }
+        if current == nil && userCleared { return nil }
+        return navigableIDs.first
+    }
+
+    static func step(current: String?, navigableIDs: [String], delta: Int) -> String? {
+        guard !navigableIDs.isEmpty else { return nil }
+        guard let current, let index = navigableIDs.firstIndex(of: current) else {
+            return delta > 0 ? navigableIDs.first : navigableIDs.last
+        }
+        return navigableIDs[min(max(index + delta, 0), navigableIDs.count - 1)]
+    }
+
+    static func returnSelection(current: String?, navigableIDs: [String]) -> String? {
+        guard current == nil else { return current }
+        return navigableIDs.first
+    }
+}
+
 /// The board's state, shared by the Work hub (pill count, default section)
 /// and the list. Reads and writes go through the existing Bridge session.
 @MainActor final class LAADecisionBoard: ObservableObject {
@@ -54,6 +89,13 @@ import UserNotifications
     /// on the board for as long as the screen lived).
     private(set) var loadsStarted = 0
     @Published private(set) var lastLoadStart = 0
+    /// Incremented only when the cached decision snapshot or ETag changes so
+    /// steady-state 304 polls do not re-encode the snapshot on the main actor.
+    @Published private(set) var snapshotRevision = 0
+    /// True after a local answer or linked-record insert until the next board
+    /// read confirms it and advances `lastLoadStart` for `pruneAnswered`.
+    private var needsAnsweredPrune = false
+    private var visibleLoadCount = 0
     /// Decisions answered from this device. A read that was already under way
     /// when the answer went out still lists them as open; they must not come
     /// back to Open because of it.
@@ -66,7 +108,11 @@ import UserNotifications
     func reset() {
         loadsStarted += 1 // Discard a read initiated for the previous pairing.
         items = []; settled = []; records = [:]; phase = .idle; loadedAt = nil; answeredHere = []; readIsStale = false
-        currentETag = nil; cachedSnapshot = []; hasRestoredCache = false
+        currentETag = nil; cachedSnapshot = []; hasRestoredCache = false; needsAnsweredPrune = false
+    }
+
+    func markNeedsAnsweredPrune() {
+        needsAnsweredPrune = true
     }
 
     func restoreIfNeeded(_ cached: [LAADecision], etag: String? = nil) {
@@ -87,15 +133,34 @@ import UserNotifications
     }
 
     /// The list's read on appear, skipped right after the hub's own read.
-    func refreshIfStale(_ bridge: LAABridgeSession) async {
+    func refreshIfStale(_ bridge: LAABridgeSession, quiet: Bool = false) async {
         if let loadedAt, Date().timeIntervalSince(loadedAt) < 5, phase == .loaded { return }
-        await load(bridge)
+        await load(bridge, quiet: quiet)
     }
 
-    func load(_ bridge: LAABridgeSession) async {
-        guard bridge.status == .paired else { items = []; phase = .idle; currentETag = nil; readIsStale = false; return }
-        loading = true
-        defer { loading = false }
+    func load(_ bridge: LAABridgeSession, quiet: Bool = false) async {
+        guard bridge.status == .paired else {
+            if !items.isEmpty { items = [] }
+            if phase != .idle { phase = .idle }
+            currentETag = nil
+            if readIsStale { readIsStale = false }
+            return
+        }
+        let showLoading = LAADecisionDesktopSelection.showsVisibleLoading(
+            isLoaded: phase == .loaded,
+            hasItems: !items.isEmpty || !settled.isEmpty,
+            quiet: quiet
+        )
+        if showLoading {
+            visibleLoadCount += 1
+            if !loading { loading = true }
+        }
+        defer {
+            if showLoading {
+                visibleLoadCount = max(0, visibleLoadCount - 1)
+                if visibleLoadCount == 0 && loading { loading = false }
+            }
+        }
         loadsStarted += 1
         let start = loadsStarted
         let sentTag = (phase == .loaded || hasRestoredCache) ? currentETag : nil
@@ -103,35 +168,59 @@ import UserNotifications
             let response: LAABridgeResponse<LAADecisionPage> = try await bridge.request(
                 method: "GET", path: "/v1/decisions", ifNoneMatch: sentTag)
             guard !Task.isCancelled, start == loadsStarted else { return }
+            let snapshotChanged = response.data.items != cachedSnapshot
+            let etagChanged = response.etag != currentETag
             currentETag = response.etag
             cachedSnapshot = response.data.items
             apply(response.data.items)
-            phase = .loaded
+            if phase != .loaded { phase = .loaded }
             loadedAt = Date()
-            readIsStale = false
-            if start > lastLoadStart { lastLoadStart = start }
+            if readIsStale { readIsStale = false }
+            if snapshotChanged || etagChanged { snapshotRevision += 1 }
+            if needsAnsweredPrune || snapshotChanged {
+                needsAnsweredPrune = false
+                if start > lastLoadStart { lastLoadStart = start }
+            }
         } catch is CancellationError {
         } catch let error as LAABridgeHTTPError where error.status == 304 && sentTag != nil {
             guard !Task.isCancelled, start == loadsStarted else { return }
-            if let freshTag = error.currentETag { currentETag = freshTag }
-            phase = .loaded
+            let previousETag = currentETag
+            if let freshTag = error.currentETag, freshTag != currentETag { currentETag = freshTag }
+            if phase != .loaded { phase = .loaded }
             loadedAt = Date()
-            readIsStale = false
-            if start > lastLoadStart { lastLoadStart = start }
+            if readIsStale { readIsStale = false }
+            if currentETag != previousETag { snapshotRevision += 1 }
+            if needsAnsweredPrune {
+                needsAnsweredPrune = false
+                if start > lastLoadStart { lastLoadStart = start }
+            }
         } catch let error as LAABridgeHTTPError {
             guard start == loadsStarted, !Task.isCancelled else { return }
-            readIsStale = error.legacyError.isConnectionInterrupted
-            if error.status == 404 { items = []; phase = .unsupported }
-            else { phase = .failed(error.legacyError.japaneseText) }
+            let stale = error.legacyError.isConnectionInterrupted
+            if readIsStale != stale { readIsStale = stale }
+            if error.status == 404 {
+                if !items.isEmpty { items = [] }
+                if phase != .unsupported { phase = .unsupported }
+            } else {
+                let nextPhase: Phase = .failed(error.legacyError.japaneseText)
+                if phase != nextPhase { phase = nextPhase }
+            }
         } catch let error as LAABridgeError {
             guard start == loadsStarted, !Task.isCancelled else { return }
-            readIsStale = error.isConnectionInterrupted
-            if case .other(status: 404, code: _) = error { items = []; phase = .unsupported }
-            else { phase = .failed(error.japaneseText) }
+            let stale = error.isConnectionInterrupted
+            if readIsStale != stale { readIsStale = stale }
+            if case .other(status: 404, code: _) = error {
+                if !items.isEmpty { items = [] }
+                if phase != .unsupported { phase = .unsupported }
+            } else {
+                let nextPhase: Phase = .failed(error.japaneseText)
+                if phase != nextPhase { phase = nextPhase }
+            }
         } catch {
             guard start == loadsStarted, !Task.isCancelled else { return }
-            readIsStale = false
-            phase = .failed(LAABridgeError.invalidResponse.japaneseText)
+            if readIsStale { readIsStale = false }
+            let nextPhase: Phase = .failed(LAABridgeError.invalidResponse.japaneseText)
+            if phase != nextPhase { phase = nextPhase }
         }
     }
 
@@ -142,9 +231,12 @@ import UserNotifications
         // Every settled record is known, even past the section's 24 hours, so a
         // stale card can never answer it again.
         let known = page.filter { $0.isSettled && !($0.canOverturn && answeredHere.contains($0.id)) }
-        for item in split.board + known { records[item.id] = item }
-        items = LAADecisionOrder.sorted(split.board)
-        settled = split.settled
+        var updatedRecords = records
+        for item in split.board + known { updatedRecords[item.id] = item }
+        if updatedRecords != records { records = updatedRecords }
+        let nextItems = LAADecisionOrder.sorted(split.board)
+        if nextItems != items { items = nextItems }
+        if split.settled != settled { settled = split.settled }
     }
 
     /// The board's rows and the 回答済み rows of one read. A Monet answer this
@@ -185,6 +277,7 @@ import UserNotifications
     #endif
 
     func remove(_ id: String) {
+        needsAnsweredPrune = true
         items.removeAll { $0.id == id }
     }
 
@@ -436,11 +529,11 @@ struct LAADecisionBadgeSync: ViewModifier {
                     do { try await Task.sleep(for: interval) } catch { return }
                 }
                 while !Task.isCancelled {
-                    await board.load(bridge)
+                    await board.load(bridge, quiet: true)
                     do { try await Task.sleep(for: interval) } catch { return }
                 }
             }
-            .onChange(of: board.lastLoadStart) { _, _ in
+            .onChange(of: board.snapshotRevision) { _, _ in
                 guard board.phase == .loaded, device == bridge.deviceID else { return }
                 LAAWorkSessionCache.save(board.cachedSnapshot, store: drafts, device: device, target: "decisions")
                 LAAWorkSessionCache.saveETag(board.currentETag, store: drafts, device: device, target: "decisions")

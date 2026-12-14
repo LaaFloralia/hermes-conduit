@@ -1068,5 +1068,69 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertTrue(unrelated.folderOpen)
         XCTAssertEqual(unrelated.selection, selected)
     }
+
+    func testDecisionDesktopSelectionRespectsEscapeAndReconcilesAcrossPolls() {
+        // Quiet loading only shows while idle & empty; explicit reloads always show loading.
+        XCTAssertTrue(LAADecisionDesktopSelection.showsVisibleLoading(isLoaded: false, hasItems: false, quiet: true))
+        XCTAssertFalse(LAADecisionDesktopSelection.showsVisibleLoading(isLoaded: false, hasItems: true, quiet: true))
+        XCTAssertFalse(LAADecisionDesktopSelection.showsVisibleLoading(isLoaded: true, hasItems: false, quiet: true))
+        XCTAssertFalse(LAADecisionDesktopSelection.showsVisibleLoading(isLoaded: true, hasItems: true, quiet: true))
+        XCTAssertTrue(LAADecisionDesktopSelection.showsVisibleLoading(isLoaded: true, hasItems: true, quiet: false))
+
+        // Initial load auto-selects first navigable row.
+        XCTAssertEqual(
+            LAADecisionDesktopSelection.reconcile(
+                current: nil,
+                availableIDs: ["dec_1", "dec_2", "settled_1"],
+                navigableIDs: ["dec_1", "dec_2"],
+                userCleared: false
+            ),
+            "dec_1"
+        )
+        // Explicit Escape stays cleared across later polls/item updates.
+        XCTAssertNil(
+            LAADecisionDesktopSelection.reconcile(
+                current: nil,
+                availableIDs: ["dec_1", "dec_2"],
+                navigableIDs: ["dec_1", "dec_2"],
+                userCleared: true
+            )
+        )
+        // Valid selection (including folded settled row in availableIDs) is preserved.
+        XCTAssertEqual(
+            LAADecisionDesktopSelection.reconcile(
+                current: "settled_1",
+                availableIDs: ["dec_1", "settled_1"],
+                navigableIDs: ["dec_1"],
+                userCleared: false
+            ),
+            "settled_1"
+        )
+        // Vanished selection advances to first navigable row.
+        XCTAssertEqual(
+            LAADecisionDesktopSelection.reconcile(
+                current: "dec_gone",
+                availableIDs: ["dec_2", "dec_3"],
+                navigableIDs: ["dec_2", "dec_3"],
+                userCleared: false
+            ),
+            "dec_2"
+        )
+
+        // Arrow stepping and Return re-open after Escape.
+        XCTAssertEqual(LAADecisionDesktopSelection.step(current: nil, navigableIDs: ["a", "b", "c"], delta: 1), "a")
+        XCTAssertEqual(LAADecisionDesktopSelection.step(current: nil, navigableIDs: ["a", "b", "c"], delta: -1), "c")
+        XCTAssertEqual(LAADecisionDesktopSelection.step(current: "a", navigableIDs: ["a", "b", "c"], delta: 1), "b")
+        XCTAssertEqual(LAADecisionDesktopSelection.step(current: "a", navigableIDs: ["a", "b", "c"], delta: -1), "a")
+        XCTAssertEqual(LAADecisionDesktopSelection.step(current: "c", navigableIDs: ["a", "b", "c"], delta: 1), "c")
+        XCTAssertNil(LAADecisionDesktopSelection.step(current: nil, navigableIDs: [], delta: 1))
+        XCTAssertEqual(LAADecisionDesktopSelection.returnSelection(current: nil, navigableIDs: ["a", "b"]), "a")
+        XCTAssertEqual(LAADecisionDesktopSelection.returnSelection(current: "b", navigableIDs: ["a", "b"]), "b")
+
+        // Proposal board Mac reload command gating matches Decision board.
+        XCTAssertTrue(LAAToolProposalBoardView.macReloadEnabled(paired: true, loading: false))
+        XCTAssertFalse(LAAToolProposalBoardView.macReloadEnabled(paired: true, loading: true))
+        XCTAssertFalse(LAAToolProposalBoardView.macReloadEnabled(paired: false, loading: false))
+    }
 }
 #endif
