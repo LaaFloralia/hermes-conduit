@@ -1083,6 +1083,176 @@ final class HaruLiveVoiceTests: XCTestCase {
         )
     }
 
+    func testHaruBackendCopyAndDecodingSupportModalColabAndSafeFallbacks() throws {
+        // Explicit backend normalization and route labels
+        XCTAssertEqual(LAAHaruCopy.callRouteHaru(backend: "modal"), "Modal HARU")
+        XCTAssertEqual(LAAHaruCopy.callRouteHaru(backend: " Modal \n"), "Modal HARU")
+        XCTAssertEqual(LAAHaruCopy.callRouteHaru(backend: "colab"), "Colab HARU")
+        XCTAssertEqual(LAAHaruCopy.callRouteHaru(backend: "COLAB"), "Colab HARU")
+        XCTAssertEqual(LAAHaruCopy.callRouteHaru(backend: nil), "Colab HARU")
+        XCTAssertEqual(LAAHaruCopy.callRouteHaru(backend: ""), "Colab HARU")
+        XCTAssertEqual(LAAHaruCopy.callRouteHaru(backend: "   "), "Colab HARU")
+        XCTAssertEqual(LAAHaruCopy.callRouteHaru(backend: "runpod"), "HARU")
+
+        XCTAssertEqual(LAAHaruCopy.priorityRunningRouteLabel(backend: "modal"), "Modal HARU（優先稼働中）")
+        XCTAssertEqual(LAAHaruCopy.priorityRunningRouteLabel(backend: "colab"), "Colab HARU（優先稼働中）")
+        XCTAssertEqual(LAAHaruCopy.priorityRunningRouteLabel(backend: nil), "Colab HARU（優先稼働中）")
+        XCTAssertEqual(LAAHaruCopy.priorityRunningRouteLabel(backend: "runpod"), "HARU（優先稼働中）")
+
+        // Bridge JSON decoding for /v1/calls/engine and /v1/calls/haru/status
+        let modalEngineJSON = Data("""
+        {
+          "order": ["haru_live", "local_live"],
+          "engines": {
+            "haru_live": { "enabled": true, "backend": "modal", "promoted": false, "runtimeState": "ready" },
+            "local_live": { "enabled": true }
+          }
+        }
+        """.utf8)
+        let decodedModalConfig = try JSONDecoder().decode(LAAStaffCallEngineConfig.self, from: modalEngineJSON)
+        XCTAssertEqual(decodedModalConfig.haruBackend, "modal")
+
+        let colabEngineJSON = Data("""
+        {
+          "order": ["haru_live", "local_live"],
+          "engines": {
+            "haru_live": { "enabled": true, "backend": "colab", "promoted": true, "runtimeState": "ready" },
+            "local_live": { "enabled": true }
+          }
+        }
+        """.utf8)
+        let decodedColabConfig = try JSONDecoder().decode(LAAStaffCallEngineConfig.self, from: colabEngineJSON)
+        XCTAssertEqual(decodedColabConfig.haruBackend, "colab")
+
+        let legacyEngineJSON = Data("""
+        {
+          "order": ["haru_live", "local_live"],
+          "engines": {
+            "haru_live": { "enabled": true, "promoted": true, "runtimeState": "ready" },
+            "local_live": { "enabled": true }
+          }
+        }
+        """.utf8)
+        let decodedLegacyConfig = try JSONDecoder().decode(LAAStaffCallEngineConfig.self, from: legacyEngineJSON)
+        XCTAssertNil(decodedLegacyConfig.haruBackend)
+
+        let modalStatusJSON = Data("""
+        {
+          "available": true,
+          "enabled": true,
+          "backend": "modal",
+          "state": "ready",
+          "originConnected": true,
+          "clientConnected": false,
+          "expiresInMs": 600000,
+          "nonConfidentialOnly": true,
+          "recordingDisabled": true
+        }
+        """.utf8)
+        let decodedModalStatus = try JSONDecoder().decode(HaruRuntimeStatus.self, from: modalStatusJSON)
+        XCTAssertEqual(decodedModalStatus.backend, "modal")
+
+        let legacyStatusJSON = Data("""
+        {
+          "available": true,
+          "enabled": true,
+          "state": "ready",
+          "originConnected": true,
+          "clientConnected": false,
+          "expiresInMs": 600000,
+          "nonConfidentialOnly": true,
+          "recordingDisabled": true
+        }
+        """.utf8)
+        let decodedLegacyStatus = try JSONDecoder().decode(HaruRuntimeStatus.self, from: legacyStatusJSON)
+        XCTAssertNil(decodedLegacyStatus.backend)
+
+        // activeCallRouteSummary: Modal, Colab, status-vs-config precedence, unknown, and no-fallback branch
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(
+                config: decodedModalConfig,
+                haruStatus: decodedModalStatus,
+                optedIn: true
+            ),
+            "Modal HARU（優先稼働中）"
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(
+                config: decodedModalConfig,
+                haruStatus: decodedLegacyStatus,
+                optedIn: true
+            ),
+            "Modal HARU（優先稼働中）"
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(
+                config: decodedModalConfig,
+                haruStatus: HaruRuntimeStatus(available: true, enabled: true, backend: "   ", state: "ready", originConnected: true),
+                optedIn: true
+            ),
+            "Modal HARU（優先稼働中）"
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(
+                config: decodedColabConfig,
+                haruStatus: decodedModalStatus,
+                optedIn: true
+            ),
+            "Modal HARU（優先稼働中）"
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(
+                config: decodedModalConfig,
+                haruStatus: HaruRuntimeStatus(available: true, enabled: true, backend: "colab", state: "ready", originConnected: true),
+                optedIn: true
+            ),
+            "Colab HARU（優先稼働中）"
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(
+                config: decodedLegacyConfig,
+                haruStatus: HaruRuntimeStatus(available: true, enabled: true, backend: "custom-gpu", state: "ready", originConnected: true),
+                optedIn: true
+            ),
+            "HARU（優先稼働中）"
+        )
+
+        let haruOnlyModalConfig = LAAStaffCallEngineConfig(
+            order: [.haruLive],
+            engines: ["haru_live": .init(enabled: true, backend: "modal", promoted: true, runtimeState: "ready")]
+        )
+        let haruOnlyColabConfig = LAAStaffCallEngineConfig(
+            order: [.haruLive],
+            engines: ["haru_live": .init(enabled: true, backend: "colab", promoted: true, runtimeState: "ready")]
+        )
+        let haruOnlyUnknownConfig = LAAStaffCallEngineConfig(
+            order: [.haruLive],
+            engines: ["haru_live": .init(enabled: true, backend: "vertex", promoted: true, runtimeState: "ready")]
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(config: haruOnlyModalConfig, haruStatus: nil, optedIn: true),
+            "Modal HARU（優先稼働中）"
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(config: haruOnlyColabConfig, haruStatus: nil, optedIn: true),
+            "Colab HARU（優先稼働中）"
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(config: haruOnlyUnknownConfig, haruStatus: nil, optedIn: true),
+            "HARU（優先稼働中）"
+        )
+
+        // @MainActor LAAHaruCopy.callRouteHaru tracks LAAStaffCallEngineStore.shared.config
+        LAAStaffCallEngineStore.shared.adopt(decodedModalConfig)
+        XCTAssertEqual(LAAHaruCopy.callRouteHaru, "Modal HARU")
+        LAAStaffCallEngineStore.shared.adopt(decodedColabConfig)
+        XCTAssertEqual(LAAHaruCopy.callRouteHaru, "Colab HARU")
+        LAAStaffCallEngineStore.shared.adopt(decodedLegacyConfig)
+        XCTAssertEqual(LAAHaruCopy.callRouteHaru, "Colab HARU")
+        LAAStaffCallEngineStore.shared.adopt(haruOnlyUnknownConfig)
+        XCTAssertEqual(LAAHaruCopy.callRouteHaru, "HARU")
+    }
+
     private func waitUntil(timeout: Duration = .seconds(2), _ predicate: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {

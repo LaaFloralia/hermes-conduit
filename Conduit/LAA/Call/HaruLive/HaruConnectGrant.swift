@@ -179,6 +179,7 @@ enum HaruGrantValidationError: Error, Equatable {
 struct HaruRuntimeStatus: Decodable, Equatable {
     let available: Bool
     let enabled: Bool
+    let backend: String?
     let promoted: Bool?
     let autoStart: Bool?
     let excludedStaff: [String]?
@@ -203,6 +204,7 @@ struct HaruRuntimeStatus: Decodable, Equatable {
     init(
         available: Bool,
         enabled: Bool,
+        backend: String? = nil,
         promoted: Bool? = nil,
         autoStart: Bool? = nil,
         excludedStaff: [String]? = nil,
@@ -226,6 +228,7 @@ struct HaruRuntimeStatus: Decodable, Equatable {
     ) {
         self.available = available
         self.enabled = enabled
+        self.backend = backend
         self.promoted = promoted
         self.autoStart = autoStart
         self.excludedStaff = excludedStaff

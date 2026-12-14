@@ -2,6 +2,33 @@
 import Combine
 import Foundation
 
+enum LAAHaruBackend: Equatable {
+    case modal
+    case colab
+    case unknown
+
+    init(rawValue: String?) {
+        guard let trimmed = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !trimmed.isEmpty else {
+            self = .colab
+            return
+        }
+        switch trimmed {
+        case "modal": self = .modal
+        case "colab": self = .colab
+        default: self = .unknown
+        }
+    }
+
+    var routeLabel: String {
+        switch self {
+        case .modal: return "Modal HARU"
+        case .colab: return "Colab HARU"
+        case .unknown: return "HARU"
+        }
+    }
+}
+
 enum LAAHaruCopy {
     static func settingsTitle(promoted: Bool) -> String {
         promoted ? "Haru通話" : "Haru通話（検証用）"
@@ -65,7 +92,34 @@ enum LAAHaruCopy {
     static let voiceSlotRowLabel = "参照音声"
     static let modelRowLabel = "モデル"
 
-    static let callRouteHaru = "Colab HARU"
+    static func callRouteHaru(backend: String?) -> String {
+        LAAHaruBackend(rawValue: backend).routeLabel
+    }
+
+    static func priorityRunningRouteLabel(backend: String?) -> String {
+        "\(callRouteHaru(backend: backend))（優先稼働中）"
+    }
+
+    static func resolvedHaruBackend(
+        config: LAAStaffCallEngineConfig,
+        haruStatus: HaruRuntimeStatus?
+    ) -> String? {
+        if let statusBackend = haruStatus?.backend?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !statusBackend.isEmpty {
+            return statusBackend
+        }
+        if let configBackend = config.haruBackend?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !configBackend.isEmpty {
+            return configBackend
+        }
+        return nil
+    }
+
+    @MainActor
+    static var callRouteHaru: String {
+        callRouteHaru(backend: LAAStaffCallEngineStore.shared.config.haruBackend)
+    }
+
     static let callRouteLocalLive = "Local Live（Mac mini）"
     static let callRouteLocalLiveIsolated = "Local Live（Mac mini・ローカル固定）"
     static let callRouteGeminiLive = "Gemini Live"
@@ -89,6 +143,7 @@ enum LAAHaruCopy {
     ) -> String {
         let haruReady = haruStatus?.available == true && haruStatus?.state == "ready"
         let haruConfiguredOn = (haruStatus?.enabled == true) || config.haruSwitch != nil
+        let resolvedBackend = resolvedHaruBackend(config: config, haruStatus: haruStatus)
         let fallback = config.candidates.first
         let haruAheadOfFallback: Bool = {
             guard let haruIdx = config.order.firstIndex(of: .haruLive) else { return false }
@@ -98,7 +153,7 @@ enum LAAHaruCopy {
             return haruIdx < fbIdx
         }()
         if optedIn && (haruReady || config.isEnabled(.haruLive)) && haruAheadOfFallback {
-            return "Colab HARU（優先稼働中）"
+            return priorityRunningRouteLabel(backend: resolvedBackend)
         }
         switch fallback {
         case .localLive:
@@ -117,7 +172,7 @@ enum LAAHaruCopy {
             return callRouteGeminiLive
         case .qwenLive, .gptLive, .grokLive, .none:
             if optedIn && (haruReady || config.isEnabled(.haruLive)) {
-                return "Colab HARU（優先稼働中）"
+                return priorityRunningRouteLabel(backend: resolvedBackend)
             }
             return "通話の接続先なし"
         }

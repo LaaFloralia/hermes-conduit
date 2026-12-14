@@ -39,6 +39,8 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
         var code: String?
         var reason: String?
         var reasonJa: String?
+        /// For `haru_live`: active Haru runtime backend reported by Bridge (`"modal"` or `"colab"`).
+        var backend: String?
         /// For `haru_live`: true only after live end-to-end verification promotes Haru to default.
         var promoted: Bool?
         /// For `haru_live`: true to auto-start Haru VM in the background when stopped at call start.
@@ -53,12 +55,14 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
         var runtimeState: String?
 
         init(enabled: Bool, code: String? = nil, reason: String? = nil, reasonJa: String? = nil,
+             backend: String? = nil,
              promoted: Bool? = nil, autoStart: Bool? = nil, excludedStaff: [String]? = nil,
              requireStaffVoice: Bool? = nil, relayHosts: [String]? = nil, runtimeState: String? = nil) {
             self.enabled = enabled
             self.code = code
             self.reason = reason
             self.reasonJa = reasonJa
+            self.backend = backend
             self.promoted = promoted
             self.autoStart = autoStart
             self.excludedStaff = excludedStaff
@@ -74,6 +78,7 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
             code = (try? container.decodeIfPresent(String.self, forKey: .code)) ?? nil
             reason = (try? container.decodeIfPresent(String.self, forKey: .reason)) ?? nil
             reasonJa = (try? container.decodeIfPresent(String.self, forKey: .reasonJa)) ?? nil
+            backend = (try? container.decodeIfPresent(String.self, forKey: .backend)) ?? nil
             promoted = (try? container.decodeIfPresent(Bool.self, forKey: .promoted)) ?? nil
             autoStart = (try? container.decodeIfPresent(Bool.self, forKey: .autoStart)) ?? nil
             excludedStaff = (try? container.decodeIfPresent([String].self, forKey: .excludedStaff)) ?? nil
@@ -119,6 +124,7 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
     var candidates: [VoiceCallEngine] { order.filter(isEnabled).compactMap(\.voiceCallEngine) }
 
     var haruSwitch: Switch? { engines[LAAStaffCallEngineName.haruLive.rawValue] }
+    var haruBackend: String? { haruSwitch?.backend }
     var haruPromoted: Bool { haruSwitch?.promoted == true }
     var haruAutoStart: Bool { haruSwitch?.autoStart == true }
     var haruRequireStaffVoice: Bool { haruSwitch?.requireStaffVoice ?? true }

@@ -806,13 +806,54 @@ final class LAAStaffCallTests: XCTestCase {
         XCTAssertEqual(isolatedCalls.snapshot?.routeLabel, LAAHaruCopy.callRouteLocalLiveIsolated)
         isolatedCalls.end()
 
-        // Haru Live call reports Colab HARU.
+        // Haru Live call reports the active Haru backend route label.
         app.laaStaffCallPlan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet", route: .haru(fallback: .localLive), savedVoice: nil))
         app.laaHaruCallShown = true
         let haruCalls = LAAEmployeeCallCoordinator(control: LAAEmployeeVoiceControl())
         haruCalls.adoptVoiceIfNeeded(app)
         XCTAssertEqual(haruCalls.snapshot?.routeLabel, LAAHaruCopy.callRouteHaru)
         haruCalls.end()
+    }
+
+    func testVoiceControlHaruRouteLabelTracksModalColabAndFallbackBackends() throws {
+        let savedConfig = LAAStaffCallEngineStore.shared.config
+        let savedPersists = LAAStaffCallEngineStore.shared.persists
+        LAAStaffCallEngineStore.shared.persists = false
+        addTeardownBlock {
+            LAAStaffCallEngineStore.shared.adopt(savedConfig)
+            LAAStaffCallEngineStore.shared.persists = savedPersists
+        }
+
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        app.isConnected = true
+        let haruPlan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet", route: .haru(fallback: .localLive), savedVoice: nil))
+
+        let cases: [(backend: String?, expected: String)] = [
+            ("modal", "Modal HARU"),
+            ("colab", "Colab HARU"),
+            (nil, "Colab HARU"),
+            ("custom", "HARU"),
+        ]
+        for testCase in cases {
+            LAAStaffCallEngineStore.shared.adopt(LAAStaffCallEngineConfig(
+                order: [.haruLive, .localLive],
+                engines: [
+                    "haru_live": .init(enabled: true, backend: testCase.backend, promoted: false, runtimeState: "ready"),
+                    "local_live": .init(enabled: true),
+                ]
+            ))
+            XCTAssertEqual(LAAHaruCopy.callRouteHaru, testCase.expected)
+            app.laaStaffCallPlan = haruPlan
+            app.laaHaruCallShown = true
+            let calls = LAAEmployeeCallCoordinator(control: LAAEmployeeVoiceControl())
+            calls.adoptVoiceIfNeeded(app)
+            XCTAssertEqual(calls.snapshot?.routeLabel, testCase.expected)
+            calls.end()
+        }
     }
 }
 
