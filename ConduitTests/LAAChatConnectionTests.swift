@@ -365,7 +365,9 @@ final class LAAChatConnectionTests: XCTestCase {
                              }, mintTicket: { _ in
                                  ticketMints += 1
                                  return "fresh-fixture-ticket"
-                             }, refreshContext: { _, _ in }, pendingApprovals: { _, _ in [] }, makeTransport: { transport }),
+                             }, refreshContext: { _, _ in }, pendingApprovals: { _, _ in [] },
+                             loadBusyInputMode: { _ in }, loadProfileDisplayPreferences: {}, loadSlashCommands: {},
+                             makeTransport: { transport }),
                              sessionPresentationCache: SessionPresentationCache(defaults: defaults))
         defer {
             state.client?.disconnect()
@@ -381,21 +383,34 @@ final class LAAChatConnectionTests: XCTestCase {
         let lease = WidgetLaunchLease(isCurrent: { true })
         XCTAssertFalse(state.laaReuseAttachedEmployeeChat(selected, workspace: workspace, lease: lease))
 
-        // Exercise the actual cross-profile preparation: one scoped ticket,
-        // catalog and attach, then the employee performer reuses that attach.
+        // Exercise the actual cross-profile preparation: one scoped ticket and
+        // catalog read (employee opening skips default-session syncSession so
+        // performWidgetLaunch attaches the target chat once), then a subsequent
+        // employee perform reuses that exact attachment on the current socket.
         let preparing = Task { await state.prepareWidgetLaunch(link, lease: lease) }
         try await wait { transport.open != nil }
         transport.open?(socket)
         try socket.event(["type": "gateway.ready", "payload": ["replay_epoch": epoch]])
         let handshake = try await request("client.capabilities", socket)
         try socket.reply(handshake, [:])
-        let resume = try await request("session.resume", socket)
-        try socket.reply(resume, ["session_id": session, "stored_session_id": stored, "running": false])
         let prepared = await preparing.value
         XCTAssertEqual(prepared, .handled)
         let client = try XCTUnwrap(state.client)
         defer { client.disconnect() }
         XCTAssertEqual(client.profile, profile)
+        XCTAssertEqual(socket.methods.filter { $0 == "session.resume" }.count, 0,
+                       "Cross-profile employee switch skips redundant default-session sync")
+
+        let initialOpen = Task { await state.performWidgetLaunch(link, lease: lease) }
+        let resume = try await request("session.resume", socket)
+        try socket.reply(resume, ["session_id": session, "stored_session_id": stored, "running": false])
+        let initialOutcome = await initialOpen.value
+        XCTAssertEqual(initialOutcome, .handled)
+        state.laaEmployeeChatLaunchEnded(link, outcome: .handled)
+        // Employee open runs one fast page-1 catalog read plus one deferred
+        // background backfill (`loadDeferredCatalogPages`); reuse must add none.
+        try await wait { catalogReads == 2 }
+
         let moved = employeeRow(profile: profile, durableID: "different-durable")
         XCTAssertFalse(state.laaReuseAttachedEmployeeChat(moved, workspace: workspace, lease: lease),
                        "Sharing a historical runtime alias doesn't prove the selected chat is attached")
@@ -404,7 +419,7 @@ final class LAAChatConnectionTests: XCTestCase {
         let outcome = await state.performWidgetLaunch(link, lease: lease)
         XCTAssertEqual(outcome, .handled)
         XCTAssertEqual(ticketMints, 1)
-        XCTAssertEqual(catalogReads, 1)
+        XCTAssertEqual(catalogReads, 2)
         XCTAssertEqual(socket.methods.filter { $0 == "session.resume" }.count, 1)
 
         let (replacement, replacementSocket) = try await connect(profile: profile)

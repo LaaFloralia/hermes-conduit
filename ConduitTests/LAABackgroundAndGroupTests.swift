@@ -163,8 +163,7 @@ final class LAABackgroundAndGroupTests: XCTestCase {
         let one = SavedDashboard(id: UUID(), label: "One", normalizedURL: "https://background-one.invalid")
         let two = SavedDashboard(id: UUID(), label: "Two", normalizedURL: "https://background-two.invalid")
         let first = key("one", dashboard: one.id), second = key("two", dashboard: two.id)
-        let store = LAABackgroundStore.shared
-        defer { try? store.removeAll(dashboardID: one.id); try? store.removeAll(dashboardID: two.id) }
+        let store = LAABackgroundStore(directory: directory)
         let white = UIGraphicsImageRenderer(size: CGSize(width: 29, height: 23)).image { context in
             UIColor.white.setFill(); context.fill(CGRect(x: 0, y: 0, width: 29, height: 23))
         }
@@ -174,15 +173,14 @@ final class LAABackgroundAndGroupTests: XCTestCase {
         try store.savePhoto(XCTUnwrap(white.pngData()), for: first, dim: 0, blur: 0)
         try store.savePhoto(XCTUnwrap(red.pngData()), for: second, dim: 0, blur: 0)
         let removedPhotoID = try XCTUnwrap(store.setting(for: second).photoID)
-        let photoURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("LAAConversationBackgrounds", isDirectory: true)
-            .appendingPathComponent(removedPhotoID + ".jpg")
+        let photoURL = directory.appendingPathComponent(removedPhotoID + ".jpg")
         let suite = "LAABackgroundDashboardTests-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults, loadSavedConnection: false,
             dashboardRegistry: SavedDashboardRegistry(activeDashboardID: one.id, dashboards: [one, two]),
             clearSessionPresentationCache: {})
+        state.laaBackgroundStore = store
         state.removeDashboard(two.id)
         XCTAssertEqual(store.setting(for: second).kind, .paper)
         XCTAssertFalse(FileManager.default.fileExists(atPath: photoURL.path))
@@ -242,7 +240,10 @@ final class LAABackgroundAndGroupTests: XCTestCase {
     }
 
     func testMemberSelectionAcceptsAllSevenCompanySeatsAndCapsTheRoster() {
-        let companySeats = Set(["monet", "cto", "cfo", "cos", "cio", "argus", "cso"].map { "laa-\($0)" })
+        let orderedSeats = ["monet", "cmo", "cfo", "cpo", "cto", "clo", "cso", "design", "researcher", "reviewer", "argus", "cro"]
+            .map { "laa-\($0)" }
+        let companySeats = Set(orderedSeats)
+        XCTAssertEqual(LAAGroupCandidates.all.map { "laa-\($0.rawValue)" }, orderedSeats)
         XCTAssertEqual(Set(LAAGroupCandidates.all.map { "laa-\($0.rawValue)" }), companySeats)
         var selection = LAAGroupSelection(available: companySeats.union(["overflow"]))
         selection.toggle("not-an-employee")
@@ -254,10 +255,15 @@ final class LAABackgroundAndGroupTests: XCTestCase {
         XCTAssertFalse(selection.canCreate(name: "  "))
         selection.toggle("laa-monet")
         XCTAssertFalse(selection.selected.contains("laa-monet"))
-        for seat in companySeats.subtracting(selection.selected) { selection.toggle(seat) }
+        for seat in orderedSeats where !selection.selected.contains(seat) {
+            selection.toggle(seat)
+        }
+        let cappedSelection = selection.selected
+        XCTAssertEqual(cappedSelection.count, LAAGroupSelection.maximumMembers)
+        XCTAssertTrue(cappedSelection.isSubset(of: companySeats))
         XCTAssertTrue(selection.canCreate(name: "All hands"))
         selection.toggle("overflow")
-        XCTAssertEqual(selection.selected, companySeats)
+        XCTAssertEqual(selection.selected, cappedSelection)
     }
 
     func testEditedCreateInputsMintANewIdButRetryKeepsIt() {

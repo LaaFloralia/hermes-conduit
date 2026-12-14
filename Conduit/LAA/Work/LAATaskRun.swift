@@ -28,13 +28,13 @@ struct LAATaskRun: Codable, Equatable {
 }
 
 /// The staff the owner can hand a task to, in the owner's own order. The
-/// Bridge stores the `LAAStaff` raw value ("monet", "cfo", …, "soap").
+/// Bridge stores the `LAAStaff` raw value ("monet", "cfo", …).
 enum LAATaskStaff {
     static let assignable: [LAAStaff] = [.monet, .cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro]
 
     static func name(_ raw: String?) -> String? {
         guard let raw, !raw.isEmpty else { return nil }
-        return LAAStaff(rawValue: raw)?.name ?? raw
+        return LAAStaff(rawValue: raw)?.name
     }
 }
 

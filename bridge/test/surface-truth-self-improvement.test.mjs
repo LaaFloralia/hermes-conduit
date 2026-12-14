@@ -1058,9 +1058,88 @@ test('Surface extraction ignores reference-only PR video mentions but still requ
   ]);
   assert.ok(!refOnly.some((s) => s.surface === 'drive_video'), `unexpected drive_video: ${JSON.stringify(refOnly)}`);
   assert.ok(refOnly.some((s) => s.surface === 'ios_testflight'));
+  assert.ok(refOnly.some((s) => s.surface === 'mac_app'));
 
   const deliverable = extractRequestedSurfaces([
     'Gazania PR動画を制作してWorkspace DriveへMP4納品し、実動画を直接視聴確認する。',
   ]);
   assert.ok(deliverable.some((s) => s.surface === 'drive_video'));
+});
+
+test('MAC_APP_RE ignores bare Mac mini execution-host/non-app references while enforcing real Mac app delivery requirements', () => {
+  // Exact production false positive from Session 01a2741b (req_4e9eae2bedf6) + other non-app Mac mini / Catalyst / web-.app texts.
+  const nonAppCases = [
+    'ローカルLLM夜間再測（gemma-4-e4b / Qwen3.5-9B）とColab空き枠best-windows確定\n(1) /Users/laa/work/haru-free-gpu-20261214/bench_local_llm.py を用いて gemma-4-e4b-it-4bit と Qwen3.5-9B-MLX-4bit をMac miniで取得・実測し、local_live共存性を比較する。(2) laa-colab-probe best-windows --json で最適時間帯を確定する。',
+    'hq Python/MLXベンチマーク・CLI・プローブをMac miniで実行してログへ追記する',
+    'Mac mini上のLAA本番Hermes（v0.22.2）をv1.0.0へ安全にアップデートする',
+    'Drive活用によるMac mini容量の最適化と内蔵SSD空き確保',
+    'Mac miniの開発フォルダ・状態領域のSpotlight除外設定の適用・負荷確認',
+    'Mac miniローカルLLMはCampanula Haasのみとし、重み0Bを維持する',
+    'Mac miniでFirewall有効・Stealth on、nodeの非loopback待受0件を確認する',
+    'Mac Catalyst ユニットテスト（ConduitTests）失敗5スイートを修正してlaa-app-gate preを通す',
+    'MacBookビルド並列活用で未完iOS案件のxcodebuildを高速化する',
+    'beautifuldecks.app や flowmusic.app や preview.vercel.app を参考にデザイン案を整理する',
+    'console.log(m.APP.name) と /Applications/Xcode.app/Contents/Developer/usr/bin/python3 の出力を確認する',
+  ];
+  for (const text of nonAppCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(!surfaces.some((s) => s.surface === 'mac_app'), `unexpected mac_app for non-app case: ${text} -> ${JSON.stringify(surfaces)}`);
+  }
+
+  // Non-app bare Mac mini requirement passes evaluateSurfaceTruth with standard CLI/test/git evidence (no surface_truth_mac_unverified).
+  const benchEval = evaluateSurfaceTruth({
+    originalTexts: [nonAppCases[0]],
+    evidenceTexts: ['bench_local_llm.py 実測追記・hq inventory:check・unittest・laa-console integrity 通過、master push 済み'],
+  });
+  assert.equal(benchEval.ok, true, `bare Mac mini benchmark must not fail Surface-Truth: ${JSON.stringify(benchEval)}`);
+  assert.deepEqual(benchEval.required, []);
+
+  // iPhone-only TestFlight built on Mac mini as host must require ios_testflight ONLY (not mac_app).
+  const iosHostedOnMini = extractRequestedSurfaces([
+    'Magnolia｜iPhone向けTestFlightアプリの構築・配信。Mac mini単独で署名・アーカイブ・TestFlightアップロードを行う。',
+  ]);
+  assert.ok(iosHostedOnMini.some((s) => s.surface === 'ios_testflight'));
+  assert.ok(!iosHostedOnMini.some((s) => s.surface === 'mac_app'), `iPhone-only build hosted on Mac mini must not require mac_app: ${JSON.stringify(iosHostedOnMini)}`);
+
+  // Explicit Mac exclusion still prevents mac_app.
+  const excluded = extractRequestedSurfaces(['Macは不要、iPhone TestFlightのみ配信して']);
+  assert.ok(excluded.some((s) => s.surface === 'ios_testflight'));
+  assert.ok(!excluded.some((s) => s.surface === 'mac_app'));
+
+  // Real Mac app delivery/build/install/signing/notarization/placement/.app requirements MUST trigger mac_app.
+  const realMacAppCases = [
+    'Hortensia｜変更をiPhone TestFlight最優先でMac miniへ配信・導入版照合する',
+    'Campanula｜検証のうえMac mini・MacBookへ配信・導入照合まで完結させる',
+    'Triteleia｜ウィジェット修正をlaa-app-gate preおよびTestFlight・Mac mini配信まで検証する',
+    'HortensiaのMac版を配信して導入版を確認する',
+    'Mac版Hortensiaをビルドして配信する',
+    'Mac版アプリ配信・ビルド・導入照合まで完遂する',
+    'Mac Catalyst版配信（scripts/laa/mac-release.sh）とlaa-app-gate postを通す',
+    'Gazania｜iPhone・Mac全面デザイン改修と両Mac配信',
+    'Astrantia｜Developer ID署名済み0.15.31 .app再パッケージとMac mini反映',
+    'Gazania｜Gazania.dmg公証（2f11c44b）の完了確認とstaple',
+    'laa-mac-place --apply で /Applications/LAA.app を配置して verify_mac_release.py を通す',
+    'Mac mini の /Applications/LAA.app を最新版へ差し替える',
+    'iPhone TestFlightとMac miniにも配信して導入版を照合する',
+    'Deliver Hortensia build to TestFlight, Mac mini and MacBook',
+  ];
+  for (const text of realMacAppCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(surfaces.some((s) => s.surface === 'mac_app'), `expected mac_app for real Mac app case: ${text} -> ${JSON.stringify(surfaces)}`);
+  }
+
+  // Real Mac app delivery requirement MUST still reject code/test-only proof with surface_truth_mac_unverified, and pass with signed/notarized Mac readback.
+  const macReq = 'Campanula｜修正をMac mini・MacBookへ配信・導入照合まで完結させる';
+  const unverified = evaluateSurfaceTruth({
+    originalTexts: [macReq],
+    evidenceTexts: ['unit test passed and pushed to master'],
+  });
+  assert.equal(unverified.ok, false);
+  assert.equal(unverified.failures[0].code, 'surface_truth_mac_unverified');
+
+  const verified = evaluateSurfaceTruth({
+    originalTexts: [macReq],
+    evidenceTexts: ['Developer ID署名・公証済み LAA Voice.app を laa-mac-place で Mac mini へ配置し verify_mac_release.py と laa-app-gate post を通過'],
+  });
+  assert.equal(verified.ok, true);
 });

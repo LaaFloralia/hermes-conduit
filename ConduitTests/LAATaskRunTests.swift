@@ -31,8 +31,8 @@ final class LAATaskRunTests: XCTestCase {
             ("queued", "取得待ち（S5）", .quiet),
             ("running", "実施中（S5）", .quiet),
             ("awaiting_decision", "判断待（S5）", .attention),
-            ("done", "完了（S5）", .link),
-            ("stopped", "停止（S5）", .attention),
+            ("done", "Done（S5）", .link),
+            ("stopped", "Stop（S5）", .attention),
             ("failed", "Failed（S5）", .attention),
         ]
         for (state, label, tone) in cases {
@@ -213,7 +213,7 @@ final class LAATaskRunTests: XCTestCase {
 
         let first = await LAALinearTaskCompletion.complete(row, bridge: bridge, drafts: drafts, key: key)
         XCTAssertEqual(first, .unknown)
-        let pending = try XCTUnwrap(LAAWorkDrafts.pending(drafts, key: key), "An unknown outcome keeps the request")
+        _ = try XCTUnwrap(LAAWorkDrafts.pending(drafts, key: key), "An unknown outcome keeps the request")
         let second = await LAALinearTaskCompletion.complete(row, bridge: bridge, drafts: drafts, key: key)
         XCTAssertEqual(second, .completed)
         XCTAssertNil(LAAWorkDrafts.pending(drafts, key: key))
@@ -321,7 +321,10 @@ final class LAATaskRunTests: XCTestCase {
     }
 
     private func temporaryFile() -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("laa-task-run-\(UUID().uuidString).json")
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("laa-task-run-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder.appendingPathComponent("drafts.json")
     }
 }
 

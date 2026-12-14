@@ -6836,6 +6836,7 @@ final class AppState: ObservableObject {
     private let offlineChatCache: OfflineChatCacheStore
     #if LAA_BUILD
     var laaChatPreviewDirectory: URL { offlineChatCache.laaPreviewDirectory }
+    var laaBackgroundStore: LAABackgroundStore = .shared
     #endif
     private let sessionYoloStore: SessionYoloStore
     private let conversationIdentityIndex: ConversationIdentityIndex
@@ -16564,7 +16565,7 @@ final class AppState: ObservableObject {
         SavedDashboardRegistryStore.save(registry)
         removeDashboardScopedPresentation(id)
         #if LAA_BUILD
-        try? LAABackgroundStore.shared.removeAll(dashboardID: id)
+        try? laaBackgroundStore.removeAll(dashboardID: id)
         #endif
         forgetRelayGatewayIDs(of: id)
         // Log to Hermes events waiting for it, and its inbox keys.
