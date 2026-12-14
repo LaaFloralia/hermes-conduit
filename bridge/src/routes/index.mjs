@@ -103,6 +103,7 @@ import { createSearchService } from '../search/service.mjs';
 import { createSearchRoutes } from './search.mjs';
 import { createStudioBackend } from '../studio/backend.mjs';
 import { createWorkPulseWriter } from '../sessions/work-pulse.mjs';
+import { createDotsUsageRoutes } from './dots-usage.mjs';
 
 export function businessRoutes({ store, now = () => Date.now(), options = {}, lane = null } = {}) {
   // A requirement completed anywhere (Monet, laa-verify, the owner) evaluates follow-up triggers
@@ -680,6 +681,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       }) : null,
       now,
     }),
+    ...createDotsUsageRoutes({ projectStore, sessionStore, now }),
     {
       method: 'GET',
       path: '/v1/sessions/reconcile',
