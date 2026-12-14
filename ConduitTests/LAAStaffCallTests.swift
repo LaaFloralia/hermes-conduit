@@ -91,14 +91,15 @@ final class LAAStaffCallTests: XCTestCase {
         }
     }
 
-    /// Dots has only an app chat link, never a call or employee widget.
-    func testDotsChatOnlyAndSoapBackendOnly() {
+    /// Dots (派遣社員) is retired from Hortensia (owner, 2026-12-14): like Soap it has no
+    /// chat link, call or employee widget even while Hermes keeps its profile folder.
+    func testDotsRetiredAndSoapBackendOnly() {
         let dots = WidgetWorkspaceID(dashboardID: UUID(), profile: "laa-monet-dots")
-        XCTAssertNotNil(WidgetLaunchLink(action: .employeeChat, workspace: dots, reference: nil))
-        XCTAssertFalse(LAAStaff.monetDots.supportsCalls)
+        XCTAssertNil(WidgetLaunchLink(action: .employeeChat, workspace: dots, reference: nil))
+        XCTAssertNil(LAAStaff(profile: "laa-monet-dots"))
         XCTAssertNil(LAAWidgetEmployee.forProfile("laa-monet-dots"))
         XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-dots", engine: .localLive, savedVoice: nil))
-        XCTAssertFalse(LAAStaff.isHidden(profile: "laa-monet-dots"))
+        XCTAssertTrue(LAAStaff.isHidden(profile: "laa-monet-dots"))
 
         let soap = WidgetWorkspaceID(dashboardID: UUID(), profile: "laa-soap")
         XCTAssertNil(WidgetLaunchLink(action: .employeeChat, workspace: soap, reference: nil))
@@ -487,7 +488,7 @@ final class LAAStaffCallTests: XCTestCase {
             XCTAssertTrue(staff.hasAdoptedMascotAssets, "Expected adopted mascot assets for \(staff.rawValue)")
             XCTAssertNotNil(assets.loop, "Missing loop for \(staff.rawValue)")
             XCTAssertNotNil(assets.turn, "Missing turn for \(staff.rawValue)")
-            if [LAAStaff.cmo, .cpo, .clo, .monetDots].contains(staff) {
+            if [LAAStaff.cmo, .cpo, .clo].contains(staff) {
                 XCTAssertNotNil(assets.thinkingLoop)
                 XCTAssertNotNil(assets.researchLoop)
                 XCTAssertNotNil(assets.callIdleLoop)

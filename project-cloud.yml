@@ -50,7 +50,7 @@ schemes:
             - LAACloudScreensUITests/testTabScreens()
             # Fixture-only iOS check of the All Staff header (selected staff name + role, switch); excluded on Catalyst.
             - LAAChatsUITests/testAllStaffHeaderDisplaysSelectedStaffNameAndRoleAndUpdatesOnSwitch()
-            # Chat roster routes; laa-soap and laa-monet-dots stay hidden (owner, 2026-12-07).
+            # Chat roster routes; laa-soap (owner, 2026-12-07) and retired laa-monet-dots (owner, 2026-12-14) stay hidden.
             - LAAChatsUITests/testEmployeeGroupAndNewChatRoutes()
     archive:
       config: Release

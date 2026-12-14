@@ -336,19 +336,6 @@ struct LAAStaffThinkingView: View {
     }
 }
 
-struct LAADotsAvatar: View {
-    let size: CGFloat
-
-    var body: some View {
-        Image(systemName: "ellipsis.message.fill")
-            .resizable().scaledToFit()
-            .foregroundStyle(LAAColor.link)
-            .padding(size / 8)
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-}
-
 /// Each visible avatar owns its own muted looper; the idle audio policy above
 /// keeps it from taking another app's audio. The still shows until the video's
 /// first frame is on screen, and is also the Reduce Motion fallback.

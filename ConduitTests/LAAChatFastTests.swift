@@ -85,8 +85,7 @@ final class LAAChatFastTests: XCTestCase {
     func testNoChatProfileUsesFixedMuseRuntime() {
         XCTAssertNil(LAAChatFixedRuntime.of(profile: "laa-soap"))
         XCTAssertNil(LAAChatFixedRuntime.of(profile: "laa-monet"))
-        XCTAssertEqual(LAAChatFixedRuntime.of(profile: "laa-monet-dots"), .dots)
-        XCTAssertEqual(LAAChatFixedRuntime.dots.provider, "custom:laa-dots")
+        XCTAssertNil(LAAChatFixedRuntime.of(profile: "laa-monet-dots"))
     }
 }
 #endif

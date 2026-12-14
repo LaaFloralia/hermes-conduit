@@ -5,11 +5,11 @@ import ActivityKit
 #endif
 
 /// The employee's still in the widget extension (`LAAStaffAvatars.xcassets`,
-/// 48 pt) for a profile id such as `laa-cfo`. Dots uses Monet's, as in the
-/// app; any other profile has none and the card keeps its status disc.
+/// 48 pt) for a profile id such as `laa-cfo`; any other profile has none and
+/// the card keeps its status disc.
 enum LAAWidgetStaffArt {
     static let known: Set<String> = [
-        "monet", "monet-uncensored", "monet-dots", "cmo", "cfo", "cpo", "cto", "clo", "cso",
+        "monet", "monet-uncensored", "cmo", "cfo", "cpo", "cto", "clo", "cso",
         "design", "researcher", "reviewer", "argus", "cro", "soap",
     ]
 

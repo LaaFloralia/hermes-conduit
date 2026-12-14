@@ -399,10 +399,8 @@ export function createSessionService({
     if (offered.available === false) {
       throw badRequest('model_choice_invalid', offered.usageNote ?? offered.unavailableReason ?? 'this provider cannot take a session now');
     }
-    if (offered.provider === 'dots' && (body.profile !== 'dots-max' || automatic || flow || parentId !== null || !owner
-        || files.length > 0 || confidential)) {
-      throw badRequest('model_choice_invalid', 'Dots requires an explicit non-confidential text assignment by the owner');
-    }
+    // Dots is retired from Hortensia (owner, 2026-12-14); ChatGPT.app uses the dots-bridge directly.
+    if (offered.provider === 'dots') throw badRequest('model_choice_invalid', 'Dots is not offered in Hortensia');
     const isDsh = offered.provider === 'dsh';
     const isRefuseless = offered.provider === 'dsh-refuseless' || offered.provider === 'pi-refuseless';
     const isColabLlm = offered.provider === 'pi-colab-llm';
@@ -513,7 +511,7 @@ export function createSessionService({
               reason: verdict.reason ?? null, detail: verdict.detail ?? null, resetsAt: verdict.resetsAt ?? null });
       }
     }
-    if (pictures?.length && ['dots', 'pi-colab-llm', 'pi-local'].includes(offered.provider)) {
+    if (pictures?.length && ['pi-colab-llm', 'pi-local'].includes(offered.provider)) {
       throw badRequest('model_choice_invalid', 'this provider accepts text only');
     }
     if (persistent && (effectiveProfile !== profile || !supportsPersistent(offered.provider, offered.model))) {
@@ -541,7 +539,7 @@ export function createSessionService({
       completion: asText(body.completion ?? 'Answer the request and leave the result for the Bridge to collect.', 'completion', { max: 2000 }),
       scope: asText(body.scope ?? 'Only the assigned workspace and task; do not touch other conversations.', 'scope', { max: 2000 }),
       returnTo: asText(body.returnTo ?? 'The requesting Bridge device', 'returnTo', { max: 2000 }),
-      prompt: offered.provider !== 'dots' && (instructions || files.length > 0) ? composePrompt(project.id, instructions, files, prompt) : prompt,
+      prompt: (instructions || files.length > 0) ? composePrompt(project.id, instructions, files, prompt) : prompt,
     };
 
     // The Paseo agent title: the project is what the owner recognises in the

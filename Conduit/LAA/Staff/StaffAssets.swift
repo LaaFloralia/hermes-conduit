@@ -9,7 +9,7 @@ import UIKit
 
 /// Profile IDs are stable; display names can be changed on the host.
 enum LAAStaff: String, CaseIterable {
-    case monet, cmo, cfo, cpo, cto, clo, cso, design, researcher, reviewer, argus, cro, monetUncensored = "monet-uncensored", monetDots = "monet-dots"
+    case monet, cmo, cfo, cpo, cto, clo, cso, design, researcher, reviewer, argus, cro, monetUncensored = "monet-uncensored"
 
     init?(profile: String) {
         let profile = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -34,12 +34,12 @@ enum LAAStaff: String, CaseIterable {
     /// does not pass through the Bridge.
     var placement: Placement {
         switch self {
-        case .monet, .monetDots, .monetUncensored: return .monet
+        case .monet, .monetUncensored: return .monet
         case .cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro: return .employee
         }
     }
 
-    /// All seated employees, Monet（無検閲）, and Dots have adopted motion and 360° turn assets.
+    /// All seated employees and Monet（無検閲） have adopted motion and 360° turn assets.
     var hasAdoptedMascotAssets: Bool { true }
 
     /// The people of one group, in the list's order.
@@ -48,12 +48,11 @@ enum LAAStaff: String, CaseIterable {
     /// In-app calls (Haru Live / Local Live / Gemini Live): supported by all seated staff
     /// (including Veritas / `laa-reviewer` after J8 `dec_49ef3d65e69531db`) and the isolated
     /// Monet（無検閲） channel.
-    var supportsCalls: Bool { self != .monetDots }
+    var supportsCalls: Bool { true }
 
     var name: String {
         switch self {
         case .monet: return "Monet"
-        case .monetDots: return "Dots"
         case .monetUncensored: return "Monet（無検閲）"
         case .cmo: return "Flora"
         case .cfo: return "Morgan"
@@ -74,7 +73,6 @@ enum LAAStaff: String, CaseIterable {
     var role: String {
         switch self {
         case .monet: return "秘書・統括"
-        case .monetDots: return "派遣社員"
         case .monetUncensored: return "秘書・統括"
         case .cmo: return "マーケ・広報"
         case .cfo: return "会計・税務"
@@ -93,7 +91,6 @@ enum LAAStaff: String, CaseIterable {
     /// Former acronyms/titles preserved for `@mention` resolution and search.
     var legacyRoleAliases: [String] {
         switch self {
-        case .monetDots: return ["Dots"]
         case .monet, .monetUncensored: return ["COO", "Secretary", "社長秘書・総合アドバイザー"]
         case .cmo: return ["CMO", "マーケティング"]
         case .cfo: return ["CFO"]

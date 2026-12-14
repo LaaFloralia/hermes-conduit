@@ -76,7 +76,7 @@ struct LAAStaffModelSetting: Decodable, Identifiable, Equatable, Sendable {
     }
 
     /// Stable canonical ordering matching Employees: Monet first, seated regular employees,
-    /// Monet（無検閲）, then Dots last if present. Unknown profiles are dropped.
+    /// then Monet（無検閲）. Unknown profiles are dropped.
     static func ordered(_ rows: [Self], profileOrder: [String]) -> [Self] {
         let rank = Dictionary(uniqueKeysWithValues: profileOrder.enumerated().map { ($1.lowercased(), $0) })
         return rows.enumerated()

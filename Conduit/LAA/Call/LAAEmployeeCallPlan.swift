@@ -48,7 +48,7 @@ struct LAAEmployeeCallPlan: Equatable {
         guard activeVoiceEngine == .localLive, let staff = LAAStaff(profile: profile) else { return nil }
         switch staff {
         case .monet, .argus, .cfo, .cro, .cso, .cto, .researcher, .design, .reviewer, .cmo, .cpo, .clo: return staff.rawValue
-        case .monetDots, .monetUncensored: return nil
+        case .monetUncensored: return nil
         }
     }
 
@@ -184,7 +184,7 @@ extension LAAStaff {
         // Google's prebuilt voices (GeminiLiveVoice.all).
         switch self {
         case .monet: return "Leda"
-        case .monetUncensored, .monetDots: return nil
+        case .monetUncensored: return nil
         case .cmo: return "Laomedeia"
         case .cfo: return "Schedar"
         case .cpo: return "Achird"

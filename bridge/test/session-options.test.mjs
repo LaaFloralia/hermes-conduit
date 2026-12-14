@@ -278,7 +278,7 @@ test('new sessions forward explicit Colab (all 4) and Pi Google profile keys unc
   }
 });
 
-test('Monet (Dots) is an explicit non-confidential text Session choice only', () => {
+test('Dots (dots-max) is retired from Hortensia: never offered even when HQ still lists it', () => {
   const withDots = {
     ...table,
     profiles: { ...table.profiles, 'dots-max': { model: 'dots', harness: 'dots', effort: 'max', manual: true } },
@@ -287,12 +287,12 @@ test('Monet (Dots) is an explicit non-confidential text Session choice only', ()
     dispatch: { manual_profiles: ['dots-max'] },
   };
   const options = sessionOptionsFrom(withDots, () => ({ available: true }));
-  assert.ok(options.profiles.some((item) => item.id === 'dots-max' && item.provider === 'dots'));
+  assert.ok(!options.profiles.some((item) => item.id === 'dots-max' || item.provider === 'dots'));
   assert.notEqual(options.defaultProfile, 'dots-max');
   assert.ok(!options.switchProfiles.some((item) => item.provider === 'dots'));
 });
 
-test('New Session explicitly refreshes missing, disconnected, and recovered Dots against the live engine', async t => {
+test('New Session never lists Dots from the picker catalog, connected or not', async t => {
   const { providerAvailability } = await import('../src/sessions/availability.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'session-dots-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -312,31 +312,21 @@ test('New Session explicitly refreshes missing, disconnected, and recovered Dots
     const result = args[1] === 'ls' ? live : [{ id: 'dots' }];
     setImmediate(() => done(null, JSON.stringify(result)));
   } });
-  assert.equal(availability.get('dots').available, false);
   await availability.refresh();
   const bridge = await startBridge({ sessions: { modelsFile: file, availability } });
   t.after(() => bridge.close());
   const token = await bridge.token(['sessions:read']);
-  async function dots(probe) {
+  for (const [probe, state] of [[false, []], [true, [{ id: 'dots', available: true, modelIds: ['dots'] }]],
+    [true, [{ id: 'dots', available: false, reason: 'connector offline' }]]]) {
+    live = state;
     const reply = await bridge.request(`/v1/session-options?catalogOnly=true&refreshProviders=${probe}`, { token });
     assert.equal(reply.status, 200);
     const data = reply.body.data;
-    assert.notEqual(data.defaultProfile, 'dots-max');
+    assert.equal(data.defaultProfile, 'neon-high');
+    assert.ok(!data.profiles.some(p => p.id === 'dots-max' || p.provider === 'dots'));
     assert.ok(!data.switchProfiles.some(p => p.provider === 'dots'));
-    return data.profiles.find(p => p.id === 'dots-max');
+    assert.ok(!(data.harnesses ?? []).some(h => h.id === 'dots'));
   }
-  assert.equal((await dots(false)).available, false);
-  live = [{ id: 'dots', available: true, modelIds: [] }];
-  assert.equal((await dots(true)).available, false);
-  live = [{ id: 'dots', available: false, reason: 'connector offline' }];
-  assert.equal((await dots(true)).unavailableReason, 'connector offline');
-  live = [{ id: 'dots', available: true, models: 1 }];
-  assert.equal((await dots(false)).available, false);
-  const ready = await dots(true);
-  assert.equal(ready.available, true);
-  assert.equal(ready.manual, true);
-  assert.equal(ready.nonConfidential, true);
-  assert.equal(ready.effort, 'max');
 });
 
 test('a provider the engine cannot run now stays listed with its reason on the label', () => {

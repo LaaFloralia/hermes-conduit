@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { startBridge } from './helpers.mjs';
-import { dotsRoutineRoutes } from '../src/routes/dots-routines.mjs';
 import { gradeSession, planRoute } from '../src/sessions/auto-router.mjs';
 import { sessionOptionsFrom } from '../src/sessions/options.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
@@ -175,7 +174,7 @@ test('h1: staff route projects all 12 C-Suite employees + dispatch soap without 
   }
 });
 
-test('h1: Astra enforces strict high/max 2-choice, Neon reaches xhigh, retired/disabled routes excluded, Dots & uncensored stay explicit', () => {
+test('h1: Astra enforces strict high/max 2-choice, Neon reaches xhigh, retired/disabled routes excluded, Dots retired, uncensored stays explicit', () => {
   const table = buildAcceptanceRegistry();
   const options = sessionOptionsFrom(table);
 
@@ -193,13 +192,10 @@ test('h1: Astra enforces strict high/max 2-choice, Neon reaches xhigh, retired/d
   // Claude disabled & retired Refuseless must not appear anywhere
   assert.equal(options.profiles.some((p) => p.provider === 'claude' || p.provider === 'pi-refuseless' || p.model.includes('opus') || p.model.includes('refuseless')), false);
 
-  // Dots is strictly manual dots-max, non-confidential, non-metered, never default, never in switchProfiles
-  const dotsProfiles = options.profiles.filter((p) => p.provider === 'dots');
-  assert.deepEqual(dotsProfiles.map((p) => p.id), ['dots-max']);
-  assert.equal(dotsProfiles[0].manual, true);
-  assert.equal(dotsProfiles[0].nonConfidential, true);
-  assert.equal(dotsProfiles[0].metered, false);
+  // Dots is retired from Hortensia (2026-12-14): HQ rows for dots-max/dots-high are never offered
+  assert.deepEqual(options.profiles.filter((p) => p.provider === 'dots').map((p) => p.id), []);
   assert.equal(options.switchProfiles.some((p) => p.provider === 'dots'), false);
+  assert.equal((options.harnesses ?? []).some((h) => h.id === 'dots'), false);
   assert.notEqual(options.defaultProfile, 'dots-max');
 
   // Uncensored Colab routes stay manual + nonConfidential + uncensored and expose dedicated laa-monet-uncensored Chat rows
@@ -249,7 +245,7 @@ test('h1: unreachable provider is never reported available, recovers cleanly, an
   assert.equal(failed.body.error.code, 'options_unavailable');
 });
 
-test('h1: quota block, refusal non-fallback, Iris Astra Max hold, and Dots offline/confidential isolation', async (t) => {
+test('h1: quota block, refusal non-fallback, and Iris Astra Max hold', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'laa-h1-service-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const table = buildAcceptanceRegistry();
@@ -310,25 +306,4 @@ test('h1: quota block, refusal non-fallback, Iris Astra Max hold, and Dots offli
   });
   assert.equal(irisChild.hold, 'studio_route_unavailable');
 
-  // 4. Dots routine boundary rejects confidential input and offline activation (never shows success when unreachable)
-  let dotsOnline = false;
-  const jobs = [];
-  const routes = dotsRoutineRoutes({
-    connect: async () => ({
-      engine: {
-        listJobs: async () => jobs,
-        listProviders: async () => [{ id: 'dots', available: dotsOnline }],
-        getJob: async (id) => jobs.find((j) => j.id === id),
-        createJob: async (job) => { jobs.push({ ...job, id: `dots-${jobs.length + 1}`, status: 'active' }); },
-        pauseJob: async () => {},
-        resumeJob: async () => {},
-      },
-      close: async () => {},
-    }),
-  });
-  const postDots = (body) => routes[1].handler({ device: { id: 'h1-test' }, rawBody: Buffer.from(JSON.stringify(body)) });
-  await assert.rejects(postDots({ name: 'offline-check', prompt: 'Public summary', time: '09:00', weekdays: true }));
-  dotsOnline = true;
-  await assert.rejects(postDots({ name: 'secret-check', prompt: '機密の会計資料を要約', time: '09:00', weekdays: true }));
-  assert.equal(jobs.length, 0);
 });

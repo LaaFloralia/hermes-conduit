@@ -113,7 +113,7 @@ struct LAAWorkSessionLauncher: View {
         submissions.hasActivePhase(for: activeRequests.map(\.id)) ?? (starting || resolving ? .submitting : nil)
     }
     private var textOnly: Bool {
-        ["dots", "pi-colab-llm", "pi-local"].contains(selected?.provider ?? "")
+        ["pi-colab-llm", "pi-local"].contains(selected?.provider ?? "")
     }
     private var requestText: String {
         if !attachments.isEmpty && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "添付画像を確認してください。" }
@@ -191,8 +191,7 @@ struct LAAWorkSessionLauncher: View {
                 restoreModel()
             }
             // A connector may have recovered since the Work tab prefetched its catalog.
-            let refreshAvailability = options?.profiles.contains { $0.provider == "dots" && $0.available != false } != true
-                || options?.profiles.contains { $0.provider == "pi-colab-llm" && $0.available == false } == true
+            let refreshAvailability = options?.profiles.contains { $0.provider == "pi-colab-llm" && $0.available == false } == true
             async let refreshed = try? LAAWorkOptionsStore.read(bridge, force: refreshAvailability)
             if let loaded: [LAAWorkProject] = try? await LAAWorkPaging.all(bridge, "/v1/projects"),
                !Task.isCancelled, device == paired { projects = loaded }

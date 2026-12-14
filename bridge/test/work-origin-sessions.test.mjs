@@ -17,7 +17,7 @@ function service(t) {
   const adapter = {
     async create(input) {
       creates.push(structuredClone(input));
-      return { sessionId: `agent-${creates.length}`, requested: { profile: input.profile, provider: 'dots', model: 'dots', effort: 'max' } };
+      return { sessionId: `agent-${creates.length}`, requested: { profile: input.profile, provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' } };
     },
     async status() { return { phase: 'awaiting_review', daemonStatus: 'idle', pending: [] }; },
   };
@@ -30,12 +30,13 @@ function service(t) {
 }
 
 const verifies = (mark, text) => verify(null, Buffer.from(originPayload({ ts: mark.ts, text,
-  create: { provider: 'dots', model: 'dots', cwd: homedir(), callerAgentId: null } })), createPublicKey(workOriginKey().publicKey), Buffer.from(mark.signature, 'base64url'));
+  create: { provider: 'antigravity', model: 'gemini-4-neon', cwd: homedir(), callerAgentId: null } })), createPublicKey(workOriginKey().publicKey), Buffer.from(mark.signature, 'base64url'));
 
 test('a device request marks what the owner typed; dispatch does not', async (t) => {
   const { sessions, creates } = service(t);
-  await sessions.createSession({ deviceId: 'dev_1', owner: true, body: { requestId: 'req_owner_000001', profile: 'dots-max', prompt: '資料を作って' } });
-  await assert.rejects(sessions.createSession({ deviceId: 'dev_1', body: { requestId: 'req_dispatch_0001', profile: 'dots-max', prompt: 'タスクを進めて' } }), { code: 'model_choice_invalid' });
+  // Dots is retired from Hortensia: rejected even for the owner and even if a catalog still offers it.
+  await assert.rejects(sessions.createSession({ deviceId: 'dev_1', owner: true, body: { requestId: 'req_owner_dots_01', profile: 'dots-max', prompt: '資料を作って' } }), { code: 'model_choice_invalid' });
+  await sessions.createSession({ deviceId: 'dev_1', owner: true, body: { requestId: 'req_owner_000001', profile: 'neon-high', prompt: '資料を作って' } });
   await sessions.createSession({ deviceId: 'dev_1', body: { requestId: 'req_dispatch_0002', profile: 'neon-high', prompt: 'タスクを進めて' } });
   const [owned, dispatched] = creates;
   assert.equal(owned.ownerSignature.kind, 'laa-bridge');
@@ -76,14 +77,14 @@ test('only a message a device sent to this process is delivered with the owner m
     send: async (id, options) => { sent.push({ id, ...options }); },
   };
   const adapter = {
-    async create() { return { sessionId: 'agent-1', requested: { profile: 'dots-max', provider: 'dots', model: 'dots', effort: 'max' } }; },
+    async create() { return { sessionId: 'agent-1', requested: { profile: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' } }; },
     async status() { return { phase: 'awaiting_review', daemonStatus: 'idle', pending: [] }; },
   };
-  const choices = () => ({ profiles: [{ id: 'dots-max', label: 'Monet（Dots）', provider: 'dots', model: 'dots', effort: 'max', fast: false }],
-    switchProfiles: [], defaultProfile: 'dots-max', defaultMode: 'bypass' });
+  const choices = () => ({ profiles: [{ id: 'neon-high', label: 'Neon', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', fast: false }],
+    switchProfiles: [], defaultProfile: 'neon-high', defaultMode: 'bypass' });
   const sessions = createSessionService({ sessionStore: createSessionStore({ file: join(dir, 'sessions.json'), now: Date.now }), daemon, adapter,
     notify: null, now: Date.now, homeCwd: '/Users/laa', findWorkspace: () => null, choices });
-  const { session } = await sessions.createSession({ deviceId: 'dev_1', owner: true, body: { requestId: 'req_send_00000001', profile: 'dots-max', prompt: '始めて' } });
+  const { session } = await sessions.createSession({ deviceId: 'dev_1', owner: true, body: { requestId: 'req_send_00000001', profile: 'neon-high', prompt: '始めて' } });
   await sessions.sendMessage({ id: session.id, body: { message: '社長の送信', messageId: 'm_owner' }, owner: true });
   await sessions.sendMessage({ id: session.id, body: { message: '自動の送信', messageId: 'm_other' } });
   const byId = Object.fromEntries(sent.map((row) => [row.messageId, row]));

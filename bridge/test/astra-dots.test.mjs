@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dotsRoutineRoutes } from '../src/routes/dots-routines.mjs';
 import { gradeSession, planRoute } from '../src/sessions/auto-router.mjs';
 import { sessionOptionsFrom } from '../src/sessions/options.mjs';
 import { routePackageProfile } from '../src/flow/routing.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -92,33 +91,8 @@ test('Parent Astrantia/Iris launches on Pi Neon while Studio subagent holds when
   );
 });
 
-test('Dots schedules use Work; no ambient context, duplicates, unrelated job mutation or offline delivery', async () => {
-  const store = [{ id: '00000000', name: 'other', prompt: 'protected', target: { config: { provider: 'pi' } } }];
-  let online = true;
-  const engine = { listJobs: async () => store, listProviders: async () => [{ id: 'dots', available: online }],
-    getJob: async id => store.find(j => j.id === id), createJob: async j => store.push({ ...j, status: 'active' }),
-    pauseJob: async id => { store.find(j => j.id === id).status = 'paused'; },
-    resumeJob: async id => { store.find(j => j.id === id).status = 'active'; } };
-  const routes = dotsRoutineRoutes({ connect: async () => ({ engine, close: async () => {} }) });
-  assert.ok(routes.every(r => r.auth));
-  assert.equal(routes[1].scope, 'sessions:write');
-  const post = body => routes[1].handler({ device: { id: 'fixture' }, rawBody: Buffer.from(JSON.stringify(body)) });
-  const request = { name: 'test', prompt: 'Summarize public reports.', time: '09:05', weekdays: true };
-  for (const patch of [{ prompt: '機密' }, { time: '25:20' }, { config: {} }, { id: '00000000' }]) await assert.rejects(post({ ...request, ...patch }));
-  await assert.rejects(post({ id: '00000000', active: false }));
-  await post(request);
-  const reply = await post(request);
-  assert.equal(store.length, 2);
-  assert.equal(store[1].cadence.expression, '5 9 * * 1-5');
-  assert.equal(store[1].target.config.provider, 'dots');
-  assert.equal(store[1].prompt, request.prompt);
-  assert.equal(reply.data.items.length, 1);
-  assert.ok(!JSON.stringify(reply).includes(request.prompt));
-  online = false;
-  const id = store[1].id;
-  await post({ id, active: false });
-  await assert.rejects(post({ id, active: true }));
-  await assert.rejects(post({ ...request, time: '08:00' }));
-  assert.equal(store[1].status, 'paused');
-  assert.equal(store.length, 2);
+test('Dots → Routines is retired from Hortensia: no /v1/routines/dots route is mounted', () => {
+  assert.equal(existsSync(new URL('../src/routes/dots-routines.mjs', import.meta.url)), false);
+  const index = readFileSync(new URL('../src/routes/index.mjs', import.meta.url), 'utf8');
+  assert.ok(!/routines\/dots|dotsRoutine/u.test(index));
 });

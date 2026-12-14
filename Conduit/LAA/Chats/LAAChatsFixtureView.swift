@@ -61,7 +61,7 @@ struct LAAChatsFixtureView: View {
         """
     private var snapshot: LAAChatsSnapshot {
         let sourceStaff: [LAAStaff] = ProcessInfo.processInfo.arguments.contains("-LAA_UI_TEST_CHATS_TAIL")
-            ? [.reviewer, .argus, .cro, .monetUncensored, .monetDots]
+            ? [.reviewer, .argus, .cro, .monetUncensored]
             : LAAStaff.allCases
         let people = sourceStaff.map {
             LAAChatsPerson(profile: "laa-\($0.rawValue)", name: LAALabCaptureFixture.expanded($0.name), role: $0.role, available: mode != "offline",

@@ -931,7 +931,6 @@ struct LAAChatModelPickers: View {
     @State private var writingSpeed = false
     @State private var capability: ModelSpeedCapability?
     @State private var fixed: LAAChatFixedRuntime?
-    @State private var showingDotsRoutines = false
     @State private var pending: Pending?
 
     private struct LoadedOptions {
@@ -1002,9 +1001,6 @@ struct LAAChatModelPickers: View {
             LAAWrapRow {
                 if let fixed {
                     Menu {
-                        if fixed == .dots {
-                            Button("Routines", systemImage: "clock") { showingDotsRoutines = true }
-                        }
                         LAAMenuReason(text: fixed.reason)
                     } label: {
                         LAAModelCapsule(model: fixed.model, provider: fixed.provider, name: fixed.name)
@@ -1047,7 +1043,6 @@ struct LAAChatModelPickers: View {
             .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: display.model ?? "")
             .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: display.effort ?? "")
         }
-        .sheet(isPresented: $showingDotsRoutines) { LAADotsRoutinesView().environmentObject(bridge) }
         .onReceive(appState.$laaChatRuntime.removeDuplicates()) { runtime = $0; readLastConfirmed() }
         .onReceive(appState.$activeSessionId.removeDuplicates()) { activeSessionID = $0; readLastConfirmed() }
         .onReceive(appState.$activeChatScrollSessionIdentity.map(\.equivalentSessionIDs).removeDuplicates()) {

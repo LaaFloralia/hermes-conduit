@@ -30,7 +30,7 @@ struct LAAStaffModelSettings: View {
 
     private var canonicalProfileOrder: [String] {
         let regular = LAAStaff.members(of: .employee)
-        let orderedStaff = [LAAStaff.monet] + regular + [.monetUncensored, .monetDots]
+        let orderedStaff = [LAAStaff.monet] + regular + [.monetUncensored]
         return orderedStaff.map { "laa-\($0.rawValue)" }
     }
 
@@ -212,15 +212,11 @@ struct LAAStaffModelSettings: View {
             ["provider": "laa-monet-uncensored", "model": "laa-colab-open-llm-qwen4-huihui", "efforts": ["medium", "high"], "supports_fast": false],
             ["provider": "laa-monet-uncensored", "model": "laa-colab-open-llm", "efforts": ["medium", "high"], "supports_fast": false],
         ]
-        let dotsChoices: [[String: Any]] = [
-            ["provider": "laa-dots", "model": "laa-dots", "efforts": ["high"], "supports_fast": false],
-        ]
         let raw: [[String: Any]] = [
             ["profile": "laa-monet", "revision": "1", "provider": "laa-pi", "model": "gemini-4-neon", "effort": "xhigh", "fast": false, "choices": standardChoices],
             ["profile": "laa-cto", "revision": "1", "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "high", "fast": true, "choices": standardChoices],
             ["profile": "laa-design", "revision": "1", "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "max", "fast": true, "choices": designChoices],
             ["profile": "laa-argus", "revision": "1", "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "max", "fast": false, "choices": standardChoices],
-            ["profile": "laa-monet-dots", "revision": "1", "provider": "laa-dots", "model": "laa-dots", "effort": "high", "fast": false, "choices": dotsChoices],
             ["profile": "laa-monet-uncensored", "revision": "1", "provider": "laa-monet-uncensored", "model": "laa-colab-open-llm-qwen4-huihui", "effort": "high", "fast": false, "choices": uncensoredChoices],
         ]
         return (try? LAAStaffModelSetting.decode(["staff_settings": raw])) ?? []

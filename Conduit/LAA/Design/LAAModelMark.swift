@@ -81,7 +81,6 @@ struct LAAModelMark: View {
             case .devin: devin
             case .gemini: gemini
             case .grok: grok
-            case .unknown where model?.lowercased() == "dots" || provider == "dots": LAADotsAvatar(size: size)
             case .unknown: LAAAgentPlaceholderAvatar(size: size)
             }
         }

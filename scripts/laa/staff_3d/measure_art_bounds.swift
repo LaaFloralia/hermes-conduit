@@ -70,7 +70,6 @@ let orderedStaff: [String] = [
     "argus",
     "cro",
     "monet-uncensored",
-    "monet-dots",
 ]
 
 let alphaThreshold: UInt8 = 24

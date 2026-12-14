@@ -76,24 +76,25 @@ export function claudeMaxEnabledFromFile({ file = resolveModelsFile() } = {}) {
   return table ? claudeMaxEnabled(table) : true;
 }
 // The harnesses a Work session can run on; one that cannot run now keeps its place with the
-// engine's reason on its label (availability.mjs). Dots (`dots-max`) is offered as an explicit
-// non-confidential single-slot text seat (1 request at a time; never auto-routed or switched to).
+// engine's reason on its label (availability.mjs). Dots (`dots-max`) is retired from Hortensia
+// (owner, 2026-12-14): it is never offered, listed or switched to; the local dots-bridge
+// `send_to_app` receiver used directly by ChatGPT.app is unaffected (hq/tools/DOTS.md).
 // Claude Code and Pi on their API keys (`claude-api`, `pi-openai-api`) are the same harnesses on
 // a metered key; HQ's delegation entry runs them (personal_agent_bridge.mjs) when a manual Work
 // entrance names the exact route (2026-11-26, the harness selector).
 const WORK_HARNESSES = ['claude', 'pi', 'codex', 'dsh', 'hermes-claude-api', 'hermes-openai-api', 'antigravity',
-  'claude-api', 'pi-openai-api', 'dots'];
+  'claude-api', 'pi-openai-api'];
 // Metered API routes: offered only by hand, with the route in the label, and marked `metered`
 // so a client can say so without keeping its own list.
 const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（API）' },
   'hermes-openai-api': { prefix: 'openai-api:', suffix: '（API）' },
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
-const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'pi-refuseless']);
+const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'pi-refuseless', 'dots']);
 const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api']);
-const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'pi-colab-llm', 'pi-local', 'pi-google', 'dots']);
+const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'pi-colab-llm', 'pi-local', 'pi-google']);
 const UNCENSORED_ROUTES = new Set();
-const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'pi-opencode-free', 'opencode-go', 'pi-colab-llm', 'pi-google', 'dots']);
+const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'pi-opencode-free', 'opencode-go', 'pi-colab-llm', 'pi-google']);
 const NON_DEFAULT_PROVIDERS = new Set([...RETIRED_PROVIDERS, ...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'pi-local', 'dsh']);
 const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
@@ -102,7 +103,6 @@ const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'pi', 'codex', 'antigravity', 
 function billingLabel(provider, model, { mandatoryPiGoogle = false } = {}) {
   switch (provider) {
     case 'claude': return 'Claude 定額';
-    case 'dots': return 'ChatGPT Dots・明示割当（テキスト専用）';
     case 'pi': return 'ChatGPT Pro 定額 · Pi';
     case 'antigravity': return ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b'].includes(model)
       ? 'Pro優先 → Ultra · Claude & GPT別枠'
@@ -229,7 +229,6 @@ function pickerOptions(table, availability) {
       const { harness: provider, effort } = profile;
       if (provider === 'pi' && (modelId !== 'gpt-6.3-astra' || !['high', 'max'].includes(effort)
         || id !== `pi-${modelId}-${effort}`)) continue;
-      if (provider === 'dots' && id !== 'dots-max') continue;
       if (RETIRED_PROVIDERS.has(provider) || disabledHarnesses.has(provider)
         || ['retired', 'stopped'].includes(table.pools?.[profile.pool]?.status)) continue;
       const first = choices[0];
@@ -337,7 +336,7 @@ function pickerOptions(table, availability) {
         ? 'pi-neon-high'
         : defaultProfile))
     : null;
-  return { profiles: published, switchProfiles: published.filter((p) => p.provider !== 'dots'),
+  return { profiles: published, switchProfiles: published,
     defaultProfile: effectiveDefault, defaultMode: 'bypass',
     harnesses: validDefault ? harnesses.filter((row) => usedHarnesses.has(row.id)) : [], models: validDefault ? models : [],
     chat: { harnesses: validDefault && chatModels.size ? [chatHarness] : [], models: validDefault ? [...chatModels.values()] : [] } };
@@ -382,7 +381,7 @@ export function sessionOptionsFrom(table, availability = null) {
   ].find((id) => typeof id === 'string' && automaticIds.includes(id));
   return {
     profiles,
-    switchProfiles: entranceProfiles(table, profiles).filter((p) => p.provider !== 'dots'),
+    switchProfiles: entranceProfiles(table, profiles),
     defaultProfile: registryDefault ?? (automaticIds[0] ?? null),
     defaultMode: 'bypass',
   };

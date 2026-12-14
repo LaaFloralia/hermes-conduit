@@ -156,7 +156,7 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.ok(!opts.profiles.some((p) => p.provider === 'claude' || p.provider === 'pi-claude-api'));
   assert.ok(!opts.profiles.some((p) => p.id.startsWith('agy-sonnet-')));
   assert.ok(opts.profiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
-  assert.ok(opts.profiles.some((p) => p.id === 'dots-max' && p.manual && p.nonConfidential));
+  assert.ok(!opts.profiles.some((p) => p.id === 'dots-max' || p.provider === 'dots'), 'Dots is retired from Hortensia');
   assert.ok(!opts.switchProfiles.some((p) => p.id === 'dots-max'));
   for (const colabId of ['pi-colab-qwen4-ja-medium', 'pi-colab-qwen4-huihui-medium', 'pi-colab-qwen4-std-medium', 'pi-colab-llm-medium']) {
     assert.ok(opts.profiles.some((p) => p.id === colabId), `missing Colab picker profile ${colabId}`);

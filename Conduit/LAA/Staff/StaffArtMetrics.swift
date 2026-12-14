@@ -106,10 +106,6 @@ struct LAAStaffArtMetrics: Equatable, Sendable {
             still: LAAStaffArtBox(height: 0.748047, centerX: 0.500000, bottom: 0.880859),
             thinking: LAAStaffArtBox(height: 0.746094, centerX: 0.501465, bottom: 0.880859)
         ),
-        "monet-dots": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.742188, centerX: 0.498047, bottom: 0.873047),
-            thinking: LAAStaffArtBox(height: 0.739257, centerX: 0.488770, bottom: 0.873047)
-        ),
     ]
 
     static func metrics(for rawValue: String) -> LAAStaffArtMetrics? {
