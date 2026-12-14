@@ -51,7 +51,34 @@ const HP_ROOT_INTENT_RE = /トップページ|トップ(?:画面|に|へ|の|本
 const EXPLICIT_SUBROUTE_RE = /(?:^|[\s(（「『`])(\/(?:design|about|work|works|projects|blog|news|contact|privacy|terms|pricing|journal|studio|preview|staging|lab)(?:\/[a-z0-9_-]+)*)(?=$|[\s)）」』`、。,.])/giu;
 const WEB_VISUAL_RE = /ポストカード|見本画像|実画像|3Dアート|3D(?:表示|表現|セクション|キャンバス)?|WebGL|Awwwards|awwards|ダークモード|ビジュアル|実画面|デザイン刷新|画像を?(?:更新|刷新|差し替え|追加)/iu;
 const IOS_TESTFLIGHT_RE = /\biPhone\b|TestFlight|テストフライト|iOS(?:版|配信|優先|最優先|ビルド)?|iPhone(?:版|優先|最優先|実機|配信)/iu;
-const MAC_APP_RE = /Mac\s*mini|Mac版(?:の|を)?(?:配信|リリース|導入|ビルド)|Developer\s*ID|公証|laa-mac-place/iu;
+// Match actual Mac app delivery/build/install/signing/notarization/placement/.app contexts —
+// never bare hardware execution-host references like "Mac miniで取得・実測",
+// Mac Catalyst unit-test-only tasks, or web `.app` domains (`beautifuldecks.app`, `vercel.app`).
+const MAC_APP_RE = new RegExp([
+  // Mac edition / Mac Catalyst edition + delivery/build/install/signing/notarization/packaging/sync
+  '(?:両)?Mac(?:\\s*mini|\\s*Book|\\s*Catalyst)?版(?:(?:の)?(?:アプリ|LAA(?:\\s+Voice)?|Hortensia|Campanula|Triteleia|Gazania|Astrantia|Console|Alstroemeria|Magnolia))?(?:(?:[・/＋+と\\s]|および){1,4}(?:TestFlight|iPhone|MacBook|Mac\\s*mini|アプリ)){0,4}\\s*(?:への|へも|へ|にも|に|の|を|も|で|が)?\\s*(?:配信|リリース|導入(?:版)?|ビルド|配置|署名|公証|再?パッケージ|インストール|同期)',
+  // Mac / 両Mac / Mac mini / MacBook + app delivery/release/install/placement
+  '(?:両)?Mac(?:\\s*mini|\\s*Book)?(?:[（(][^）)\\n]{1,32}[）)])?(?:(?:[・/＋+と\\s]|および|\\band\\b){1,6}(?:MacBook|Mac\\s*mini|iPhone|TestFlight)){0,4}(?:[）)]|両端末|側|向け)?\\s*(?:への|へも|へ|にも|に|の|まで|が)?\\s*(?:3端末|両端末|新版|最終|優先|最優先|内部)?(?:配信|リリース|導入(?:版)?|配置|インストール)',
+  // Delivery/signing prefix directly before Mac mini / Mac版 / 両Mac (e.g. "必要配信（Mac mini＋TestFlight）", "署名・公証済みMac版")
+  '(?:配信|リリース|導入|配置|署名(?:・公証)?済み)\\s*[（(]?\\s*(?:(?:iPhone|TestFlight|MacBook)[・/＋+と\\s]+)?(?:両)?Mac(?:\\s*mini|版)',
+  // Mac app build phrases (excludes "MacBookビルド" build-host offloading and "Mac mini既定ビルド")
+  '(?:両)?(?:Mac|macOS)(?:(?:版|アプリ|向け(?:の)?(?:製品)?|\\s*Catalyst版?)(?:の|を)?)?\\s*ビルド',
+  // Explicit Mac app / macOS app nouns
+  '(?:両)?Mac(?:\\s*mini|\\s*Book)?\\s*アプリ|macOS\\s*アプリ|\\b(?:Mac|macOS)\\s+app(?:lication)?s?\\b',
+  // English Mac app delivery / install / release / build phrasing
+  '(?:deliver(?:ed|y)?|install(?:ed|ation)?|deploy(?:ed|ment)?|release[ds]?|ship(?:ped|ping)?)\\s+(?:(?:(?:the|new|latest|signed|notarized)\\s+){0,2}(?:(?:LAA(?:\\s+Voice)?|Hortensia|Campanula|Triteleia|Gazania|Astrantia|Console|Alstroemeria|Magnolia)\\s+)?(?:app|build|release|bundle)\\s+)?(?:to|on)\\s+(?:TestFlight[,\\s]+(?:and\\s+)?)?Mac(?:\\s*mini|\\s*Book)?\\b',
+  '\\bMac(?:\\s*mini)?\\s+(?:build|release|install(?:ation)?|delivery|notariz(?:e|ed|ation))\\b',
+  // Signing, notarization, and Mac release/placement tooling
+  'Developer\\s*ID',
+  '公証',
+  '\\bnotariz(?:e|ed|ing|ation)\\b',
+  'laa-mac-place',
+  'mac-release\\.sh',
+  'verify_mac_release',
+  // macOS .app bundle references (known LAA app bundles or standalone ".app" token; rejects web domains like beautifuldecks.app / vercel.app and JS like m.APP.name)
+  '(?:LAA(?:\\s+Voice)?|Hortensia|Campanula|Triteleia|Gazania|Astrantia|Console|Alstroemeria|Magnolia)\\.app(?![\\w.])',
+  '(?<![\\w.-])\\.app(?![\\w.])',
+].join('|'), 'iu');
 const DRIVE_VIDEO_RE = /(?:PR|ブランド|紹介|解説)動画|ブランド映像|(?:動画|映像)(?:.{0,24}(?:Drive|ドライブ|MP4|納品|書き出し|アップロード))|hortensia:\/\/drive|\bMP4\b/iu;
 // Reference-only mentions of an existing video (e.g. "Gazania PR動画で提示した表現含む")
 // describe a UI/style reference rather than requesting a rendered video deliverable.
@@ -108,6 +135,11 @@ function isFilesystemPathToken(token) {
   if (/^(?:file:|~\/|\.\.?\/|\w:)/i.test(core)) return true;
   const segments = core.split(/[\\/]+/).filter(Boolean);
   if (segments.length < 2) return false;
+  // Preserve explicit top-level LAA macOS `.app` bundle targets (e.g. `/Applications/LAA.app`)
+  // so MAC_APP_RE can still detect them, while stripping deeper subpaths or non-LAA paths like `/Applications/Xcode.app/...`.
+  if (/(?:^|[^a-z0-9_-])\/Applications\/(?:LAA|Hortensia|Campanula|Triteleia|Gazania|Astrantia|Console|Alstroemeria|Magnolia)\.app(?![\w./-])/i.test(core)) {
+    return false;
+  }
   const lower = segments.map((s) => s.toLowerCase());
   if (lower.some((s) => FS_ROOT_SEGMENTS.has(s))) return true;
   // A standalone `hp` (or `hp-*`/`hp_*`) path segment inside an ASCII path —
