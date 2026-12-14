@@ -1,4 +1,5 @@
 #if LAA_BUILD && DEBUG
+import LAATokens
 import SwiftUI
 import XCTest
 @testable import Conduit
@@ -138,7 +139,15 @@ final class LAACompactChatSnapshotTests: XCTestCase {
         // the one Back has on the other side.
         let bar = try XCTUnwrap(firstView(in: window, matching: UINavigationBar.self))
         print("LAA bar margins", bar.directionalLayoutMargins)
-        XCTAssertEqual(canvas.width - headerTrailing, bar.directionalLayoutMargins.trailing, accuracy: 3,
+        #if targetEnvironment(macCatalyst)
+        // Mac Catalyst renders un-capsuled LAAChromeToolbarItem glass circles
+        // (sharedBackgroundVisibility(.hidden), chromeSurfaceHit == visual) at
+        // the bar's native 8 pt edge inset in Catalyst scaled points (~10.4 pt).
+        let expectedHeaderTrailingMargin = LAASpace.s8 * Conduit.LAAType.platformScale
+        #else
+        let expectedHeaderTrailingMargin = bar.directionalLayoutMargins.trailing
+        #endif
+        XCTAssertEqual(canvas.width - headerTrailing, expectedHeaderTrailingMargin, accuracy: 3,
                        "The header controls must keep the bar's margin, as Back does")
         XCTAssertEqual(bar.directionalLayoutMargins.leading, bar.directionalLayoutMargins.trailing, accuracy: 0.5)
         // The centered overlay hangs below the toolbar; isolate its lower

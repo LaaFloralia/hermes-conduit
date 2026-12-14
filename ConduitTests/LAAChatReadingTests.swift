@@ -11,6 +11,14 @@ import XCTest
 final class LAAChatReadingTests: XCTestCase {
     private let large = UITraitCollection(preferredContentSizeCategory: .large)
     private var scale: CGFloat { LAAReadingStyle.platformScale }
+    private func expectedPointSize(_ token: CGFloat) -> CGFloat {
+        #if targetEnvironment(macCatalyst)
+        // Mac Catalyst UIFontMetrics rounds scaled UIKit points to integer values.
+        (token * scale).rounded()
+        #else
+        token * scale
+        #endif
+    }
 
     func testBundledFacesResolveByPostScriptName() {
         XCTAssertTrue(LAAReadingStyle.fontsAvailable, "Every kit face registers")
@@ -22,7 +30,7 @@ final class LAAChatReadingTests: XCTestCase {
 
     func testBodyFaceSizeAndCascade() throws {
         let body = try XCTUnwrap(LAAReadingStyle.font(for: .body, chatScale: 1, traits: large))
-        XCTAssertEqual(body.pointSize, LAAReadingStyle.bodySizeToken * scale, accuracy: 0.01)
+        XCTAssertEqual(body.pointSize, expectedPointSize(LAAReadingStyle.bodySizeToken), accuracy: 0.01)
         XCTAssertEqual(body.familyName, LAAFontFamily.readingLatin)
         let glyphFont = CTFontCreateForString(body as CTFont, "花" as CFString, CFRange(location: 0, length: 1))
         XCTAssertEqual(CTFontCopyFamilyName(glyphFont) as String, LAAFontFamily.readingJapanese)
@@ -34,11 +42,11 @@ final class LAAChatReadingTests: XCTestCase {
 
     func testHeadingCodeAndInlineCodeTokens() throws {
         let h1 = try XCTUnwrap(LAAReadingStyle.font(for: .heading(level: 1), chatScale: 1, traits: large))
-        XCTAssertEqual(h1.pointSize, 20 * scale, accuracy: 0.01)
+        XCTAssertEqual(h1.pointSize, expectedPointSize(20), accuracy: 0.01)
         XCTAssertEqual(h1.familyName, LAAFontFamily.readingLatin)
         XCTAssertEqual(LAAReadingStyle.lineHeight(for: h1), (20 * scale * 26 / 20).rounded())
         let code = try XCTUnwrap(LAAReadingStyle.font(for: .blockCode, chatScale: 1, traits: large))
-        XCTAssertEqual(code.pointSize, 13 * scale, accuracy: 0.01)
+        XCTAssertEqual(code.pointSize, expectedPointSize(13), accuracy: 0.01)
         XCTAssertEqual(code.lineHeight + LAAReadingStyle.codeBlockLineSpacing(for: code), (13 * scale * 20 / 13).rounded(), accuracy: 0.5)
         let body = try XCTUnwrap(LAAReadingStyle.font(for: .body, chatScale: 1, traits: large))
         let inline = try XCTUnwrap(LAAReadingStyle.inlineCodeFont(for: body))
@@ -83,10 +91,20 @@ final class LAAChatReadingTests: XCTestCase {
     }
 
     func testDynamicTypeScalesTheFaceAndItsBox() throws {
+        let base = try XCTUnwrap(LAAReadingStyle.font(for: .body, chatScale: 1, traits: large))
+        #if targetEnvironment(macCatalyst)
+        // Per LAAKit (LAAReadingScale), Mac Catalyst keeps Dynamic Type factor at 1
+        // and scales reading text via chatScale.
+        let ax = try XCTUnwrap(LAAReadingStyle.font(for: .body, chatScale: 1,
+                                                    traits: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraLarge)))
+        XCTAssertEqual(ax.pointSize, base.pointSize, accuracy: 0.01)
+        let big = try XCTUnwrap(LAAReadingStyle.font(for: .body, chatScale: 1.6, traits: large))
+        XCTAssertGreaterThan(big.pointSize, base.pointSize * 1.5)
+        #else
         let big = try XCTUnwrap(LAAReadingStyle.font(for: .body, chatScale: 1,
                                                      traits: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraLarge)))
-        let base = try XCTUnwrap(LAAReadingStyle.font(for: .body, chatScale: 1, traits: large))
         XCTAssertGreaterThan(big.pointSize, base.pointSize * 1.5)
+        #endif
         XCTAssertEqual(LAAReadingStyle.lineHeight(for: big) / big.pointSize,
                        LAAReadingStyle.bodyLineToken / LAAReadingStyle.bodySizeToken, accuracy: 0.05)
     }
