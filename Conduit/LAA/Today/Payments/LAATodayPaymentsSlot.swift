@@ -20,8 +20,17 @@ import SwiftUI
     @Published var showAnnualOverview = false
 
     private let todayProvider: () -> Date
+    private var loadsStarted = 0
 
     var canCreate: Bool { true }
+
+    nonisolated static func shouldApplyLoadResponse(
+        loadID: Int,
+        latestLoadID: Int,
+        isCancelled: Bool
+    ) -> Bool {
+        !isCancelled && loadID == latestLoadID
+    }
 
     init(todayProvider: @escaping () -> Date = { Date() }) {
         self.todayProvider = todayProvider
@@ -98,12 +107,21 @@ import SwiftUI
             errorMessage = nil
             return
         }
+        loadsStarted += 1
+        let start = loadsStarted
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            if start == loadsStarted { isLoading = false }
+        }
         do {
             let path = "/v1/payments?month=\(currentMonthKey)"
             let response: LAAPaymentsListResponse = try await bridge.read(path)
+            guard Self.shouldApplyLoadResponse(
+                loadID: start,
+                latestLoadID: loadsStarted,
+                isCancelled: Task.isCancelled
+            ) else { return }
             items = response.items
             paidOverrides = response.paidOverrides
             ratesDate = response.ratesDate
@@ -111,6 +129,11 @@ import SwiftUI
         } catch is CancellationError {
             return
         } catch {
+            guard Self.shouldApplyLoadResponse(
+                loadID: start,
+                latestLoadID: loadsStarted,
+                isCancelled: Task.isCancelled
+            ) else { return }
             errorMessage = (error as? LAABridgeError)?.japaneseText ?? "定期支払いを読み込めませんでした。"
         }
     }
@@ -214,6 +237,7 @@ import SwiftUI
     }
 
     func reset() {
+        loadsStarted += 1
         items = []
         paidOverrides = [:]
         ratesDate = nil
@@ -252,14 +276,21 @@ struct LAATodayPaymentsView: View {
     @State private var editingPayment: LAARecurringPayment?
     @State private var inspectedOccurrence: LAAPaymentOccurrence?
     @State private var desktopSelectedID: String?
+    @State private var userClearedSelection = false
+    @FocusState private var listFocused: Bool
 
     private let weekdayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: LAASpace.s8), count: 7)
+
+    nonisolated static func rowScrollID(_ occurrenceID: String) -> String {
+        "laa.today.payments.row.\(occurrenceID)"
+    }
 
     nonisolated static func macCommands(
         paired: Bool,
         canCreate: Bool,
         loading: Bool,
+        modalPresented: Bool = false,
         create: @escaping () -> Void,
         reload: @escaping () -> Void
     ) -> LAAMacSectionCommands {
@@ -267,39 +298,92 @@ struct LAATodayPaymentsView: View {
             newTitle: LAACopy.Today.addPayment,
             newShortcut: "n",
             newModifiers: [.command, .shift],
-            canCreate: paired && canCreate,
+            canCreate: paired && canCreate && !modalPresented,
             create: create,
-            canReload: paired && !loading,
+            canReload: paired && !loading && !modalPresented,
             reload: reload
         )
     }
 
     var body: some View {
+        let summary = store.summary
+        let annualTotals: [LAAPaymentsYearMonthTotal] = store.showAnnualOverview ? store.annualTotals : []
+        let occurrenceIDs = summary.occurrences.map(\.id)
+        let preferredID = store.selectedDay.flatMap { summary.scheduledByDay[$0]?.first?.id }
+
         Group {
             if desktop {
                 LAAMacListDetail(listWidth: 460) {
-                    ScrollView(.vertical) {
-                        mainColumn
-                            .padding(.horizontal, LAASpacing.horizontal)
-                            .padding(.vertical, LAASpace.s16)
+                    ScrollViewReader { scrollProxy in
+                        ScrollView(.vertical) {
+                            mainColumn(summary: summary, annualTotals: annualTotals)
+                                .padding(.horizontal, LAASpacing.horizontal)
+                                .padding(.vertical, LAASpace.s16)
+                        }
+                        .onChange(of: desktopSelectedID) { _, id in
+                            guard let id else { return }
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                                scrollProxy.scrollTo(Self.rowScrollID(id))
+                            }
+                        }
                     }
                     .background(LAAColor.background)
+                    .accessibilityIdentifier("laa.today.payments.desktop.list")
+                    .focusable()
+                    .focusEffectDisabled()
+                    .focused($listFocused)
+                    .onAppear { listFocused = true }
+                    .onKeyPress(.upArrow) {
+                        stepDesktopSelection(by: -1, occurrences: summary.occurrences)
+                    }
+                    .onKeyPress(.downArrow) {
+                        stepDesktopSelection(by: 1, occurrences: summary.occurrences)
+                    }
+                    .onKeyPress(.return) {
+                        guard let next = LAATodaySubtabDesktopSelection.returnSelection(
+                            current: desktopSelectedID,
+                            preferredID: preferredID,
+                            navigableIDs: occurrenceIDs
+                        ) else { return .ignored }
+                        selectDesktopOccurrence(id: next, occurrences: summary.occurrences)
+                        return .handled
+                    }
                     .laaMacSectionCommands(Self.macCommands(
                         paired: bridge.status == .paired,
                         canCreate: store.canCreate,
                         loading: store.isLoading,
+                        modalPresented: showCreateSheet || editingPayment != nil,
                         create: { showCreateSheet = true },
                         reload: { Task { await store.refresh(bridge: bridge) } }
                     ))
                 } detail: {
-                    desktopDetailPane
+                    desktopDetailPane(summary: summary)
+                }
+                .onKeyPress(.escape) {
+                    guard desktopSelectedID != nil else { return .ignored }
+                    userClearedSelection = true
+                    desktopSelectedID = nil
+                    return .handled
                 }
             } else {
                 ScrollView(.vertical) {
-                    mainColumn
+                    mainColumn(summary: summary, annualTotals: annualTotals)
                         .padding(.vertical, LAASpace.s12)
                 }
                 .scrollIndicators(.hidden)
+            }
+        }
+        .onChange(of: occurrenceIDs, initial: true) { _, ids in
+            guard desktop else { return }
+            let reconciled = LAATodaySubtabDesktopSelection.reconcile(
+                current: desktopSelectedID,
+                availableIDs: ids,
+                preferredID: preferredID,
+                navigableIDs: ids,
+                userCleared: userClearedSelection
+            )
+            if desktopSelectedID != reconciled {
+                desktopSelectedID = reconciled
             }
         }
         .onChange(of: createID) { _, value in
@@ -331,7 +415,7 @@ struct LAATodayPaymentsView: View {
             }
             .laaSheetSize(.form)
         }
-        .sheet(item: $inspectedOccurrence) { occurrence in
+        .laaPhoneDetail(desktop: desktop, item: $inspectedOccurrence) { occurrence in
             LAATodayPaymentDetailSheet(
                 occurrence: occurrence,
                 onTogglePaid: {
@@ -358,11 +442,31 @@ struct LAATodayPaymentsView: View {
         .accessibilityIdentifier("laa.today.payments.root")
     }
 
+    private func stepDesktopSelection(by delta: Int, occurrences: [LAAPaymentOccurrence]) -> KeyPress.Result {
+        guard let next = LAATodaySubtabDesktopSelection.step(
+            current: desktopSelectedID,
+            navigableIDs: occurrences.map(\.id),
+            delta: delta
+        ) else { return .ignored }
+        selectDesktopOccurrence(id: next, occurrences: occurrences)
+        return .handled
+    }
+
+    private func selectDesktopOccurrence(id: String, occurrences: [LAAPaymentOccurrence]) {
+        userClearedSelection = false
+        desktopSelectedID = id
+        if let day = occurrences.first(where: { $0.id == id })?.day {
+            store.selectedDay = day
+        }
+    }
+
     // MARK: - Primary Column (Hero Total + Icon Calendar + Selected Day + Default Monthly List)
 
-    private var mainColumn: some View {
-        let summary = store.summary
-        return VStack(alignment: .leading, spacing: LAASpace.s16) {
+    private func mainColumn(
+        summary: LAAPaymentsMonthSummary,
+        annualTotals: [LAAPaymentsYearMonthTotal]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s16) {
             if bridge.status != .paired {
                 pairingBanner
             }
@@ -374,10 +478,10 @@ struct LAATodayPaymentsView: View {
                     .accessibilityIdentifier("laa.today.payments.error")
             }
 
-            monthHeaderAndTotals(summary: summary)
+            monthHeaderAndTotals(summary: summary, annualTotals: annualTotals)
 
             if store.showAnnualOverview {
-                annualOverviewCard
+                annualOverviewCard(months: annualTotals)
             } else {
                 iconCalendarCard(summary: summary)
                 selectedDaySection(summary: summary)
@@ -408,7 +512,10 @@ struct LAATodayPaymentsView: View {
         )
     }
 
-    private func monthHeaderAndTotals(summary: LAAPaymentsMonthSummary) -> some View {
+    private func monthHeaderAndTotals(
+        summary: LAAPaymentsMonthSummary,
+        annualTotals: [LAAPaymentsYearMonthTotal]
+    ) -> some View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
             HStack(alignment: .center, spacing: LAASpace.s8) {
                 HStack(spacing: LAASpace.s4) {
@@ -510,7 +617,7 @@ struct LAATodayPaymentsView: View {
             }
 
             // Hero summary row (mirrors screenshot: count, large total on left, upcoming/paid on right)
-            let annualSum = store.annualTotals.reduce(0) { $0 + $1.totalYen }
+            let annualSum = store.showAnnualOverview ? annualTotals.reduce(0) { $0 + $1.totalYen } : 0
             HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
                 VStack(alignment: .leading, spacing: LAASpace.s4) {
                     Text(verbatim: store.showAnnualOverview ? LAACopy.Today.annualTotal : "\(summary.itemCount) \(summary.itemCount == 1 ? "item" : "items")")
@@ -598,6 +705,7 @@ struct LAATodayPaymentsView: View {
                     }
                 }
                 if desktop, let first = cell.occurrences.first {
+                    userClearedSelection = false
                     desktopSelectedID = first.id
                 }
             } label: {
@@ -748,8 +856,7 @@ struct LAATodayPaymentsView: View {
 
     // MARK: - Annual Overview Card
 
-    private var annualOverviewCard: some View {
-        let months = store.annualTotals
+    private func annualOverviewCard(months: [LAAPaymentsYearMonthTotal]) -> some View {
         let maxTotal = max(months.map(\.totalYen).max() ?? 1, 1)
         return VStack(alignment: .leading, spacing: LAASpace.s8) {
             ForEach(months) { row in
@@ -852,6 +959,7 @@ struct LAATodayPaymentsView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(summary.occurrences) { occ in
                         paymentTicketRow(occ, highlighted: desktop && desktopSelectedID == occ.id)
+                            .id(Self.rowScrollID(occ.id))
                     }
                 }
             }
@@ -863,6 +971,7 @@ struct LAATodayPaymentsView: View {
     private func paymentTicketRow(_ occ: LAAPaymentOccurrence, highlighted: Bool) -> some View {
         Button {
             if desktop {
+                userClearedSelection = false
                 desktopSelectedID = occ.id
             } else {
                 inspectedOccurrence = occ
@@ -948,27 +1057,33 @@ struct LAATodayPaymentsView: View {
     // MARK: - Desktop Detail Column
 
     @ViewBuilder
-    private var desktopDetailPane: some View {
-        let current = store.summary.occurrences.first { $0.id == desktopSelectedID }
-            ?? store.selectedDay.flatMap { store.summary.scheduledByDay[$0]?.first }
-            ?? store.summary.occurrences.first
+    private func desktopDetailPane(summary: LAAPaymentsMonthSummary) -> some View {
+        let current = desktopSelectedID.flatMap { id in summary.occurrences.first { $0.id == id } }
         if let occ = current {
-            LAATodayPaymentDetailContent(
-                occurrence: occ,
-                onTogglePaid: {
-                    Task { await store.togglePaid(occurrence: occ, bridge: bridge) }
-                },
-                onEdit: {
-                    editingPayment = occ.payment
-                },
-                onDelete: occ.payment.editable ? {
-                    Task {
-                        let ok = await store.deletePayment(id: occ.payment.id, bridge: bridge)
-                        if ok { desktopSelectedID = nil }
-                    }
-                } : nil
-            )
-            .padding(LAASpace.s24)
+            ScrollView(.vertical) {
+                LAATodayPaymentDetailContent(
+                    occurrence: occ,
+                    onTogglePaid: {
+                        Task { await store.togglePaid(occurrence: occ, bridge: bridge) }
+                    },
+                    onEdit: {
+                        editingPayment = occ.payment
+                    },
+                    onDelete: occ.payment.editable ? {
+                        Task {
+                            let ok = await store.deletePayment(id: occ.payment.id, bridge: bridge)
+                            if ok {
+                                userClearedSelection = false
+                                desktopSelectedID = nil
+                            }
+                        }
+                    } : nil
+                )
+                .frame(maxWidth: LAADesktopMetrics.documentWidth, alignment: .leading)
+                .padding(LAASpace.s24)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .id(occ.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(LAAColor.background)
         } else {
@@ -977,6 +1092,7 @@ struct LAATodayPaymentsView: View {
                 title: LAACopy.Today.sectionPayments,
                 message: "左のカレンダーまたは一覧から定期支払いを選ぶと詳細を表示します。"
             )
+            .background(LAAColor.background)
         }
     }
 }

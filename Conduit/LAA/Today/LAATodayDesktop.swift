@@ -780,6 +780,64 @@ enum LAATodayDesktopSelection {
     }
 }
 
+/// Pure selection reconciliation and keyboard-navigation logic shared by Mac
+/// Plan › Payments, Routine, and Goals split views so every sub-tab honours
+/// Escape, keeps row highlights in sync with the detail pane, and steps
+/// cleanly with ↑/↓/Return.
+enum LAATodaySubtabDesktopSelection {
+    /// Reconciles the current desktop selection against loaded items.
+    /// Keeps `current` if it still exists in `availableIDs`; keeps `nil` after
+    /// an explicit Escape/Close (`userCleared == true`); otherwise selects
+    /// `preferredID` when present or falls back to the first navigable/available item.
+    static func reconcile(
+        current: String?,
+        availableIDs: [String],
+        preferredID: String? = nil,
+        navigableIDs: [String]? = nil,
+        userCleared: Bool
+    ) -> String? {
+        if let current, availableIDs.contains(current) { return current }
+        guard !userCleared else { return nil }
+        if let preferredID, availableIDs.contains(preferredID) { return preferredID }
+        let ordered = navigableIDs ?? availableIDs
+        return ordered.first ?? availableIDs.first
+    }
+
+    /// Steps through deduplicated `navigableIDs` for ↑ (`delta: -1`) or ↓ (`delta: 1`).
+    static func step(current: String?, navigableIDs: [String], delta: Int) -> String? {
+        let unique = deduplicated(navigableIDs)
+        guard !unique.isEmpty else { return nil }
+        let index = current.flatMap { unique.firstIndex(of: $0) }
+        guard let next = LAAWorkDesktopList.next(current: index, count: unique.count, delta: delta) else {
+            return nil
+        }
+        return unique[next]
+    }
+
+    /// Re-opens the preferred or first visible item on Return after Escape,
+    /// leaving an existing selection unchanged.
+    static func returnSelection(
+        current: String?,
+        preferredID: String? = nil,
+        navigableIDs: [String]
+    ) -> String? {
+        guard current == nil else { return nil }
+        let unique = deduplicated(navigableIDs)
+        if let preferredID, unique.contains(preferredID) { return preferredID }
+        return unique.first
+    }
+
+    static func deduplicated(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        result.reserveCapacity(ids.count)
+        for id in ids where seen.insert(id).inserted {
+            result.append(id)
+        }
+        return result
+    }
+}
+
 /// Pure layout and event-bucketing calculations for the Mac Today month grid.
 /// Keeps the 7-column grid filling the detail pane at every desktop window size
 /// instead of clamping it to prose reading width.

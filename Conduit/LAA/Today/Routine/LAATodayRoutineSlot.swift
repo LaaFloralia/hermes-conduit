@@ -19,8 +19,20 @@ import SwiftUI
     @Published var filter: LAATodayRoutineFilter = .active
 
     private let todayProvider: () -> Date
+    private var loadsStarted = 0
+    private var tagRefreshTask: Task<Void, Never>?
 
     var canCreate: Bool { true }
+
+    nonisolated static func shouldApplyLoadResponse(
+        loadID: Int,
+        latestLoadID: Int,
+        requestedTagID: String,
+        currentTagID: String,
+        isCancelled: Bool
+    ) -> Bool {
+        !isCancelled && loadID == latestLoadID && requestedTagID == currentTagID
+    }
 
     init(todayProvider: @escaping () -> Date = { LAATodayClock.now() }) {
         self.todayProvider = todayProvider
@@ -82,7 +94,10 @@ import SwiftUI
         if let current = tags.first(where: { $0.id == tagID }) {
             scheduleLabel = current.name
         }
-        Task { await refresh(bridge: bridge) }
+        tagRefreshTask?.cancel()
+        tagRefreshTask = Task { [weak self] in
+            await self?.refresh(bridge: bridge)
+        }
     }
 
     func refresh(bridge: LAABridgeSession) async {
@@ -90,16 +105,35 @@ import SwiftUI
             errorMessage = nil
             return
         }
+        loadsStarted += 1
+        let start = loadsStarted
+        let requestedTagID = activeTagID
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            if start == loadsStarted { isLoading = false }
+        }
         do {
             let path = "/v1/owner-routines?date=\(todayISO)&\(encodedTagQuery())"
             let response: LAAOwnerRoutineListResponse = try await bridge.read(path)
+            guard Self.shouldApplyLoadResponse(
+                loadID: start,
+                latestLoadID: loadsStarted,
+                requestedTagID: requestedTagID,
+                currentTagID: activeTagID,
+                isCancelled: Task.isCancelled
+            ) else { return }
             applyResponse(response)
         } catch is CancellationError {
             return
         } catch {
+            guard Self.shouldApplyLoadResponse(
+                loadID: start,
+                latestLoadID: loadsStarted,
+                requestedTagID: requestedTagID,
+                currentTagID: activeTagID,
+                isCancelled: Task.isCancelled
+            ) else { return }
             errorMessage = (error as? LAABridgeError)?.japaneseText ?? "ルーティンを読み込めませんでした。"
         }
     }
@@ -265,6 +299,9 @@ import SwiftUI
     }
 
     func reset() {
+        tagRefreshTask?.cancel()
+        tagRefreshTask = nil
+        loadsStarted += 1
         items = []
         checkedIDs = []
         isLoading = false
@@ -292,6 +329,8 @@ struct LAATodayRoutineView: View {
     let onConnect: () -> Void
 
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.laaPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -303,6 +342,8 @@ struct LAATodayRoutineView: View {
     @State private var editingItem: LAAOwnerRoutineItem?
     @State private var inspectedItem: LAAOwnerRoutineItem?
     @State private var desktopSelectedID: String?
+    @State private var userClearedSelection = false
+    @FocusState private var listFocused: Bool
     @State private var showNewTagSheet = false
     @State private var renamingTag: LAAOwnerRoutineTag?
     @State private var measuredWidth: CGFloat = 0
@@ -310,18 +351,27 @@ struct LAATodayRoutineView: View {
 
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
-    private var effectiveSelectedID: String? {
-        guard desktop else { return nil }
-        if let desktopSelectedID, store.visibleItems.contains(where: { $0.id == desktopSelectedID }) {
-            return desktopSelectedID
-        }
-        return store.visibleItems.first?.id
+    nonisolated static func flexibleScrollID(_ id: String) -> String {
+        "laa.today.routine.flexible.\(id)"
+    }
+
+    nonisolated static func navigableRoutineIDs(timedIDs: [String], flexibleIDs: [String]) -> [String] {
+        LAATodaySubtabDesktopSelection.deduplicated(timedIDs + flexibleIDs)
+    }
+
+    nonisolated static func shouldTickTimeline(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool
+    ) -> Bool {
+        LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: isOnScreen, desktop: desktop)
     }
 
     nonisolated static func macCommands(
         paired: Bool,
         canCreate: Bool,
         loading: Bool,
+        modalPresented: Bool = false,
         create: @escaping () -> Void,
         reload: @escaping () -> Void
     ) -> LAAMacSectionCommands {
@@ -329,29 +379,71 @@ struct LAATodayRoutineView: View {
             newTitle: LAACopy.Today.addRoutine,
             newShortcut: "n",
             newModifiers: [.command, .shift],
-            canCreate: paired && canCreate,
+            canCreate: paired && canCreate && !modalPresented,
             create: create,
-            canReload: paired && !loading,
+            canReload: paired && !loading && !modalPresented,
             reload: reload
         )
     }
 
     var body: some View {
+        let metrics = LAATodayTimelineMetrics(desktop: desktop, scaledMinBlockHeight: scaledMinBlockHeight)
+        let canvasW = metrics.canvasWidth(for: measuredWidth)
+        let plan = LAATodayRoutineEngine.timelinePlan(
+            items: store.visibleItems,
+            maxColumns: metrics.maxColumns,
+            canvasWidth: Double(canvasW),
+            minBlockHeight: Double(metrics.minBlockHeight),
+            minBlockWidth: Double(metrics.minBlockWidth),
+            basePointsPerHour: Double(metrics.basePointsPerHour),
+            columnGap: Double(metrics.columnGap),
+            rowGap: Double(metrics.rowGap),
+            blockVerticalInset: Double(metrics.blockVerticalInset),
+            topInset: Double(metrics.topInset),
+            bottomInset: Double(metrics.bottomInset)
+        )
+        let navigableIDs = Self.navigableRoutineIDs(
+            timedIDs: plan.timed.map(\.id),
+            flexibleIDs: plan.flexible.map(\.id)
+        )
+        let availableIDs = store.visibleItems.map(\.id)
+
         Group {
             if desktop {
                 GeometryReader { proxy in
                     let primaryWidth = LAATodayDesktopView.timelineColumnWidth(available: proxy.size.width)
                     HStack(spacing: 0) {
-                        routineTimelinePane
+                        routineTimelinePane(plan: plan, metrics: metrics, canvasW: canvasW)
                             .padding(.horizontal, LAASpacing.horizontal)
                             .padding(.top, LAASpace.s4)
                             .frame(width: primaryWidth)
                             .frame(maxHeight: .infinity, alignment: .topLeading)
                             .background(LAAColor.background)
+                            .accessibilityIdentifier("laa.today.routine.desktop.list")
+                            .focusable()
+                            .focusEffectDisabled()
+                            .focused($listFocused)
+                            .onAppear { listFocused = true }
+                            .onKeyPress(.upArrow) {
+                                stepDesktopSelection(by: -1, navigableIDs: navigableIDs)
+                            }
+                            .onKeyPress(.downArrow) {
+                                stepDesktopSelection(by: 1, navigableIDs: navigableIDs)
+                            }
+                            .onKeyPress(.return) {
+                                guard let next = LAATodaySubtabDesktopSelection.returnSelection(
+                                    current: desktopSelectedID,
+                                    navigableIDs: navigableIDs
+                                ) else { return .ignored }
+                                userClearedSelection = false
+                                desktopSelectedID = next
+                                return .handled
+                            }
                             .laaMacSectionCommands(Self.macCommands(
                                 paired: bridge.status == .paired,
                                 canCreate: store.canCreate,
                                 loading: store.isLoading,
+                                modalPresented: showCreateSheet || editingItem != nil || showNewTagSheet || renamingTag != nil,
                                 create: { showCreateSheet = true },
                                 reload: { Task { await store.refresh(bridge: bridge) } }
                             ))
@@ -366,8 +458,14 @@ struct LAATodayRoutineView: View {
                             .background(LAAColor.background)
                     }
                 }
+                .onKeyPress(.escape) {
+                    guard desktopSelectedID != nil else { return .ignored }
+                    userClearedSelection = true
+                    desktopSelectedID = nil
+                    return .handled
+                }
             } else {
-                routineTimelinePane
+                routineTimelinePane(plan: plan, metrics: metrics, canvasW: canvasW)
             }
         }
         .onAppear {
@@ -375,10 +473,23 @@ struct LAATodayRoutineView: View {
             if desktopSelectedID == nil {
                 let args = ProcessInfo.processInfo.arguments
                 if let idx = args.firstIndex(of: "-laa-today-selected"), args.indices.contains(idx + 1) {
+                    userClearedSelection = false
                     desktopSelectedID = args[idx + 1]
                 }
             }
             #endif
+        }
+        .onChange(of: navigableIDs, initial: true) { _, ids in
+            guard desktop else { return }
+            let reconciled = LAATodaySubtabDesktopSelection.reconcile(
+                current: desktopSelectedID,
+                availableIDs: availableIDs,
+                navigableIDs: ids,
+                userCleared: userClearedSelection
+            )
+            if desktopSelectedID != reconciled {
+                desktopSelectedID = reconciled
+            }
         }
         .onChange(of: createID) { _, value in
             guard value > 0 else { return }
@@ -409,7 +520,7 @@ struct LAATodayRoutineView: View {
             }
             .laaSheetSize(.form)
         }
-        .sheet(item: $inspectedItem) { item in
+        .laaPhoneDetail(desktop: desktop, item: $inspectedItem) { item in
             LAATodayRoutineDetailSheet(
                 item: item,
                 tagName: store.activeTag?.name ?? store.scheduleLabel,
@@ -456,26 +567,25 @@ struct LAATodayRoutineView: View {
         .accessibilityIdentifier("laa.today.routine.root")
     }
 
+    private func stepDesktopSelection(by delta: Int, navigableIDs: [String]) -> KeyPress.Result {
+        guard let next = LAATodaySubtabDesktopSelection.step(
+            current: desktopSelectedID,
+            navigableIDs: navigableIDs,
+            delta: delta
+        ) else { return .ignored }
+        userClearedSelection = false
+        desktopSelectedID = next
+        return .handled
+    }
+
     // MARK: - Tag Header + Schedule-'D' Vertical Timeline Pane
 
-    private var routineTimelinePane: some View {
-        let metrics = LAATodayTimelineMetrics(desktop: desktop, scaledMinBlockHeight: scaledMinBlockHeight)
-        let canvasW = metrics.canvasWidth(for: measuredWidth)
-        let plan = LAATodayRoutineEngine.timelinePlan(
-            items: store.visibleItems,
-            maxColumns: metrics.maxColumns,
-            canvasWidth: Double(canvasW),
-            minBlockHeight: Double(metrics.minBlockHeight),
-            minBlockWidth: Double(metrics.minBlockWidth),
-            basePointsPerHour: Double(metrics.basePointsPerHour),
-            columnGap: Double(metrics.columnGap),
-            rowGap: Double(metrics.rowGap),
-            blockVerticalInset: Double(metrics.blockVerticalInset),
-            topInset: Double(metrics.topInset),
-            bottomInset: Double(metrics.bottomInset)
-        )
-
-        return VStack(alignment: .leading, spacing: LAASpace.s8) {
+    private func routineTimelinePane(
+        plan: LAATodayRoutineTimelinePlan,
+        metrics: LAATodayTimelineMetrics,
+        canvasW: CGFloat
+    ) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
             if bridge.status != .paired {
                 pairingBanner
             }
@@ -519,6 +629,19 @@ struct LAATodayRoutineView: View {
                 .onChange(of: store.activeTagID) { _, _ in
                     let target = LAATodayRoutineEngine.defaultScrollHour(items: store.visibleItems, now: LAATodayClock.now())
                     proxy.scrollTo("routine-hour-\(target)", anchor: .top)
+                }
+                .onChange(of: desktopSelectedID) { _, id in
+                    guard desktop, let id else { return }
+                    if let timed = plan.timed.first(where: { $0.id == id }) {
+                        let hour = max(0, min(23, Int(timed.startMinutes / 60)))
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                            proxy.scrollTo("routine-hour-\(hour)", anchor: .center)
+                        }
+                    } else if plan.flexible.contains(where: { $0.id == id }) {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                            proxy.scrollTo(Self.flexibleScrollID(id))
+                        }
+                    }
                 }
             }
         }
@@ -712,6 +835,7 @@ struct LAATodayRoutineView: View {
 
             ForEach(items) { item in
                 anytimeRow(item, metrics: metrics)
+                    .id(Self.flexibleScrollID(item.id))
             }
         }
         .padding(.top, LAASpace.s12 * scale)
@@ -722,7 +846,7 @@ struct LAATodayRoutineView: View {
     private func anytimeRow(_ item: LAAOwnerRoutineItem, metrics: LAATodayTimelineMetrics) -> some View {
         let scale = metrics.platformScale
         let status = item.parsedStatus
-        let isSelected = desktop && effectiveSelectedID == item.id
+        let isSelected = desktop && desktopSelectedID == item.id
         let blockPalette = LAATodayCalendarPalette.routinePalette(for: item.period, palette: palette)
         let barColor: Color = status == .paused ? LAAColor.separator : blockPalette.bar
         let isGoalLinked = !(item.goalId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
@@ -730,7 +854,12 @@ struct LAATodayRoutineView: View {
         let cardShape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
 
         return Button {
-            if desktop { desktopSelectedID = item.id } else { inspectedItem = item }
+            if desktop {
+                userClearedSelection = false
+                desktopSelectedID = item.id
+            } else {
+                inspectedItem = item
+            }
         } label: {
             HStack(alignment: .center, spacing: LAASpace.s12 * scale) {
                 if status == .draft {
@@ -808,44 +937,67 @@ struct LAATodayRoutineView: View {
 
     // MARK: - SPEC.md D 24-Hour Vertical Timeline Grid + Live 'Now' Line
 
+    @ViewBuilder
     private func timelineGrid(plan: LAATodayRoutineTimelinePlan, metrics: LAATodayTimelineMetrics, canvasWidth: CGFloat) -> some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            let nowDate = LAATodayClock.now(fallback: context.date)
-            let nowMins = LAATodayRoutineEngine.nowMinutes(now: nowDate)
-
-            ZStack(alignment: .topLeading) {
-                LAATodayTimelineScrollAnchors(scale: plan.scale, prefix: "routine-hour-")
-
-                LAATodayTimelineAxisLayer(
-                    scale: plan.scale,
+        if Self.shouldTickTimeline(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: desktop) {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                timelineGridCanvas(
+                    plan: plan,
                     metrics: metrics,
                     canvasWidth: canvasWidth,
-                    nowMinutes: nowMins
-                )
-
-                ForEach(plan.timed) { placed in
-                    let hFrame = placed.horizontalFrame(canvasWidth: Double(canvasWidth), columnGap: Double(metrics.columnGap))
-                    let blockWidth = CGFloat(hFrame.width)
-                    let blockHeight = CGFloat(placed.height)
-                    timelineRoutineBlock(
-                        placed,
-                        blockWidth: blockWidth,
-                        blockHeight: blockHeight,
-                        nowMinutes: nowMins,
-                        metrics: metrics
-                    )
-                    .offset(x: metrics.canvasOriginX + CGFloat(hFrame.x), y: CGFloat(placed.y))
-                }
-
-                LAATodayTimelineNowOverlay(
-                    scale: plan.scale,
-                    metrics: metrics,
-                    nowMinutes: nowMins
+                    nowDate: LAATodayClock.now(fallback: context.date)
                 )
             }
-            .frame(width: metrics.canvasOriginX + canvasWidth, height: CGFloat(plan.scale.totalHeight), alignment: .topLeading)
-            .accessibilityIdentifier("laa.today.routine.timeline")
+        } else {
+            timelineGridCanvas(
+                plan: plan,
+                metrics: metrics,
+                canvasWidth: canvasWidth,
+                nowDate: LAATodayClock.now()
+            )
         }
+    }
+
+    private func timelineGridCanvas(
+        plan: LAATodayRoutineTimelinePlan,
+        metrics: LAATodayTimelineMetrics,
+        canvasWidth: CGFloat,
+        nowDate: Date
+    ) -> some View {
+        let nowMins = LAATodayRoutineEngine.nowMinutes(now: nowDate)
+
+        return ZStack(alignment: .topLeading) {
+            LAATodayTimelineScrollAnchors(scale: plan.scale, prefix: "routine-hour-")
+
+            LAATodayTimelineAxisLayer(
+                scale: plan.scale,
+                metrics: metrics,
+                canvasWidth: canvasWidth,
+                nowMinutes: nowMins
+            )
+
+            ForEach(plan.timed) { placed in
+                let hFrame = placed.horizontalFrame(canvasWidth: Double(canvasWidth), columnGap: Double(metrics.columnGap))
+                let blockWidth = CGFloat(hFrame.width)
+                let blockHeight = CGFloat(placed.height)
+                timelineRoutineBlock(
+                    placed,
+                    blockWidth: blockWidth,
+                    blockHeight: blockHeight,
+                    nowMinutes: nowMins,
+                    metrics: metrics
+                )
+                .offset(x: metrics.canvasOriginX + CGFloat(hFrame.x), y: CGFloat(placed.y))
+            }
+
+            LAATodayTimelineNowOverlay(
+                scale: plan.scale,
+                metrics: metrics,
+                nowMinutes: nowMins
+            )
+        }
+        .frame(width: metrics.canvasOriginX + canvasWidth, height: CGFloat(plan.scale.totalHeight), alignment: .topLeading)
+        .accessibilityIdentifier("laa.today.routine.timeline")
     }
 
     private func timelineRoutineBlock(
@@ -857,7 +1009,7 @@ struct LAATodayRoutineView: View {
     ) -> some View {
         let item = placed.item
         let status = item.parsedStatus
-        let isSelected = desktop && effectiveSelectedID == item.id
+        let isSelected = desktop && desktopSelectedID == item.id
         let isGoalLinked = !(item.goalId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let blockPalette = LAATodayCalendarPalette.routinePalette(for: item.period, palette: palette)
         // Checkboxes removed from Plan › Routine (owner, 2026-12-07).
@@ -878,6 +1030,7 @@ struct LAATodayRoutineView: View {
             accessibilityIdentifier: "laa.today.routine.item.\(item.id)",
             onSelect: {
                 if desktop {
+                    userClearedSelection = false
                     desktopSelectedID = item.id
                 } else {
                     inspectedItem = item
@@ -929,27 +1082,35 @@ struct LAATodayRoutineView: View {
 
     @ViewBuilder
     private var desktopDetailPane: some View {
-        let current = store.items.first { $0.id == effectiveSelectedID } ?? store.visibleItems.first
+        let current = desktopSelectedID.flatMap { id in store.items.first { $0.id == id } }
         if let item = current {
-            LAATodayRoutineDetailContent(
-                item: item,
-                tagName: store.activeTag?.name ?? store.scheduleLabel,
-                isWeekdayCanonical: store.activeTagID == LAAOwnerRoutineTag.weekdayID,
-                isChecked: store.checkedIDs.contains(item.id),
-                onToggleCheck: {
-                    Task { await store.toggleCheck(id: item.id, bridge: bridge) }
-                },
-                onEdit: {
-                    editingItem = item
-                },
-                onDelete: {
-                    Task {
-                        let ok = await store.deleteItem(id: item.id, bridge: bridge)
-                        if ok { desktopSelectedID = nil }
+            ScrollView(.vertical) {
+                LAATodayRoutineDetailContent(
+                    item: item,
+                    tagName: store.activeTag?.name ?? store.scheduleLabel,
+                    isWeekdayCanonical: store.activeTagID == LAAOwnerRoutineTag.weekdayID,
+                    isChecked: store.checkedIDs.contains(item.id),
+                    onToggleCheck: {
+                        Task { await store.toggleCheck(id: item.id, bridge: bridge) }
+                    },
+                    onEdit: {
+                        editingItem = item
+                    },
+                    onDelete: {
+                        Task {
+                            let ok = await store.deleteItem(id: item.id, bridge: bridge)
+                            if ok {
+                                userClearedSelection = false
+                                desktopSelectedID = nil
+                            }
+                        }
                     }
-                }
-            )
-            .padding(LAASpace.s24)
+                )
+                .frame(maxWidth: LAADesktopMetrics.documentWidth, alignment: .leading)
+                .padding(LAASpace.s24)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .id(item.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(LAAColor.background)
         } else {
@@ -958,6 +1119,7 @@ struct LAATodayRoutineView: View {
                 title: LAACopy.Today.sectionRoutine,
                 message: "左のタイムラインからルーティンを選ぶと詳細と編集項目を表示します。"
             )
+            .background(LAAColor.background)
         }
     }
 }

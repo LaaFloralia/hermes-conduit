@@ -350,11 +350,58 @@ struct LAATodayGoalsView: View {
 
     @State private var selectedPhoneGoal: LAATodayGoal?
     @State private var selectedDesktopGoalID: String?
+    @State private var userClearedSelection = false
+    @FocusState private var listFocused: Bool
     @State private var showCreateSheet = false
     @State private var editingGoal: LAATodayGoal?
     @State private var showProfitTargetSheet = false
     @State private var doneExpanded = false
     @State private var isJumpBarPinned = false
+
+    nonisolated static func rowScrollID(_ goalID: String) -> String {
+        "laa.today.goals.row.\(goalID)"
+    }
+
+    nonisolated static func navigableGoalIDs(
+        for layout: LAATodayGoalsTimelineLayout.Result,
+        doneExpanded: Bool
+    ) -> [String] {
+        var ids: [String] = []
+        ids.reserveCapacity(
+            layout.overdue.count + layout.anytime.count + (doneExpanded ? layout.done.count : 0)
+            + layout.bands.reduce(0) { $0 + $1.goalCount }
+        )
+        for row in layout.overdue { ids.append(row.id) }
+        for section in layout.bands {
+            for item in section.rows {
+                if case .goal(let row) = item { ids.append(row.id) }
+            }
+        }
+        for row in layout.anytime { ids.append(row.id) }
+        if doneExpanded {
+            for row in layout.done { ids.append(row.id) }
+        }
+        return LAATodaySubtabDesktopSelection.deduplicated(ids)
+    }
+
+    nonisolated static func macCommands(
+        paired: Bool,
+        canCreate: Bool,
+        loading: Bool,
+        modalPresented: Bool = false,
+        create: @escaping () -> Void,
+        reload: @escaping () -> Void
+    ) -> LAAMacSectionCommands {
+        LAAMacSectionCommands(
+            newTitle: LAACopy.Today.addGoal,
+            newShortcut: "n",
+            newModifiers: [.command, .shift],
+            canCreate: canCreate && !modalPresented,
+            create: create,
+            canReload: paired && !loading && !modalPresented,
+            reload: reload
+        )
+    }
 
     private var scale: CGFloat {
         desktop ? LAAType.platformScale : 1
@@ -395,22 +442,17 @@ struct LAATodayGoalsView: View {
         Dictionary(uniqueKeysWithValues: store.visibleGoals.map { ($0.id, $0) })
     }
 
-    private var timeline: LAATodayGoalsTimelineLayout.Result {
-        LAATodayGoalsTimelineLayout.layout(
+    var body: some View {
+        let visible = store.visibleGoals
+        let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
+        let currentTimeline = LAATodayGoalsTimelineLayout.layout(
             today: todayISO,
-            goals: store.visibleGoals.map(\.timelineInput),
+            goals: visible.map(\.timelineInput),
             metrics: desktop ? .mac : .phone
         )
-    }
-
-    private var selectedDesktopGoal: LAATodayGoal? {
-        guard let id = selectedDesktopGoalID else { return nil }
-        return goalsByID[id]
-    }
-
-    var body: some View {
-        let currentTimeline = timeline
-        let selectableIDs = currentTimeline.orderedGoalIDs
+        let availableIDs = currentTimeline.orderedGoalIDs
+        let navigableIDs = Self.navigableGoalIDs(for: currentTimeline, doneExpanded: doneExpanded)
+        let selectedGoal = selectedDesktopGoalID.flatMap { byID[$0] }
 
         Group {
             if desktop {
@@ -419,28 +461,60 @@ struct LAATodayGoalsView: View {
                         .padding(.horizontal, LAASpace.s16)
                         .padding(.top, LAASpace.s12)
                         .background(LAAColor.background)
-                        .laaMacSectionCommands(LAAMacSectionCommands(
-                            newTitle: LAACopy.Today.addGoal,
-                            newShortcut: "n",
-                            newModifiers: [.command, .shift],
+                        .accessibilityIdentifier("laa.today.goals.desktop.list")
+                        .focusable()
+                        .focusEffectDisabled()
+                        .focused($listFocused)
+                        .onAppear { listFocused = true }
+                        .onKeyPress(.upArrow) {
+                            stepDesktopSelection(by: -1, navigableIDs: navigableIDs)
+                        }
+                        .onKeyPress(.downArrow) {
+                            stepDesktopSelection(by: 1, navigableIDs: navigableIDs)
+                        }
+                        .onKeyPress(.return) {
+                            guard let next = LAATodaySubtabDesktopSelection.returnSelection(
+                                current: selectedDesktopGoalID,
+                                navigableIDs: navigableIDs
+                            ) else { return .ignored }
+                            userClearedSelection = false
+                            selectedDesktopGoalID = next
+                            return .handled
+                        }
+                        .laaMacSectionCommands(Self.macCommands(
+                            paired: bridge.status == .paired,
                             canCreate: store.canCreate,
+                            loading: store.loading,
+                            modalPresented: showCreateSheet || editingGoal != nil || showProfitTargetSheet,
                             create: { showCreateSheet = true },
-                            canReload: bridge.status == .paired && !store.loading,
                             reload: { Task { await store.load(bridge) } }
                         ))
                 } detail: {
-                    if let goal = selectedDesktopGoal {
+                    if let goal = selectedGoal {
                         LAATodayGoalDetailView(
                             goal: goal,
                             store: store,
                             onEdit: { editingGoal = goal },
-                            onDeleted: { selectedDesktopGoalID = nil },
-                            onClose: { selectedDesktopGoalID = nil }
+                            onDeleted: {
+                                userClearedSelection = false
+                                selectedDesktopGoalID = nil
+                            },
+                            onClose: {
+                                userClearedSelection = true
+                                selectedDesktopGoalID = nil
+                            }
                         )
                         .id(goal.id)
                     } else {
                         LAAMacEmptyDetail(symbol: "target", title: LAATodayGoalsCopy.chooseGoal)
+                            .background(LAAColor.background)
                     }
+                }
+                .onKeyPress(.escape) {
+                    guard selectedDesktopGoalID != nil else { return .ignored }
+                    userClearedSelection = true
+                    selectedDesktopGoalID = nil
+                    return .handled
                 }
             } else {
                 listShell(currentTimeline)
@@ -455,10 +529,17 @@ struct LAATodayGoalsView: View {
             onCreateConsumed()
             if store.canCreate { showCreateSheet = true }
         }
-        .onChange(of: selectableIDs, initial: true) { _, ids in
+        .onChange(of: availableIDs, initial: true) { _, ids in
             guard desktop else { return }
-            if let current = selectedDesktopGoalID, ids.contains(current) { return }
-            selectedDesktopGoalID = ids.first
+            let reconciled = LAATodaySubtabDesktopSelection.reconcile(
+                current: selectedDesktopGoalID,
+                availableIDs: ids,
+                navigableIDs: navigableIDs,
+                userCleared: userClearedSelection
+            )
+            if selectedDesktopGoalID != reconciled {
+                selectedDesktopGoalID = reconciled
+            }
         }
         .laaPhoneDetail(desktop: desktop, item: $selectedPhoneGoal) { goal in
             NavigationStack {
@@ -592,7 +673,24 @@ struct LAATodayGoalsView: View {
             }
             .coordinateSpace(name: "laa.today.goals.scroll")
             .refreshable { await store.load(bridge) }
+            .onChange(of: selectedDesktopGoalID) { _, id in
+                guard desktop, let id else { return }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                    scrollProxy.scrollTo(Self.rowScrollID(id))
+                }
+            }
         }
+    }
+
+    private func stepDesktopSelection(by delta: Int, navigableIDs: [String]) -> KeyPress.Result {
+        guard let next = LAATodaySubtabDesktopSelection.step(
+            current: selectedDesktopGoalID,
+            navigableIDs: navigableIDs,
+            delta: delta
+        ) else { return .ignored }
+        userClearedSelection = false
+        selectedDesktopGoalID = next
+        return .handled
     }
 
     private var emptyState: some View {
@@ -1033,6 +1131,7 @@ struct LAATodayGoalsView: View {
             .contentShape(cardShape)
         }
         .buttonStyle(.plain)
+        .id(Self.rowScrollID(row.id))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityLabel(goalAccessibilityLabel(row))
         .accessibilityIdentifier("laa.today.goal.\(row.id)")
@@ -1171,6 +1270,7 @@ struct LAATodayGoalsView: View {
             .contentShape(cardShape)
         }
         .buttonStyle(.plain)
+        .id(Self.rowScrollID(row.id))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityLabel(goalAccessibilityLabel(row))
         .accessibilityIdentifier("laa.today.goal.\(row.id)")
@@ -1179,6 +1279,7 @@ struct LAATodayGoalsView: View {
     private func openGoal(id: String) {
         guard let goal = goalsByID[id] else { return }
         if desktop {
+            userClearedSelection = false
             selectedDesktopGoalID = goal.id
         } else {
             selectedPhoneGoal = goal

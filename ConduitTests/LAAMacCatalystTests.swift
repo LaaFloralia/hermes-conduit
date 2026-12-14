@@ -1384,5 +1384,196 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(LAAWorkReviewer.minimumTapHeight(compact: true), 44)
         #endif
     }
+
+    func testPlanSubtabDesktopSelectionReconcilesEscapePreferredAndStepping() {
+        // Initial load prefers the selected day's first occurrence when present.
+        XCTAssertEqual(
+            LAATodaySubtabDesktopSelection.reconcile(
+                current: nil,
+                availableIDs: ["p1", "p2", "p3"],
+                preferredID: "p2",
+                navigableIDs: ["p1", "p2", "p3"],
+                userCleared: false
+            ),
+            "p2"
+        )
+        // Falls back to first navigable item when preferredID is absent.
+        XCTAssertEqual(
+            LAATodaySubtabDesktopSelection.reconcile(
+                current: nil,
+                availableIDs: ["p1", "p2"],
+                preferredID: "missing",
+                navigableIDs: ["p1", "p2"],
+                userCleared: false
+            ),
+            "p1"
+        )
+        // Explicit Escape/Close stays cleared across subsequent refreshes.
+        XCTAssertNil(
+            LAATodaySubtabDesktopSelection.reconcile(
+                current: nil,
+                availableIDs: ["p1", "p2"],
+                preferredID: "p1",
+                navigableIDs: ["p1", "p2"],
+                userCleared: true
+            )
+        )
+        // Keeps a valid selection even when hidden inside a collapsed Done section.
+        XCTAssertEqual(
+            LAATodaySubtabDesktopSelection.reconcile(
+                current: "g_done",
+                availableIDs: ["g1", "g_done"],
+                navigableIDs: ["g1"],
+                userCleared: false
+            ),
+            "g_done"
+        )
+        // Deleted selection advances to the first navigable item, or nil when empty.
+        XCTAssertEqual(
+            LAATodaySubtabDesktopSelection.reconcile(
+                current: "p_deleted",
+                availableIDs: ["p2", "p3"],
+                navigableIDs: ["p2", "p3"],
+                userCleared: false
+            ),
+            "p2"
+        )
+        XCTAssertNil(
+            LAATodaySubtabDesktopSelection.reconcile(
+                current: "p_last",
+                availableIDs: [],
+                navigableIDs: [],
+                userCleared: false
+            )
+        )
+        // Arrow stepping deduplicates, starts cleanly from nil, and clamps at bounds.
+        XCTAssertEqual(LAATodaySubtabDesktopSelection.step(current: nil, navigableIDs: ["a", "a", "b", "c"], delta: 1), "a")
+        XCTAssertEqual(LAATodaySubtabDesktopSelection.step(current: nil, navigableIDs: ["a", "b", "c"], delta: -1), "c")
+        XCTAssertEqual(LAATodaySubtabDesktopSelection.step(current: "a", navigableIDs: ["a", "a", "b", "c"], delta: 1), "b")
+        XCTAssertEqual(LAATodaySubtabDesktopSelection.step(current: "a", navigableIDs: ["a", "b"], delta: -1), "a")
+        XCTAssertEqual(LAATodaySubtabDesktopSelection.step(current: "c", navigableIDs: ["a", "b", "c"], delta: 1), "c")
+        XCTAssertNil(LAATodaySubtabDesktopSelection.step(current: nil, navigableIDs: [], delta: 1))
+        // Return re-opens preferred or first item after Escape and is a no-op when already selected.
+        XCTAssertEqual(
+            LAATodaySubtabDesktopSelection.returnSelection(current: nil, preferredID: "b", navigableIDs: ["a", "b"]),
+            "b"
+        )
+        XCTAssertEqual(
+            LAATodaySubtabDesktopSelection.returnSelection(current: nil, preferredID: nil, navigableIDs: ["a", "b"]),
+            "a"
+        )
+        XCTAssertNil(
+            LAATodaySubtabDesktopSelection.returnSelection(current: "a", preferredID: "b", navigableIDs: ["a", "b"])
+        )
+        XCTAssertNil(
+            LAATodaySubtabDesktopSelection.returnSelection(current: nil, navigableIDs: [])
+        )
+    }
+
+    func testPlanSubtabsMacCommandsGateModalsAndLoading() {
+        let paymentsReady = LAATodayPaymentsView.macCommands(
+            paired: true, canCreate: true, loading: false, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertTrue(paymentsReady.canCreate)
+        XCTAssertTrue(paymentsReady.canReload)
+        let paymentsModal = LAATodayPaymentsView.macCommands(
+            paired: true, canCreate: true, loading: false, modalPresented: true, create: {}, reload: {}
+        )
+        XCTAssertFalse(paymentsModal.canCreate)
+        XCTAssertFalse(paymentsModal.canReload)
+
+        let routineReady = LAATodayRoutineView.macCommands(
+            paired: true, canCreate: true, loading: false, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertTrue(routineReady.canCreate)
+        XCTAssertTrue(routineReady.canReload)
+        let routineModal = LAATodayRoutineView.macCommands(
+            paired: true, canCreate: true, loading: false, modalPresented: true, create: {}, reload: {}
+        )
+        XCTAssertFalse(routineModal.canCreate)
+        XCTAssertFalse(routineModal.canReload)
+
+        let goalsReady = LAATodayGoalsView.macCommands(
+            paired: true, canCreate: true, loading: false, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertTrue(goalsReady.canCreate)
+        XCTAssertTrue(goalsReady.canReload)
+        let goalsReadOnly = LAATodayGoalsView.macCommands(
+            paired: true, canCreate: false, loading: false, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertFalse(goalsReadOnly.canCreate)
+        XCTAssertTrue(goalsReadOnly.canReload)
+        let goalsModal = LAATodayGoalsView.macCommands(
+            paired: true, canCreate: true, loading: false, modalPresented: true, create: {}, reload: {}
+        )
+        XCTAssertFalse(goalsModal.canCreate)
+        XCTAssertFalse(goalsModal.canReload)
+        let goalsLoading = LAATodayGoalsView.macCommands(
+            paired: true, canCreate: true, loading: true, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertTrue(goalsLoading.canCreate)
+        XCTAssertFalse(goalsLoading.canReload)
+    }
+
+    func testPlanRoutineTimelineTicksOnlyWhenOnScreenAndGuardsStaleLoads() {
+        // Mac off-screen pauses the 60 s routine timeline timer; unfocused visible stays live.
+        XCTAssertTrue(LAATodayRoutineView.shouldTickTimeline(scenePhase: .active, isOnScreen: true, desktop: true))
+        XCTAssertTrue(LAATodayRoutineView.shouldTickTimeline(scenePhase: .inactive, isOnScreen: true, desktop: true))
+        XCTAssertFalse(LAATodayRoutineView.shouldTickTimeline(scenePhase: .active, isOnScreen: false, desktop: true))
+        XCTAssertFalse(LAATodayRoutineView.shouldTickTimeline(scenePhase: .inactive, isOnScreen: false, desktop: true))
+        XCTAssertFalse(LAATodayRoutineView.shouldTickTimeline(scenePhase: .background, isOnScreen: true, desktop: true))
+
+        // Out-of-order Routine tag switch responses must never overwrite a newer active tag.
+        XCTAssertTrue(
+            LAATodayRoutineStore.shouldApplyLoadResponse(
+                loadID: 3, latestLoadID: 3, requestedTagID: "holiday", currentTagID: "holiday", isCancelled: false
+            )
+        )
+        XCTAssertFalse(
+            LAATodayRoutineStore.shouldApplyLoadResponse(
+                loadID: 2, latestLoadID: 3, requestedTagID: "holiday", currentTagID: "holiday", isCancelled: false
+            )
+        )
+        XCTAssertFalse(
+            LAATodayRoutineStore.shouldApplyLoadResponse(
+                loadID: 3, latestLoadID: 3, requestedTagID: "weekday", currentTagID: "holiday", isCancelled: false
+            )
+        )
+        XCTAssertFalse(
+            LAATodayRoutineStore.shouldApplyLoadResponse(
+                loadID: 3, latestLoadID: 3, requestedTagID: "holiday", currentTagID: "holiday", isCancelled: true
+            )
+        )
+
+        // Payments refresh rejects stale or cancelled responses.
+        XCTAssertTrue(LAATodayPaymentsStore.shouldApplyLoadResponse(loadID: 4, latestLoadID: 4, isCancelled: false))
+        XCTAssertFalse(LAATodayPaymentsStore.shouldApplyLoadResponse(loadID: 3, latestLoadID: 4, isCancelled: false))
+        XCTAssertFalse(LAATodayPaymentsStore.shouldApplyLoadResponse(loadID: 4, latestLoadID: 4, isCancelled: true))
+
+        // Routine navigable IDs keep timed items first followed by flexible items without duplicates.
+        XCTAssertEqual(
+            LAATodayRoutineView.navigableRoutineIDs(timedIDs: ["r1", "r2"], flexibleIDs: ["r2", "r3"]),
+            ["r1", "r2", "r3"]
+        )
+    }
+
+    func testPlanGoalsNavigableIDsRespectDoneExpansion() {
+        let inputs: [LAATodayGoalsTimelineGoalInput] = [
+            .init(id: "g_overdue", title: "Overdue", targetDate: "2026-12-01", status: .adopted, horizon: .short),
+            .init(id: "g_short", title: "Short", targetDate: "2026-12-20", status: .adopted, horizon: .short),
+            .init(id: "g_any", title: "Anytime", targetDate: nil, status: .adopted, horizon: .mid, explicitHorizon: true),
+            .init(id: "g_done", title: "Done", targetDate: "2026-12-10", status: .completed, horizon: .short),
+        ]
+        let layout = LAATodayGoalsTimelineLayout.layout(today: "2026-12-14", goals: inputs, metrics: .mac)
+        XCTAssertEqual(layout.orderedGoalIDs, ["g_overdue", "g_short", "g_any", "g_done"])
+        XCTAssertEqual(
+            LAATodayGoalsView.navigableGoalIDs(for: layout, doneExpanded: false),
+            ["g_overdue", "g_short", "g_any"]
+        )
+        XCTAssertEqual(
+            LAATodayGoalsView.navigableGoalIDs(for: layout, doneExpanded: true),
+            ["g_overdue", "g_short", "g_any", "g_done"]
+        )
+    }
 }
 #endif
