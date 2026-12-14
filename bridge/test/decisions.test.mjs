@@ -1446,3 +1446,28 @@ test('dismiss: HTTP and CLI safely retire answered failed-delivery decisions whi
   const cliList = JSON.parse(runCli(f.dir, ['list', '--json']).stdout).items;
   assert.ok(!cliList.some((i) => i.id === failCli.id));
 });
+
+test('no-op prune, requeueBusy, requeueMonetFailed, and replayed add skip rewriting decisions.json', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-decisions-noop-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = createDecisionStore({ dir });
+  const body = {
+    title: 'テスト判断',
+    summary: '確認用',
+    options: [{ label: 'はい', recommended: true }, { label: 'いいえ' }],
+    impact: '【任せられる】影響なし',
+    requestId: 'req-noop-1',
+    source: { paseoAgentId: 'agent-noop-1', sessionId: 'ses_0000000000000001', name: 'Test' },
+  };
+  assert.equal(store.add(body).replayed, false);
+  const before = statSync(store.file);
+
+  store.prune();
+  assert.deepEqual(store.requeueBusy(), []);
+  assert.deepEqual(store.requeueMonetFailed(), []);
+  assert.equal(store.add(body).replayed, true);
+
+  const after = statSync(store.file);
+  assert.equal(after.ino, before.ino, 'no-op maintenance calls must not atomically rewrite decisions.json');
+  assert.equal(after.mtimeMs, before.mtimeMs);
+});

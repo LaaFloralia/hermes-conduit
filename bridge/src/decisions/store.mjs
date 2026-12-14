@@ -104,14 +104,31 @@ export function decisionCategory(impact, policy = POLICY) {
   return { category: typeof impact === 'string' && impact.startsWith('【任せられる】') ? 'delegable' : 'unmarked', ownerKind: null };
 }
 
-const withCategory = (r) => {
-  delete r.highRisk;
+const derivedCategory = (r) => {
   const derived = decisionCategory(r.impact);
   if (r.escalation) {
     const highRisk = Boolean(derived.highRisk || monetReviewHighRiskKind(r.escalation.kind));
-    return Object.assign(r, derived, { category: 'owner', ownerKind: r.escalation.kind, ...(highRisk ? { highRisk: true } : {}) });
+    return { ...derived, category: 'owner', ownerKind: r.escalation.kind, ...(highRisk ? { highRisk: true } : {}) };
   }
-  return Object.assign(r, derived);
+  return derived;
+};
+
+const categoryDiffers = (r) => {
+  const next = derivedCategory(r);
+  const nextHighRisk = next.highRisk === true;
+  const curHighRisk = r.highRisk === true;
+  return r.category !== next.category || r.ownerKind !== next.ownerKind || curHighRisk !== nextHighRisk || (!nextHighRisk && Object.hasOwn(r, 'highRisk'));
+};
+
+const withCategory = (r) => {
+  delete r.highRisk;
+  return Object.assign(r, derivedCategory(r));
+};
+
+const applyCategory = (r) => {
+  if (!categoryDiffers(r)) return false;
+  withCategory(r);
+  return true;
 };
 
 function normalizeOrigin(origin) {
@@ -247,21 +264,67 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
     }
     return s;
   }
+  let validatedViewRef = null;
+  function checkedView(s) {
+    if (s === validatedViewRef) return s;
+    checked(s);
+    validatedViewRef = s;
+    return s;
+  }
   function access(fn) {
     try { return fn(); } catch (e) {
       if (e instanceof BridgeError) throw e;
       throw new BridgeError(503, 'decisions_store_unavailable', '判断の保存先を読み書きできません。', { retryable: true });
     }
   }
+  function needsPrune(s, time = now()) {
+    const kept = new Set();
+    let droppedRecord = false;
+    for (const r of s.records) {
+      if (r.status === 'open' || time - Date.parse(r.updatedAt) < RETENTION) kept.add(r.id);
+      else droppedRecord = true;
+    }
+    if (droppedRecord) return true;
+    for (const op of Object.values(s.operations)) if (!kept.has(op.id)) return true;
+    for (const id of Object.keys(s.notifications)) if (!kept.has(id)) return true;
+    return false;
+  }
   function prune(s, time = now()) {
+    let changed = false;
+    const beforeLen = s.records.length;
     s.records = s.records.filter((r) => r.status === 'open' || time - Date.parse(r.updatedAt) < RETENTION);
+    if (s.records.length !== beforeLen) changed = true;
     const ids = new Set(s.records.map((r) => r.id));
-    for (const [key, op] of Object.entries(s.operations)) if (!ids.has(op.id)) delete s.operations[key];
-    for (const id of Object.keys(s.notifications)) if (!ids.has(id)) delete s.notifications[id];
+    for (const [key, op] of Object.entries(s.operations)) {
+      if (!ids.has(op.id)) {
+        delete s.operations[key];
+        changed = true;
+      }
+    }
+    for (const id of Object.keys(s.notifications)) {
+      if (!ids.has(id)) {
+        delete s.notifications[id];
+        changed = true;
+      }
+    }
+    return changed;
   }
   // Older records have no category field. Re-read their original prefix instead of guessing.
-  const read = () => { const s = checked(file.read()); prune(s); s.records.forEach(withCategory); return s; };
-  const mutate = (fn) => access(() => file.mutate((s) => { checked(s); prune(s); s.records.forEach(withCategory); return structuredClone(fn(s)); }));
+  const read = () => {
+    const view = checkedView(file.readView());
+    const s = structuredClone(view);
+    prune(s);
+    s.records.forEach(withCategory);
+    return s;
+  };
+  const mutate = (fn) => access(() => file.mutate((s, ctx) => {
+    checked(s);
+    let dirty = prune(s);
+    for (const r of s.records) if (applyCategory(r)) dirty = true;
+    const out = fn(s, { markDirty() { dirty = true; } });
+    if (!dirty) ctx.skipWrite();
+    return structuredClone(out);
+  }));
   function find(s, id) {
     const r = s.records.find((r) => r.id === id || (r.ref && r.ref === id));
     if (!r) throw notFound('decision not found');
@@ -312,8 +375,13 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
       const due = (r) => r.status === 'open' && r.deadline !== null && Date.parse(r.deadline) <= now();
       const records = access(() => read().records);
       if (!records.some(due)) return records;
-      return mutate((s) => {
-        for (const r of s.records.filter(due)) { r.status = 'withdrawn'; r.withdrawReason = 'expired'; r.updatedAt = stamp(); }
+      return mutate((s, { markDirty }) => {
+        for (const r of s.records.filter(due)) {
+          r.status = 'withdrawn';
+          r.withdrawReason = 'expired';
+          r.updatedAt = stamp();
+          markDirty();
+        }
         return s.records;
       });
     },
@@ -329,7 +397,7 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
       const cleanOrigin = normalizeOrigin(origin);
       const staged = access(() => images.stage(imageInputs, optionOrder(body.options)));
       try {
-        return mutate((s) => {
+        return mutate((s, { markDirty }) => {
           const existing = s.records.find((r) => r.requestId === value.requestId && r.source.paseoAgentId === value.source.paseoAgentId);
           if (existing) return { decision: existing, replayed: true };
           // The same conversation asking again about the same subject replaces
@@ -347,6 +415,7 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
             r.images = staged.images;
           }
           s.records.push(r);
+          markDirty();
           return { decision: r, replayed: false, ...(superseded.length ? { superseded: superseded.map((x) => x.id) } : {}) };
         });
       } finally { if (staged) access(staged.cleanup); }
@@ -356,27 +425,37 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
     escalate(id, { kind, reason } = {}) {
       const cleanKind = text(kind, 'kind', 80);
       const cleanReason = oneLineText(reason, 'reason', 200);
-      return mutate((s) => {
+      return mutate((s, { markDirty }) => {
         const r = find(s, id);
         if (r.status !== 'open') throw conflict('decision_closed', 'only open decisions can be escalated');
         if (r.escalation) return { decision: r, replayed: true };
         r.escalation = { kind: cleanKind, reason: cleanReason, at: stamp(), by: 'monet' };
         withCategory(r);
         r.updatedAt = stamp();
+        markDirty();
         return { decision: r, replayed: false };
       });
     },
     withdraw(id, reason, { ifOpen = false } = {}) {
       text(reason, 'reason', 200); // A reason is required; no extra conversation text is retained.
-      return mutate((s) => { const r = find(s, id); if (r.status === 'withdrawn' || (ifOpen && r.status !== 'open')) return r; if (r.status !== 'open') throw conflict('decision_closed', 'decision is already closed'); r.status = 'withdrawn'; r.updatedAt = stamp(); return r; });
+      return mutate((s, { markDirty }) => {
+        const r = find(s, id);
+        if (r.status === 'withdrawn' || (ifOpen && r.status !== 'open')) return r;
+        if (r.status !== 'open') throw conflict('decision_closed', 'decision is already closed');
+        r.status = 'withdrawn';
+        r.updatedAt = stamp();
+        markDirty();
+        return r;
+      });
     },
     // Open items whose requirement flow, package or requirement has settled
     // (settled.mjs). One write for the pass; anything no longer open is left as is.
     withdrawSettled(ids) {
       const due = new Set(ids);
       if (!due.size) return [];
-      return mutate((s) => s.records.filter((r) => due.has(r.id) && r.status === 'open').map((r) => {
+      return mutate((s, { markDirty }) => s.records.filter((r) => due.has(r.id) && r.status === 'open').map((r) => {
         Object.assign(r, { status: 'withdrawn', withdrawReason: FLOW_SETTLED, updatedAt: stamp() });
+        markDirty();
         return r.id;
       }));
     },
@@ -384,10 +463,16 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
     // delivered, so it leaves the board and a retry is refused (owner, 2026-11-14).
     retire(id, reason, messageId) {
       text(reason, 'reason', 80);
-      return mutate((s) => { const r = find(s, id); const d = r.delivery;
+      return mutate((s, { markDirty }) => {
+        const r = find(s, id);
+        const d = r.delivery;
         if (r.status !== 'answered' || d?.state !== 'failed' || (messageId && d.messageId !== messageId)) return r;
         delete d.exhausted;
-        Object.assign(d, { state: 'gone', error: reason, deliveredAt: null }); r.updatedAt = stamp(); return r; });
+        Object.assign(d, { state: 'gone', error: reason, deliveredAt: null });
+        r.updatedAt = stamp();
+        markDirty();
+        return r;
+      });
     },
     // Explicit dismissal of an answered decision whose delivery failed: keeps
     // the recorded answer in history while retiring it off the board (2026-12-10).
@@ -395,7 +480,7 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
       const cleanDevice = text(deviceId, 'deviceId', 200);
       const cleanReason = text(reason, 'reason', 80);
       const cleanReq = requestId == null ? null : requestKey(requestId);
-      return mutate((s) => {
+      return mutate((s, { markDirty }) => {
         const r = find(s, id);
         const key = cleanReq == null ? null : JSON.stringify([cleanDevice, cleanReq]);
         const digest = cleanReq == null ? null : createHash('sha256').update(JSON.stringify(['dismiss', r.id, cleanReason])).digest('hex');
@@ -404,7 +489,10 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
           return { decision: r, replayed: true };
         }
         if (r.status === 'answered' && r.delivery?.state === 'gone') {
-          if (key) s.operations[key] = { id: r.id, digest };
+          if (key) {
+            s.operations[key] = { id: r.id, digest };
+            markDirty();
+          }
           return { decision: r, replayed: true };
         }
         if (r.status !== 'answered' || r.delivery?.state !== 'failed') {
@@ -414,16 +502,29 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
         Object.assign(r.delivery, { state: 'gone', error: cleanReason, deliveredAt: null });
         r.updatedAt = stamp();
         if (key) s.operations[key] = { id: r.id, digest };
+        markDirty();
         return { decision: r, replayed: false };
       });
     },
-    reserve: (id, deviceId, body, retry = false) => mutate((s) => reserve(s, id, text(deviceId, 'deviceId', 200), body, retry)),
-    reserveMonet: (id, body, reason) => mutate((s) => reserve(s, id, 'monet', body, false, proxyReason(reason))),
+    reserve: (id, deviceId, body, retry = false) => mutate((s, { markDirty }) => {
+      const res = reserve(s, id, text(deviceId, 'deviceId', 200), body, retry);
+      if (!res.replayed) markDirty();
+      return res;
+    }),
+    reserveMonet: (id, body, reason) => mutate((s, { markDirty }) => {
+      const res = reserve(s, id, 'monet', body, false, proxyReason(reason));
+      if (!res.replayed) markDirty();
+      return res;
+    }),
     // `queued`: the conversation accepted the answer into its queue behind a running turn.
     // `fromStored`: flow-owned delivery (source.paseoAgentId === null) confirmed after consumeDecision / consumeRaised.
     settle(id, messageId, state, error = null, { queued = false, fromStored = false, exhausted = false } = {}) {
-      return mutate((s) => { const r = find(s, id);
-        if (r.previousAttempt?.messageId === messageId) delete r.previousAttempt;
+      return mutate((s, { markDirty }) => {
+        const r = find(s, id);
+        if (r.previousAttempt?.messageId === messageId) {
+          delete r.previousAttempt;
+          markDirty();
+        }
         const allowed = fromStored ? (r.delivery?.state === 'pending' || r.delivery?.state === 'stored') : r.delivery?.state === 'pending';
         if (r.delivery?.messageId !== messageId || !allowed) return r;
         delete r.previousAttempt;
@@ -432,34 +533,62 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
         Object.assign(r.delivery, { state, error, deliveredAt: state === 'delivered' ? stamp() : null,
           ...(state === 'delivered' && queued ? { queued: true } : {}),
           ...(state === 'failed' && exhausted ? { exhausted: true } : {}) });
-        r.updatedAt = stamp(); return r; });
+        r.updatedAt = stamp();
+        markDirty();
+        return r;
+      });
     },
     // The conversation is busy: keep the accepted answer and let the Bridge
     // deliver it, with the same message id, once that turn ends.
     hold(id, messageId) {
-      return mutate((s) => { const r = find(s, id); const d = r.delivery;
-        if (r.previousAttempt?.messageId === messageId) delete r.previousAttempt;
+      return mutate((s, { markDirty }) => {
+        const r = find(s, id);
+        const d = r.delivery;
+        if (r.previousAttempt?.messageId === messageId) {
+          delete r.previousAttempt;
+          markDirty();
+        }
         if (d?.messageId !== messageId || d.state !== 'pending' || d.waiting) return r;
-        Object.assign(d, { waiting: true, waitingSince: d.waitingSince ?? stamp(), holds: (d.holds ?? 0) + 1 }); r.updatedAt = stamp(); return r; });
+        Object.assign(d, { waiting: true, waitingSince: d.waitingSince ?? stamp(), holds: (d.holds ?? 0) + 1 });
+        r.updatedAt = stamp();
+        markDirty();
+        return r;
+      });
     },
     // Claim a waiting answer for one send. Only the claimant sends; a Bridge
     // that stops mid-send leaves a plain pending record, which is never resent.
     release(id, messageId) {
-      return mutate((s) => { const r = find(s, id); const d = r.delivery;
+      return mutate((s, { markDirty }) => {
+        const r = find(s, id);
+        const d = r.delivery;
         if (d?.messageId !== messageId || d.state !== 'pending' || !d.waiting) return null;
         if (r.previousAttempt && now() - Date.parse(r.previousAttempt.at) <= 60_000) return null;
-        delete r.previousAttempt; delete d.waiting; r.updatedAt = stamp(); return r; });
+        delete r.previousAttempt;
+        delete d.waiting;
+        r.updatedAt = stamp();
+        markDirty();
+        return r;
+      });
     },
     // Answers an earlier Bridge filed as failed because the conversation was busy.
     requeueBusy() {
-      return mutate((s) => s.records.filter((r) => r.status === 'answered' && r.delivery?.state === 'failed' && r.delivery.error === 'session_busy' && r.source.paseoAgentId)
-        .map((r) => { delete r.delivery.exhausted; Object.assign(r.delivery, { state: 'pending', error: null, deliveredAt: null, waiting: true, waitingSince: stamp(), holds: 1 }); r.updatedAt = stamp(); return r; }));
+      const isBusy = (r) => r.status === 'answered' && r.delivery?.state === 'failed' && r.delivery.error === 'session_busy' && r.source.paseoAgentId;
+      const view = access(() => checkedView(file.readView()));
+      if (!view.records.some(isBusy)) return [];
+      return mutate((s, { markDirty }) => s.records.filter(isBusy)
+        .map((r) => {
+          delete r.delivery.exhausted;
+          Object.assign(r.delivery, { state: 'pending', error: null, deliveredAt: null, waiting: true, waitingSince: stamp(), holds: 1 });
+          r.updatedAt = stamp();
+          markDirty();
+          return r;
+        }));
     },
     // Failed deliveries of Monet answers are hidden from the owner's board, so the
     // Bridge requeues non-gone failures through the bounded waiting path.
     requeueMonetFailed({ maxMs = 86_400_000, maxHolds = 50 } = {}) {
       const current = now();
-      return mutate((s) => s.records.filter((r) => r.status === 'answered'
+      const isEligible = (r) => r.status === 'answered'
         && r.answer?.answeredBy === 'monet'
         && r.delivery?.state === 'failed'
         && !GONE_ERRORS.has(r.delivery.error)
@@ -467,7 +596,10 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
         && !r.delivery.exhausted
         && Boolean(r.source.paseoAgentId)
         && r.delivery.attempts < maxHolds
-        && current - Date.parse(r.answer.answeredAt) <= maxMs)
+        && current - Date.parse(r.answer.answeredAt) <= maxMs;
+      const view = access(() => checkedView(file.readView()));
+      if (!view.records.some(isEligible)) return [];
+      return mutate((s, { markDirty }) => s.records.filter(isEligible)
         .map((r) => {
           const attempts = r.delivery.attempts + 1;
           delete r.delivery.exhausted;
@@ -482,17 +614,33 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
             holds: attempts,
           });
           r.updatedAt = stamp();
+          markDirty();
           return r;
         }));
     },
-    notificationDone(id, key) { return access(() => Boolean(checked(file.read()).notifications[id]?.includes(key))); },
-    markNotification(id, key) { mutate((s) => { const keys = s.notifications[id] ??= []; if (!keys.includes(key)) keys.push(key); }); },
-    prune: () => access(() => file.mutate((s) => {
-      checked(s);
+    notificationDone(id, key) { return access(() => Boolean(checkedView(file.readView()).notifications[id]?.includes(key))); },
+    markNotification(id, key) {
+      mutate((s, { markDirty }) => {
+        const keys = s.notifications[id] ??= [];
+        if (!keys.includes(key)) {
+          keys.push(key);
+          markDirty();
+        }
+      });
+    },
+    prune: () => access(() => {
       const time = now();
-      images.prune(s.records, time);
-      prune(s, time);
-      s.records.forEach(withCategory);
-    })),
+      const view = checkedView(file.readView());
+      images.prune(view.records, time);
+      if (!needsPrune(view, time) && !view.records.some(categoryDiffers)) return;
+      file.mutate((s, ctx) => {
+        checked(s);
+        const nowTime = now();
+        images.prune(s.records, nowTime);
+        let dirty = prune(s, nowTime);
+        for (const r of s.records) if (applyCategory(r)) dirty = true;
+        if (!dirty) ctx.skipWrite();
+      });
+    }),
   };
 }

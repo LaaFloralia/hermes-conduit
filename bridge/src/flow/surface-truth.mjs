@@ -53,6 +53,9 @@ const WEB_VISUAL_RE = /ポストカード|見本画像|実画像|3Dアート|3D(
 const IOS_TESTFLIGHT_RE = /\biPhone\b|TestFlight|テストフライト|iOS(?:版|配信|優先|最優先|ビルド)?|iPhone(?:版|優先|最優先|実機|配信)/iu;
 const MAC_APP_RE = /Mac\s*mini|Mac版(?:の|を)?(?:配信|リリース|導入|ビルド)|Developer\s*ID|公証|laa-mac-place/iu;
 const DRIVE_VIDEO_RE = /(?:PR|ブランド|紹介|解説)動画|ブランド映像|(?:動画|映像)(?:.{0,24}(?:Drive|ドライブ|MP4|納品|書き出し|アップロード))|hortensia:\/\/drive|\bMP4\b/iu;
+// Reference-only mentions of an existing video (e.g. "Gazania PR動画で提示した表現含む")
+// describe a UI/style reference rather than requesting a rendered video deliverable.
+const VIDEO_REFERENCE_ONLY_RE = /(?:PR|ブランド|紹介|解説)動画(?:で(?:提示|紹介)した|で(?:示し|出し)た|の(?:表現|デザイン|スタイル|見た目|参考)|を参考に)/giu;
 
 // --- Evidence validation patterns ---
 
@@ -177,7 +180,7 @@ export function extractRequestedSurfaces(originalTexts = []) {
     });
   }
 
-  if (DRIVE_VIDEO_RE.test(combined)) {
+  if (DRIVE_VIDEO_RE.test(combined.replace(VIDEO_REFERENCE_ONLY_RE, ' '))) {
     surfaces.push({
       surface: 'drive_video',
       label: 'Rendered MP4 video & verified Drive deliverable link',

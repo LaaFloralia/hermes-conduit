@@ -47,14 +47,37 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
       throw new BridgeError(503, 'monet_inbox_unavailable', 'Monet の受信箱を読み書きできません。', { retryable: true });
     }
   }
+  function needsPrune(doc, time = now()) {
+    const events = Array.isArray(doc?.events) ? doc.events : [];
+    let terminalCount = 0;
+    for (const event of events) {
+      if (!TERMINAL.includes(event.state)) continue;
+      terminalCount += 1;
+      if (terminalCount > KEEP_TERMINAL || time - Date.parse(event.at) > KEEP_MS) return true;
+    }
+    return false;
+  }
   function prune(doc) {
     const time = now();
     const terminal = doc.events.filter((event) => TERMINAL.includes(event.state)).sort((a, b) => b.at.localeCompare(a.at));
     const drop = new Set(terminal.filter((event, index) => index >= KEEP_TERMINAL || time - Date.parse(event.at) > KEEP_MS).map((event) => event.id));
-    if (drop.size) doc.events = doc.events.filter((event) => !drop.has(event.id));
+    if (drop.size) {
+      doc.events = doc.events.filter((event) => !drop.has(event.id));
+      return true;
+    }
+    return false;
   }
   const read = () => access(() => { const doc = file.read(); doc.events ??= []; return doc; });
-  const mutate = (fn) => access(() => file.mutate((doc) => { doc.events ??= []; doc.since ??= stamp(); const out = fn(doc); prune(doc); return structuredClone(out); }));
+  const readView = () => access(() => file.readView());
+  const mutate = (fn) => access(() => file.mutate((doc, ctx) => {
+    let dirty = false;
+    if (!Array.isArray(doc.events)) { doc.events = []; dirty = true; }
+    if (!doc.since) { doc.since = stamp(); dirty = true; }
+    const out = fn(doc, { markDirty() { dirty = true; } });
+    if (prune(doc)) dirty = true;
+    if (!dirty) ctx.skipWrite();
+    return structuredClone(out);
+  }));
   function find(doc, id) {
     const event = doc.events.find((row) => row.id === id);
     if (!event) throw notFound('inbox event not found');
@@ -65,14 +88,21 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
   return {
     file: file.file,
     // Events older than this are history from before the inbox existed; scanners skip them.
-    since: () => read().since ?? stamp(),
+    since: () => readView()?.since ?? stamp(),
     // Idempotent per `key`: a second offer of the same fact returns the first event.
     offer(input) {
       if (!input || !EVENT_KINDS.includes(input.kind) || typeof input.key !== 'string' || !input.key || input.key.length > 300) {
         throw new BridgeError(400, 'monet_event_invalid', 'an inbox event needs a known kind and a key');
       }
       const handler = HANDLERS.includes(input.handler) ? input.handler : 'monet';
-      return mutate((doc) => {
+      // Fast read-only duplicate check avoids lock + multi-hundred-KB clone/JSON.stringify/fsync storms
+      // when periodic scans re-offer hundreds of already-recorded decision events on every tick.
+      const view = readView();
+      if (Array.isArray(view?.events) && view.since) {
+        const fastExisting = view.events.find((row) => row.key === input.key);
+        if (fastExisting) return { event: structuredClone(fastExisting), created: false };
+      }
+      return mutate((doc, { markDirty }) => {
         const existing = doc.events.find((row) => row.key === input.key);
         if (existing) return { event: existing, created: false };
         const sessionId = idOrNull(input.sessionId, /^ses_[0-9a-f]{6,40}$/);
@@ -102,16 +132,24 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
           ackedAt: handler === 'digest' ? stamp() : null, error: null,
         };
         doc.events.push(event);
+        markDirty();
         return { event, created: true };
       });
     },
     reconcile({ isDecisionOpen = null, isSessionLive = null, isSessionStillStalled = null } = {}) {
-      return mutate((doc) => {
+      const view = readView();
+      if (Array.isArray(view?.events) && view.since
+        && !view.events.some((event) => event.state !== 'acked')
+        && !needsPrune(view)) {
+        return { reconciled: 0, decisionsAcked: 0, coalesced: 0, sessionsAcked: 0 };
+      }
+      return mutate((doc, { markDirty }) => {
         const ackedAt = stamp();
         let decisionsAcked = 0;
         let coalesced = 0;
         let sessionsAcked = 0;
         const ackNote = (event, note) => {
+          markDirty();
           Object.assign(event, { state: 'acked', verdict: { verdict: 'noted', note, by: 'bridge' }, ackedAt, claimedAt: null, error: null });
         };
         if (typeof isDecisionOpen === 'function') {
@@ -189,7 +227,14 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
       const idOrder = requestedIds ? new Map(requestedIds.map((id, idx) => [id, idx])) : null;
       const defaultSize = idOrder ? Math.max(idOrder.size, 1) : 3;
       const size = Math.min(Math.max(Number.isInteger(limit) ? limit : defaultSize, 1), 10);
-      return mutate((doc) => {
+      const view = readView();
+      if (Array.isArray(view?.events) && view.since && !needsPrune(view)) {
+        const hasClaimable = view.events.some((event) => (!idOrder || idOrder.has(event.id))
+          && event.handler === handler
+          && (event.state === 'new' || (event.state === 'claimed' && !leaseOpen(event))));
+        if (!hasClaimable) return { events: [], exhausted: [] };
+      }
+      return mutate((doc, { markDirty }) => {
         const events = [], exhausted = [], candidates = [];
         doc.events.forEach((event, index) => {
           if (idOrder && !idOrder.has(event.id)) return;
@@ -197,6 +242,7 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
           if (event.attempts >= maxAttempts) {
             Object.assign(event, { state: 'failed', error: 'verification_unanswered', claimedAt: null, ackedAt: stamp() });
             exhausted.push(event);
+            markDirty();
             return;
           }
           candidates.push({ event, index, priority: idOrder ? idOrder.get(event.id) : claimPriority(event) });
@@ -206,13 +252,14 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
           if (events.length >= size) break;
           Object.assign(event, { state: 'claimed', claimedAt: stamp(), attempts: event.attempts + 1 });
           events.push(event);
+          markDirty();
         }
         return { events, exhausted };
       });
     },
     // Replaying the same verdict is a no-op; a different one on a closed event is refused.
     ack(id, verdict, { by = 'monet' } = {}) {
-      return mutate((doc) => {
+      return mutate((doc, { markDirty }) => {
         const event = find(doc, id);
         const next = { ...verdict, by };
         if (event.state === 'acked') {
@@ -221,38 +268,56 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
         }
         if (event.state === 'failed') throw conflict('monet_event_closed', 'the event already failed; re-arm it first');
         Object.assign(event, { state: 'acked', verdict: next, ackedAt: stamp(), claimedAt: null, error: null });
+        markDirty();
         return { event, replayed: false };
       });
     },
     fail(id, code) {
-      return mutate((doc) => {
+      return mutate((doc, { markDirty }) => {
         const event = find(doc, id);
-        if (!TERMINAL.includes(event.state)) Object.assign(event, { state: 'failed', error: String(code).slice(0, 80), ackedAt: stamp(), claimedAt: null });
+        if (!TERMINAL.includes(event.state)) {
+          Object.assign(event, { state: 'failed', error: String(code).slice(0, 80), ackedAt: stamp(), claimedAt: null });
+          markDirty();
+        }
         return event;
       });
     },
     // Give a claimed event back without spending one of its attempts (the turn
     // could not start, or its verdict was refused and it may answer again).
     release(id, { refund = false } = {}) {
-      return mutate((doc) => {
+      return mutate((doc, { markDirty }) => {
         const event = find(doc, id);
-        if (event.state === 'claimed') Object.assign(event, { state: 'new', claimedAt: null, attempts: Math.max(0, event.attempts - (refund ? 1 : 0)) });
+        if (event.state === 'claimed') {
+          Object.assign(event, { state: 'new', claimedAt: null, attempts: Math.max(0, event.attempts - (refund ? 1 : 0)) });
+          markDirty();
+        }
         return event;
       });
     },
     // A failed event the owner or Monet chose to look at again.
     rearm(id) {
-      return mutate((doc) => {
+      return mutate((doc, { markDirty }) => {
         const event = find(doc, id);
-        if (event.state === 'failed') Object.assign(event, { state: 'new', attempts: 0, error: null, ackedAt: null, claimedAt: null });
+        if (event.state === 'failed') {
+          Object.assign(event, { state: 'new', attempts: 0, error: null, ackedAt: null, claimedAt: null });
+          markDirty();
+        }
         return event;
       });
     },
     annotate(id, patch) {
-      return mutate((doc) => {
+      return mutate((doc, { markDirty }) => {
         const event = find(doc, id);
-        for (const key of ['flowId', 'projectId', 'requirementId', 'followupId', 'packageId', 'decisionId', 'handler']) if (patch[key] !== undefined) event[key] = patch[key];
-        if (patch.packet) event.packet = { ...event.packet, ...structuredClone(patch.packet) };
+        for (const key of ['flowId', 'projectId', 'requirementId', 'followupId', 'packageId', 'decisionId', 'handler']) {
+          if (patch[key] !== undefined && event[key] !== patch[key]) {
+            event[key] = patch[key];
+            markDirty();
+          }
+        }
+        if (patch.packet) {
+          event.packet = { ...event.packet, ...structuredClone(patch.packet) };
+          markDirty();
+        }
         return event;
       });
     },

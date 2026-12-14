@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -368,4 +368,22 @@ test('laa-bridge ref fails on a corrupt registry without rewriting it', async (t
   assert.equal(result.code, 1);
   assert.match(result.stderr, /unreadable \(state_corrupt\)/);
   assert.equal(readFileSync(file, 'utf8'), original);
+});
+
+test('unchanged observeComplete skips rewriting refs.json while updating in-memory observedAt', (t) => {
+  const { file } = fixture(t);
+  let clock = Date.parse('2026-12-14T00:00:00.000Z');
+  const reg = createRefRegistry({ file, now: () => clock });
+  const items = [{ key: 'dec_1', title: 'Alpha', createdAt: '2026-12-14T00:00:00.000Z', external: { sessionId: 'ses_1' } }];
+  assert.equal(reg.observeComplete('decision', items).assigned, 1);
+  const firstStamp = reg.observedAt(['decision']).decision;
+  const before = statSync(file);
+
+  clock += 5_000;
+  const second = reg.observeComplete('decision', items);
+  assert.deepEqual(second, { assigned: 0, released: 0, held: 1 });
+  const after = statSync(file);
+  assert.equal(after.ino, before.ino, 'unchanged observeComplete must not rewrite refs.json');
+  assert.equal(after.mtimeMs, before.mtimeMs);
+  assert.ok(reg.observedAt(['decision']).decision > firstStamp);
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMonetInbox, monetDigest } from '../src/monet/inbox.mjs';
@@ -380,4 +380,27 @@ test('reconcile auto-acks claimed session events belonging to archived sessions'
   const { event: stalled } = h.inbox.offer({ kind: 'session.stalled', key: `${archived}:stalled:1`, sessionId: archived, origin: 'work', packet: { title: '停滞' } });
   assert.equal(h.inbox.reconcile({ isSessionLive: (id) => id === live }).sessionsAcked, 1);
   assert.equal(h.inbox.get(stalled.id).state, 'acked');
+});
+
+test('no-op duplicate offer, reconcile, claim and replayed ack skip disk writes and stay sub-second', (t) => {
+  const h = harness(t);
+  const { event } = h.inbox.offer(returned(1));
+  h.inbox.claim({ limit: 1 });
+  const verdict = { verdict: 'verified', note: '確認済み' };
+  h.inbox.ack(event.id, verdict);
+
+  const before = statSync(h.inbox.file);
+  const started = Date.now();
+  for (let i = 0; i < 300; i += 1) {
+    assert.equal(h.inbox.offer(returned(1)).created, false);
+  }
+  assert.equal(h.inbox.reconcile({ isDecisionOpen: () => true, isSessionLive: () => true }).reconciled, 0);
+  assert.deepEqual(h.inbox.claim({ limit: 5 }), { events: [], exhausted: [] });
+  assert.equal(h.inbox.ack(event.id, verdict).replayed, true);
+  const elapsedMs = Date.now() - started;
+
+  const after = statSync(h.inbox.file);
+  assert.equal(after.ino, before.ino, 'no-op inbox calls must not atomically rewrite monet-inbox.json');
+  assert.equal(after.mtimeMs, before.mtimeMs, 'no-op inbox calls must not touch monet-inbox.json mtime');
+  assert.ok(elapsedMs < 1000, `300 duplicate offers + no-op reconcile/claim took ${elapsedMs}ms`);
 });

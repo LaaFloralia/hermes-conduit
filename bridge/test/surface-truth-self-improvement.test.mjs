@@ -1051,3 +1051,16 @@ test('Pipeline verified verdict clips legacy >1000B followup defectLoop.original
   assert.ok(Buffer.byteLength(updatedReq.defectLoop.originalOwnerQuote, 'utf8') <= 1000);
   assert.ok(updatedReq.defectLoop.originalOwnerQuote.endsWith('…'));
 });
+
+test('Surface extraction ignores reference-only PR video mentions but still requires drive_video for video deliverables', () => {
+  const refOnly = extractRequestedSurfaces([
+    'Gazania｜iOS・PCチャートUI刷新\n5. QT等の手法インジケーター（Gazania PR動画で提示した表現含む）を表示可能にする。iPhone TestFlight最優先→Mac配信。',
+  ]);
+  assert.ok(!refOnly.some((s) => s.surface === 'drive_video'), `unexpected drive_video: ${JSON.stringify(refOnly)}`);
+  assert.ok(refOnly.some((s) => s.surface === 'ios_testflight'));
+
+  const deliverable = extractRequestedSurfaces([
+    'Gazania PR動画を制作してWorkspace DriveへMP4納品し、実動画を直接視聴確認する。',
+  ]);
+  assert.ok(deliverable.some((s) => s.surface === 'drive_video'));
+});

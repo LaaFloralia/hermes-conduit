@@ -116,24 +116,41 @@ export function createRefRegistry({ file, now = () => Date.now() }) {
     return doc;
   }
 
+  // Track the latest observation timestamp in memory so unchanged periodic
+  // `observeComplete` passes can skip rewriting/fsyncing the full multi-MB
+  // refs.json while still surfacing fresh `observedAt` timestamps.
+  const liveObservedAt = new Map();
+
   // Every write goes through the same shape check as a read: a document that
   // is not a registry must be surfaced, never repaired in place.
   function mutate(fn) {
-    return state.mutate((doc) => {
+    return state.mutate((doc, ctx) => {
       if (!Array.isArray(doc.records) || !doc.observedAt || typeof doc.observedAt !== 'object') {
         throw new StateFileError('state_corrupt', 'refs registry has an unexpected shape');
       }
-      return fn(doc);
+      return fn(doc, ctx);
     });
+  }
+
+  function needsPrune(doc, at) {
+    const cutoff = at - HISTORY_MS;
+    return doc.records.some((record) => record.releasedAt !== null && Date.parse(record.releasedAt) < cutoff);
   }
 
   function prune(doc, at) {
     const cutoff = at - HISTORY_MS;
+    const before = doc.records.length;
     doc.records = doc.records.filter((record) => record.releasedAt === null || Date.parse(record.releasedAt) >= cutoff);
+    return doc.records.length !== before;
   }
 
   function heldNumber(record) {
     return record.releasedAt === null;
+  }
+
+  function sameExternal(a, b) {
+    if (a === b) return true;
+    return JSON.stringify(a ?? {}) === JSON.stringify(b ?? {});
   }
 
   function chooseNumber(doc, kind, key, at) {
@@ -151,10 +168,17 @@ export function createRefRegistry({ file, now = () => Date.now() }) {
   function assignIn(doc, { kind, key, title, external }, at) {
     const held = doc.records.find((r) => r.kind === kind && r.key === key && heldNumber(r));
     if (held) {
+      let changed = false;
       const nextTitle = cleanTitle(title);
-      if (held.title !== nextTitle) held.title = nextTitle;
-      if (external !== undefined) held.external = external;
-      return held;
+      if (held.title !== nextTitle) {
+        held.title = nextTitle;
+        changed = true;
+      }
+      if (external !== undefined && !sameExternal(held.external, external)) {
+        held.external = external;
+        changed = true;
+      }
+      return { record: held, changed };
     }
 
     const heldNums = new Set(doc.records.filter((r) => r.kind === kind && heldNumber(r)).map((r) => r.n));
@@ -174,7 +198,7 @@ export function createRefRegistry({ file, now = () => Date.now() }) {
       releasedAt: null,
     };
     doc.records.push(record);
-    return record;
+    return { record, changed: true };
   }
 
   function activeRecord(doc, kind, key) {
@@ -189,9 +213,11 @@ export function createRefRegistry({ file, now = () => Date.now() }) {
       if (!KINDS.includes(kind)) throw new TypeError(`unknown ref kind: ${kind}`);
       if (typeof key !== 'string' || key === '') throw new TypeError('ref key must be a non-empty string');
       const at = now();
-      const record = mutate((doc) => {
-        prune(doc, at);
-        return copy(assignIn(doc, { kind, key, title, external }, at));
+      const record = mutate((doc, ctx) => {
+        const pruned = prune(doc, at);
+        const { record: rec, changed } = assignIn(doc, { kind, key, title, external }, at);
+        if (!pruned && !changed) ctx.skipWrite();
+        return copy(rec);
       });
       return record;
     },
@@ -203,8 +229,40 @@ export function createRefRegistry({ file, now = () => Date.now() }) {
       const at = now();
       const iso = new Date(at).toISOString();
       const ordered = orderRefItems(kind, items.filter((item) => typeof item?.key === 'string' && item.key !== ''));
-      return mutate((doc) => {
-        prune(doc, at);
+      // Fast read-only no-op check: avoid lock + 1.5 MB clone/JSON.stringify/fsync
+      // when periodic 5s/60s observers see the exact same held set and titles.
+      const current = readDoc();
+      if (current.observedAt[kind] != null && !needsPrune(current, at)) {
+        const heldByKey = new Map();
+        for (const rec of current.records) {
+          if (rec.kind === kind && heldNumber(rec)) heldByKey.set(rec.key, rec);
+        }
+        const uniqueOrdered = [];
+        const seen = new Set();
+        for (const item of ordered) {
+          if (seen.has(item.key)) continue;
+          seen.add(item.key);
+          uniqueOrdered.push(item);
+        }
+        let unchanged = heldByKey.size === uniqueOrdered.length;
+        if (unchanged) {
+          for (const item of uniqueOrdered) {
+            const held = heldByKey.get(item.key);
+            if (!held) { unchanged = false; break; }
+            const nextTitle = cleanTitle(item.title);
+            if (held.title !== nextTitle || !sameExternal(held.external, item.external ?? {})) {
+              unchanged = false;
+              break;
+            }
+          }
+        }
+        if (unchanged) {
+          liveObservedAt.set(kind, iso);
+          return { assigned: 0, released: 0, held: ordered.length };
+        }
+      }
+      return mutate((doc, ctx) => {
+        let dirty = prune(doc, at);
         const keys = new Set(ordered.map((item) => item.key));
         let released = 0;
         let assigned = 0;
@@ -213,6 +271,7 @@ export function createRefRegistry({ file, now = () => Date.now() }) {
           if (!keys.has(record.key)) {
             record.releasedAt = iso;
             released += 1;
+            dirty = true;
           }
         }
         const seen = new Set();
@@ -220,11 +279,28 @@ export function createRefRegistry({ file, now = () => Date.now() }) {
           if (seen.has(item.key)) continue;
           seen.add(item.key);
           const before = activeRecord(doc, kind, item.key);
-          const record = assignIn(doc, { kind, key: item.key, title: item.title, external: item.external ?? {} }, at);
-          if (!before) assigned += 1;
-          else if (item.title !== undefined) record.title = cleanTitle(item.title);
+          const { record, changed } = assignIn(doc, { kind, key: item.key, title: item.title, external: item.external ?? {} }, at);
+          if (!before) {
+            assigned += 1;
+            dirty = true;
+          } else {
+            if (changed) dirty = true;
+            if (item.title !== undefined) {
+              const cleaned = cleanTitle(item.title);
+              if (record.title !== cleaned) {
+                record.title = cleaned;
+                dirty = true;
+              }
+            }
+          }
         }
-        doc.observedAt[kind] = iso;
+        if (doc.observedAt[kind] == null) dirty = true;
+        liveObservedAt.set(kind, iso);
+        if (dirty) {
+          doc.observedAt[kind] = iso;
+        } else {
+          ctx.skipWrite();
+        }
         return { assigned, released, held: ordered.length };
       });
     },
@@ -232,9 +308,12 @@ export function createRefRegistry({ file, now = () => Date.now() }) {
     release(kind, key) {
       if (!KINDS.includes(kind)) throw new TypeError(`unknown ref kind: ${kind}`);
       const at = now();
-      return mutate((doc) => {
+      return mutate((doc, ctx) => {
         const record = activeRecord(doc, kind, key);
-        if (!record) return null;
+        if (!record) {
+          ctx.skipWrite();
+          return null;
+        }
         record.releasedAt = new Date(at).toISOString();
         return copy(record);
       });
@@ -258,7 +337,11 @@ export function createRefRegistry({ file, now = () => Date.now() }) {
       const doc = readDoc();
       const list = typeof kinds === 'string' ? [kinds] : kinds;
       const out = {};
-      for (const kind of list) out[kind] = doc.observedAt[kind] ?? null;
+      for (const kind of list) {
+        const disk = doc.observedAt[kind] ?? null;
+        const mem = liveObservedAt.get(kind) ?? null;
+        out[kind] = disk && mem ? (mem > disk ? mem : disk) : (mem ?? disk);
+      }
       return out;
     },
 
