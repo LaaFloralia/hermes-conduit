@@ -36,6 +36,25 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
             socketRequest: { _, _ in throw DashboardTicketBridgeError.notReady })
     }
 
+    /// A speech server that answers ready during `LAAEmployeeVoiceControl`'s
+    /// pre-CallKit readiness check (`docs/laa/EMPLOYEE-CALLS.md`), and fails
+    /// with a non-transient error once flipped offline so `localLiveController`
+    /// transitions to `.failed` without opening a socket or auto-restarting.
+    private func readyLocalLive(_ app: AppState) {
+        app.localLiveClient = LocalLiveClient(
+            request: { _, _, _, _ in ["ok": true, "available": true, "model": "fixture"] },
+            mintTicket: { throw DashboardTicketBridgeError.signInRequired },
+            socketRequest: { _, _ in throw DashboardTicketBridgeError.signInRequired })
+    }
+
+    private func nonTransientUnavailableLocalLive(_ app: AppState) {
+        app.clearRecentLAALocalLiveStatus()
+        app.localLiveClient = LocalLiveClient(
+            request: { _, _, _, _ in throw DashboardTicketBridgeError.signInRequired },
+            mintTicket: { throw DashboardTicketBridgeError.signInRequired },
+            socketRequest: { _, _ in throw DashboardTicketBridgeError.signInRequired })
+    }
+
     override func setUp() async throws {
         try await super.setUp()
         savedConfig = LAAStaffCallEngineStore.shared.config
@@ -750,7 +769,7 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         app.setActiveProfileForTesting("default")
         app.noteBotChatSessionForTesting("staff-chat", profile: "laa-cfo")
         app.activeSessionId = "staff-chat"
-        offlineLocalLive(app)
+        readyLocalLive(app)
         let kit = FakePlacedCallKit()
         let placed = makePlacedCallsForTesting(appState: app, kit: kit)
         let control = LAAEmployeeVoiceControl()
@@ -776,6 +795,9 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         let unrelatedIncoming = await app.openVoiceConversation(PendingVoiceIntent(
             profile: "default", startsFreshConversation: false, source: .hermesCall))
         XCTAssertFalse(unrelatedIncoming)
+        // Flip the fake speech server unavailable after CallKit placement so
+        // `localLiveController.start()` fails deterministically without a socket.
+        nonTransientUnavailableLocalLive(app)
         kit.onPlacedCallStarted?()
         kit.onPlacedCallAudioActivated?()
         for _ in 0..<1_000 where !app.showLocalLiveSheet { await Task.yield() }
@@ -809,6 +831,49 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertNil(app.voiceCallRecorderProfileForTesting)
         XCTAssertNil(app.voiceBackgroundJobSupervisor.liveThread)
         XCTAssertEqual(kit.endRequests, 1)
+        kit.onPlacedCallEnded?(false)
+    }
+
+    func testHeaderWaitsForLocalLiveReadinessBeforePlacingCallKitCall() async {
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        app.setActiveProfileForTesting("default")
+        app.noteBotChatSessionForTesting("staff-chat", profile: "laa-cfo")
+        app.activeSessionId = "staff-chat"
+        var statusChecks = 0
+        var isServerReady = false
+        app.localLiveClient = LocalLiveClient(
+            request: { _, _, _, _ in
+                statusChecks += 1
+                if isServerReady {
+                    return ["ok": true, "available": true, "model": "fixture"]
+                }
+                return ["ok": true, "available": false, "reason": "warming"]
+            },
+            mintTicket: { throw DashboardTicketBridgeError.signInRequired },
+            socketRequest: { _, _ in throw DashboardTicketBridgeError.signInRequired })
+        let kit = FakePlacedCallKit()
+        let placed = makePlacedCallsForTesting(appState: app, kit: kit)
+        let control = LAAEmployeeVoiceControl(
+            policy: LAACallRecoveryPolicy(startupBudget: 5, pollInterval: 0.05)
+        )
+        control.bind(app)
+        let calls = LAAEmployeeCallCoordinator(control: control)
+        calls.start(profile: "laa-cfo", name: "Morgan", conversationID: "staff-chat")
+        for _ in 0..<200 where statusChecks == 0 { await Task.yield() }
+        XCTAssertGreaterThanOrEqual(statusChecks, 1)
+        XCTAssertFalse(placed.isWaitingForCallAudio, "CallKit must wait while Local Live is still warming")
+        XCTAssertEqual(app.laaStaffCallPlan?.engine, .localLive)
+        isServerReady = true
+        for _ in 0..<400 where !placed.isWaitingForCallAudio {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(placed.isWaitingForCallAudio, "CallKit should place once Local Live reports available")
+        calls.end()
+        XCTAssertNil(app.laaStaffCallPlan)
         kit.onPlacedCallEnded?(false)
     }
 
