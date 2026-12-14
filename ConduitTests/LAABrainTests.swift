@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import SwiftUI
 import XCTest
 @testable import Conduit
 
@@ -271,6 +272,83 @@ final class LAABrainTests: XCTestCase {
         XCTAssertNil(LAABrainHierarchy.updatedBadge(for: "", timeZone: jst))
         XCTAssertEqual(LAABrainFolderSort.name.toggled, .updated)
         XCTAssertEqual(LAABrainFolderSort.updated.toggled, .name)
+    }
+
+    func testPhoneLifecycleGatesOffTabLoadsRedundantReloadsEdgeSwipeAndHeaderChrome() {
+        // Off-tab or backgrounded iPhone Doc must not kick off vault scans or Bridge pagination.
+        XCTAssertTrue(LAABrainPhoneLifecycle.shouldLoad(scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true))
+        XCTAssertFalse(LAABrainPhoneLifecycle.shouldLoad(scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false))
+        XCTAssertFalse(LAABrainPhoneLifecycle.shouldLoad(scenePhase: .background, isOnScreen: true, desktop: false, tabActive: true))
+        XCTAssertFalse(LAABrainPhoneLifecycle.shouldLoad(scenePhase: .inactive, isOnScreen: true, desktop: false, tabActive: true))
+        // Deep links (Daily Note / Chat Doc link / Quick Search) and snapshot fixtures still load.
+        XCTAssertTrue(LAABrainPhoneLifecycle.shouldLoad(scenePhase: .inactive, isOnScreen: true, desktop: false, tabActive: false, hasPendingRoute: true))
+        XCTAssertTrue(LAABrainPhoneLifecycle.shouldLoad(scenePhase: .inactive, isOnScreen: true, desktop: false, tabActive: true, fixtureActive: true))
+
+        // Returning to an already-loaded Doc tab skips redundant reloads when source & revision match.
+        XCTAssertFalse(LAABrainPhoneLifecycle.needsAutomaticLoad(
+            canLoad: false, isLocal: true, loadedMatchesTarget: false,
+            loadedLocalRevision: nil, currentLocalRevision: 1, hasError: false
+        ))
+        XCTAssertTrue(LAABrainPhoneLifecycle.needsAutomaticLoad(
+            canLoad: true, isLocal: true, loadedMatchesTarget: false,
+            loadedLocalRevision: nil, currentLocalRevision: 1, hasError: false
+        ))
+        XCTAssertFalse(LAABrainPhoneLifecycle.needsAutomaticLoad(
+            canLoad: true, isLocal: true, loadedMatchesTarget: true,
+            loadedLocalRevision: 3, currentLocalRevision: 3, hasError: false
+        ))
+        // Cancelled local indexing leaves loadedLocalRevision behind/nil so revisiting Doc resumes indexing.
+        XCTAssertTrue(LAABrainPhoneLifecycle.needsAutomaticLoad(
+            canLoad: true, isLocal: true, loadedMatchesTarget: true,
+            loadedLocalRevision: nil, currentLocalRevision: 3, hasError: false
+        ))
+        XCTAssertTrue(LAABrainPhoneLifecycle.needsAutomaticLoad(
+            canLoad: true, isLocal: true, loadedMatchesTarget: true,
+            loadedLocalRevision: 2, currentLocalRevision: 3, hasError: false
+        ))
+        // Remote listing skips reload on tab return when already loaded cleanly, retries on prior error.
+        XCTAssertFalse(LAABrainPhoneLifecycle.needsAutomaticLoad(
+            canLoad: true, isLocal: false, loadedMatchesTarget: true,
+            loadedLocalRevision: nil, currentLocalRevision: 0, hasError: false
+        ))
+        XCTAssertTrue(LAABrainPhoneLifecycle.needsAutomaticLoad(
+            canLoad: true, isLocal: false, loadedMatchesTarget: true,
+            loadedLocalRevision: nil, currentLocalRevision: 0, hasError: true
+        ))
+
+        // Sub-tab edge swipe is allowed only on active iPhone Doc filter views with no covering modal/card.
+        XCTAssertTrue(LAABrainPhoneLifecycle.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: false,
+            localSelected: true, pathEmpty: true, localMode: 2, modalOpen: false
+        ))
+        XCTAssertFalse(LAABrainPhoneLifecycle.allowsSubTabEdgeSwipe(
+            tabActive: false, desktop: false, behindSettingsCard: false,
+            localSelected: true, pathEmpty: true, localMode: 2, modalOpen: false
+        ))
+        XCTAssertFalse(LAABrainPhoneLifecycle.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: true, behindSettingsCard: false,
+            localSelected: true, pathEmpty: true, localMode: 2, modalOpen: false
+        ))
+        XCTAssertFalse(LAABrainPhoneLifecycle.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: true,
+            localSelected: true, pathEmpty: true, localMode: 2, modalOpen: false
+        ))
+        XCTAssertFalse(LAABrainPhoneLifecycle.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: false,
+            localSelected: true, pathEmpty: true, localMode: 2, modalOpen: true
+        ))
+        XCTAssertFalse(LAABrainPhoneLifecycle.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: false,
+            localSelected: true, pathEmpty: true, localMode: 1, modalOpen: false
+        ))
+        XCTAssertFalse(LAABrainPhoneLifecycle.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: false,
+            localSelected: true, pathEmpty: false, localMode: 2, modalOpen: false
+        ))
+
+        // Header action buttons hide behind the expanded Settings card on iPhone.
+        XCTAssertTrue(LAABrainPhoneLifecycle.showsHeaderActions(behindSettingsCard: false))
+        XCTAssertFalse(LAABrainPhoneLifecycle.showsHeaderActions(behindSettingsCard: true))
     }
 }
 #endif

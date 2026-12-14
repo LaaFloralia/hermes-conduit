@@ -9,11 +9,68 @@ private struct BrainRemoteScope: Equatable {
     let revision: Int
     let inbox: Bool
 }
-private struct BrainLoadKey: Equatable { let remote: BrainRemoteScope?; let localRevision: Int }
+private struct BrainLoadKey: Equatable {
+    let remote: BrainRemoteScope?
+    let localRevision: Int
+    let canLoad: Bool
+}
 private struct BrainSearchKey: Equatable { let source: BrainLoadedSource?; let remote: BrainRemoteScope?; let localRevision: Int; let indexRevision: Int; let query: String }
 private enum BrainLoadedSource: Equatable {
     case local(LAABrainLocalVault.Location?)
     case remote(BrainRemoteScope)
+}
+
+/// Pure iPhone lifecycle, edge-swipe, and header-chrome rules for Doc (`LAABrainView`).
+enum LAABrainPhoneLifecycle {
+    nonisolated static func shouldLoad(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        tabActive: Bool,
+        hasPendingRoute: Bool = false,
+        fixtureActive: Bool = false
+    ) -> Bool {
+        if fixtureActive || hasPendingRoute { return true }
+        return LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive
+        )
+    }
+
+    /// Avoids re-scanning/re-indexing the local vault or re-fetching `/v1/brain/files`
+    /// every time the owner switches away from Doc and back while the source and
+    /// revision are unchanged and no prior load failed.
+    nonisolated static func needsAutomaticLoad(
+        canLoad: Bool,
+        isLocal: Bool,
+        loadedMatchesTarget: Bool,
+        loadedLocalRevision: Int?,
+        currentLocalRevision: Int,
+        hasError: Bool
+    ) -> Bool {
+        guard canLoad else { return false }
+        if !loadedMatchesTarget || hasError { return true }
+        if isLocal { return loadedLocalRevision != currentLocalRevision }
+        return false
+    }
+
+    nonisolated static func allowsSubTabEdgeSwipe(
+        tabActive: Bool,
+        desktop: Bool,
+        behindSettingsCard: Bool,
+        localSelected: Bool,
+        pathEmpty: Bool,
+        localMode: Int,
+        modalOpen: Bool
+    ) -> Bool {
+        tabActive && !desktop && !behindSettingsCard && localSelected && pathEmpty && localMode != 1 && !modalOpen
+    }
+
+    nonisolated static func showsHeaderActions(behindSettingsCard: Bool) -> Bool {
+        !behindSettingsCard
+    }
 }
 
 struct LAABrainPending: Codable {
@@ -31,6 +88,10 @@ struct LAABrainView: View {
     @ObservedObject private var searchRouter = LAASearchRouter.shared
     let onRequestSettings: () -> Void
     @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var path: [LAABrainRoute] = []
     @State private var desktopSelection: LAABrainReference?
@@ -66,6 +127,7 @@ struct LAABrainView: View {
     @State private var chooseFolder = false
     @State private var localError: String?
     @State private var localReadFailed = false
+    @State private var loadedLocalRevision: Int?
     @State private var index: LAABrainIndex?
     @State private var indexRevision = 0
     @State private var isIndexing = false
@@ -102,6 +164,40 @@ struct LAABrainView: View {
         return loadedSource == .remote(remoteScope)
     }
 
+    private var hasPendingRoute: Bool {
+        dailyRequest.id != nil
+            || !(searchRouter.pendingBrainPath?.isEmpty ?? true)
+            || searchRouter.pendingDocTarget != nil
+    }
+
+    private var isFixtureActive: Bool {
+        #if DEBUG
+        LAABrainLocalVault.snapshotFixtureRoot != nil || useBridgeFixture
+        #else
+        false
+        #endif
+    }
+
+    private var canLoad: Bool {
+        LAABrainPhoneLifecycle.shouldLoad(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: tabActive,
+            hasPendingRoute: hasPendingRoute,
+            fixtureActive: isFixtureActive
+        )
+    }
+
+    private var hasCoveringModal: Bool {
+        dailyBlocked || renameTarget != nil || deleteTarget != nil
+    }
+
+    private var targetLoadedSource: BrainLoadedSource? {
+        if local.isSelected { return .local(local.location) }
+        return remoteScope.map(BrainLoadedSource.remote)
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             Group {
@@ -132,6 +228,7 @@ struct LAABrainView: View {
                     .padding(.bottom, LAASpacing.x4)
                     .laaPageWidth()
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .refreshable { await load() }
             }
             .navigationTitle("")
@@ -147,7 +244,15 @@ struct LAABrainView: View {
             .laaSubTabEdgeSwipe(
                 selection: $localMode,
                 items: localMode == 1 ? [1] : [1, localMode],
-                enabled: local.isSelected && path.isEmpty && localMode != 1 && !editorIsOpen
+                enabled: LAABrainPhoneLifecycle.allowsSubTabEdgeSwipe(
+                    tabActive: tabActive,
+                    desktop: laaDesktop,
+                    behindSettingsCard: behindSettingsCard,
+                    localSelected: local.isSelected,
+                    pathEmpty: path.isEmpty,
+                    localMode: localMode,
+                    modalOpen: hasCoveringModal
+                )
             )
             .navigationDestination(for: LAABrainRoute.self) { route in
                 if local.isSelected || showsRemoteListing { switch route {
@@ -270,7 +375,19 @@ struct LAABrainView: View {
             } catch { localError = (error as? LAABrainVaultError)?.message ?? LAABrainVaultError.unreadable.message }
         }
         .onChange(of: remoteScope, initial: true) { _, scope in synchronizeRemote(scope) }
-        .task(id: BrainLoadKey(remote: remoteScope, localRevision: local.revision)) { await load() }
+        .task(id: BrainLoadKey(remote: remoteScope, localRevision: local.revision, canLoad: canLoad)) {
+            let loadedMatches = targetLoadedSource != nil && loadedSource == targetLoadedSource
+            let hasError = local.isSelected ? localReadFailed : (listError != nil)
+            guard LAABrainPhoneLifecycle.needsAutomaticLoad(
+                canLoad: canLoad,
+                isLocal: local.isSelected,
+                loadedMatchesTarget: loadedMatches,
+                loadedLocalRevision: loadedLocalRevision,
+                currentLocalRevision: local.revision,
+                hasError: hasError
+            ) else { return }
+            await load()
+        }
         .task(id: BrainSearchKey(source: loadedSource, remote: remoteScope, localRevision: local.revision, indexRevision: indexRevision, query: query)) { await search() }
         .onChange(of: dailyRequest.id, initial: true) { _, _ in openDailyIfPossible() }
         .onChange(of: local.state) { _, _ in openDailyIfPossible() }
@@ -607,6 +724,7 @@ struct LAABrainView: View {
         path = []; desktopSelection = nil; desktopFolder = ""; desktopFolderOpen = false
         files = []; folderPaths = []; rootRows = .init()
         loadedSource = nil
+        loadedLocalRevision = nil
         index = nil; indexRevision += 1; hits = []; query = ""; selectedTag = nil
         pins = []; localMode = 1; autoEditPath = nil; localError = nil; hasRecoveryItems = false
         isLoading = false; isIndexing = false; isSearching = false; localReadFailed = false
@@ -663,8 +781,14 @@ struct LAABrainView: View {
             Text("フォルダを選んでください。")
             Button("フォルダを選ぶ") { chooseFolder = true }
                 .buttonStyle(.laaPrimary).accessibilityIdentifier("laa.brain.chooseFolder")
-            Button(String("Open via Mac")) { showMacSource = true }.laaTextStyle(.secondary)
-                .accessibilityIdentifier("laa.brain.openMac")
+            Button { showMacSource = true } label: {
+                Text(verbatim: "Open via Mac")
+                    .laaTextStyle(.secondary)
+                    .laaControlHitTarget()
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(LAAColor.link)
+            .accessibilityIdentifier("laa.brain.openMac")
         }.foregroundStyle(LAAColor.text)
     }
 
@@ -696,12 +820,23 @@ struct LAABrainView: View {
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { searchResults }
             else if localReadFailed {
                 Text(verbatim: "ノートを読み込めません。")
-                Button("再読み込み") { Task { await load() } }
+                Button { Task { await load() } } label: {
+                    Text(verbatim: "再読み込み")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(LAAColor.link)
+                        .laaControlHitTarget()
+                }
+                .buttonStyle(.plain)
             } else if isLoading && files.isEmpty && folderPaths.isEmpty {
                 skeletonRows
             } else if (2...4).contains(localMode) {
-                Button("Back") { localMode = 1 }
-                    .accessibilityIdentifier("laa.brain.filter.back")
+                Button { localMode = 1 } label: {
+                    Label { Text(verbatim: LAACopy.Brain.back) } icon: { Image(systemName: "chevron.left") }
+                        .foregroundStyle(LAAColor.link)
+                        .laaControlHitTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("laa.brain.filter.back")
                 if localMode == 2 { tagBrowser }
                 else if localMode == 3 { conflictBrowser }
                 else { galleryBrowser }
@@ -954,27 +1089,29 @@ struct LAABrainView: View {
 
     private var heading: some View {
         LAATabHeaderRow(title: LAACopy.Brain.title, identifier: "laa.brain.title") {
-            HStack(spacing: LAAButtonMetrics.clusterSpacing) {
-                if local.isReady { localOptionsMenu }
-                LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.Studio.refresh, identifier: "laa.brain.refresh") {
-                    Task { await load() }
-                }
-                .disabled(isLoading || (!local.isReady && remoteScope == nil))
-                if local.isReady {
-                    LAAChromeIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
-                        localCreate = LAABrainLocalCreateTarget(
-                            parent: LAABrainHierarchy.inboxParent(in: folderPaths),
-                            kind: .note,
-                            ensureParent: true
-                        )
+            if LAABrainPhoneLifecycle.showsHeaderActions(behindSettingsCard: behindSettingsCard) {
+                HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                    if local.isReady { localOptionsMenu }
+                    LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.Studio.refresh, identifier: "laa.brain.refresh") {
+                        Task { await load() }
                     }
-                } else if !local.isSelected && allowsRemoteSource && LAABrainData.available(bridge) {
-                    LAAChromeIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
-                        showCreate = true
+                    .disabled(isLoading || (!local.isReady && remoteScope == nil))
+                    if local.isReady {
+                        LAAChromeIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
+                            localCreate = LAABrainLocalCreateTarget(
+                                parent: LAABrainHierarchy.inboxParent(in: folderPaths),
+                                kind: .note,
+                                ensureParent: true
+                            )
+                        }
+                    } else if !local.isSelected && allowsRemoteSource && LAABrainData.available(bridge) {
+                        LAAChromeIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
+                            showCreate = true
+                        }
                     }
                 }
+                .fixedSize()
             }
-            .fixedSize()
         }
     }
 
@@ -1041,7 +1178,12 @@ struct LAABrainView: View {
     @ViewBuilder private var tagBrowser: some View {
         if isIndexing { ProgressView(LAACopy.Brain.indexing) }
         else if let selectedTag {
-            Button(LAACopy.Brain.back) { self.selectedTag = nil }
+            Button { self.selectedTag = nil } label: {
+                Label { Text(verbatim: LAACopy.Brain.back) } icon: { Image(systemName: "chevron.left") }
+                    .foregroundStyle(LAAColor.link)
+                    .laaControlHitTarget()
+            }
+            .buttonStyle(.plain)
             sectionHeading("#" + selectedTag)
             ForEach(index?.files(tag: selectedTag) ?? []) { noteLink($0) }
         } else if let index, !index.tags.isEmpty {
@@ -1129,6 +1271,7 @@ struct LAABrainView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .background(LAAColor.background.ignoresSafeArea())
             .environment(\.defaultMinListRowHeight, LAACanvas.iphone.rowMinHeight)
             .refreshable { await load() }
@@ -1530,8 +1673,9 @@ struct LAABrainView: View {
     @MainActor private func load() async {
         if local.isSelected {
             let selectedRoot = try? local.snapshot()
+            let loadRevision = local.revision
             let targetSource = BrainLoadedSource.local(local.location)
-            if loadedSource != targetSource { files = []; folderPaths = []; pins = []; rootRows = .init() }
+            if loadedSource != targetSource { files = []; folderPaths = []; pins = []; rootRows = .init(); loadedLocalRevision = nil }
             listError = nil; localReadFailed = false; isLoading = true; isIndexing = false
             do {
                 let root = try local.snapshot()
@@ -1552,8 +1696,11 @@ struct LAABrainView: View {
                 let built = await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
                 try Task.checkCancellation()
                 guard (try? local.snapshot()) == root else { return }
-                index = built; indexRevision += 1; isIndexing = false
-            } catch is CancellationError { return }
+                index = built; indexRevision += 1; isIndexing = false; loadedLocalRevision = loadRevision
+            } catch is CancellationError {
+                isLoading = false; isIndexing = false
+                return
+            }
             catch {
                 guard selectedRoot == (try? local.snapshot()) else { return }
                 localError = (error as? LAABrainVaultError)?.message ?? LAABrainVaultError.unreadable.message
@@ -1561,7 +1708,7 @@ struct LAABrainView: View {
             }
             return
         }
-        index = nil; isIndexing = false; hasRecoveryItems = false
+        index = nil; isIndexing = false; hasRecoveryItems = false; loadedLocalRevision = nil
         do { pins = try LAABrainPins.load(root: nil) }
         catch { localError = "ピンを読み込めませんでした。" }
         let scope = remoteScope
@@ -1588,7 +1735,10 @@ struct LAABrainView: View {
             let remoteFolders = LAABrainHierarchy.folderPaths(for: result)
             files = result; folderPaths = remoteFolders; loadedSource = targetSource; listError = nil; isLoading = false
             rootRows = .init(files: result, folders: remoteFolders, pins: pins)
-        } catch is CancellationError { return }
+        } catch is CancellationError {
+            isLoading = false
+            return
+        }
         catch {
             guard !Task.isCancelled, remoteScope == scope else { return }
             let failure = (error as? LAABridgeError) ?? .invalidResponse
