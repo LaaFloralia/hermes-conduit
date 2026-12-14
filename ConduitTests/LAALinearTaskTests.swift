@@ -122,13 +122,13 @@ final class LAALinearTaskTests: XCTestCase {
         let data = Data(#"{"id":"daily","name":"朝","lastRunAt":"2026-11-01T22:30:00.000Z","businessStatus":"completed","notificationStatus":"sent"}"#.utf8)
         var row = try JSONDecoder().decode(LAAWorkRoutine.self, from: data)
         let japan = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
-        XCTAssertEqual(row.previousRunSummary(timeZone: japan), "11月2日 7:30 · 完了")
+        XCTAssertEqual(row.previousRunSummary(timeZone: japan), "11月2日 7:30 · Done")
         row.notificationStatus = "failed"
-        XCTAssertEqual(row.previousRunSummary(timeZone: japan), "11月2日 7:30 · 完了 · 配信失敗")
+        XCTAssertEqual(row.previousRunSummary(timeZone: japan), "11月2日 7:30 · Done · 配信失敗")
         row.businessStatus = "error"
         XCTAssertEqual(row.previousRunSummary(timeZone: japan), "11月2日 7:30 · 業務エラー · 配信失敗")
         row.notificationStatus = "pending"; row.businessStatus = "success"
-        XCTAssertEqual(row.previousRunSummary(timeZone: japan), "11月2日 7:30 · 完了")
+        XCTAssertEqual(row.previousRunSummary(timeZone: japan), "11月2日 7:30 · Done")
         let missing = try JSONDecoder().decode(LAAWorkRoutine.self, from: Data(#"{"id":"missing","name":"未確認"}"#.utf8))
         XCTAssertEqual(missing.previousRunSummary(timeZone: japan), "Unknown")
     }

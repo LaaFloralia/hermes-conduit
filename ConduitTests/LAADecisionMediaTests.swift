@@ -167,7 +167,17 @@ final class LAADecisionMediaTests: XCTestCase {
     func testTextWithoutLinksStaysPlainAndMarkdownIsNotParsed() {
         let text = "[ここ](https://example.com) は **太字** にしない"
         let attributed = LAADecisionLinks.attributed(text)
-        XCTAssertEqual(String(attributed.characters), text)
+        XCTAssertEqual(String(attributed.characters), "ここ（example.com） は **太字** にしない")
+        let linked = attributed.runs.compactMap { run -> (String, URL)? in
+            guard let url = run.link else { return nil }
+            return (String(attributed[run.range].characters), url)
+        }
+        XCTAssertEqual(linked.map(\.0), ["ここ（example.com）"])
+        XCTAssertEqual(linked.map(\.1.absoluteString), ["https://example.com"])
+        let plainMarkdown = "**太字** と _斜体_ は変換しない"
+        let plainAttributed = LAADecisionLinks.attributed(plainMarkdown)
+        XCTAssertEqual(String(plainAttributed.characters), plainMarkdown)
+        XCTAssertTrue(plainAttributed.runs.allSatisfy { $0.link == nil })
         XCTAssertTrue(LAADecisionLinks.attributed("リンクのない文").runs.allSatisfy { $0.link == nil })
         XCTAssertTrue(LAADecisionLinks.urls(in: "").isEmpty)
         XCTAssertEqual(LAADecisionLinks.urls(in: "https://example.com と https://example.com").count, 1)
