@@ -12,12 +12,16 @@ struct LAAChatsView: View {
     /// The Mac's list column asks for a highlighted row and forwards the
     /// menu bar's search, reload and new-chat requests. The phone passes none.
     var selection: LAAChatsListSelection? = nil
+    var modalPresented = false
+    var listFocusRequest = 0
     var showsGlassTabBar = false
     var onOpenUsage: ((LAAUsagePresentation) -> Void)? = nil
     var onOpenSearch: (() -> Void)? = nil
     @ObservedObject private var groupsStore = LAAGroupsStore.shared
     @Environment(\.v2Shell) private var shell
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaSettingsAction) private var settings
     @State private var showingGroupEditor = false
     @State private var deletion: LAAGroup?
@@ -53,6 +57,36 @@ struct LAAChatsView: View {
 
     private var isRootCovered: Bool { shell.isRootCovered }
     private var shown: Bool { shell.isTabActive && !isRootCovered }
+
+    /// Gates the 20 s Hermes all-profiles catalog poll on `LAAAppActivityState.shouldPoll`
+    /// so hidden, miniaturized, or fully occluded Mac windows stop polling every profile DB.
+    nonisolated static func shouldPollAllProfiles(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        shown: Bool,
+        connected: Bool,
+        allProfilesOn: Bool
+    ) -> Bool {
+        guard connected && allProfilesOn else { return false }
+        return LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: shown
+        )
+    }
+
+    private var pollsAllProfiles: Bool {
+        Self.shouldPollAllProfiles(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            shown: shown,
+            connected: appState.isConnected,
+            allProfilesOn: appState.isAllProfilesChatsOn
+        )
+    }
 
     private var snapshot: LAAChatsSnapshot {
         let open = openRow
@@ -182,6 +216,8 @@ struct LAAChatsView: View {
     private var liveContent: some View {
         LAAChatsContent(snapshot: snapshot, settingsAvailable: settings != nil,
                         selection: selection,
+                        modalPresented: modalPresented || showingGroupEditor || deletion != nil || deletionFailure != nil,
+                        listFocusRequest: listFocusRequest,
                         usageState: usageState,
                         openUsage: onOpenUsage,
                         openUnifiedSearch: onOpenSearch,
@@ -242,8 +278,8 @@ struct LAAChatsView: View {
             guard shown else { return }
             await appState.runChatListPolling()
         }
-        .task(id: "\(appState.activeProfile)|\(appState.isAllProfilesChatsOn)|\(appState.isConnected)|\(shown)") {
-            guard shown, appState.isConnected, appState.isAllProfilesChatsOn else { return }
+        .task(id: "\(appState.activeProfile)|\(pollsAllProfiles)") {
+            guard pollsAllProfiles else { return }
             await appState.runAllProfilesCatalogPolling()
         }
         .onChange(of: scenePhase) { _, phase in

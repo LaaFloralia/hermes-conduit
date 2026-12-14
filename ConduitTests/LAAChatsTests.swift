@@ -183,6 +183,12 @@ final class LAAChatsTests: XCTestCase {
         XCTAssertEqual(LAAChatsListNavigation.nextFocus(current: nil, selected: nil, in: rows, delta: 1), rows[0])
         XCTAssertEqual(LAAChatsListNavigation.nextFocus(current: nil, selected: nil, in: rows, delta: -1), rows[3])
         XCTAssertNil(LAAChatsListNavigation.nextFocus(current: nil, selected: nil, in: [], delta: 1))
+        // Toggling search off clears query; Return falls back to first match while searching.
+        let closed = LAAChatsListNavigation.toggledSearch(showSearch: true, query: "monet")
+        XCTAssertFalse(closed.showSearch)
+        XCTAssertEqual(closed.query, "")
+        XCTAssertEqual(LAAChatsListNavigation.targetToOpen(focused: nil, selected: nil, in: rows, searching: true), rows[0])
+        XCTAssertNil(LAAChatsListNavigation.reconciledFocus(current: LAAChatsRowID.person("absent"), in: rows))
     }
 
     // Mac 2612091715: a group whose reply was a Drive link previewed as

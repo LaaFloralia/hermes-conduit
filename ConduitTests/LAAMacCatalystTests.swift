@@ -1988,5 +1988,119 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertNil(cache.image(scope: "scope-1", revision: 1, path: "/api/studio/media/w1/a.png"))
         XCTAssertNil(cache.image(scope: "scope-2", revision: 1, path: "/api/studio/media/w1/a.png"))
     }
+
+    func testMacChatSearchToggleReconcileTargetAndLayeredEscape() {
+        let rows = [
+            LAAChatsRowID.group(LAAGroup.allStaffID),
+            LAAChatsRowID.person("laa-monet"),
+            LAAChatsRowID.person("laa-cto")
+        ]
+
+        // Closing Mac Chat search clears query so hidden filters never strand rows.
+        let opened = LAAChatsListNavigation.toggledSearch(showSearch: false, query: "")
+        XCTAssertTrue(opened.showSearch)
+        XCTAssertEqual(opened.query, "")
+        let closed = LAAChatsListNavigation.toggledSearch(showSearch: true, query: "ada")
+        XCTAssertFalse(closed.showSearch)
+        XCTAssertEqual(closed.query, "")
+
+        // Reconciling drops stale focus IDs filtered out by search or refresh.
+        XCTAssertEqual(LAAChatsListNavigation.reconciledFocus(current: rows[2], in: rows), rows[2])
+        XCTAssertNil(LAAChatsListNavigation.reconciledFocus(current: LAAChatsRowID.person("laa-cfo"), in: rows))
+
+        // Return prefers explicit keyboard focus, then selection, then first row while searching.
+        XCTAssertEqual(LAAChatsListNavigation.targetToOpen(focused: rows[2], selected: rows[0], in: rows, searching: false), rows[2])
+        XCTAssertEqual(LAAChatsListNavigation.targetToOpen(focused: nil, selected: rows[1], in: rows, searching: false), rows[1])
+        XCTAssertNil(LAAChatsListNavigation.targetToOpen(focused: nil, selected: nil, in: rows, searching: false))
+        XCTAssertEqual(LAAChatsListNavigation.targetToOpen(focused: nil, selected: nil, in: rows, searching: true), rows[0])
+        XCTAssertEqual(
+            LAAChatsListNavigation.targetToOpen(focused: LAAChatsRowID.person("gone"), selected: nil, in: rows, searching: true),
+            rows[0]
+        )
+
+        // Layered Escape dismisses search first, then closes an open chat, else ignores.
+        XCTAssertEqual(LAAChatsListNavigation.escapeAction(showSearch: true, query: "", hasOpenConversation: true), .dismissSearch)
+        XCTAssertEqual(LAAChatsListNavigation.escapeAction(showSearch: false, query: "ada", hasOpenConversation: true), .dismissSearch)
+        XCTAssertEqual(LAAChatsListNavigation.escapeAction(showSearch: false, query: "", hasOpenConversation: true), .closeConversation)
+        XCTAssertEqual(LAAChatsListNavigation.escapeAction(showSearch: false, query: "", hasOpenConversation: false), .none)
+    }
+
+    func testMacChatCommandsAndCloseChatGateModalsAndOpenConversation() {
+        var created = 0
+        var searched = 0
+        var reloaded = 0
+
+        let active = LAAChatsContent.macCommands(
+            canCreateGroup: true,
+            modalPresented: false,
+            create: { created += 1 },
+            focusSearch: { searched += 1 },
+            reload: { reloaded += 1 }
+        )
+        XCTAssertEqual(active.newTitle, LAACopy.chatsNewGroup)
+        XCTAssertTrue(active.canCreate)
+        XCTAssertTrue(active.canSearch)
+        XCTAssertTrue(active.canReload)
+        active.create()
+        active.focusSearch()
+        active.reload()
+        XCTAssertEqual(created, 1)
+        XCTAssertEqual(searched, 1)
+        XCTAssertEqual(reloaded, 1)
+
+        let modalBlocked = LAAChatsContent.macCommands(
+            canCreateGroup: true,
+            modalPresented: true,
+            create: {},
+            focusSearch: {},
+            reload: {}
+        )
+        XCTAssertFalse(modalBlocked.canCreate)
+        XCTAssertFalse(modalBlocked.canSearch)
+        XCTAssertFalse(modalBlocked.canReload)
+
+        let offlineCreate = LAAChatsContent.macCommands(
+            canCreateGroup: false,
+            modalPresented: false,
+            create: {},
+            focusSearch: {},
+            reload: {}
+        )
+        XCTAssertFalse(offlineCreate.canCreate)
+        XCTAssertTrue(offlineCreate.canSearch)
+        XCTAssertTrue(offlineCreate.canReload)
+
+        // View > Close Chat enables only when Chat holds an open, unobstructed conversation.
+        XCTAssertTrue(LAAMacCloseChatCommand.isEnabled(activeSection: .chats, hasOpenConversation: true))
+        XCTAssertFalse(LAAMacCloseChatCommand.isEnabled(activeSection: .chats, hasOpenConversation: false))
+        XCTAssertFalse(LAAMacCloseChatCommand.isEnabled(activeSection: .work, hasOpenConversation: true))
+        XCTAssertFalse(LAAMacCloseChatCommand.isEnabled(activeSection: .chats, hasOpenConversation: true, requiresLogin: true))
+        XCTAssertFalse(LAAMacCloseChatCommand.isEnabled(activeSection: .chats, hasOpenConversation: true, modalPresented: true))
+    }
+
+    func testMacChatAllProfilesPollingPausesOffScreenAndResumesOnScreen() {
+        XCTAssertTrue(LAAChatsView.shouldPollAllProfiles(
+            scenePhase: .active, isOnScreen: true, desktop: true, shown: true, connected: true, allProfilesOn: true
+        ))
+        // Unfocused but visible Mac window stays live; hidden/miniaturized/occluded pauses.
+        XCTAssertTrue(LAAChatsView.shouldPollAllProfiles(
+            scenePhase: .inactive, isOnScreen: true, desktop: true, shown: true, connected: true, allProfilesOn: true
+        ))
+        XCTAssertFalse(LAAChatsView.shouldPollAllProfiles(
+            scenePhase: .active, isOnScreen: false, desktop: true, shown: true, connected: true, allProfilesOn: true
+        ))
+        XCTAssertFalse(LAAChatsView.shouldPollAllProfiles(
+            scenePhase: .background, isOnScreen: true, desktop: true, shown: true, connected: true, allProfilesOn: true
+        ))
+        XCTAssertFalse(LAAChatsView.shouldPollAllProfiles(
+            scenePhase: .active, isOnScreen: true, desktop: true, shown: false, connected: true, allProfilesOn: true
+        ))
+        XCTAssertFalse(LAAChatsView.shouldPollAllProfiles(
+            scenePhase: .active, isOnScreen: true, desktop: true, shown: true, connected: false, allProfilesOn: true
+        ))
+        XCTAssertFalse(LAAChatsView.shouldPollAllProfiles(
+            scenePhase: .active, isOnScreen: true, desktop: true, shown: true, connected: true, allProfilesOn: false
+        ))
+    }
 }
 #endif

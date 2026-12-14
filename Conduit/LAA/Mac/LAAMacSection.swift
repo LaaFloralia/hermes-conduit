@@ -74,6 +74,20 @@ enum LAAMacSection: String, CaseIterable, Identifiable {
     }
 }
 
+/// Whether `View > Close Chat` is enabled in the Mac menu bar: only in Chat
+/// when a conversation is open and neither login nor a modal sheet is covering
+/// the split.
+enum LAAMacCloseChatCommand {
+    static func isEnabled(
+        activeSection: LAAMacSection,
+        hasOpenConversation: Bool,
+        requiresLogin: Bool = false,
+        modalPresented: Bool = false
+    ) -> Bool {
+        activeSection == .chats && hasOpenConversation && !requiresLogin && !modalPresented
+    }
+}
+
 /// What the menu bar asks the window to do. The window owns its selection and
 /// its split view; commands only leave a request here, which the shell
 /// consumes, so the menu and the window never hold two copies of the state.
@@ -86,6 +100,8 @@ final class LAAMacCommandsModel: ObservableObject {
     /// The section the window shows, so a menu item about one section's
     /// content (the open conversation) knows whether it applies.
     @Published var activeSection: LAAMacSection = .chats
+    /// True only when Chat holds an open conversation and no modal covers it.
+    @Published var hasOpenConversation = false
     /// Counters: each request bumps one, and the shell acts on the change.
     @Published var toggleSidebar = 0
     @Published var openSettings = 0

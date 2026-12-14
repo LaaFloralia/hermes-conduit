@@ -9,9 +9,13 @@ struct LAAMacChatsSection: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @EnvironmentObject private var employeeCalls: LAAEmployeeCallCoordinator
     @Binding var conversationShown: Bool
+    var modalPresented = false
     /// The conversation column holds keyboard focus when it opens, so Escape
     /// returns to the list before a click has landed anywhere in it.
     @FocusState private var conversationFocused: Bool
+    /// Bumped whenever a conversation closes so the left Chat list reclaims
+    /// keyboard focus immediately for ↑/↓/Return navigation.
+    @State private var listFocusRequest = 0
 
     private var requiresLogin: Bool { LAAMacLogin.isRequired(appState) }
 
@@ -106,7 +110,9 @@ struct LAAMacChatsSection: View {
         LAAMacListDetail(listWidth: LAADesktopMetrics.listIdealWidth) {
             LAAChatsView(
                 appState: appState,
-                selection: selection
+                selection: selection,
+                modalPresented: modalPresented,
+                listFocusRequest: listFocusRequest
             )
                 // The list polls only while it is the shown tab, exactly as
                 // the phone's Chats tab does.
@@ -156,8 +162,10 @@ struct LAAMacChatsSection: View {
             // counted as seen (AppState.showSidebar), as on the phone.
             if appState.showSidebar == shown { appState.showSidebar = !shown }
         }
-        // Leaving a room ends its screen, as popping it does on the phone.
-        .onChange(of: conversationShown) { _, shown in
+        .onChange(of: conversationShown) { wasShown, shown in
+            if wasShown && !shown && appState.laaOpeningEmployeeChat == nil {
+                listFocusRequest += 1
+            }
             guard !shown, appState.activeRoomSurface != nil else { return }
             let epoch = appState.groupRoomEpoch
             Task { @MainActor in
@@ -173,6 +181,16 @@ struct LAAMacChatsSection: View {
                     conversationShown = true
                 }
             }
+        }
+        // Layered Escape on the outer split: LAAChatsContent consumes Escape
+        // first while its search field is open; otherwise Escape from either
+        // column closes the open conversation and returns focus to the list.
+        .onKeyPress(.escape) {
+            guard LAAMacChatDetail.resolve(shown: conversationShown, hasConversation: hasConversation) == .conversation else {
+                return .ignored
+            }
+            appState.showSidebar = true
+            return .handled
         }
     }
 
@@ -204,20 +222,14 @@ struct LAAMacChatsSection: View {
                 .modifier(LAAMacFlatTopEdge())
                 .accessibilityIdentifier("laa.mac.conversation")
                 .laaStaffAmbientPanel(LAAStaffAmbientInputs(appState))
-                // Escape returns to the list from anywhere in the column. The
-                // column takes focus as it appears, and the handler sits on it
-                // so the composer's keys reach it too; it is the only handler,
-                // so the key never fires twice. The focus is for keys only:
-                // its system halo drew a filled, outlined panel over the
-                // transcript that read as a bubble around every reply.
+                // The column takes focus as it appears so Escape bubbles up to
+                // the outer split handler even before a click lands inside it.
+                // The focus is for keys only: its system halo drew a filled,
+                // outlined panel over the transcript that read as a bubble.
                 .focusable()
                 .focusEffectDisabled()
                 .focused($conversationFocused)
                 .onAppear { conversationFocused = true }
-                .onKeyPress(.escape) {
-                    appState.showSidebar = true
-                    return .handled
-                }
         case .empty:
             LAAMacEmptyDetail(symbol: "bubble.left.and.bubble.right",
                               title: LAACopy.macNoChatTitle)

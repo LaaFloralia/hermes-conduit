@@ -11,6 +11,8 @@ struct LAAChatsContent: View {
     var settingsAvailable: Bool
     /// The Mac's split list: the highlighted row and the menu bar's requests.
     var selection: LAAChatsListSelection? = nil
+    var modalPresented = false
+    var listFocusRequest = 0
     var usageState: LAAUsageState? = nil
     var openUsage: ((LAAUsagePresentation) -> Void)? = nil
     var openUnifiedSearch: (() -> Void)? = nil
@@ -30,13 +32,14 @@ struct LAAChatsContent: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var showSearch = false
     @State private var showingStaffModels = false
-    @State private var hoveredRow: String?
+    @State private var keyboardFocusedRow: String?
     @State private var openGroupSwipe: String?
     @FocusState private var searchFocused: Bool
-    @FocusState private var focusedRow: String?
+    @FocusState private var listFocused: Bool
 
     private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var groups: [LAAChatsGroupRow] {
@@ -53,11 +56,32 @@ struct LAAChatsContent: View {
     private let columnInset = LAASpacing.horizontal
     private var trailingInset: CGFloat { columnInset + (laaDesktop ? LAASpace.s8 : 0) }
 
+    nonisolated static func macCommands(
+        canCreateGroup: Bool,
+        modalPresented: Bool,
+        create: @escaping () -> Void,
+        focusSearch: @escaping () -> Void,
+        reload: @escaping () -> Void
+    ) -> LAAMacSectionCommands {
+        LAAMacSectionCommands(
+            newTitle: LAACopy.chatsNewGroup,
+            canCreate: canCreateGroup && !modalPresented,
+            create: create,
+            canSearch: !modalPresented,
+            focusSearch: focusSearch,
+            canReload: !modalPresented,
+            reload: reload
+        )
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             scrollContent
-                .onChange(of: focusedRow) { _, id in
-                    if let id { proxy.scrollTo(id) }
+                .onChange(of: keyboardFocusedRow) { _, id in
+                    guard let id else { return }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.15)) {
+                        proxy.scrollTo(id)
+                    }
                 }
         }
     }
@@ -87,8 +111,11 @@ struct LAAChatsContent: View {
                             } else if laaDesktop {
                                 LAAChromeIconButton(icon: .search, label: LAASearchCopy.title,
                                                     identifier: "laa.chats.unifiedSearch") {
-                                    showSearch.toggle()
-                                    if showSearch { searchFocused = true }
+                                    let next = LAAChatsListNavigation.toggledSearch(showSearch: showSearch, query: query)
+                                    showSearch = next.showSearch
+                                    query = next.query
+                                    searchFocused = next.showSearch
+                                    if !next.showSearch { listFocused = true }
                                 }
                             }
                             newChatButton
@@ -131,20 +158,31 @@ struct LAAChatsContent: View {
         .onChange(of: query) { _, _ in
             searchChanged()
         }
+        .onChange(of: rowIDs) { _, ids in
+            let reconciled = LAAChatsListNavigation.reconciledFocus(current: keyboardFocusedRow, in: ids)
+            if keyboardFocusedRow != reconciled { keyboardFocusedRow = reconciled }
+        }
+        .onChange(of: listFocusRequest) { _, _ in
+            guard selection != nil, !searchFocused else { return }
+            listFocused = true
+        }
         // The arrow keys walk the rows the list actually shows; Return opens
-        // the focused one, so the list answers the keyboard the way the Mac's
-        // other lists do. ⌘N, ⌘F and ⌘R come from the menu bar, which reads
-        // the commands this section publishes below.
-        .onKeyPress(.downArrow) { moveFocus(by: 1) }
-        .onKeyPress(.upArrow) { moveFocus(by: -1) }
-        .onKeyPress(.return) { openFocusedRow() }
-        .laaMacSectionCommands(LAAMacSectionCommands(
-            newTitle: LAACopy.chatsNewGroup,
-            canCreate: snapshot.canCreateGroup,
+        // the focused one, and Escape dismisses an open search bar before
+        // bubbling to the outer Mac split. ⌘N, ⌘F and ⌘R come from the menu bar.
+        .modifier(LAAChatsDesktopKeyboardModifier(
+            enabled: selection != nil,
+            listFocused: $listFocused,
+            searchFocused: searchFocused,
+            onUp: { moveFocus(by: -1) },
+            onDown: { moveFocus(by: 1) },
+            onReturn: { openFocusedRow() },
+            onEscape: { handleEscape() }
+        ))
+        .laaMacSectionCommands(Self.macCommands(
+            canCreateGroup: snapshot.canCreateGroup,
+            modalPresented: modalPresented || showingStaffModels,
             create: newGroup,
-            canSearch: true,
             focusSearch: { showSearch = true; searchFocused = true },
-            canReload: true,
             reload: retry
         ), enabled: publishesMacCommands)
         .accessibilityIdentifier("laa.chats.list")
@@ -178,8 +216,14 @@ struct LAAChatsContent: View {
 
     private func openFocusedRow() -> KeyPress.Result {
         guard selection != nil else { return .ignored }
-        guard let id = focusedRow ?? rowIDs.first(where: isSelected),
-              let target = rowTarget(id) else { return .ignored }
+        let ids = rowIDs
+        guard let id = LAAChatsListNavigation.targetToOpen(
+            focused: keyboardFocusedRow,
+            selected: ids.first(where: isSelected),
+            in: ids,
+            searching: searching
+        ), let target = rowTarget(id) else { return .ignored }
+        keyboardFocusedRow = nil
         switch target {
         case .group(let group): openGroup(group)
         case .person(let person): openPerson(person)
@@ -191,38 +235,52 @@ struct LAAChatsContent: View {
         guard selection != nil else { return .ignored }
         let ids = rowIDs
         guard let next = LAAChatsListNavigation.nextFocus(
-            current: focusedRow,
+            current: keyboardFocusedRow,
             selected: ids.first(where: isSelected),
             in: ids,
             delta: delta
         ) else { return .ignored }
-        focusedRow = next
+        keyboardFocusedRow = next
         return .handled
     }
 
-    private func rowChrome(_ id: String) -> some View {
-        LAAListRowChrome(selected: isSelected(id), hovered: selection != nil && hoveredRow == id)
+    private func dismissSearch() {
+        query = ""
+        showSearch = false
+        searchFocused = false
+        if selection != nil { listFocused = true }
+    }
+
+    private func handleEscape() -> KeyPress.Result {
+        guard selection != nil else { return .ignored }
+        if LAAChatsListNavigation.escapeAction(
+            showSearch: showSearch,
+            query: query,
+            hasOpenConversation: false
+        ) == .dismissSearch {
+            dismissSearch()
+            return .handled
+        }
+        return .ignored
     }
 
     private func rowInsets<Label: View>(_ label: Label) -> some View {
         label.padding(.leading, columnInset).padding(.trailing, trailingInset).contentShape(Rectangle())
     }
 
-    /// One row's pointer entry and exit. A row clears the highlight only if
-    /// it still owns it, so moving between rows keeps the new one lit.
-    private func hover(_ id: String) -> (Bool) -> Void {
-        { inside in
-            if inside { hoveredRow = id } else if hoveredRow == id { hoveredRow = nil }
-        }
-    }
-
     private var search: some View {
         LAASearchField(placeholder: LAACopy.chatsSearch, text: $query,
                        identifier: "laa.chats.search", focus: $searchFocused)
             .onAppear { searchFocused = true }
+            .onSubmit { _ = openFocusedRow() }
+            .onKeyPress(.downArrow) {
+                guard selection != nil else { return .ignored }
+                searchFocused = false
+                listFocused = true
+                return moveFocus(by: 1)
+            }
             .onKeyPress(.escape) {
-                query = ""
-                showSearch = false
+                dismissSearch()
                 return .handled
             }
     }
@@ -247,16 +305,25 @@ struct LAAChatsContent: View {
                 VStack(spacing: 0) {
                     ForEach(groups) { row in
                         let id = LAAChatsRowID.group(row.id)
-                        let label = rowInsets(LAAGroupListRow(row: row, selected: isSelected(id), desktop: selection != nil))
+                        let isDesktop = selection != nil
+                        let selected = isSelected(id)
+                        let keyboardFocused = isDesktop && keyboardFocusedRow == id
+                        let label = rowInsets(LAAGroupListRow(row: row, selected: selected, desktop: isDesktop))
                         Group {
                             if row.group.deletable, let deleteGroup {
                                 // This is a ScrollView, not a List. Even a full swipe only asks.
                                 LAAWorkSwipeRow(id: row.id, openID: $openGroupSwipe,
-                                    leading: .init(title: "開く", systemImage: "bubble.left", tint: LAAColor.link) { openGroup(row.group) },
+                                    leading: .init(title: "開く", systemImage: "bubble.left", tint: LAAColor.link) {
+                                        keyboardFocusedRow = nil
+                                        openGroup(row.group)
+                                    },
                                     trailing: .init(title: "削除", systemImage: "trash", tint: LAAColor.attention,
                                                     identifier: "laa.chats.group.delete.\(row.id)") { deleteGroup(row.group) },
-                                    rowBackground: LAAColor.background, onOpen: { openGroup(row.group) }) {
-                                        label.background { rowChrome(id) }
+                                    rowBackground: LAAColor.background, onOpen: {
+                                        keyboardFocusedRow = nil
+                                        openGroup(row.group)
+                                    }) {
+                                        label.modifier(LAAChatsRowHoverChrome(selected: selected, keyboardFocused: keyboardFocused, desktop: isDesktop))
                                     }
                                     .contextMenu {
                                         Button(role: .destructive) { deleteGroup(row.group) } label: {
@@ -264,15 +331,17 @@ struct LAAChatsContent: View {
                                         }
                                     }
                             } else {
-                                Button { openGroup(row.group) } label: { label }
+                                Button {
+                                    keyboardFocusedRow = nil
+                                    openGroup(row.group)
+                                } label: { label }
                                     .buttonStyle(LAAListRowStyle())
-                                    .background { rowChrome(id) }
+                                    .focusEffectDisabled(isDesktop)
+                                    .modifier(LAAChatsRowHoverChrome(selected: selected, keyboardFocused: keyboardFocused, desktop: isDesktop))
                             }
                         }
-                        .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                         .accessibilityIdentifier("laa.chats.group.\(row.id)")
-                        .focused($focusedRow, equals: id)
-                        .onHover(perform: hover(id))
                         .padding(.horizontal, -columnInset)
                         .id(id)
                     }
@@ -329,28 +398,33 @@ struct LAAChatsContent: View {
 
     private func staffRow(_ person: LAAChatsPerson) -> some View {
         let id = LAAChatsRowID.person(person.profile)
+        let isDesktop = selection != nil
+        let selected = isSelected(id)
+        let keyboardFocused = isDesktop && keyboardFocusedRow == id
         let canCall = (person.staff?.supportsCalls == true) && callPerson != nil && person.available
         let callID = person.staff == .monet ? "laa.chats.monet.call" : "laa.chats.person.\(person.profile).call"
         return HStack(spacing: 0) {
-            Button { openPerson(person) } label: {
-                personRow(person, selected: isSelected(id))
+            Button {
+                keyboardFocusedRow = nil
+                openPerson(person)
+            } label: {
+                personRow(person, selected: selected)
                     .padding(.leading, columnInset)
                     .padding(.trailing, canCall ? 0 : trailingInset)
                     .contentShape(Rectangle())
             }
             .buttonStyle(LAAListRowStyle())
+            .focusEffectDisabled(isDesktop)
             .disabled(!person.available)
             .accessibilityHint(Text(verbatim: person.available ? "" : LAACopy.chatsUnavailable))
-            .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityIdentifier("laa.chats.person.\(person.profile)")
-            .focused($focusedRow, equals: id)
             if canCall, let callPerson {
                 LAAChromeIconButton(icon: .call, label: "Call \(person.name)", identifier: callID) { callPerson(person) }
                     .padding(.trailing, trailingInset)
             }
         }
-        .background { rowChrome(id) }
-        .onHover(perform: hover(id))
+        .modifier(LAAChatsRowHoverChrome(selected: selected, keyboardFocused: keyboardFocused, desktop: isDesktop))
         .padding(.horizontal, -columnInset)
         .id(id)
     }
@@ -541,6 +615,61 @@ private struct LAAChatsNameLine<Name: View>: View {
             }
             name.fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// Localizes pointer hover per row so moving the cursor across the Mac Chat
+/// list never invalidates `LAAChatsContent.body`, and reflects keyboard focus
+/// with the same subtle LAA row chrome (without a system focus halo).
+private struct LAAChatsRowHoverChrome: ViewModifier {
+    let selected: Bool
+    let keyboardFocused: Bool
+    let desktop: Bool
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                LAAListRowChrome(selected: selected, hovered: desktop && (hovered || keyboardFocused))
+            }
+            .onHover { inside in
+                guard desktop else { return }
+                if hovered != inside { hovered = inside }
+            }
+    }
+}
+
+/// Desktop keyboard navigation for Mac Chat: claims list focus without drawing
+/// a system focus ring and handles ↑/↓/Return/Escape cleanly alongside search.
+private struct LAAChatsDesktopKeyboardModifier: ViewModifier {
+    let enabled: Bool
+    let listFocused: FocusState<Bool>.Binding
+    let searchFocused: Bool
+    let onUp: () -> KeyPress.Result
+    let onDown: () -> KeyPress.Result
+    let onReturn: () -> KeyPress.Result
+    let onEscape: () -> KeyPress.Result
+
+    @ViewBuilder func body(content: Content) -> some View {
+        #if targetEnvironment(macCatalyst)
+        if enabled {
+            content
+                .focusable()
+                .focusEffectDisabled()
+                .focused(listFocused)
+                .onAppear {
+                    if !searchFocused { listFocused.wrappedValue = true }
+                }
+                .onKeyPress(.upArrow, action: onUp)
+                .onKeyPress(.downArrow, action: onDown)
+                .onKeyPress(.return, action: onReturn)
+                .onKeyPress(.escape, action: onEscape)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }
 #endif

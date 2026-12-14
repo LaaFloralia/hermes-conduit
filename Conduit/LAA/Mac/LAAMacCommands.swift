@@ -44,10 +44,10 @@ struct LAAMacCommands: Commands {
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(section?.canReload != true)
             // Escape closes the conversation where it is read (the
-            // conversation's own key handler); the menu repeats the action
+            // split's own key handler); the menu repeats the action
             // without taking the key from sheets and dialogs.
             Button(LAACopy.macCloseConversation) { model.closeConversation += 1 }
-                .disabled(model.activeSection != .chats)
+                .disabled(!model.hasOpenConversation)
             Divider()
         }
         CommandGroup(after: .windowSize) {

@@ -205,16 +205,51 @@ struct LAAChatsListSelection: Equatable {
     }
 }
 
-/// Mac Chat list arrow-key navigation: step from the focused row, or from the
-/// currently selected row before keyboard focus has landed on one, clamping at
-/// both ends.
+/// Mac Chat list arrow-key navigation, search toggle, and Escape rules:
+/// step from the focused row, or from the currently selected row before
+/// keyboard focus has landed on one, clamping at both ends; clear stale focus
+/// when filtering removes a row; clear search text whenever search hides; and
+/// handle Escape in layers (dismiss search first, then close open chat).
 enum LAAChatsListNavigation {
+    enum EscapeAction: Equatable {
+        case dismissSearch
+        case closeConversation
+        case none
+    }
+
     static func nextFocus(current: String?, selected: String?, in rowIDs: [String], delta: Int) -> String? {
         guard !rowIDs.isEmpty else { return nil }
         if let anchor = current ?? selected, let index = rowIDs.firstIndex(of: anchor) {
             return rowIDs[min(max(index + delta, 0), rowIDs.count - 1)]
         }
         return delta > 0 ? rowIDs.first : rowIDs.last
+    }
+
+    /// Drops a keyboard focus ID that is no longer present in the visible rows.
+    static func reconciledFocus(current: String?, in rowIDs: [String]) -> String? {
+        guard let current, rowIDs.contains(current) else { return nil }
+        return current
+    }
+
+    /// Resolves which row `Return` opens: explicit keyboard focus first, then
+    /// the selected row, or the first visible match while actively searching.
+    static func targetToOpen(focused: String?, selected: String?, in rowIDs: [String], searching: Bool) -> String? {
+        if let focused, rowIDs.contains(focused) { return focused }
+        if let selected, rowIDs.contains(selected) { return selected }
+        return searching ? rowIDs.first : nil
+    }
+
+    /// Toggling the Mac Chat search field closed always clears `query` so a
+    /// hidden filter can never strand rows with no visible search bar.
+    static func toggledSearch(showSearch: Bool, query: String) -> (showSearch: Bool, query: String) {
+        showSearch ? (false, "") : (true, query)
+    }
+
+    /// Layered Mac Escape: close an open/non-empty search first, else close
+    /// the open conversation, else ignore so sheets/system handlers run.
+    static func escapeAction(showSearch: Bool, query: String, hasOpenConversation: Bool) -> EscapeAction {
+        if showSearch || !query.isEmpty { return .dismissSearch }
+        return hasOpenConversation ? .closeConversation : .none
     }
 }
 

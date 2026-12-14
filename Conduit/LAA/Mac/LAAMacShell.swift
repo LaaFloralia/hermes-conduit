@@ -52,6 +52,19 @@ struct LAAMacShell: View {
 
     private var requiresLogin: Bool { LAAMacLogin.isRequired(appState) }
 
+    private var hasOpenChatConversation: Bool {
+        chatConversationShown && (appState.activeRoomSurface != nil || appState.activeSessionId != nil)
+    }
+
+    private var canCloseChatConversation: Bool {
+        LAAMacCloseChatCommand.isEnabled(
+            activeSection: section,
+            hasOpenConversation: hasOpenChatConversation,
+            requiresLogin: requiresLogin,
+            modalPresented: showUsage || searchRouter.isPresented
+        )
+    }
+
     private var conversationVisible: Bool {
         section == .chats && chatConversationShown && !requiresLogin
     }
@@ -214,12 +227,20 @@ struct LAAMacShell: View {
                 guard !Task.isCancelled else { return }
                 spotlightSyncGate.markSynced(bridgeRevision: revision, rosterCount: rosterCount, sessionCount: sessionCount)
             }
-            .onChange(of: commands.closeConversation) { _, _ in appState.showSidebar = true }
+            .onChange(of: commands.closeConversation) { _, _ in
+                guard canCloseChatConversation else { return }
+                appState.showSidebar = true
+            }
             // Another section has no conversation on screen, so the chat
             // stops counting as seen and its streaming rows stop redrawing.
             .onChange(of: section, initial: true) { _, new in
                 appState.showSidebar = !(new == .chats && chatConversationShown)
                 commands.activeSection = new
+            }
+            .onChange(of: canCloseChatConversation, initial: true) { _, canClose in
+                if commands.hasOpenConversation != canClose {
+                    commands.hasOpenConversation = canClose
+                }
             }
             .onChange(of: requiresLogin) { _, needsLogin in
                 if needsLogin { chatConversationShown = false }
@@ -269,7 +290,8 @@ struct LAAMacShell: View {
     private var detail: some View {
         switch section {
         case .chats:
-            LAAMacChatsSection(conversationShown: $chatConversationShown)
+            LAAMacChatsSection(conversationShown: $chatConversationShown,
+                               modalPresented: showUsage || searchRouter.isPresented)
                 .laaMacClearBar()
         case .work:
             NavigationStack { LAAWorkHub(onRequestSettings: onRequestSettings).laaMacClearBar().laaInteractivePopEnabled() }
