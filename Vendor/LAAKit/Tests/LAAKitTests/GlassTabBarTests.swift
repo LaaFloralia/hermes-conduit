@@ -240,6 +240,19 @@ struct GlassTabBarTests {
         #expect(3 * 8 - LAAGlassTabBarLayout.badgeLeadingInset < gapToNextIcon)
     }
 
+    /// The compact badge (18 pt pill + 3 pt separation ring = 21 pt) clears the top edge of the 56 pt glass
+    /// capsule while sitting above the icon's vertical center.
+    @Test func badgeFitsInsideTabCapsuleWithoutClipping() {
+        #expect(LAAGlassTabBarLayout.badgeTopOverlap == 7)
+        let slotHeight = LAATabBarToken.height - 2 * LAATabBarToken.inset
+        let iconTop = LAATabBarToken.inset + (slotHeight - LAATabBarToken.icon) / 2
+        let badgeHeight = 18.0 + 3.0
+        let badgeBottom = iconTop + LAAGlassTabBarLayout.badgeTopOverlap
+        let badgeTop = badgeBottom - badgeHeight
+        #expect(badgeTop >= 0)
+        #expect(badgeBottom < iconTop + LAATabBarToken.icon)
+    }
+
     /// The bar hides for a real software keyboard only: a hardware keyboard's assistant bar, an off-screen
     /// frame and an empty frame do not count.
     @Test func keyboardCountsOnlyWhenItCoversTheScreen() {
@@ -370,6 +383,130 @@ struct GlassTabBarTests {
             try afterLight.write(to: url.appendingPathComponent("after-settings-card-light.png"))
             try afterDark.write(to: url.appendingPathComponent("after-settings-card-dark.png"))
         }
+    }
+
+    /// Regression (iPhone 16 Pro Max 440 pt real-device build 2612102035): `LAAGlassTabBar` must keep the
+    /// Work tab badge anchored to the icon's top-right corner instead of dropping it over the icon center
+    /// (SwiftUI drops alignment guides wrapped in an `if count > 0` Optional inside `.overlay(alignment:)`).
+    @MainActor @Test func tabBarBadgeSitsClearOfIconCenter() throws {
+        let phoneWidth = 440.0
+        let margin = LAAGlassTabBarLayout.margin(forWidth: phoneWidth)
+        let available = phoneWidth - 2 * margin
+        let widths = LAAGlassTabBarLayout.widths(count: 5, available: available)
+        let padX = 16.0
+        let padY = 16.0
+        let scale = 2.0
+        let palette = LAAPalette(theme: LAAThemeSets.set(id: nil), dark: true)
+
+        func makeTabs(workBadge: Int) -> [LAAGlassTab<String>] {
+            [
+                LAAGlassTab("chat", title: "Chat", icon: .chat),
+                LAAGlassTab("work", title: "Work", icon: .work, badge: workBadge),
+                LAAGlassTab("plan", title: "Plan", icon: .calendar),
+                LAAGlassTab("doc", title: "Doc", icon: .brain),
+                LAAGlassTab("studio", title: "Astrantia", icon: .studio),
+            ]
+        }
+
+        func renderBar(workBadge: Int, selected: String = "chat", dark: Bool = true) throws -> (CGImage, Data) {
+            let p = LAAPalette(theme: LAAThemeSets.set(id: nil), dark: dark)
+            let bar = LAAGlassTabBar(
+                tabs: makeTabs(workBadge: workBadge),
+                selection: .constant(selected),
+                isExpanded: .constant(false),
+                app: LAAAppIdentity(name: "Hortensia", version: "", profile: nil, ownerName: "LAA"),
+                available: available
+            ) {
+                EmptyView()
+            }
+            .padding(.horizontal, padX)
+            .padding(.vertical, padY)
+            .background(p.bg)
+            .environment(\.laaPalette, p)
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .environment(\.laaForceReduceTransparency, true)
+            .environment(\.laaForceReduceMotion, true)
+
+            let renderer = ImageRenderer(content: bar)
+            renderer.scale = scale
+            let cg = try #require(renderer.cgImage)
+            let rep = NSBitmapImageRep(cgImage: cg)
+            let png = try #require(rep.representation(using: .png, properties: [:]))
+            return (cg, png)
+        }
+
+        func rgbaBytes(_ cg: CGImage) throws -> [UInt8] {
+            var bytes = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+            let ctx = try #require(CGContext(
+                data: &bytes,
+                width: cg.width,
+                height: cg.height,
+                bitsPerComponent: 8,
+                bytesPerRow: cg.width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+            return bytes
+        }
+
+        let (baseImage, _) = try renderBar(workBadge: 0)
+        let (badgedImage, badgedDarkPNG) = try renderBar(workBadge: 3)
+        let (_, selectedDarkPNG) = try renderBar(workBadge: 3, selected: "work", dark: true)
+        let (_, badgedLightPNG) = try renderBar(workBadge: 3, selected: "chat", dark: false)
+
+        if let dir = ProcessInfo.processInfo.environment["LAA_KIT_SHOTS_OUT"], !dir.isEmpty {
+            let url = URL(fileURLWithPath: dir, isDirectory: true)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try badgedDarkPNG.write(to: url.appendingPathComponent("tabbar-work-badge-dark.png"))
+            try selectedDarkPNG.write(to: url.appendingPathComponent("tabbar-work-selected-dark.png"))
+            try badgedLightPNG.write(to: url.appendingPathComponent("tabbar-work-badge-light.png"))
+        }
+
+        #expect(baseImage.width == badgedImage.width)
+        #expect(baseImage.height == badgedImage.height)
+        let baseBytes = try rgbaBytes(baseImage)
+        let badgedBytes = try rgbaBytes(badgedImage)
+        let w = badgedImage.width
+        let h = badgedImage.height
+        var minX = w, maxX = -1, minY = h, maxY = -1
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                let dr = abs(Int(badgedBytes[i]) - Int(baseBytes[i]))
+                let dg = abs(Int(badgedBytes[i + 1]) - Int(baseBytes[i + 1]))
+                let db = abs(Int(badgedBytes[i + 2]) - Int(baseBytes[i + 2]))
+                if dr + dg + db > 24 {
+                    if x < minX { minX = x }
+                    if x > maxX { maxX = x }
+                    if y < minY { minY = y }
+                    if y > maxY { maxY = y }
+                }
+            }
+        }
+        #expect(maxX > minX)
+        #expect(maxY > minY)
+
+        // Convert rendered pixel bounds back to points in the padded bar canvas.
+        let badgeMinXPt = Double(minX) / scale
+        let badgeMaxXPt = Double(maxX + 1) / scale
+        let badgeMinYPt = Double(minY) / scale
+        let badgeMaxYPt = Double(maxY + 1) / scale
+        let badgeCenterXPt = (badgeMinXPt + badgeMaxXPt) / 2
+        let badgeCenterYPt = (badgeMinYPt + badgeMaxYPt) / 2
+
+        let iconCenterXPt = padX + LAAGlassTabBarLayout.centerX(ofIndex: 1, itemWidth: widths.item)
+        let iconCenterYPt = padY + LAATabBarToken.height / 2
+        let iconTrailingPt = iconCenterXPt + LAATabBarToken.icon / 2
+        let iconTopPt = iconCenterYPt - LAATabBarToken.icon / 2
+
+        // The badge must sit outward to the right of the icon's trailing edge and above the icon's center,
+        // while staying inside the 56 pt glass capsule top edge.
+        #expect(badgeCenterXPt > iconTrailingPt, "badge center X (\(badgeCenterXPt)) fell inside icon trailing edge (\(iconTrailingPt))")
+        #expect(badgeMinXPt >= iconTrailingPt - LAAGlassTabBarLayout.badgeLeadingInset - 2.0)
+        #expect(badgeCenterYPt < iconTopPt, "badge center Y (\(badgeCenterYPt)) fell below icon top edge (\(iconTopPt))")
+        #expect(badgeMinYPt >= padY - 0.5, "badge top Y (\(badgeMinYPt)) clipped above capsule top (\(padY))")
+        _ = palette
     }
     #endif
 
