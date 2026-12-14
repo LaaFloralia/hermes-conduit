@@ -46,19 +46,55 @@ struct LAAWorkSessionsSection: View {
     @State private var hasLoaded = false
     @State private var openRow: String?
     @State private var expanded = Set<String>()
+    @State private var restoredCacheScope: String?
 
     private var searchText: String { query ?? search }
     private var viewTitle: String {
         showArchived ? LAACopy.WorkTab.archived : projectOrder ? LAACopy.WorkTab.byProject : LAACopy.WorkTab.newest
     }
     private var searching: Bool { !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var shouldPoll: Bool {
+
+    nonisolated static func shouldPoll(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        tabActive: Bool,
+        hasOpenedSession: Bool,
+        hasLinkedSession: Bool,
+        hasProjectHome: Bool,
+        showLauncher: Bool,
+        hasEditingProject: Bool
+    ) -> Bool {
         LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive,
+            covered: hasOpenedSession || hasLinkedSession || hasProjectHome || showLauncher || hasEditingProject
+        )
+    }
+
+    nonisolated static func conditionalSessionsETag(
+        restoredScope: String?,
+        targetScope: String,
+        hasSessions: Bool,
+        cachedETag: String?
+    ) -> String? {
+        guard restoredScope == targetScope, hasSessions, let cachedETag, !cachedETag.isEmpty else { return nil }
+        return cachedETag
+    }
+
+    private var shouldPoll: Bool {
+        Self.shouldPoll(
             scenePhase: scenePhase,
             isOnScreen: windowOnScreen,
             desktop: laaDesktop,
             tabActive: tabActive,
-            covered: opened != nil || linkedSessionID != nil || projectHome != nil
+            hasOpenedSession: opened != nil,
+            hasLinkedSession: linkedSessionID != nil,
+            hasProjectHome: projectHome != nil,
+            showLauncher: showLauncher,
+            hasEditingProject: editingProject != nil
         )
     }
 
@@ -90,20 +126,17 @@ struct LAAWorkSessionsSection: View {
                 showLauncher = false
                 showArchived = false
                 Task {
-                    await load()
+                    await load(userInitiated: true)
                     opened = created
                 }
             }
             .environmentObject(bridge)
         }
-        .task(id: "\(bridge.revision)-\(refreshID)-\(shouldPoll)") {
-            let target = showArchived ? "archived" : "list"
-            if sessions.isEmpty {
-                let cached = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: target) ?? []
-                if !cached.isEmpty {
-                    sessions = cached
-                    hasLoaded = true
-                }
+        .task(id: "\(bridge.revision)-\(refreshID)-\(showArchived)-\(shouldPoll)") {
+            let scope = cacheScope(archived: showArchived)
+            if restoredCacheScope != scope {
+                restoreCache(archived: showArchived)
+                restoredCacheScope = scope
             }
             if projects.isEmpty {
                 let cachedProjects = LAAWorkSessionCache.read([LAAWorkProject].self, store: drafts, device: bridge.deviceID, target: "projects:list") ?? []
@@ -137,16 +170,20 @@ struct LAAWorkSessionsSection: View {
                     .padding(.bottom, LAASpacing.x8)
             }
             .modifier(LAAWorkListBottomEdge())
-            .refreshable { await onRefresh?() }
+            .refreshable {
+                await load(userInitiated: true)
+                await onRefresh?()
+            }
         } else {
             listBody
         }
     }
 
     private var listBody: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s12) {
+        let index = RenderIndex.build(sessions: sessions, projects: projects, query: searchText, projectOrder: projectOrder)
+        return VStack(alignment: .leading, spacing: LAASpace.s12) {
             sessionsHeader
-            if let failure { LAAWorkFailure(text: failure) { Task { await load() } } }
+            if let failure { LAAWorkFailure(text: failure) { Task { await load(userInitiated: true) } } }
             if engineDown && failure == nil { LAAWorkEngineDownLine() }
             if loading && !hasLoaded && sessions.isEmpty { LAALoadingDots() }
 
@@ -154,16 +191,13 @@ struct LAAWorkSessionsSection: View {
                 TextField("", text: $search, prompt: Text(verbatim: LAACopy.WorkTab.searchSessions))
                     .textFieldStyle(.roundedBorder).accessibilityIdentifier("work.sessions.search")
             }
-            let matches = filteredSessions
-            let visible = LAAWorkSessionOrder.rows(matches)
-            let children = LAAWorkSessionOrder.descendants(matches)
-            if visible.pinned.isEmpty && visible.recent.isEmpty && !loading && failure == nil {
+            if index.isEmpty && !loading && failure == nil {
                 Text(verbatim: showArchived ? "No Archived Sessions" : "No Sessions")
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                     .padding(.vertical, LAASpacing.x4)
             }
             if projectOrder {
-                ForEach(projects.filter { !$0.isArchived }) { project in
+                ForEach(index.activeProjects) { project in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(verbatim: project.name).laaTextStyle(.section)
                             .foregroundStyle(LAAColor.text).frame(minHeight: 32, alignment: .bottom)
@@ -174,33 +208,32 @@ struct LAAWorkSessionsSection: View {
                                     archivePrompt = .project(project) { Task { await archiveProject(project) } }
                                 }
                             }
-                        let rows = shown((visible.pinned + visible.recent).filter { LAAWorkSessionOrder.projectID($0, in: matches) == project.id })
+                        let rows = shown(index.rowsByProjectID[project.id] ?? [])
                         if rows.isEmpty { Text(verbatim: "No Sessions").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText) }
-                        else { group("", headingID: "", rows, children) }
+                        else { group("", headingID: "", rows, index: index) }
                     }
                 }
-                let ungrouped = shown((visible.pinned + visible.recent).filter { row in !projects.contains { $0.id == LAAWorkSessionOrder.projectID(row, in: matches) && !$0.isArchived } })
+                let ungrouped = shown(index.ungroupedRows)
                 if !ungrouped.isEmpty {
-                    group("No Project", headingID: "work.sessions.ungrouped.heading", ungrouped, children)
+                    group("No Project", headingID: "work.sessions.ungrouped.heading", ungrouped, index: index)
                 }
             } else {
-                let sections = LAAWorkSessionOrder.sections(matches)
-                if !sections.active.isEmpty {
-                    group("Active", headingID: "work.sessions.active.heading", shown(sections.active), children)
+                if !index.active.isEmpty {
+                    group("Active", headingID: "work.sessions.active.heading", shown(index.active), index: index)
                 }
-                if !sections.pinned.isEmpty {
-                    group(LAACopy.WorkTab.pinned, headingID: "work.sessions.pinned.heading", shown(sections.pinned), children)
+                if !index.pinned.isEmpty {
+                    group(LAACopy.WorkTab.pinned, headingID: "work.sessions.pinned.heading", shown(index.pinned), index: index)
                 }
-                if !sections.recent.isEmpty {
+                if !index.recent.isEmpty {
                     group(showArchived ? LAACopy.WorkTab.archived : LAACopy.WorkTab.recent,
                           headingID: showArchived ? "work.sessions.archived.heading" : "work.sessions.recent.heading",
-                          shown(sections.recent), children)
+                          shown(index.recent), index: index)
                 }
             }
             if !showArchived && !searching,
                let totalArchived = LAAWorkRecentArchive.resolvedTotal(reported: archivedTotalCount, loadedCount: recentArchived.count),
                totalArchived > 0 {
-                recentArchivedDisclosure(total: totalArchived)
+                recentArchivedDisclosure(total: totalArchived, projectNamesByID: index.projectNamesByID)
             }
         }
     }
@@ -231,17 +264,17 @@ struct LAAWorkSessionsSection: View {
         LAAWorkListPicker(title: viewTitle, identifier: "work.sessions.menu", compact: true) {
             LAAWorkPickerItem(title: LAACopy.WorkTab.newest, selected: !projectOrder && !showArchived) {
                 projectOrder = false
-                if showArchived { showArchived = false; Task { await load() } }
+                if showArchived { showArchived = false }
             }
             LAAWorkPickerItem(title: LAACopy.WorkTab.byProject, selected: projectOrder && !showArchived,
                               identifier: "work.sessions.byProject") {
                 projectOrder = true
-                if showArchived { showArchived = false; Task { await load() } }
+                if showArchived { showArchived = false }
             }
             Divider()
             LAAWorkPickerItem(title: LAACopy.WorkTab.archivedMenuLabel(archivedTotalCount), selected: showArchived,
                               identifier: "work.sessions.archiveToggle") {
-                showArchived.toggle(); Task { await load() }
+                showArchived.toggle()
             }
         }
     }
@@ -259,13 +292,13 @@ struct LAAWorkSessionsSection: View {
         }
     }
 
-    private func recentArchivedDisclosure(total: Int) -> some View {
+    private func recentArchivedDisclosure(total: Int, projectNamesByID: [String: String]) -> some View {
         VStack(alignment: .leading, spacing: LAASpace.s8) {
             Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
             Button {
                 let willExpand = !showRecentArchived
                 withAnimation(.snappy) { showRecentArchived = willExpand }
-                if willExpand { Task { await loadRecentArchived() } }
+                if willExpand { Task { await loadRecentArchived(userInitiated: true) } }
             } label: {
                 HStack(spacing: LAASpace.s8) {
                     Text(verbatim: LAACopy.WorkTab.archived)
@@ -299,7 +332,7 @@ struct LAAWorkSessionsSection: View {
                 if loadingRecentArchived && recentArchived.isEmpty {
                     LAALoadingDots()
                 } else if !recentArchived.isEmpty {
-                    group("", headingID: "", recentArchived, [:])
+                    group("", headingID: "", recentArchived, children: [:], depthsByID: [:], projectNamesByID: projectNamesByID)
                 } else {
                     Text(verbatim: LAACopy.WorkProject.noArchived)
                         .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
@@ -314,7 +347,21 @@ struct LAAWorkSessionsSection: View {
         searching ? rows : LAAWorkSessionOrder.visible(rows, expanded: expanded)
     }
 
-    private func group(_ title: String, headingID: String, _ rows: [LAAWorkSession], _ children: [String: [LAAWorkSession]]) -> some View {
+    private func group(_ title: String, headingID: String, _ rows: [LAAWorkSession], index: RenderIndex) -> some View {
+        group(title, headingID: headingID, rows,
+              children: index.descendants,
+              depthsByID: index.depthsByID,
+              projectNamesByID: index.projectNamesByID)
+    }
+
+    private func group(
+        _ title: String,
+        headingID: String,
+        _ rows: [LAAWorkSession],
+        children: [String: [LAAWorkSession]],
+        depthsByID: [String: Int],
+        projectNamesByID: [String: String]
+    ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if !title.isEmpty {
                 HStack {
@@ -341,11 +388,13 @@ struct LAAWorkSessionsSection: View {
                                                         systemImage: session.isFavorite ? "pin.slash" : "pin",
                                                         tint: LAAColor.link) { Task { await update(session, favorite: !session.isFavorite) } },
                                         onOpen: { opened = session }) {
-                            LAAWorkSessionRow(session: session, projectName: projectName(session.projectId), options: options,
+                            LAAWorkSessionRow(session: session,
+                                              projectName: session.projectId.flatMap { projectNamesByID[$0] },
+                                              options: options,
                                               childNeedsDecision: !open && folded.contains(where: \.needsDecision),
                                               lastMessage: sessionCache.lastMessage(device: bridge.deviceID, sessionID: session.id)?.snippet,
                                               trailingPadding: gutter ? 0 : LAASpacing.x4)
-                                .padding(.leading, CGFloat(LAAWorkSessionOrder.depth(session, in: sessions)) * 16)
+                                .padding(.leading, CGFloat(depthsByID[session.id] ?? 0) * 16)
                         }
                         .contextMenu {
                             Button { Task { await update(session, favorite: !session.isFavorite) } } label: {
@@ -377,25 +426,20 @@ struct LAAWorkSessionsSection: View {
         }
     }
 
-    private var filteredSessions: [LAAWorkSession] {
-        guard searching else { return sessions }
-        var ids = Set(sessions.filter {
-            LAAWorkRef.matches(searchText, ref: $0.ref,
-                               text: [$0.name, $0.observed?.model ?? $0.requested?.model ?? ""])
-        }.map(\.id))
-        for session in sessions where ids.contains(session.id) {
-            var parent = session.parentId
-            var seen = Set<String>()
-            while let id = parent, seen.insert(id).inserted, let row = sessions.first(where: { $0.id == id }) {
-                ids.insert(id); parent = row.parentId
-            }
-        }
-        return sessions.filter { ids.contains($0.id) }
+    private func cacheScope(archived: Bool) -> String {
+        "\(bridge.deviceID ?? "")|\(archived)"
     }
 
-    private func projectName(_ id: String?) -> String? {
-        guard let id else { return nil }
-        return projects.first { $0.id == id }?.name
+    private func restoreCache(archived: Bool) {
+        let target = archived ? "archived" : "list"
+        if let cached = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: target),
+           !cached.isEmpty {
+            sessions = cached
+            hasLoaded = true
+        } else {
+            sessions = []
+            hasLoaded = false
+        }
     }
 
     @MainActor private func openLinkedSession() async {
@@ -410,15 +454,31 @@ struct LAAWorkSessionsSection: View {
         } catch { if !Task.isCancelled { failure = "リンク先の会話を読み取れません。再接続して確認してください。" } }
     }
 
-    @MainActor private func load() async {
+    @MainActor private func load(userInitiated: Bool = false) async {
         guard bridge.status == .paired else { return }
         let archived = showArchived
+        let scope = cacheScope(archived: archived)
+        if restoredCacheScope != scope {
+            restoreCache(archived: archived)
+            restoredCacheScope = scope
+        }
         let sessionsTarget = archived ? "archived" : "list"
         let projectsTarget = "projects:list"
-        loading = true
-        defer { loading = false; hasLoaded = true }
+        let showLoading = LAAWorkDesktopList.showsVisibleLoading(
+            hasLoaded: hasLoaded,
+            hasItems: !sessions.isEmpty,
+            hasFailure: failure != nil,
+            userInitiated: userInitiated
+        )
+        if showLoading && !loading { loading = true }
+        defer { if showArchived == archived && loading { loading = false } }
         do {
-            let sessionTag = sessions.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: sessionsTarget)
+            let sessionTag = Self.conditionalSessionsETag(
+                restoredScope: restoredCacheScope,
+                targetScope: scope,
+                hasSessions: !sessions.isEmpty,
+                cachedETag: LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: sessionsTarget)
+            )
             let projectTag = projects.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: projectsTarget)
             async let page: LAAConditionalSessionPageResult<LAAWorkSession> = archived
                 ? LAAWorkPaging.singlePageConditional(
@@ -447,7 +507,7 @@ struct LAAWorkSessionsSection: View {
             case .unchanged(let tag):
                 if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: sessionsTarget) }
             case .updated(let loaded, let down, let tag, let total, let archivedTotal, _):
-                engineDown = down
+                if engineDown != down { engineDown = down }
                 // An older Bridge ignores the filters: keep worktree and archived rows out here too.
                 let visible = loaded.filter { $0.isArchived == archived }
                 let nextSessions = archived ? visible : LAAWorkSessionScope.default(visible, projects: effectiveProjects)
@@ -461,24 +521,28 @@ struct LAAWorkSessionsSection: View {
                 LAAPerfSignpost.shared.attach(bridge: bridge)
                 LAAWorkPrefetcher.shared.prefetch(sessions: nextSessions, bridge: bridge, drafts: drafts, archived: archived)
             }
-            failure = nil
+            if failure != nil { failure = nil }
+            if !hasLoaded { hasLoaded = true }
             if !archived && showRecentArchived {
-                await loadRecentArchived()
+                await loadRecentArchived(userInitiated: userInitiated)
             }
         } catch is CancellationError {
             return
         } catch let error as LAABridgeError {
+            guard showArchived == archived else { return }
             failure = error.japaneseText
         } catch let error as LAABridgeHTTPError {
+            guard showArchived == archived else { return }
             failure = error.legacyError.japaneseText
         } catch {
+            guard showArchived == archived else { return }
             failure = "Macからの応答を読み取れませんでした。"
         }
-        if options == nil { options = try? await bridge.read("/v1/session-options") }
+        if options == nil { options = try? await LAAWorkOptionsStore.read(bridge) }
     }
 
     /// Loads only the most recent ~10 archived sessions on demand without fetching all historical rows.
-    @MainActor private func loadRecentArchived() async {
+    @MainActor private func loadRecentArchived(userInitiated: Bool = false) async {
         guard bridge.status == .paired else { return }
         let target = LAAWorkRecentArchive.cacheTarget
         if recentArchived.isEmpty {
@@ -486,8 +550,9 @@ struct LAAWorkSessionsSection: View {
             if !cached.isEmpty { recentArchived = LAAWorkRecentArchive.bounded(cached) }
         }
         let tag = recentArchived.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: target)
-        loadingRecentArchived = true
-        defer { loadingRecentArchived = false }
+        let showRecentLoading = recentArchived.isEmpty || userInitiated
+        if showRecentLoading && !loadingRecentArchived { loadingRecentArchived = true }
+        defer { if loadingRecentArchived { loadingRecentArchived = false } }
         do {
             let result: LAAConditionalSessionPageResult<LAAWorkSession> = try await LAAWorkPaging.singlePageConditional(
                 bridge, "/v1/sessions",
@@ -577,6 +642,121 @@ struct LAAWorkSessionsSection: View {
         } catch {
             if archived == true { archivePrompt = .refused(error); return }
             failure = "変更を保存できませんでした。"
+        }
+    }
+    /// Precomputed O(S log S + P) render index for iPhone Work › Sessions,
+    /// eliminating duplicate rows/sections passes and O(S²)/O(P×S²) scans
+    /// inside ForEach during redraws and search.
+    struct RenderIndex {
+        let allOrdered: [LAAWorkSession]
+        let active: [LAAWorkSession]
+        let pinned: [LAAWorkSession]
+        let recent: [LAAWorkSession]
+        let descendants: [String: [LAAWorkSession]]
+        let depthsByID: [String: Int]
+        let projectNamesByID: [String: String]
+        let activeProjects: [LAAWorkProject]
+        let rowsByProjectID: [String: [LAAWorkSession]]
+        let ungroupedRows: [LAAWorkSession]
+
+        var isEmpty: Bool { allOrdered.isEmpty }
+
+        nonisolated static func filter(sessions: [LAAWorkSession], query: String) -> [LAAWorkSession] {
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return sessions }
+            let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var ids = Set(sessions.filter {
+                LAAWorkRef.matches(query, ref: $0.ref,
+                                   text: [$0.name, $0.observed?.model ?? $0.requested?.model ?? ""])
+            }.map(\.id))
+            for session in sessions where ids.contains(session.id) {
+                var parent = session.parentId
+                var seen = Set<String>()
+                while let id = parent, seen.insert(id).inserted, let row = byID[id] {
+                    ids.insert(id)
+                    parent = row.parentId
+                }
+            }
+            return sessions.filter { ids.contains($0.id) }
+        }
+
+        nonisolated static func build(
+            sessions: [LAAWorkSession],
+            projects: [LAAWorkProject],
+            query: String,
+            projectOrder: Bool
+        ) -> RenderIndex {
+            let matches = filter(sessions: sessions, query: query)
+            let ordered = LAAWorkSessionOrder.rows(matches)
+            let allOrdered = ordered.pinned + ordered.recent
+            let descendants = LAAWorkSessionOrder.descendants(allOrdered)
+
+            let allByID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var depthsByID: [String: Int] = [:]
+            depthsByID.reserveCapacity(matches.count)
+            for row in matches {
+                var parent = row.parentId
+                var depth = 0
+                var seen = Set([row.id])
+                while let id = parent, seen.insert(id).inserted, let found = allByID[id], depth < 4 {
+                    depth += 1
+                    parent = found.parentId
+                }
+                depthsByID[row.id] = depth
+            }
+
+            let projectNamesByID = Dictionary(projects.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            let activeProjects = projects.filter { !$0.isArchived }
+
+            var active: [LAAWorkSession] = []
+            var pinned: [LAAWorkSession] = []
+            var recent: [LAAWorkSession] = []
+            var rowsByProjectID: [String: [LAAWorkSession]] = [:]
+            var ungroupedRows: [LAAWorkSession] = []
+
+            if projectOrder {
+                let matchByID = Dictionary(matches.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                let activeProjectIDs = Set(activeProjects.map(\.id))
+                for row in allOrdered {
+                    var current = row
+                    var seen = Set<String>()
+                    while let parent = current.parentId, seen.insert(parent).inserted, let found = matchByID[parent] {
+                        current = found
+                    }
+                    let resolvedProjectID = current.projectId ?? row.projectId
+                    if let pid = resolvedProjectID, activeProjectIDs.contains(pid) {
+                        rowsByProjectID[pid, default: []].append(row)
+                    } else {
+                        ungroupedRows.append(row)
+                    }
+                }
+            } else {
+                let ids = Set(allOrdered.map(\.id))
+                let roots = allOrdered.filter { $0.parentId == nil || !ids.contains($0.parentId!) }
+                var activeIDs = Set<String>()
+                for root in roots {
+                    let tree = [root] + (descendants[root.id] ?? [])
+                    if tree.contains(where: LAAWorkSessionOrder.isActive) {
+                        activeIDs.formUnion(tree.map(\.id))
+                    }
+                }
+                active = allOrdered.filter { activeIDs.contains($0.id) }
+                pinned = ordered.pinned.filter { !activeIDs.contains($0.id) }
+                recent = ordered.recent.filter { !activeIDs.contains($0.id) }
+            }
+
+            return RenderIndex(
+                allOrdered: allOrdered,
+                active: active,
+                pinned: pinned,
+                recent: recent,
+                descendants: descendants,
+                depthsByID: depthsByID,
+                projectNamesByID: projectNamesByID,
+                activeProjects: activeProjects,
+                rowsByProjectID: rowsByProjectID,
+                ungroupedRows: ungroupedRows
+            )
         }
     }
 }
@@ -740,11 +920,25 @@ enum LAAWorkSessionOrder {
     static func rows(_ sessions: [LAAWorkSession]) -> (pinned: [LAAWorkSession], recent: [LAAWorkSession]) {
         let sorted = sessions.sorted { $0.updatedAt > $1.updatedAt }
         let ids = Set(sessions.map(\.id))
-        let roots = sorted.filter { $0.parentId == nil || !ids.contains($0.parentId!) }
+        var childrenByParent: [String: [LAAWorkSession]] = [:]
+        childrenByParent.reserveCapacity(sorted.count)
+        var roots: [LAAWorkSession] = []
+        for row in sorted {
+            if let parent = row.parentId, ids.contains(parent) {
+                childrenByParent[parent, default: []].append(row)
+            } else {
+                roots.append(row)
+            }
+        }
         var visited = Set<String>()
+        visited.reserveCapacity(sorted.count)
         func tree(_ row: LAAWorkSession) -> [LAAWorkSession] {
             guard visited.insert(row.id).inserted else { return [] }
-            return [row] + sorted.filter { $0.parentId == row.id }.flatMap(tree)
+            var out = [row]
+            if let kids = childrenByParent[row.id] {
+                for kid in kids { out.append(contentsOf: tree(kid)) }
+            }
+            return out
         }
         var pinned: [LAAWorkSession] = [], recent: [LAAWorkSession] = []
         for root in roots {

@@ -334,7 +334,7 @@ struct LAAWorkHub: View {
             if laaDesktop { LAAWorkDesktopSessionsView(drafts: drafts, refreshID: refreshID, createID: createID, onCreateConsumed: { createID = 0 }) }
             else {
                 LAAWorkSessionsSection(drafts: drafts, refreshID: refreshID, query: search, createID: createID, onCreateConsumed: { createID = 0 },
-                                       scrollsInternally: true, onRefresh: { refreshID += 1; await decisions.load(bridge) })
+                                       scrollsInternally: true, onRefresh: { await decisions.load(bridge) })
             }
         case .decisions:
             switch decisionSection {

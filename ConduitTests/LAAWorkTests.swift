@@ -1283,5 +1283,145 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(bounded.first?.name, "Session 1")
         XCTAssertEqual(bounded.last?.name, "Session 10")
     }
+
+    func testWorkSessionsSectionPausesPollingOffTabOrWhenCoveredBySheetsOrPushedDetails() {
+        XCTAssertTrue(LAAWorkSessionsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: false,
+            showLauncher: false, hasEditingProject: false))
+        XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false,
+            hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: false,
+            showLauncher: false, hasEditingProject: false))
+        XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            hasOpenedSession: true, hasLinkedSession: false, hasProjectHome: false,
+            showLauncher: false, hasEditingProject: false))
+        XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            hasOpenedSession: false, hasLinkedSession: true, hasProjectHome: false,
+            showLauncher: false, hasEditingProject: false))
+        XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: true,
+            showLauncher: false, hasEditingProject: false))
+        XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: false,
+            showLauncher: true, hasEditingProject: false))
+        XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: false,
+            showLauncher: false, hasEditingProject: true))
+        XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
+            scenePhase: .background, isOnScreen: true, desktop: false, tabActive: true,
+            hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: false,
+            showLauncher: false, hasEditingProject: false))
+    }
+
+    func testWorkSessionsConditionalETagDropsTagAcrossScopeSwitchOrEmptyList() {
+        XCTAssertEqual(
+            LAAWorkSessionsSection.conditionalSessionsETag(
+                restoredScope: "dev1|false", targetScope: "dev1|false",
+                hasSessions: true, cachedETag: "\"etag-active\""),
+            "\"etag-active\""
+        )
+        XCTAssertNil(
+            LAAWorkSessionsSection.conditionalSessionsETag(
+                restoredScope: "dev1|false", targetScope: "dev1|true",
+                hasSessions: true, cachedETag: "\"etag-archived\""),
+            "switching active -> archived must not send archived ETag while active rows are still displayed"
+        )
+        XCTAssertNil(
+            LAAWorkSessionsSection.conditionalSessionsETag(
+                restoredScope: nil, targetScope: "dev1|false",
+                hasSessions: true, cachedETag: "\"etag-active\"")
+        )
+        XCTAssertNil(
+            LAAWorkSessionsSection.conditionalSessionsETag(
+                restoredScope: "dev1|false", targetScope: "dev1|false",
+                hasSessions: false, cachedETag: "\"etag-active\"")
+        )
+        XCTAssertNil(
+            LAAWorkSessionsSection.conditionalSessionsETag(
+                restoredScope: "dev1|false", targetScope: "dev1|false",
+                hasSessions: true, cachedETag: "")
+        )
+    }
+
+    func testWorkSessionsRenderIndexMatchesSessionOrderInNewestProjectAndSearchModes() throws {
+        func makeSession(
+            _ id: String,
+            name: String,
+            parent: String? = nil,
+            project: String? = nil,
+            updated: String,
+            phase: String = "idle",
+            favorite: Bool = false
+        ) throws -> LAAWorkSession {
+            var json: [String: Any] = [
+                "id": id, "name": name, "nameSource": "owner", "requestId": id,
+                "parentId": parent as Any? ?? NSNull(), "workspaceId": "ws_test",
+                "profile": "test", "requested": [:], "observed": NSNull(),
+                "phase": phase, "createdAt": updated, "updatedAt": updated,
+                "favorite": favorite,
+                "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"]
+            ]
+            if let project { json["projectId"] = project }
+            return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+
+        let projects = try JSONDecoder().decode([LAAWorkProject].self, from: JSONSerialization.data(withJSONObject: [
+            ["id": "proj_a", "name": "Alpha"],
+            ["id": "proj_b", "name": "Beta"],
+            ["id": "proj_arch", "name": "ArchivedProj", "archivedAt": "2026-12-01T00:00:00Z"],
+        ]))
+
+        let sessions = try [
+            makeSession("root_idle", name: "Idle Root", project: "proj_a", updated: "2026-12-14T01:00:00Z", phase: "idle"),
+            makeSession("child_running", name: "Running Child", parent: "root_idle", updated: "2026-12-14T01:05:00Z", phase: "running"),
+            makeSession("grandchild_hit", name: "Needle Grandchild", parent: "child_running", updated: "2026-12-14T01:06:00Z", phase: "idle"),
+            makeSession("pinned_root", name: "Pinned Root", project: "proj_b", updated: "2026-12-14T00:30:00Z", phase: "idle"),
+            makeSession("pinned_child", name: "Pinned Child", parent: "pinned_root", updated: "2026-12-14T00:35:00Z", phase: "idle", favorite: true),
+            makeSession("archived_proj_ses", name: "Old Project Session", project: "proj_arch", updated: "2026-12-14T02:00:00Z", phase: "idle"),
+            makeSession("self_cycle", name: "Cycle Session", parent: "self_cycle", updated: "2026-12-14T00:10:00Z", phase: "idle"),
+        ]
+
+        // 1. Newest mode parity with LAAWorkSessionOrder
+        let newest = LAAWorkSessionsSection.RenderIndex.build(
+            sessions: sessions, projects: projects, query: "", projectOrder: false)
+        let expectedSections = LAAWorkSessionOrder.sections(sessions)
+        XCTAssertEqual(newest.active.map(\.id), expectedSections.active.map(\.id))
+        XCTAssertEqual(newest.pinned.map(\.id), expectedSections.pinned.map(\.id))
+        XCTAssertEqual(newest.recent.map(\.id), expectedSections.recent.map(\.id))
+        XCTAssertEqual(newest.active.map(\.id), ["root_idle", "child_running", "grandchild_hit"])
+        XCTAssertEqual(newest.pinned.map(\.id), ["pinned_root", "pinned_child"])
+        XCTAssertEqual(newest.recent.map(\.id), ["archived_proj_ses", "self_cycle"])
+        for row in sessions {
+            XCTAssertEqual(newest.depthsByID[row.id], LAAWorkSessionOrder.depth(row, in: sessions),
+                           "depth mismatch for \(row.id)")
+        }
+        XCTAssertEqual(newest.depthsByID["root_idle"], 0)
+        XCTAssertEqual(newest.depthsByID["child_running"], 1)
+        XCTAssertEqual(newest.depthsByID["grandchild_hit"], 2)
+        XCTAssertEqual(newest.depthsByID["self_cycle"], 0)
+        XCTAssertEqual(newest.projectNamesByID["proj_a"], "Alpha")
+        XCTAssertEqual(newest.projectNamesByID["proj_b"], "Beta")
+        XCTAssertEqual(newest.descendants["root_idle"]?.count, 2)
+
+        // 2. Project order parity (children inherit parent's project; archived/missing projects go to ungrouped)
+        let byProject = LAAWorkSessionsSection.RenderIndex.build(
+            sessions: sessions, projects: projects, query: "", projectOrder: true)
+        XCTAssertEqual(byProject.activeProjects.map(\.id), ["proj_a", "proj_b"])
+        XCTAssertEqual(byProject.rowsByProjectID["proj_a"]?.map(\.id), ["root_idle", "child_running", "grandchild_hit"])
+        XCTAssertEqual(byProject.rowsByProjectID["proj_b"]?.map(\.id), ["pinned_root", "pinned_child"])
+        XCTAssertEqual(byProject.ungroupedRows.map(\.id), ["archived_proj_ses", "self_cycle"])
+
+        // 3. Search includes matched descendant's ancestor chain via O(1) dictionary lookup
+        let searched = LAAWorkSessionsSection.RenderIndex.build(
+            sessions: sessions, projects: projects, query: "Needle", projectOrder: false)
+        XCTAssertEqual(searched.allOrdered.map(\.id), ["root_idle", "child_running", "grandchild_hit"])
+        XCTAssertEqual(searched.depthsByID["grandchild_hit"], 2)
+    }
 }
 #endif
