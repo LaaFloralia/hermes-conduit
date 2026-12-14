@@ -107,6 +107,34 @@ struct LAAWorkHub: View {
         return (page == .campaigns, true)
     }
 
+    nonisolated static func allowsSubTabEdgeSwipe(
+        tabActive: Bool,
+        desktop: Bool,
+        behindSettingsCard: Bool,
+        paired: Bool,
+        showPairing: Bool,
+        hasUsagePresentation: Bool
+    ) -> Bool {
+        tabActive && !desktop && !behindSettingsCard && paired && !showPairing && !hasUsagePresentation
+    }
+
+    nonisolated static func shouldPollBoards(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        tabActive: Bool,
+        showPairing: Bool,
+        hasUsagePresentation: Bool
+    ) -> Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive,
+            covered: showPairing || hasUsagePresentation
+        )
+    }
+
     private func select(_ value: Section) {
         guard value != section else { return }
         searchFocused = false
@@ -171,7 +199,14 @@ struct LAAWorkHub: View {
         .laaSubTabEdgeSwipe(
             selection: Binding(get: { section }, set: select),
             items: Section.allCases,
-            enabled: bridge.status == .paired && !showPairing && usagePresentation == nil
+            enabled: Self.allowsSubTabEdgeSwipe(
+                tabActive: tabActive,
+                desktop: laaDesktop,
+                behindSettingsCard: behindSettingsCard,
+                paired: bridge.status == .paired,
+                showPairing: showPairing,
+                hasUsagePresentation: usagePresentation != nil
+            )
         )
         .laaTheme(themeID)
         .background(LAAColor.background.ignoresSafeArea()).foregroundStyle(LAAColor.text)
@@ -238,7 +273,10 @@ struct LAAWorkHub: View {
         }
         // The gauge reads Usage's last readings; opening Work refreshes them at
         // most once a minute (the same quiet interval as opening Usage).
-        .task(id: bridge.revision) { await usageState.refreshOnTabOpen(bridge: bridge) }
+        .task(id: "\(bridge.revision)|\(tabActive)") {
+            guard tabActive else { return }
+            await usageState.refreshOnTabOpen(bridge: bridge)
+        }
         #if DEBUG
         .task { await debugLaunch() }
         #endif
@@ -249,11 +287,13 @@ struct LAAWorkHub: View {
     }
 
     private var shouldPollBoard: Bool {
-        LAAAppActivityState.shouldPoll(
+        Self.shouldPollBoards(
             scenePhase: scenePhase,
             isOnScreen: windowOnScreen,
             desktop: laaDesktop,
-            tabActive: tabActive
+            tabActive: tabActive,
+            showPairing: showPairing,
+            hasUsagePresentation: usagePresentation != nil
         )
     }
 
@@ -288,7 +328,7 @@ struct LAAWorkHub: View {
             else {
                 LAAWorkProjectsSection(drafts: drafts, refreshID: refreshID, query: search, linkedProject: $linkedProject,
                                        createID: createID, onCreateConsumed: { createID = 0 },
-                                       scrollsInternally: true, onRefresh: { refreshID += 1 })
+                                       scrollsInternally: true)
             }
         case .sessions:
             if laaDesktop { LAAWorkDesktopSessionsView(drafts: drafts, refreshID: refreshID, createID: createID, onCreateConsumed: { createID = 0 }) }

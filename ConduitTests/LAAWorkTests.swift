@@ -599,6 +599,64 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertFalse(LAAWorkHub.Section.decisions.searchable)
     }
 
+    func testWorkHubSubTabEdgeSwipeRequiresActiveIPhoneTabWithoutOverlays() {
+        XCTAssertTrue(LAAWorkHub.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: false,
+            paired: true, showPairing: false, hasUsagePresentation: false))
+        XCTAssertFalse(LAAWorkHub.allowsSubTabEdgeSwipe(
+            tabActive: false, desktop: false, behindSettingsCard: false,
+            paired: true, showPairing: false, hasUsagePresentation: false))
+        XCTAssertFalse(LAAWorkHub.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: true, behindSettingsCard: false,
+            paired: true, showPairing: false, hasUsagePresentation: false))
+        XCTAssertFalse(LAAWorkHub.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: true,
+            paired: true, showPairing: false, hasUsagePresentation: false))
+        XCTAssertFalse(LAAWorkHub.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: false,
+            paired: false, showPairing: false, hasUsagePresentation: false))
+        XCTAssertFalse(LAAWorkHub.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: false,
+            paired: true, showPairing: true, hasUsagePresentation: false))
+        XCTAssertFalse(LAAWorkHub.allowsSubTabEdgeSwipe(
+            tabActive: true, desktop: false, behindSettingsCard: false,
+            paired: true, showPairing: false, hasUsagePresentation: true))
+    }
+
+    func testWorkHubAndProjectsSectionPausePollingOffTabOrWhenCoveredBySheets() {
+        XCTAssertTrue(LAAWorkHub.shouldPollBoards(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            tabActive: true, showPairing: false, hasUsagePresentation: false))
+        XCTAssertFalse(LAAWorkHub.shouldPollBoards(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            tabActive: false, showPairing: false, hasUsagePresentation: false))
+        XCTAssertFalse(LAAWorkHub.shouldPollBoards(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            tabActive: true, showPairing: true, hasUsagePresentation: false))
+        XCTAssertFalse(LAAWorkHub.shouldPollBoards(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            tabActive: true, showPairing: false, hasUsagePresentation: true))
+        XCTAssertFalse(LAAWorkHub.shouldPollBoards(
+            scenePhase: .background, isOnScreen: true, desktop: false,
+            tabActive: true, showPairing: false, hasUsagePresentation: false))
+
+        XCTAssertTrue(LAAWorkProjectsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            tabActive: true, hasOpenedProject: false, showNew: false))
+        XCTAssertFalse(LAAWorkProjectsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            tabActive: false, hasOpenedProject: false, showNew: false))
+        XCTAssertFalse(LAAWorkProjectsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            tabActive: true, hasOpenedProject: true, showNew: false))
+        XCTAssertFalse(LAAWorkProjectsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            tabActive: true, hasOpenedProject: false, showNew: true))
+        XCTAssertFalse(LAAWorkProjectsSection.shouldPoll(
+            scenePhase: .inactive, isOnScreen: true, desktop: false,
+            tabActive: true, hasOpenedProject: false, showNew: false))
+    }
+
     func testStatusMarksSeparateDoneFromError() {
         XCTAssertEqual(LAAWorkStatus.session("awaiting_review"), .waiting, "a finished turn waits (BUS-508)")
         XCTAssertEqual(LAAWorkStatus.session("idle"), .waiting)

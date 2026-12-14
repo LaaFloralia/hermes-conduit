@@ -53,13 +53,31 @@ struct LAAWorkProjectsSection: View {
     /// to their values once ("メーターが着く"); re-reads and scrolling do not replay it.
     @State private var metersArrived = false
 
-    private var shouldPoll: Bool {
+    nonisolated static func shouldPoll(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        tabActive: Bool,
+        hasOpenedProject: Bool,
+        showNew: Bool
+    ) -> Bool {
         LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive,
+            covered: hasOpenedProject || showNew
+        )
+    }
+
+    private var shouldPoll: Bool {
+        Self.shouldPoll(
             scenePhase: scenePhase,
             isOnScreen: windowOnScreen,
             desktop: laaDesktop,
             tabActive: tabActive,
-            covered: opened != nil
+            hasOpenedProject: opened != nil,
+            showNew: showNew
         )
     }
 
@@ -125,7 +143,10 @@ struct LAAWorkProjectsSection: View {
                     .padding(.bottom, LAASpacing.x8)
             }
             .scrollIndicators(.hidden)
-            .refreshable { await onRefresh?() }
+            .refreshable {
+                await load(userInitiated: true)
+                await onRefresh?()
+            }
         } else {
             listBody
         }
@@ -133,13 +154,14 @@ struct LAAWorkProjectsSection: View {
 
     private var listBody: some View {
         VStack(alignment: .leading, spacing: LAASpace.s8) {
-            if let failure { LAAWorkFailure(text: failure) { Task { await load() } } }
+            if let failure { LAAWorkFailure(text: failure) { Task { await load(userInitiated: true) } } }
             if loading && projects.isEmpty { LAALoadingDots() }
             if visibleProjects.isEmpty && (hasLoaded || !loading) && failure == nil {
                 Text(verbatim: showArchived ? "アーカイブしたプロジェクトはありません。" : "名前・指示・資料をまとめ、その中でセッションを始められます。")
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             }
             if !visibleProjects.isEmpty {
+                let activities: [String: LAAWorkProjectActivity] = showArchived ? [:] : LAAWorkDesktopList.projectActivities(sessions: sessions)
                 VStack(spacing: LAASpace.s12) {
                     ForEach(visibleProjects) { project in
                         LAAWorkSwipeRow(id: project.id, openID: $openRow,
@@ -150,7 +172,7 @@ struct LAAWorkProjectsSection: View {
                                         rowBackground: LAAColor.background,
                                         onOpen: { opened = project }) {
                             LAAWorkProjectRow(project: project,
-                                              activity: project.isArchived ? .idle : LAAWorkProjectActivity.of(project.id, sessions: sessions),
+                                              activity: project.isArchived ? .idle : (activities[project.id] ?? .idle),
                                               arrived: metersArrived)
                         }
                         .contextMenu {
@@ -212,50 +234,60 @@ struct LAAWorkProjectsSection: View {
         }
     }
 
-    @MainActor private func load() async {
+    @MainActor private func load(userInitiated: Bool = false) async {
         guard bridge.status == .paired else { return }
         let archived = showArchived
         let target = projectsCacheTarget(archived: archived)
-        loading = true
-        defer { loading = false }
+        let showLoading = LAAWorkDesktopList.showsVisibleLoading(
+            hasLoaded: hasLoaded,
+            hasItems: !projects.isEmpty,
+            hasFailure: failure != nil,
+            userInitiated: userInitiated
+        )
+        if showLoading && !loading { loading = true }
+        defer { if showArchived == archived && loading { loading = false } }
         do {
             let query = archived ? [URLQueryItem(name: "archived", value: "only")] : []
             let projectTag = projects.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: target)
-            let result: LAAConditionalPageResult<LAAWorkProject> = try await LAAWorkPaging.pagesConditional(
+            let sessionsTag = (!archived && !sessions.isEmpty) ? LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: "list") : nil
+            async let projectFetch: LAAConditionalPageResult<LAAWorkProject> = LAAWorkPaging.pagesConditional(
                 bridge, "/v1/projects", query: query, ifNoneMatch: projectTag)
+            // The marks are a hint: a failed session read leaves the last ones.
+            async let sessionFetch: LAAConditionalPageResult<LAAWorkSession>? = archived ? nil : (try? await LAAWorkPaging.pagesConditional(
+                bridge, "/v1/sessions", ifNoneMatch: sessionsTag))
+            let (result, sessionResult) = try await (projectFetch, sessionFetch)
             guard !Task.isCancelled, showArchived == archived else { return }
             switch result {
             case .unchanged(let tag):
                 if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: target) }
-                failure = nil; hasLoaded = true
+                if failure != nil { failure = nil }
+                if !hasLoaded { hasLoaded = true }
             case .updated(let loaded, _, let tag):
                 if loaded != projects { projects = loaded }
-                failure = nil; hasLoaded = true
+                if failure != nil { failure = nil }
+                if !hasLoaded { hasLoaded = true }
                 LAAWorkSessionCache.save(loaded, store: drafts, device: bridge.deviceID, target: target)
                 LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: target)
             }
-            // The marks are a hint: a failed session read leaves the last ones.
-            if !archived {
-                let sessionsTag = sessions.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: "list")
-                if let sessionResult: LAAConditionalPageResult<LAAWorkSession> = try? await LAAWorkPaging.pagesConditional(
-                    bridge, "/v1/sessions", ifNoneMatch: sessionsTag), !Task.isCancelled {
-                    switch sessionResult {
-                    case .unchanged(let tag):
-                        if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: "list") }
-                    case .updated(let rows, _, let tag):
-                        if rows != sessions { sessions = rows }
-                        let scoped = LAAWorkSessionScope.default(rows.filter { !$0.isArchived }, projects: projects)
-                        LAAWorkSessionCache.save(scoped, store: drafts, device: bridge.deviceID, target: "list")
-                        LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: "list")
-                        LAAWorkPrefetcher.shared.prefetch(sessions: scoped, bridge: bridge, drafts: drafts)
-                    }
+            if let sessionResult {
+                switch sessionResult {
+                case .unchanged(let tag):
+                    if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: "list") }
+                case .updated(let rows, _, let tag):
+                    if rows != sessions { sessions = rows }
+                    let scoped = LAAWorkSessionScope.default(rows.filter { !$0.isArchived }, projects: projects)
+                    LAAWorkSessionCache.save(scoped, store: drafts, device: bridge.deviceID, target: "list")
+                    LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: "list")
+                    LAAWorkPrefetcher.shared.prefetch(sessions: scoped, bridge: bridge, drafts: drafts)
                 }
             }
         } catch is CancellationError {
             return
         } catch let error as LAABridgeError {
+            guard showArchived == archived else { return }
             failure = error.japaneseText
         } catch {
+            guard showArchived == archived else { return }
             failure = "プロジェクトを読み取れませんでした。"
         }
     }
@@ -271,11 +303,11 @@ struct LAAWorkProjectsSection: View {
         let archiving = !project.isArchived
         do {
             try await LAAWorkHTTP.setProjectArchived(project, archived: archiving, bridge: bridge)
-            await load()
+            await load(userInitiated: true)
         } catch let error as LAABridgeHTTPError {
             let text = LAAWorkHTTP.isVersionConflict(error) ? "別の端末で更新されています。読み直してからもう一度操作してください。" : LAAWorkArchivePrompt.refusal(error)
             if archiving { archivePrompt = .init(title: LAAWorkArchivePrompt.refusedTitle, message: text, archive: nil) } else { failure = text }
-            await load()
+            await load(userInitiated: true)
         } catch {
             if archiving { archivePrompt = .refused(error) } else { failure = "変更を保存できませんでした。" }
         }
