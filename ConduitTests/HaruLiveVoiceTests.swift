@@ -1012,6 +1012,77 @@ final class HaruLiveVoiceTests: XCTestCase {
         sessionB.stop()
     }
 
+    func testActiveCallRouteSummaryDistinguishesHaruAndLocalLiveStates() {
+        let haruFirstLocalFallback = LAAStaffCallEngineConfig(
+            order: [.haruLive, .localLive],
+            engines: [
+                "haru_live": .init(enabled: false, code: "runtime_unavailable", promoted: true, runtimeState: "stopped"),
+                "local_live": .init(enabled: true),
+            ]
+        )
+        let haruReadyConfig = LAAStaffCallEngineConfig(
+            order: [.haruLive, .localLive],
+            engines: [
+                "haru_live": .init(enabled: true, promoted: true, runtimeState: "ready"),
+                "local_live": .init(enabled: true),
+            ]
+        )
+        let localOnlyConfig = LAAStaffCallEngineConfig(
+            order: [.localLive],
+            engines: ["local_live": .init(enabled: true)]
+        )
+        let noneConfig = LAAStaffCallEngineConfig(order: [.localLive], engines: ["local_live": .init(enabled: false)])
+
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(
+                config: haruReadyConfig,
+                haruStatus: HaruRuntimeStatus(available: true, enabled: true, state: "ready", originConnected: true),
+                optedIn: true
+            ),
+            "Colab HARU（優先稼働中）"
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(
+                config: haruFirstLocalFallback,
+                haruStatus: HaruRuntimeStatus(available: false, enabled: true, state: "stopped"),
+                optedIn: true
+            ),
+            "Local Live（Mac mini・HARU停止中）"
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(
+                config: haruFirstLocalFallback,
+                haruStatus: HaruRuntimeStatus(available: false, enabled: true, state: "starting"),
+                optedIn: true
+            ),
+            "Local Live（Mac mini・HARU起動中）"
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(
+                config: haruFirstLocalFallback,
+                haruStatus: HaruRuntimeStatus(available: false, enabled: true, cuCapReached: true, state: "cu_cap", reason: "haru_cu_cap"),
+                optedIn: true
+            ),
+            "Local Live（Mac mini・HARU CU上限）"
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(
+                config: haruFirstLocalFallback,
+                haruStatus: HaruRuntimeStatus(available: false, enabled: true, state: "stopped"),
+                optedIn: false
+            ),
+            "Local Live（Mac mini・HARUオフ）"
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(config: localOnlyConfig, haruStatus: nil, optedIn: false),
+            LAAHaruCopy.callRouteLocalLive
+        )
+        XCTAssertEqual(
+            LAAHaruCopy.activeCallRouteSummary(config: noneConfig, haruStatus: nil, optedIn: false),
+            "通話の接続先なし"
+        )
+    }
+
     private func waitUntil(timeout: Duration = .seconds(2), _ predicate: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {

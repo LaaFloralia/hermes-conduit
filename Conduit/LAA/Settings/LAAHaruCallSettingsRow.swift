@@ -94,6 +94,14 @@ struct LAAHaruCallSettingsRow: View {
         }
     }
 
+    private var activeCallRouteSummary: String {
+        LAAHaruCopy.activeCallRouteSummary(
+            config: LAAStaffCallEngineStore.shared.config,
+            haruStatus: status,
+            optedIn: isOptedIn
+        )
+    }
+
     private var voiceSlotSummary: String {
         LAAHaruCopy.voiceSlotReadinessSummary(slots: status?.voiceSlots)
     }
@@ -138,6 +146,18 @@ struct LAAHaruCallSettingsRow: View {
                 }
                 .toggleStyle(.laaLiquidGlass)
                 .accessibilityIdentifier("laa.settings.haru.toggle")
+
+                HStack(spacing: LAASpacing.x2) {
+                    Text(verbatim: LAAHaruCopy.activeCallRouteRowLabel)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
+                    Spacer()
+                    Text(verbatim: activeCallRouteSummary)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.text)
+                        .multilineTextAlignment(.trailing)
+                        .accessibilityIdentifier("laa.settings.call-route")
+                }
 
                 HStack(spacing: LAASpacing.x2) {
                     Text(verbatim: LAAHaruCopy.voiceSlotRowLabel)

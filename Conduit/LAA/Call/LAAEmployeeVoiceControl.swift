@@ -11,6 +11,7 @@ struct LAAEmployeeVoiceStatus: Equatable {
     var level: Float?
     var speaking = false
     var activity: LAAEmployeeCallActivity = .ready
+    var routeLabel: String? = nil
     var voiceNote: String? = nil
     var failure: LAACallFailureCause? = nil
     /// True when the underlying live controller is `.idle` without a scheduled start.
@@ -472,6 +473,7 @@ final class LAAEmployeeVoiceControl: LAAEmployeeCallControlling {
             audioLevel: status.level,
             speaking: status.speaking,
             activity: status.activity,
+            routeLabel: status.routeLabel,
             voiceNote: status.voiceNote,
             failure: failure
         )
@@ -915,6 +917,7 @@ private extension LAAEmployeeVoiceHost {
         var level: Float?
         var speaking = false
         var activity: LAAEmployeeCallActivity = .ready
+        var routeLabel: String? = Self.plannedRouteLabel(app.laaStaffCallPlan)
         var voiceNote: String? = app.laaHaruFallbackNotice
         if app.laaCallHandoff != nil {
             phase = .reconnecting
@@ -932,6 +935,7 @@ private extension LAAEmployeeVoiceHost {
             failure = mapped.failure
             isUnscheduledIdle = mapped.unscheduledIdle
             speaking = app.laaHaruController.phase == .speaking
+            routeLabel = LAAHaruCopy.callRouteHaru
             voiceNote = LAAHaruCopy.activeBanner
         } else if app.showVoiceSheet {
             if case .failed(let raw) = app.voiceConversationController.state,
@@ -946,6 +950,7 @@ private extension LAAEmployeeVoiceHost {
                 phase = .connected
                 level = Float(VoiceLevelMeterMath.displayFraction(forLevel: app.voiceConversationController.microphoneLevel))
             }
+            if routeLabel == nil { routeLabel = LAAHaruCopy.callRouteClassic }
         } else if app.showGeminiLiveSheet || app.minimisedLiveVoice == .geminiLive {
             let mapped = livePhase(
                 app.geminiLiveController.phase,
@@ -960,6 +965,7 @@ private extension LAAEmployeeVoiceHost {
             failure = mapped.failure
             isUnscheduledIdle = mapped.unscheduledIdle
             speaking = app.geminiLiveController.phase == .speaking
+            routeLabel = LAAHaruCopy.callRouteGeminiLive
         } else if app.showQwenLiveSheet || app.minimisedLiveVoice == .qwenLive {
             let mapped = livePhase(
                 app.qwenLiveController.phase,
@@ -1016,6 +1022,9 @@ private extension LAAEmployeeVoiceHost {
             failure = mapped.failure
             isUnscheduledIdle = mapped.unscheduledIdle
             speaking = app.localLiveController.phase == .speaking
+            routeLabel = app.laaStaffCallPlan?.isIsolatedUncensoredCall == true
+                ? LAAHaruCopy.callRouteLocalLiveIsolated
+                : LAAHaruCopy.callRouteLocalLive
         } else {
             phase = .ended
         }
@@ -1027,10 +1036,26 @@ private extension LAAEmployeeVoiceHost {
             level: level,
             speaking: speaking,
             activity: activity,
+            routeLabel: routeLabel,
             voiceNote: voiceNote,
             failure: failure,
             isUnscheduledIdle: isUnscheduledIdle
         )
+    }
+
+    static func plannedRouteLabel(_ plan: LAAEmployeeCallPlan?) -> String? {
+        guard let plan else { return nil }
+        if plan.isHaru { return LAAHaruCopy.callRouteHaru }
+        switch plan.activeVoiceEngine {
+        case .localLive:
+            return plan.isIsolatedUncensoredCall
+                ? LAAHaruCopy.callRouteLocalLiveIsolated
+                : LAAHaruCopy.callRouteLocalLive
+        case .geminiLive:
+            return LAAHaruCopy.callRouteGeminiLive
+        case .qwenLive, .gptLive, .grokLive, .none:
+            return nil
+        }
     }
 
     static func gptLivePhase(

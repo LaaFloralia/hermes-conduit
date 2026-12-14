@@ -44,6 +44,8 @@ struct LAAEmployeeCallSnapshot: Equatable {
     /// The employee is talking now; only the live engines report this.
     var speaking = false
     var activity: LAAEmployeeCallActivity = .ready
+    /// Active call route surfaced on the call screen (e.g. Local Live vs Colab HARU).
+    var routeLabel: String? = nil
     /// A server may not apply the requested voice; do not hide that fact.
     var voiceNote: String? = nil
     /// Classified failure cause when `phase` is `.failed`.

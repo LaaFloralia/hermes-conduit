@@ -61,8 +61,15 @@ enum LAAHaruCopy {
     static let stopVMFailed = "Haru VMの停止に失敗しました"
 
     static let refreshButton = "状態を更新"
+    static let activeCallRouteRowLabel = "現在の通話経路"
     static let voiceSlotRowLabel = "参照音声"
     static let modelRowLabel = "モデル"
+
+    static let callRouteHaru = "Colab HARU"
+    static let callRouteLocalLive = "Local Live（Mac mini）"
+    static let callRouteLocalLiveIsolated = "Local Live（Mac mini・ローカル固定）"
+    static let callRouteGeminiLive = "Gemini Live"
+    static let callRouteClassic = "標準音声"
 
     static let statusReady = "接続可能"
     static let statusStarting = "起動中"
@@ -74,6 +81,47 @@ enum LAAHaruCopy {
     static let voiceSlotDefaultSummary = "合成音声（既定）"
 
     static let defaultExpectedStaffSlotCount = LAAStaff.allCases.filter(\.supportsCalls).count
+
+    static func activeCallRouteSummary(
+        config: LAAStaffCallEngineConfig,
+        haruStatus: HaruRuntimeStatus?,
+        optedIn: Bool
+    ) -> String {
+        let haruReady = haruStatus?.available == true && haruStatus?.state == "ready"
+        let haruConfiguredOn = (haruStatus?.enabled == true) || config.haruSwitch != nil
+        let fallback = config.candidates.first
+        let haruAheadOfFallback: Bool = {
+            guard let haruIdx = config.order.firstIndex(of: .haruLive) else { return false }
+            guard let fallback else { return true }
+            let fbName: LAAStaffCallEngineName = (fallback == .geminiLive) ? .geminiLive : .localLive
+            guard let fbIdx = config.order.firstIndex(of: fbName) else { return true }
+            return haruIdx < fbIdx
+        }()
+        if optedIn && (haruReady || config.isEnabled(.haruLive)) && haruAheadOfFallback {
+            return "Colab HARU（優先稼働中）"
+        }
+        switch fallback {
+        case .localLive:
+            guard haruConfiguredOn else { return callRouteLocalLive }
+            if !optedIn { return "Local Live（Mac mini・HARUオフ）" }
+            let state = haruStatus?.state ?? config.haruRuntimeState
+            if state == "starting" { return "Local Live（Mac mini・HARU起動中）" }
+            if state == "cu_cap" || haruStatus?.cuCapReached == true || haruStatus?.reason == "haru_cu_cap" {
+                return "Local Live（Mac mini・HARU CU上限）"
+            }
+            if haruStatus?.enabled == false || config.haruSwitch?.code == "switched_off" {
+                return callRouteLocalLive
+            }
+            return "Local Live（Mac mini・HARU停止中）"
+        case .geminiLive:
+            return callRouteGeminiLive
+        case .qwenLive, .gptLive, .grokLive, .none:
+            if optedIn && (haruReady || config.isEnabled(.haruLive)) {
+                return "Colab HARU（優先稼働中）"
+            }
+            return "通話の接続先なし"
+        }
+    }
 
     static func voiceSlotReadinessSummary(slots: [HaruVoiceSlotInfo]?) -> String {
         guard let slots, !slots.isEmpty else {

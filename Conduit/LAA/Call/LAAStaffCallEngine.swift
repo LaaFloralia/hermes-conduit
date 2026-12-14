@@ -280,7 +280,9 @@ extension AppState {
         // Isolated uncensored Monet stays strictly on Mac mini Local Live (18765) + local uncensored LLM;
         // never route to Colab Haru or cloud Gemini Live.
         if LAAStaff(profile: profile) == .monetUncensored {
-            return config.isEnabled(.localLive) ? .engine(.localLive) : nil
+            let route: LAAEmployeeCallPlan.Route? = config.isEnabled(.localLive) ? .engine(.localLive) : nil
+            LiveCallTrace.shared.notePending(route != nil ? "Route resolved: local_live (isolated)" : "Route resolved: none (isolated)")
+            return route
         }
         let fallback = await resolveStandardLAAStaffCallEngine(config: config, profile: profile)
         let optIn = laaHaruOptInStore
@@ -305,6 +307,7 @@ extension AppState {
         }()
 
         if haruPolicyEligible && config.isEnabled(.haruLive) {
+            LiveCallTrace.shared.notePending("Route resolved: haru_live (fallback=\(fallback?.rawValue ?? "none"))")
             return .haru(fallback: fallback)
         }
 
@@ -315,7 +318,13 @@ extension AppState {
             _ = requestLAAHaruAutoStartIfNeeded()
         }
 
-        return fallback.map { .engine($0) }
+        if let fallback {
+            let haruReason = config.haruRuntimeState ?? config.haruSwitch?.code ?? "off"
+            LiveCallTrace.shared.notePending("Route resolved: \(fallback.rawValue) (haru=\(haruReason))")
+            return .engine(fallback)
+        }
+        LiveCallTrace.shared.notePending("Route resolved: none")
+        return nil
     }
 }
 #endif

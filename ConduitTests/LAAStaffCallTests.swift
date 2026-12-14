@@ -781,6 +781,39 @@ final class LAAStaffCallTests: XCTestCase {
         XCTAssertNil(app.activeVoiceCallScope)
         XCTAssertNil(miniCalls.snapshot)
     }
+
+    func testVoiceControlSurfacesActiveCallRouteLabelForLocalLiveAndHaru() throws {
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        app.isConnected = true
+
+        // Regular staff Local Live call reports Local Live (Mac mini).
+        app.laaStaffCallPlan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet", engine: .localLive, savedVoice: nil))
+        app.showLocalLiveSheet = true
+        let localCalls = LAAEmployeeCallCoordinator(control: LAAEmployeeVoiceControl())
+        localCalls.adoptVoiceIfNeeded(app)
+        XCTAssertEqual(localCalls.snapshot?.routeLabel, LAAHaruCopy.callRouteLocalLive)
+        localCalls.end()
+
+        // Isolated uncensored Monet Local Live call surfaces isolated Mac mini route.
+        app.laaStaffCallPlan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: .localLive, savedVoice: nil))
+        app.showLocalLiveSheet = true
+        let isolatedCalls = LAAEmployeeCallCoordinator(control: LAAEmployeeVoiceControl())
+        isolatedCalls.adoptVoiceIfNeeded(app)
+        XCTAssertEqual(isolatedCalls.snapshot?.routeLabel, LAAHaruCopy.callRouteLocalLiveIsolated)
+        isolatedCalls.end()
+
+        // Haru Live call reports Colab HARU.
+        app.laaStaffCallPlan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet", route: .haru(fallback: .localLive), savedVoice: nil))
+        app.laaHaruCallShown = true
+        let haruCalls = LAAEmployeeCallCoordinator(control: LAAEmployeeVoiceControl())
+        haruCalls.adoptVoiceIfNeeded(app)
+        XCTAssertEqual(haruCalls.snapshot?.routeLabel, LAAHaruCopy.callRouteHaru)
+        haruCalls.end()
+    }
 }
 
 @MainActor

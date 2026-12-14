@@ -175,9 +175,13 @@ final class LocalLiveTurnRunner {
     private let progressDelay: Duration
     static let progressLine = "確認しています。"
     // A neutral cue, never a claim that a request was accepted. Don't inspect tool payloads.
-    private static let workTools: Set<String> = ["laa_personal_agent", "laa_ref", "laa_requirement_flow"]
+    private static let workTools: Set<String> = [
+        "laa_personal_agent", "laa_ref", "laa_requirement_flow", "laa_monet_handoff", "laa_group_invite"
+    ]
     private static let progressTools: Set<String> = [
-        "brain_search", "mcp__laa_brain__brain_search", "search_files", "read_file", "web_search", "web_extract"
+        "brain_search", "mcp__laa_brain__brain_search", "mcp__laa_brain__brain_read",
+        "search_files", "read_file", "web_search", "web_extract",
+        "terminal", "conduit_settings", "session_search"
     ]
 
     init(backend: Backend, followUpGrace: Duration = .seconds(4), progressDelay: Duration = .milliseconds(450)) {

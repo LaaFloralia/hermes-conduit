@@ -35,6 +35,13 @@ struct LAAEmployeeCallView: View {
                                     .laaTextStyle(.secondary)
                                     .foregroundStyle(LAAColor.secondaryText)
                                     .accessibilityIdentifier("laa.call.status")
+                                if let route = visibleRouteLabel(for: snapshot) {
+                                    Text(verbatim: "経路: \(route)")
+                                        .laaTextStyle(.note)
+                                        .foregroundStyle(LAAColor.secondaryText)
+                                        .multilineTextAlignment(.center)
+                                        .accessibilityIdentifier("laa.call.route")
+                                }
                                 if let note = visibleVoiceNote(for: snapshot) {
                                     Text(verbatim: note)
                                         .laaTextStyle(.secondary)
@@ -88,6 +95,13 @@ struct LAAEmployeeCallView: View {
         StaffMascotView(profile: snapshot.context.profile, name: snapshot.context.name, size: Self.mascotSize,
                         activity: snapshot.speaking ? .lively : .resting, surface: .call, level: Self.level(snapshot.audioLevel))
             .frame(width: Self.mascotFrameSize, height: Self.mascotFrameSize)
+    }
+
+    private func visibleRouteLabel(for snapshot: LAAEmployeeCallSnapshot) -> String? {
+        if case .failed = snapshot.phase { return nil }
+        guard let route = snapshot.routeLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !route.isEmpty else { return nil }
+        return route
     }
 
     private func visibleVoiceNote(for snapshot: LAAEmployeeCallSnapshot) -> String? {
