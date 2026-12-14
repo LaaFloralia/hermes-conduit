@@ -56,11 +56,41 @@ struct LAAAssetsView: View {
     @State private var deepLinkFailed = false
     @State private var preserveSelectionOnAccountChange = false
     @State private var requestedLibraryID: String?
+    @State private var studioNavigationDepth = 1
 
     init(onRequestSettings: @escaping () -> Void, initialSection: LAAStudioHomeView.Section = .atelier, isActive: Bool = true) {
         self.onRequestSettings = onRequestSettings
         self.isActive = isActive
         _section = State(initialValue: initialSection)
+    }
+
+    nonisolated static func isStudioDetailNavigationActive(
+        navigationStackDepth: Int,
+        hasRequestedLibrary: Bool = false
+    ) -> Bool {
+        navigationStackDepth > 1 || hasRequestedLibrary
+    }
+
+    nonisolated static func allowsSubTabEdgeSwipe(
+        isActive: Bool,
+        tabActive: Bool,
+        desktop: Bool,
+        behindSettingsCard: Bool,
+        hasDriveSelection: Bool,
+        hasStudioDetailNavigation: Bool,
+        showUpload: Bool,
+        showPairing: Bool,
+        confirmFolder: Bool = false
+    ) -> Bool {
+        isActive
+            && tabActive
+            && !desktop
+            && !behindSettingsCard
+            && !hasDriveSelection
+            && !hasStudioDetailNavigation
+            && !showUpload
+            && !showPairing
+            && !confirmFolder
     }
 
     nonisolated static func shouldFetchDriveAccounts(
@@ -117,8 +147,33 @@ struct LAAAssetsView: View {
             driveDesktopDetail: { AnyView(desktopDetail) }
         )
         .background(LAAColor.background.ignoresSafeArea())
-        .laaSubTabEdgeSwipe(selection: $section, items: LAAStudioHomeView.Section.allCases,
-                           enabled: isActive && !laaDesktop && selected == nil && !showUpload && !showPairing)
+        .background {
+            if !laaDesktop {
+                LAAAssetsNavigationStackProbe { depth in
+                    if studioNavigationDepth != depth {
+                        studioNavigationDepth = depth
+                    }
+                }
+            }
+        }
+        .laaSubTabEdgeSwipe(
+            selection: $section,
+            items: LAAStudioHomeView.Section.allCases,
+            enabled: Self.allowsSubTabEdgeSwipe(
+                isActive: isActive,
+                tabActive: laaTabActive,
+                desktop: laaDesktop,
+                behindSettingsCard: behindSettingsCard,
+                hasDriveSelection: selected != nil,
+                hasStudioDetailNavigation: Self.isStudioDetailNavigationActive(
+                    navigationStackDepth: studioNavigationDepth,
+                    hasRequestedLibrary: requestedLibraryID != nil
+                ),
+                showUpload: showUpload,
+                showPairing: showPairing,
+                confirmFolder: confirmFolder
+            )
+        )
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -581,6 +636,106 @@ struct LAAAssetsView: View {
 
     private var connection: some View {
         LAABridgeConnectPrompt(identifier: "laa.assets.pair") { showPairing = true }
+    }
+}
+
+/// Observes the enclosing iPhone `UINavigationController` stack depth so `LAAAssetsView`
+/// suppresses within-tab sub-tab edge swipes whenever any Studio or Drive detail screen
+/// (`phoneDetail`, `libraryPage`, `NavigationLink`, etc.) is pushed onto the stack.
+struct LAAAssetsNavigationStackProbe: UIViewControllerRepresentable {
+    let onDepthChange: (Int) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onDepthChange: onDepthChange)
+    }
+
+    func makeUIViewController(context: Context) -> ProbeController {
+        let controller = ProbeController()
+        controller.onReportDepth = { [weak coordinator = context.coordinator] depth in
+            coordinator?.report(depth: depth)
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: ProbeController, context: Context) {
+        context.coordinator.onDepthChange = onDepthChange
+        uiViewController.reportNavigationDepth()
+    }
+
+    final class Coordinator {
+        var onDepthChange: (Int) -> Void
+        private var lastDepth = 1
+
+        init(onDepthChange: @escaping (Int) -> Void) {
+            self.onDepthChange = onDepthChange
+        }
+
+        func report(depth: Int) {
+            let normalized = max(1, depth)
+            guard normalized != lastDepth else { return }
+            lastDepth = normalized
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.onDepthChange(self.lastDepth)
+            }
+        }
+    }
+
+    final class ProbeController: UIViewController {
+        var onReportDepth: ((Int) -> Void)?
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            reportNavigationDepth()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            if let coordinator = transitionCoordinator {
+                if !coordinator.isInteractive {
+                    reportNavigationDepth()
+                }
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.reportNavigationDepth(allowWhileInteractive: true)
+                }
+            } else {
+                reportNavigationDepth()
+            }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            reportNavigationDepth()
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            reportNavigationDepth()
+            if let coordinator = transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.reportNavigationDepth(allowWhileInteractive: true)
+                }
+            }
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            reportNavigationDepth()
+        }
+
+        func reportNavigationDepth(allowWhileInteractive: Bool = false) {
+            if !allowWhileInteractive, transitionCoordinator?.isInteractive == true {
+                return
+            }
+            let depth = navigationController?.viewControllers.count ?? 1
+            onReportDepth?(depth)
+        }
     }
 }
 #endif

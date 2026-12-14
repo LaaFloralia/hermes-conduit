@@ -1320,15 +1320,22 @@ struct LAATodayDayTimelineView: View {
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
     @ScaledMetric(relativeTo: .footnote) private var scaledMinBlockHeight: CGFloat = 44
     @State private var measuredWidth: CGFloat = 0
 
     nonisolated static func shouldTickTimeline(
         scenePhase: ScenePhase,
         isOnScreen: Bool,
-        desktop: Bool
+        desktop: Bool,
+        tabActive: Bool = true
     ) -> Bool {
-        LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: isOnScreen, desktop: desktop)
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive
+        )
     }
 
     var body: some View {
@@ -1443,7 +1450,12 @@ struct LAATodayDayTimelineView: View {
 
     @ViewBuilder
     private func timelineGrid(plan: LAATodayTimelineLayout.DayPlan, metrics: LAATodayTimelineMetrics, canvasWidth: CGFloat) -> some View {
-        if Self.shouldTickTimeline(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: desktop) {
+        if Self.shouldTickTimeline(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: desktop,
+            tabActive: tabActive
+        ) {
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 timelineGridCanvas(
                     plan: plan,

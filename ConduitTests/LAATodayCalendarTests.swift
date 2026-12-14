@@ -737,6 +737,56 @@ final class LAATodayCalendarTests: XCTestCase {
         ))
     }
 
+    func testPlanDayAndRoutineTimelinesStopTickingWhenIPhoneTabIsInactive() {
+        // Schedule Day timeline: iPhone requires active scene AND active Plan tab.
+        XCTAssertTrue(LAATodayDayTimelineView.shouldTickTimeline(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        XCTAssertFalse(LAATodayDayTimelineView.shouldTickTimeline(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false
+        ))
+        XCTAssertFalse(LAATodayDayTimelineView.shouldTickTimeline(
+            scenePhase: .inactive, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        XCTAssertFalse(LAATodayDayTimelineView.shouldTickTimeline(
+            scenePhase: .background, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        // Schedule Day timeline: Mac stays live unfocused-visible when active, stops off-screen or inactive tab.
+        XCTAssertTrue(LAATodayDayTimelineView.shouldTickTimeline(
+            scenePhase: .inactive, isOnScreen: true, desktop: true, tabActive: true
+        ))
+        XCTAssertFalse(LAATodayDayTimelineView.shouldTickTimeline(
+            scenePhase: .active, isOnScreen: false, desktop: true, tabActive: true
+        ))
+        XCTAssertFalse(LAATodayDayTimelineView.shouldTickTimeline(
+            scenePhase: .active, isOnScreen: true, desktop: true, tabActive: false
+        ))
+
+        // Routine timeline: iPhone requires active scene AND active Plan tab.
+        XCTAssertTrue(LAATodayRoutineView.shouldTickTimeline(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        XCTAssertFalse(LAATodayRoutineView.shouldTickTimeline(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false
+        ))
+        XCTAssertFalse(LAATodayRoutineView.shouldTickTimeline(
+            scenePhase: .inactive, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        XCTAssertFalse(LAATodayRoutineView.shouldTickTimeline(
+            scenePhase: .background, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        // Routine timeline: Mac stays live unfocused-visible when active, stops off-screen or inactive tab.
+        XCTAssertTrue(LAATodayRoutineView.shouldTickTimeline(
+            scenePhase: .inactive, isOnScreen: true, desktop: true, tabActive: true
+        ))
+        XCTAssertFalse(LAATodayRoutineView.shouldTickTimeline(
+            scenePhase: .active, isOnScreen: false, desktop: true, tabActive: true
+        ))
+        XCTAssertFalse(LAATodayRoutineView.shouldTickTimeline(
+            scenePhase: .active, isOnScreen: true, desktop: true, tabActive: false
+        ))
+    }
+
     @MainActor func testTodaySnapshotsAtOwnerSize() throws {
         let today = Calendar.current.startOfDay(for: Date())
         var samples = [
