@@ -81,6 +81,10 @@ import { createStaffMessageNotifier } from '../notify/staff-messages.mjs';
 import { createPersonalAlertWatcher, createPythonProjectionPersonalAlerts } from '../notify/personal-alerts.mjs';
 import { personalAlertRoutes } from './personal-alerts.mjs';
 import { groupHandoffRoutes } from './group-handoff.mjs';
+import {
+  createExternalAgentInboundRoutes,
+  createExternalAgentInboundService,
+} from './external-agent-inbound.mjs';
 import { resolveProactiveLimits, resolveProactiveMode } from '../config.mjs';
 import { createMonetFlow } from '../flow/wire.mjs';
 import { createRefService } from '../refs/service.mjs';
@@ -720,6 +724,18 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       ...voiceRoutes(options.voice ?? {}), ...voiceLeaseRoutes(options.voiceLease),
       ...campaignRoutes(options.campaigns ?? {}),
       ...groupHandoffRoutes({ dir: store.dir, now, ...(options.groupHandoff ?? {}) }),
+      ...createExternalAgentInboundRoutes({
+        service: options.externalInbound?.service ?? createExternalAgentInboundService({
+          dir: store.dir,
+          now,
+          limits: options.externalInbound?.limits,
+          notify: options.externalInbound?.notify ?? (liveReports ? notifyOwner : null),
+          log: options.log ?? null,
+        }),
+        deviceStore: store,
+        onDeviceAuth: options.onDeviceAuth ?? null,
+        tokenHash: monetTokenHash,
+      }),
       ...(personalAlerts ? personalAlertRoutes({ watcher: personalAlerts }) : []),
     ] : []),
     ...deviceRoutes({ store, now }),
