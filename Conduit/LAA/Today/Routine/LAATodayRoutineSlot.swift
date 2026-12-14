@@ -331,6 +331,7 @@ struct LAATodayRoutineView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.laaPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -362,9 +363,15 @@ struct LAATodayRoutineView: View {
     nonisolated static func shouldTickTimeline(
         scenePhase: ScenePhase,
         isOnScreen: Bool,
-        desktop: Bool
+        desktop: Bool,
+        tabActive: Bool = true
     ) -> Bool {
-        LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: isOnScreen, desktop: desktop)
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive
+        )
     }
 
     nonisolated static func macCommands(
@@ -939,7 +946,12 @@ struct LAATodayRoutineView: View {
 
     @ViewBuilder
     private func timelineGrid(plan: LAATodayRoutineTimelinePlan, metrics: LAATodayTimelineMetrics, canvasWidth: CGFloat) -> some View {
-        if Self.shouldTickTimeline(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: desktop) {
+        if Self.shouldTickTimeline(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: desktop,
+            tabActive: tabActive
+        ) {
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 timelineGridCanvas(
                     plan: plan,

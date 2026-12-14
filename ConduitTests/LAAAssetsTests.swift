@@ -170,5 +170,103 @@ final class LAAAssetsTests: XCTestCase {
         XCTAssertNotEqual(inactiveKey, activeKey)
         XCTAssertNotEqual(activeKey, reloadedKey)
     }
+
+    func testStudioSubTabEdgeSwipeGatesOnTabActiveSettingsCardAndDetailNavigation() {
+        // Detail navigation helper treats root depth (<=1) with no library route as inactive,
+        // and any pushed Studio/Drive stack depth (>1) or pending library route as active.
+        XCTAssertFalse(LAAAssetsView.isStudioDetailNavigationActive(navigationStackDepth: 0))
+        XCTAssertFalse(LAAAssetsView.isStudioDetailNavigationActive(navigationStackDepth: 1))
+        XCTAssertTrue(LAAAssetsView.isStudioDetailNavigationActive(navigationStackDepth: 2))
+        XCTAssertTrue(LAAAssetsView.isStudioDetailNavigationActive(navigationStackDepth: 3))
+        XCTAssertTrue(LAAAssetsView.isStudioDetailNavigationActive(navigationStackDepth: 1, hasRequestedLibrary: true))
+
+        // Allowed only on active iPhone Studio tab at stack root with no covering card, modal, or detail navigation.
+        XCTAssertTrue(LAAAssetsView.allowsSubTabEdgeSwipe(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: false,
+            hasDriveSelection: false, hasStudioDetailNavigation: false,
+            showUpload: false, showPairing: false, confirmFolder: false
+        ))
+        // Disabled when shell isActive or environment laaTabActive is false.
+        XCTAssertFalse(LAAAssetsView.allowsSubTabEdgeSwipe(
+            isActive: false, tabActive: true, desktop: false, behindSettingsCard: false,
+            hasDriveSelection: false, hasStudioDetailNavigation: false,
+            showUpload: false, showPairing: false, confirmFolder: false
+        ))
+        XCTAssertFalse(LAAAssetsView.allowsSubTabEdgeSwipe(
+            isActive: true, tabActive: false, desktop: false, behindSettingsCard: false,
+            hasDriveSelection: false, hasStudioDetailNavigation: false,
+            showUpload: false, showPairing: false, confirmFolder: false
+        ))
+        // Disabled on Mac Catalyst desktop.
+        XCTAssertFalse(LAAAssetsView.allowsSubTabEdgeSwipe(
+            isActive: true, tabActive: true, desktop: true, behindSettingsCard: false,
+            hasDriveSelection: false, hasStudioDetailNavigation: false,
+            showUpload: false, showPairing: false, confirmFolder: false
+        ))
+        // Disabled while expanded Settings card covers the screen.
+        XCTAssertFalse(LAAAssetsView.allowsSubTabEdgeSwipe(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: true,
+            hasDriveSelection: false, hasStudioDetailNavigation: false,
+            showUpload: false, showPairing: false, confirmFolder: false
+        ))
+        // Disabled when a Drive preview/detail is selected.
+        XCTAssertFalse(LAAAssetsView.allowsSubTabEdgeSwipe(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: false,
+            hasDriveSelection: true, hasStudioDetailNavigation: false,
+            showUpload: false, showPairing: false, confirmFolder: false
+        ))
+        // Disabled during Studio detail screen navigation (phoneDetail, libraryPage, pushed work/request/offline screens).
+        XCTAssertFalse(LAAAssetsView.allowsSubTabEdgeSwipe(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: false,
+            hasDriveSelection: false, hasStudioDetailNavigation: true,
+            showUpload: false, showPairing: false, confirmFolder: false
+        ))
+        // Disabled while Upload, Pairing, or Offline Folder confirmation dialogs are presented.
+        XCTAssertFalse(LAAAssetsView.allowsSubTabEdgeSwipe(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: false,
+            hasDriveSelection: false, hasStudioDetailNavigation: false,
+            showUpload: true, showPairing: false, confirmFolder: false
+        ))
+        XCTAssertFalse(LAAAssetsView.allowsSubTabEdgeSwipe(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: false,
+            hasDriveSelection: false, hasStudioDetailNavigation: false,
+            showUpload: false, showPairing: true, confirmFolder: false
+        ))
+        XCTAssertFalse(LAAAssetsView.allowsSubTabEdgeSwipe(
+            isActive: true, tabActive: true, desktop: false, behindSettingsCard: false,
+            hasDriveSelection: false, hasStudioDetailNavigation: false,
+            showUpload: false, showPairing: false, confirmFolder: true
+        ))
+    }
+
+    @MainActor func testNavigationStackProbeTracksStudioDetailPushAndPopDepth() {
+        let root = UIViewController()
+        let probe = LAAAssetsNavigationStackProbe.ProbeController()
+        var reportedDepths: [Int] = []
+        probe.onReportDepth = { reportedDepths.append($0) }
+
+        root.addChild(probe)
+        root.view.addSubview(probe.view)
+        probe.didMove(toParent: root)
+
+        let nav = UINavigationController(rootViewController: root)
+        nav.loadViewIfNeeded()
+        probe.reportNavigationDepth()
+        XCTAssertEqual(reportedDepths.last, 1)
+        XCTAssertFalse(LAAAssetsView.isStudioDetailNavigationActive(navigationStackDepth: reportedDepths.last ?? 1))
+
+        let detail = UIViewController()
+        nav.pushViewController(detail, animated: false)
+        probe.viewWillDisappear(false)
+        probe.viewDidDisappear(false)
+        XCTAssertEqual(reportedDepths.last, 2)
+        XCTAssertTrue(LAAAssetsView.isStudioDetailNavigationActive(navigationStackDepth: reportedDepths.last ?? 1))
+
+        nav.popToRootViewController(animated: false)
+        probe.viewWillAppear(false)
+        probe.viewDidAppear(false)
+        XCTAssertEqual(reportedDepths.last, 1)
+        XCTAssertFalse(LAAAssetsView.isStudioDetailNavigationActive(navigationStackDepth: reportedDepths.last ?? 1))
+    }
 }
 #endif
