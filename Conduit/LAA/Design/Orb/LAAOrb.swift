@@ -61,6 +61,7 @@ struct LAABurstOrbView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaTabActive) private var tabActive
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var anchor = Date()
 
@@ -112,8 +113,24 @@ struct LAABurstOrbView: View {
 
     @ObservedObject private var appActivity = LAAAppActivity.shared
 
+    static func shouldAnimate(
+        isOnScreen: Bool,
+        reduceMotion: Bool,
+        scenePhase: ScenePhase,
+        visibleActive: Bool,
+        tabActive: Bool = true
+    ) -> Bool {
+        isOnScreen && !reduceMotion && scenePhase == .active && visibleActive && tabActive
+    }
+
     private var shouldAnimate: Bool {
-        isOnScreen && !reduceMotion && scenePhase == .active && appActivity.isVisibleActive
+        Self.shouldAnimate(
+            isOnScreen: isOnScreen,
+            reduceMotion: reduceMotion,
+            scenePhase: scenePhase,
+            visibleActive: appActivity.isVisibleActive,
+            tabActive: tabActive
+        )
     }
 
     private var frameInterval: TimeInterval {

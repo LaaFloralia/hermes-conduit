@@ -7,13 +7,26 @@ final class LAAPhoneUseTokenTests: XCTestCase {
     func testForegroundRefreshRegistersCurrentTokenAfterEarlierSuccess() async {
         var token = Data([0xab])
         var sent: [String] = []
-        let service = LAAPhoneUseService(currentStartToken: { token }, sendStartToken: { value, _ in
-            sent.append(value)
-            return true
-        })
+        var clock = Date(timeIntervalSince1970: 1_700_000_000)
+        let service = LAAPhoneUseService(
+            currentStartToken: { token },
+            sendStartToken: { value, _ in
+                sent.append(value)
+                return true
+            },
+            reconcileInterval: 3600,
+            now: { clock }
+        )
         await service.refreshStartToken()
         token = Data([0xcd])
         await service.refreshStartToken()
+        // Immediate duplicate foreground refresh with unchanged token is suppressed.
+        clock = clock.addingTimeInterval(15)
+        await service.refreshStartToken()
+        XCTAssertEqual(sent, ["ab", "cd"])
+
+        // After reconcileInterval elapses, foreground refresh reconciles once.
+        clock = clock.addingTimeInterval(3600)
         await service.refreshStartToken()
         XCTAssertEqual(sent, ["ab", "cd", "cd"])
     }
@@ -33,14 +46,58 @@ final class LAAPhoneUseTokenTests: XCTestCase {
     func testTemporarilyMissingSnapshotRetainsLastKnownToken() async {
         var token: Data? = Data([0xab])
         var sent: [String] = []
-        let service = LAAPhoneUseService(currentStartToken: { token }, sendStartToken: { value, _ in
-            sent.append(value)
-            return true
-        })
+        var clock = Date(timeIntervalSince1970: 1_700_000_000)
+        let service = LAAPhoneUseService(
+            currentStartToken: { token },
+            sendStartToken: { value, _ in
+                sent.append(value)
+                return true
+            },
+            reconcileInterval: 3600,
+            now: { clock }
+        )
         await service.refreshStartToken()
         token = nil
+        // Within reconcileInterval, unchanged retained token is suppressed.
+        await service.refreshStartToken()
+        XCTAssertEqual(sent, ["ab"])
+        // Once reconcileInterval passes, the retained last-known token is reconciled.
+        clock = clock.addingTimeInterval(3600)
         await service.refreshStartToken()
         XCTAssertEqual(sent, ["ab", "ab"])
+    }
+
+    func testWakeTokenArrivalRegistersImmediatelyThenSuppressesDuplicates() async {
+        let token = Data([0xab])
+        var sent: [(String, String?)] = []
+        let clock = Date(timeIntervalSince1970: 1_700_000_000)
+        let service = LAAPhoneUseService(
+            currentStartToken: { token },
+            sendStartToken: { value, wake in
+                sent.append((value, wake))
+                return true
+            },
+            reconcileInterval: 3600,
+            now: { clock }
+        )
+        await service.refreshStartToken()
+        await service.refreshStartToken()
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent[0].0, "ab")
+        XCTAssertNil(sent[0].1)
+
+        service.setWakeToken(Data([0x12]))
+        // Let the Task spawned by setWakeToken complete.
+        for _ in 0..<20 where sent.count < 2 {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sent[1].0, "ab")
+        XCTAssertEqual(sent[1].1, "12")
+
+        // Subsequent foreground refresh with the confirmed pair is suppressed.
+        await service.refreshStartToken()
+        XCTAssertEqual(sent.count, 2)
     }
 
     func testNoTokenDoesNotRegister() async {

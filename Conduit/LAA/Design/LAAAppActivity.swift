@@ -461,11 +461,6 @@ extension EnvironmentValues {
     /// True while at least one Mac window can be seen on screen (unfocused counts;
     /// hidden, miniaturized, or fully occluded does not). Always true on iOS.
     @Entry var laaWindowOnScreen = true
-
-    /// True while this screen's enclosing iPhone tab is the selected tab.
-    /// Defaults to `true` on Mac Catalyst (where sidebar tabs unmount inactive
-    /// destinations) and in standalone sheets or previews.
-    @Entry var laaTabActive = true
 }
 
 private struct LAAWindowOnScreenModifier: ViewModifier {

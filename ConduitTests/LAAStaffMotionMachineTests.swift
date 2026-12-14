@@ -1,4 +1,6 @@
 #if LAA_BUILD
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Conduit
 
@@ -236,5 +238,107 @@ final class LAAStaffMotionMachineTests: XCTestCase {
         XCTAssertEqual(LAAStaffThinking.sanitizeWord("  "), LAAStaffThinking.fallback)
     }
     #endif
+
+    func testTabActiveGatesAllContinuousAnimationViews() {
+        // 1. LAAStaffThinkingView
+        XCTAssertTrue(LAAStaffThinkingView.isPlaybackActive(scenePhase: .active, visibleActive: true, tabActive: true))
+        XCTAssertFalse(LAAStaffThinkingView.isPlaybackActive(scenePhase: .active, visibleActive: true, tabActive: false))
+        XCTAssertFalse(LAAStaffThinkingView.isPlaybackActive(scenePhase: .background, visibleActive: true, tabActive: true))
+        let offTabDecision = resolve(.thinking, active: LAAStaffThinkingView.isPlaybackActive(scenePhase: .active, visibleActive: true, tabActive: false))
+        XCTAssertFalse(offTabDecision.shouldPlayVideo)
+        XCTAssertEqual(offTabDecision.clip, .still)
+
+        // 2. LAAGlowingParticleBurstOrbView
+        XCTAssertTrue(LAAGlowingParticleBurstOrbView.shouldAnimate(appeared: true, isOnScreen: true, reduceMotion: false, scenePhase: .active, visibleActive: true, tabActive: true))
+        XCTAssertFalse(LAAGlowingParticleBurstOrbView.shouldAnimate(appeared: true, isOnScreen: true, reduceMotion: false, scenePhase: .active, visibleActive: true, tabActive: false))
+        XCTAssertFalse(LAAGlowingParticleBurstOrbView.shouldAnimate(appeared: true, isOnScreen: true, reduceMotion: false, scenePhase: .background, visibleActive: true, tabActive: true))
+
+        // 3. LAABurstOrbView
+        XCTAssertTrue(LAABurstOrbView.shouldAnimate(isOnScreen: true, reduceMotion: false, scenePhase: .active, visibleActive: true, tabActive: true))
+        XCTAssertFalse(LAABurstOrbView.shouldAnimate(isOnScreen: true, reduceMotion: false, scenePhase: .active, visibleActive: true, tabActive: false))
+        XCTAssertFalse(LAABurstOrbView.shouldAnimate(isOnScreen: true, reduceMotion: true, scenePhase: .active, visibleActive: true, tabActive: true))
+
+        // 4. LAAShimmerTextModifier
+        XCTAssertTrue(LAAShimmerTextModifier.shouldAnimate(active: true, reduceMotion: false, scenePhase: .active, visibleActive: true, tabActive: true))
+        XCTAssertFalse(LAAShimmerTextModifier.shouldAnimate(active: true, reduceMotion: false, scenePhase: .active, visibleActive: true, tabActive: false))
+        XCTAssertFalse(LAAShimmerTextModifier.shouldAnimate(active: false, reduceMotion: false, scenePhase: .active, visibleActive: true, tabActive: true))
+
+        // 5. LAAActivityDots
+        XCTAssertTrue(LAAActivityDots.shouldAnimate(reduceMotion: false, scenePhase: .active, visibleActive: true, tabActive: true))
+        XCTAssertFalse(LAAActivityDots.shouldAnimate(reduceMotion: false, scenePhase: .active, visibleActive: true, tabActive: false))
+        XCTAssertFalse(LAAActivityDots.shouldAnimate(reduceMotion: false, scenePhase: .inactive, visibleActive: true, tabActive: true))
+
+        // 6. LAAWorkStatusMark
+        XCTAssertTrue(LAAWorkStatusMark.shouldAnimate(status: .running, reduceMotion: false, sceneActive: true, visibleActive: true, tabActive: true))
+        XCTAssertFalse(LAAWorkStatusMark.shouldAnimate(status: .running, reduceMotion: false, sceneActive: true, visibleActive: true, tabActive: false))
+
+        // 7. LAAStaffThinkingBadge
+        XCTAssertTrue(LAAStaffThinkingBadge.shouldAnimate(state: .thinking, reduceMotion: false, sceneActive: true, tabActive: true))
+        XCTAssertFalse(LAAStaffThinkingBadge.shouldAnimate(state: .thinking, reduceMotion: false, sceneActive: true, tabActive: false))
+        XCTAssertFalse(LAAStaffThinkingBadge.shouldAnimate(state: .thinking, reduceMotion: false, sceneActive: false, tabActive: true))
+        XCTAssertFalse(LAAStaffThinkingBadge.shouldAnimate(state: .idle, reduceMotion: false, sceneActive: true, tabActive: true))
+    }
+
+    func testBadgeImageCacheCachesHitsAndMissesWithoutRepeatedDiskLoads() {
+        var loadCalls: [String] = []
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
+        let stubImage = renderer.image { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let cache = LAAStaffBadgeImageCache { profile, _ in
+            loadCalls.append(profile)
+            return profile == "laa-monet" ? stubImage : nil
+        }
+
+        let first = cache.image(for: "laa-monet")
+        let second = cache.image(for: "laa-monet")
+        let normalized = cache.image(for: " LAA-MONET ")
+        XCTAssertTrue(first === stubImage)
+        XCTAssertTrue(second === stubImage)
+        XCTAssertTrue(normalized === stubImage)
+        XCTAssertEqual(loadCalls, ["laa-monet"], "cache hit must not reload from disk")
+
+        // Negative miss is cached too so unknown profiles do not re-stat disk per render.
+        XCTAssertNil(cache.image(for: "laa-unknown"))
+        XCTAssertNil(cache.image(for: "laa-unknown"))
+        XCTAssertEqual(loadCalls, ["laa-monet", "laa-unknown"])
+
+        cache.removeAll()
+        let reloaded = cache.image(for: "laa-monet")
+        XCTAssertTrue(reloaded === stubImage)
+        XCTAssertEqual(loadCalls, ["laa-monet", "laa-unknown", "laa-monet"])
+    }
+
+    func testPhoneUseStartTokenPolicyDeduplicatesAndReconcilesAfterInterval() {
+        var policy = LAAPhoneUseStartTokenPolicy(reconcileInterval: 3600)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // Initial registration always sends.
+        XCTAssertTrue(policy.shouldSend(token: "ab", wakeToken: nil, now: t0))
+
+        // Failure never records success, so next attempt retries immediately.
+        XCTAssertTrue(policy.shouldSend(token: "ab", wakeToken: nil, now: t0.addingTimeInterval(2)))
+
+        // Confirmed registration suppresses unchanged foreground refreshes inside TTL.
+        policy.recordSuccess(token: "ab", wakeToken: nil, at: t0)
+        XCTAssertFalse(policy.shouldSend(token: "ab", wakeToken: nil, now: t0))
+        XCTAssertFalse(policy.shouldSend(token: "ab", wakeToken: nil, now: t0.addingTimeInterval(15)))
+        XCTAssertFalse(policy.shouldSend(token: "ab", wakeToken: nil, now: t0.addingTimeInterval(3599)))
+
+        // Token rotation or wakeToken arrival/change sends immediately.
+        XCTAssertTrue(policy.shouldSend(token: "cd", wakeToken: nil, now: t0.addingTimeInterval(5)))
+        XCTAssertTrue(policy.shouldSend(token: "ab", wakeToken: "w1", now: t0.addingTimeInterval(5)))
+
+        // Force override bypasses TTL.
+        XCTAssertTrue(policy.shouldSend(token: "ab", wakeToken: nil, now: t0.addingTimeInterval(5), force: true))
+
+        // After reconcileInterval, unchanged pair reconciles once (recovers from Bridge reset).
+        XCTAssertTrue(policy.shouldSend(token: "ab", wakeToken: nil, now: t0.addingTimeInterval(3600)))
+
+        policy.recordSuccess(token: "ab", wakeToken: "w1", at: t0.addingTimeInterval(10))
+        XCTAssertFalse(policy.shouldSend(token: "ab", wakeToken: "w1", now: t0.addingTimeInterval(20)))
+        XCTAssertTrue(policy.shouldSend(token: "ab", wakeToken: "w2", now: t0.addingTimeInterval(20)))
+    }
 }
 #endif

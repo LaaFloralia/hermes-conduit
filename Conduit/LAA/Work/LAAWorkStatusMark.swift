@@ -81,6 +81,7 @@ struct LAAWorkStatusMark: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.laaTabActive) private var tabActive
     @ObservedObject private var appActivity = LAAAppActivity.shared
     @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 16
 
@@ -91,9 +92,10 @@ struct LAAWorkStatusMark: View {
         status: LAAWorkStatus,
         reduceMotion: Bool,
         sceneActive: Bool,
-        visibleActive: Bool
+        visibleActive: Bool,
+        tabActive: Bool = true
     ) -> Bool {
-        status == .running && !reduceMotion && sceneActive && visibleActive
+        status == .running && !reduceMotion && sceneActive && visibleActive && tabActive
     }
 
     private var shouldPulse: Bool {
@@ -101,7 +103,8 @@ struct LAAWorkStatusMark: View {
             status: status,
             reduceMotion: reduceMotion,
             sceneActive: scenePhase == .active,
-            visibleActive: appActivity.isVisibleActive
+            visibleActive: appActivity.isVisibleActive,
+            tabActive: tabActive
         )
     }
 

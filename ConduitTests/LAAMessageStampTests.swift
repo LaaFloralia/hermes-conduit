@@ -193,5 +193,98 @@ final class LAAMessageStampTests: XCTestCase {
         XCTAssertEqual(sent, ["👍"])
         XCTAssertEqual(appState.messages[0].reactions.map(\.emoji), ["👍"])
     }
+
+    // MARK: Refresh single-flight, cancellation resilience, and cooldowns
+
+    func testRefreshCoalescesConcurrentCallersAndSurvivesCallerCancellation() async {
+        var now = Date(timeIntervalSince1970: 1_700_000_000)
+        let store = LAAMessageStampStore(fileURL: scratchFile(), now: { now })
+        var fetches: [String] = []
+        var resumeFirst: CheckedContinuation<[Int: [LAAMessageStamp]], Error>?
+        let entered = expectation(description: "first stamp fetch started")
+
+        store.loaderForTesting = { profile in
+            fetches.append(profile)
+            if fetches.count == 1 {
+                return try await withCheckedThrowingContinuation { continuation in
+                    resumeFirst = continuation
+                    entered.fulfill()
+                }
+            }
+            return [7: [LAAMessageStamp(emoji: "🔥", at: 20)]]
+        }
+
+        let caller1 = Task { await store.refresh(profile: "laa-monet") }
+        await fulfillment(of: [entered], timeout: 2)
+
+        // Concurrent caller coalesces onto the single in-flight fetch.
+        let caller2 = Task { await store.refresh(profile: "laa-monet") }
+        await Task.yield()
+        XCTAssertEqual(fetches, ["laa-monet"])
+
+        // Cancelling caller1 mid-flight must NOT cancel the store-owned fetch or allow a duplicate GET.
+        caller1.cancel()
+        let caller3 = Task { await store.refresh(profile: "laa-monet") }
+        await Task.yield()
+        XCTAssertEqual(fetches, ["laa-monet"])
+
+        resumeFirst?.resume(returning: [7: [LAAMessageStamp(emoji: "👍", at: 10)]])
+        await caller1.value
+        await caller2.value
+        await caller3.value
+
+        XCTAssertEqual(fetches, ["laa-monet"], "all callers share one GET")
+        XCTAssertEqual(store.record(profile: "laa-monet", rowId: 7)?.map(\.emoji), ["👍"])
+
+        // Immediate follow-up (~11ms later) is suppressed by maxAge because lastRefresh was stamped.
+        now = now.addingTimeInterval(0.011)
+        await store.refresh(profile: "laa-monet")
+        XCTAssertEqual(fetches, ["laa-monet"])
+
+        // Once maxAge elapses, refresh fetches again.
+        now = now.addingTimeInterval(LAAMessageStampStore.defaultMaxAge + 1)
+        await store.refresh(profile: "laa-monet")
+        XCTAssertEqual(fetches, ["laa-monet", "laa-monet"])
+        XCTAssertEqual(store.record(profile: "laa-monet", rowId: 7)?.map(\.emoji), ["🔥"])
+    }
+
+    func testRefreshAppliesFailureCooldownAndIsolatesProfiles() async {
+        var now = Date(timeIntervalSince1970: 1_700_000_000)
+        let store = LAAMessageStampStore(fileURL: scratchFile(), now: { now })
+        var attempts: [String: Int] = [:]
+        var failMonet = true
+
+        store.loaderForTesting = { profile in
+            attempts[profile, default: 0] += 1
+            if profile == "laa-monet" && failMonet {
+                throw HermesError.notConnected
+            }
+            return [9: [LAAMessageStamp(emoji: "✨", at: 1)]]
+        }
+
+        await store.refresh(profile: "laa-monet")
+        XCTAssertEqual(attempts["laa-monet"], 1)
+
+        // Repeated calls during failure cooldown do not hammer the Bridge.
+        now = now.addingTimeInterval(0.011)
+        await store.refresh(profile: "laa-monet")
+        XCTAssertEqual(attempts["laa-monet"], 1)
+
+        // Another profile is unaffected by laa-monet's cooldown.
+        await store.refresh(profile: "laa-cto")
+        XCTAssertEqual(attempts["laa-cto"], 1)
+        XCTAssertEqual(store.record(profile: "laa-cto", rowId: 9)?.map(\.emoji), ["✨"])
+
+        // Once failureCooldown elapses, retry proceeds and succeeds.
+        failMonet = false
+        now = now.addingTimeInterval(LAAMessageStampStore.failureCooldown + 1)
+        await store.refresh(profile: "laa-monet")
+        XCTAssertEqual(attempts["laa-monet"], 2)
+        XCTAssertEqual(store.record(profile: "laa-monet", rowId: 9)?.map(\.emoji), ["✨"])
+
+        // Explicit reconnect refresh (maxAge: 0) bypasses TTL.
+        await store.refresh(profile: "laa-monet", maxAge: 0)
+        XCTAssertEqual(attempts["laa-monet"], 3)
+    }
 }
 #endif

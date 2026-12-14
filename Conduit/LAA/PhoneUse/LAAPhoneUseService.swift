@@ -1,6 +1,56 @@
+#if LAA_BUILD
+import Foundation
+
+/// Deduplicates and throttles `PUT /v1/phone-use/start-token` transmissions
+/// across foreground activations (`didBecomeActiveNotification`), launch races
+/// (`start`, `pushToStartTokenUpdates`, `setWakeToken`), and Live Activity refreshes.
+///
+/// Transmits immediately when no registration has succeeded yet, when either
+/// `token` or `wakeToken` changed from the last confirmed pair, after a failed
+/// attempt (never recorded as confirmed), when `force == true`, or once
+/// `reconcileInterval` has elapsed since the last confirmed registration
+/// (allowing recovery after a Mac-side `laa-bridge phone-use reset`).
+struct LAAPhoneUseStartTokenPolicy: Equatable, Sendable {
+    static let defaultReconcileInterval: TimeInterval = 3600
+
+    let reconcileInterval: TimeInterval
+    private(set) var lastRegisteredStartToken: String?
+    private(set) var lastRegisteredWakeToken: String?
+    private(set) var lastRegisteredAt: Date?
+
+    init(reconcileInterval: TimeInterval = defaultReconcileInterval) {
+        self.reconcileInterval = reconcileInterval
+    }
+
+    func shouldSend(token: String, wakeToken: String?, now: Date, force: Bool = false) -> Bool {
+        if force { return true }
+        guard let registeredToken = lastRegisteredStartToken,
+              let registeredAt = lastRegisteredAt else {
+            return true
+        }
+        if registeredToken != token || lastRegisteredWakeToken != wakeToken {
+            return true
+        }
+        let elapsed = now.timeIntervalSince(registeredAt)
+        return !(elapsed >= 0 && elapsed < reconcileInterval)
+    }
+
+    mutating func recordSuccess(token: String, wakeToken: String?, at: Date) {
+        lastRegisteredStartToken = token
+        lastRegisteredWakeToken = wakeToken
+        lastRegisteredAt = at
+    }
+
+    mutating func reset() {
+        lastRegisteredStartToken = nil
+        lastRegisteredWakeToken = nil
+        lastRegisteredAt = nil
+    }
+}
+#endif
+
 #if LAA_BUILD && os(iOS) && !targetEnvironment(macCatalyst)
 import ActivityKit
-import Foundation
 import os
 import UIKit
 
@@ -24,18 +74,28 @@ private let phoneUseLog = Logger(subsystem: "com.laa.hortensia", category: "Phon
     private var answering: Set<String> = []
     private var registeredTokens: Set<String> = []
     private var pendingStartToken: String?
+    private var pendingForceRegistration = false
     private var startToken: String?
     private var wakeToken: String?
     private var registeringStartToken = false
+    private var startTokenPolicy: LAAPhoneUseStartTokenPolicy
     private let currentStartToken: () -> Data?
     private let sendStartToken: ((String, String?) async -> Bool)?
+    private let now: () -> Date
 
-    init(currentStartToken: @escaping () -> Data? = {
-        if #available(iOS 17.2, *) { return Activity<LAAPhoneUseAttributes>.pushToStartToken }
-        return nil
-    }, sendStartToken: ((String, String?) async -> Bool)? = nil) {
+    init(
+        currentStartToken: @escaping () -> Data? = {
+            if #available(iOS 17.2, *) { return Activity<LAAPhoneUseAttributes>.pushToStartToken }
+            return nil
+        },
+        sendStartToken: ((String, String?) async -> Bool)? = nil,
+        reconcileInterval: TimeInterval = LAAPhoneUseStartTokenPolicy.defaultReconcileInterval,
+        now: @escaping () -> Date = Date.init
+    ) {
         self.currentStartToken = currentStartToken
         self.sendStartToken = sendStartToken
+        self.startTokenPolicy = LAAPhoneUseStartTokenPolicy(reconcileInterval: reconcileInterval)
+        self.now = now
     }
 
     /// Debug builds talk to the APNs sandbox, TestFlight to production.
@@ -191,23 +251,28 @@ private let phoneUseLog = Logger(subsystem: "com.laa.hortensia", category: "Phon
     /// could not end by push. True when the push was this kind.
     static func handlesWake(_ userInfo: [AnyHashable: Any]) -> Bool { userInfo["laa_phone_use"] != nil }
 
-    /// Reconcile the current ActivityKit token whenever the app runs again,
-    /// even if the earlier registration succeeded and no update was observed.
-    func refreshStartToken() async {
+    /// Reconcile the current ActivityKit token whenever the app runs again:
+    /// sends immediately on first registration, token/wakeToken change, prior
+    /// failure, or after `reconcileInterval`, suppressing redundant unchanged PUTs.
+    func refreshStartToken(force: Bool = false) async {
         #if DEBUG && targetEnvironment(simulator)
         if Self.usesSimulatedPush {
             wakeToken = String(repeating: "02", count: 32)
-            await registerStart(token: String(repeating: "01", count: 32))
+            await registerStart(token: String(repeating: "01", count: 32), force: force)
             return
         }
         #endif
         let token = currentStartToken().map(Self.hex) ?? pendingStartToken ?? startToken
-        if let token { await registerStart(token: token) }
+        if let token { await registerStart(token: token, force: force) }
     }
 
-    private func registerStart(token: String) async {
-        pendingStartToken = token
+    private func registerStart(token: String, force: Bool = false) async {
         startToken = token
+        if !force && !registeringStartToken && !startTokenPolicy.shouldSend(token: token, wakeToken: wakeToken, now: now()) {
+            return
+        }
+        pendingStartToken = token
+        if force { pendingForceRegistration = true }
         // Foreground refresh, token updates and the app's push token can arrive
         // together. Complete older writes before registering the newest pair.
         guard !registeringStartToken else { return }
@@ -215,7 +280,18 @@ private let phoneUseLog = Logger(subsystem: "com.laa.hortensia", category: "Phon
         defer { registeringStartToken = false }
         while let pending = pendingStartToken {
             let wake = wakeToken
+            let forced = pendingForceRegistration
+            pendingForceRegistration = false
+            guard startTokenPolicy.shouldSend(token: pending, wakeToken: wake, now: now(), force: forced) else {
+                if pendingStartToken == pending && wakeToken == wake {
+                    pendingStartToken = nil
+                }
+                return
+            }
             let registered = await writeStartToken(token: pending, wakeToken: wake)
+            if registered {
+                startTokenPolicy.recordSuccess(token: pending, wakeToken: wake, at: now())
+            }
             if pendingStartToken == pending && wakeToken == wake {
                 if registered { pendingStartToken = nil }
                 return

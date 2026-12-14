@@ -645,10 +645,25 @@ private extension LAAStatusTag {
 struct LAAActivityDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaTabActive) private var tabActive
     @ObservedObject private var appActivity = LAAAppActivity.shared
 
+    static func shouldAnimate(
+        reduceMotion: Bool,
+        scenePhase: ScenePhase,
+        visibleActive: Bool,
+        tabActive: Bool = true
+    ) -> Bool {
+        !reduceMotion && scenePhase == .active && visibleActive && tabActive
+    }
+
     var body: some View {
-        let still = reduceMotion || scenePhase != .active || !appActivity.isVisibleActive
+        let still = !Self.shouldAnimate(
+            reduceMotion: reduceMotion,
+            scenePhase: scenePhase,
+            visibleActive: appActivity.isVisibleActive,
+            tabActive: tabActive
+        )
         TimelineView(.animation(minimumInterval: 1.0 / 15, paused: still)) { context in
             let phase = context.date.timeIntervalSinceReferenceDate * 4
             HStack(spacing: LAASpacing.x1) {

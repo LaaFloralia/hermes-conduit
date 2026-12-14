@@ -95,14 +95,22 @@ final class LAAMessageStampStore: ObservableObject {
     weak var bridge: LAABridgeSession?
     private var fileURL: URL?
     private var lastRefresh: [String: Date] = [:]
-    private var refreshing: Set<String> = []
+    private var lastFailure: [String: Date] = [:]
+    private var inFlight: [String: Task<Void, Never>] = [:]
+    private let now: () -> Date
     /// Rows with a toggle in flight: a refresh that started earlier must not
     /// paint over the optimistic set.
     private var pending: [String: Int] = [:]
     static let rowsPerProfile = 5000
+    static let defaultMaxAge: TimeInterval = 30
+    static let failureCooldown: TimeInterval = 10
 
-    init(fileURL: URL? = LAAMessageStampStore.defaultFileURL) {
+    init(
+        fileURL: URL? = LAAMessageStampStore.defaultFileURL,
+        now: @escaping () -> Date = Date.init
+    ) {
         self.fileURL = fileURL
+        self.now = now
         if let fileURL, let data = try? Data(contentsOf: fileURL),
            let saved = try? JSONDecoder().decode([String: [String: [LAAMessageStamp]]].self, from: data) {
             rows = saved.mapValues { byRow in
@@ -127,7 +135,18 @@ final class LAAMessageStampStore: ObservableObject {
     #if DEBUG
     /// Stands in for the Bridge's PUT in unit tests.
     var saverForTesting: ((_ profile: String, _ rowId: Int, _ emoji: String, _ on: Bool, _ seed: [String]) async throws -> [LAAMessageStamp])?
+    /// Stands in for the Bridge's GET in unit tests.
+    var loaderForTesting: ((_ profile: String) async throws -> [Int: [LAAMessageStamp]])?
+    /// Overrides the clock on the shared singleton in unit tests.
+    var nowForTesting: (() -> Date)?
     #endif
+
+    private var currentDate: Date {
+        #if DEBUG
+        if let nowForTesting { return nowForTesting() }
+        #endif
+        return now()
+    }
 
     func record(profile: String, rowId: Int?) -> [LAAMessageStamp]? {
         guard let rowId else { return nil }
@@ -157,24 +176,63 @@ final class LAAMessageStampStore: ObservableObject {
     }
 
     /// Reads the profile's stamps from the Bridge, at most every `maxAge`
-    /// seconds; a reconnect passes 0.
-    func refresh(profile: String, maxAge: TimeInterval = 30) async {
-        guard let key = LAAStampSet.profileKey(profile), let bridge, bridge.status == .paired,
-              !refreshing.contains(key) else { return }
-        if let last = lastRefresh[key], Date().timeIntervalSince(last) < maxAge { return }
-        refreshing.insert(key)
-        defer { refreshing.remove(key) }
-        do {
-            let query = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key
-            let response: LAABridgeResponse<LAAMessageStampRows> = try await bridge.request(
-                method: "GET", path: "/v1/message-stamps?profile=\(query)")
-            lastRefresh[key] = Date()
-            replace(profile: key, with: Dictionary(uniqueKeysWithValues: response.data.rows.compactMap { k, v in
-                Int(k).map { ($0, v) }
-            }))
-        } catch {
-            // Keep the device's copy: offline the last known stamps still show.
+    /// seconds; a reconnect passes 0. Concurrent callers coalesce onto one
+    /// store-owned single-flight task so SwiftUI row/view cancellation cannot
+    /// drop `lastRefresh` or fire duplicate back-to-back GETs.
+    func refresh(profile: String, maxAge: TimeInterval = defaultMaxAge) async {
+        guard let key = LAAStampSet.profileKey(profile) else { return }
+        #if DEBUG
+        let hasCustomLoader = loaderForTesting != nil
+        #else
+        let hasCustomLoader = false
+        #endif
+        guard hasCustomLoader || bridge?.status == .paired else { return }
+
+        if let existing = inFlight[key] {
+            await existing.value
+            return
         }
+
+        let startedAt = currentDate
+        if maxAge > 0 {
+            if let last = lastRefresh[key], startedAt.timeIntervalSince(last) < maxAge { return }
+            if let failedAt = lastFailure[key], startedAt.timeIntervalSince(failedAt) < Self.failureCooldown { return }
+        }
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.inFlight[key] = nil }
+            do {
+                let fetched: [Int: [LAAMessageStamp]]
+                #if DEBUG
+                if let loader = self.loaderForTesting {
+                    fetched = try await loader(key)
+                } else {
+                    fetched = try await self.fetchFromBridge(profile: key)
+                }
+                #else
+                fetched = try await self.fetchFromBridge(profile: key)
+                #endif
+                self.lastRefresh[key] = self.currentDate
+                self.lastFailure[key] = nil
+                self.replace(profile: key, with: fetched)
+            } catch {
+                self.lastFailure[key] = self.currentDate
+                // Keep the device's copy: offline the last known stamps still show.
+            }
+        }
+        inFlight[key] = task
+        await task.value
+    }
+
+    private func fetchFromBridge(profile key: String) async throws -> [Int: [LAAMessageStamp]] {
+        guard let bridge, bridge.status == .paired else { throw LAABridgeError.unauthorized }
+        let query = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key
+        let response: LAABridgeResponse<LAAMessageStampRows> = try await bridge.request(
+            method: "GET", path: "/v1/message-stamps?profile=\(query)")
+        return Dictionary(uniqueKeysWithValues: response.data.rows.compactMap { k, v in
+            Int(k).map { ($0, v) }
+        })
     }
 
     /// Saves one toggle on the Bridge and answers the row's whole list.
@@ -214,7 +272,10 @@ final class LAAMessageStampStore: ObservableObject {
 
     #if DEBUG
     func resetForTesting(fileURL: URL? = nil) {
-        rows = [:]; lastRefresh = [:]; pending = [:]; bridge = nil; saverForTesting = nil
+        inFlight.values.forEach { $0.cancel() }
+        inFlight = [:]
+        rows = [:]; lastRefresh = [:]; lastFailure = [:]; pending = [:]; bridge = nil
+        saverForTesting = nil; loaderForTesting = nil; nowForTesting = nil
         self.fileURL = fileURL
     }
     #endif
@@ -386,11 +447,6 @@ struct LAAReplyActionBar: View {
             multiStamp: true,
             wideTargets: isAllStaff,
             identifierPrefix: "chat.message")
-        // Read when the chat opens and after a reconnect; the store reads a
-        // profile at most every 30 seconds however many replies ask.
-        .task(id: "\(profile ?? "")|\(online)") {
-            if let profile, online { await store.refresh(profile: profile) }
-        }
     }
 }
 #endif

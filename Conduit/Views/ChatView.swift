@@ -63,6 +63,9 @@ struct ChatView: View {
     /// both weakly, so the engine never retains this view.
     @State private var scrollEventRouter = ChatScrollEventRouter()
     @Environment(\.scenePhase) private var scenePhase
+#if LAA_BUILD
+    @Environment(\.laaTabActive) private var laaTabActive
+#endif
     /// Lifecycle-aware backfill task: cancelled when the view disappears so
     /// a late response cannot mutate viewport state after teardown. (The
     /// session/profile staleness of the response itself is AppState's
@@ -984,6 +987,14 @@ struct ChatView: View {
 #if LAA_BUILD
             .task(id: recentHistoryTaskID, priority: .utility) { [presentation = recentHistoryTaskID] in
                 await prefetchRecentHistory(afterLayout: presentation)
+            }
+            // Refresh message stamps once at the conversation level (gated on
+            // active tab and foreground scene) instead of attaching a `.task`
+            // per reply row in `LAAReplyActionBar`.
+            .task(id: "\(appState.laaStampProfile ?? "")|\(appState.offlineChatPresentation == nil)|\(laaTabActive)|\(scenePhase == .active)") {
+                guard laaTabActive, scenePhase == .active, appState.offlineChatPresentation == nil,
+                      let profile = appState.laaStampProfile else { return }
+                await LAAMessageStampStore.shared.refresh(profile: profile)
             }
 #endif
             .onPreferenceChange(ChatRenderedScrollContentPreferenceKey.self) { value in

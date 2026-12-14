@@ -304,20 +304,108 @@ enum StaffAvatarActivity: Equatable {
     }
 }
 
+#if canImport(SwiftUI)
+extension EnvironmentValues {
+    /// True while this screen's enclosing iPhone tab is the selected tab.
+    /// Defaults to `true` on Mac Catalyst (where sidebar tabs unmount inactive
+    /// destinations), watchOS, extensions, and in standalone sheets or previews.
+    @Entry var laaTabActive = true
+}
+#endif
+
 #if canImport(SwiftUI) && canImport(UIKit)
+/// In-memory cache for `LAAStaffThinkingBadge` still images so SwiftUI body
+/// redraws do not re-stat the bundle or re-decode PNG files from disk on every render.
+final class LAAStaffBadgeImageCache: @unchecked Sendable {
+    static let shared = LAAStaffBadgeImageCache()
+
+    private final class Entry: NSObject {
+        let image: UIImage?
+        init(_ image: UIImage?) { self.image = image }
+    }
+
+    private let cache: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 32
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+    private let loader: (String, LAAStaff?) -> UIImage?
+
+    init(loader: @escaping (String, LAAStaff?) -> UIImage? = LAAStaffBadgeImageCache.loadFromBundle) {
+        self.loader = loader
+    }
+
+    func image(for profile: String, staff: LAAStaff? = nil) -> UIImage? {
+        let normalized = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let key = normalized as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit.image
+        }
+        let resolvedStaff = staff ?? LAAStaff(profile: normalized)
+        let loaded = loader(normalized, resolvedStaff)
+        let cost = loaded.flatMap { image -> Int? in
+            guard let cg = image.cgImage else { return nil }
+            return cg.bytesPerRow * cg.height
+        } ?? 1
+        cache.setObject(Entry(loaded), forKey: key, cost: max(1, cost))
+        return loaded
+    }
+
+    func removeAll() {
+        cache.removeAllObjects()
+    }
+
+    static func loadFromBundle(profile: String, staff: LAAStaff?) -> UIImage? {
+        if let avatarURL = StaffAssetResolver.bundled.resolve(profile: profile).avatar,
+           let img = UIImage(contentsOfFile: avatarURL.path) {
+            return img
+        }
+        if let id = staff?.rawValue {
+            if let path = Bundle.main.path(forResource: id, ofType: "png", inDirectory: "staff"),
+               let img = UIImage(contentsOfFile: path) {
+                return img
+            }
+            if let img = UIImage(named: "LAAStaffAvatar-\(id)") {
+                return img
+            }
+        }
+        return nil
+    }
+}
+
 /// Compact still-based badge safe for Watch, Dynamic Island, notification, and
-/// compact Work list rows (zero `AVPlayer`, respects Reduce Motion).
+/// compact Work list rows (zero `AVPlayer`, respects Reduce Motion and tab activity).
 struct LAAStaffThinkingBadge: View {
     let profile: String
     var state: LAAStaffMotionState = .idle
     var size: CGFloat = 24
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaTabActive) private var tabActive
     @State private var pulse = false
+
+    static func shouldAnimate(
+        state: LAAStaffMotionState,
+        reduceMotion: Bool,
+        sceneActive: Bool = true,
+        tabActive: Bool = true
+    ) -> Bool {
+        !reduceMotion
+            && sceneActive
+            && tabActive
+            && (state == .thinking || state == .researching || state == .tool || state == .speaking)
+    }
 
     private var staff: LAAStaff? { LAAStaff(profile: profile) }
     private var shouldBreathe: Bool {
-        !reduceMotion && (state == .thinking || state == .researching || state == .tool || state == .speaking)
+        Self.shouldAnimate(
+            state: state,
+            reduceMotion: reduceMotion,
+            sceneActive: scenePhase == .active,
+            tabActive: tabActive
+        )
     }
     private var accentColor: Color {
         switch state {
@@ -347,6 +435,7 @@ struct LAAStaffThinkingBadge: View {
         .frame(width: size, height: size)
         .accessibilityHidden(true)
         .onAppear { syncAnimation() }
+        .onDisappear { stopPulse() }
         .onChange(of: shouldBreathe) { _, _ in syncAnimation() }
     }
 
@@ -367,9 +456,17 @@ struct LAAStaffThinkingBadge: View {
         }
     }
 
+    private func stopPulse() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            pulse = false
+        }
+    }
+
     private func syncAnimation() {
         guard shouldBreathe else {
-            pulse = false
+            stopPulse()
             return
         }
         withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
@@ -377,21 +474,8 @@ struct LAAStaffThinkingBadge: View {
         }
     }
 
-    private static func loadBadgeImage(profile: String, staff: LAAStaff?) -> UIImage? {
-        if let avatarURL = StaffAssetResolver.bundled.resolve(profile: profile).avatar,
-           let img = UIImage(contentsOfFile: avatarURL.path) {
-            return img
-        }
-        if let id = staff?.rawValue {
-            if let path = Bundle.main.path(forResource: id, ofType: "png", inDirectory: "staff"),
-               let img = UIImage(contentsOfFile: path) {
-                return img
-            }
-            if let img = UIImage(named: "LAAStaffAvatar-\(id)") {
-                return img
-            }
-        }
-        return nil
+    static func loadBadgeImage(profile: String, staff: LAAStaff?) -> UIImage? {
+        LAAStaffBadgeImageCache.shared.image(for: profile, staff: staff)
     }
 }
 #endif

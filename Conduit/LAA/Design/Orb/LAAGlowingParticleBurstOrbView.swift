@@ -334,7 +334,7 @@ private struct LAAGlowingParticleBurstMetalHost: UIViewRepresentable {
         view.preferredFramesPerSecond = max(1, framesPerSecond)
         view.isPaused = !animates
         view.enableSetNeedsDisplay = !animates
-        if !animates && (needsStillDraw || view.drawableSize.width > 0) {
+        if !animates && needsStillDraw {
             view.setNeedsDisplay()
         }
     }
@@ -351,13 +351,32 @@ struct LAAGlowingParticleBurstOrbView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.laaTabActive) private var tabActive
     @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var appeared = false
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var thermalState = ProcessInfo.processInfo.thermalState
 
+    static func shouldAnimate(
+        appeared: Bool,
+        isOnScreen: Bool,
+        reduceMotion: Bool,
+        scenePhase: ScenePhase,
+        visibleActive: Bool,
+        tabActive: Bool = true
+    ) -> Bool {
+        appeared && isOnScreen && !reduceMotion && scenePhase != .background && visibleActive && tabActive
+    }
+
     private var shouldAnimate: Bool {
-        appeared && isOnScreen && !reduceMotion && scenePhase != .background && appActivity.isVisibleActive
+        Self.shouldAnimate(
+            appeared: appeared,
+            isOnScreen: isOnScreen,
+            reduceMotion: reduceMotion,
+            scenePhase: scenePhase,
+            visibleActive: appActivity.isVisibleActive,
+            tabActive: tabActive
+        )
     }
 
     private var targetFPS: Int {

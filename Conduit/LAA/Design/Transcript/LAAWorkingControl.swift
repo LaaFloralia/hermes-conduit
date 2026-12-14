@@ -505,6 +505,7 @@ struct LAAShimmerTextModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaTabActive) private var tabActive
     @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var anchor = Date()
@@ -521,8 +522,24 @@ struct LAAShimmerTextModifier: ViewModifier {
     private static let cycleDuration: TimeInterval = sweepDuration + pauseDuration
     private static let halfBand: CGFloat = 0.18 // 36% beam width
 
+    static func shouldAnimate(
+        active: Bool,
+        reduceMotion: Bool,
+        scenePhase: ScenePhase,
+        visibleActive: Bool,
+        tabActive: Bool = true
+    ) -> Bool {
+        active && !reduceMotion && scenePhase == .active && visibleActive && tabActive
+    }
+
     private var shouldAnimate: Bool {
-        active && !reduceMotion && scenePhase == .active && appActivity.isVisibleActive
+        Self.shouldAnimate(
+            active: active,
+            reduceMotion: reduceMotion,
+            scenePhase: scenePhase,
+            visibleActive: appActivity.isVisibleActive,
+            tabActive: tabActive
+        )
     }
 
     @ViewBuilder
