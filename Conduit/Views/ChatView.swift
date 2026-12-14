@@ -3023,6 +3023,24 @@ struct SettledAssistantMessageContent: View, Equatable {
 #endif
 
             if !message.content.isEmpty {
+#if LAA_BUILD
+                if case .card(let digest) = LAAChatDigest.presentation(for: message) {
+                    LAAChatDigestCard(
+                        messageID: message.id,
+                        model: digest,
+                        gatewayResolver: gatewayResolver
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    MarkdownText(
+                        source: message.content,
+                        gatewayMediaDataURL: gatewayResolver.map { resolver in
+                            { path in await resolver.dataURL(for: path) }
+                        }
+                    )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+#else
                 MarkdownText(
                     source: message.content,
                     gatewayMediaDataURL: gatewayResolver.map { resolver in
@@ -3030,6 +3048,7 @@ struct SettledAssistantMessageContent: View, Equatable {
                     }
                 )
                     .frame(maxWidth: .infinity, alignment: .leading)
+#endif
             }
 
             if let code = message.code {

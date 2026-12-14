@@ -203,7 +203,11 @@ struct LAAEmployeeChatOpeningView: View {
                             ) {
                                 LAATranscriptAvatar(author: author, size: LAATranscriptMetrics.speakerAvatar)
                             } content: {
-                                MarkdownText(source: message.content)
+                                if case .card(let digest) = LAAChatDigest.presentation(for: message) {
+                                    LAAChatDigestCard(messageID: message.id, model: digest)
+                                } else {
+                                    MarkdownText(source: message.content)
+                                }
                             }.laaChatColumn(.leading)
                         }
                     }

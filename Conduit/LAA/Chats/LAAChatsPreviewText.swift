@@ -12,8 +12,12 @@ enum LAAChatsPreviewText {
     /// far less, and a long reply is never scanned to its end.
     static let headLimit = 600
 
-    /// `text` with links as their labels and named files as their names.
+    /// `text` with links as their labels, named files as their names, and dense
+    /// completion reports / alerts condensed to a clean single-line preview.
     static func readable(_ text: String) -> String {
+        if let digestPreview = LAAChatDigest.listPreview(for: text) {
+            return digestPreview
+        }
         let written = labels(in: head(of: text))
         guard written.contains("/") else { return written }
         return labels(in: LAAFileLinks.linkified(written, resolve: LAAFileLinks.url(for:)))

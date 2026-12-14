@@ -1,0 +1,345 @@
+#if LAA_BUILD
+import LAAKit
+import SwiftUI
+
+/// Scannable, low-cognitive-load card for Chat completion reports, proactive
+/// alerts, and dense status walls.
+///
+/// Adheres strictly to LAA DESIGN.md: opaque `LAAColor.surface`, 1px `rule`
+/// border, `LAARadius.card` corners, internal 1px dividers (no nested cards,
+/// no glass, no shadows, no pill chips), with full original Markdown and
+/// technical references tucked behind a single secondary disclosure.
+struct LAAChatDigestCard: View {
+    let messageID: String
+    let model: LAAChatDigestCardModel
+    var gatewayResolver: GatewayMediaDataURLResolver? = nil
+
+    @Environment(\.chatRowDisclosure) private var disclosure
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
+    @State private var localItemsExpanded: (id: String, value: Bool)?
+    @State private var localDetailsExpanded: (id: String, value: Bool)?
+
+    private var scale: CGFloat { LAAType.platformScale }
+    private var padH: CGFloat { LAASpace.s16 * scale }
+    private var padV: CGFloat { LAASpace.s12 * scale }
+
+    private var itemsKey: String { "digest-items:" + messageID }
+    private var detailsKey: String { "digest-details:" + messageID }
+
+    private var itemsExpanded: Bool {
+        if let local = localItemsExpanded, local.id == messageID { return local.value }
+        return disclosure?.isExpanded(itemsKey, default: false) ?? false
+    }
+
+    private var detailsExpanded: Bool {
+        if let local = localDetailsExpanded, local.id == messageID { return local.value }
+        return disclosure?.isExpanded(detailsKey, default: false) ?? false
+    }
+
+    private var hiddenItemCount: Int {
+        max(0, model.items.count - model.initialVisibleItemCount)
+    }
+
+    private var visibleItems: [LAAChatDigestItem] {
+        if itemsExpanded || hiddenItemCount == 0 {
+            return model.items
+        }
+        return Array(model.items.prefix(model.initialVisibleItemCount))
+    }
+
+    private var footerMinHeight: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        LAAControl.Mac.iconButton.visual * scale
+        #else
+        LAASpacing.minimumTouchTarget
+        #endif
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: LAARadius.card * scale, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            headerRow
+                .padding(.horizontal, padH)
+                .padding(.vertical, padV)
+
+            if let headline = model.headline, !headline.isEmpty {
+                ruleLine
+                Text(verbatim: headline)
+                    .laaTextStyle(.body)
+                    .fontWeight(.medium)
+                    .foregroundStyle(LAAColor.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, padH)
+                    .padding(.vertical, padV)
+                    .accessibilityIdentifier("chat.digest.headline")
+            }
+
+            if !visibleItems.isEmpty {
+                ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, item in
+                    if index == 0 {
+                        ruleLine
+                    } else {
+                        ruleLine
+                            .padding(.horizontal, padH)
+                    }
+                    itemRow(item, isSingle: model.items.count == 1 && model.headline == nil)
+                        .padding(.horizontal, padH)
+                        .padding(.vertical, padV)
+                        .accessibilityIdentifier("chat.digest.item")
+                }
+            }
+
+            if !model.links.isEmpty {
+                ruleLine
+                    .padding(.horizontal, padH)
+                linksRow(model.links)
+                    .padding(.horizontal, padH)
+                    .padding(.vertical, LAASpace.s8 * scale)
+            }
+
+            ruleLine
+            footerBar
+                .padding(.horizontal, padH)
+
+            if detailsExpanded {
+                ruleLine
+                expandedDisclosureSection
+                    .padding(.horizontal, padH)
+                    .padding(.vertical, padV)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LAAColor.surface, in: shape)
+        .overlay {
+            shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule * scale)
+                .accessibilityHidden(true)
+        }
+        .overlay(alignment: .leading) {
+            if model.kind.isUrgent {
+                Rectangle()
+                    .fill(LAAColor.attention)
+                    .frame(width: LAAStroke.ruleStrong * scale)
+                    .padding(.vertical, LAASpace.s16 * scale)
+                    .accessibilityHidden(true)
+            }
+        }
+        .clipShape(shape)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.digest.card")
+    }
+
+    // MARK: - Header
+
+    private var headerRow: some View {
+        HStack(alignment: .center, spacing: LAASpace.s8 * scale) {
+            Text(verbatim: model.kind.glyph)
+                .laaTextStyle(.note)
+                .foregroundStyle(glyphColor)
+                .accessibilityHidden(true)
+            Text(verbatim: model.kind.eyebrow)
+                .laaTextStyle(.note)
+                .fontWeight(.semibold)
+                .tracking(LAAType.sectionSize * 0.11)
+                .foregroundStyle(model.kind.isUrgent ? LAAColor.attention : LAAColor.secondaryText)
+            Spacer(minLength: LAASpace.s8 * scale)
+            if let trail = model.trailMeta, !trail.isEmpty {
+                Text(verbatim: trail)
+                    .laaTextStyle(.note)
+                    .monospacedDigit()
+                    .foregroundStyle(model.kind.isUrgent ? LAAColor.attention : LAAColor.secondaryText)
+                    .fixedSize()
+            }
+        }
+    }
+
+    private var glyphColor: Color {
+        switch model.kind {
+        case .completionReport, .recoveryAlert: LAAColor.positive
+        case .importantAlert: LAAColor.attention
+        case .denseSummary: LAAColor.link
+        }
+    }
+
+    // MARK: - Item Row
+
+    private func itemRow(_ item: LAAChatDigestItem, isSingle: Bool) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s4 * scale) {
+            if let badge = item.badge, !badge.isEmpty {
+                HStack(spacing: LAASpace.s4 * scale) {
+                    Text(verbatim: "●")
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.positive)
+                        .accessibilityHidden(true)
+                    Text(verbatim: badge)
+                        .laaTextStyle(.note)
+                        .fontWeight(.semibold)
+                        .tracking(LAAType.sectionSize * 0.11)
+                        .foregroundStyle(LAAColor.secondaryText)
+                }
+            }
+
+            Text(verbatim: item.title)
+                .laaTextStyle(.rowTitle)
+                .fontWeight(.semibold)
+                .foregroundStyle(LAAColor.text)
+                .lineLimit(isSingle ? 3 : 2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let summary = item.summary, !summary.isEmpty {
+                Text(verbatim: summary)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(isSingle ? 3 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !item.metaTags.isEmpty {
+                Text(verbatim: item.metaTags.joined(separator: " · "))
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(1)
+                    .padding(.top, LAASpace.s4 * scale)
+            }
+
+            if !item.links.isEmpty {
+                linksRow(item.links)
+                    .padding(.top, LAASpace.s4 * scale)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func linksRow(_ links: [LAAChatDigestLink]) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s4 * scale) {
+            ForEach(links) { link in
+                Button {
+                    openURL(link.url)
+                } label: {
+                    HStack(spacing: LAASpace.s4 * scale) {
+                        Text(verbatim: link.label)
+                            .laaTextStyle(.secondary)
+                            .underline()
+                            .foregroundStyle(LAAColor.link)
+                            .lineLimit(1)
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: LAAType.sectionSize, weight: .regular))
+                            .foregroundStyle(LAAColor.link)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minHeight: footerMinHeight, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: link.label))
+                .accessibilityAddTraits(.isLink)
+            }
+        }
+    }
+
+    // MARK: - Footer Controls
+
+    private var footerBar: some View {
+        HStack(spacing: LAASpace.s12 * scale) {
+            if hiddenItemCount > 0 {
+                Button(action: toggleItems) {
+                    HStack(spacing: LAASpace.s4 * scale) {
+                        Text(verbatim: itemsExpanded ? "Collapse" : "+\(hiddenItemCount) more")
+                            .laaTextStyle(.note)
+                            .fontWeight(.medium)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.link)
+                        Image(systemName: itemsExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: LAAType.sectionSize, weight: .regular))
+                            .foregroundStyle(LAAColor.link)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minHeight: footerMinHeight)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat.digest.more")
+            }
+
+            Spacer(minLength: LAASpace.s8 * scale)
+
+            Button(action: toggleDetails) {
+                HStack(spacing: LAASpace.s4 * scale) {
+                    Text(verbatim: detailsExpanded ? "Collapse" : "Details")
+                        .laaTextStyle(.note)
+                        .fontWeight(.medium)
+                        .foregroundStyle(LAAColor.secondaryText)
+                    Image(systemName: detailsExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: LAAType.sectionSize, weight: .regular))
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: footerMinHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat.digest.details")
+        }
+    }
+
+    // MARK: - Secondary Disclosure (Original Text + Extracted Technical Details)
+
+    private var expandedDisclosureSection: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s12 * scale) {
+            if !model.technicalDetails.isEmpty {
+                VStack(alignment: .leading, spacing: LAASpace.s4 * scale) {
+                    Text(verbatim: "TECHNICAL")
+                        .laaTextStyle(.note)
+                        .fontWeight(.semibold)
+                        .tracking(LAAType.sectionSize * 0.11)
+                        .foregroundStyle(LAAColor.secondaryText)
+                    ForEach(model.technicalDetails) { detail in
+                        Text(verbatim: "\(detail.category): \(detail.value)")
+                            .font(.system(size: LAAType.sectionSize, weight: .regular, design: .monospaced))
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityIdentifier("chat.digest.technical")
+                ruleLine
+            }
+
+            MarkdownText(
+                source: model.rawMarkdown,
+                gatewayMediaDataURL: gatewayResolver.map { resolver in
+                    { path in await resolver.dataURL(for: path) }
+                }
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var ruleLine: some View {
+        Rectangle()
+            .fill(LAAColor.separator)
+            .frame(height: LAAStroke.rule)
+            .accessibilityHidden(true)
+    }
+
+    // MARK: - Actions
+
+    private func toggleItems() {
+        Haptics.selection()
+        let next = !itemsExpanded
+        disclosure?.willToggle(itemsKey, to: next)
+        withAnimation(ConduitMotion.ease(reduceMotion: reduceMotion)) {
+            localItemsExpanded = (messageID, next)
+        }
+    }
+
+    private func toggleDetails() {
+        Haptics.selection()
+        let next = !detailsExpanded
+        disclosure?.willToggle(detailsKey, to: next)
+        withAnimation(ConduitMotion.ease(reduceMotion: reduceMotion)) {
+            localDetailsExpanded = (messageID, next)
+        }
+    }
+}
+#endif

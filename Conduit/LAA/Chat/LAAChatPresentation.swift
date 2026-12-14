@@ -496,7 +496,11 @@ struct LAAGroupMemberMessage: View {
                 VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 8) {
                     if let reply { ReplyReferenceQuoteCard(quote: reply.quote, onAccentSurface: false, authorName: reply.author) }
-                    HugsIdealWidth { MarkdownText(source: LAAChatLinks.linkified(GroupRoomMentions.linkingMarkdown(ownText, members: members))) }
+                    if case .card(let digest) = LAAChatDigest.presentation(text: ownText, speaker: member?.profile) {
+                        LAAChatDigestCard(messageID: eventID ?? name, model: digest)
+                    } else {
+                        HugsIdealWidth { MarkdownText(source: LAAChatLinks.linkified(GroupRoomMentions.linkingMarkdown(ownText, members: members))) }
+                    }
                     // Preserve attachment rendering through the original component.
                     if !parts.files.isEmpty { GroupMessageFilesForLAA(text: text) }
                 }
