@@ -1783,6 +1783,18 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertTrue(LAADriveDesktopNavigation.isHighlighted(entryID: "doc-1", keyboardFocusedID: nil, selectedID: "workspace:doc-1", account: .workspace))
         XCTAssertEqual(LAADriveDesktopNavigation.reconcileFocus(currentKeyboardID: "img-1", orderedIDs: orderedIDs), "img-1")
         XCTAssertNil(LAADriveDesktopNavigation.reconcileFocus(currentKeyboardID: "gone", orderedIDs: orderedIDs))
+
+        // ScrollViewReader anchor IDs and desktop-only auto-scroll target resolution.
+        XCTAssertEqual(LAADriveDesktopNavigation.rowScrollID("dir-1"), "drive-item-dir-1")
+        XCTAssertNotEqual(LAADriveDesktopNavigation.rowScrollID("dir-1"), LAADriveDesktopNavigation.rowScrollID("doc-1"))
+        XCTAssertEqual(
+            LAADriveDesktopNavigation.scrollTargetID(desktop: true, keyboardFocusedID: "vid-1", orderedIDs: orderedIDs),
+            LAADriveDesktopNavigation.rowScrollID("vid-1")
+        )
+        XCTAssertNil(LAADriveDesktopNavigation.scrollTargetID(desktop: false, keyboardFocusedID: "vid-1", orderedIDs: orderedIDs))
+        XCTAssertNil(LAADriveDesktopNavigation.scrollTargetID(desktop: true, keyboardFocusedID: nil, orderedIDs: orderedIDs))
+        XCTAssertNil(LAADriveDesktopNavigation.scrollTargetID(desktop: true, keyboardFocusedID: "", orderedIDs: orderedIDs))
+        XCTAssertNil(LAADriveDesktopNavigation.scrollTargetID(desktop: true, keyboardFocusedID: "missing", orderedIDs: orderedIDs))
     }
 
     func testDayTimelineTicksOnlyWhenOnScreenAndForeground() {

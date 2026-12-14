@@ -46,6 +46,7 @@ struct LAAAssetsView: View {
     @State private var folderMessage: String?
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var desktopSelected: LAADriveSelection?
     @State private var deepLinkTask: Task<Void, Never>?
     @State private var deepLinkTrailTask: Task<Void, Never>?
@@ -263,20 +264,27 @@ struct LAAAssetsView: View {
 
     private var driveBody: some View {
         let driveAvailable = LAADriveData.available(bridge)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                deepLinkStatus
-                if driveAvailable {
-                    driveBrowser
-                    folderStatus
-                } else { connection }
+        return ScrollViewReader { scrollProxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                    deepLinkStatus
+                    if driveAvailable {
+                        driveBrowser(scrollToItem: { scrollID in
+                            guard laaDesktop, !scrollID.isEmpty else { return }
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                                scrollProxy.scrollTo(scrollID)
+                            }
+                        })
+                        folderStatus
+                    } else { connection }
+                }
+                .padding(.horizontal, LAASpacing.horizontal)
+                .padding(.vertical, LAASpacing.x4)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, LAASpacing.horizontal)
-            .padding(.vertical, LAASpacing.x4)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .scrollDismissesKeyboard(.interactively)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.atelier.screen.drive")
         .laaMacSectionCommands(Self.unpairedDriveMacCommands(), enabled: !driveAvailable)
@@ -317,7 +325,7 @@ struct LAAAssetsView: View {
         }
     }
 
-    private var driveBrowser: some View {
+    private func driveBrowser(scrollToItem: @escaping (String) -> Void) -> some View {
         LAADriveBrowserView(revision: bridge.revision, refreshID: driveRevision, account: driveAccount,
                             availableAccounts: driveAccounts,
                             onSelectAccount: { next in
@@ -357,7 +365,8 @@ struct LAAAssetsView: View {
            ),
            layoutToggle: driveLayoutToggle,
            onLayoutChange: { driveIsGrid = $0 }, deepLinkTrail: deepLinkTrail, deepLinkToken: deepLinkToken,
-           onOpenLibraryItem: { itemID in requestedLibraryID = itemID })
+           onOpenLibraryItem: { itemID in requestedLibraryID = itemID },
+           onScrollToItem: scrollToItem)
     }
 
     @ViewBuilder private var deepLinkStatus: some View {

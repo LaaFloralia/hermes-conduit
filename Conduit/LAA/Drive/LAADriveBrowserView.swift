@@ -38,6 +38,7 @@ struct LAADriveBrowserView: View {
     let deepLinkTrail: [LAADriveListingItem]?
     let deepLinkToken: UInt64
     let onOpenLibraryItem: ((String) -> Void)?
+    let onScrollToItem: ((String) -> Void)?
 
     init(revision: Int, refreshID: Int = 0, account: LAADriveAccountID = .workspace,
          availableAccounts: [LAADriveAccountSummary] = [],
@@ -47,7 +48,8 @@ struct LAADriveBrowserView: View {
          saveFolder: @escaping (LAADriveListingItem) -> Void = { _ in },
          saveFile: @escaping (LAADriveListingItem) -> Void = { _ in },
          desktop: Bool = false, selectedID: String? = nil, layoutToggle: Int = 0, onLayoutChange: ((Bool) -> Void)? = nil, deepLinkTrail: [LAADriveListingItem]? = nil, deepLinkToken: UInt64 = 0,
-         onOpenLibraryItem: ((String) -> Void)? = nil) {
+         onOpenLibraryItem: ((String) -> Void)? = nil,
+         onScrollToItem: ((String) -> Void)? = nil) {
         self.desktop = desktop
         self.selectedID = selectedID
         self.layoutToggle = layoutToggle
@@ -55,6 +57,7 @@ struct LAADriveBrowserView: View {
         self.deepLinkTrail = deepLinkTrail
         self.deepLinkToken = deepLinkToken
         self.onOpenLibraryItem = onOpenLibraryItem
+        self.onScrollToItem = onScrollToItem
         self.cached = cached; self.upload = upload
         self.revision = revision; self.refreshID = refreshID
         self.account = account
@@ -153,7 +156,7 @@ struct LAADriveBrowserView: View {
         let partitioned = LAADriveDesktopNavigation.partition(taxonomy.visible, isGrid: layout == .grid)
         let orderedIDs = partitioned.ordered.map(\.id)
         return VStack(alignment: .leading, spacing: LAASpacing.x4) {
-            searchField(firstItemID: orderedIDs.first)
+            searchField(orderedIDs: orderedIDs)
             driveControlsRow
             if folders.isEmpty && search.isEmpty && bucket != .all {
                 Text(verbatim: bucket.caption)
@@ -543,7 +546,7 @@ struct LAADriveBrowserView: View {
         }
     }
 
-    private func searchField(firstItemID: String?) -> some View {
+    private func searchField(orderedIDs: [String]) -> some View {
         LAASearchField(
             placeholder: LAACopy.chatsSearch,
             text: $search,
@@ -563,9 +566,10 @@ struct LAADriveBrowserView: View {
                 return .handled
             },
             onDownArrow: {
-                guard let firstItemID else { return .ignored }
+                guard let firstItemID = orderedIDs.first else { return .ignored }
                 dismissSearchFocus()
                 keyboardFocusedID = firstItemID
+                scrollToFocused(firstItemID, orderedIDs: orderedIDs)
                 listFocused = true
                 return .handled
             }
@@ -712,6 +716,7 @@ struct LAADriveBrowserView: View {
                     .disabled(LAADrivePresentation.reason(entry.item) != nil)
             }
         }
+        .id(LAADriveDesktopNavigation.rowScrollID(entry.id))
     }
 
     /// Matches a browser row against `selectedID`, accepting either a plain
@@ -781,6 +786,15 @@ struct LAADriveBrowserView: View {
         if desktop { listFocused = true }
     }
 
+    private func scrollToFocused(_ entryID: String, orderedIDs: [String]) {
+        guard let target = LAADriveDesktopNavigation.scrollTargetID(
+            desktop: desktop,
+            keyboardFocusedID: entryID,
+            orderedIDs: orderedIDs
+        ) else { return }
+        onScrollToItem?(target)
+    }
+
     private func stepKeyboardSelection(by delta: Int, orderedIDs: [String]) -> KeyPress.Result {
         guard !searchFocused else { return .ignored }
         guard let next = LAADriveDesktopNavigation.step(
@@ -791,16 +805,18 @@ struct LAADriveBrowserView: View {
             delta: delta
         ) else { return .ignored }
         keyboardFocusedID = next
+        scrollToFocused(next, orderedIDs: orderedIDs)
         return .handled
     }
 
     private func handleReturnKey(orderedItems: [LAADriveListingItem]) -> KeyPress.Result {
         guard !searchFocused, resolvingID == nil else { return .ignored }
+        let orderedIDs = orderedItems.map(\.id)
         guard let action = LAADriveDesktopNavigation.returnAction(
             currentKeyboardID: keyboardFocusedID,
             selectedID: selectedID,
             account: account,
-            orderedIDs: orderedItems.map(\.id)
+            orderedIDs: orderedIDs
         ) else { return .ignored }
         switch action {
         case .open(let id):
@@ -809,6 +825,7 @@ struct LAADriveBrowserView: View {
             return .handled
         case .highlight(let id):
             keyboardFocusedID = id
+            scrollToFocused(id, orderedIDs: orderedIDs)
             return .handled
         }
     }
@@ -1110,6 +1127,25 @@ enum LAADriveDesktopNavigation {
             return keyboardFocusedID == entryID
         }
         return LAADriveBrowserView.isSelected(selectedID: selectedID, entryID: entryID, account: account)
+    }
+
+    /// Stable `ScrollViewReader` anchor ID for a Drive entry row or grid card.
+    static func rowScrollID(_ entryID: String) -> String {
+        "drive-item-\(entryID)"
+    }
+
+    /// Resolves the `ScrollViewReader` target ID for Mac keyboard navigation,
+    /// returning `nil` on iPhone, when focus is cleared, or when the entry is absent.
+    static func scrollTargetID(
+        desktop: Bool,
+        keyboardFocusedID: String?,
+        orderedIDs: [String]
+    ) -> String? {
+        guard desktop, let keyboardFocusedID, !keyboardFocusedID.isEmpty,
+              deduplicated(orderedIDs).contains(keyboardFocusedID) else {
+            return nil
+        }
+        return rowScrollID(keyboardFocusedID)
     }
 }
 
