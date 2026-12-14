@@ -342,6 +342,69 @@ final class LAACallVoiceRouteTests: XCTestCase {
         XCTAssertNil(store.prewarmLocalSpeech(local))
     }
 
+    func testEngineStoreRefreshCachesWithinTTLCoalescesConcurrentAndSupportsForce() async throws {
+        let suite = "LAACallVoiceRouteTests.engineTTL.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var current = Date(timeIntervalSinceReferenceDate: 900_000_000)
+        var reads = 0
+        var shouldFail = true
+        let liveConfig = LAAStaffCallEngineConfig(
+            order: [.geminiLive, .localLive],
+            engines: [
+                LAAStaffCallEngineName.geminiLive.rawValue: .init(enabled: true),
+                LAAStaffCallEngineName.localLive.rawValue: .init(enabled: true),
+            ]
+        )
+        let store = LAAStaffCallEngineStore(defaults: defaults, now: { current }, read: {
+            reads += 1
+            if shouldFail { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(40))
+            return liveConfig
+        })
+        store.persists = false
+
+        // 1) Failed read does not populate TTL cache.
+        await store.refresh()
+        XCTAssertEqual(reads, 1)
+        XCTAssertFalse(store.lastRefreshSucceeded)
+
+        // 2) Concurrent refresh calls coalesce into a single in-flight read (single-flight).
+        shouldFail = false
+        async let first = store.refresh()
+        async let second = store.refresh()
+        let (c1, c2) = await (first, second)
+        XCTAssertEqual(reads, 2, "concurrent refresh calls must share one in-flight read")
+        XCTAssertEqual(c1, liveConfig)
+        XCTAssertEqual(c2, liveConfig)
+        XCTAssertTrue(store.lastRefreshSucceeded)
+
+        // 3) Within TTL, another non-forced refresh returns cached config without re-reading.
+        current = current.addingTimeInterval(LAAStaffCallEngineStore.refreshTTL - 1)
+        let cached = await store.refresh()
+        XCTAssertEqual(reads, 2, "refresh within TTL must return cached config")
+        XCTAssertEqual(cached, liveConfig)
+
+        // 4) Force refresh bypasses TTL.
+        _ = await store.refresh(force: true)
+        XCTAssertEqual(reads, 3, "force refresh must bypass TTL")
+
+        // 5) Advancing past TTL triggers a fresh read.
+        current = current.addingTimeInterval(LAAStaffCallEngineStore.refreshTTL + 1)
+        _ = await store.refresh()
+        XCTAssertEqual(reads, 4, "refresh after TTL expiry must re-read")
+
+        // 6) Swapping `read` invalidates TTL immediately.
+        store.read = {
+            reads += 1
+            return .fallback
+        }
+        let swapped = await store.refresh()
+        XCTAssertEqual(reads, 5, "replacing read closure must invalidate TTL cache")
+        XCTAssertEqual(swapped, .fallback)
+    }
+
     // MARK: - Prewarm Flag Gating & Engine Exclusions
 
     func testVoicePrepareFlagGatingAndExclusions() async throws {

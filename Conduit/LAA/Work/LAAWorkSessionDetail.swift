@@ -479,7 +479,7 @@ struct LAAWorkSessionDetail: View {
                 await extendRecentHistory()
             }
             .task {
-                if options == nil { options = try? await bridge.read("/v1/session-options") }
+                if options == nil { options = try? await LAAWorkOptionsStore.read(bridge) }
             }
     }
 

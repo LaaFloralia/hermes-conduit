@@ -114,6 +114,11 @@ struct LAAWorkReviewer: View {
         }
     }
 
+    /// Compact reviewer pill keeps the HIG minimum row/tap height (`>= 44pt` on iPhone).
+    static func minimumTapHeight(compact: Bool) -> CGFloat {
+        LAASpacing.minimumRowHeight
+    }
+
     var body: some View {
         Button { showingActivity = true } label: {
             HStack(spacing: compact ? LAASpace.s4 : LAASpace.s8) {
@@ -129,7 +134,7 @@ struct LAAWorkReviewer: View {
                     .foregroundStyle(LAAColor.link).lineLimit(1).multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: inline, vertical: false)
             }
-            .frame(maxWidth: inline ? nil : .infinity, minHeight: compact ? 34 : LAASpacing.minimumRowHeight)
+            .frame(maxWidth: inline ? nil : .infinity, minHeight: Self.minimumTapHeight(compact: compact))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

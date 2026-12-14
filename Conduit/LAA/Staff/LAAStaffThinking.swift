@@ -120,6 +120,8 @@ final class LAAStaffThinking: ObservableObject {
     /// A turn that reads idle for less than this and runs again is the same
     /// wait (a stale snapshot just as the prompt went out).
     static let resumeGrace: TimeInterval = 3
+    /// Cached `/v1/staff` response lifetime before another background read runs.
+    static let refreshTTL: TimeInterval = 300
 
     @Published private(set) var staff: [LAAStaffMember]
     private var byProfile: [String: LAAThinkingWords] = [:]
@@ -131,6 +133,16 @@ final class LAAStaffThinking: ObservableObject {
     private let now: () -> Date
     /// A UI fixture's words are fixed: no read replaces them.
     private var pinned = false
+    private var lastRefreshKey: String?
+    private var lastRefreshedAt: Date?
+    private var inFlightRefresh: (id: UUID, key: String, task: Task<Void, Never>)?
+    /// Injectable read closure for unit tests (defaults to `bridge.read(Self.path)`).
+    var readStaff: (@MainActor (LAABridgeSession) async throws -> LAAStaffList)? {
+        didSet {
+            lastRefreshKey = nil
+            lastRefreshedAt = nil
+        }
+    }
 
     init(file: URL? = LAAStaffThinking.defaultFile, random: LAAThinkingRandom = .init(), now: @escaping () -> Date = Date.init) {
         self.file = file
@@ -232,12 +244,44 @@ final class LAAStaffThinking: ObservableObject {
 
     // MARK: Reading
 
-    /// One read from the Mac. A failure, an older Bridge (404) or an empty
-    /// list (its roster unreadable) keeps the last good list.
-    func refresh(bridge: LAABridgeSession) async {
+    /// One read from the Mac with TTL caching and single-flight deduplication.
+    /// A failure, an older Bridge (404) or an empty list keeps the last good list
+    /// and does not populate the TTL cache.
+    func refresh(bridge: LAABridgeSession, force: Bool = false) async {
         guard !pinned, bridge.status == .paired else { return }
-        guard let list: LAAStaffList = try? await bridge.read(Self.path), !Task.isCancelled else { return }
-        apply(list)
+        let key = "\(bridge.address)|\(bridge.deviceID ?? "")|\(bridge.revision)"
+        if !force,
+           lastRefreshKey == key,
+           let fetchedAt = lastRefreshedAt,
+           now().timeIntervalSince(fetchedAt) < Self.refreshTTL {
+            return
+        }
+        if let existing = inFlightRefresh, existing.key == key {
+            await existing.task.value
+            return
+        }
+        let reader = self.readStaff
+        let runID = UUID()
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            let list: LAAStaffList?
+            if let reader {
+                list = try? await reader(bridge)
+            } else {
+                list = try? await bridge.read(Self.path)
+            }
+            guard !Task.isCancelled, let list, !list.staff.isEmpty else { return }
+            let currentKey = "\(bridge.address)|\(bridge.deviceID ?? "")|\(bridge.revision)"
+            guard currentKey == key else { return }
+            self.apply(list)
+            self.lastRefreshKey = key
+            self.lastRefreshedAt = self.now()
+        }
+        inFlightRefresh = (runID, key, task)
+        await task.value
+        if inFlightRefresh?.id == runID {
+            inFlightRefresh = nil
+        }
     }
 
     /// Adopts a read and keeps it on the device for a cold launch offline.

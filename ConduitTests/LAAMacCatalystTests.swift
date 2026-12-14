@@ -1376,5 +1376,13 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(ReviewerPollTestProtocol.paths, Array(repeating: "GET /v1/sessions/reviewer", count: 5))
         XCTAssertEqual(ReviewerPollTestProtocol.ifNoneMatchValues, [nil, #"W/"rev-v1""#, #"W/"rev-v1""#, #"W/"rev-v2""#, nil])
     }
+
+    func testWorkReviewerCompactMinimumTapHeightMeetsMinimumRowHeight() {
+        XCTAssertEqual(LAAWorkReviewer.minimumTapHeight(compact: true), LAASpacing.minimumRowHeight)
+        XCTAssertEqual(LAAWorkReviewer.minimumTapHeight(compact: false), LAASpacing.minimumRowHeight)
+        #if !targetEnvironment(macCatalyst)
+        XCTAssertGreaterThanOrEqual(LAAWorkReviewer.minimumTapHeight(compact: true), 44)
+        #endif
+    }
 }
 #endif

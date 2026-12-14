@@ -828,7 +828,7 @@ struct LAAWorkDesktopSessionsView: View {
             if !hasLoaded { hasLoaded = true }
             failure = LAACopy.macSessionsUnreadable
         }
-        if options == nil { options = try? await bridge.read("/v1/session-options") }
+        if options == nil { options = try? await LAAWorkOptionsStore.read(bridge) }
     }
 
     @MainActor private func loadRecentArchived() async {

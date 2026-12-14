@@ -444,15 +444,15 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         await store.refresh()
         XCTAssertEqual(store.engine, .geminiLive)
         answer = .failure(URLError(.timedOut))
-        await store.refresh()
+        await store.refresh(force: true)
         XCTAssertEqual(store.engine, .geminiLive, "A failed read keeps the last answer")
         answer = .success(LAAStaffCallEngineConfig(order: [], engines: [:]))
-        await store.refresh()
+        await store.refresh(force: true)
         XCTAssertEqual(store.engine, .geminiLive, "An answer naming no engine keeps the last one")
         XCTAssertEqual(LAAStaffCallEngineStore(defaults: defaults, read: { throw URLError(.timedOut) }).engine, .geminiLive,
                        "The last answer survives a relaunch")
         answer = .success(Self.config(gemini: false, local: false))
-        await store.refresh()
+        await store.refresh(force: true)
         XCTAssertTrue(store.config.candidates.isEmpty)
     }
 

@@ -170,6 +170,63 @@ final class LAAStaffThinkingTests: XCTestCase {
         XCTAssertEqual(words.word(profile: "laa-monet"), monetWord, "Ada's reply ending does not end Monet's wait")
     }
 
+    @MainActor
+    func testRefreshDeduplicatesWithinTTLAndCoalescesConcurrentReads() async throws {
+        var current = Date(timeIntervalSinceReferenceDate: 900_000_000)
+        let thinking = LAAStaffThinking(file: nil, now: { current })
+        let bridgeA = LAABridgeSession(credentialsForTesting: LAABridgeCredentials(
+            baseURL: URL(string: "http://127.0.0.1:9")!,
+            deviceID: "dev-staff-1",
+            token: "fixture"
+        ))
+        let bridgeB = LAABridgeSession(credentialsForTesting: LAABridgeCredentials(
+            baseURL: URL(string: "http://127.0.0.1:9")!,
+            deviceID: "dev-staff-2",
+            token: "fixture"
+        ))
+
+        var reads = 0
+        var shouldFail = true
+        let sample = LAAStaffList(staff: [LAAStaffMember(id: "monet", name: "Monet", thinking: monet)])
+        thinking.readStaff = { _ in
+            reads += 1
+            if shouldFail { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(40))
+            return sample
+        }
+
+        // 1) Failed read does not populate TTL cache.
+        await thinking.refresh(bridge: bridgeA)
+        XCTAssertEqual(reads, 1)
+        XCTAssertTrue(thinking.staff.isEmpty)
+
+        // 2) Concurrent calls coalesce into a single in-flight read (single-flight).
+        shouldFail = false
+        async let first: Void = thinking.refresh(bridge: bridgeA)
+        async let second: Void = thinking.refresh(bridge: bridgeA)
+        _ = await (first, second)
+        XCTAssertEqual(reads, 2, "two concurrent refresh calls must share one in-flight read")
+        XCTAssertEqual(thinking.staff.count, 1)
+
+        // 3) Within TTL, another refresh skips network read.
+        current = current.addingTimeInterval(LAAStaffThinking.refreshTTL - 1)
+        await thinking.refresh(bridge: bridgeA)
+        XCTAssertEqual(reads, 2, "refresh within TTL must use cached roster")
+
+        // 4) Force bypasses TTL.
+        await thinking.refresh(bridge: bridgeA, force: true)
+        XCTAssertEqual(reads, 3, "force refresh must bypass TTL")
+
+        // 5) Advancing past TTL triggers a fresh read.
+        current = current.addingTimeInterval(LAAStaffThinking.refreshTTL + 1)
+        await thinking.refresh(bridge: bridgeA)
+        XCTAssertEqual(reads, 4, "refresh after TTL expiry must re-read")
+
+        // 6) Different paired device invalidates cached key immediately.
+        await thinking.refresh(bridge: bridgeB)
+        XCTAssertEqual(reads, 5, "pairing identity change must invalidate staff TTL cache")
+    }
+
     func testFixtureMatchesCanonicalRosterAndDropsObsoleteCuteWords() {
         let expectedBaseByID: [String: String] = [
             "monet": "解析中…",

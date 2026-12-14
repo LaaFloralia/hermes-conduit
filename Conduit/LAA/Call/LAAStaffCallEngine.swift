@@ -152,14 +152,23 @@ final class LAAStaffCallEngineStore {
     /// How long a call's start waits for the Mac before it goes on with the
     /// last answer: the call must not hang on a Bridge that is away.
     static let refreshWait: Duration = .seconds(2)
+    /// Short TTL for non-forced UI/prefetch reads of `/v1/calls/engine`.
+    static let refreshTTL: TimeInterval = 30
 
     private(set) var config: LAAStaffCallEngineConfig
     /// True only when the most recent `refresh()` got a live answer from the Mac.
     /// Haru never routes from a stale cached config when the Mac is unreachable.
     private(set) var lastRefreshSucceeded = false
     private let defaults: UserDefaults
+    private let now: () -> Date
+    private var lastRefreshedAt: Date?
+    private var inFlightRefresh: (id: UUID, task: Task<LAAStaffCallEngineConfig, Never>)?
     /// One read from the Bridge. Replaced in tests.
-    var read: @MainActor () async throws -> LAAStaffCallEngineConfig
+    var read: @MainActor () async throws -> LAAStaffCallEngineConfig {
+        didSet {
+            lastRefreshedAt = nil
+        }
+    }
     struct Prewarm: Encodable, Equatable {
         let profile: String
         let voiceSlot: String
@@ -187,8 +196,13 @@ final class LAAStaffCallEngineStore {
     /// Off in tests and fixtures, whose answers must not outlive them.
     var persists = true
 
-    init(defaults: UserDefaults = .standard, read: (@MainActor () async throws -> LAAStaffCallEngineConfig)? = nil) {
+    init(
+        defaults: UserDefaults = .standard,
+        now: @escaping () -> Date = Date.init,
+        read: (@MainActor () async throws -> LAAStaffCallEngineConfig)? = nil
+    ) {
         self.defaults = defaults
+        self.now = now
         self.read = read ?? {
             // A unit test never asks the real Bridge: it sets `read`.
             guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { throw CancellationError() }
@@ -206,25 +220,47 @@ final class LAAStaffCallEngineStore {
     /// the voice picker): the first non-Haru one switched on in the last answer.
     var engine: VoiceCallEngine { config.candidates.first ?? .localLive }
 
-    /// Asks the Mac now. A failure, an older Bridge (404), a timeout or an
-    /// answer naming no engine keeps the last one.
+    /// Asks the Mac with TTL caching and single-flight deduplication.
+    /// A failure, an older Bridge (404), a timeout or an answer naming no engine
+    /// keeps the last config and does not populate the TTL cache.
     @discardableResult
-    func refresh() async -> LAAStaffCallEngineConfig {
+    func refresh(force: Bool = false) async -> LAAStaffCallEngineConfig {
+        if !force,
+           lastRefreshSucceeded,
+           let fetchedAt = lastRefreshedAt,
+           now().timeIntervalSince(fetchedAt) < Self.refreshTTL {
+            return config
+        }
+        if let existing = inFlightRefresh {
+            return await existing.task.value
+        }
         let read = self.read
-        let reading = Task { @MainActor in try? await read() }
-        let timeout = Task { @MainActor in
-            try? await Task.sleep(for: Self.refreshWait)
-            reading.cancel()
+        let runID = UUID()
+        let task = Task<LAAStaffCallEngineConfig, Never> { @MainActor [weak self] in
+            guard let self else { return .fallback }
+            let reading = Task { @MainActor in try? await read() }
+            let timeout = Task { @MainActor in
+                try? await Task.sleep(for: Self.refreshWait)
+                reading.cancel()
+            }
+            let fresh = await reading.value
+            timeout.cancel()
+            if let fresh, !fresh.order.isEmpty {
+                self.lastRefreshSucceeded = true
+                self.lastRefreshedAt = self.now()
+                self.adopt(fresh)
+            } else {
+                self.lastRefreshSucceeded = false
+                self.lastRefreshedAt = nil
+            }
+            return self.config
         }
-        let fresh = await reading.value
-        timeout.cancel()
-        if let fresh, !fresh.order.isEmpty {
-            lastRefreshSucceeded = true
-            adopt(fresh)
-        } else {
-            lastRefreshSucceeded = false
+        inFlightRefresh = (runID, task)
+        let result = await task.value
+        if inFlightRefresh?.id == runID {
+            inFlightRefresh = nil
         }
-        return config
+        return result
     }
 
     func adopt(_ fresh: LAAStaffCallEngineConfig) {
@@ -239,7 +275,7 @@ extension AppState {
     /// Resolves the non-Haru fallback voice engine (`gemini_live` or `local_live`).
     /// Used directly by Watch (`WatchDirectBroker`) and as the fallback target for Haru calls.
     func laaStaffCallEngine(profile: String) async -> VoiceCallEngine? {
-        let config = await LAAStaffCallEngineStore.shared.refresh()
+        let config = await LAAStaffCallEngineStore.shared.refresh(force: true)
         return await resolveStandardLAAStaffCallEngine(config: config, profile: profile)
     }
 
@@ -272,7 +308,7 @@ extension AppState {
         let readStart = ContinuousClock.now
         LiveCallTrace.shared.beginPending()
         LiveCallTrace.shared.mark(.dialStart, at: readStart)
-        let config = await LAAStaffCallEngineStore.shared.refresh()
+        let config = await LAAStaffCallEngineStore.shared.refresh(force: true)
         let elapsed = readStart.duration(to: .now)
         let elapsedMs = max(0, Int(elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
         let fresh = LAAStaffCallEngineStore.shared.lastRefreshSucceeded
