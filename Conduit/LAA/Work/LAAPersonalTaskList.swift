@@ -125,6 +125,7 @@ struct LAAPersonalTaskList: View {
                     }
                 }.pickerStyle(.menu)
             }
+            .scrollDismissesKeyboard(.interactively)
             if !customView.isEmpty, let selected = views.first(where: { $0.id == customView }) {
                 Text(verbatim: "View: \(selected.displayName)").laaTextStyle(.secondary)
             }
@@ -155,12 +156,23 @@ struct LAAPersonalTaskList: View {
                 Button(LAACopy.WorkTab.loadMore) { Task { await load(reset: false) } }.disabled(loading)
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("work.tasks")
         .sheet(isPresented: $showCreate, onDismiss: { revision += 1 }) {
-            if let viewerId { LAAPersonalTaskEditor(task: nil, viewerId: viewerId, drafts: drafts).environmentObject(bridge).laaSheetSize(.form) }
+            if let viewerId {
+                LAAPersonalTaskEditor(task: nil, viewerId: viewerId, drafts: drafts)
+                    .scrollDismissesKeyboard(.interactively)
+                    .environmentObject(bridge)
+                    .laaSheetSize(.form)
+            }
         }
         .sheet(item: $editing, onDismiss: { revision += 1 }) { item in
-            if let viewerId { LAAPersonalTaskEditor(task: item, viewerId: viewerId, drafts: drafts).environmentObject(bridge).laaSheetSize(.form) }
+            if let viewerId {
+                LAAPersonalTaskEditor(task: item, viewerId: viewerId, drafts: drafts)
+                    .scrollDismissesKeyboard(.interactively)
+                    .environmentObject(bridge)
+                    .laaSheetSize(.form)
+            }
         }
         .task(id: filterID) { await load(reset: true) }
         .task(id: bridge.revision) {

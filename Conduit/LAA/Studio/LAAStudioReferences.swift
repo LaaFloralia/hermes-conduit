@@ -62,7 +62,9 @@ struct LAAStudioReferencePicker: View {
                     if browser.error != nil { LAAStudioConnectionLine(message: "Driveを読み込めません") { Task { await load() } } }
                     if browser.loading && browser.items.isEmpty { LAALoadingDots() }
                 }.padding(LAASpacing.horizontal)
-            }.background(LAAColor.background).searchable(text: $search, prompt: "Search")
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(LAAColor.background).searchable(text: $search, prompt: "Search")
                 .onSubmit(of: .search) { Task { await load() } }
                 .navigationTitle(Text(verbatim: browsing ? "References" : "Attach Reference")).navigationBarTitleDisplayMode(.inline)
                 .toolbar {

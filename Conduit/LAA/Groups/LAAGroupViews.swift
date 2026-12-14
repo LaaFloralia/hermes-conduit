@@ -77,6 +77,7 @@ struct LAAGroupListView: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(Text(verbatim: LAACopy.chatsGroups))
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(LAACopy.groupDone) { dismiss() } } }
             .task {
@@ -166,6 +167,7 @@ struct LAAGroupCreateView: View {
             if failed { Text(verbatim: "作成できませんでした。接続先と選択した社員を確認して再試行してください。")
                 .foregroundStyle(LAAColor.critical) }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(Text(verbatim: LAACopy.chatsNewGroup))
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -274,6 +276,7 @@ struct LAAGroupSettingsContent: View {
             } header: { Text(verbatim: LAACopy.groupMembers) }
               footer: { Text(verbatim: "この接続先には参加者を追加・削除する機能がありません。") }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(Text(verbatim: LAACopy.groupSettings))
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button(LAACopy.groupDone) { dismiss() } } }
         .onAppear { name = room.name }

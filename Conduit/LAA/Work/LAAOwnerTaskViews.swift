@@ -80,6 +80,7 @@ struct LAAOwnerTaskListContent: View {
                 .accessibilityIdentifier("work.ownerTasks.canceled")
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("work.ownerTasks")
     }
 
@@ -192,6 +193,7 @@ struct LAAOwnerTaskEditor: View {
                     Section { Text(verbatim: validationMessage).foregroundStyle(LAAColor.attention) }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(draft.base == nil ? LAAOwnerTaskCopy.addTask : LAAOwnerTaskCopy.editTask)
             .toolbar {
                 LAAChromeToolbarItem(placement: .cancellationAction) { LAACloseButton { dismiss() }.accessibilityIdentifier("work.ownerTasks.editor.close") }
@@ -302,6 +304,7 @@ struct LAAOwnerTaskConflictContent: View {
             .padding(.vertical, LAASpacing.x4)
             .laaPageWidth()
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(LAAOwnerTaskCopy.compare)
         .confirmationDialog(LAAOwnerTaskCopy.confirmUseCurrent, isPresented: $confirmUseCurrent, titleVisibility: .visible) {
             Button(LAAOwnerTaskCopy.discardAndUseCurrent, role: .destructive, action: useCurrent)
