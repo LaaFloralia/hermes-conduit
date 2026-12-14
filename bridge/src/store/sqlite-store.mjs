@@ -8,6 +8,10 @@
 //   off    — default. Returns the plain createJsonFile object: no behaviour change.
 //   dual   — JSON stays the source of truth; after every committed write the
 //            document is mirrored into bridge.db (coalesced, row-diffed).
+//            In live servers (`mirrorDelayMs > 0`), mirroring and passive WAL
+//            checkpoints run on a dedicated background `worker_threads` worker
+//            so hashing, SQLite transactions, and WAL checkpoint `F_FULLFSYNC`
+//            never block the HTTP event loop.
 //   shadow — dual, plus reads rebuild the document from bridge.db and record a
 //            `shadow_mismatch` state event when it differs (rate-limited).
 //
@@ -16,6 +20,7 @@
 
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { createJsonFile, SKIP_WRITE } from '../routes/state-file.mjs';
 import { areaForFile } from './areas.mjs';
 import { openBridgeDb } from './bridge-db.mjs';
@@ -44,7 +49,7 @@ export function resolveDbMode(env = process.env, stateDir = null) {
 
 export const bridgeDbPath = (file) => join(dirname(file), 'bridge.db');
 
-// One connection per database file per process, shared by every store.
+// One connection per database file per process, shared by synchronous callers.
 const connections = new Map();
 function sharedDb(path) {
   let db = connections.get(path);
@@ -54,11 +59,91 @@ function sharedDb(path) {
   }
   return db;
 }
+
+// Single background worker thread for off-main-thread mirroring and passive WAL checkpoints.
+let sharedWorker = null;
+let nextWorkerReqId = 1;
+const workerPending = new Map();
+
+function settleAllWorkerPending(fallback) {
+  const entries = [...workerPending.values()];
+  workerPending.clear();
+  for (const entry of entries) {
+    try { entry.resolve(fallback); } catch { /* ignore */ }
+  }
+}
+
+function getSqliteWorker() {
+  if (sharedWorker) return sharedWorker;
+  const worker = new Worker(new URL('./sqlite-worker.mjs', import.meta.url));
+  worker.unref();
+  worker.on('message', (msg) => {
+    const entry = workerPending.get(msg?.id);
+    if (entry) {
+      workerPending.delete(msg.id);
+      entry.resolve(msg);
+    }
+    if (workerPending.size === 0 && sharedWorker === worker) {
+      worker.unref();
+    }
+  });
+  worker.on('error', (err) => {
+    if (sharedWorker === worker) sharedWorker = null;
+    settleAllWorkerPending({ ok: false, busy: false, error: String(err?.message ?? err) });
+  });
+  worker.on('exit', (code) => {
+    if (sharedWorker === worker) sharedWorker = null;
+    if (workerPending.size > 0) {
+      settleAllWorkerPending({ ok: false, busy: false, error: `sqlite worker exited (${code})` });
+    }
+  });
+  sharedWorker = worker;
+  return worker;
+}
+
+function callSqliteWorker(payload) {
+  const worker = getSqliteWorker();
+  const id = nextWorkerReqId++;
+  if (workerPending.size === 0) worker.ref();
+  return new Promise((resolve) => {
+    workerPending.set(id, { resolve });
+    try {
+      worker.postMessage({ ...payload, id });
+    } catch (err) {
+      workerPending.delete(id);
+      if (workerPending.size === 0) worker.unref();
+      resolve({ ok: false, busy: false, error: String(err?.message ?? err) });
+    }
+  });
+}
+
+export function scheduleSqliteCheckpoint(dbPath, { force = false } = {}) {
+  if (!dbPath || dbPath === ':memory:') return Promise.resolve(null);
+  return callSqliteWorker({ op: 'checkpoint', dbPath, force }).then((res) => res?.checkpoint ?? null);
+}
+
+export async function flushSqliteWorker() {
+  if (!sharedWorker || workerPending.size === 0) return;
+  await Promise.allSettled([...workerPending.values()].map((entry) => new Promise((resolve) => {
+    const prev = entry.resolve;
+    entry.resolve = (val) => { prev(val); resolve(val); };
+  })));
+}
+
 export function closeSharedDbs() {
   for (const db of connections.values()) {
     try { db.close(); } catch { /* already closed */ }
   }
   connections.clear();
+  if (sharedWorker) {
+    const worker = sharedWorker;
+    sharedWorker = null;
+    settleAllWorkerPending({ ok: true, stats: null, skipped: true });
+    worker.unref();
+    try { worker.postMessage({ id: 0, op: 'close' }); } catch { /* ignore */ }
+    return worker.terminate();
+  }
+  return undefined;
 }
 
 const statKey = (file) => {
@@ -77,6 +162,7 @@ export function createStateFile(options) {
     mode: forcedMode = null,
     env = process.env,
     mirrorDelayMs: givenDelay = null,
+    mirrorWorker: mirrorWorkerOpt = null,
     shadowIntervalMs = 60_000,
     log = (line) => process.stderr.write(`${line}\n`),
     ...jsonOptions
@@ -88,7 +174,25 @@ export function createStateFile(options) {
   const mode = forcedMode ?? resolveDbMode(env, dirname(json.file));
   if (!area || mode === 'off') return json;
 
-  const status = { mode, area: area.area, mirrors: 0, errors: 0, busyDeferrals: 0, lastStats: null, lastShadow: null, lastError: null };
+  const targetDbPath = dbPath ?? bridgeDbPath(json.file);
+  const useWorker = mirrorWorkerOpt === true
+    || (mirrorWorkerOpt !== false
+      && process.env.NODE_TEST_CONTEXT === undefined
+      && mirrorDelayMs > 0
+      && !injectedDb
+      && mode === 'dual');
+
+  const status = {
+    mode,
+    area: area.area,
+    worker: useWorker,
+    mirrors: 0,
+    errors: 0,
+    busyDeferrals: 0,
+    lastStats: null,
+    lastShadow: null,
+    lastError: null,
+  };
   let db = injectedDb;
   let dbFailed = false;
   let timer = null;
@@ -96,12 +200,15 @@ export function createStateFile(options) {
   let lastShadowKey = null;
   let lastShadowAt = 0;
   let warned = false;
+  let workerInFlight = null;
+  let workerQueued = false;
+  let workerSeedOnly = false;
 
   function database() {
     if (db) return db;
     if (dbFailed) return null;
     try {
-      db = sharedDb(dbPath ?? bridgeDbPath(json.file));
+      db = sharedDb(targetDbPath);
     } catch (error) {
       dbFailed = true;
       fail(error);
@@ -109,13 +216,17 @@ export function createStateFile(options) {
     return db;
   }
 
-  function fail(error) {
+  function recordHostFailure(message) {
     status.errors += 1;
-    status.lastError = String(error?.message ?? error).slice(0, 300);
+    status.lastError = String(message).slice(0, 300);
     if (!warned) {
       warned = true;
       log(`bridge.db ${area.area}: mirror disabled for this write (${status.lastError})`);
     }
+  }
+
+  function fail(error) {
+    recordHostFailure(error?.message ?? error);
     if (db) recordMirrorError(db, area, error);
   }
 
@@ -159,10 +270,69 @@ export function createStateFile(options) {
     }
   }
 
-  function scheduleMirror() {
-    if (mirrorDelayMs <= 0) return mirrorNow({ nonBlocking: false });
-    if (timer) return null; // the pending pass reads the newest file anyway
-    timer = setTimeout(() => mirrorNow({ nonBlocking: true }), mirrorDelayMs);
+  function runWorkerMirror() {
+    timer = null;
+    if (workerInFlight) {
+      workerQueued = true;
+      return workerInFlight;
+    }
+    const seedOnlyPass = workerSeedOnly;
+    workerSeedOnly = false;
+    workerInFlight = (async () => {
+      const res = await callSqliteWorker({
+        op: 'mirror',
+        dbPath: targetDbPath,
+        file: json.file,
+      });
+      if (res?.ok) {
+        busyRetries = 0;
+        if (res.stats) {
+          status.lastStats = res.stats;
+          if (!(seedOnlyPass && res.skipped)) {
+            status.mirrors += 1;
+          }
+        }
+        return status.lastStats;
+      }
+      if (res?.busy && busyRetries < 15) {
+        busyRetries += 1;
+        status.busyDeferrals += 1;
+        if (!timer) {
+          const retryMs = Math.min(250, Math.max(50, mirrorDelayMs || 50));
+          timer = setTimeout(() => { void runWorkerMirror(); }, retryMs);
+          timer.unref?.();
+        }
+        return null;
+      }
+      busyRetries = 0;
+      recordHostFailure(res?.error ?? 'worker mirror failed');
+      return null;
+    })().finally(() => {
+      workerInFlight = null;
+      if (workerQueued) {
+        workerQueued = false;
+        void runWorkerMirror();
+      }
+    });
+    return workerInFlight;
+  }
+
+  function scheduleMirror({ seedOnly = false } = {}) {
+    if (!useWorker) {
+      if (mirrorDelayMs <= 0) return mirrorNow({ nonBlocking: false });
+      if (timer) return null; // the pending pass reads the newest file anyway
+      timer = setTimeout(() => mirrorNow({ nonBlocking: true }), mirrorDelayMs);
+      timer.unref?.();
+      return null;
+    }
+    if (!seedOnly) workerSeedOnly = false;
+    else if (!timer && !workerInFlight) workerSeedOnly = true;
+    if (mirrorDelayMs <= 0) {
+      void runWorkerMirror();
+      return null;
+    }
+    if (timer) return null;
+    timer = setTimeout(() => { void runWorkerMirror(); }, mirrorDelayMs);
     timer.unref?.();
     return null;
   }
@@ -173,6 +343,10 @@ export function createStateFile(options) {
   function ensureSeeded() {
     if (seeded) return;
     seeded = true;
+    if (useWorker) {
+      if (statKey(json.file)) scheduleMirror({ seedOnly: true });
+      return;
+    }
     const handle = database();
     if (!handle) return;
     try {
@@ -230,7 +404,20 @@ export function createStateFile(options) {
     subscribe: json.subscribe,
     // Operator/test helpers; not part of the createJsonFile interface.
     flushMirror() {
-      if (timer) clearTimeout(timer);
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      return mirrorNow();
+    },
+    async flushMirrorAsync() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (useWorker) {
+        return runWorkerMirror();
+      }
       return mirrorNow();
     },
     mirrorStatus: () => ({ ...status }),

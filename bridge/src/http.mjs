@@ -452,7 +452,7 @@ export function createBridge({
           now: now(),
           inflightGraceMs: IDEMPOTENCY_INFLIGHT_GRACE_MS,
           resumeUnresolved: route.resumeUnresolved === true,
-        }));
+        }), { fsync: 'async' });
 
         if (outcome.action === 'conflict') {
           throw new BridgeError(409, 'idempotency_key_conflict', 'Idempotency-Key was used for a different request');
@@ -484,7 +484,7 @@ export function createBridge({
           httpStatus: result.status,
           response: result.idempotencyData ?? result.data,
           now: now(),
-        }));
+        }), { fsync: 'async' });
       }
       ok(res, result.status, result.data, requestId, result.headers ?? {});
     } catch (err) {
@@ -493,7 +493,7 @@ export function createBridge({
         : new BridgeError(500, 'internal_error', 'unexpected server error');
       if (reservation && route?.releaseOnError?.(error)) {
         try {
-          if (!store.mutate((state) => release(state, reservation))) throw new Error('reservation changed');
+          if (!store.mutate((state) => release(state, reservation), { fsync: 'async' })) throw new Error('reservation changed');
         } catch {
           error = new BridgeError(503, 'idempotency_release_failed', 'Unable to release the retry reservation');
         }

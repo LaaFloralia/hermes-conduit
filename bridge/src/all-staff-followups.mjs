@@ -2012,10 +2012,15 @@ export function createAllStaffFollowupStore({
     all() {
       return structuredClone(readItems());
     },
+    allView() {
+      return readItems();
+    },
     list({ statuses = null } = {}) {
-      const items = structuredClone(readItems());
-      if (!statuses || statuses.size === 0) return items;
-      return items.filter((item) => statuses.has(item.status));
+      const view = readItems();
+      const filtered = (!statuses || statuses.size === 0)
+        ? view
+        : view.filter((item) => statuses.has(item.status));
+      return structuredClone(filtered);
     },
     debt({ dueOnly = false } = {}) {
       const doc = state.readView();

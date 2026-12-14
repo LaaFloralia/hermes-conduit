@@ -235,7 +235,7 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
   // The live project store exposes list(); some in-memory views expose all().
   // A partially committed link must guard both the Project and its follow-up.
   const sessionsByReq = new Map();
-  const followups = followupStore?.all?.() ?? [];
+  const followups = followupStore?.allView?.() ?? followupStore?.all?.() ?? [];
   const linked = (item) => [item.linkedSessionId, item.work?.sessionId, ...(Array.isArray(item.linkedSessionIds) ? item.linkedSessionIds : [])];
   const index = (rid, ids) => {
     if (!rid) return;
@@ -245,7 +245,7 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
   for (const item of followups) {
     if (item && item.status !== 'cancelled') index(item.target?.requirementId, linked(item));
   }
-  for (const proj of projectStore?.list?.() ?? projectStore?.all?.() ?? []) {
+  for (const proj of projectStore?.listView?.() ?? projectStore?.list?.() ?? projectStore?.all?.() ?? []) {
     if (proj.archivedAt) continue;
     for (const req of projectRequirements(proj)) {
       const hasOpenAcc = Array.isArray(req.acceptance) && req.acceptance.some((item) => !['passed', 'waived'].includes(item?.status));
@@ -270,7 +270,7 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
   const busyFlowSids = new Set();
   const flowStateBySid = new Map();
   const pkgStateBySid = new Map();
-  for (const flow of flows?.list?.() ?? []) {
+  for (const flow of flows?.listView?.() ?? flows?.list?.() ?? []) {
     if (flow.advisor?.sessionId) {
       const key = flow.advisor.sessionId.toLowerCase();
       flowStateBySid.set(key, flow.state);

@@ -374,7 +374,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         }
         if (followupStore && typeof followupStore.all === 'function') {
           const skeys = new Set([sessionId, workSid].filter(Boolean).map((v) => String(v).toLowerCase()));
-          for (const item of followupStore.all()) {
+          const followupRows = typeof followupStore.allView === 'function' ? followupStore.allView() : followupStore.all();
+          for (const item of followupRows) {
             if (!item || CLOSED_FOLLOWUP_STATUSES.has(item.status)) continue;
             const fSids = [item.linkedSessionId, ...(Array.isArray(item.linkedSessionIds) ? item.linkedSessionIds : [])]
               .filter(Boolean).map((v) => String(v).toLowerCase());
@@ -1174,7 +1175,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const reqKey = typeof row?.requestId === 'string' && row.requestId.trim() ? row.requestId.trim() : null;
     if (keys.size === 0 && !reqKey && !requirementId) return null;
     let reqMatch = null;
-    for (const item of followupStore.all()) {
+    const followupRows = typeof followupStore.allView === 'function' ? followupStore.allView() : followupStore.all();
+    for (const item of followupRows) {
       if (!item || !ACTIVE_FOLLOWUP_STATES.has(item.status)) continue;
       const linkedIds = [item.linkedSessionId, ...(Array.isArray(item.linkedSessionIds) ? item.linkedSessionIds : [])];
       if (keys.size > 0 && linkedIds.some((id) => typeof id === 'string' && keys.has(id.trim().toLowerCase()))) return item;
@@ -1201,7 +1203,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (typeof raw === 'string' && raw.trim()) keys.add(raw.trim().toLowerCase());
     }
     const reqKey = typeof session?.requestId === 'string' && session.requestId.trim() ? session.requestId.trim() : null;
-    const all = followupStore.all();
+    const all = typeof followupStore.allView === 'function' ? followupStore.allView() : followupStore.all();
     if (event?.followupId) {
       const direct = all.find((item) => item && item.id === event.followupId);
       if (direct) push(direct);
@@ -2449,7 +2451,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (!projectRows.has(projectId)) projectRows.set(projectId, projects.get(projectId)?.requirements ?? null);
       return projectRows.get(projectId)?.find((item) => item.id === id) ?? null;
     };
-    return settledFlowDecisions({ records, flows: flows.list(), events: inbox.list({ limit: 500 }), requirement });
+    const allFlows = typeof flows.listView === 'function' ? flows.listView() : flows.list();
+    return settledFlowDecisions({ records, flows: allFlows, events: inbox.list({ limit: 500 }), requirement });
   }
   // The board's reconcile pass does this on every read; the tick covers a board nobody reads.
   function withdrawSettled() {
@@ -2472,7 +2475,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       }
     }
     let archived = 0;
-    for (const flow of flows.list()) {
+    const allFlows = typeof flows.listView === 'function' ? flows.listView() : flows.list();
+    for (const flow of allFlows) {
       const reopenable = flow.state === 'failed' && flow.failure?.code === 'package_stopped';
       if (CLOSED_STATES.includes(flow.state) && !reopenable) {
         if (flow.withdrawalReason === 'withdrawn_verdict_scope') continue;

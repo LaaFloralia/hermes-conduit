@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createJsonFile, flushAsyncFsyncQueue } from '../src/routes/state-file.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
-import { syncTargetRequirementFromFollowup } from '../src/all-staff-followups.mjs';
+import { createAllStaffFollowupStore, syncTargetRequirementFromFollowup } from '../src/all-staff-followups.mjs';
 import { createActionGate } from '../src/business/actions.mjs';
 import { createDecisionStore } from '../src/decisions/store.mjs';
 import { createFindingStore } from '../src/findings/store.mjs';
@@ -31,9 +31,10 @@ import { createProactiveNotifier } from '../src/notify/proactive.mjs';
 import { createSearchIndex } from '../src/search/index.mjs';
 import { createSearchService } from '../src/search/service.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
+import { buildLifecycleContextMap } from '../src/sessions/lifecycle.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 import { openBridgeDb } from '../src/store/bridge-db.mjs';
-import { createStateFile } from '../src/store/sqlite-store.mjs';
+import { closeSharedDbs, createStateFile, scheduleSqliteCheckpoint } from '../src/store/sqlite-store.mjs';
 import { createTaskRunStore } from '../src/tasks/dispatch.mjs';
 import { createToolProposalStore } from '../src/tool-proposals/store.mjs';
 import { CODE_VERIFIER, gateChecksAsync } from '../src/verify/gate.mjs';
@@ -562,4 +563,115 @@ test('createJsonFile async fsync mode atomically replaces JSON on disk while off
   // Coalesced single-concurrency libuv fsync queue drains cleanly.
   await flushAsyncFsyncQueue();
   assert.equal(freshReader.read().seq, 6);
+});
+
+test('sqlite-store background worker mirrors large state files and runs passive WAL checkpoints off the main thread', async (t) => {
+  const dir = makeTmpDir(t, 'laa-sqlite-worker-');
+  t.after(async () => { await closeSharedDbs(); });
+
+  const dbPath = join(dir, 'bridge.db');
+  const store = createStateFile({
+    file: join(dir, 'sessions.json'),
+    dbPath,
+    schema: 3,
+    initial: () => ({ sessions: {}, streams: {} }),
+    mode: 'dual',
+    mirrorDelayMs: 15,
+    mirrorWorker: true,
+    compact: true,
+    fsync: 'async',
+  });
+  assert.equal(store.mirrorStatus().worker, true);
+
+  store.mutate((doc) => {
+    for (let i = 0; i < 250; i += 1) {
+      const id = `ses_${String(i).padStart(16, '0')}`;
+      doc.sessions[id] = { id, phase: i % 5 === 0 ? 'running' : 'closed', daemonStatus: i % 5 === 0 ? 'running' : 'idle', archivedAt: i % 5 === 0 ? null : '2026-12-14T00:00:00.000Z' };
+      doc.streams[id] = { lastSeq: 1, events: [{ seq: 1, type: 'session.created', occurredAt: '2026-12-14T00:00:00.000Z', payload: {} }] };
+    }
+  });
+
+  // Flush worker mirror while measuring event-loop responsiveness via 5ms timer ticks.
+  let maxTimerLagMs = 0;
+  let lastTick = performance.now();
+  const ticker = setInterval(() => {
+    const now = performance.now();
+    maxTimerLagMs = Math.max(maxTimerLagMs, now - lastTick - 5);
+    lastTick = now;
+  }, 5);
+  try {
+    const stats = await store.flushMirrorAsync();
+    assert.ok(stats);
+    assert.equal(stats.inserted, 500);
+  } finally {
+    clearInterval(ticker);
+  }
+  assert.ok(maxTimerLagMs < 80, `main event loop must stay responsive while worker mirrors 500 rows (maxLag=${maxTimerLagMs.toFixed(1)}ms)`);
+  assert.equal(store.mirrorStatus().mirrors, 1);
+  assert.equal(store.mirrorStatus().errors, 0);
+
+  const reader = openBridgeDb(dbPath, { readOnly: true });
+  t.after(() => reader.close());
+  assert.equal(reader.prepare('SELECT count(*) AS n FROM sessions').get().n, 250);
+  assert.equal(reader.prepare('SELECT count(*) AS n FROM session_streams').get().n, 250);
+
+  // Verify search-index backgroundCheckpoint disables main-thread wal_autocheckpoint and checkpoints via worker.
+  const searchDbPath = join(dir, 'search-index.sqlite');
+  const searchIndex = createSearchIndex({ dbPath: searchDbPath, backgroundCheckpoint: true });
+  t.after(() => searchIndex.close());
+  assert.equal(searchIndex.db.prepare('PRAGMA wal_autocheckpoint').get().wal_autocheckpoint, 0);
+  searchIndex.syncSource('work', [
+    { id: 'session:ses_w1', domain: 'session', title: 'Worker Checkpointed Session', body: 'ok', link: 'laa://work/sessions/ses_w1', updatedAtMs: 1_796_452_625_000, mtimeMs: 1, sizeBytes: 2 },
+  ]);
+  const ckpt = await scheduleSqliteCheckpoint(searchDbPath, { force: true });
+  assert.ok(ckpt && typeof ckpt.busy === 'number');
+  await flushAsyncFsyncQueue();
+});
+
+test('flowStore, projectStore, and followupStore read-only views avoid full-document clones during lifecycle evaluation', (t) => {
+  const dir = makeTmpDir(t, 'laa-view-stores-');
+  const projectStore = createProjectStore({ file: join(dir, 'projects.json') });
+  projectStore.ensureDefault();
+  const followupStore = createAllStaffFollowupStore({ file: join(dir, 'all-staff-followups.json') });
+  const flowStore = createFlowStore({ dir });
+  const sessionStore = createSessionStore({ file: join(dir, 'sessions.json') });
+  const inbox = createMonetInbox({ dir });
+  const decisionStore = createDecisionStore({ dir });
+
+  const createdFlow = flowStore.create({
+    projectId: 'prj_000000000000',
+    requestId: 'req-view-test',
+    size: 'S',
+    risk: [],
+    request: { title: 'ビュー高速化の検証', details: null, ownerText: null, repo: null, refs: [] },
+  });
+  assert.equal(flowStore.listView({ open: true }).length, 1);
+  assert.equal(flowStore.get(createdFlow.flow.id)?.id, createdFlow.flow.id);
+  assert.ok(projectStore.listView().length >= 1);
+  assert.ok(Array.isArray(followupStore.allView()));
+
+  sessionStore.create({
+    record: {
+      id: 'ses_aaaa1111bbbb2222',
+      requestId: 'req-ses-view',
+      projectId: 'prj_000000000000',
+      workspaceId: 'ws_0000000000000000',
+      name: 'テスト｜ビュー検証',
+      phase: 'running',
+      daemonStatus: 'running',
+      favorite: false,
+      createdAt: '2026-12-14T00:00:00.000Z',
+      updatedAt: '2026-12-14T00:00:00.000Z',
+    },
+  });
+  const ctxMap = buildLifecycleContextMap({
+    sessionStore,
+    projectStore,
+    followupStore,
+    decisions: { hasOpen: () => decisionStore.all().some((d) => d.status === 'open') },
+    flows: flowStore,
+    inbox,
+  });
+  const ctx = ctxMap.forSession(sessionStore.get('ses_aaaa1111bbbb2222'));
+  assert.equal(ctx.hasOpenDecision, false);
 });

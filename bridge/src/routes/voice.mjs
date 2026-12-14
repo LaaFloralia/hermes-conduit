@@ -9,6 +9,7 @@
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync, fsyncSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { scheduleAsyncFsync } from './state-file.mjs';
 import {
   VOICE_POLISH_MAX_CHARS,
   VOICE_REQUEST_TIMEOUT_MS,
@@ -348,14 +349,16 @@ function mergeLww(storedEntries, storedTombstones, incomingEntries, incomingTomb
 function writeAtomic(file, value) {
   const temporary = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
   const fd = openSync(temporary, 'wx', 0o600);
+  const syncFlush = process.env.NODE_TEST_CONTEXT !== undefined;
   try {
     const data = `${JSON.stringify(value, null, 2)}\n`;
     writeSync(fd, data, 0, 'utf8');
-    fsyncSync(fd);
+    if (syncFlush) fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
   renameSync(temporary, file);
+  if (!syncFlush) scheduleAsyncFsync(file);
   try { chmodSync(file, 0o600); } catch {}
 }
 

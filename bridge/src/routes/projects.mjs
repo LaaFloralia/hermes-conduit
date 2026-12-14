@@ -82,6 +82,9 @@ export function createProjectStore({ file, now = () => Date.now(), onRequirement
     list() {
       return Object.values(all()).map(displayed);
     },
+    listView() {
+      return Object.values(state.readView().projects ?? {}).map(displayed);
+    },
     ensureDefault() {
       const existing = (state.readView().projects ?? {})[DEFAULT_PROJECT_ID];
       if (existing) return structuredClone(existing);

@@ -66,7 +66,7 @@ export function createFlowStore({
       throw new BridgeError(503, 'flow_store_unavailable', '要件フローの保存先を読み書きできません。', { retryable: true });
     }
   }
-  const read = () => access(() => file.read().flows ?? {});
+  const readView = () => access(() => file.readView().flows ?? {});
   function mutate(fn) {
     return access(() => file.mutate((doc) => {
       doc.flows ??= {};
@@ -107,10 +107,15 @@ export function createFlowStore({
 
   return {
     file: file.file,
-    get: (id) => { const flow = read()[id]; return flow ? structuredClone(flow) : null; },
-    list({ state = null, projectId = null, open = false } = {}) {
-      return structuredClone(Object.values(read()).filter((flow) => (!state || flow.state === state) && (!projectId || flow.projectId === projectId)
-        && (!open || !CLOSED_STATES.includes(flow.state))).sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
+    get: (id) => { const flow = readView()[id]; return flow ? structuredClone(flow) : null; },
+    listView({ state = null, projectId = null, open = false } = {}) {
+      return Object.values(readView())
+        .filter((flow) => (!state || flow.state === state) && (!projectId || flow.projectId === projectId)
+          && (!open || !CLOSED_STATES.includes(flow.state)))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    },
+    list(filter = {}) {
+      return structuredClone(this.listView(filter));
     },
     // Idempotent per (projectId, requestId) and per active (projectId, requirementId):
     // the same owner request or already-running requirement starts one open flow.

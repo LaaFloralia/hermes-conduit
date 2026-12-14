@@ -13,6 +13,7 @@
 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { closeSharedDbs } from '../store/sqlite-store.mjs';
 import { notificationRoutes } from './notifications.mjs';
 import { messageStampRoutes } from './message-stamps.mjs';
 import { notifyOwner, flushOwnerNotifications } from '../notify/index.mjs';
@@ -112,7 +113,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     followupTimer = setTimeout(() => {
       followupTimer = null;
       try {
-        const projectsById = new Map(projectStore.list().map((project) => [project.id, project]));
+        const projectsById = new Map((projectStore.listView ? projectStore.listView() : projectStore.list()).map((project) => [project.id, project]));
         const sessionsById = new Map(sessionStore.all().map((session) => [session.id, session]));
         const evaluation = followupStore.evaluate({ nowMs: now(), projectsById, sessionsById, completedSessionIds: [], verifiedSessionIds: verifiedSessionIds() });
         if (evaluation?.transitions?.length) {
@@ -137,7 +138,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       // An idle return can already be verified (a verdict that arrived before the phase change).
       const idle = current.phase === 'awaiting_review' || current.phase === 'stopped' || current.daemonStatus === 'idle';
       if (!terminal && !idle) return;
-      const projectsById = new Map(projectStore.list().map((project) => [project.id, project]));
+      const projectsById = new Map((projectStore.listView ? projectStore.listView() : projectStore.list()).map((project) => [project.id, project]));
       const sessionsById = new Map(sessionStore.all().map((session) => [session.id, session]));
       const completedSessionIds = terminal ? [current.id, current.delegate?.sessionId].filter(Boolean) : [];
       const evaluation = followupStore.evaluate({ nowMs: now(), projectsById, sessionsById, completedSessionIds, verifiedSessionIds: verifiedSessionIds() });
@@ -174,7 +175,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     const workPulse = createWorkPulseWriter({
       file: `${store.dir}/work-pulse.json`,
       readSessions: () => sessionStore.all(),
-      readProjects: () => projectStore.list(),
+      readProjects: () => (projectStore.listView ? projectStore.listView() : projectStore.list()),
       refs: (kind, key) => refs.refFor(kind, key),
       now,
     });
@@ -225,7 +226,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     findWorkspace: sessionOptions.findWorkspace ?? ((id) => workspaceService.find(id)),
     findProject: sessionOptions.findProject ?? ((id) => projectStore.get(id)),
     defaultProject: () => projectStore.ensureDefault(),
-    activeProjectIds: () => new Set(projectStore.list().filter((row) => !row.archivedAt).map((row) => row.id)),
+    activeProjectIds: () => new Set((projectStore.listView ? projectStore.listView() : projectStore.list()).filter((row) => !row.archivedAt).map((row) => row.id)),
     moveProject: (input) => assignSessionProject({ projects: projectStore, sessionStore, ...input }),
     resolveProjectInstructions: sessionOptions.resolveProjectInstructions
       ?? ((project) => projectStore.instructionsFor(project)),
@@ -235,7 +236,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
 
   refs.registerSource('session', () => sessionService.visibleRecords()
     .map((record) => sessionRefItem(record, refs.refFor)));
-  refs.registerSource('project', () => projectStore.list()
+  refs.registerSource('project', () => (projectStore.listView ? projectStore.listView() : projectStore.list())
     .filter((project) => !project.archivedAt)
     .map(projectRefItem));
   // Keep J stable while an item is open, needs delivery, or has a Monet
@@ -323,6 +324,9 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   }
 
   sessionOptions.registerCleanup?.(() => refs.stop());
+  if (sessionOptions.live === true && !lane) {
+    sessionOptions.registerCleanup?.(() => { void closeSharedDbs(); });
+  }
   // The follow-up queue's timer belongs to the session service; a closed server
   // must not leave it ticking.
   if (!sessionOptions.service) sessionOptions.registerCleanup?.(() => sessionService.close?.());
@@ -433,7 +437,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     hqRoot: lane ? null : (searchOptions.hqRoot ?? join(homedir(), 'hq')),
     readSessions: searchOptions.readSessions ?? (() => sessionService.visibleRecords()),
     readDecisions: searchOptions.readDecisions ?? (() => decisionStore.all()),
-    readProjects: searchOptions.readProjects ?? (() => projectStore.list().filter((row) => !row.archivedAt)),
+    readProjects: searchOptions.readProjects ?? (() => (projectStore.listView ? projectStore.listView() : projectStore.list()).filter((row) => !row.archivedAt)),
     readFindings: searchOptions.readFindings ?? (() => findingStore.all()),
     readOwnerTasks: searchOptions.readOwnerTasks ?? (() => {
       try { return Object.values(ownerTaskStore.readOptional()?.tasks ?? {}); } catch { return []; }
@@ -538,7 +542,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     // Protect sessions still referenced by any other active (non-closed) follow-up.
     const protectedKeys = new Set();
     const OPEN_STATUSES = new Set(['waiting', 'ready', 'in_progress', 'triggered']);
-    for (const item of followupStore.all()) {
+    for (const item of (followupStore.allView ? followupStore.allView() : followupStore.all())) {
       if (!item || !OPEN_STATUSES.has(item.status)) continue;
       for (const sid of [item.linkedSessionId, ...(Array.isArray(item.linkedSessionIds) ? item.linkedSessionIds : [])]) {
         if (typeof sid === 'string' && sid.trim()) protectedKeys.add(sid.trim().toLowerCase());
@@ -743,7 +747,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...ownerProfileRoutes({ dir: store.dir }),
     ...deviceReportRoutes({ dir: store.dir, now }),
     ...signpostRoutes({ dir: store.dir, now }),
-    ...phoneUseRoutes({ service: options.phoneUse?.service ?? createPhoneUse({ dir: store.dir, now, devices: (id) => store.read().devices?.[id] ?? null }) }),
+    ...phoneUseRoutes({ service: options.phoneUse?.service ?? createPhoneUse({ dir: store.dir, now, devices: (id) => (store.readView ? store.readView() : store.read()).devices?.[id] ?? null }) }),
   ];
   // Start after every factory has registered its source: the first live pass
   // must cover all five kinds, not only sessions and projects.
