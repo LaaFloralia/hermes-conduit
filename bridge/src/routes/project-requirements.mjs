@@ -3,6 +3,7 @@ import { BridgeError, badRequest, conflict, notFound } from '../errors.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
 import { SESSION_ID_PATTERN } from '../sessions/store.mjs';
 import { evaluateSurfaceTruth, formatSurfaceTruthError } from '../flow/surface-truth.mjs';
+import { dotsStatusOf, normalizeDotsUsage, parseDotsUsage, summarizeDotsStatuses } from '../dots-usage.mjs';
 
 export const REQUIREMENT_ID = /^req_[0-9a-f]{12}$/;
 export const MAX_OPEN_REQUIREMENTS = 200;
@@ -10,6 +11,7 @@ const MAX_SESSIONS = 30;
 const STATES = new Set(['not_started', 'in_progress', 'awaiting_decision', 'completed']);
 const SOURCES = new Set(['owner', 'ai']);
 const VERIFY_FIELDS = ['verifiedBy', 'note', 'evidence', 'requestId', 'deliverables', 'recurrence', 'surfaceProof', 'defectLoop'];
+const DOTS_FIELDS = ['dotsUsage'];
 // Written by the requirement flow (Monet's verdicts and the Bridge pipeline) only: an
 // implementation session must not be able to rewrite what it will be checked against.
 const DESIGN_FIELDS = ['acceptance', 'design', 'flowId'];
@@ -430,10 +432,11 @@ export function openRequirementsSummary(projects, { includeArchived = false } = 
       if (item.withdrawnAt) { withdrawnExcluded += 1; continue; }
       byStatus[item.status] = (byStatus[item.status] ?? 0) + 1;
       items.push({ projectId: project.id, projectName: project.name ?? null, id: item.id, title: item.title ?? '', status: item.status,
-        sessionIds: item.sessionIds ?? [], flowId: item.flowId ?? null, updatedAt: item.updatedAt ?? null });
+        sessionIds: item.sessionIds ?? [], flowId: item.flowId ?? null, updatedAt: item.updatedAt ?? null,
+        dotsStatus: dotsStatusOf(item), dotsUsage: normalizeDotsUsage(item) });
     }
   }
-  return { open: items.length, byStatus, withdrawnExcluded, items };
+  return { open: items.length, byStatus, byDotsStatus: summarizeDotsStatuses(items.map((r) => r.dotsStatus)), withdrawnExcluded, items };
 }
 
 function projectRequirementsRaw(project) {
@@ -488,7 +491,7 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     return changed;
   }
   if (action === 'add') {
-    fields(body, ['title', 'details', 'source', 'status', 'sessionIds', 'reason', ...VERIFY_FIELDS, ...DESIGN_FIELDS, ...APPROVAL_FIELDS]);
+    fields(body, ['title', 'details', 'source', 'status', 'sessionIds', 'reason', ...VERIFY_FIELDS, ...DESIGN_FIELDS, ...APPROVAL_FIELDS, ...DOTS_FIELDS]);
     if (!SOURCES.has(body.source)) throw badRequest('payload_invalid', 'source must be owner or ai');
     const nextStatus = body.status === undefined ? 'not_started' : status(body.status);
     if (nextStatus !== 'completed' && active.filter(isOpenRequirement).length >= MAX_OPEN_REQUIREMENTS) {
@@ -498,6 +501,7 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     verification(next, body, iso, author);
     designFields(next, body, author);
     approvalFields(null, next, body, iso, author);
+    if (body.dotsUsage !== undefined) next.dotsUsage = parseDotsUsage(body.dotsUsage, iso, null);
     assertAcceptancePassed(next.acceptance, body.status, author, next.flowId ?? null);
     if (author === 'agent' && body.reason !== undefined) assertOwnerSurface(body.reason, 'reason');
     const nextSessions = body.sessionIds === undefined ? [] : sessionIds(body.sessionIds, belongs);
@@ -578,10 +582,11 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
       if (reason !== undefined) next.approvalReason = reason;
     }
   } else {
-    fields(body, ['title', 'details', 'status', 'sessionIds', ...VERIFY_FIELDS, ...DESIGN_FIELDS, ...APPROVAL_FIELDS]);
+    fields(body, ['title', 'details', 'status', 'sessionIds', ...VERIFY_FIELDS, ...DESIGN_FIELDS, ...APPROVAL_FIELDS, ...DOTS_FIELDS]);
     verification(next, body, iso, author);
     designFields(next, body, author);
     approvalFields(item, next, body, iso, author);
+    if (body.dotsUsage !== undefined) next.dotsUsage = parseDotsUsage(body.dotsUsage, iso, item.dotsUsage ?? null);
     assertAcceptancePassed(next.acceptance ?? item.acceptance, body.status, author, next.flowId ?? item.flowId ?? null);
     // Replaying the same verified transition must not re-date the evidence.
     if (next.verifiedAt && next.verifiedBy === item.verifiedBy && next.note === item.note

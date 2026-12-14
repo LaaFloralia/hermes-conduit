@@ -6,6 +6,7 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isSessionBusy } from './lifecycle.mjs';
+import { dotsStatusOf, summarizeDotsStatuses } from '../dots-usage.mjs';
 
 const LIVE_PHASES = new Set([
   'running', 'starting', 'working', 'created', 'queued', 'waiting_capacity',
@@ -195,6 +196,8 @@ export function buildWorkPulse(sessions, {
           requirementIds: Array.isArray(row.requirementIds) ? row.requirementIds.filter((r) => typeof r === 'string' && r) : [],
           delegateSessionId: typeof row.delegate?.sessionId === 'string' ? row.delegate.sessionId : null,
           requestId: typeof row.requestId === 'string' ? row.requestId : null,
+          dotsStatus: dotsStatusOf(row),
+          dotsWaveId: typeof row.dotsUsage?.waveId === 'string' ? row.dotsUsage.waveId : null,
           updatedAt: updatedRaw,
         },
       };
@@ -216,6 +219,7 @@ export function buildWorkPulse(sessions, {
   const active = [...liveSlice, ...recentSlice].map((c) => c.entry);
   const complete = liveCandidates.length <= MAX_ACTIVE_ITEMS;
   const counts = { running, queued, awaitingDecision, blocked, review, finishedRecent };
+  const dots = summarizeDotsStatuses(liveCandidates.map((c) => c.entry.dotsStatus));
 
   return {
     schema: 2,
@@ -224,6 +228,7 @@ export function buildWorkPulse(sessions, {
     complete,
     totalLive: liveCandidates.length,
     counts,
+    dots,
     projects: referencedProjects,
     active,
   };

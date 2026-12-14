@@ -12,7 +12,7 @@ export function createDecisionBadgePublisher({ store, deliver = deliverWithPlugi
   let sent, pending, inFlight, retryAt = 0;
   async function drain() {
     while (true) {
-      const count = ownerBadgeCount(store.expireAndReadOpen());
+      const count = ownerBadgeCount(store.expireAndReadOpen({ clone: false }));
       if (count === sent && !pending) return;
       if (pending?.badge !== count) {
         pending = { type: 'decision.badge', event_id: `laa-decision-badge:${randomUUID()}`, badge: count };

@@ -157,7 +157,7 @@ export async function projectsCommand(positional, flags, {
       if (flags.json) console.log(JSON.stringify({ ok: true, data: summary }));
       else {
         console.log(`open ${summary.open} (withdrawn excluded ${summary.withdrawnExcluded})`);
-        for (const row of summary.items) console.log(`${row.projectName ?? row.projectId}\t${row.id}\t${row.status}\t${row.title}`);
+        for (const row of summary.items) console.log(`${row.projectName ?? row.projectId}\t${row.id}\t${row.status}\t${row.dotsStatus}\t${row.title}`);
       }
       return 0;
     }

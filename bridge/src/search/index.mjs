@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { normalizeJa, parseShortRef, tokenizeQuery, makeSnippet } from './normalize.mjs';
 import { isInternalText } from './internal-filter.mjs';
 import { zoneOf } from '../brain/policy.mjs';
+import { scheduleSqliteCheckpoint } from '../store/sqlite-store.mjs';
 
 const BODY_CAP_BYTES = 8 * 1024;
 const RESTRICTED_BODY_CAP_BYTES = 4 * 1024;
@@ -80,9 +81,27 @@ function tokenMatches(row, token) {
   return normalizeJa(`${row.subtitle ?? ''}\n${row.body_preview ?? ''}`, { stripProlonged: true }).includes(needle);
 }
 
-export function createSearchIndex({ dbPath, now = () => Date.now() } = {}) {
+export function createSearchIndex({
+  dbPath,
+  now = () => Date.now(),
+  backgroundCheckpoint = process.env.NODE_TEST_CONTEXT === undefined && dbPath !== ':memory:',
+} = {}) {
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
+  const walAutocheckpoint = backgroundCheckpoint ? 0 : 1000;
+  let checkpointTimer = null;
+  let closed = false;
+
+  function queueBackgroundCheckpoint() {
+    if (!backgroundCheckpoint || closed || checkpointTimer || !dbPath || dbPath === ':memory:') return;
+    checkpointTimer = setTimeout(() => {
+      checkpointTimer = null;
+      if (closed) return;
+      void scheduleSqliteCheckpoint(dbPath).catch(() => {});
+    }, 5_000);
+    checkpointTimer.unref?.();
+  }
+
   const currentVersion = db.prepare('PRAGMA user_version').get().user_version;
   if (currentVersion !== SCHEMA_VERSION) {
     db.exec(`
@@ -97,8 +116,9 @@ export function createSearchIndex({ dbPath, now = () => Date.now() } = {}) {
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA temp_store = MEMORY;
-    PRAGMA wal_autocheckpoint = 1000;
+    PRAGMA wal_autocheckpoint = ${walAutocheckpoint};
     PRAGMA journal_size_limit = 16777216;
+    PRAGMA busy_timeout = 250;
     PRAGMA cache_size = -65536;
     PRAGMA mmap_size = 134217728;
     CREATE TABLE IF NOT EXISTS docs (
@@ -222,6 +242,7 @@ export function createSearchIndex({ dbPath, now = () => Date.now() } = {}) {
           db.prepare(`DELETE FROM docs WHERE source_kind = ? AND id IN (${marks})`).run(kind, ...removed);
         }
         db.exec('COMMIT');
+        queueBackgroundCheckpoint();
       } catch (error) {
         db.exec('ROLLBACK');
         throw error;
@@ -424,6 +445,11 @@ export function createSearchIndex({ dbPath, now = () => Date.now() } = {}) {
   }
 
   function close() {
+    closed = true;
+    if (checkpointTimer) {
+      clearTimeout(checkpointTimer);
+      checkpointTimer = null;
+    }
     db.close();
   }
 

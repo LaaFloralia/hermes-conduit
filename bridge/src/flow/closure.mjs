@@ -53,8 +53,9 @@ function checkedTransition(f, req, session, event, iso) {
 
 export function reconcileCheckedReturns({ projects, followupStore, sessionStore, inbox, decisions, now = Date.now, apply = false }) {
   const completed = [];
-  const active = new Map(projects.list().filter((p) => !p.archivedAt).map((p) => [p.id, p]));
-  const followups = followupStore.all();
+  const projectRows = typeof projects.listView === 'function' ? projects.listView() : projects.list();
+  const active = new Map(projectRows.filter((p) => !p.archivedAt).map((p) => [p.id, p]));
+  const followups = typeof followupStore.allView === 'function' ? followupStore.allView() : followupStore.all();
   const items = followups.filter((f) => f.status === 'completed_pending_owner' && f.kind === 'request'
     && active.get(f.target?.projectId)?.requirements?.some((r) => r.id === f.target.requirementId && isOpenRequirement(r)));
   if (!items.length) return completed;

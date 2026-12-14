@@ -1,5 +1,6 @@
 import { DEFAULT_PROJECT_ID } from '../routes/projects.mjs';
 import { changeRequirement, projectRequirements } from '../routes/project-requirements.mjs';
+import { dotsStatusOf, normalizeDotsUsage } from '../dots-usage.mjs';
 import { badRequest, conflict, notFound } from '../errors.mjs';
 
 export function resolveProject(projects, target) {
@@ -52,6 +53,7 @@ export function projectSessionViews(sessionStore, projectId, openDecisions = [])
       : ['running', 'created'].includes(row.phase) ? 'running' : 'waiting';
     return { id: row.id, name: row.name, status, model: row.observed?.model ?? row.requested?.model ?? null,
       updatedAt: row.sourceUpdatedAt ?? row.updatedAt, parentId: row.parentId ?? null, archivedAt,
-      favorite: row.favorite === true, workSessionId: row.delegate?.sessionId ?? null };
+      favorite: row.favorite === true, workSessionId: row.delegate?.sessionId ?? null,
+      dotsStatus: dotsStatusOf(row), dotsUsage: normalizeDotsUsage(row) };
   }).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '') || a.id.localeCompare(b.id));
 }

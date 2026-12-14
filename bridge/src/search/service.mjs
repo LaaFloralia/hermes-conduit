@@ -143,7 +143,7 @@ export function createSearchService({
   index = null,
   timeoutMs = 1500,
   docScanIntervalMs = 15_000,
-  spotlightStaleMaxMs = 30_000,
+  spotlightStaleMaxMs = Infinity,
 } = {}) {
   const searchIndex = index ?? createSearchIndex({ dbPath: `${storeDir}/search-index.sqlite`, now });
   let policy = null;

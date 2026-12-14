@@ -43,6 +43,7 @@ import { pendingChanged } from './store.mjs';
 import { KEEP_SENT, MAX_ATTEMPTS, MAX_QUEUED, nextQueued, outboxEntries, queuedEntries, readiness as outboxReadiness } from './outbox.mjs';
 import { fastAvailable, fastValue, persistentValue, supportsPersistent } from './features.mjs';
 import { attributeReplies, foldModelLog, lastModelChange, markOwnerChange } from './model-log.mjs';
+import { dotsStatusOf, normalizeDotsUsage, parseDotsUsage } from '../dots-usage.mjs';
 import { quickReply } from './quick-reply.mjs';
 import { notifyOwner } from '../notify/index.mjs';
 import { assertOwnerSurface, isOwnerSurface } from '../owner-surface.mjs';
@@ -1656,12 +1657,14 @@ export function createSessionService({
     const effort = body.effort === undefined ? undefined : parseEffort(body.effort);
     const fast = body.fast === undefined ? undefined : parseBoolean(body.fast, 'fast');
     const model = body.model === undefined ? undefined : parseModel(body.model);
+    const hasDotsUsage = body.dotsUsage !== undefined;
+    const nextDotsUsage = hasDotsUsage ? parseDotsUsage(body.dotsUsage, new Date(now()).toISOString(), existing.dotsUsage ?? null) : undefined;
     if (body.persistent !== undefined || (existing.persistent && [model, effort, fast].some(value => value !== undefined))) {
       throw conflict('persistent_fixed', 'Persistent is a creation setting; its model, reasoning and speed are fixed');
     }
     if (favorite === undefined && archived === undefined && name === undefined && effort === undefined && fast === undefined
-      && model === undefined) {
-      throw badRequest('payload_invalid', 'favorite, archived, name, model, effort or fast is required');
+      && model === undefined && !hasDotsUsage) {
+      throw badRequest('payload_invalid', 'favorite, archived, name, model, effort, fast or dotsUsage is required');
     }
     let effectiveModel = model;
     let effectiveEffort = effort;
@@ -1891,6 +1894,18 @@ export function createSessionService({
         current.name = name;
         current.nameSource = nameSource;
         events.push({ type: 'session.renamed', payload: { name, nameSource } });
+      }
+      if (hasDotsUsage && JSON.stringify(current.dotsUsage ?? null) !== JSON.stringify(nextDotsUsage)) {
+        current.dotsUsage = nextDotsUsage;
+        events.push({
+          type: 'session.dots',
+          payload: {
+            status: nextDotsUsage?.status ?? 'unused',
+            waveId: nextDotsUsage?.waveId ?? null,
+            tier: nextDotsUsage?.tier ?? null,
+            subagents: nextDotsUsage?.subagents ?? null,
+          },
+        });
       }
       return events;
     });
@@ -2343,6 +2358,8 @@ export function createSessionService({
       harness: typeof record.harness === 'string' ? record.harness : null,
       // The subscription account chosen at Session start (e.g. Antigravity ultra/sub2-4).
       account: typeof record.account === 'string' ? record.account : null,
+      dotsStatus: dotsStatusOf(record),
+      dotsUsage: normalizeDotsUsage(record),
       // Offered only when the daemon advertises the operation and this session
       // runs through the daemon (the delegation adapter cannot change effort).
       capabilities: {

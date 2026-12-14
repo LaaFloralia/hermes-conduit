@@ -34,6 +34,7 @@ import { FOLLOWUPS_USAGE, followupsCommand } from './cli-followups.mjs';
 import { GOALS_USAGE, goalsCommand } from './cli-goals.mjs';
 import { PROPOSALS_USAGE, proposalsCommand } from './cli-proposals.mjs';
 import { BUSINESS_USAGE, businessCommand } from './cli-business.mjs';
+import { DOTS_USAGE, dotsCommand } from './cli-dots.mjs';
 import { assertTestStateDir, laneEnabled, laneMissing, PRODUCTION_PORTS } from './lane/guard.mjs';
 import { laneClient } from './lane/client.mjs';
 
@@ -76,6 +77,7 @@ ${FOLLOWUPS_USAGE}
 ${GOALS_USAGE}
 ${PROPOSALS_USAGE}
 ${BUSINESS_USAGE}
+${DOTS_USAGE}
 State directory: ${resolveStateDir()} (override with LAA_BRIDGE_STATE_DIR)
 Loopback port:   ${resolvePort()} (override with LAA_BRIDGE_PORT)
 `;
@@ -91,7 +93,7 @@ function fail(message, code = 1) {
 // Flags that take no value, and flags that may repeat (each occurrence is
 // appended). Everything else takes exactly one value; a missing value is a usage
 // error rather than a silent `true`.
-const BOOLEAN_FLAGS = new Set(['json', 'all', 'dry-run', 'include-closed', 'clear-due', 'clear-minutes', 'clear-minimum', 'force', 'allow-live', 'help', 'no-other', 'pending', 'sync-linear', 'monet-log', 'open', 'claim', 'with-requirements', 'detach-requirements', 'reopen', 'waive', 'unlock', 'compliance-enabling', 'accept-all', 'complete']);
+const BOOLEAN_FLAGS = new Set(['json', 'all', 'dry-run', 'include-closed', 'clear-due', 'clear-minutes', 'clear-minimum', 'force', 'allow-live', 'help', 'no-other', 'pending', 'sync-linear', 'monet-log', 'open', 'claim', 'with-requirements', 'detach-requirements', 'reopen', 'waive', 'unlock', 'compliance-enabling', 'accept-all', 'complete', 'sync-sessions']);
 const REPEATED_FLAGS = new Set(['link', 'option', 'image', 'rule']);
 
 function parseArgs(argv) {
@@ -364,6 +366,9 @@ if (flags.help) {
     break;
   case 'business':
     process.exitCode = await businessCommand(positional, flags);
+    break;
+  case 'dots':
+    process.exitCode = await dotsCommand(positional, flags);
     break;
   case 'ref':
     process.exitCode = refsCommand(['ref', ...positional], flags);

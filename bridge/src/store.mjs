@@ -107,7 +107,7 @@ export function createStore({ dir, idempotencyRetentionMs, now = () => Date.now(
     return structuredClone(readCached());
   }
 
-  function write(state, { fsync = 'sync' } = {}) {
+  function write(state, { fsync = 'sync', owned = false } = {}) {
     ensureDir();
     const tmp = join(dir, `.state.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
     const fd = openSync(tmp, 'wx', 0o600);
@@ -123,7 +123,7 @@ export function createStore({ dir, idempotencyRetentionMs, now = () => Date.now(
       scheduleAsyncFsync(file);
     }
     try {
-      cache = { key: statKey(statSync(file)), doc: structuredClone(state) };
+      cache = { key: statKey(statSync(file)), doc: owned ? state : structuredClone(state) };
     } catch {
       cache = null;
     }
@@ -183,7 +183,7 @@ export function createStore({ dir, idempotencyRetentionMs, now = () => Date.now(
       return withLock(() => {
         const state = prune(read());
         const result = fn(state);
-        write(state, options);
+        write(state, { ...options, owned: true });
         return result;
       });
     },

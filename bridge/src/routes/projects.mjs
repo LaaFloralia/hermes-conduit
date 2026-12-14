@@ -36,7 +36,8 @@ import { createStateFile } from '../store/sqlite-store.mjs';
 import { projectRefItem } from '../refs/items.mjs';
 import { conditionalJson } from './etag.mjs';
 
-import { APPROVAL_FIELDS, assertOwnerApprovalUnlocked, changeRequirement, isOwnerApprovalBlocked, isVerifier, mergeAcceptanceUpdates, parseProgressNote, projectRequirements, REQUIREMENT_ID, validVerificationNote } from './project-requirements.mjs';
+import { APPROVAL_FIELDS, assertOwnerApprovalUnlocked, changeRequirement, isOpenRequirement, isOwnerApprovalBlocked, isVerifier, mergeAcceptanceUpdates, parseProgressNote, projectRequirements, REQUIREMENT_ID, validVerificationNote } from './project-requirements.mjs';
+import { dotsStatusOf, normalizeDotsUsage, summarizeDotsStatuses } from '../dots-usage.mjs';
 import { monetAuthorizer } from './monet.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
 import { suggestProject } from '../sessions/project-suggestion.mjs';
@@ -79,8 +80,15 @@ export function createProjectStore({ file, now = () => Date.now(), onRequirement
       const raw = (state.readView().projects ?? {})[id];
       return raw ? (displayed(structuredClone(raw)) ?? null) : null;
     },
+    getView(id) {
+      const raw = (state.readView().projects ?? {})[id];
+      return raw ? (displayed(raw) ?? null) : null;
+    },
     list() {
       return Object.values(all()).map(displayed);
+    },
+    listView() {
+      return Object.values(state.readView().projects ?? {}).map(displayed);
     },
     ensureDefault() {
       const existing = (state.readView().projects ?? {})[DEFAULT_PROJECT_ID];
@@ -245,7 +253,11 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       ...view(project),
       instructions: project.instructions ?? null,
       requirementDenominatorLog: project.requirementDenominatorLog ?? [],
-      requirements: projectRequirements(project).map(({ evidence, ...row }) => internal ? { ...row, evidence } : row),
+      requirements: projectRequirements(project).map(({ evidence, ...row }) => ({
+        ...(internal ? { ...row, evidence } : row),
+        dotsStatus: dotsStatusOf(row),
+        dotsUsage: normalizeDotsUsage(row),
+      })),
       files: (project.files ?? []).map(({ id, name, size, mimeType, sha256, createdAt }) => ({ id, name, size, mimeType, sha256, createdAt })),
     };
   }
@@ -1191,9 +1203,11 @@ function view(project) {
   const requirements = projectRequirements(project);
   const completed = requirements.filter((item) => item.status === 'completed').length;
   const total = requirements.length;
+  const dotsSummary = summarizeDotsStatuses(requirements.filter(isOpenRequirement));
   return {
     progressNote: project.progressNote ?? null,
     requirementSummary: { completed, total, rate: total ? completed / total : null },
+    dotsSummary,
     id: project.id,
     name: displayed(project).name,
     nameSource: project.nameSource,
