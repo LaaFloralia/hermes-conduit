@@ -2,7 +2,7 @@
 // files. Kept apart from `store.mjs` so a business area never has to touch the
 // device/idempotency state to add its own data.
 
-import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
+import { chmodSync, close, closeSync, fsync, fsyncSync, mkdirSync, open, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { badRequest } from '../errors.mjs';
 import { assertTestStateDir } from '../lane/guard.mjs';
@@ -39,6 +39,60 @@ function statKey(st) {
   return `${st.mtimeMs}:${st.size}:${st.ino}`;
 }
 
+// Single-concurrency coalesced background fsync queue on the libuv worker pool.
+// On macOS APFS, `fsyncSync` issues `fcntl(fd, F_FULLFSYNC)` (full NVMe controller
+// cache barrier), which blocks the calling thread for 5–88 s under heavy VM swap.
+// Running at most one background `fsync` worker at a time keeps 3 of Node's 4
+// libuv threads free for async I/O while keeping the HTTP event loop unblocked.
+const pendingAsyncFsyncFiles = new Set();
+const pendingAsyncFsyncWaiters = [];
+let asyncFsyncRunning = false;
+
+function notifyAsyncFsyncIdle() {
+  if (asyncFsyncRunning || pendingAsyncFsyncFiles.size > 0) return;
+  for (const resolve of pendingAsyncFsyncWaiters.splice(0)) resolve();
+}
+
+function drainAsyncFsyncQueue() {
+  if (asyncFsyncRunning || pendingAsyncFsyncFiles.size === 0) {
+    notifyAsyncFsyncIdle();
+    return;
+  }
+  const next = pendingAsyncFsyncFiles.values().next();
+  if (next.done) {
+    notifyAsyncFsyncIdle();
+    return;
+  }
+  const target = next.value;
+  pendingAsyncFsyncFiles.delete(target);
+  asyncFsyncRunning = true;
+  open(target, 'r', (openErr, fd) => {
+    if (openErr) {
+      asyncFsyncRunning = false;
+      drainAsyncFsyncQueue();
+      return;
+    }
+    fsync(fd, () => {
+      close(fd, () => {
+        asyncFsyncRunning = false;
+        drainAsyncFsyncQueue();
+      });
+    });
+  });
+}
+
+export function scheduleAsyncFsync(filePath) {
+  pendingAsyncFsyncFiles.add(filePath);
+  drainAsyncFsyncQueue();
+}
+
+export function flushAsyncFsyncQueue() {
+  if (!asyncFsyncRunning && pendingAsyncFsyncFiles.size === 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    pendingAsyncFsyncWaiters.push(resolve);
+  });
+}
+
 // One JSON document per area, cached in memory by stat key (mtimeMs + size + ino)
 // and replaced atomically with an exclusive lock on writes. Corrupt files are never
 // reset silently: the caller surfaces 500 and the operator has to look, because a
@@ -50,7 +104,11 @@ export function createJsonFile({
   migrate = (doc) => doc,
   compact = false,
   cache: useCache = true,
+  fsync: fsyncOption = undefined,
 }) {
+  const fsyncMode = fsyncOption === undefined
+    ? (useCache === false ? 'sync' : 'async')
+    : (fsyncOption === true ? 'sync' : (fsyncOption === false ? 'none' : fsyncOption));
   const dir = dirname(file);
   const lockFile = `${file}.lock`;
   assertTestStateDir(dir, process.env, [file, lockFile]);
@@ -130,11 +188,14 @@ export function createJsonFile({
     const fd = openSync(tmp, 'wx', 0o600);
     try {
       writeSync(fd, serialized, 0, 'utf8');
-      fsyncSync(fd);
+      if (fsyncMode === 'sync') fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
     renameSync(tmp, file);
+    if (fsyncMode === 'async' && (process.env.NODE_TEST_CONTEXT === undefined || fsyncOption === 'async')) {
+      scheduleAsyncFsync(file);
+    }
     if (useCache) {
       try {
         const st = statSync(file);

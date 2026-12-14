@@ -74,14 +74,16 @@ function shouldFoldSessionModelLog({
   if (previousPhase !== effectivePhase) return true;
   const lastToMs = Date.parse(lastSpan.to);
   const updatedMs = Date.parse(updatedAt ?? '');
-  if (Number.isFinite(updatedMs) && updatedMs > lastToMs) return true;
   const isInactive = archived || daemonStatus === 'closed'
     || effectivePhase === 'stopped' || effectivePhase === 'closed';
   const isActivelyRunning = !isInactive
     && (daemonStatus === 'running' || effectivePhase === 'running' || effectivePhase === 'created');
-  if (!isActivelyRunning) return false;
-  if (!Number.isFinite(lastToMs)) return true;
-  return Math.floor(nowMs / 60_000) > Math.floor(lastToMs / 60_000);
+  if (isActivelyRunning) {
+    if (!Number.isFinite(lastToMs)) return true;
+    return Math.floor(nowMs / 60_000) > Math.floor(lastToMs / 60_000);
+  }
+  if (Number.isFinite(updatedMs) && updatedMs > lastToMs) return true;
+  return false;
 }
 
 // D5: map `waiting_capacity` (and capacity-held snapshots with no active turn) to `'waiting'`

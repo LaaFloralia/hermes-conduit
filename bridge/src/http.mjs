@@ -234,7 +234,7 @@ export function createBridge({
     lastUseNoted.set(device.id, t);
     setImmediate(() => {
       try {
-        store.mutate((state) => { if (state.devices[device.id]) state.devices[device.id].lastUsedAt = new Date(t).toISOString(); });
+        store.mutate((state) => { if (state.devices[device.id]) state.devices[device.id].lastUsedAt = new Date(t).toISOString(); }, { fsync: 'async' });
       } catch (err) {
         log?.({ level: 'warn', event: 'device_last_use_failed', ...errorForLog(err) });
       }

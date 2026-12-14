@@ -14,6 +14,7 @@
 import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertTestStateDir } from './lane/guard.mjs';
+import { scheduleAsyncFsync } from './routes/state-file.mjs';
 
 export const STATE_SCHEMA = 1;
 
@@ -106,18 +107,21 @@ export function createStore({ dir, idempotencyRetentionMs, now = () => Date.now(
     return structuredClone(readCached());
   }
 
-  function write(state) {
+  function write(state, { fsync = 'sync' } = {}) {
     ensureDir();
     const tmp = join(dir, `.state.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`);
     const fd = openSync(tmp, 'wx', 0o600);
     try {
       const data = `${JSON.stringify(state, null, 2)}\n`;
       writeSync(fd, data, 0, 'utf8');
-      fsyncSync(fd);
+      if (fsync === 'sync' || fsync === true) fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
     renameSync(tmp, file);
+    if (fsync === 'async' && process.env.NODE_TEST_CONTEXT === undefined) {
+      scheduleAsyncFsync(file);
+    }
     try {
       cache = { key: statKey(statSync(file)), doc: structuredClone(state) };
     } catch {
@@ -175,11 +179,11 @@ export function createStore({ dir, idempotencyRetentionMs, now = () => Date.now(
     file,
     read,
     readView,
-    mutate(fn) {
+    mutate(fn, options = {}) {
       return withLock(() => {
         const state = prune(read());
         const result = fn(state);
-        write(state);
+        write(state, options);
         return result;
       });
     },

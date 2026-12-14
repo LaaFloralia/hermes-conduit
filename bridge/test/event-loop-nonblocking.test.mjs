@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createJsonFile } from '../src/routes/state-file.mjs';
+import { createJsonFile, flushAsyncFsyncQueue } from '../src/routes/state-file.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
 import { syncTargetRequirementFromFollowup } from '../src/all-staff-followups.mjs';
 import { createActionGate } from '../src/business/actions.mjs';
@@ -534,4 +534,32 @@ test('sqlite-store coalesced mirror defers non-blockingly on SQLITE_BUSY and com
   const count = externalWriter.prepare('SELECT count(*) AS n FROM decisions').get().n;
   assert.equal(count, 2, 'deferred mirror must persist row after external write lock releases');
   assert.equal(store.mirrorStatus().errors, 0);
+});
+
+test('createJsonFile async fsync mode atomically replaces JSON on disk while offloading F_FULLFSYNC to single-concurrency libuv queue', async (t) => {
+  const dir = makeTmpDir(t, 'laa-async-fsync-');
+  const file = join(dir, 'large-state.json');
+  const state = createJsonFile({
+    file,
+    schema: 1,
+    initial: () => ({ seq: 0, payload: '' }),
+    compact: true,
+    fsync: 'async',
+  });
+
+  const payload = 'x'.repeat(512 * 1024);
+  for (let i = 1; i <= 6; i += 1) {
+    state.mutate((doc) => {
+      doc.seq = i;
+      doc.payload = payload;
+    });
+  }
+  // Immediately readable via atomic rename before background fsync queue drains.
+  assert.equal(state.readView().seq, 6);
+  const freshReader = createJsonFile({ file, schema: 1, initial: () => ({ seq: 0, payload: '' }) });
+  assert.equal(freshReader.read().seq, 6);
+
+  // Coalesced single-concurrency libuv fsync queue drains cleanly.
+  await flushAsyncFsyncQueue();
+  assert.equal(freshReader.read().seq, 6);
 });
