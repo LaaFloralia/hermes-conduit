@@ -5295,6 +5295,85 @@ final class AppState: ObservableObject {
     /// The chat a Local Live call that started with none made for its
     /// turns, kept for the rest of the call.
     private var localLiveOwnChat: VoiceThreadTarget?
+    #if LAA_BUILD
+    /// Originating visible staff chat for a background-only Local Live call:
+    /// used strictly to seed read-only context and to export the transcript
+    /// ONLY when the owner explicitly asks (e.g. "チャットに書き出して").
+    private var laaLocalLiveOriginChat: VoiceThreadTarget?
+    /// One-shot read-only recent chat context prepended to the first turn of a
+    /// hidden background Local Live call session so continuity is preserved
+    /// without cluttering the visible chat UI.
+    private var laaLocalLivePendingContextSeed: String?
+
+    /// Builds a bounded read-only recent-chat context seed for a hidden background
+    /// Local Live call session (never crossing the isolated uncensored profile boundary).
+    private func laaBuildLocalLiveBackgroundSeed(
+        from origin: VoiceThreadTarget?,
+        plan: LAAEmployeeCallPlan
+    ) -> String? {
+        guard let origin, isOpenChat(origin) else { return nil }
+        if plan.isIsolatedUncensoredCall,
+           !Self.profilesMatch(conversationIdentityProfile, plan.profile) {
+            return nil
+        }
+        let ctx = LAAEmployeeCallHistory.context(messages: messages)
+        return ctx.isEmpty ? nil : ctx
+    }
+
+    /// Exports the current Local Live background transcript to the originating visible
+    /// staff chat ONLY when explicitly commanded by the owner ("チャットに書き出して").
+    /// For `.allStaff`, returns `nil` for regular staff so the Hermes turn executes
+    /// `laa_all_staff` with full permissions, while failing closed for `laa-monet-uncensored`.
+    func laaExportLocalLiveTranscript(
+        target: LAACallTranscriptExport.Target,
+        spokenCommand: String,
+        plan: LAAEmployeeCallPlan,
+        entriesOverride: [VoiceConversationTranscriptEntry]? = nil
+    ) async -> String? {
+        if target == .allStaff {
+            if plan.isIsolatedUncensoredCall {
+                return "この通話からはAll Staffへ書き出せません、社長。"
+            }
+            // Let the staff member's Hermes turn post cleanly via `laa_all_staff`.
+            return nil
+        }
+        let rawEntries = entriesOverride ?? (localLiveControllerCreated ? localLiveController.transcript : [])
+        let entries = LAACallTranscriptExport.exportableEntries(from: rawEntries, excludingCommand: spokenCommand)
+        guard !entries.isEmpty else {
+            return LAACallTranscriptExport.confirmationLine(target: .originChat, exportedCount: 0)
+        }
+        let staffName = LAAStaff(profile: plan.profile)?.name ?? plan.profile
+        let exportText = LAACallTranscriptExport.formatExportPrompt(entries: entries, staffName: staffName)
+        do {
+            let client = try await clientForVoiceRequest()
+            let originID: String
+            if let origin = laaLocalLiveOriginChat {
+                if isOpenChat(origin), let activeID = activeSessionId, !activeID.isEmpty {
+                    originID = activeID
+                } else {
+                    originID = try await liveVoiceThreadRuntime(origin)
+                }
+            } else if let activeID = activeSessionId, !activeID.isEmpty,
+                      Self.profilesMatch(conversationIdentityProfile, plan.profile) {
+                originID = activeID
+            } else {
+                let createProfile = profilesMatch(plan.profile, activeProfile) ? nil : plan.profile
+                let created = try await client.createSession(inProfile: createProfile, hidden: false, title: "通話メモ｜\(staffName)")
+                originID = created.sessionId
+            }
+            _ = try await client.sendPrompt(originID, text: exportText, surface: nil, voiceTurn: false)
+            return LAACallTranscriptExport.confirmationLine(target: .originChat, exportedCount: entries.count)
+        } catch {
+            return "チャットへの書き出しに失敗しました。もう一度お試しください、社長。"
+        }
+    }
+
+    /// Test helper to configure the originating visible chat for background-only Local Live tests.
+    func setLAALocalLiveOriginChatForTesting(_ target: VoiceThreadTarget?, seed: String? = nil) {
+        laaLocalLiveOriginChat = target
+        laaLocalLivePendingContextSeed = seed
+    }
+    #endif
 
     /// A Local Live call's turns, run as Hermes turns in the call's chat.
     lazy var localLiveTurns: LocalLiveTurnRunner = LocalLiveTurnRunner(backend: LocalLiveTurnRunner.Backend(
@@ -5350,20 +5429,31 @@ final class AppState: ObservableObject {
                                                     profile: self.effectiveVoiceThreadProfile(own))
                 }
             }
-            // A call from Home or Siri has no chat: its first turn makes one,
-            // and the rest of the call goes on there. Isolated uncensored Monet
+            // A call from Home, Siri, or an LAA background-only Local Live staff
+            // call creates a dedicated hidden background session so live voice
+            // turns never spam the visible chat UI. Isolated uncensored Monet
             // always creates its session strictly in `laa-monet-uncensored`.
             #if LAA_BUILD
-            let callProfile = isolatedPlan?.profile ?? self.activeVoiceCallProfile
+            let callProfile = isolatedPlan?.profile ?? self.laaStaffCallPlan?.profile ?? self.activeVoiceCallProfile
             let createProfile: String? = {
                 if let isolatedPlan { return isolatedPlan.profile }
                 return self.profilesMatch(callProfile, self.activeProfile) ? nil : callProfile
             }()
+            let hideBackgroundSession = self.laaStaffCallPlan != nil
+            let hiddenTitle: String? = self.laaStaffCallPlan.map { plan in
+                let name = LAAStaff(profile: plan.profile)?.name ?? plan.profile
+                return "通話（裏側）｜\(name)"
+            }
+            let created = try await client.createSession(
+                inProfile: createProfile,
+                hidden: hideBackgroundSession,
+                title: hiddenTitle
+            )
             #else
             let callProfile = self.activeVoiceCallProfile
             let createProfile: String? = self.profilesMatch(callProfile, self.activeProfile) ? nil : callProfile
-            #endif
             let created = try await client.createSession(inProfile: createProfile)
+            #endif
             self.localLiveOwnChat = VoiceThreadTarget(
                 runtimeSessionID: created.sessionId,
                 storedSessionID: created.storedSessionId,
@@ -5421,13 +5511,25 @@ final class AppState: ObservableObject {
                 throw VoiceAudioError.unavailable(self.callRefusalMessageForOpenChat()
                     ?? AppLocalization.string("Hermes could not send this to the chat."))
             }
+            #if LAA_BUILD
+            let promptText: String
+            if let seed = self.laaLocalLivePendingContextSeed, !seed.isEmpty,
+               self.localLiveOwnChat?.runtimeSessionID == chat.runtimeID {
+                self.laaLocalLivePendingContextSeed = nil
+                promptText = text + seed
+            } else {
+                promptText = text
+            }
+            #else
+            let promptText = text
+            #endif
             self.reportLocalLiveSurface(runtimeSessionID: chat.runtimeID, text: text)
             let outcome = try await self.sendCallPromptTakingOver(
                 runtimeID: chat.runtimeID, otherSessionIDs: [], profile: chat.profile,
                 stillWanted: self.localLiveTurns.currentTurnCheck()
             ) {
                 LiveCallTrace.shared.mark(.promptSubmitted)
-                return try await client.sendPrompt(chat.runtimeID, text: text, surface: AppState.spokenPromptSurface, voiceTurn: true)
+                return try await client.sendPrompt(chat.runtimeID, text: promptText, surface: AppState.spokenPromptSurface, voiceTurn: true)
             }
             switch outcome {
             case .accepted:
@@ -5462,6 +5564,26 @@ final class AppState: ObservableObject {
         respondToClarify: { [weak self] clarify, questionID, answer in
             guard let self else { return nil }
             return try? await self.respondToClarifyByVoice(clarify, questionID: questionID, answer: answer)
+        },
+        interrupt: { [weak self] runtimeID, _ in
+            guard let self, let client = try? await self.clientForVoiceRequest() else { return false }
+            do {
+                try await client.cancel(runtimeID, holdsGroupStock: false)
+                return true
+            } catch {
+                return false
+            }
+        },
+        handleLocalCommand: { [weak self] text in
+            #if LAA_BUILD
+            guard let self, let plan = self.laaStaffCallPlan,
+                  let target = LAACallTranscriptExport.exportTarget(for: text) else {
+                return nil
+            }
+            return await self.laaExportLocalLiveTranscript(target: target, spokenCommand: text, plan: plan)
+            #else
+            return nil
+            #endif
         }
     ))
 
@@ -5646,8 +5768,11 @@ final class AppState: ObservableObject {
                 self?.cancelInvalidLiveVoiceStart(.localLive, id: scheduled)
             })
             // A new call is attached to the chat it was started from; a
-            // running one keeps what it had. Isolated uncensored Monet only
-            // attaches a thread that strictly belongs to `laa-monet-uncensored`.
+            // running one keeps what it had. For LAA Local Live staff calls,
+            // live voice transcription and turns stay strictly in a hidden
+            // background session so the visible chat UI is never spammed; the
+            // originating chat is remembered only for read-only context seeding
+            // and explicit owner export commands (e.g. "チャットに書き出して").
             #if LAA_BUILD
             let attachedThread: VoiceThreadTarget? = {
                 guard let plan = laaStaffCallPlan, plan.isIsolatedUncensoredCall else { return thread }
@@ -5663,7 +5788,15 @@ final class AppState: ObservableObject {
                     profile: plan.profile
                 )
             }()
-            voiceBackgroundJobSupervisor.attachLiveThread(attachedThread)
+            if let plan = laaStaffCallPlan {
+                laaLocalLiveOriginChat = attachedThread
+                laaLocalLivePendingContextSeed = laaBuildLocalLiveBackgroundSeed(from: attachedThread, plan: plan)
+                voiceBackgroundJobSupervisor.attachLiveThread(nil)
+            } else {
+                laaLocalLiveOriginChat = nil
+                laaLocalLivePendingContextSeed = nil
+                voiceBackgroundJobSupervisor.attachLiveThread(attachedThread)
+            }
             #else
             voiceBackgroundJobSupervisor.attachLiveThread(thread)
             #endif
@@ -5746,6 +5879,10 @@ final class AppState: ObservableObject {
             localLiveTurns.reset()
         }
         localLiveOwnChat = nil
+        #if LAA_BUILD
+        laaLocalLiveOriginChat = nil
+        laaLocalLivePendingContextSeed = nil
+        #endif
         showLocalLiveSheet = false
         if minimisedLiveVoice == .localLive { minimisedLiveVoice = nil }
         voiceBackgroundJobSupervisor.detachLiveThread()
@@ -9343,6 +9480,15 @@ final class AppState: ObservableObject {
         // Read now, so "call me when it's done" knows whether Hermes can.
         if supportsHermesCalls { Task { await refreshHermesCallsStatus() } }
         let profile = activeVoiceCallProfile
+        #if LAA_BUILD
+        // Local Live staff calls keep transcripts strictly in background memory and
+        // never auto-write transcript cards into chat; export happens only on explicit
+        // owner voice command ("チャットに書き出して").
+        if engine == .localLive, laaStaffCallPlan != nil {
+            lastChatCall = nil
+            return
+        }
+        #endif
         let saveCall = loadVoiceProfilePreferences(profile: profile).saveVoiceCalls ?? true
         guard saveCall else {
             lastChatCall = nil

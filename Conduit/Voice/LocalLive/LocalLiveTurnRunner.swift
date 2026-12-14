@@ -91,6 +91,12 @@ final class LocalLiveTurnRunner {
         /// Hermes didn't take it.
         var respondToClarify: @MainActor (_ clarify: ClarifyActivity, _ questionID: String?, _ answer: String?) async -> ClarifyActivity?
             = { _, _, _ in nil }
+        /// Immediately interrupts an in-flight Hermes spoken reply on barge-in
+        /// so the owner's new instruction starts cleanly without waiting behind stale speech.
+        var interrupt: (@MainActor (_ runtimeID: String, _ profile: String?) async -> Bool)? = nil
+        /// Handles deterministic local voice commands (e.g. explicit chat transcript export)
+        /// directly and returns the spoken confirmation line, or nil to continue to Hermes.
+        var handleLocalCommand: (@MainActor (_ text: String) async -> String?)? = nil
     }
 
     var onDelta: (@MainActor (_ turnID: String, _ text: String) -> Void)?
@@ -167,6 +173,9 @@ final class LocalLiveTurnRunner {
     /// What the open turn said so far ends a line (or nothing was said).
     private var endedLine = true
     private var task: Task<Void, Never>?
+    /// In-flight barge-in interrupt sent to Hermes so the next spoken instruction
+    /// starts on a clean idle turn instead of racing the stale reply.
+    private var bargeInInterruptTask: Task<Void, Never>?
     /// Bumped by every new turn and reset, so older work stops at its next step.
     private var generation = 0
 
@@ -239,6 +248,20 @@ final class LocalLiveTurnRunner {
 
     func cancel(turnID: String) {
         guard turn?.id == turnID else { return }
+        // True barge-in: if Hermes is still generating the superseded spoken reply,
+        // abort it right away so the owner's incoming instruction runs immediately.
+        if let active = reply, !active.waitsForStart, !active.correcting,
+           let interrupt = backend.interrupt {
+            reply = nil
+            graceTask?.cancel()
+            graceTask = nil
+            bargeInInterruptTask?.cancel()
+            let runtimeID = active.runtimeID
+            let profile = active.profile
+            bargeInInterruptTask = Task { @MainActor in
+                _ = await interrupt(runtimeID, profile)
+            }
+        }
         dropTurn()
     }
 
@@ -254,6 +277,8 @@ final class LocalLiveTurnRunner {
         generation += 1
         task?.cancel()
         task = nil
+        bargeInInterruptTask?.cancel()
+        bargeInInterruptTask = nil
         dropTurn()
         reply = nil
         graceTask?.cancel()
@@ -265,6 +290,12 @@ final class LocalLiveTurnRunner {
     }
 
     private func run(turnID: String, text: String, generation: Int) async {
+        // Wait briefly for an active barge-in session.interrupt to settle so the
+        // owner's new instruction launches cleanly instead of colliding with stale generation.
+        if let pendingInterrupt = bargeInInterruptTask {
+            await pendingInterrupt.value
+            if bargeInInterruptTask == pendingInterrupt { bargeInInterruptTask = nil }
+        }
         // A newer turn came while this one waited: the plugin let it go.
         guard generation == self.generation else { return }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -272,6 +303,12 @@ final class LocalLiveTurnRunner {
             finish(turnID)
             return
         }
+        if let localReply = await backend.handleLocalCommand?(words) {
+            guard generation == self.generation else { return }
+            say(localReply, to: turnID, generation: generation)
+            return
+        }
+        guard generation == self.generation else { return }
         // A yes or no to the approval the reply is paused on: Hermes takes
         // it and the reply goes on to answer this turn.
         if let approval = reply?.waitingApproval {

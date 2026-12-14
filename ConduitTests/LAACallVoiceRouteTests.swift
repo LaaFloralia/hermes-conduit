@@ -669,6 +669,131 @@ final class LAACallVoiceRouteTests: XCTestCase {
         return socket.requests.filter { $0["method"] as? String == method }[occurrence - 1]
     }
 
+    func testLocalLiveBackgroundOnlySessionCreatesHiddenRowAndExportsOnlyOnExplicitCommand() async throws {
+        let suite = "LAACallVoiceRouteTests.bgOnly.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let (client, socket) = try await connect(profile: "laa-monet", capabilities: ["laa_voice_prepare": true])
+        defer { client.disconnect() }
+
+        let app = makeAppState(defaults: defaults, client: client, profile: "laa-monet", sessionID: "sess-visible")
+        app.laaStaffCallPlan = LAAEmployeeCallPlan.make(profile: "laa-monet", engine: .localLive, savedVoice: nil)
+        app.setLAALocalLiveOriginChatForTesting(
+            VoiceThreadTarget(runtimeSessionID: "sess-visible", storedSessionID: "stored-visible", title: "Monet", profile: "laa-monet"),
+            seed: "\n\n<laa_call_chat>\n社長: 前の話題\n</laa_call_chat>"
+        )
+        // Live thread is nil in background-only staff calls (no open-chat composer writes).
+        app.voiceBackgroundJobSupervisor.attachLiveThread(nil)
+
+        // Responder for hidden session.create + prompt.submit
+        let responder = Task { @MainActor in
+            var answered = Set<Int>()
+            while !Task.isCancelled {
+                for req in socket.requests {
+                    guard let id = req["id"] as? Int, !answered.contains(id),
+                          let method = req["method"] as? String else { continue }
+                    switch method {
+                    case "session.create":
+                        answered.insert(id)
+                        try? socket.reply(req, ["session_id": "sess-bg-hidden", "stored_session_id": "stored-bg-hidden", "profile": "laa-monet"])
+                    case "session.active_list":
+                        answered.insert(id)
+                        try? socket.reply(req, ["sessions": [["id": "sess-bg-hidden", "session_key": "stored-bg-hidden", "status": "idle"]]])
+                    case "prompt.submit":
+                        answered.insert(id)
+                        try? socket.reply(req, ["status": "streaming"])
+                    default:
+                        continue
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        defer { responder.cancel() }
+
+        app.localLiveTurns.start(turnID: "bg-t1", text: "今日の予定を教えて")
+        let createReq = try await waitForRequest("session.create", socket, occurrence: 1)
+        let createParams = try XCTUnwrap(createReq["params"] as? [String: Any])
+        XCTAssertEqual(createParams["hidden"] as? Bool, true)
+
+        let bgSubmit = try await waitForRequest("prompt.submit", socket, occurrence: 1)
+        let bgParams = try XCTUnwrap(bgSubmit["params"] as? [String: Any])
+        XCTAssertEqual(bgParams["session_id"] as? String, "sess-bg-hidden")
+        XCTAssertEqual(bgParams["voice_turn"] as? Bool, true)
+        XCTAssertTrue((bgParams["text"] as? String ?? "").contains("前の話題"))
+        // Visible chat must NOT receive live call turns.
+        XCTAssertNotEqual(bgParams["session_id"] as? String, "sess-visible")
+        app.localLiveTurns.observe(.messageComplete(sessionId: "sess-bg-hidden", messageId: "m1", content: "午後に1件です。", reasoning: nil))
+
+        // Passive mention of chat does NOT trigger export.
+        XCTAssertNil(LAACallTranscriptExport.exportTarget(for: "チャットを確認して"))
+        XCTAssertEqual(LAACallTranscriptExport.exportTarget(for: "チャットに書き出して"), .originChat)
+        XCTAssertEqual(LAACallTranscriptExport.exportTarget(for: "All Staffに書き出して"), .allStaff)
+
+        // Explicit export command writes cleanly to the originating visible chat.
+        let confirmation = await app.laaExportLocalLiveTranscript(
+            target: .originChat,
+            spokenCommand: "チャットに書き出して",
+            plan: try XCTUnwrap(app.laaStaffCallPlan),
+            entriesOverride: [
+                VoiceConversationTranscriptEntry(speaker: .user, text: "今日の予定を教えて"),
+                VoiceConversationTranscriptEntry(speaker: .assistant, text: "午後に1件です。"),
+                VoiceConversationTranscriptEntry(speaker: .user, text: "チャットに書き出して")
+            ]
+        )
+        XCTAssertEqual(confirmation, LAACallTranscriptExport.confirmationLine(target: .originChat, exportedCount: 2))
+        let exportSubmit = try await waitForRequest("prompt.submit", socket, occurrence: 2)
+        let exportParams = try XCTUnwrap(exportSubmit["params"] as? [String: Any])
+        XCTAssertEqual(exportParams["session_id"] as? String, "sess-visible")
+        let exportedBody = exportParams["text"] as? String ?? ""
+        XCTAssertTrue(exportedBody.contains("今日の予定を教えて"))
+        XCTAssertTrue(exportedBody.contains("午後に1件です。"))
+        XCTAssertFalse(exportedBody.contains("社長: チャットに書き出して"))
+
+        // Isolated uncensored Monet fails closed on All Staff export.
+        let uncensoredPlan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: .localLive, savedVoice: nil))
+        let blocked = await app.laaExportLocalLiveTranscript(
+            target: .allStaff,
+            spokenCommand: "All Staffに書き出して",
+            plan: uncensoredPlan,
+            entriesOverride: [VoiceConversationTranscriptEntry(speaker: .user, text: "秘密の話")]
+        )
+        XCTAssertTrue(blocked?.contains("All Staffへ書き出せません") == true)
+    }
+
+    func testBargeInCancelInterruptsRunningHermesTurnAndAllowsImmediateNextTurn() async throws {
+        var interruptedRuntimeIDs: [String] = []
+        var submittedTexts: [String] = []
+        let runner = LocalLiveTurnRunner(backend: LocalLiveTurnRunner.Backend(
+            resolveChat: { LocalLiveTurnRunner.Chat(runtimeID: "rt-1", profile: "laa-monet", isRunning: false) },
+            isBusy: { _ in false },
+            submit: { chat, text in
+                submittedTexts.append(text)
+                return .started(runtimeID: chat.runtimeID)
+            },
+            redirect: { _, _ in .notRunning },
+            interrupt: { runtimeID, _ in
+                interruptedRuntimeIDs.append(runtimeID)
+                return true
+            }
+        ))
+
+        runner.start(turnID: "turn-1", text: "長い説明をお願い")
+        try await wait { submittedTexts.count == 1 }
+        // Owner interrupts mid-AI-speech.
+        runner.cancel(turnID: "turn-1")
+        runner.start(turnID: "turn-2", text: "やっぱ短く結論だけ")
+        try await wait { submittedTexts.count == 2 }
+        XCTAssertEqual(interruptedRuntimeIDs, ["rt-1"])
+        XCTAssertEqual(submittedTexts, ["長い説明をお願い", "やっぱ短く結論だけ"])
+    }
+
+    func testFallbackEngineConfigPrefersLocalLiveFirst() {
+        XCTAssertEqual(LAAStaffCallEngineConfig.fallback.order.first, .localLive)
+        XCTAssertEqual(LAAStaffCallEngineConfig.fallback.candidates, [.localLive])
+    }
+
     private func wait(_ condition: () -> Bool) async throws {
         for _ in 0..<500 {
             if condition() { return }

@@ -321,4 +321,92 @@ extension AppState {
         }, request: request)
     }
 }
+
+/// Explicit on-demand export of a background-only Local Live call transcript to chat.
+/// Live call transcripts stay hidden in the background unless the owner explicitly
+/// asks to write them out (e.g. "チャットに書き出して").
+enum LAACallTranscriptExport {
+    enum Target: Equatable {
+        case originChat
+        case allStaff
+    }
+
+    private static let exportVerbs = [
+        "書き出して", "書き出し", "書いて", "出して", "まとめて",
+        "残して", "保存して", "出力して", "貼って", "記録して",
+        "write to chat", "export to chat", "save to chat", "post to chat"
+    ]
+
+    private static let allStaffMarkers = [
+        "all staff", "allstaff", "オールスタッフ", "全員チャット", "全体チャット"
+    ]
+
+    private static let originChatMarkers = [
+        "チャット", "トーク", "画面に", "文字起こし", "通話内容", "会話ログ", "会話内容", "chat"
+    ]
+
+    /// Returns an export target only when the spoken utterance explicitly commands
+    /// writing/exporting the call transcript to chat (never on passive mentions).
+    static func exportTarget(for spokenText: String) -> Target? {
+        let trimmed = spokenText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 120 else { return nil }
+        let lowered = trimmed.lowercased()
+        let hasVerb = exportVerbs.contains { lowered.contains($0) }
+        guard hasVerb else { return nil }
+        if allStaffMarkers.contains(where: { lowered.contains($0) }) {
+            return .allStaff
+        }
+        if originChatMarkers.contains(where: { lowered.contains($0) }) {
+            return .originChat
+        }
+        return nil
+    }
+
+    /// Formats background call entries into a clean chat write-out record, excluding
+    /// the triggering export command itself if it is the trailing user entry.
+    static func exportableEntries(
+        from entries: [VoiceConversationTranscriptEntry],
+        excludingCommand spokenCommand: String
+    ) -> [VoiceConversationTranscriptEntry] {
+        let command = spokenCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        var cleaned = entries.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if let last = cleaned.last, last.speaker == .user,
+           last.text.trimmingCharacters(in: .whitespacesAndNewlines) == command {
+            cleaned.removeLast()
+        }
+        return cleaned
+    }
+
+    static func formatExportPrompt(
+        entries: [VoiceConversationTranscriptEntry],
+        staffName: String,
+        maxCharacters: Int = 6_000
+    ) -> String {
+        var lines: [String] = []
+        var total = 0
+        for entry in entries {
+            let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let speaker = entry.speaker == .user ? "社長" : staffName
+            let line = "\(speaker): \(text)"
+            if total + line.count > maxCharacters, !lines.isEmpty { break }
+            lines.append(line)
+            total += line.count + 1
+        }
+        let body = lines.joined(separator: "\n")
+        return "[通話内容の書き出し（\(staffName)）]\n以下は社長の指示で書き出した通話の文字起こし記録です。ツールは実行せず、内容を受け取って簡潔に要点だけ整理して記録してください。\n\n\(body)"
+    }
+
+    static func confirmationLine(target: Target, exportedCount: Int) -> String {
+        guard exportedCount > 0 else {
+            return "まだ書き出す会話内容がありません、社長。"
+        }
+        switch target {
+        case .originChat:
+            return "承知しました、社長。ここまでの通話内容をチャットに書き出しました。"
+        case .allStaff:
+            return "承知しました、社長。ここまでの通話内容をAll Staffに書き出しました。"
+        }
+    }
+}
 #endif

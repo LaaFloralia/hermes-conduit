@@ -2842,11 +2842,26 @@ final class HermesClient: ObservableObject {
 
     /// `inProfile` creates the session in another profile on the same
     /// gateway (a voice job addressed to a bot); nil uses the client's own.
-    func createSession(model: String? = nil, provider: String? = nil, reasoningEffort: String? = nil, fast: Bool? = nil, cwd: String? = nil, inProfile: String? = nil) async throws -> (sessionId: String, storedSessionId: String?, profile: String?) {
+    func createSession(
+        model: String? = nil,
+        provider: String? = nil,
+        reasoningEffort: String? = nil,
+        fast: Bool? = nil,
+        cwd: String? = nil,
+        inProfile: String? = nil,
+        hidden: Bool = false,
+        title: String? = nil
+    ) async throws -> (sessionId: String, storedSessionId: String?, profile: String?) {
         var params: [String: Any] = [
             "cols": 96,
             "source": "desktop"
         ]
+        if hidden {
+            params["hidden"] = true
+        }
+        if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            params["title"] = title
+        }
         // Keep this explicit instead of relying solely on the generic RPC
         // scope. Hermes Desktop does the same: a global gateway can otherwise
         // create an unscoped session in its launch/default profile.

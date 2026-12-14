@@ -109,7 +109,7 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
     /// Before the Mac has answered once: Local Live, which needs nothing
     /// outside the Mac; Gemini Live waits for the contract and the key.
     static let fallback = LAAStaffCallEngineConfig(
-        order: [.geminiLive, .localLive],
+        order: [.localLive, .geminiLive],
         engines: [
             LAAStaffCallEngineName.localLive.rawValue: Switch(enabled: true),
             LAAStaffCallEngineName.geminiLive.rawValue: Switch(
