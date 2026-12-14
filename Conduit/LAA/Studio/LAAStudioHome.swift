@@ -91,6 +91,7 @@ struct LAAStudioHomeView: View {
     @State private var reviewChecks: [String: Date] = [:]
     @Binding var section: Section
     @State private var detail: Detail?
+    @State private var userClearedDetail = false
     @State private var pendingSectionDetail: Detail?
     @State private var hasLoadedLiveSnapshot = false
     @State private var libraryPage: Library?
@@ -151,15 +152,25 @@ struct LAAStudioHomeView: View {
         !hasSnapshot || hasError || userInitiated
     }
 
-    nonisolated static func macCommands(available: Bool, loading: Bool, supportsAtelier: Bool = false,
-                                        focusPrompt: @escaping () -> Void = {},
-                                        reload: @escaping () -> Void) -> LAAMacSectionCommands {
-        LAAMacSectionCommands(
-            newTitle: supportsAtelier ? "New Atelier Prompt" : LAACopy.Studio.newRequest,
-            canCreate: available && supportsAtelier,
-            create: focusPrompt,
+    nonisolated static func macCommands(
+        available: Bool,
+        loading: Bool,
+        supportsAtelier: Bool = false,
+        section: Section = .atelier,
+        modalPresented: Bool = false,
+        focusPrompt: @escaping () -> Void = {},
+        createWork: (() -> Void)? = nil,
+        reload: @escaping () -> Void
+    ) -> LAAMacSectionCommands {
+        let isWorks = section == .works
+        let newTitle = isWorks || !supportsAtelier ? LAACopy.Studio.newRequest : "New Atelier Prompt"
+        let canCreate = available && !modalPresented && (isWorks || supportsAtelier)
+        return LAAMacSectionCommands(
+            newTitle: newTitle,
+            canCreate: canCreate,
+            create: isWorks ? (createWork ?? focusPrompt) : focusPrompt,
             canSearch: false,
-            canReload: available && !loading,
+            canReload: available && !loading && !modalPresented,
             reload: reload
         )
     }
@@ -209,6 +220,14 @@ struct LAAStudioHomeView: View {
                     NavigationStack { desktopDetail }
                         .id(detail)
                 }
+                .onKeyPress(.escape) {
+                    guard LAAStudioDesktopNavigation.handlesOuterEscape(section: section, detail: detail) else {
+                        return .ignored
+                    }
+                    userClearedDetail = true
+                    detail = nil
+                    return .handled
+                }
             } else { column.laaTabBarClearance(tabBarVisible) }
         }
         .background(LAAColor.background.ignoresSafeArea())
@@ -237,6 +256,7 @@ struct LAAStudioHomeView: View {
         }
         .onChange(of: section) { _, item in
             promptFocused = false
+            userClearedDetail = false
             if let pending = pendingSectionDetail {
                 detail = pending
                 pendingSectionDetail = nil
@@ -265,14 +285,28 @@ struct LAAStudioHomeView: View {
             Task { await load(refreshReviews: true) }
         }
         .refreshable { await load(refreshReviews: true, userInitiated: true) }
-        .laaMacSectionCommands(Self.macCommands(available: canDisplay, loading: loading,
-                                               supportsAtelier: snapshot?.supportsAtelier == true, focusPrompt: focusPrompt) {
+        .laaMacSectionCommands(Self.macCommands(
+            available: canDisplay,
+            loading: loading,
+            supportsAtelier: snapshot?.supportsAtelier == true,
+            section: section,
+            modalPresented: pairing || preview != nil || retryJob != nil || confirmDiscardReceipt,
+            focusPrompt: focusPrompt,
+            createWork: { openDetail(.create) }
+        ) {
             Task { await load(refreshReviews: true, userInitiated: true) }
         }, enabled: Self.publishesMacCommands(for: section))
         .onChange(of: latest?.id, initial: true) { previous, id in
-            if section == .atelier && (detail == nil && previous == nil || detail == previous.map(Detail.piece)) {
-                detail = id.map(Detail.piece)
-                if desktop, id != nil, !promptFocused { recentFocused = true }
+            let reconciled = LAAStudioDesktopNavigation.reconcileAtelierLatest(
+                section: section,
+                currentDetail: detail,
+                previousLatestID: previous,
+                latestID: id,
+                userCleared: userClearedDetail
+            )
+            if reconciled != detail {
+                detail = reconciled
+                if desktop, id != nil, reconciled != nil, !promptFocused { recentFocused = true }
             }
         }
         .onChange(of: authorization, initial: true) { _, key in updatePresentation(key) }
@@ -385,6 +419,7 @@ struct LAAStudioHomeView: View {
         }.value
         guard !Task.isCancelled, canDisplay, key == galleryKey else { return }
         (cachedPieces, piecesByID, sourceWorks) = result
+        reconcileDetail(pieceIDs: Set(piecesByID.keys))
     }
 
     private var column: some View {
@@ -729,14 +764,20 @@ struct LAAStudioHomeView: View {
 
     private var recentList: some View {
         let items = Self.atelierRecentItems(cachedPieces)
+        let ids = items.map(\.id)
         return VStack(alignment: .leading, spacing: 0) {
             if !items.isEmpty {
                 LAASectionHeader("Recent").padding(.bottom, LAASpacing.x1)
                 LazyVStack(spacing: 0) {
                     ForEach(items) { item in
                         LAAAtelierRecentRow(item: item, selected: desktop && detail == .piece(item.id)) {
-                            if desktop { detail = .piece(item.id); recentFocused = true }
-                            else { preview = item }
+                            if desktop {
+                                userClearedDetail = false
+                                detail = .piece(item.id)
+                                recentFocused = true
+                            } else {
+                                preview = item
+                            }
                         }
                     }
                 }
@@ -746,21 +787,30 @@ struct LAAStudioHomeView: View {
         .focusable()
         .focusEffectDisabled()
         .focused($recentFocused)
-        .onKeyPress(.upArrow) { move(-1, in: items) }
-        .onKeyPress(.downArrow) { move(1, in: items) }
+        .onKeyPress(.upArrow) { move(-1, in: ids) }
+        .onKeyPress(.downArrow) { move(1, in: ids) }
+        .onKeyPress(.return) {
+            guard let first = LAAStudioDesktopNavigation.returnAtelierPiece(currentID: selectedPiece?.id, in: ids) else {
+                return .ignored
+            }
+            userClearedDetail = false
+            detail = .piece(first)
+            return .handled
+        }
         .onKeyPress(.space) {
             guard let selectedPiece else { return .ignored }
             preview = selectedPiece
             return .handled
         }
-        .onKeyPress(.escape) { detail = nil; return .handled }
         #endif
     }
 
-    private func move(_ offset: Int, in items: [LAAAtelierWorkItem]) -> KeyPress.Result {
-        guard !items.isEmpty else { return .ignored }
-        let next = selectedPiece.flatMap { piece in items.firstIndex { $0.id == piece.id } }.map { $0 + offset } ?? 0
-        detail = .piece(items[min(max(next, 0), items.count - 1)].id)
+    private func move(_ offset: Int, in ids: [String]) -> KeyPress.Result {
+        guard let next = LAAStudioDesktopNavigation.stepAtelierPiece(currentID: selectedPiece?.id, in: ids, delta: offset) else {
+            return .ignored
+        }
+        userClearedDetail = false
+        detail = .piece(next)
         return .handled
     }
 
@@ -786,12 +836,21 @@ struct LAAStudioHomeView: View {
 
     private func openDetail(_ item: Detail) {
         guard canDisplay else { return }
-        if desktop { detail = item } else { phoneDetail = item }
+        if desktop {
+            userClearedDetail = false
+            detail = item
+        } else {
+            phoneDetail = item
+        }
     }
 
     private func open(_ item: Library) {
-        if desktop { detail = .library(item) }
-        else { libraryPage = item }
+        if desktop {
+            userClearedDetail = false
+            detail = .library(item)
+        } else {
+            libraryPage = item
+        }
     }
 
     @ViewBuilder private func libraryDetail(_ item: Library) -> some View {
@@ -817,12 +876,51 @@ struct LAAStudioHomeView: View {
         }
     }
 
+    private func canRender(_ detail: Detail) -> Bool {
+        guard canDisplay, let snapshot else { return false }
+        switch detail {
+        case .piece(let id):
+            return (desktop && section == .atelier && atelierGenerating && id == latest?.id) || piecesByID[id] != nil
+        case .work(let id):
+            return snapshot.projects.contains { $0.id == id }
+        case .request(let id):
+            return atelier.localRecords[id] != nil || snapshot.requests.contains { $0.id == id } || submitted?.id == id
+        case .create, .rules, .library:
+            return true
+        }
+    }
+
     @ViewBuilder private var desktopDetail: some View {
-        if let detail { renderDetail(detail) }
-        else if section == .drive {
+        if let detail, canRender(detail) {
+            renderDetail(detail)
+        } else if section == .drive {
             driveDesktopDetail()
-        } else if canDisplay, section == .atelier, latest != nil {
-            LAAMacEmptyDetail(symbol: "photo", title: "Preview")
+        } else if canDisplay {
+            emptyDesktopDetail
+        }
+    }
+
+    @ViewBuilder private var emptyDesktopDetail: some View {
+        switch section {
+        case .works:
+            LAAMacEmptyDetail(
+                symbol: "square.grid.2x2",
+                title: "作品を選んでください。",
+                message: "左の一覧から作品または制作依頼を選ぶと、ここに詳細を表示します。"
+            )
+            .accessibilityIdentifier("laa.studio.works.emptyDetail")
+        case .atelier:
+            if latest != nil {
+                LAAMacEmptyDetail(symbol: "photo", title: "Preview")
+            } else {
+                LAAMacEmptyDetail(
+                    symbol: "sparkles",
+                    title: "Atelier",
+                    message: "左の入力欄から制作を始めると、ここにプレビューを表示します。"
+                )
+            }
+        case .drive:
+            driveDesktopDetail()
         }
     }
 
@@ -860,6 +958,7 @@ struct LAAStudioHomeView: View {
     private func switchTo(_ item: Section) {
         guard section != item else { return }
         promptFocused = false
+        userClearedDetail = false
         section = item
         detail = item == .atelier ? latest.map { .piece($0.id) } : nil
         if desktop && item == .atelier { recentFocused = true }
@@ -876,11 +975,29 @@ struct LAAStudioHomeView: View {
     private func clearDisplay() {
         snapshot = nil; snapshotETag = nil; submitted = nil; snapshotRevision += 1
         hasLoadedLiveSnapshot = false
+        userClearedDetail = false
         pendingSectionDetail = nil
         cachedPieces = []; sourceWorks = []; piecesByID = [:]; reviewed = [:]; reviewChecks = [:]
         detail = nil; phoneDetail = nil; libraryPage = nil; preview = nil; retryJob = nil
         dismissedJobIDs = []
         confirmDiscardReceipt = false; promptFocused = false; recentFocused = false
+    }
+
+    private func reconcileDetail(pieceIDs: Set<String>? = nil) {
+        guard desktop, let snapshot else { return }
+        let projectIDs = Set(snapshot.projects.map(\.id))
+        var requestIDs = Set(snapshot.requests.map(\.id))
+        requestIDs.formUnion(atelier.localRecords.keys)
+        if let submitted { requestIDs.insert(submitted.id) }
+        let next = LAAStudioDesktopNavigation.reconcileLiveDetail(
+            detail,
+            pieceIDs: pieceIDs,
+            projectIDs: projectIDs,
+            requestIDs: requestIDs
+        )
+        if next != detail {
+            detail = next
+        }
     }
 
     static func resolveStudioTarget(
@@ -904,6 +1021,7 @@ struct LAAStudioHomeView: View {
         if let target = Self.resolveStudioTarget(id, snapshot: snapshot, localRecords: atelier.localRecords) {
             searchRouter.pendingStudioID = nil
             if desktop {
+                userClearedDetail = false
                 if section != .works {
                     pendingSectionDetail = target
                     section = .works
@@ -923,6 +1041,7 @@ struct LAAStudioHomeView: View {
         guard key != presentation else { return }
         if let old = presentation {
             LAAStudioCache.invalidateDisplay(scope: old.scope)
+            LAAStudioThumbnailCache.shared.clear()
             atelier.connect(nil)
         }
         clearDisplay()
@@ -1016,6 +1135,7 @@ struct LAAStudioHomeView: View {
             guard !Task.isCancelled else { return }
             if LAAStudioData.isAuthorizationFailure(error) {
                 LAAStudioCache.invalidateDisplay(scope: authorization.scope)
+                LAAStudioThumbnailCache.shared.clear()
                 clearDisplay()
             } else if LAAStudioData.isTransportInterruption(error) || snapshot != nil {
                 snapshot?.stale = true
@@ -1034,6 +1154,7 @@ struct LAAStudioHomeView: View {
         if !result.sameContent(as: snapshot) {
             if snapshot?.projects != result.projects || snapshot?.requests != result.requests { snapshotRevision += 1 }
             snapshot = result
+            reconcileDetail()
             #if DEBUG
             if LAAStudioData.fixture == nil { LAAStudioCache.saveSnapshot(result, scope: authorization.scope) }
             #else

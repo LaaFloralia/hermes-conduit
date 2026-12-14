@@ -1810,5 +1810,183 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertFalse(LAATodayDayTimelineView.shouldTickTimeline(scenePhase: .inactive, isOnScreen: true, desktop: false))
         XCTAssertFalse(LAATodayDayTimelineView.shouldTickTimeline(scenePhase: .background, isOnScreen: true, desktop: false))
     }
+
+    func testStudioDesktopNavigationCoversWorksAtelierEscapeAndReconciliation() {
+        // Works visual order: pending requests first, then current page projects, deduplicated.
+        let ordered = LAAStudioDesktopNavigation.worksSelections(
+            pendingIDs: ["req-1", "req-1", "req-2"],
+            projectIDs: ["work-a", "work-b", "work-a"]
+        )
+        XCTAssertEqual(ordered, [.request("req-1"), .request("req-2"), .work("work-a"), .work("work-b")])
+
+        // Stepping from nil or off-page selection starts at first (Down) or last (Up), clamps at ends.
+        XCTAssertEqual(LAAStudioDesktopNavigation.stepWorks(current: nil, in: ordered, delta: 1), .request("req-1"))
+        XCTAssertEqual(LAAStudioDesktopNavigation.stepWorks(current: nil, in: ordered, delta: -1), .work("work-b"))
+        XCTAssertEqual(LAAStudioDesktopNavigation.stepWorks(current: .work("other-page"), in: ordered, delta: 1), .request("req-1"))
+        XCTAssertEqual(LAAStudioDesktopNavigation.stepWorks(current: .request("req-2"), in: ordered, delta: 1), .work("work-a"))
+        XCTAssertEqual(LAAStudioDesktopNavigation.stepWorks(current: .request("req-1"), in: ordered, delta: -1), .request("req-1"))
+        XCTAssertEqual(LAAStudioDesktopNavigation.stepWorks(current: .work("work-b"), in: ordered, delta: 1), .work("work-b"))
+        XCTAssertNil(LAAStudioDesktopNavigation.stepWorks(current: nil, in: [], delta: 1))
+
+        // Return opens first row when unselected or off-list, and is a no-op when already on a listed row.
+        XCTAssertEqual(LAAStudioDesktopNavigation.returnWorksSelection(current: nil, in: ordered), .request("req-1"))
+        XCTAssertEqual(LAAStudioDesktopNavigation.returnWorksSelection(current: .work("other-page"), in: ordered), .request("req-1"))
+        XCTAssertNil(LAAStudioDesktopNavigation.returnWorksSelection(current: .work("work-a"), in: ordered))
+        XCTAssertNil(LAAStudioDesktopNavigation.returnWorksSelection(current: nil, in: []))
+
+        // ScrollViewReader target IDs are desktop-only and require membership.
+        XCTAssertEqual(
+            LAAStudioDesktopNavigation.scrollTargetID(desktop: true, selection: .request("req-1"), in: ordered),
+            LAAStudioDesktopNavigation.scrollID(for: .request("req-1"))
+        )
+        XCTAssertEqual(
+            LAAStudioDesktopNavigation.scrollTargetID(desktop: true, selection: .work("work-b"), in: ordered),
+            LAAStudioDesktopNavigation.scrollID(for: .work("work-b"))
+        )
+        XCTAssertNotEqual(
+            LAAStudioDesktopNavigation.scrollID(for: .request("same")),
+            LAAStudioDesktopNavigation.scrollID(for: .work("same"))
+        )
+        XCTAssertNil(LAAStudioDesktopNavigation.scrollTargetID(desktop: false, selection: .work("work-a"), in: ordered))
+        XCTAssertNil(LAAStudioDesktopNavigation.scrollTargetID(desktop: true, selection: .work("missing"), in: ordered))
+
+        // Atelier recent keyboard stepping & Return.
+        let pieces = ["piece-1", "piece-2"]
+        XCTAssertEqual(LAAStudioDesktopNavigation.stepAtelierPiece(currentID: nil, in: pieces, delta: 1), "piece-1")
+        XCTAssertEqual(LAAStudioDesktopNavigation.stepAtelierPiece(currentID: nil, in: pieces, delta: -1), "piece-2")
+        XCTAssertEqual(LAAStudioDesktopNavigation.stepAtelierPiece(currentID: "piece-1", in: pieces, delta: 1), "piece-2")
+        XCTAssertEqual(LAAStudioDesktopNavigation.stepAtelierPiece(currentID: "piece-2", in: pieces, delta: 1), "piece-2")
+        XCTAssertEqual(LAAStudioDesktopNavigation.returnAtelierPiece(currentID: nil, in: pieces), "piece-1")
+        XCTAssertNil(LAAStudioDesktopNavigation.returnAtelierPiece(currentID: "piece-1", in: pieces))
+
+        // Atelier latest auto-selection preserves explicit Escape while following new pieces when open.
+        XCTAssertEqual(
+            LAAStudioDesktopNavigation.reconcileAtelierLatest(
+                section: .atelier, currentDetail: nil, previousLatestID: nil, latestID: "piece-1", userCleared: false
+            ),
+            .piece("piece-1")
+        )
+        XCTAssertNil(
+            LAAStudioDesktopNavigation.reconcileAtelierLatest(
+                section: .atelier, currentDetail: nil, previousLatestID: nil, latestID: "piece-1", userCleared: true
+            )
+        )
+        XCTAssertEqual(
+            LAAStudioDesktopNavigation.reconcileAtelierLatest(
+                section: .atelier, currentDetail: .piece("piece-1"), previousLatestID: "piece-1", latestID: "piece-2", userCleared: false
+            ),
+            .piece("piece-2")
+        )
+        XCTAssertEqual(
+            LAAStudioDesktopNavigation.reconcileAtelierLatest(
+                section: .works, currentDetail: .work("work-a"), previousLatestID: nil, latestID: "piece-1", userCleared: false
+            ),
+            .work("work-a")
+        )
+
+        // Live detail reconciliation clears vanished items without disturbing non-item details.
+        XCTAssertEqual(
+            LAAStudioDesktopNavigation.reconcileLiveDetail(.work("work-a"), pieceIDs: ["p1"], projectIDs: ["work-a"], requestIDs: ["req-1"]),
+            .work("work-a")
+        )
+        XCTAssertNil(
+            LAAStudioDesktopNavigation.reconcileLiveDetail(.work("gone"), pieceIDs: ["p1"], projectIDs: ["work-a"], requestIDs: ["req-1"])
+        )
+        XCTAssertNil(
+            LAAStudioDesktopNavigation.reconcileLiveDetail(.request("gone"), pieceIDs: ["p1"], projectIDs: ["work-a"], requestIDs: ["req-1"])
+        )
+        XCTAssertNil(
+            LAAStudioDesktopNavigation.reconcileLiveDetail(.piece("gone"), pieceIDs: ["p1"], projectIDs: ["work-a"], requestIDs: ["req-1"])
+        )
+        XCTAssertEqual(
+            LAAStudioDesktopNavigation.reconcileLiveDetail(.piece("pending-gallery"), pieceIDs: nil, projectIDs: [], requestIDs: []),
+            .piece("pending-gallery")
+        )
+        XCTAssertEqual(
+            LAAStudioDesktopNavigation.reconcileLiveDetail(.create, pieceIDs: [], projectIDs: [], requestIDs: []),
+            .create
+        )
+        XCTAssertEqual(
+            LAAStudioDesktopNavigation.reconcileLiveDetail(.rules, pieceIDs: [], projectIDs: [], requestIDs: []),
+            .rules
+        )
+
+        // Outer Escape handles Atelier/Works only when detail is non-nil, never intercepting Drive.
+        XCTAssertTrue(LAAStudioDesktopNavigation.handlesOuterEscape(section: .works, detail: .work("work-a")))
+        XCTAssertTrue(LAAStudioDesktopNavigation.handlesOuterEscape(section: .atelier, detail: .piece("p1")))
+        XCTAssertFalse(LAAStudioDesktopNavigation.handlesOuterEscape(section: .works, detail: nil))
+        XCTAssertFalse(LAAStudioDesktopNavigation.handlesOuterEscape(section: .drive, detail: .work("work-a")))
+    }
+
+    func testStudioMacCommandsRouteWorksNewRequestAndGateModals() {
+        var focusedPrompt = 0
+        var createdWork = 0
+        var reloaded = 0
+
+        let works = LAAStudioHomeView.macCommands(
+            available: true,
+            loading: false,
+            supportsAtelier: true,
+            section: .works,
+            modalPresented: false,
+            focusPrompt: { focusedPrompt += 1 },
+            createWork: { createdWork += 1 },
+            reload: { reloaded += 1 }
+        )
+        XCTAssertEqual(works.newTitle, LAACopy.Studio.newRequest)
+        XCTAssertTrue(works.canCreate)
+        XCTAssertTrue(works.canReload)
+        works.create()
+        XCTAssertEqual(createdWork, 1)
+        XCTAssertEqual(focusedPrompt, 0)
+
+        let worksWithoutAtelier = LAAStudioHomeView.macCommands(
+            available: true,
+            loading: false,
+            supportsAtelier: false,
+            section: .works,
+            modalPresented: false,
+            createWork: { createdWork += 1 },
+            reload: {}
+        )
+        XCTAssertTrue(worksWithoutAtelier.canCreate)
+
+        let modalBlocked = LAAStudioHomeView.macCommands(
+            available: true,
+            loading: false,
+            supportsAtelier: true,
+            section: .works,
+            modalPresented: true,
+            focusPrompt: { focusedPrompt += 1 },
+            createWork: { createdWork += 1 },
+            reload: { reloaded += 1 }
+        )
+        XCTAssertFalse(modalBlocked.canCreate)
+        XCTAssertFalse(modalBlocked.canReload)
+    }
+
+    func testStudioThumbnailCacheIsolatesScopeAndRevisionAndClears() {
+        let cache = LAAStudioThumbnailCache(countLimit: 8, totalCostLimit: 4 * 1024 * 1024)
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
+        let imgA = renderer.image { ctx in
+            UIColor(LAAColor.link).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let imgB = renderer.image { ctx in
+            UIColor(LAAColor.surface).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+
+        cache.store(imgA, scope: "scope-1", revision: 1, path: "/api/studio/media/w1/a.png")
+        cache.store(imgB, scope: "scope-2", revision: 1, path: "/api/studio/media/w1/a.png")
+
+        XCTAssertTrue(cache.image(scope: "scope-1", revision: 1, path: "/api/studio/media/w1/a.png") === imgA)
+        XCTAssertTrue(cache.image(scope: "scope-2", revision: 1, path: "/api/studio/media/w1/a.png") === imgB)
+        XCTAssertNil(cache.image(scope: "scope-1", revision: 2, path: "/api/studio/media/w1/a.png"))
+
+        cache.clear()
+        XCTAssertNil(cache.image(scope: "scope-1", revision: 1, path: "/api/studio/media/w1/a.png"))
+        XCTAssertNil(cache.image(scope: "scope-2", revision: 1, path: "/api/studio/media/w1/a.png"))
+    }
 }
 #endif

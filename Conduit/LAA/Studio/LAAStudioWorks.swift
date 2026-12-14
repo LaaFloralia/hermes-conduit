@@ -29,9 +29,11 @@ struct LAAStudioAllWorksView: View {
     var onRules: () -> Void = {}
     var onLibrary: () -> Void = {}
     var onOpenLibraryKind: (String) -> Void = { _ in }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var kind: LAAStudioWorkKind?
     @State private var showReviewOnly = false
     @State private var page = 0
+    @FocusState private var listFocused: Bool
     private let top = "worksTop"
 
     private var reviews: [LAAStudioProject] {
@@ -44,19 +46,28 @@ struct LAAStudioAllWorksView: View {
     }
 
     var body: some View {
+        let pendingRecords = reviewOnly ? [] : pending
         let projects = (reviewOnly || showReviewOnly) ? reviews : snapshot.projects
         let works = LAAStudioWorksPage(projects: projects, kind: kind, requestedPage: page)
         let kinds = LAAStudioWorkGroup.availableKinds(in: snapshot.projects)
         let awaiting = Set(reviews.map(\.id))
+        let projectsByID = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let navigable = LAAStudioDesktopNavigation.worksSelections(
+            pendingIDs: pendingRecords.map(\.id),
+            projectIDs: works.projects.map(\.id)
+        )
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: 0).id(top)
                     if !reviewOnly {
                         header
-                        if !pending.isEmpty {
+                        if !pendingRecords.isEmpty {
                             LAASectionHeader("In Progress").padding(.vertical, LAASpacing.x2)
-                            ForEach(pending) { requestRow($0) }
+                            ForEach(pendingRecords) { record in
+                                requestRow(record, project: projectsByID[record.request.projectId])
+                                    .id(LAAStudioDesktopNavigation.scrollID(for: .request(record.id)))
+                            }
                         }
                     }
                     if kinds.count > 1 || (!reviewOnly && !reviews.isEmpty) { filters(kinds).padding(.vertical, LAASpacing.x2) }
@@ -66,6 +77,7 @@ struct LAAStudioAllWorksView: View {
                     }
                     ForEach(works.projects) { project in
                         projectRow(project, needsReview: awaiting.contains(project.id))
+                            .id(LAAStudioDesktopNavigation.scrollID(for: .work(project.id)))
                     }
                     if works.pageCount > 1 {
                         HStack {
@@ -82,10 +94,68 @@ struct LAAStudioAllWorksView: View {
             }
             .onChange(of: kind) { _, _ in page = 0 }
             .onChange(of: page) { _, _ in proxy.scrollTo(top, anchor: .top) }
+            .onChange(of: desktopSelection) { _, selection in
+                guard let target = LAAStudioDesktopNavigation.scrollTargetID(
+                    desktop: desktop && !reviewOnly,
+                    selection: selection,
+                    in: navigable
+                ) else { return }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                    proxy.scrollTo(target)
+                }
+            }
         }
+        .modifier(LAAStudioWorksDesktopKeyboardModifier(
+            enabled: desktop && !reviewOnly,
+            listFocused: $listFocused,
+            onStep: { delta in
+                stepDesktopSelection(delta: delta, pendingRecords: pendingRecords, projects: works.projects, ordered: navigable)
+            },
+            onReturn: {
+                openDesktopReturnSelection(pendingRecords: pendingRecords, projects: works.projects, ordered: navigable)
+            }
+        ))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(reviewOnly ? "laa.atelier.screen.review" : "laa.atelier.screen.works")
         .modifier(LAAStudioReviewTitle(reviewOnly: reviewOnly))
+    }
+
+    private func stepDesktopSelection(
+        delta: Int,
+        pendingRecords: [LAAStudioRecord],
+        projects: [LAAStudioProject],
+        ordered: [LAAStudioDesktopSelection]
+    ) -> KeyPress.Result {
+        guard let next = LAAStudioDesktopNavigation.stepWorks(current: desktopSelection, in: ordered, delta: delta) else {
+            return .ignored
+        }
+        activateDesktopSelection(next, pendingRecords: pendingRecords, projects: projects)
+        return .handled
+    }
+
+    private func openDesktopReturnSelection(
+        pendingRecords: [LAAStudioRecord],
+        projects: [LAAStudioProject],
+        ordered: [LAAStudioDesktopSelection]
+    ) -> KeyPress.Result {
+        guard let first = LAAStudioDesktopNavigation.returnWorksSelection(current: desktopSelection, in: ordered) else {
+            return .ignored
+        }
+        activateDesktopSelection(first, pendingRecords: pendingRecords, projects: projects)
+        return .handled
+    }
+
+    private func activateDesktopSelection(
+        _ selection: LAAStudioDesktopSelection,
+        pendingRecords: [LAAStudioRecord],
+        projects: [LAAStudioProject]
+    ) {
+        switch selection {
+        case .request(let id):
+            if let record = pendingRecords.first(where: { $0.id == id }) { onRequest(record) }
+        case .work(let id):
+            if let project = projects.first(where: { $0.id == id }) { onOpen(project) }
+        }
     }
 
     private var header: some View {
@@ -112,14 +182,16 @@ struct LAAStudioAllWorksView: View {
         }
     }
 
-    @ViewBuilder private func requestRow(_ record: LAAStudioRecord) -> some View {
-        let project = snapshot.projects.first { $0.id == record.request.projectId }
+    @ViewBuilder private func requestRow(_ record: LAAStudioRecord, project: LAAStudioProject?) -> some View {
         let title = LAAStudioPresentation.title(for: record, project: project)
         let status = LAAStudioPresentation.status(record.status)
         Group {
             if desktop {
                 LAAStudioDesktopRow(title: title, detail: status, attention: record.status == "approval", symbol: "clock",
-                                    isSelected: desktopSelection == .request(record.id)) { onRequest(record) }
+                                    isSelected: desktopSelection == .request(record.id)) {
+                    listFocused = true
+                    onRequest(record)
+                }
             } else {
                 Button { onRequest(record) } label: {
                     rowLabel(title: title, subtitle: status, attention: record.status == "approval")
@@ -134,7 +206,10 @@ struct LAAStudioAllWorksView: View {
         Group {
             if desktop {
                 LAAStudioDesktopRow(title: project.title, detail: subtitle, attention: needsReview, thumbnail: path,
-                                    symbol: symbol, isSelected: desktopSelection == .work(project.id)) { onOpen(project) }
+                                    symbol: symbol, isSelected: desktopSelection == .work(project.id)) {
+                    listFocused = true
+                    onOpen(project)
+                }
             } else if reviewOnly {
                 NavigationLink { LAAStudioWorkView(project: project, snapshot: snapshot) } label: {
                     projectLabel(project.title, subtitle: subtitle, attention: needsReview, path: path, symbol: symbol)
@@ -201,6 +276,64 @@ private struct LAAStudioReviewTitle: ViewModifier {
     }
 }
 
+private struct LAAStudioWorksDesktopKeyboardModifier: ViewModifier {
+    let enabled: Bool
+    var listFocused: FocusState<Bool>.Binding
+    let onStep: (Int) -> KeyPress.Result
+    let onReturn: () -> KeyPress.Result
+
+    @ViewBuilder func body(content: Content) -> some View {
+        #if targetEnvironment(macCatalyst)
+        if enabled {
+            content
+                .focusable()
+                .focusEffectDisabled()
+                .focused(listFocused)
+                .onAppear { listFocused.wrappedValue = true }
+                .onKeyPress(.upArrow) { onStep(-1) }
+                .onKeyPress(.downArrow) { onStep(1) }
+                .onKeyPress(.return) { onReturn() }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+/// Bounded in-memory thumbnail cache scoped by pairing scope and Bridge revision.
+/// Prevents redundant multi-megabyte `driveRange` downloads and re-decodes when
+/// scrolling Works or switching between Atelier, Works, and Drive.
+@MainActor
+final class LAAStudioThumbnailCache {
+    static let shared = LAAStudioThumbnailCache()
+    private let storage = NSCache<NSString, UIImage>()
+
+    init(countLimit: Int = 96, totalCostLimit: Int = 32 * 1024 * 1024) {
+        storage.countLimit = countLimit
+        storage.totalCostLimit = totalCostLimit
+    }
+
+    nonisolated static func key(scope: String, revision: Int, path: String) -> String {
+        "\(scope)|\(revision)|\(path)"
+    }
+
+    func image(scope: String, revision: Int, path: String) -> UIImage? {
+        storage.object(forKey: Self.key(scope: scope, revision: revision, path: path) as NSString)
+    }
+
+    func store(_ image: UIImage, scope: String, revision: Int, path: String) {
+        let pixels = Int(image.size.width * image.scale) * Int(image.size.height * image.scale)
+        let cost = max(1, pixels * 4)
+        storage.setObject(image, forKey: Self.key(scope: scope, revision: revision, path: path) as NSString, cost: cost)
+    }
+
+    func clear() {
+        storage.removeAllObjects()
+    }
+}
+
 struct LAAStudioThumbnail: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     let path: String?
@@ -215,21 +348,32 @@ struct LAAStudioThumbnail: View {
         }.task(id: "\(path ?? "")|\(bridge.revision)") { await load() }
     }
     @MainActor private func load() async {
-        image = nil
         #if DEBUG
         if LAAStudioData.fixture != nil {
-            if let path { image = LAAStudioData.fixtureCover(path: path) }
+            image = path.flatMap { LAAStudioData.fixtureCover(path: $0) }
             return
         }
         #endif
         guard LAAStudioData.available(bridge), let path = LAAStudioMedia.bridgePath(path, allowed: ["jpg", "png", "webp"]),
               let suffix = path.split(separator: ".").last,
-              let mime = ["jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"][String(suffix)] else { return }
+              let mime = ["jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"][String(suffix)] else {
+            image = nil
+            return
+        }
+        let scope = LAAStudioCache.scope(bridge)
         let revision = bridge.revision
+        if let cached = LAAStudioThumbnailCache.shared.image(scope: scope, revision: revision, path: path) {
+            image = cached
+            return
+        }
+        image = nil
         let work = Task.detached(priority: .userInitiated) { try await Self.thumbnail(path, mime: mime, bridge: bridge) }
         guard let thumb = try? await withTaskCancellationHandler(operation: { try await work.value }, onCancel: { work.cancel() }),
-              !Task.isCancelled, revision == bridge.revision, LAAStudioData.available(bridge) else { return }
-        image = UIImage(cgImage: thumb)
+              !Task.isCancelled, revision == bridge.revision, LAAStudioData.available(bridge),
+              scope == LAAStudioCache.scope(bridge) else { return }
+        let rendered = UIImage(cgImage: thumb)
+        LAAStudioThumbnailCache.shared.store(rendered, scope: scope, revision: revision, path: path)
+        image = rendered
     }
 
     private nonisolated static func thumbnail(_ path: String, mime: String, bridge: LAABridgeSession) async throws -> CGImage? {

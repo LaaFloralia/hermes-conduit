@@ -8,6 +8,135 @@ enum LAAStudioDesktopSelection: Hashable {
     case request(String)
 }
 
+/// Pure Mac desktop keyboard navigation, selection reconciliation, and
+/// ScrollViewReader target resolution for Astrantia › Atelier and Works.
+enum LAAStudioDesktopNavigation {
+    /// Visual row order in Works: active/pending requests first, then current page projects.
+    static func worksSelections(pendingIDs: [String], projectIDs: [String]) -> [LAAStudioDesktopSelection] {
+        var result: [LAAStudioDesktopSelection] = []
+        result.reserveCapacity(pendingIDs.count + projectIDs.count)
+        var seen = Set<LAAStudioDesktopSelection>()
+        for id in pendingIDs {
+            let item = LAAStudioDesktopSelection.request(id)
+            if seen.insert(item).inserted { result.append(item) }
+        }
+        for id in projectIDs {
+            let item = LAAStudioDesktopSelection.work(id)
+            if seen.insert(item).inserted { result.append(item) }
+        }
+        return result
+    }
+
+    static func stepWorks(
+        current: LAAStudioDesktopSelection?,
+        in ordered: [LAAStudioDesktopSelection],
+        delta: Int
+    ) -> LAAStudioDesktopSelection? {
+        guard !ordered.isEmpty else { return nil }
+        guard let current, let index = ordered.firstIndex(of: current) else {
+            return delta >= 0 ? ordered.first : ordered.last
+        }
+        let next = min(max(index + delta, 0), ordered.count - 1)
+        return ordered[next]
+    }
+
+    static func returnWorksSelection(
+        current: LAAStudioDesktopSelection?,
+        in ordered: [LAAStudioDesktopSelection]
+    ) -> LAAStudioDesktopSelection? {
+        guard !ordered.isEmpty else { return nil }
+        if let current, ordered.contains(current) { return nil }
+        return ordered.first
+    }
+
+    static func scrollID(for selection: LAAStudioDesktopSelection) -> String {
+        switch selection {
+        case .request(let id): return "studio-request-\(id)"
+        case .work(let id): return "studio-work-\(id)"
+        }
+    }
+
+    static func scrollTargetID(
+        desktop: Bool,
+        selection: LAAStudioDesktopSelection?,
+        in ordered: [LAAStudioDesktopSelection]
+    ) -> String? {
+        guard desktop, let selection, ordered.contains(selection) else { return nil }
+        return scrollID(for: selection)
+    }
+
+    static func stepAtelierPiece(
+        currentID: String?,
+        in pieceIDs: [String],
+        delta: Int
+    ) -> String? {
+        guard !pieceIDs.isEmpty else { return nil }
+        guard let currentID, let index = pieceIDs.firstIndex(of: currentID) else {
+            return delta >= 0 ? pieceIDs.first : pieceIDs.last
+        }
+        let next = min(max(index + delta, 0), pieceIDs.count - 1)
+        return pieceIDs[next]
+    }
+
+    static func returnAtelierPiece(
+        currentID: String?,
+        in pieceIDs: [String]
+    ) -> String? {
+        guard !pieceIDs.isEmpty else { return nil }
+        if let currentID, pieceIDs.contains(currentID) { return nil }
+        return pieceIDs.first
+    }
+
+    /// Reconciles Atelier's latest piece auto-selection while preserving an explicit Escape (`userCleared`).
+    static func reconcileAtelierLatest(
+        section: LAAStudioHomeView.Section,
+        currentDetail: LAAStudioHomeView.Detail?,
+        previousLatestID: String?,
+        latestID: String?,
+        userCleared: Bool
+    ) -> LAAStudioHomeView.Detail? {
+        guard section == .atelier else { return currentDetail }
+        if case .piece(let id) = currentDetail {
+            if let latestID, id == previousLatestID { return .piece(latestID) }
+            return currentDetail
+        }
+        guard currentDetail == nil else { return currentDetail }
+        if userCleared { return nil }
+        if previousLatestID == nil { return latestID.map(LAAStudioHomeView.Detail.piece) }
+        return nil
+    }
+
+    /// Drops a dangling `.piece`/`.work`/`.request` detail when its underlying item
+    /// disappears from the live snapshot, while keeping `.create`/`.rules`/`.library` intact.
+    static func reconcileLiveDetail(
+        _ detail: LAAStudioHomeView.Detail?,
+        pieceIDs: Set<String>?,
+        projectIDs: Set<String>,
+        requestIDs: Set<String>
+    ) -> LAAStudioHomeView.Detail? {
+        guard let detail else { return nil }
+        switch detail {
+        case .piece(let id):
+            guard let pieceIDs else { return detail }
+            return pieceIDs.contains(id) ? detail : nil
+        case .work(let id):
+            return projectIDs.contains(id) ? detail : nil
+        case .request(let id):
+            return requestIDs.contains(id) ? detail : nil
+        case .create, .rules, .library:
+            return detail
+        }
+    }
+
+    /// Outer-split Escape clears Studio detail on Atelier/Works only (leaving Drive's layered Escape untouched).
+    static func handlesOuterEscape(
+        section: LAAStudioHomeView.Section,
+        detail: LAAStudioHomeView.Detail?
+    ) -> Bool {
+        section != .drive && detail != nil
+    }
+}
+
 /// A work or request row in the desktop list. Selection stays visible while
 /// the detail column shows it.
 struct LAAStudioDesktopRow: View {
