@@ -1,6 +1,30 @@
 #if LAA_BUILD
 import SwiftUI
 
+/// Pure Mac split-view selection rules for Work › Tasks: preserves an explicit
+/// Escape across `boardInputs` / poll updates, clears or advances a lingering
+/// selection when a task is completed or archived, and never auto-selects rows
+/// while viewing the archive.
+enum LAALinearTasksDesktopSelection {
+    static func reconcile(
+        current: String?,
+        availableIDs: [String],
+        navigableIDs: [String],
+        archivedOnly: Bool,
+        userCleared: Bool
+    ) -> String? {
+        if let current, availableIDs.contains(current) { return current }
+        if archivedOnly { return nil }
+        if current == nil && userCleared { return nil }
+        return navigableIDs.first
+    }
+
+    static func returnSelection(current: String?, navigableIDs: [String]) -> String? {
+        guard current == nil else { return nil }
+        return navigableIDs.first
+    }
+}
+
 /// Work's task list (owner, 2026-11-11: 「タスクがめちゃくちゃ見にくい」).
 /// Sections by genre (or due date, assignee, priority) that fold, a box that
 /// picks a task and a button under the controls that completes the picked
@@ -45,8 +69,8 @@ struct LAALinearTasksView: View {
     @State private var completing: LAALinearTask?
     @State private var acknowledge = false
     @State private var desktopSelection: DesktopSelection?
+    @State private var userClearedSelection = false
     @State private var desktopSearch = ""
-    @State private var reloadID = 0
     @State private var pendingTaskTarget: String?
     /// The rows whose boxes are ticked. Picking writes nothing; the batch
     /// bar's button completes them.
@@ -122,9 +146,7 @@ struct LAALinearTasksView: View {
         .refreshable { await load() }
         .onChange(of: boardInputs, initial: true) { _, inputs in
             board = LAATaskBoard(inputs)
-            if laaDesktop, !archivedOnly, desktopSelection == nil, let first = visibleIDs.first {
-                desktopSelection = .task(first)
-            }
+            reconcileDesktopSelection()
         }
         .onChange(of: searchRouter.pendingTaskID, initial: true) { _, id in
             guard let id, !id.isEmpty else { return }
@@ -154,7 +176,7 @@ struct LAALinearTasksView: View {
             editor = Editor(id: UUID().uuidString.lowercased(), task: nil)
             onCreateConsumed()
         }
-        .task(id: "\(bridge.revision)-\(reloadID)-\(shouldPoll)-\(archivedOnly)") {
+        .task(id: "\(bridge.revision)-\(shouldPoll)-\(archivedOnly)") {
             guard shouldPoll else { return }
             await load(quiet: loaded && loadedDevice == bridge.deviceID && loadedArchive == archivedOnly)
             // Only a task a staff member is still working on changes quickly;
@@ -182,6 +204,7 @@ struct LAALinearTasksView: View {
                     } }
             }
             .environmentObject(bridge)
+            .laaSheetSize(.page)
         }
         .sheet(item: $detail) { task in
             NavigationStack {
@@ -206,6 +229,7 @@ struct LAALinearTasksView: View {
                        body: body, version: value.task?.updatedAt)
             }
             .environmentObject(bridge)
+            .laaSheetSize(.form)
         }
         .confirmationDialog(Text(verbatim: "このタスクを削除しますか？"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button(role: .destructive) {
@@ -273,7 +297,10 @@ struct LAALinearTasksView: View {
     private var archiveBinding: Binding<Bool> {
         Binding(get: { archivedOnly }, set: { value in
             archivedOnly = value
-            if value, laaDesktop { desktopSelection = nil }
+            if laaDesktop {
+                userClearedSelection = false
+                if value { desktopSelection = nil }
+            }
         })
     }
 
@@ -302,7 +329,11 @@ struct LAALinearTasksView: View {
     }
 
     private func open(_ row: LAATaskRowModel) {
-        if laaDesktop { desktopSelection = .task(row.id); listFocused = true }
+        if laaDesktop {
+            userClearedSelection = false
+            desktopSelection = .task(row.id)
+            listFocused = true
+        }
         else if !row.task.isArchived { detail = row.task }
     }
 
@@ -330,6 +361,7 @@ struct LAALinearTasksView: View {
                 setFolded(next, keeping: resolvedBoard.sections.map(\.id))
             }
             if laaDesktop {
+                userClearedSelection = false
                 desktopSelection = .task(match.id)
                 listFocused = true
             } else if !match.isArchived {
@@ -351,7 +383,7 @@ struct LAALinearTasksView: View {
                 Text(verbatim: failure).laaTextStyle(.secondary).foregroundStyle(LAAColor.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: LAASpacing.x2)
-                Button { reloadID += 1 } label: {
+                Button { Task { await load() } } label: {
                     Text(verbatim: LAACopy.WorkTab.retry).laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
                 }.buttonStyle(.borderless).frame(minHeight: 44)
             }
@@ -509,9 +541,61 @@ struct LAALinearTasksView: View {
 
     // MARK: Mac
 
-    private var selectedTask: LAALinearTask? {
+    private var boardRowIDs: [String] {
+        board.sections.flatMap { $0.rows.map(\.id) }
+    }
+
+    private var selectedTaskID: String? {
         guard case let .task(id) = desktopSelection else { return nil }
+        return id
+    }
+
+    private var selectedTask: LAALinearTask? {
+        guard let id = selectedTaskID else { return nil }
         return items.first { $0.id == id }
+    }
+
+    private func reconcileDesktopSelection() {
+        guard laaDesktop else { return }
+        let next = LAALinearTasksDesktopSelection.reconcile(
+            current: selectedTaskID,
+            availableIDs: boardRowIDs,
+            navigableIDs: visibleIDs,
+            archivedOnly: archivedOnly,
+            userCleared: userClearedSelection
+        )
+        let target = next.map(DesktopSelection.task)
+        if desktopSelection != target {
+            desktopSelection = target
+        }
+    }
+
+    private func clearDesktopSelectionIfRemoved(_ id: String) {
+        guard case let .task(selectedID) = desktopSelection,
+              selectedID.lowercased() == id.lowercased() else { return }
+        userClearedSelection = false
+        desktopSelection = nil
+    }
+
+    nonisolated static func macCommands(
+        paired: Bool,
+        busy: Bool,
+        hasPending: Bool,
+        loading: Bool,
+        modalPresented: Bool = false,
+        create: @escaping () -> Void,
+        focusSearch: @escaping () -> Void,
+        reload: @escaping () -> Void
+    ) -> LAAMacSectionCommands {
+        LAAMacSectionCommands(
+            newTitle: "New Task",
+            canCreate: paired && !busy && !hasPending && !modalPresented,
+            create: create,
+            canSearch: !modalPresented,
+            focusSearch: focusSearch,
+            canReload: paired && !loading && !busy && !modalPresented,
+            reload: reload
+        )
     }
 
     private var desktopBody: some View {
@@ -570,31 +654,48 @@ struct LAALinearTasksView: View {
             .onAppear { listFocused = true }
             .onKeyPress(.upArrow) { move(-1); return .handled }
             .onKeyPress(.downArrow) { move(1); return .handled }
-            .onKeyPress(.escape) {
-                if !picks.isEmpty, batchProgress == nil { picks.clear() } else { desktopSelection = nil }
-                return .handled
-            }
             // No key picks or completes a task: the list takes focus with the
             // first row open, so a stray key must not act on it. Picking is a
             // click on the box and completing a click on the batch button.
             .onKeyPress(.return) {
-                if desktopSelection == nil, let first = visibleIDs.first { desktopSelection = .task(first) }
+                if let first = LAALinearTasksDesktopSelection.returnSelection(current: selectedTaskID, navigableIDs: visibleIDs) {
+                    userClearedSelection = false
+                    desktopSelection = .task(first)
+                }
                 return .handled
             }
-            // ⌘N, ⌘F and ⌘R come from the menu bar, which reads the commands
-            // this column publishes.
-            .laaMacSectionCommands(LAAMacSectionCommands(
-                newTitle: "New Task",
-                canCreate: !(busy || pending != nil),
-                create: { editor = Editor(id: UUID().uuidString.lowercased(), task: nil) },
-                canSearch: true,
-                focusSearch: { searchFocused = true },
-                canReload: true,
-                reload: { reloadID += 1 }
-            ))
         } detail: {
             desktopDetail
         }
+        .onKeyPress(.escape) {
+            if !picks.isEmpty, batchProgress == nil {
+                picks.clear()
+                return .handled
+            }
+            guard desktopSelection != nil else { return .ignored }
+            userClearedSelection = true
+            desktopSelection = nil
+            return .handled
+        }
+        // ⌘N, ⌘F and ⌘R come from the menu bar, which reads the commands
+        // this split publishes.
+        .laaMacSectionCommands(Self.macCommands(
+            paired: bridge.status == .paired,
+            busy: busy,
+            hasPending: pending != nil,
+            loading: loading,
+            modalPresented: editor != nil || taskRoute.target != nil || detail != nil,
+            create: {
+                guard bridge.status == .paired, !busy, pending == nil, editor == nil else { return }
+                archivedOnly = false
+                editor = Editor(id: UUID().uuidString.lowercased(), task: nil)
+            },
+            focusSearch: { searchFocused = true },
+            reload: {
+                guard bridge.status == .paired, !loading, !busy else { return }
+                Task { await load(quiet: false) }
+            }
+        ))
         .accessibilityIdentifier("work.desktop.tasks")
     }
 
@@ -602,7 +703,11 @@ struct LAALinearTasksView: View {
         let task = row.task
         return rowView(row, selected: selectedTask?.id == row.id)
             .contextMenu {
-                Button { desktopSelection = .task(task.id) } label: { Text(verbatim: "Open") }
+                Button {
+                    userClearedSelection = false
+                    desktopSelection = .task(task.id)
+                    listFocused = true
+                } label: { Text(verbatim: "Open") }
                 if task.isArchived {
                     Button {
                         submit(method: "POST", id: task.id, body: nil, version: task.updatedAt, action: "restore")
@@ -626,6 +731,8 @@ struct LAALinearTasksView: View {
                 LAAPersonalTaskDetailView(id: selectedTask.identifier.isEmpty ? selectedTask.id : "linear:\(selectedTask.identifier)", drafts: drafts,
                                           ref: selectedTask.ref, ownerTask: selectedTask, onCompleted: { id in
                     items.removeAll { $0.id == id }
+                    picks.remove(id)
+                    clearDesktopSelectionIfRemoved(id)
                     Task { await load(quiet: true) }
                 })
                     .id(selectedTask.id)
@@ -640,6 +747,7 @@ struct LAALinearTasksView: View {
         let ids = visibleIDs
         let current = selectedTask.flatMap { ids.firstIndex(of: $0.id) }
         if let next = LAAWorkDesktopList.next(current: current, count: ids.count, delta: delta) {
+            userClearedSelection = false
             desktopSelection = .task(ids[next])
         }
     }
@@ -692,6 +800,7 @@ struct LAALinearTasksView: View {
                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
                     items.removeAll { $0.id == task.id }
                     picks.remove(task.id)
+                    clearDesktopSelectionIfRemoved(task.id)
                 }
             }
             batchProgress = nil
@@ -733,6 +842,8 @@ struct LAALinearTasksView: View {
             switch await LAALinearTaskCompletion.send(item, bridge: bridge, drafts: drafts, device: device) {
             case .completed:
                 items.removeAll { $0.id.lowercased() == mutation.id.lowercased() }
+                picks.remove(mutation.id)
+                clearDesktopSelectionIfRemoved(mutation.id)
                 detail = nil
                 await load(quiet: true)
             case .failed(let message):
@@ -757,6 +868,12 @@ struct LAALinearTasksView: View {
             guard bridge.deviceID == device else { return }
             guard drafts.finishSubmission(item.id, restoring: false) else {
                 failure = "反映されましたが、端末の控えを更新できません。再確認してください。"; return
+            }
+            if mutation.action == "archive" || mutation.action == "restore" {
+                items.removeAll { $0.id.lowercased() == mutation.id.lowercased() }
+                picks.remove(mutation.id)
+                clearDesktopSelectionIfRemoved(mutation.id)
+                if detail?.id.lowercased() == mutation.id.lowercased() { detail = nil }
             }
             editor = nil
             await load()
@@ -786,6 +903,12 @@ struct LAALinearTasksView: View {
             let current: LAALinearTask = try await bridge.read("/v1/linear-owner-tasks/\(mutation.id)")
             guard bridge.deviceID == device, mutation.isReflected(in: current),
                   drafts.finishSubmission(item.id, restoring: false) else { throw LAABridgeError.invalidResponse }
+            if mutation.action == "archive" || mutation.action == "restore" {
+                items.removeAll { $0.id.lowercased() == mutation.id.lowercased() }
+                picks.remove(mutation.id)
+                clearDesktopSelectionIfRemoved(mutation.id)
+                if detail?.id.lowercased() == mutation.id.lowercased() { detail = nil }
+            }
             editor = nil
             await load()
         } catch {
@@ -806,6 +929,7 @@ struct LAALinearTasksView: View {
             case .completed:
                 items.removeAll { $0.id == task.id }
                 picks.remove(task.id)
+                clearDesktopSelectionIfRemoved(task.id)
                 detail = nil
                 await load(quiet: true)
             case .failed(let message):

@@ -248,7 +248,7 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
     { method: 'GET', path: '/v1/sessions', auth: true, scope: 'sessions:read', handler: list },
     // Separate from list ETags: a review can start/finish without a row change.
     { method: 'GET', path: '/v1/sessions/reviewer', auth: true, scope: 'sessions:read',
-      handler: async () => ({ status: 200, data: await readReviewerStatus(supervisorFile, now) }) },
+      handler: async ({ req }) => conditionalJson(req, await readReviewerStatus(supervisorFile, now)) },
     // The delegation path could not be started at all (wrapper missing, spawn
     // refused, its state lock is busy, or its caller check timed out before any write), so nothing
     // ran: the same request and key may run again. Without the release a

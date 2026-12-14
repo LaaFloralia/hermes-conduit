@@ -2,6 +2,72 @@
 import LAAKit
 import SwiftUI
 
+/// Conditional ETag / 304 polling outcome for `GET /v1/sessions/reviewer`.
+enum LAAWorkReviewerPoll: Equatable {
+    case updated(LAAReviewerSnapshot, etag: String?)
+    case notModified(etag: String?)
+    case cancelled
+    case failed
+
+    @MainActor static func fetch(_ bridge: LAABridgeSession, ifNoneMatch: String?) async -> Self {
+        do {
+            let result: LAABridgeResponse<LAAReviewerSnapshot> = try await bridge.request(
+                method: "GET",
+                path: "/v1/sessions/reviewer",
+                ifNoneMatch: ifNoneMatch
+            )
+            return .updated(result.data, etag: result.etag)
+        } catch is CancellationError {
+            return .cancelled
+        } catch let error as LAABridgeHTTPError where error.status == 304 {
+            return .notModified(etag: error.currentETag ?? ifNoneMatch)
+        } catch {
+            return .failed
+        }
+    }
+}
+
+/// Keeps the last reviewer snapshot and its weak ETag scoped to the paired
+/// Bridge device so steady-state 304 responses emit zero SwiftUI state writes.
+struct LAAWorkReviewerPollState: Equatable {
+    var snapshot: LAAReviewerSnapshot?
+    var etag: String?
+    var deviceID: String?
+
+    var requestETag: String? {
+        snapshot == nil ? nil : etag
+    }
+
+    mutating func syncPairing(paired: Bool, deviceID: String?) {
+        guard paired else {
+            snapshot = nil
+            etag = nil
+            self.deviceID = nil
+            return
+        }
+        if self.deviceID != deviceID {
+            snapshot = nil
+            etag = nil
+            self.deviceID = deviceID
+        }
+    }
+
+    mutating func apply(_ outcome: LAAWorkReviewerPoll) {
+        switch outcome {
+        case .updated(let next, let nextETag):
+            if snapshot != next { snapshot = next }
+            if etag != nextETag { etag = nextETag }
+        case .notModified(let nextETag):
+            if let nextETag, etag != nextETag { etag = nextETag }
+        case .cancelled:
+            break
+        case .failed:
+            snapshot = nil
+            etag = nil
+        }
+    }
+}
+
 /// Review changes independently of the Sessions list's conditional GET.
 struct LAAWorkReviewer: View {
     let tally: LAAWorkReviewerTally
@@ -12,9 +78,11 @@ struct LAAWorkReviewer: View {
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.laaTabActive) private var tabActive
     @Environment(\.laaWindowOnScreen) private var onScreen
-    @State private var snapshot: LAAReviewerSnapshot?
+    @State private var poll = LAAWorkReviewerPollState()
     @State private var loading = true
     @State private var showingActivity = false
+
+    private var snapshot: LAAReviewerSnapshot? { poll.snapshot }
 
     private var visible: Bool {
         bridge.status == .paired && (desktop || tabActive) && LAAAppActivityState.shouldPoll(
@@ -72,14 +140,24 @@ struct LAAWorkReviewer: View {
             LAAReviewerActivity(snapshot: snapshot, summary: summary, tally: tally).laaSheetSize(.form)
         }
         .task(id: "\(bridge.revision)-\(visible)") {
-            guard bridge.status == .paired else { snapshot = nil; loading = false; return }
+            let paired = bridge.status == .paired
+            var synced = poll
+            synced.syncPairing(paired: paired, deviceID: bridge.deviceID)
+            if synced != poll { poll = synced }
+            guard paired else {
+                if loading { loading = false }
+                return
+            }
             guard visible else { return }
-            loading = snapshot == nil
+            let wantsLoading = poll.snapshot == nil
+            if loading != wantsLoading { loading = wantsLoading }
             while !Task.isCancelled {
-                let next: LAAReviewerSnapshot? = try? await bridge.read("/v1/sessions/reviewer")
+                let outcome = await LAAWorkReviewerPoll.fetch(bridge, ifNoneMatch: poll.requestETag)
                 guard !Task.isCancelled else { return }
-                if next != snapshot { snapshot = next }
-                loading = false
+                var next = poll
+                next.apply(outcome)
+                if next != poll { poll = next }
+                if loading { loading = false }
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }

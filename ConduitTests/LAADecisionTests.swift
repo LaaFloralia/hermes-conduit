@@ -331,6 +331,24 @@ final class LAADecisionTests: XCTestCase {
         XCTAssertNil(LAADecisionBoardView.meta(LAADecision(id: "x", title: "t", summary: ""), now: now))
     }
 
+    func testAccessibilityLabelOmitsRecommendationWhenAnswered() throws {
+        let now = try XCTUnwrap(LAAWorkFreshness.date("2026-11-08T00:00:00Z"))
+        let ownerSettled = answeredItem("dec_os", at: "2026-11-08T00:00:00Z", by: "owner", delivery: "delivered")
+        let ownerLabel = LAADecisionCopy.accessibilityLabel(ownerSettled, now: now)
+        XCTAssertTrue(ownerLabel.contains("回答 案dec_os"), ownerLabel)
+        XCTAssertFalse(ownerLabel.contains("推奨"), ownerLabel)
+
+        let monetNoReason = answeredItem("dec_mnr", at: "2026-11-08T00:00:00Z", by: "monet", reason: nil, delivery: "delivered", category: "delegable")
+        let monetNoReasonLabel = LAADecisionCopy.accessibilityLabel(monetNoReason, now: now)
+        XCTAssertTrue(monetNoReasonLabel.contains("Monetの回答、回答 案dec_mnr"), monetNoReasonLabel)
+        XCTAssertFalse(monetNoReasonLabel.contains("推奨"), monetNoReasonLabel)
+
+        let monetWithReason = answeredItem("dec_mwr", at: "2026-11-08T00:00:00Z", by: "monet", reason: "規則に一致", delivery: "delivered", category: "delegable")
+        let monetWithReasonLabel = LAADecisionCopy.accessibilityLabel(monetWithReason, now: now)
+        XCTAssertTrue(monetWithReasonLabel.contains("Monetの回答、回答 案dec_mwr、規則に一致"), monetWithReasonLabel)
+        XCTAssertFalse(monetWithReasonLabel.contains("推奨"), monetWithReasonLabel)
+    }
+
     /// A busy conversation holds the answer; the board says the Bridge will
     /// deliver it and offers nothing to resend (2026-11-13).
     func testHeldAnswerReadsAsWaitingNotAsFailure() throws {

@@ -1,8 +1,48 @@
 #if LAA_BUILD && targetEnvironment(macCatalyst)
+import Foundation
 import SwiftUI
 import XCTest
 import UIKit
 @testable import Conduit
+
+private final class ReviewerPollTestProtocol: URLProtocol {
+    struct Reply {
+        let status: Int
+        let headers: [String: String]
+        let body: Data
+    }
+
+    nonisolated(unsafe) static var replies: [Reply] = []
+    nonisolated(unsafe) static var ifNoneMatchValues: [String?] = []
+    nonisolated(unsafe) static var paths: [String] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.paths.append("\(request.httpMethod ?? "GET") \(request.url!.path)")
+        Self.ifNoneMatchValues.append(request.value(forHTTPHeaderField: "If-None-Match"))
+        let reply = Self.replies.isEmpty
+            ? Reply(status: 503, headers: [:], body: Data())
+            : Self.replies.removeFirst()
+        var headers = reply.headers
+        if headers["Content-Type"] == nil { headers["Content-Type"] = "application/json" }
+        client?.urlProtocol(
+            self,
+            didReceive: HTTPURLResponse(
+                url: request.url!,
+                statusCode: reply.status,
+                httpVersion: nil,
+                headerFields: headers
+            )!,
+            cacheStoragePolicy: .notAllowed
+        )
+        client?.urlProtocol(self, didLoad: reply.body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
 
 @MainActor
 final class LAAMacCatalystTests: XCTestCase {
@@ -1131,6 +1171,210 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertTrue(LAAToolProposalBoardView.macReloadEnabled(paired: true, loading: false))
         XCTAssertFalse(LAAToolProposalBoardView.macReloadEnabled(paired: true, loading: true))
         XCTAssertFalse(LAAToolProposalBoardView.macReloadEnabled(paired: false, loading: false))
+    }
+
+    func testLinearTasksDesktopSelectionReconcilesCompleteArchiveAndEscape() {
+        // Initial open load selects first visible task.
+        XCTAssertEqual(
+            LAALinearTasksDesktopSelection.reconcile(
+                current: nil,
+                availableIDs: ["t1", "t2"],
+                navigableIDs: ["t1", "t2"],
+                archivedOnly: false,
+                userCleared: false
+            ),
+            "t1"
+        )
+        // Explicit Escape stays cleared across subsequent boardInputs / poll updates.
+        XCTAssertNil(
+            LAALinearTasksDesktopSelection.reconcile(
+                current: nil,
+                availableIDs: ["t1", "t2"],
+                navigableIDs: ["t1", "t2"],
+                archivedOnly: false,
+                userCleared: true
+            )
+        )
+        // Valid selection in a folded section stays selected (present in availableIDs).
+        XCTAssertEqual(
+            LAALinearTasksDesktopSelection.reconcile(
+                current: "t_folded",
+                availableIDs: ["t_folded", "t2"],
+                navigableIDs: ["t2"],
+                archivedOnly: false,
+                userCleared: false
+            ),
+            "t_folded"
+        )
+        // Completed or archived selection never lingers: advances to next visible task, or nil when empty.
+        XCTAssertEqual(
+            LAALinearTasksDesktopSelection.reconcile(
+                current: "t_done",
+                availableIDs: ["t2", "t3"],
+                navigableIDs: ["t2", "t3"],
+                archivedOnly: false,
+                userCleared: false
+            ),
+            "t2"
+        )
+        XCTAssertNil(
+            LAALinearTasksDesktopSelection.reconcile(
+                current: "t_last",
+                availableIDs: [],
+                navigableIDs: [],
+                archivedOnly: false,
+                userCleared: false
+            )
+        )
+        // Archive view never auto-selects and clears restored/removed selections.
+        XCTAssertNil(
+            LAALinearTasksDesktopSelection.reconcile(
+                current: nil,
+                availableIDs: ["a1", "a2"],
+                navigableIDs: ["a1", "a2"],
+                archivedOnly: true,
+                userCleared: false
+            )
+        )
+        XCTAssertNil(
+            LAALinearTasksDesktopSelection.reconcile(
+                current: "a_restored",
+                availableIDs: ["a2"],
+                navigableIDs: ["a2"],
+                archivedOnly: true,
+                userCleared: false
+            )
+        )
+        XCTAssertEqual(
+            LAALinearTasksDesktopSelection.reconcile(
+                current: "a1",
+                availableIDs: ["a1", "a2"],
+                navigableIDs: ["a1", "a2"],
+                archivedOnly: true,
+                userCleared: false
+            ),
+            "a1"
+        )
+        // Return re-opens first visible task after Escape and leaves existing selection alone.
+        XCTAssertEqual(LAALinearTasksDesktopSelection.returnSelection(current: nil, navigableIDs: ["t1", "t2"]), "t1")
+        XCTAssertNil(LAALinearTasksDesktopSelection.returnSelection(current: "t2", navigableIDs: ["t1", "t2"]))
+        XCTAssertNil(LAALinearTasksDesktopSelection.returnSelection(current: nil, navigableIDs: []))
+    }
+
+    func testLinearTasksMacCommandsGateCreateSearchAndReload() {
+        let ready = LAALinearTasksView.macCommands(
+            paired: true, busy: false, hasPending: false, loading: false, modalPresented: false,
+            create: {}, focusSearch: {}, reload: {}
+        )
+        XCTAssertEqual(ready.newTitle, "New Task")
+        XCTAssertTrue(ready.canCreate)
+        XCTAssertTrue(ready.canSearch)
+        XCTAssertTrue(ready.canReload)
+
+        let unpaired = LAALinearTasksView.macCommands(
+            paired: false, busy: false, hasPending: false, loading: false, modalPresented: false,
+            create: {}, focusSearch: {}, reload: {}
+        )
+        XCTAssertFalse(unpaired.canCreate)
+        XCTAssertTrue(unpaired.canSearch)
+        XCTAssertFalse(unpaired.canReload)
+
+        let loading = LAALinearTasksView.macCommands(
+            paired: true, busy: false, hasPending: false, loading: true, modalPresented: false,
+            create: {}, focusSearch: {}, reload: {}
+        )
+        XCTAssertTrue(loading.canCreate)
+        XCTAssertFalse(loading.canReload)
+
+        let pending = LAALinearTasksView.macCommands(
+            paired: true, busy: false, hasPending: true, loading: false, modalPresented: false,
+            create: {}, focusSearch: {}, reload: {}
+        )
+        XCTAssertFalse(pending.canCreate)
+        XCTAssertTrue(pending.canReload, "reloading reconciles an unconfirmed pending task mutation")
+
+        let busy = LAALinearTasksView.macCommands(
+            paired: true, busy: true, hasPending: false, loading: false, modalPresented: false,
+            create: {}, focusSearch: {}, reload: {}
+        )
+        XCTAssertFalse(busy.canCreate)
+        XCTAssertFalse(busy.canReload)
+
+        let modal = LAALinearTasksView.macCommands(
+            paired: true, busy: false, hasPending: false, loading: false, modalPresented: true,
+            create: {}, focusSearch: {}, reload: {}
+        )
+        XCTAssertFalse(modal.canCreate)
+        XCTAssertFalse(modal.canSearch)
+        XCTAssertFalse(modal.canReload)
+    }
+
+    func testWorkReviewerConditionalPollingSendsIfNoneMatchAndPreservesSnapshotOn304() async {
+        let bodyV1 = Data(#"{"data":{"state":"queued","open":2,"deferred":0,"checkedAt":"2026-12-14T04:00:00.000Z","events":[]},"requestId":"req_1"}"#.utf8)
+        let bodyV2 = Data(#"{"data":{"state":"idle","open":0,"deferred":0,"checkedAt":"2026-12-14T04:05:00.000Z","events":[{"at":"2026-12-14T04:04:00.000Z","kind":"archived","count":2}]},"requestId":"req_2"}"#.utf8)
+        ReviewerPollTestProtocol.paths = []
+        ReviewerPollTestProtocol.ifNoneMatchValues = []
+        ReviewerPollTestProtocol.replies = [
+            .init(status: 200, headers: ["ETag": #"W/"rev-v1""#], body: bodyV1),
+            .init(status: 304, headers: ["ETag": #"W/"rev-v1""#], body: Data()),
+            .init(status: 200, headers: ["ETag": #"W/"rev-v2""#], body: bodyV2),
+            .init(status: 503, headers: [:], body: Data()),
+            .init(status: 200, headers: ["ETag": #"W/"rev-v2""#], body: bodyV2),
+        ]
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ReviewerPollTestProtocol.self]
+        let credentials = LAABridgeCredentials(baseURL: URL(string: "http://127.0.0.1:9")!, deviceID: "dev-a", token: "fixture")
+        let bridge = LAABridgeSession(client: LAABridgeClient(session: URLSession(configuration: config)),
+                                      readCredentials: { credentials })
+
+        var state = LAAWorkReviewerPollState()
+        state.syncPairing(paired: true, deviceID: "dev-a")
+        XCTAssertNil(state.requestETag)
+
+        // 1) Initial 200 stores snapshot and ETag.
+        let r1 = await LAAWorkReviewerPoll.fetch(bridge, ifNoneMatch: state.requestETag)
+        state.apply(r1)
+        XCTAssertEqual(state.snapshot?.state, "queued")
+        XCTAssertEqual(state.snapshot?.open, 2)
+        XCTAssertEqual(state.etag, #"W/"rev-v1""#)
+        XCTAssertEqual(state.requestETag, #"W/"rev-v1""#)
+
+        // 2) Steady-state 304 sends If-None-Match and leaves poll state completely identical (zero SwiftUI write).
+        let before304 = state
+        let r2 = await LAAWorkReviewerPoll.fetch(bridge, ifNoneMatch: state.requestETag)
+        XCTAssertEqual(r2, .notModified(etag: #"W/"rev-v1""#))
+        state.apply(r2)
+        XCTAssertEqual(state, before304)
+
+        // 3) Changed 200 updates snapshot and ETag.
+        let r3 = await LAAWorkReviewerPoll.fetch(bridge, ifNoneMatch: state.requestETag)
+        state.apply(r3)
+        XCTAssertEqual(state.snapshot?.state, "idle")
+        XCTAssertEqual(state.snapshot?.events.count, 1)
+        XCTAssertEqual(state.etag, #"W/"rev-v2""#)
+
+        // 4) Failure clears snapshot and ETag so the next poll does an unconditional fetch.
+        let r4 = await LAAWorkReviewerPoll.fetch(bridge, ifNoneMatch: state.requestETag)
+        XCTAssertEqual(r4, .failed)
+        state.apply(r4)
+        XCTAssertNil(state.snapshot)
+        XCTAssertNil(state.etag)
+        XCTAssertNil(state.requestETag)
+
+        // 5) Recovery sends nil If-None-Match and restores snapshot.
+        let r5 = await LAAWorkReviewerPoll.fetch(bridge, ifNoneMatch: state.requestETag)
+        state.apply(r5)
+        XCTAssertEqual(state.snapshot?.state, "idle")
+        XCTAssertEqual(state.etag, #"W/"rev-v2""#)
+
+        // 6) Pairing switch or unpairing drops cached ETag and snapshot.
+        state.syncPairing(paired: true, deviceID: "dev-b")
+        XCTAssertNil(state.snapshot)
+        XCTAssertNil(state.etag)
+        XCTAssertEqual(state.deviceID, "dev-b")
+
+        XCTAssertEqual(ReviewerPollTestProtocol.paths, Array(repeating: "GET /v1/sessions/reviewer", count: 5))
+        XCTAssertEqual(ReviewerPollTestProtocol.ifNoneMatchValues, [nil, #"W/"rev-v1""#, #"W/"rev-v1""#, #"W/"rev-v2""#, nil])
     }
 }
 #endif

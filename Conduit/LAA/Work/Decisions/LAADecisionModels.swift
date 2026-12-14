@@ -382,9 +382,12 @@ enum LAADecisionCopy {
         if item.kind == .board, let ref = LAAWorkRef.display(item.ref) { parts.append(ref) }
         parts.append(item.title)
         if let mark = LAADecisionSettled.mark(item) { parts.append(mark) }
-        if let answer = item.answer { parts.append("回答 \(answer.label)") }
-        if item.answeredByMonet, let reason = item.answer?.reason, !reason.isEmpty { parts.append(reason) }
-        else if let label = item.recommended?.label { parts.append("推奨 \(label)") }
+        if let answer = item.answer {
+            parts.append("回答 \(answer.label)")
+            if item.answeredByMonet, let reason = answer.reason, !reason.isEmpty { parts.append(reason) }
+        } else if let label = item.recommended?.label {
+            parts.append("推奨 \(label)")
+        }
         if item.deliveryFailed { parts.append(notDelivered) }
         if item.deliveryWaiting { parts.append(waiting) }
         if !item.images.isEmpty { parts.append(imagesAttached) }

@@ -3,6 +3,8 @@
 // (req_3ac6c391f91f).
 
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import { etagForJson, ifNoneMatchMatches } from '../src/routes/etag.mjs';
 import { SESSION_ETAG_BUCKET_MS } from '../src/routes/sessions.mjs';
@@ -365,4 +367,82 @@ test('GET /v1/studio/snapshot returns weak ETag, 304 when only volatile stamps m
   assert.notEqual(tagOffline, tag3);
   const stillOffline = await api.request('/v1/studio/snapshot', { token, headers: { 'if-none-match': tagOffline } });
   assert.equal(stillOffline.status, 304);
+});
+
+test('GET /v1/sessions/reviewer returns weak ETag, 304 when unchanged, and 200 on status or staleness change', async (t) => {
+  let clock = Date.parse('2026-12-14T04:00:00.000Z');
+  const api = await startBridge({
+    now: () => clock,
+    supervisorFile: (dir) => join(dir, 'supervisor-status.json'),
+  });
+  t.after(() => api.close());
+  const token = await api.token(['sessions:read']);
+  const reviewerFile = join(api.dir, 'reviewer-status.json');
+  const url = '/v1/sessions/reviewer';
+
+  // Missing file -> unavailable with weak ETag, 304 on repeat.
+  const missing1 = await api.request(url, { token });
+  assert.equal(missing1.status, 200);
+  assert.deepEqual(missing1.body.data, { state: 'unavailable', events: [] });
+  const missingTag = missing1.headers.get('etag');
+  assert.match(missingTag ?? '', /^W\/"[0-9a-f]{24}"$/);
+
+  const missing304 = await api.request(url, { token, headers: { 'if-none-match': missingTag } });
+  assert.equal(missing304.status, 304);
+  assert.equal(missing304.body, null);
+  assert.equal(missing304.headers.get('etag'), missingTag);
+
+  // Active status written -> invalidates ETag and returns 200.
+  const checkedAt = new Date(clock).toISOString();
+  writeFileSync(reviewerFile, JSON.stringify({
+    schema: 'laa.reviewer-status.v1',
+    gate: 'ready',
+    checkedAt,
+    open: 2,
+    deferred: 0,
+    events: [{ kind: 'finished', at: checkedAt, count: 1 }],
+  }));
+  const queued = await api.request(url, { token, headers: { 'if-none-match': missingTag } });
+  assert.equal(queued.status, 200);
+  assert.equal(queued.body.data.state, 'queued');
+  assert.equal(queued.body.data.open, 2);
+  const queuedTag = queued.headers.get('etag');
+  assert.match(queuedTag ?? '', /^W\/"[0-9a-f]{24}"$/);
+  assert.notEqual(queuedTag, missingTag);
+
+  // 15s steady-state poll within freshness window -> 304.
+  clock += 15_000;
+  const steady304 = await api.request(url, { token, headers: { 'if-none-match': queuedTag } });
+  assert.equal(steady304.status, 304);
+  assert.equal(steady304.body, null);
+  assert.equal(steady304.headers.get('etag'), queuedTag);
+
+  // Queue mutation -> 200 with new ETag.
+  writeFileSync(reviewerFile, JSON.stringify({
+    schema: 'laa.reviewer-status.v1',
+    gate: 'ready',
+    checkedAt,
+    open: 0,
+    deferred: 0,
+    events: [{ kind: 'archived', at: new Date(clock).toISOString(), count: 2 }],
+  }));
+  const idle = await api.request(url, { token, headers: { 'if-none-match': queuedTag } });
+  assert.equal(idle.status, 200);
+  assert.equal(idle.body.data.state, 'idle');
+  const idleTag = idle.headers.get('etag');
+  assert.notEqual(idleTag, queuedTag);
+  assert.equal((await api.request(url, { token, headers: { 'if-none-match': idleTag } })).status, 304);
+
+  // Advancing past 15m freshness window flips state to stale -> 200 with new ETag, then 304 while stale.
+  clock += 16 * 60_000;
+  const stale = await api.request(url, { token, headers: { 'if-none-match': idleTag } });
+  assert.equal(stale.status, 200);
+  assert.equal(stale.body.data.state, 'stale');
+  const staleTag = stale.headers.get('etag');
+  assert.notEqual(staleTag, idleTag);
+
+  const stillStale = await api.request(url, { token, headers: { 'if-none-match': staleTag } });
+  assert.equal(stillStale.status, 304);
+  assert.equal(stillStale.body, null);
+  assert.equal(stillStale.headers.get('etag'), staleTag);
 });
