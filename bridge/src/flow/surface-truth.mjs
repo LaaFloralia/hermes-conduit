@@ -153,9 +153,35 @@ function stripFilesystemPaths(text) {
   return String(text ?? '').replace(/[^\s"'`<>]+/g, (token) => (isFilesystemPathToken(token) ? ' ' : token));
 }
 
+// Strip self-referential sentences that specify Surface-Truth matcher regexes or
+// regression-test assertions (e.g. "MAC_APP_RE を .app・Mac版アプリ配信...に厳格化し...",
+// "surface-truth の回帰テストを追加...") so fixing surface-truth.mjs itself does not
+// self-deadlock on the example keywords it describes. Any sentence containing a direct
+// surface delivery/deploy imperative (e.g. "配信して", "deliver ... to Mac mini") is
+// always preserved so mixed requests keep full Surface-Truth enforcement.
+const SURFACE_TRUTH_META_ID_RE = /\b(?:surface-truth(?:\.mjs)?|surface_truth_[a-z_]+|(?:HP_SITE|HP_ROOT_INTENT|EXPLICIT_SUBROUTE|WEB_VISUAL|IOS_TESTFLIGHT|MAC_APP|DRIVE_VIDEO|VIDEO_REFERENCE_ONLY)_RE|extractRequestedSurfaces|evaluateSurfaceTruth)\b/i;
+const SURFACE_TRUTH_META_VERB_RE = /誤判定|誤検知|誤付与|誤ブロック|厳格化|捕捉|一致|要求しない|回帰テスト|単体テスト|既存テスト|テストケース|false[- ]?positive|regression\s+test|unit\s+test|matcher|regex|\bmatch(?:es|ing)?\b|\btighten(?:ed|ing)?\b/iu;
+const SURFACE_TRUTH_FOLLOWUP_TEST_SPEC_RE = /(?:捕捉(?:維持)?|誤検知|誤判定|誤付与|誤ブロック).{0,24}(?:回帰テスト|単体テスト|テスト|確認|維持|する|しない)|(?:回帰テスト|単体テスト|テストケース)を(?:追加|実装|作成)/iu;
+const DIRECT_SURFACE_DELIVERY_IMPERATIVE_RE = /(?:配信|リリース|導入|配置|アップロード|納品|公開|デプロイ|差し替え|刷新)(?:して|する|を行う|まで完了|まで検証|まで完結)|\b(?:deliver|release|deploy|ship|publish|upload)\s+(?:(?:the|new|latest)\s+)?(?:app|build|hortensia|campanula|triteleia|gazania|astrantia|console|hp|video|mp4)\b|\b(?:deliver|release|deploy|ship|publish|upload)\s+(?:to|on)\s+(?:testflight|mac|production|drive)\b/iu;
+
+function stripSurfaceTruthMetaSpecSentences(text) {
+  const raw = String(text ?? '');
+  const hasMetaId = SURFACE_TRUTH_META_ID_RE.test(raw);
+  if (!hasMetaId) return raw;
+  return raw
+    .split(/(?<=[。！？\n])|(?<=\.)(?=\s+[A-Z(（\d])/)
+    .map((seg) => {
+      if (DIRECT_SURFACE_DELIVERY_IMPERATIVE_RE.test(seg)) return seg;
+      if (SURFACE_TRUTH_META_ID_RE.test(seg) && SURFACE_TRUTH_META_VERB_RE.test(seg)) return ' ';
+      if (SURFACE_TRUTH_FOLLOWUP_TEST_SPEC_RE.test(seg)) return ' ';
+      return seg;
+    })
+    .join('');
+}
+
 export function extractRequestedSurfaces(originalTexts = []) {
   const cleaned = uniqueStrings((Array.isArray(originalTexts) ? originalTexts : [originalTexts]).map(stripQuotedReplyBlock));
-  const combined = stripFilesystemPaths(cleaned.join('\n'));
+  const combined = stripFilesystemPaths(stripSurfaceTruthMetaSpecSentences(cleaned.join('\n')));
   if (!combined) return [];
 
   const surfaces = [];
