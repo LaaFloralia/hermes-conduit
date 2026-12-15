@@ -91,7 +91,7 @@ owning app record. For reference, the separation plan is:
 | Campanula (own App ID) | `CampanulaVoiceJapanese` | on-demand | Campanula voice/model resources | separate app record; add its own extension |
 | Journal (own App ID) | `JournalMedia` | on-demand | Journal heavy media / exports | separate app record; add its own extension |
 
-## Upload and release steps (requires ASC credentials; not run here)
+## Upload and release steps (requires ASC credentials)
 
 1. Build the archive:
    ```sh
@@ -110,23 +110,23 @@ owning app record. For reference, the separation plan is:
    in App Store Connect; then archive the app with the extension (already in
    `project-laa.yml`) and verify on a device that the pack downloads
    (`LAAAssetPackClient.availablePacks()` / `assetPackIsAvailableLocally`).
-4. Only after the pack is live on TestFlight: remove `docs/laa/assets/staff`
-   from the `Conduit` target's bundled resources in `project-laa.yml`
-   (the folder entry in `sources`) and keep the manifest as the source of
-   truth. Until then bundled copies win in `StaffAssetResolver`, so shipping
-   the extension early costs nothing at runtime and does not break older OS
-   versions (< iOS/macOS 26).
+4. Keep `docs/laa/assets/staff` bundled for Developer ID Macs and older OS
+   versions. Before excluding files for any supported App Store target, verify
+   `assetPackIsAvailableLocally` and read a known file explicitly from the pack.
+   Staff animation alone is not proof: `StaffAssetResolver` prefers bundled files.
 5. For a future on-demand pack (voice models), call
    `try await LAAAssetPackClient.shared.ensureLocalAvailability(of: .hortensiaVoiceJapanese)`
    before first use and read files with `contents(at:in:)` / `url(at:in:)`.
 
 ## Known limits / residual
 
-- The current release adds the extension, entitlements, client, fallback
-  lookup and packaging, but does not upload a pack or remove the 65 MB bundled
-  staff folder yet. The runtime has no live network test of pack download until
-  an `.aar` is uploaded to App Store Connect and installed via TestFlight or a
-  signed Mac build.
+- `HortensiaStaffMotion` v1 was uploaded and reached `READY_FOR_TESTING`.
+  On TestFlight **2612151055**, the app group's accessible
+  `Library/Caches/com.apple.BackgroundAssets` directory had zero entries
+  before and after foreground use. This view cannot establish the state of
+  system-managed storage. No pack-specific runtime read has been observed.
+- A Developer ID signature is not an App Store receipt. Since `4392de4e6`,
+  receipt-less Mac Catalyst builds skip the manager to avoid a validation trap.
 - `AssetPackManager` requires a signed team ID; unsigned local test hosts
   skip it (guarded by `XCTestConfigurationFilePath`/`XCTestBundlePath`).
 - `AssetPackManager` APIs are iOS/macOS 26+, so `project-laa.yml` keeps the

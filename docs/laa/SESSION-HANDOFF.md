@@ -2,15 +2,16 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
-最終更新: 2026-12-12（BUS-627）。Chat・Workはまず40行を読み、表示が落ち着いてから最大80行を追加する。初回配信 `f57e8b1e6` のiPhone版 **2612120814** とMac版 **2612120844** は3台で起動を照合し、Mac miniの冷起動後にBridgeのHTTP 200を確認した。端末の描画時間は未計測。
+## 2026-12-15｜配信・実機確認
 
-履歴の変更を含む後続版 `c7850d002`（iPhone・Mac **2612121105**）は `pre` と `post` の配信照合に合格。実機画面の記録は保留（`pass_pending_device`）。BridgeではiPhoneとMac miniの起動を確認した。初回版の検査記録の上書きと対策はBUS-627とHQ `98b2ba4a` を参照。
-
-## 2026-12-15 の変更（配信待ち）
+- `4392de4e6` passed preflight and shipped to TestFlight as **2612151016**. The verified pair is its successor `f09a77706`: TestFlight **2612151055** (internal beta, installed on iPhone 16 Pro Max) and Mac mini **2612151132** (Developer ID, app and DMG notarized and stapled). `laa-app-gate post hortensia` passed, including device evidence. MacBook was not checked.
+- Mac mini cold launch reached Chat and Bridge HTTP 200. Do not roll back to **2612150938** for this issue. On Mac Catalyst without an App Store receipt, both bootstrap and staff lookup must skip `AssetPackManager.shared` and use bundled files.
+- On the iPhone, New Session showed `Ember 1.1 — Muse Ember 1.1 Free`; Staff Chat showed the same OpenCode Go option as `muse-ember-1.1-free`. Both were marked non-confidential only. No model change or test message was sent.
+- Chat and Work load 40 history rows initially and up to 80 more after rendering settles (BUS-627). Rendering latency remains unmeasured.
 
 - Refuseless APIをDS1214 Abliterated（`pi-refuseless` / `deepseek-v4.1-flash-abliterated`）だけSessionモデル選択とMonet（無検閲）へ復帰。子・フロー・非所有者・機密はブロック、`gate: false`・手動専用・非機密は維持。通常Staff Chatと旧DSH Refuseless経路には出さない。詳細は `bridge/src/sessions/options.mjs`・`service.mjs` と `Conduit/LAA/Design/LAAModelEffortPicker.swift`・`LAAOnHoldSection.swift`・`Conduit/LAA/Chat/LAAChatRuntime.swift`・`Conduit/LAA/Work/LAAWorkModelSelection.swift`。
-- 福岡市の天気アイコン（WeatherKit）をChatタブ上部とウィジェット（small / accessoryCircular / accessoryRectangular）に追加。Apple Weatherの公式マーク・法的帰属リンクを詳細シートとウィジェットに表示し、30分キャッシュ＋単一in-flight更新。 entitlementは `scripts/laa/entitlements/Hortensia*.entitlements` に追加（WeatherKit capabilityの署名確認は配信時）。詳細は [WEATHERKIT.md](WEATHERKIT.md)。
-- Appleホスト型Background Assetsの基盤を追加。ExtensionKitの `ConduitBackgroundAssets`（`StoreDownloaderExtension`）、`LAAAssetPackClient`、`StaffAssetResolver` のパックフォールバック、`scripts/laa/asset-packs/hortensia-staff-motion.json`（`docs/laa/assets/staff`、65.4MB/96ファイル、prefetch）と `scripts/laa/package-background-assets.sh`。パックのASCアップロードとバンドルからの除去は次工程。詳細は [BACKGROUND-ASSETS.md](BACKGROUND-ASSETS.md)。
+- 福岡市の天気アイコン（WeatherKit）をChatタブ上部とウィジェット（small / accessoryCircular / accessoryRectangular）に追加。Apple Weatherの公式マーク・法的帰属リンクを詳細シートとウィジェットに表示し、30分キャッシュ＋単一in-flight更新。 Mac **2612151132** has the signed WeatherKit entitlement. See [WEATHERKIT.md](WEATHERKIT.md).
+- `HortensiaStaffMotion` v1 (prefetch, 96 files) is `READY_FOR_TESTING` in App Store Connect. The accessible Background Assets group cache was empty after foregrounding **2612151055**. This does not prove either download or failure. Keep bundled staff assets until the app confirms local pack availability and reads a file from that pack. See [BACKGROUND-ASSETS.md](BACKGROUND-ASSETS.md).
 
 ## 位置づけ
 
