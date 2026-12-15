@@ -253,7 +253,7 @@ enum LAAChatsListNavigation {
     }
 }
 
-struct LAAChatsSnapshot {
+struct LAAChatsSnapshot: Equatable {
     var people: [LAAChatsPerson]
     /// Legacy hosted rooms. The list no longer shows them (owner, 2026-11-29).
     var rooms: [GroupRoom]
@@ -276,6 +276,22 @@ struct LAAChatsSnapshot {
     /// The profile whose Hermes connection produced these jobs; a job that
     /// runs in its own conversation belongs to it.
     var cronProfile: String = ""
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.people == rhs.people
+            && lhs.rooms == rhs.rooms
+            && lhs.groupsState == rhs.groupsState
+            && lhs.canCreateChat == rhs.canCreateChat
+            && lhs.canCreateGroup == rhs.canCreateGroup
+            && lhs.unreadByProfile == rhs.unreadByProfile
+            && lhs.groups == rhs.groups
+            && lhs.cronRuns == rhs.cronRuns
+            && lhs.cronZoneLabel == rhs.cronZoneLabel
+            && lhs.cronState == rhs.cronState
+            && lhs.cronSkipped == rhs.cronSkipped
+            && lhs.cronProfile == rhs.cronProfile
+            && lhs.cronJobs.map(\.id) == rhs.cronJobs.map(\.id)
+    }
 }
 
 /// What the Chats list says about scheduled jobs. Readiness and failure stay

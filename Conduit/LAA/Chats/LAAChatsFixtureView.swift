@@ -10,6 +10,7 @@ struct LAAChatsFixtureView: View {
     }
     @State private var selection: Selection?
     @State private var showingGroupEditor = false
+    @State private var showingStaffModels = false
     @EnvironmentObject private var appState: AppState
     @Environment(\.laaSettingsAction) private var settings
     @Environment(\.laaDesktop) private var laaDesktop
@@ -80,6 +81,7 @@ struct LAAChatsFixtureView: View {
 
     var body: some View {
         LAAChatsContent(snapshot: snapshot, settingsAvailable: true,
+                        openStaffModels: { showingStaffModels = true },
                         openPerson: { open("person:\($0.profile)") },
                         callPerson: { open("call:\($0.profile)") },
                         openGroup: { open("group:\($0.id)") },
@@ -102,6 +104,9 @@ struct LAAChatsFixtureView: View {
         .sheet(isPresented: $showingGroupEditor) {
             LAAGroupEditor(group: nil) { showingGroupEditor = false }
                 .environmentObject(appState)
+        }
+        .sheet(isPresented: $showingStaffModels) {
+            LAAStaffModelSettings().environmentObject(appState)
         }
     }
 }

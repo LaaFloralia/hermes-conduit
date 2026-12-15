@@ -2,6 +2,13 @@
 import LAAKit
 import SwiftUI
 
+/// Non-observable cache box so freezing the last visible iPhone Chat snapshot
+/// while covered by a pushed conversation never mutates SwiftUI `@State` during
+/// `body` evaluation.
+@MainActor private final class LAAChatsSnapshotHold {
+    var snapshot: LAAChatsSnapshot?
+}
+
 /// The LAA list is a presentation of the existing Hermes state. Employee
 /// taps use the same identity-preserving route as the employee widget.
 @MainActor
@@ -24,6 +31,7 @@ struct LAAChatsView: View {
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaSettingsAction) private var settings
     @State private var showingGroupEditor = false
+    @State private var showingStaffModels = false
     @State private var deletion: LAAGroup?
     @State private var deletingGroup = false
     @State private var deletionFailure: String?
@@ -31,6 +39,7 @@ struct LAAChatsView: View {
     /// conversations (its 1:1 and every group) by session id.
     @State private var cachedPreviews: [String: OfflineCachedMessage] = [:]
     @State private var previewDashboard: UUID?
+    @State private var snapshotHold = LAAChatsSnapshotHold()
 
     private struct PreviewRequest: Hashable {
         let dashboard: UUID?
@@ -42,7 +51,7 @@ struct LAAChatsView: View {
 
     private var previewRequest: PreviewRequest {
         PreviewRequest(dashboard: appState.activeDashboardID, profiles: appState.profiles,
-                       monetSessions: monetSessionIDs, visible: shown)
+                       monetSessions: monetSessionIDs, visible: listActive)
     }
 
     /// The listing, when it is this dashboard's.
@@ -57,23 +66,94 @@ struct LAAChatsView: View {
 
     private var isRootCovered: Bool { shell.isRootCovered }
     private var shown: Bool { shell.isTabActive && !isRootCovered }
+    private var isModalPresented: Bool {
+        modalPresented || showingGroupEditor || showingStaffModels || deletion != nil || deletionFailure != nil
+    }
+
+    /// On iPhone, the Chat list remains mounted behind a pushed conversation and
+    /// inside resident `TabView` while browsing other tabs. Skip rebuilding the
+    /// snapshot on every streaming `AppState` publish while hidden, keeping the
+    /// last visible snapshot until the list returns. Mac split view stays live.
+    nonisolated static func shouldRecomputeSnapshot(
+        desktop: Bool,
+        shown: Bool,
+        hasCachedSnapshot: Bool
+    ) -> Bool {
+        desktop || shown || !hasCachedSnapshot
+    }
+
+    /// Gates Chat list polling, catalog/roster/group fetches, and local preview
+    /// disk reads on foreground visibility and modal coverage.
+    nonisolated static func shouldRunListTasks(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        shown: Bool,
+        modalPresented: Bool
+    ) -> Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: shown,
+            covered: modalPresented
+        )
+    }
+
+    /// Gates `GET /v1/session-options` (model lineup refresh) so off-tab
+    /// browsing and backgrounded iPhone scenes do not hit the Bridge.
+    nonisolated static func shouldRefreshModelAllowList(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        tabActive: Bool
+    ) -> Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive
+        )
+    }
 
     /// Gates the 20 s Hermes all-profiles catalog poll on `LAAAppActivityState.shouldPoll`
-    /// so hidden, miniaturized, or fully occluded Mac windows stop polling every profile DB.
+    /// so hidden, miniaturized, or fully occluded Mac windows and covered iPhone scenes
+    /// stop polling every profile DB.
     nonisolated static func shouldPollAllProfiles(
         scenePhase: ScenePhase,
         isOnScreen: Bool,
         desktop: Bool,
         shown: Bool,
         connected: Bool,
-        allProfilesOn: Bool
+        allProfilesOn: Bool,
+        modalPresented: Bool = false
     ) -> Bool {
         guard connected && allProfilesOn else { return false }
         return LAAAppActivityState.shouldPoll(
             scenePhase: scenePhase,
             isOnScreen: isOnScreen,
             desktop: desktop,
-            tabActive: shown
+            tabActive: shown,
+            covered: modalPresented
+        )
+    }
+
+    private var listActive: Bool {
+        Self.shouldRunListTasks(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            shown: shown,
+            modalPresented: isModalPresented
+        )
+    }
+
+    private var shouldRefreshModels: Bool {
+        Self.shouldRefreshModelAllowList(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: shell.isTabActive
         )
     }
 
@@ -84,7 +164,8 @@ struct LAAChatsView: View {
             desktop: laaDesktop,
             shown: shown,
             connected: appState.isConnected,
-            allProfilesOn: appState.isAllProfilesChatsOn
+            allProfilesOn: appState.isAllProfilesChatsOn,
+            modalPresented: isModalPresented
         )
     }
 
@@ -207,20 +288,36 @@ struct LAAChatsView: View {
         }
         .task(id: previewRequest) { await refreshLocalPreviews(previewRequest) }
         // The model lineup Chat's menus offer comes from Work's catalog
-        // (LAAChatModelAllowList); read it when the list is first shown.
-        .task(id: bridge.revision) {
+        // (LAAChatModelAllowList); read it only while Chat is active in foreground.
+        .task(id: "\(bridge.revision)|\(shouldRefreshModels)") {
+            guard shouldRefreshModels else { return }
             await LAAChatModelAllowList.refresh(bridge)
         }
     }
 
+    private var renderedSnapshot: LAAChatsSnapshot {
+        if Self.shouldRecomputeSnapshot(
+            desktop: laaDesktop,
+            shown: shown,
+            hasCachedSnapshot: snapshotHold.snapshot != nil
+        ) {
+            let current = snapshot
+            snapshotHold.snapshot = current
+            return current
+        }
+        return snapshotHold.snapshot ?? snapshot
+    }
+
     private var liveContent: some View {
-        LAAChatsContent(snapshot: snapshot, settingsAvailable: settings != nil,
+        LAAChatsContent(snapshot: renderedSnapshot, settingsAvailable: settings != nil,
                         selection: selection,
-                        modalPresented: modalPresented || showingGroupEditor || deletion != nil || deletionFailure != nil,
+                        modalPresented: isModalPresented,
                         listFocusRequest: listFocusRequest,
+                        isListActive: listActive,
                         usageState: usageState,
                         openUsage: onOpenUsage,
                         openUnifiedSearch: onOpenSearch,
+                        openStaffModels: { showingStaffModels = true },
                         openPerson: openPerson, callPerson: { person in
             guard let dashboard = appState.activeDashboardID,
                   let link = WidgetLaunchLink(action: .talk,
@@ -240,8 +337,9 @@ struct LAAChatsView: View {
         }, retry: {
             Task { await refresh() }
         }, searchChanged: {
-            if shown { appState.noteChatListInteraction() }
+            if listActive { appState.noteChatListInteraction() }
         })
+        .equatable()
         .laaTabBarClearance(showsGlassTabBar)
         .onChange(of: appState.activeDashboardID) { _, _ in deletion = nil }
         .confirmationDialog(LAACopy.Groups.deleteTitle, isPresented: Binding(
@@ -259,8 +357,11 @@ struct LAAChatsView: View {
             LAAGroupEditor(group: nil) { showingGroupEditor = false }
                 .environmentObject(appState)
         }
-        .task(id: "\(appState.activeDashboardID?.uuidString ?? "-")|\(appState.activeProfile)|\(appState.isConnected)|\(appState.turnState == .synchronizing)|\(shown)") {
-            guard shown else { return }
+        .sheet(isPresented: $showingStaffModels) {
+            LAAStaffModelSettings().environmentObject(appState)
+        }
+        .task(id: "\(appState.activeDashboardID?.uuidString ?? "-")|\(appState.activeProfile)|\(appState.isConnected)|\(appState.turnState == .synchronizing)|\(listActive)") {
+            guard listActive else { return }
             // The catalog, roster and group listing are independent reads:
             // start them together instead of waiting for each round trip in
             // turn. The listing kept on this device shows until its read lands.
@@ -274,8 +375,8 @@ struct LAAChatsView: View {
             await loadGroups()
             _ = await (catalog, roster)
         }
-        .task(id: "\(appState.activeProfile)|\(shown)") {
-            guard shown else { return }
+        .task(id: "\(appState.activeProfile)|\(listActive)") {
+            guard listActive else { return }
             await appState.runChatListPolling()
         }
         .task(id: "\(appState.activeProfile)|\(pollsAllProfiles)") {
@@ -283,7 +384,7 @@ struct LAAChatsView: View {
             await appState.runAllProfilesCatalogPolling()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active && shown { appState.chatListBecameActive() }
+            if phase == .active && listActive { appState.chatListBecameActive() }
         }
         .refreshable { await refresh() }
     }

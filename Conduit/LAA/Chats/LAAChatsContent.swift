@@ -6,16 +6,18 @@ import UIKit
 /// The Chat tab (owner, 2026-11-29): the groups on top (All Staff, 定期実行,
 /// the owner's own), then one staff list (Monet, the roster staff, the
 /// uncensored Monet last).
-struct LAAChatsContent: View {
+struct LAAChatsContent: View, Equatable {
     let snapshot: LAAChatsSnapshot
     var settingsAvailable: Bool
     /// The Mac's split list: the highlighted row and the menu bar's requests.
     var selection: LAAChatsListSelection? = nil
     var modalPresented = false
     var listFocusRequest = 0
+    var isListActive = true
     var usageState: LAAUsageState? = nil
     var openUsage: ((LAAUsagePresentation) -> Void)? = nil
     var openUnifiedSearch: (() -> Void)? = nil
+    var openStaffModels: (() -> Void)? = nil
     var openPerson: (LAAChatsPerson) -> Void
     var callPerson: ((LAAChatsPerson) -> Void)? = nil
     /// Legacy hosted rooms are no longer listed; kept for older callers.
@@ -29,17 +31,31 @@ struct LAAChatsContent: View {
     var searchChanged: () -> Void
     var publishesMacCommands = true
 
-    @EnvironmentObject private var appState: AppState
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var showSearch = false
-    @State private var showingStaffModels = false
     @State private var keyboardFocusedRow: String?
     @State private var openGroupSwipe: String?
     @FocusState private var searchFocused: Bool
     @FocusState private var listFocused: Bool
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.snapshot == rhs.snapshot
+            && lhs.settingsAvailable == rhs.settingsAvailable
+            && lhs.selection == rhs.selection
+            && lhs.modalPresented == rhs.modalPresented
+            && lhs.listFocusRequest == rhs.listFocusRequest
+            && lhs.isListActive == rhs.isListActive
+            && lhs.usageState === rhs.usageState
+            && (lhs.openUsage != nil) == (rhs.openUsage != nil)
+            && (lhs.openUnifiedSearch != nil) == (rhs.openUnifiedSearch != nil)
+            && (lhs.openStaffModels != nil) == (rhs.openStaffModels != nil)
+            && (lhs.callPerson != nil) == (rhs.callPerson != nil)
+            && (lhs.deleteGroup != nil) == (rhs.deleteGroup != nil)
+            && lhs.publishesMacCommands == rhs.publishesMacCommands
+    }
 
     private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var groups: [LAAChatsGroupRow] {
@@ -180,7 +196,7 @@ struct LAAChatsContent: View {
         ))
         .laaMacSectionCommands(Self.macCommands(
             canCreateGroup: snapshot.canCreateGroup,
-            modalPresented: modalPresented || showingStaffModels,
+            modalPresented: modalPresented,
             create: newGroup,
             focusSearch: { showSearch = true; searchFocused = true },
             reload: retry
@@ -378,11 +394,10 @@ struct LAAChatsContent: View {
             HStack {
                 sectionHeader(LAACopy.chatsEmployees)
                 Spacer()
-                LAAChromeIconButton(systemName: "slider.horizontal.3", label: LAACopy.staffModels,
-                                    identifier: "laa.chats.staffModels") { showingStaffModels = true }
-            }
-            .sheet(isPresented: $showingStaffModels) {
-                LAAStaffModelSettings().environmentObject(appState)
+                if let openStaffModels {
+                    LAAChromeIconButton(systemName: "slider.horizontal.3", label: LAACopy.staffModels,
+                                        identifier: "laa.chats.staffModels", action: openStaffModels)
+                }
             }
             VStack(spacing: 0) {
                 ForEach(staff) { person in staffRow(person) }

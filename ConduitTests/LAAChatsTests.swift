@@ -214,5 +214,120 @@ final class LAAChatsTests: XCTestCase {
         XCTAssertFalse(head.hasSuffix(" "))
         XCTAssertEqual(LAAChatsPreviewText.head(of: "短い"), "短い")
     }
+
+    func testPhoneSkipsSnapshotRecomputeWhileCoveredOnceCached() {
+        // Initial render computes even if covered (e.g. cold deep link into a conversation).
+        XCTAssertTrue(LAAChatsView.shouldRecomputeSnapshot(desktop: false, shown: false, hasCachedSnapshot: false))
+        // Once cached, iPhone skips rebuilding the snapshot while covered or off-tab.
+        XCTAssertFalse(LAAChatsView.shouldRecomputeSnapshot(desktop: false, shown: false, hasCachedSnapshot: true))
+        // Returning to the Chat list recomputes immediately.
+        XCTAssertTrue(LAAChatsView.shouldRecomputeSnapshot(desktop: false, shown: true, hasCachedSnapshot: true))
+        // Mac split view keeps updating live alongside the open conversation.
+        XCTAssertTrue(LAAChatsView.shouldRecomputeSnapshot(desktop: true, shown: false, hasCachedSnapshot: true))
+        XCTAssertTrue(LAAChatsView.shouldRecomputeSnapshot(desktop: true, shown: true, hasCachedSnapshot: true))
+    }
+
+    func testListTasksGateOnScenePhaseVisibilityAndModalCoverage() {
+        XCTAssertTrue(LAAChatsView.shouldRunListTasks(
+            scenePhase: .active, isOnScreen: true, desktop: false, shown: true, modalPresented: false
+        ))
+        XCTAssertFalse(LAAChatsView.shouldRunListTasks(
+            scenePhase: .inactive, isOnScreen: true, desktop: false, shown: true, modalPresented: false
+        ))
+        XCTAssertFalse(LAAChatsView.shouldRunListTasks(
+            scenePhase: .background, isOnScreen: true, desktop: false, shown: true, modalPresented: false
+        ))
+        XCTAssertFalse(LAAChatsView.shouldRunListTasks(
+            scenePhase: .active, isOnScreen: true, desktop: false, shown: false, modalPresented: false
+        ))
+        XCTAssertFalse(LAAChatsView.shouldRunListTasks(
+            scenePhase: .active, isOnScreen: true, desktop: false, shown: true, modalPresented: true
+        ))
+        // Mac unfocused-but-visible window stays active; off-screen or modal pauses.
+        XCTAssertTrue(LAAChatsView.shouldRunListTasks(
+            scenePhase: .inactive, isOnScreen: true, desktop: true, shown: true, modalPresented: false
+        ))
+        XCTAssertFalse(LAAChatsView.shouldRunListTasks(
+            scenePhase: .active, isOnScreen: false, desktop: true, shown: true, modalPresented: false
+        ))
+        XCTAssertFalse(LAAChatsView.shouldRunListTasks(
+            scenePhase: .active, isOnScreen: true, desktop: true, shown: true, modalPresented: true
+        ))
+    }
+
+    func testModelAllowListRefreshGatesOnForegroundAndChatTab() {
+        // Active Chat tab (list or pushed conversation) refreshes model lineup.
+        XCTAssertTrue(LAAChatsView.shouldRefreshModelAllowList(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        XCTAssertFalse(LAAChatsView.shouldRefreshModelAllowList(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false
+        ))
+        XCTAssertFalse(LAAChatsView.shouldRefreshModelAllowList(
+            scenePhase: .background, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        XCTAssertFalse(LAAChatsView.shouldRefreshModelAllowList(
+            scenePhase: .inactive, isOnScreen: true, desktop: false, tabActive: true
+        ))
+        XCTAssertFalse(LAAChatsView.shouldRefreshModelAllowList(
+            scenePhase: .active, isOnScreen: false, desktop: true, tabActive: true
+        ))
+    }
+
+    func testAllProfilesPollingPausesDuringModalSheet() {
+        XCTAssertTrue(LAAChatsView.shouldPollAllProfiles(
+            scenePhase: .active, isOnScreen: true, desktop: false, shown: true,
+            connected: true, allProfilesOn: true, modalPresented: false
+        ))
+        XCTAssertFalse(LAAChatsView.shouldPollAllProfiles(
+            scenePhase: .active, isOnScreen: true, desktop: false, shown: true,
+            connected: true, allProfilesOn: true, modalPresented: true
+        ))
+    }
+
+    @MainActor
+    func testChatsContentEquatableShortCircuitsWhenVisualInputsMatch() {
+        let snap1 = LAAChatsSnapshot(
+            people: [person],
+            rooms: [],
+            groupsState: .ready,
+            canCreateChat: true,
+            canCreateGroup: true,
+            unreadByProfile: ["laa-cfo": 1],
+            groups: []
+        )
+        let snap2 = LAAChatsSnapshot(
+            people: [person],
+            rooms: [],
+            groupsState: .ready,
+            canCreateChat: true,
+            canCreateGroup: true,
+            unreadByProfile: ["laa-cfo": 2],
+            groups: []
+        )
+        let a = LAAChatsContent(
+            snapshot: snap1, settingsAvailable: true, isListActive: false,
+            openStaffModels: {}, openPerson: { _ in }, newChat: {}, newGroup: {},
+            openSettings: {}, retry: {}, searchChanged: {}
+        )
+        let b = LAAChatsContent(
+            snapshot: snap1, settingsAvailable: true, isListActive: false,
+            openStaffModels: {}, openPerson: { _ in }, newChat: {}, newGroup: {},
+            openSettings: {}, retry: {}, searchChanged: {}
+        )
+        let c = LAAChatsContent(
+            snapshot: snap2, settingsAvailable: true, isListActive: false,
+            openStaffModels: {}, openPerson: { _ in }, newChat: {}, newGroup: {},
+            openSettings: {}, retry: {}, searchChanged: {}
+        )
+        let d = LAAChatsContent(
+            snapshot: snap1, settingsAvailable: true, isListActive: true,
+            openStaffModels: {}, openPerson: { _ in }, newChat: {}, newGroup: {},
+            openSettings: {}, retry: {}, searchChanged: {}
+        )
+        XCTAssertEqual(a, b)
+        XCTAssertNotEqual(a, c)
+        XCTAssertNotEqual(a, d)
+    }
 }
 #endif
