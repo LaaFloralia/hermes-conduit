@@ -30,6 +30,39 @@ final class LAAWorkDesktopUITests: XCTestCase {
     }
 
     #if targetEnvironment(macCatalyst)
+    func testProjectSearchHandsOffAndEscapeUnwindsOneLayerAtATime() throws {
+        guard (try? LabUI.data(LabUI.origin("work-control", legacyPort: 19585), "/reset")) != nil else {
+            throw XCTSkip("Start scripts/laa/work-ui-fixture.mjs")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-laa-mac-section", "chats", "-LAA_UI_TEST_ISOLATED_BRIDGE",
+                               "-LAA_UI_TEST_PAIR_CODE", "TEST-TEST", "-laa-work-section", "projects"]
+        app.launchEnvironment["LAA_BRIDGE_DEFAULT_ADDRESS"] = LabUI.origin("work", legacyPort: 19584)
+        app.launchInLab()
+        defer { app.terminate() }
+        let work = app.buttons["laa.mac.section.work"].firstMatch
+        XCTAssertTrue(work.waitForExistence(timeout: 20))
+        work.tap()
+        let project = app.buttons["work.project.proj_laa_fixture"].firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 15))
+        project.tap()
+        let search = app.textFields["work.projects.desktop.search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("LAA")
+        let clear = app.buttons["work.projects.desktop.search.clear"].firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        app.typeKey(.downArrow, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(project.isSelected)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(project.wait(for: \.isSelected, toEqual: false, timeout: 5))
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(project.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    }
+
     func testNewSessionOpensLauncherWithSessionPaneOpen() throws {
         let app = try launch(tab: "work")
         defer { app.terminate() }

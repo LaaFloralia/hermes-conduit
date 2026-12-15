@@ -102,6 +102,9 @@ struct LAAWorkPaneArea: View {
                     }
                 }
             }
+            // Never interpolate a live transcript's width on every frame of
+            // a split/close spring. Commit both panes and dividers together.
+            .transaction { $0.animation = nil }
             .coordinateSpace(name: Self.space)
             .onAppear { size = proxy.size }
             .onChange(of: proxy.size) { _, value in size = value }

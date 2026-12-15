@@ -626,6 +626,13 @@ struct LAALinearTasksView: View {
         )
     }
 
+    private var desktopEscapeAction: LAALinearTasksDesktopSelection.EscapeAction {
+        LAALinearTasksDesktopSelection.escapeAction(
+            searchFocused: searchFocused, query: desktopSearch, hasPicks: !picks.isEmpty,
+            batchInProgress: batchProgress != nil, hasSelection: desktopSelection != nil
+        )
+    }
+
     private var desktopBody: some View {
         LAAMacListDetail(listWidth: 460) {
             VStack(spacing: 0) {
@@ -636,12 +643,6 @@ struct LAALinearTasksView: View {
                         .onSubmit { handoffSearchToList() }
                         .onKeyPress(.downArrow) {
                             handoffSearchToList()
-                            return .handled
-                        }
-                        .onKeyPress(.escape) {
-                            desktopSearch = ""
-                            searchFocused = false
-                            listFocused = true
                             return .handled
                         }
                     messages
@@ -692,7 +693,10 @@ struct LAALinearTasksView: View {
             .focused($listFocused)
             .onAppear { listFocused = true }
             .onKeyPress(.upArrow) { move(-1); return .handled }
-            .onKeyPress(.downArrow) { move(1); return .handled }
+            .onKeyPress(.downArrow) {
+                if searchFocused { handoffSearchToList() } else { move(1) }
+                return .handled
+            }
             // No key picks or completes a task: the list takes focus with the
             // first row open, so a stray key must not act on it. Picking is a
             // click on the box and completing a click on the batch button.
@@ -706,30 +710,15 @@ struct LAALinearTasksView: View {
         } detail: {
             desktopDetail
         }
-        .onKeyPress(.escape) {
-            switch LAALinearTasksDesktopSelection.escapeAction(
-                searchFocused: searchFocused,
-                query: desktopSearch,
-                hasPicks: !picks.isEmpty,
-                batchInProgress: batchProgress != nil,
-                hasSelection: desktopSelection != nil
-            ) {
-            case .clearSearch:
-                desktopSearch = ""
-                searchFocused = false
-                listFocused = true
-                return .handled
-            case .clearPicks:
-                picks.clear()
-                return .handled
-            case .clearSelection:
-                userClearedSelection = true
-                desktopSelection = nil
-                listFocused = true
-                return .handled
-            case .none:
-                return .ignored
+        .workCancelShortcut(active: desktopEscapeAction != .none,
+                            modalPresented: editor != nil || taskRoute.target != nil || detail != nil) {
+            switch desktopEscapeAction {
+            case .clearSearch: desktopSearch = ""; searchFocused = false
+            case .clearPicks: picks.clear()
+            case .clearSelection: userClearedSelection = true; desktopSelection = nil
+            case .none: return
             }
+            listFocused = true
         }
         // ⌘N, ⌘F and ⌘R come from the menu bar, which reads the commands
         // this split publishes.

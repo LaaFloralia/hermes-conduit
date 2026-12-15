@@ -2,6 +2,21 @@
 import LAAKit
 import SwiftUI
 
+extension View {
+    /// Catalyst can consume Escape in the native text responder before an
+    /// ancestor's onKeyPress. Publish a real cancel shortcut only while this
+    /// column owns a layer. An empty column or a covering sheet gets no binding.
+    func workCancelShortcut(active: Bool, modalPresented: Bool, action: @escaping () -> Void) -> some View {
+        background {
+            if active && !modalPresented {
+                Button(action: action) { EmptyView() }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 /// Small, testable list behaviour shared by the Mac Work columns.
 enum LAAWorkDesktopList {
     /// Precomputed desktop session rows and O(1) lookup tables for a single
@@ -393,12 +408,6 @@ struct LAAWorkDesktopSessionsView: View {
                                 handoffSearchToList(ordered)
                                 return .handled
                             }
-                            .onKeyPress(.escape) {
-                                search = ""
-                                searchFocused = false
-                                listFocused = true
-                                return .handled
-                            }
                         LAAChromeIconMenu(icon: .more, label: "List View", identifier: "work.sessions.menu") {
                             Button { projectOrder = false } label: { Text(verbatim: "Recent First") }
                             Button { projectOrder = true } label: { Text(verbatim: "By Project") }
@@ -499,7 +508,10 @@ struct LAAWorkDesktopSessionsView: View {
             .focused($listFocused)
             .onAppear { listFocused = true }
             .onKeyPress(.upArrow) { move(-1, in: ordered); return .handled }
-            .onKeyPress(.downArrow) { move(1, in: ordered); return .handled }
+            .onKeyPress(.downArrow) {
+                if searchFocused { handoffSearchToList(ordered) } else { move(1, in: ordered) }
+                return .handled
+            }
             .onKeyPress(.return) {
                 if selectedID == nil, let first = ordered.first?.id {
                     select(first)
@@ -532,20 +544,13 @@ struct LAAWorkDesktopSessionsView: View {
             }
             #endif
         }
-        .onKeyPress(.escape) {
-            switch LAAWorkDesktopList.escapeAction(searchFocused: searchFocused, query: search, hasSelection: selectedID != nil) {
-            case .clearSearch:
-                search = ""
-                searchFocused = false
-                listFocused = true
-                return .handled
-            case .clearSelection:
-                select(nil)
-                listFocused = true
-                return .handled
-            case .none:
-                return .ignored
+        .workCancelShortcut(active: escapeAction != .none, modalPresented: effectiveModalPresented) {
+            switch escapeAction {
+            case .clearSearch: search = ""; searchFocused = false
+            case .clearSelection: select(nil)
+            case .none: return
             }
+            listFocused = true
         }
         .accessibilityIdentifier("work.desktop.sessions")
         .laaWorkArchivePrompt($archivePrompt)
@@ -752,6 +757,10 @@ struct LAAWorkDesktopSessionsView: View {
         #else
         return nil
         #endif
+    }
+
+    private var escapeAction: LAAWorkDesktopList.EscapeAction {
+        LAAWorkDesktopList.escapeAction(searchFocused: searchFocused, query: search, hasSelection: selectedID != nil)
     }
 
     private func handoffSearchToList(_ rows: [LAAWorkSession]) {
@@ -1088,12 +1097,6 @@ struct LAAWorkDesktopProjectsView: View {
                                 handoffSearchToList(visible)
                                 return .handled
                             }
-                            .onKeyPress(.escape) {
-                                search = ""
-                                searchFocused = false
-                                listFocused = true
-                                return .handled
-                            }
                         LAAChromeIconButton(icon: .refresh, label: "Reload Project", identifier: "work.projects.reload") { reloadID += 1 }
                     }
                     if let failure { Text(verbatim: failure).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
@@ -1173,7 +1176,10 @@ struct LAAWorkDesktopProjectsView: View {
             .focused($listFocused)
             .onAppear { listFocused = true }
             .onKeyPress(.upArrow) { move(-1, in: visible); return .handled }
-            .onKeyPress(.downArrow) { move(1, in: visible); return .handled }
+            .onKeyPress(.downArrow) {
+                if searchFocused { handoffSearchToList(visible) } else { move(1, in: visible) }
+                return .handled
+            }
             .onKeyPress(.return) {
                 if selectedID == nil, let first = visible.first?.id {
                     userClearedSelection = false
@@ -1200,21 +1206,13 @@ struct LAAWorkDesktopProjectsView: View {
                 LAAMacEmptyDetail(symbol: "folder", title: LAACopy.macNoProjectTitle)
             }
         }
-        .onKeyPress(.escape) {
-            switch LAAWorkDesktopList.escapeAction(searchFocused: searchFocused, query: search, hasSelection: selectedID != nil) {
-            case .clearSearch:
-                search = ""
-                searchFocused = false
-                listFocused = true
-                return .handled
-            case .clearSelection:
-                userClearedSelection = true
-                selectedID = nil
-                listFocused = true
-                return .handled
-            case .none:
-                return .ignored
+        .workCancelShortcut(active: escapeAction != .none, modalPresented: effectiveModalPresented) {
+            switch escapeAction {
+            case .clearSearch: search = ""; searchFocused = false
+            case .clearSelection: userClearedSelection = true; selectedID = nil
+            case .none: return
             }
+            listFocused = true
         }
         .accessibilityIdentifier("work.desktop.projects")
         .laaWorkArchivePrompt($archivePrompt)
@@ -1260,6 +1258,10 @@ struct LAAWorkDesktopProjectsView: View {
                 await load()
             }
         }
+    }
+
+    private var escapeAction: LAAWorkDesktopList.EscapeAction {
+        LAAWorkDesktopList.escapeAction(searchFocused: searchFocused, query: search, hasSelection: selectedID != nil)
     }
 
     private func handoffSearchToList(_ rows: [LAAWorkProject]) {

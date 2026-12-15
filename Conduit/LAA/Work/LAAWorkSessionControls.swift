@@ -139,8 +139,11 @@ struct LAAWorkSessionControls: View {
     /// harness is the one the daemon reports (DSH's Orchestrator for a `dsh`
     /// session), else the first holding its model.
     private var currentGroup: LAAWorkModelSelection.HarnessGroup? {
-        let holding = harnessGroups.filter { group in group.models.contains { $0.id == chosen?.id } }
-        return holding.first { $0.harness.kind == reportedHarness?.kind } ?? holding.first
+        // Resolve once, not once per menu entry during pane relayout.
+        guard let chosenID = chosen?.id else { return nil }
+        let kind = reportedHarness?.kind
+        let holding = harnessGroups.filter { group in group.models.contains { $0.id == chosenID } }
+        return holding.first { $0.harness.kind == kind } ?? holding.first
     }
     /// The harness the session runs on: the session's resolved execution harness
     /// first (matching its catalog section if present), else the group's own.

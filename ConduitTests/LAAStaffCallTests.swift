@@ -461,6 +461,18 @@ final class LAAStaffCallTests: XCTestCase {
         XCTAssertFalse(harness.appState.showVoiceSheet)
     }
 
+    #if targetEnvironment(macCatalyst)
+    func testReceiptlessMacUsesBundledStaffWithoutManagedAssetValidation() throws {
+        if let receipt = Bundle.main.appStoreReceiptURL, FileManager.default.fileExists(atPath: receipt.path) {
+            throw XCTSkip("Requires a receiptless Mac host")
+        }
+        XCTAssertFalse(LAAAssetPackHost.supportsManagedAssetPacks)
+        LAAAssetPackBootstrap.activateIfNeeded()
+        let avatar = try XCTUnwrap(StaffAssetResolver.bundled.resolve(profile: "laa-monet").avatar)
+        XCTAssertTrue(avatar.standardizedFileURL.path.hasPrefix(Bundle.main.bundleURL.standardizedFileURL.path + "/"))
+    }
+    #endif
+
     func testBundledAssetsResolveOnlyWhatIsPresent() {
         let root = URL(fileURLWithPath: "/test-bundle", isDirectory: true)
         let paths: Set<String> = ["/test-bundle/staff", "/test-bundle/staff/monet/monet-avatar-512.png",
