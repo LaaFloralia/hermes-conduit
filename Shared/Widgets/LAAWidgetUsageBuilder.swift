@@ -42,6 +42,7 @@ enum LAAWidgetUsageBuilder {
         // ChatGPT Pro subscription (owner, 2026-12-12): restored to active Usage & Widget
         // alongside AI Ultra, reading weekly Pro quota via CodexBar OAuth.
         Slot(provider: "codex", name: chatGPTName, reading: .weeklyQuota, showsInWidget: true, isOnHold: false),
+        Slot(provider: "codex-plus", name: "ChatGPT Plus", reading: .weeklyQuota, showsInWidget: false),
         // OpenCode Go (owner, 2026-12-14): restored from On Hold to active Usage.
         Slot(provider: "opencode-go", name: "OpenCode", reading: .weeklyQuota, showsInWidget: false, isOnHold: false),
         // The subscription's extras with a meter: the API development

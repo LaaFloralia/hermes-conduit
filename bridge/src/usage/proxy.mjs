@@ -91,6 +91,7 @@ export const USAGE_PROVIDERS = Object.freeze([
   { id: 'claude', label: 'Claude', kind: 'quota' },
   // ChatGPT Pro subscription via Pi / CodexBar OAuth (2026-12-12 owner restored to active Usage & Widget).
   { id: 'codex', label: 'ChatGPT Pro', kind: 'quota' },
+  { id: 'codex-plus', label: 'ChatGPT Plus', kind: 'quota', optional: true },
   // Google AI Ultra + dynamic Ultra<N> peers (N >= 2) + optional Pro Sub2-4:
   // Additional Ultra rows (`google-ai-pro-ultra2`, `ultra3`, ...) are inserted dynamically in
   // numeric order right after `google-ai-pro-ultra` with code-owned labels (`optional: true`).

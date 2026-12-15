@@ -886,6 +886,12 @@ test('Active ChatGPT Pro and Refuseless stay listed; unconfigured Refuseless rep
     { id: 'codex', available: true, source: 'live', updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 80, windowMinutes: 10080, resetsAt: '2026-11-02T00:00:00Z' }] },
   ]);
+  const plus = projection([{ id: 'codex-plus', available: true, source: 'live', updatedAt: '2026-10-29T04:58:00Z',
+    windows: [{ label: 'Session', remaining: 77, windowMinutes: 300, resetsAt: '2026-10-29T07:00:00Z' },
+      { label: 'Weekly', remaining: 64, windowMinutes: 10080, resetsAt: '2026-11-02T00:00:00Z' }] }]);
+  assert.equal(byId(plus, 'provider.codex-plus.quota').label, 'ChatGPT Plus');
+  assert.equal(byId(plus, 'provider.codex-plus.quota').detail.windows.length, 2);
+  assert.equal(byId(plus, 'provider.codex.quota').availability, 'unavailable');
   assert.equal(byId(reading, 'provider.codex.quota').label, 'ChatGPT Pro');
   assert.equal(byId(reading, 'provider.codex.quota').value, 80);
   assert.equal(unavailableUsageItems().some(item => item.id === 'provider.codex.quota'), true,

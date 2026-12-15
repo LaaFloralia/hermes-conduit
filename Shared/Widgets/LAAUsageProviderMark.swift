@@ -18,7 +18,7 @@ struct LAAUsageProviderMark: View {
         }
         switch provider {
         case "claude", "claude-api": return "LAAClaudeMark"
-        case "codex": return "LAAOpenAIMark"
+        case "codex", "codex-plus": return "LAAOpenAIMark"
         case "deepseek": return "LAADeepSeekMark"
         case "pi-google": return "LAAPiMark"
         default: return nil
