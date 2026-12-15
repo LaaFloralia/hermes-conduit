@@ -52,16 +52,16 @@ struct LAAStaffModelSettings: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         VStack(spacing: LAASpace.s12) {
-                            Picker("対象", selection: $voice) {
+                            Picker(selection: $voice) {
                                 Text(verbatim: "チャット").tag(false)
                                 Text(verbatim: "電話").tag(true)
-                            }
+                            } label: { Text(verbatim: "対象") }
                             .pickerStyle(.segmented)
                             .accessibilityIdentifier("laa.staffModels.channel")
-                            Picker("設定", selection: $defaults) {
+                            Picker(selection: $defaults) {
                                 Text(verbatim: "現在").tag(false)
                                 Text(verbatim: "デフォルト").tag(true)
-                            }
+                            } label: { Text(verbatim: "設定") }
                             .pickerStyle(.segmented)
                             .accessibilityIdentifier("laa.staffModels.scope")
                             if loadedScope == scope && !rows.isEmpty {
@@ -118,7 +118,9 @@ struct LAAStaffModelSettings: View {
             }
             .background(LAAColor.background.ignoresSafeArea())
             .navigationTitle(Text(verbatim: LAACopy.staffModels))
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 LAAChromeToolbarItem(placement: .cancellationAction) {
                     LAACloseButton { dismiss() }
@@ -158,7 +160,8 @@ struct LAAStaffModelSettings: View {
         let choices = LAAStaffModelSetting.commonChoices(regular)
         return LAAWrapRow(spacing: LAASpace.s12, lineSpacing: LAASpace.s8) {
             Menu {
-                ForEach(choices, id: \.model) { choice in
+                ForEach(choices.indices, id: \.self) { index in
+                    let choice = choices[index]
                     Menu {
                         ForEach(choice.efforts, id: \.self) { effort in
                             Button {
