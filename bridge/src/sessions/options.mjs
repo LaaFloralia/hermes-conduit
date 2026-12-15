@@ -225,7 +225,8 @@ function pickerOptions(table, availability) {
       const profile = table.profiles?.[id];
       if (profile?.model !== model || Object.hasOwn(table.aliases ?? {}, id) || typeof profile.effort !== 'string') continue;
       const { harness: provider, effort } = profile;
-      if (provider === 'pi' && (modelId !== 'gpt-6.3-astra' || !['high', 'max'].includes(effort)
+      if (provider === 'pi' && (modelId !== 'gpt-6.3-astra' || !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)
+        || !table.models[model].effortPolicy?.allowed?.includes(effort) || profile.pool !== 'chatgpt-sub'
         || id !== `pi-${modelId}-${effort}`)) continue;
       if (RETIRED_PROVIDERS.has(provider) || disabledHarnesses.has(provider)
         || ['retired', 'stopped'].includes(table.pools?.[profile.pool]?.status)) continue;

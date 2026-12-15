@@ -89,7 +89,7 @@ function buildAcceptanceRegistry({ claudeMaxEnabled = false, piGoogleEnabled = t
     models: {
       'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
       'gemini-4-hydrogen': { label: 'Gemini 4 Hydrogen', modelId: 'gemini-4-hydrogen' },
-      'gpt-6.3-astra': { label: 'GPT-6.3 Astra', modelId: 'gpt-6.3-astra' },
+      'gpt-6.3-astra': { label: 'GPT-6.3 Astra', modelId: 'gpt-6.3-astra', effortPolicy: { allowed: ['low', 'medium', 'high', 'xhigh', 'max'] } },
       dots: { label: 'Dots', modelId: 'dots' },
       'colab-qwen4-huihui': { label: 'Huihui Qwen 4 Abliterated', modelId: 'laa-colab-open-llm-qwen4-huihui', uncensored: true },
       'colab-qwen4-ja': { label: 'Qwen 4 Uncensored ja-fixed', modelId: 'laa-colab-open-llm-qwen4-ja', uncensored: true, nonCommercial: true },
@@ -174,13 +174,14 @@ test('h1: staff route projects all 12 C-Suite employees + dispatch soap without 
   }
 });
 
-test('h1: Astra enforces strict high/max 2-choice, Neon reaches xhigh, retired/disabled routes excluded, Dots retired, uncensored stays explicit', () => {
+test('h1: Astra enforces its five native owner choices, Neon reaches xhigh, retired/disabled routes excluded, Dots retired, uncensored stays explicit', () => {
   const table = buildAcceptanceRegistry();
   const options = sessionOptionsFrom(table);
 
-  // Astra strict 2-choice only: high and max; low/medium/xhigh must be rejected
   const astraProfiles = options.profiles.filter((p) => p.model === 'gpt-6.3-astra');
-  assert.deepEqual(astraProfiles.map((p) => p.effort), ['high', 'max']);
+  assert.deepEqual(astraProfiles.map((p) => p.effort), ['low', 'medium', 'high', 'xhigh', 'max']);
+  table.models['gpt-6.3-astra'].effortPolicy.allowed = ['high', 'max'];
+  assert.deepEqual(sessionOptionsFrom(table).profiles.filter(p => p.provider === 'pi').map(p => p.effort), ['high', 'max']);
   assert.ok(astraProfiles.every((p) => p.fast === true && p.provider === 'pi'));
 
   // Neon reaches supported max effort xhigh on both antigravity and pi-google

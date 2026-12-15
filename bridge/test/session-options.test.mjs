@@ -518,6 +518,15 @@ test('only GPT-6.3 Astra via Pi is active for Session and Chat', async () => {
   );
   assert.ok(!options.models.some((m) => m.provider === 'codex' || m.model === 'gpt-6-luna' || m.model === 'gpt-6.2-astra'));
   const chatPiGpt = options.chat.models.filter((m) => m.provider === 'pi');
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+  for (const row of [piGptModels[0], chatPiGpt[0]]) {
+    assert.deepEqual(row.efforts, levels);
+    assert.equal(row.defaultEffort, 'high');
+  }
+  for (const effort of levels) {
+    const choice = options.profiles.find(p => p.id === `pi-gpt-6.3-astra-${effort}`);
+    assert.deepEqual([choice.provider, choice.model, choice.effort], ['pi', 'gpt-6.3-astra', effort]);
+  }
   assert.deepEqual(
     chatPiGpt.map((m) => [m.chatProvider, m.chatModel, m.onHold]),
     [
