@@ -176,6 +176,9 @@ struct LAAAppShell: View {
                 .environmentObject(appState)
                 .environmentObject(bridge)
             }
+            .task {
+                LAAAssetPackBootstrap.activateIfNeeded()
+            }
             .task(id: "\(bridge.revision)|\(scenePhase == .active)|\(appState.botRoster.count)|\(appState.sessions.count)") {
                 let revision = bridge.revision
                 let rosterCount = appState.botRoster.count

@@ -411,7 +411,7 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
       'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
       'minimax-m4': { label: 'MiniMax M4', modelId: 'minimax-m4' },
       'deepseek-flash': { label: 'DeepSeek V4.1 Flash', modelId: 'deepseek-v4.1-flash' },
-      'kimi-abliterated': { label: 'Kimi 3.1 Pro Abliterated', modelId: 'kimi-k3.1-pro-abliterated' },
+      'deepseek-uncensored': { label: 'DS1214 Abliterated — DeepSeek V4.1 Flash Abliterated', modelId: 'deepseek-v4.1-flash-abliterated' },
       'colab-gemma-4-26b-a4b': { label: 'Gemma 4 26B-A4B Abliterated', modelId: 'laa-colab-open-llm', uncensored: true },
       'colab-qwen4-35b-a3b-std': { label: 'Qwen 4 35B-A3B（Colab A100・通常）', modelId: 'laa-colab-open-llm-qwen4-std', uncensored: false },
       'swe-2.1': { label: 'SWE-2.1', modelId: 'swe-2-1-medium' },
@@ -429,7 +429,7 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
       'pi-minimax-m4-high': { model: 'minimax-m4', harness: 'pi-opencode-go', effort: 'high', manual: true },
       'pi-minimax-m4-xhigh': { model: 'minimax-m4', harness: 'pi-opencode-go', effort: 'xhigh', manual: true },
       'pi-minimax-m4-max': { model: 'minimax-m4', harness: 'pi-opencode-go', effort: 'max', manual: true },
-      'pi-kimi-abliterated-high': { model: 'kimi-abliterated', harness: 'pi-refuseless', effort: 'high', manual: true },
+      'pi-deepseek-1214-abliterated-high': { model: 'deepseek-uncensored', harness: 'pi-refuseless', effort: 'high', manual: true },
       'pi-colab-llm-medium': { model: 'colab-gemma-4-26b-a4b', harness: 'pi-colab-llm', effort: 'medium', manual: true },
       'pi-colab-qwen4-std-medium': { model: 'colab-qwen4-35b-a3b-std', harness: 'pi-colab-llm', effort: 'medium', manual: true },
       'swe-high': { model: 'swe-2.1', harness: 'devin', effort: 'high', manual: true },
@@ -440,7 +440,7 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
       { kind: 'work', status: 'manual', work: { provider: 'pi-claude-api', model: '{{id:claude-opus-5-5}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-opencode-go', model: '{{id:deepseek-flash}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-opencode-go', model: '{{id:minimax-m4}}', thinking: null } },
-      { kind: 'work', status: 'manual', work: { provider: 'pi-refuseless', model: '{{id:kimi-abliterated}}', thinking: 'high' } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-refuseless', model: '{{id:deepseek-uncensored}}', thinking: 'high' } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-gemma-4-26b-a4b}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-qwen4-35b-a3b-std}}', thinking: null } },
     ],
@@ -473,7 +473,7 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
         model('pi', 'claude-opus-5-5', ['pi-api-opus-medium'], 'medium', ['session', 'chat']),
         model('pi', 'deepseek-flash', ['pi-deepseek-flash-high', 'pi-deepseek-flash-max'], 'high', ['session', 'chat']),
         model('pi', 'minimax-m4', ['pi-minimax-m4-high', 'pi-minimax-m4-xhigh', 'pi-minimax-m4-max'], 'high', ['session', 'chat']),
-        model('pi', 'kimi-abliterated', ['pi-kimi-abliterated-high'], 'high', ['session', 'chat']),
+        model('pi', 'deepseek-uncensored', ['pi-deepseek-1214-abliterated-high'], 'high', ['session', 'chat']),
         model('pi', 'colab-gemma-4-26b-a4b', ['pi-colab-llm-medium'], 'medium', ['session', 'chat']),
         model('pi', 'colab-qwen4-35b-a3b-std', ['pi-colab-qwen4-std-medium'], 'medium', ['session', 'chat']),
         model('devin', 'swe-2.1', ['swe-high'], 'high', ['session', 'chat']),
@@ -481,14 +481,14 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
     },
   };
   const opt = sessionOptionsFrom(table, () => ({ available: true }));
-  assert.equal(opt.models.length, 9);
+  assert.equal(opt.models.length, 10);
   const staffChatModels = opt.chat.models.filter((row) => row.chatProvider !== 'laa-monet-uncensored');
   const monetUncChatModels = opt.chat.models.filter((row) => row.chatProvider === 'laa-monet-uncensored');
   assert.equal(staffChatModels.length, 8, 'every active non-retired, non-uncensored Session model must be published in ordinary Staff Chat');
   assert.deepEqual(
-    monetUncChatModels.map((row) => row.chatModel),
-    ['laa-colab-open-llm'],
-    'uncensored Colab models isolate strictly to laa-monet-uncensored (standard Qwen 4 stays excluded)',
+    monetUncChatModels.map((row) => row.chatModel).sort(),
+    ['deepseek-v4.1-flash-abliterated', 'laa-colab-open-llm'],
+    'uncensored Refuseless DS1214 and Colab models isolate strictly to laa-monet-uncensored (standard Qwen 4 stays excluded)',
   );
   assert.ok(opt.chat.models.every((row) => row.harnessId === 'hermes'));
 
@@ -499,7 +499,14 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
   assert.deepEqual([chatMm.chatProvider, chatMm.efforts, chatMm.manual, chatMm.metered, chatMm.nonConfidential],
     ['laa-pi', ['high', 'xhigh', 'max'], true, undefined, true]);
 
-  assert.equal(opt.chat.models.find((m) => m.provider === 'pi-refuseless'), undefined, 'retired Refuseless is excluded');
+  const sessionRef = opt.models.find((m) => m.provider === 'pi-refuseless' && m.model === 'deepseek-v4.1-flash-abliterated');
+  assert.deepEqual([sessionRef.uncensored, sessionRef.nonConfidential, sessionRef.manual, sessionRef.billing],
+    [true, true, true, 'Refuseless API 従量 · Pi（無検閲・非機密専用）']);
+  assert.equal(opt.chat.models.find((m) => m.provider === 'pi-refuseless' && m.chatProvider === 'laa-pi'), undefined,
+    'Refuseless DS1214 must never leak onto laa-pi ordinary staff chat');
+  const chatRef = monetUncChatModels.find((m) => m.provider === 'pi-refuseless' && m.chatModel === 'deepseek-v4.1-flash-abliterated');
+  assert.deepEqual([chatRef.chatProvider, chatRef.uncensored, chatRef.nonConfidential, chatRef.manual],
+    ['laa-monet-uncensored', true, true, true]);
   const sessionColab = opt.models.find((m) => m.provider === 'pi-colab-llm' && m.model === 'laa-colab-open-llm');
   assert.deepEqual([sessionColab.uncensored, sessionColab.nonConfidential, sessionColab.manual, sessionColab.billing],
     [true, true, true, 'Colab L4 · Pi（Apache-2.0・公開データ専用・無検閲）']);
@@ -522,6 +529,69 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
   const badDefault = structuredClone(table);
   badDefault.picker.defaultProfile = 'pi-minimax-m4-high';
   assert.equal(sessionOptionsFrom(badDefault).defaultProfile, null, 'Pi MiniMax M4 must never become the automatic default');
+});
+
+test('Refuseless DS1214 restore stays owner-only manual, gate:false, and blocks child, flow, non-owner and confidential launches', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'd23-refuseless-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const modelsFile = join(root, 'models.json');
+  const table = {
+    models: {
+      'claude-opus-5-5': { label: 'Claude Opus 5.5', modelId: 'claude-opus-5-5' },
+      'deepseek-uncensored': { label: 'DS1214 Abliterated — DeepSeek V4.1 Flash Abliterated', modelId: 'deepseek-v4.1-flash-abliterated' },
+    },
+    profiles: {
+      'opus-medium': { model: 'claude-opus-5-5', harness: 'claude', effort: 'medium' },
+      'pi-deepseek-1214-abliterated-high': { model: 'deepseek-uncensored', harness: 'pi-refuseless', effort: 'high', manual: true, gate: false },
+    },
+    entrances: [
+      { kind: 'work', status: 'active', work: { provider: 'claude', model: '{{id:claude-opus-5-5}}', thinking: 'medium' } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-refuseless', model: '{{id:deepseek-uncensored}}', thinking: 'high' } },
+    ],
+    employees: { providers: { claude: 'claude-subscription-directsdk-experimental', 'pi-refuseless': 'laa-pi' } },
+    picker: {
+      defaultProfile: 'opus-medium',
+      harnesses: [group('hermes', 'Hermes', 0), group('claude', 'Claude', 2), group('pi', 'Pi', 3)],
+      models: [
+        model('claude', 'claude-opus-5-5', ['opus-medium'], 'medium', ['session', 'chat']),
+        model('pi', 'deepseek-uncensored', ['pi-deepseek-1214-abliterated-high'], 'high', ['session', 'chat']),
+      ],
+    },
+  };
+  writeFileSync(modelsFile, JSON.stringify(table));
+  const gateCalls = [];
+  const sessions = createSessionService({
+    choices: sessionOptionsReader({ file: modelsFile }),
+    sessionStore: createSessionStore({ file: join(root, 'sessions.json') }),
+    homeCwd: root,
+    quotaGate: async (input) => { gateCalls.push(input.profile); return { decision: 'allow' }; },
+    adapter: {
+      create: async ({ requestId, profile }) => ({
+        sessionId: requestId,
+        requested: profile === 'pi-deepseek-1214-abliterated-high'
+          ? { profile, provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated', effort: 'high' }
+          : { profile, provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
+      }),
+      stop: async () => ({ daemonStatus: 'stopped' }),
+    },
+  });
+  const body = (requestId, profile, extras = {}) => ({
+    requestId, prompt: 'fixture only', profile, mode: 'bypass', fast: false, ...extras,
+  });
+  const ownerCreate = await sessions.createSession({ deviceId: 'fixture-device', owner: true, body: body('ref-owner', 'pi-deepseek-1214-abliterated-high') });
+  assert.equal(ownerCreate.created, true);
+  assert.equal(ownerCreate.session.requested.provider, 'pi-refuseless');
+  assert.deepEqual(gateCalls, [], 'Refuseless manual route must bypass quota gate (gate:false)');
+  await assert.rejects(sessions.createSession({ deviceId: 'fixture-device', owner: false, body: body('ref-nonowner', 'pi-deepseek-1214-abliterated-high') }),
+    { status: 400, code: 'model_choice_invalid' });
+  await assert.rejects(sessions.createSession({ deviceId: 'fixture-device', owner: true, flow: true, body: body('ref-flow', 'pi-deepseek-1214-abliterated-high') }),
+    { status: 400, code: 'model_choice_invalid' });
+  await assert.rejects(sessions.createSession({ deviceId: 'fixture-device', owner: true, body: body('ref-confidential', 'pi-deepseek-1214-abliterated-high', { confidential: true }) }),
+    { status: 400, code: 'model_choice_invalid' });
+  const parent = await sessions.createSession({ deviceId: 'fixture-device', owner: true, body: body('ref-parent', 'opus-medium') });
+  await assert.rejects(sessions.createSession({ deviceId: 'fixture-device', owner: true, body: body('ref-child', 'pi-deepseek-1214-abliterated-high', { parentId: parent.session.id }) }),
+    { status: 400, code: 'model_choice_invalid' });
+  assert.deepEqual(gateCalls, ['opus-medium'], 'only the ordinary parent launch consults quotaGate');
 });
 
 test('Antigravity Orchestrator (Neon) is exposed as a distinct manual-only Session option bounded to Antigravity', () => {

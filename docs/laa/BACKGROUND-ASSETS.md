@@ -1,0 +1,132 @@
+# Apple-hosted Background Assets (up to 200 GB)
+
+Owner request `req_028fc1e87242` item 2 (2026-12-15): use Apple Developer
+Program Apple-hosted Background Assets (up to 200 GB) to separate delivery of
+heavy assets and voice models for Hortensia, Campanula and Journal.
+
+## What is implemented here (Hortensia)
+
+1. **Hosted pack registry** — `Shared/Assets/LAAHostedAssetPackIDs.swift`
+   (`LAAHostedAssetPackID.hortensiaStaffMotion`,
+   `LAAHostedAssetPackID.hortensiaVoiceJapanese`).
+2. **Downloader extension** — target `ConduitBackgroundAssets`
+   (`ConduitBackgroundAssets/BackgroundDownloadHandler.swift`) is an
+   ExtensionKit extension using StoreKit's `StoreDownloaderExtension`
+   (Apple-hosted variant; never implements inherited `BADownloaderExtension`
+   methods). `shouldDownload` accepts only IDs in `LAAHostedAssetPackID`.
+   Embedded at `Hortensia.app/Extensions/HortensiaBackgroundAssets.appex`
+   (iOS) and the same extension folder in the Catalyst app.
+   `scripts/laa/BackgroundAssets-Info.plist` uses
+   `EXExtensionPointIdentifier = com.apple.background-asset-downloader-extension`;
+   `scripts/laa/entitlements/HortensiaBackgroundAssets.entitlements` carries
+   only the shared App Group `group.com.laa-inc.laa`.
+3. **App client** — `Conduit/LAA/Assets/LAAAssetPackClient.swift`
+   - `LAAAssetPackBootstrap.activateIfNeeded()` touches
+     `AssetPackManager.shared` at app shell appearance (iOS/macOS 26+), which
+     opts the app into automatic essential/prefetch management.
+   - `LAAAssetPackClient` (iOS/macOS 26.4+) lists Apple-hosted packs
+     (`manifest.assetPacks` on 27+, `allAssetPacks` on 26.4),
+     checks `assetPackIsAvailableLocally`, calls
+     `ensureLocalAvailability(of:requireLatestVersion:)` for on-demand packs,
+     and reads pack files via `contents(at:searchingInAssetPackWithID:)` or
+     `url(for:)`. Older OS versions degrade to bundled assets.
+4. **Asset lookup integration with fallback** — `StaffAssetResolver` in
+   `Conduit/LAA/Staff/StaffAssets.swift` resolves `staff/<name>/*` from the
+   app bundle first; if a bundled file is absent (the post-upload cleanup
+   step), it resolves the same relative path from a downloaded asset pack
+   (`AssetPackManager.shared.url(for:)`). This lets the bundled copies be
+   removed in the release where the pack goes live without breaking older OS
+   versions or offline bundles. Tests and unsigned hosts skip
+   `AssetPackManager` because it requires a team ID.
+5. **Pack manifest** — `scripts/laa/asset-packs/hortensia-staff-motion.json`
+   packages `docs/laa/assets/staff` (65.4 MB source: 20 MB staff `.mov` loops +
+   PNG/HEIC stills; destination `staff`, platforms iOS/macOS, policy
+   `prefetch` on `firstInstallation` and `subsequentUpdate`) under
+   `com.laa-inc.laa.assets.hortensia-staff-motion`. `sourceRoot` is relative
+   to the manifest (`../../..`). Validate with:
+
+   ```sh
+   xcrun ba-package evaluate scripts/laa/asset-packs/hortensia-staff-motion.json
+   xcrun ba-package package scripts/laa/asset-packs/hortensia-staff-motion.json \
+     --output-path /Users/laa/work/hortensia-background-assets-$(date +%Y%m%d)/hortensia-staff-motion.aar
+   ```
+
+   Verified 2026-12-15: evaluate lists all 96 files; package writes a 62 MB
+   `.aar`.
+
+6. **Packaging script** — `scripts/laa/package-background-assets.sh` evaluates
+   and packages every `scripts/laa/asset-packs/<name>.json` (excluding
+   `registry.json`) into an output directory (default
+   `work/background-assets-<YYYYMMDD>/`).
+
+## Apple-hosted vs self-hosted
+
+- Apple-hosted packs are associated with the app's App ID and uploaded as
+  `.aar` archives to App Store Connect; the system downloads and manages them
+  (200 GB per app entitlement/asset catalog per the request; the system may
+  evict and re-download). The app never hosts a manifest server.
+- Self-hosted packs would use `BADownloaderExtension` with
+  `downloadsForRequest:manifestURL:extensionInfo:` and a `BAManifestURL`
+  Info.plist key plus `ba-package download-manifest`; not chosen here because
+  the requirement is Apple-hosted.
+- Pack IDs are per App ID: a pack uploaded under `com.laa-inc.laa` is visible
+  only to Hortensia and its extensions. Campanula and Journal (different App
+  IDs) must each add their own `StoreDownloaderExtension` target and upload
+  packs under their own app record; they can reuse the manifest format,
+  packaging script and `AssetPackManager` client pattern, not Hortensia's pack
+  IDs. Their manifests/registry entries are documented below and are not
+  embedded in Hortensia.
+
+## Registry and other apps
+
+`scripts/laa/asset-packs/registry.json` lists all planned packs and their
+owning app record. For reference, the separation plan is:
+
+| App | Pack ID | Policy | Contents / source | Status |
+|---|---|---|---|---|
+| Hortensia (`com.laa-inc.laa`) | `com.laa-inc.laa.assets.hortensia-staff-motion` | prefetch | `docs/laa/assets/staff` (65.4 MB, 96 files: staff motion loops + stills) | manifest + packaging verified; upload pending ASC |
+| Hortensia (`com.laa-inc.laa`) | `com.laa-inc.laa.assets.hortensia-voice-ja` | on-demand | Japanese TTS/STT weights if bundled (currently Qwen3-TTS/Whisper run on the Mac host, not in the iOS app) | ID reserved; no manifest until weights ship in-app |
+| Campanula (own App ID) | `com.laa-inc.campanula.assets.voice-ja` | on-demand | Campanula voice/model resources | separate app record; add its own extension |
+| Journal (own App ID) | `com.laa-inc.journal.assets.media` | on-demand | Journal heavy media / exports | separate app record; add its own extension |
+
+## Upload and release steps (requires ASC credentials; not run here)
+
+1. Build the archive:
+   ```sh
+   xcrun ba-package package scripts/laa/asset-packs/hortensia-staff-motion.json \
+     --output-path /tmp/hortensia-staff-motion.aar
+   ```
+2. Upload under the Hortensia App ID `6828276003` with Xcode's `altool`
+   (supports asset packs in Xcode 27):
+   ```sh
+   xcrun altool --upload-asset-pack /tmp/hortensia-staff-motion.aar --apple-id 6828276003 <auth flags>
+   xcrun altool --asset-pack-status --apple-id 6828276003 \
+     --asset-pack-identifier com.laa-inc.laa.assets.hortensia-staff-motion --version <version>
+   ```
+   Authentication flags come from the existing ASC key flow (never echo keys).
+3. Wait for the asset pack to process and be associated with the app version
+   in App Store Connect; then archive the app with the extension (already in
+   `project-laa.yml`) and verify on a device that the pack downloads
+   (`LAAAssetPackClient.availablePacks()` / `assetPackIsAvailableLocally`).
+4. Only after the pack is live on TestFlight: remove `docs/laa/assets/staff`
+   from the `Conduit` target's bundled resources in `project-laa.yml`
+   (the folder entry in `sources`) and keep the manifest as the source of
+   truth. Until then bundled copies win in `StaffAssetResolver`, so shipping
+   the extension early costs nothing at runtime and does not break older OS
+   versions (< iOS/macOS 26).
+5. For a future on-demand pack (voice models), call
+   `try await LAAAssetPackClient.shared.ensureLocalAvailability(of: .hortensiaVoiceJapanese)`
+   before first use and read files with `contents(at:in:)` / `url(at:in:)`.
+
+## Known limits / residual
+
+- The current release adds the extension, entitlements, client, fallback
+  lookup and packaging, but does not upload a pack or remove the 65 MB bundled
+  staff folder yet. The runtime has no live network test of pack download until
+  an `.aar` is uploaded to App Store Connect and installed via TestFlight or a
+  signed Mac build.
+- `AssetPackManager` requires a signed team ID; unsigned local test hosts
+  skip it (guarded by `XCTestConfigurationFilePath`/`XCTestBundlePath`).
+- `AssetPackManager` APIs are iOS/macOS 26+, so `project-laa.yml` keeps the
+  iOS 17 / macOS 14 deployment baseline with `@available` guards and bundled
+  fallback.

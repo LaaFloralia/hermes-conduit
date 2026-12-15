@@ -435,8 +435,11 @@ export function createSessionService({
     const isRefuseless = offered.provider === 'dsh-refuseless' || offered.provider === 'pi-refuseless';
     const isColabLlm = offered.provider === 'pi-colab-llm';
     const isLocalUncensored = offered.provider === 'pi-local' && offered.uncensored === true;
-    if (isRefuseless) {
-      throw badRequest('model_choice_invalid', 'Refuseless is retired; use Mac mini local uncensored models');
+    if (offered.provider === 'dsh-refuseless') {
+      throw badRequest('model_choice_invalid', 'Refuseless on DSH is retired; use pi-refuseless (DS1214 Abliterated)');
+    }
+    if (isRefuseless && (flow || parentId !== null || !owner || confidential)) {
+      throw badRequest('model_choice_invalid', 'uncensored routes (refuseless) are blocked for child, flow, non-owner, and confidential sessions');
     }
     if (isDsh && (flow || parentId === null)) {
       throw badRequest('model_choice_invalid', 'DSH is only allowed for non-flow subagent child sessions');
@@ -512,7 +515,7 @@ export function createSessionService({
     }
     const isOwnerManualAgyOpus = owner && body.profile != null && !parent && !flow
       && offered.provider === 'antigravity' && offered.model === 'claude-opus-5-5' && offered.manual === true;
-    if (!automatic && !isColabLlm && !isLocalUncensored && !isOwnerManualAgyOpus) {
+    if (!automatic && !isColabLlm && !isLocalUncensored && !isRefuseless && !isOwnerManualAgyOpus) {
       const verdict = await check(profile);
       if (verdict?.decision !== 'allow') {
         const piGoogleToAgy = verdict?.decision === 'substitute'
@@ -1679,8 +1682,13 @@ export function createSessionService({
       if (requestedTarget.provider === 'pi-colab-llm' && (existing.parentId || !owner)) {
         throw badRequest('model_choice_invalid', 'Colab Open-LLM (pi-colab-llm, public-data-only) is blocked for child and non-owner sessions');
       }
-      if ((requestedTarget.provider === 'dsh-refuseless' || requestedTarget.provider === 'pi-refuseless') && (existing.parentId || !owner)) {
-        throw badRequest('model_choice_invalid', 'uncensored routes (refuseless) are blocked for child and non-owner sessions');
+      if (requestedTarget.provider === 'dsh-refuseless') {
+        throw badRequest('model_choice_invalid', 'Refuseless on DSH is retired; use pi-refuseless (DS1214 Abliterated)');
+      }
+      const isRefuselessTarget = requestedTarget.provider === 'pi-refuseless';
+      const existingConfidential = Boolean(existing.labels?.['laa.confidential'] === '1' || existing.labels?.['laa.confidential'] === true);
+      if (isRefuselessTarget && (existing.parentId || !owner || existingConfidential)) {
+        throw badRequest('model_choice_invalid', 'uncensored routes (refuseless) are blocked for child, non-owner, and confidential sessions');
       }
       let target = requestedTarget;
       const currentProvider = existing.observed?.provider ?? existing.requested?.provider;
@@ -1695,7 +1703,7 @@ export function createSessionService({
         if (decisions?.hasOpen(existing)) throw conflict('pending_decision_requires_reply', 'answer the pending decision before switching provider');
         const releaseSwitchLock = switcher.acquire(id);
         try {
-          if (typeof quotaGate === 'function' && !isColabTarget && !isLocalTarget && !isOwnerManualAgyOpus) {
+          if (typeof quotaGate === 'function' && !isColabTarget && !isLocalTarget && !isRefuselessTarget && !isOwnerManualAgyOpus) {
             const parent = existing.parentId ? sessionStore.get(existing.parentId) : null;
             const parentProvider = parent?.observed?.provider ?? parent?.requested?.provider ?? null;
             const parentAgentId = parent?.delegate?.sessionId ?? null;

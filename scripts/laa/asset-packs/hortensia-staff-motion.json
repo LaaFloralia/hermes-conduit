@@ -1,0 +1,22 @@
+{
+  "assetPackID": "com.laa-inc.laa.assets.hortensia-staff-motion",
+  "downloadPolicy": {
+    "prefetch": {
+      "installationEventTypes": [
+        "firstInstallation",
+        "subsequentUpdate"
+      ]
+    }
+  },
+  "fileSelectors": [
+    {
+      "directorySource": "docs/laa/assets/staff",
+      "directoryDestination": "staff"
+    }
+  ],
+  "platforms": [
+    "iOS",
+    "macOS"
+  ],
+  "sourceRoot": "../../.."
+}

@@ -310,7 +310,7 @@ enum LAAChatModelCatalog {
         "laa-pi": "Pi",
         "opencode-go": "OpenCode Go",
         "claude-api": "Claude API",
-        "laa-monet-uncensored": "無検閲（Colab）",
+        "laa-monet-uncensored": "無検閲",
     ]
 
     /// The menu heading for a provider: LAA's name for those routes,

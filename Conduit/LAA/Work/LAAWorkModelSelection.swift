@@ -26,7 +26,7 @@ enum LAAWorkModelSelection {
         var nonConfidential: Bool {
             if profiles.contains(where: { $0.nonConfidential == true }) { return true }
             if !profiles.isEmpty && profiles.allSatisfy({ $0.nonConfidential == false }) { return false }
-            return ["dsh", "pi-opencode-go", "opencode-go", "pi-colab-llm", "pi-google", "dots"].contains(provider.lowercased())
+            return ["dsh", "pi-opencode-go", "opencode-go", "pi-colab-llm", "pi-refuseless", "pi-google", "dots"].contains(provider.lowercased())
         }
         var nonCommercial: Bool {
             profiles.contains { $0.nonCommercial == true }
@@ -93,7 +93,7 @@ enum LAAWorkModelSelection {
     /// maker otherwise.
     static func sectionName(_ provider: String, first model: String?) -> String {
         switch provider {
-        case "dsh-refuseless": "Refuseless"
+        case "dsh-refuseless", "pi-refuseless": "Refuseless"
         case "hermes-claude-api", "claude-api", "pi-claude-api": "Claude API"
         case "pi-google": "Gemini（Pi）"
         case "pi-gemini-api": "Gemini API"

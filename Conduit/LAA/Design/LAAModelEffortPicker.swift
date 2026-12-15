@@ -751,8 +751,9 @@ struct LAAWrapRow: Layout {
 }
 
 /// Defense-in-depth policy filter hiding retired Devin, Mac mini Local LLM,
-/// regular Kimi, retired Refuseless cloud models, and retired Colab models
-/// across all LAA model pickers.
+/// regular Kimi, legacy DSH Refuseless, and retired Colab models across all
+/// LAA model pickers. DS1214 Abliterated is restored on `pi-refuseless`
+/// (2026-12-15, owner policy).
 enum LAAModelFilter {
     static func isHiddenByPolicy(_ modelID: String) -> Bool {
         isHiddenByPolicy(model: modelID, provider: nil, harness: nil)
@@ -787,11 +788,15 @@ enum LAAModelFilter {
             || (key == "4b" && lower.contains("qwen3")) {
             return true
         }
-        // 2026-12-07: Refuseless cloud models retired after API key deletion.
-        if key.contains("kimi")
-            || key == "deepseek-v4-1-flash-abliterated"
+        // All Kimi cloud models stay hidden by policy.
+        if key.contains("kimi") { return true }
+        // 2026-12-15: DS1214 Abliterated restored on Refuseless API (`pi-refuseless`).
+        // The legacy DSH Orchestrator route (`dsh-refuseless`) stays hidden/retired.
+        if key == "deepseek-v4-1-flash-abliterated"
             || key == "deepseek-v4-1-flash-abliterated-fast" {
-            return true
+            return cleanProvider == "dsh-refuseless"
+                || cleanProvider == "refuseless"
+                || harness?.kind == .dshOrchestrator
         }
         // 2026-12-07: Colab Qwen 3.6 35B / Qwen 3.5 122B retired (history-only in HQ).
         if retiredColabModelKeys.contains(key) {
@@ -930,7 +935,7 @@ struct LAAModelPickerCategory: Identifiable {
             switch self {
             case .mainSubscription: return "メイン（定額）"
             case .piAndApi: return "Pi（API・専用）"
-            case .uncensoredLocal: return "Colab"
+            case .uncensoredLocal: return "無検閲"
             case .onHold: return LAAHeldServicesCopy.sectionTitle
             }
         }

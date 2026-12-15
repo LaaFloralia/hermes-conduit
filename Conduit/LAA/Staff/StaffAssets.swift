@@ -1,5 +1,14 @@
 #if LAA_BUILD
 import Foundation
+#if canImport(BackgroundAssets)
+import BackgroundAssets
+#endif
+#if canImport(Security)
+import Security
+#endif
+#if canImport(System)
+import System
+#endif
 #if canImport(SwiftUI)
 import SwiftUI
 #endif
@@ -152,7 +161,56 @@ struct StaffAssetResolver {
         url.path.hasPrefix(root.appendingPathComponent("staff", isDirectory: true).path)
     }
 
-    private func present(_ url: URL) -> URL? { exists(url) ? url : nil }
+    private func present(_ url: URL) -> URL? {
+        if exists(url) { return url }
+        return assetPackPresent(url)
+    }
+
+    /// Heavy staff motion clips can be split into the Apple-hosted Background
+    /// Assets pack `hortensia-staff-motion` ("staff/..." inside the pack).
+    /// Until the bundled copies are removed, bundle files win; once a pack is
+    /// downloaded, the same path resolves to the pack's local file URL.
+    private func assetPackPresent(_ url: URL) -> URL? {
+        #if canImport(BackgroundAssets) && canImport(System)
+        guard #available(iOS 26.0, macOS 26.0, *) else { return nil }
+        // Unit/UI test hosts are unsigned and have no team ID; AssetPackManager
+        // traps in that environment, and test bundles resolve bundled fixtures.
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+              ProcessInfo.processInfo.environment["XCTestBundlePath"] == nil,
+              Self.hasTeamIdentifier() else { return nil }
+        let roots: [URL] = [Bundle.main.resourceURL, Bundle.main.bundleURL].compactMap { $0?.standardizedFileURL }
+        guard let ownRoot = roots.first(where: { $0.path == root.standardizedFileURL.path }) else { return nil }
+        let prefix = ownRoot.path.hasSuffix("/") ? ownRoot.path : ownRoot.path + "/"
+        let path = url.standardizedFileURL.path
+        guard path.hasPrefix(prefix) else { return nil }
+        let relative = String(path.dropFirst(prefix.count))
+        guard !relative.isEmpty,
+              let packURL = try? AssetPackManager.shared.url(for: FilePath(relative)),
+              exists(packURL) else { return nil }
+        return packURL
+        #else
+        return nil
+        #endif
+    }
+
+    private static func hasTeamIdentifier() -> Bool {
+        #if canImport(Security) && (os(macOS) || targetEnvironment(macCatalyst))
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return false }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dictionary = info as? [String: Any],
+              let team = dictionary[kSecCodeInfoTeamIdentifier as String] as? String,
+              !team.isEmpty else { return false }
+        return true
+        #else
+        // iOS device builds are always signed; unsigned test/CI hosts skip
+        // AssetPackManager through the XCTest guards before this check.
+        return true
+        #endif
+    }
 }
 
 /// Eight-state persona motion vocabulary shared across Chat, Work, Call,

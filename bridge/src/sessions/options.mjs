@@ -90,11 +90,11 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'hermes-openai-api': { prefix: 'openai-api:', suffix: '（API）' },
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
-const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'pi-refuseless', 'dots', 'devin', 'pi-local', 'local']);
+const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'dots', 'devin', 'pi-local', 'local']);
 const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api']);
-const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'pi-colab-llm', 'pi-local', 'pi-google']);
+const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'pi-colab-llm', 'pi-refuseless', 'pi-google']);
 const UNCENSORED_ROUTES = new Set();
-const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'pi-opencode-free', 'opencode-go', 'pi-colab-llm', 'pi-google']);
+const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'pi-opencode-free', 'opencode-go', 'pi-colab-llm', 'pi-refuseless', 'pi-google']);
 const NON_DEFAULT_PROVIDERS = new Set([...RETIRED_PROVIDERS, ...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'pi-local', 'dsh']);
 const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
@@ -129,10 +129,8 @@ function billingLabel(provider, model, { mandatoryPiGoogle = false } = {}) {
         return 'Colab A100/L4 · Pi（Apache-2.0・公開データ専用・通常）';
       }
       return 'Colab L4 · Pi（Apache-2.0・公開データ専用・無検閲）';
-    case 'pi-local':
-      return /abliterated|uncensored/i.test(model ?? '')
-        ? 'Mac mini ローカル · 無検閲（従量0）'
-        : 'Mac mini ローカル · Pi（私的データ可・従量0）';
+    // Refuseless API restored on 2026-12-15 (owner policy): DS1214 Abliterated only, manual, gate:false.
+    case 'pi-refuseless': return 'Refuseless API 従量 · Pi（無検閲・非機密専用）';
     case 'devin': return model === 'swe-2.1' ? 'Devin Pro（12-08まで無料）' : model === 'swe-2' ? 'Devin Pro（12-08終了）' : 'Devin Pro（従量枠）';
     default: return null;
   }
@@ -288,14 +286,13 @@ function pickerOptions(table, availability) {
       ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}),
       efforts: [...efforts], defaultEffort, profiles: choices.map((choice) => choice.id), surfaces });
     const { provider } = first;
-    // Owner 2026-12-04 & 2026-12-07: every active Work Session model tagged for Chat is also
-    // selectable in Staff Chat on its Hermes provider (Pi routes map through laa-pi; both local
-    // Ollama and Colab uncensored models ALSO emit a laa-monet-uncensored row so Monet(無検閲)
-    // can pick among Qwen 4 ja-fixed [Colab] and local private Ollama without touching Refuseless).
+    // Owner 2026-12-04, 2026-12-07 & 2026-12-15: every active Work Session model tagged for Chat
+    // is also selectable in Staff Chat on its Hermes provider. Pi routes map through laa-pi, except
+    // uncensored routes (Refuseless DS1214 Abliterated and Colab uncensored models), which stay
+    // strictly isolated to Monet(無検閲) and never leak onto ordinary Staff Chat / laa-pi.
     if (!chatHarness || !surfaces.includes('chat') || isOrchestratorRow) continue;
     const chatProviders = [];
-    if ((provider === 'pi-local' || provider === 'pi-colab-llm') && anyUncensored) {
-      // Uncensored Colab/local models stay strictly isolated to Monet(無検閲) and never leak onto laa-pi.
+    if ((provider === 'pi-refuseless' || provider === 'pi-colab-llm') && anyUncensored) {
       chatProviders.push('laa-monet-uncensored');
     } else {
       const mappedProvider = table.employees?.providers?.[provider] ?? (provider === 'dsh' ? 'laa-dsh' : null);
@@ -351,6 +348,7 @@ export function sessionOptionsFrom(table, availability = null) {
   const paidRoute = (profile) => Object.hasOwn(PAID_ROUTES, profile.harness);
   const choices = Object.entries(table?.profiles ?? {})
     .filter(([id, profile]) => profile && !Object.hasOwn(aliases, id)
+      && !RETIRED_PROVIDERS.has(profile.harness)
       && !disabledHarnesses.has(profile.harness)
       && !['retired', 'stopped'].includes(table?.pools?.[profile.pool]?.status)
       && (profile.manual !== true || (!paidRoute(profile) && manualProfiles.has(id)) || entranceExists(table, profile, ['manual'])))

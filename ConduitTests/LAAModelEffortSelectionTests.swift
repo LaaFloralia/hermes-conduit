@@ -513,7 +513,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             ),
             .uncensoredLocal
         )
-        XCTAssertEqual(LAAModelPickerCategory.Kind.uncensoredLocal.heading, "Colab")
+        XCTAssertEqual(LAAModelPickerCategory.Kind.uncensoredLocal.heading, "無検閲")
 
         XCTAssertEqual(
             LAAModelPickerCategorizer.category(
@@ -961,7 +961,9 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             ["gpt-6.2-sol", "minimax-m4"]
         )
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("kimi-k3.1-pro-abliterated"))
-        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("deepseek-v4.1-flash-abliterated-fast"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("deepseek-v4.1-flash-abliterated-fast"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: "deepseek-v4.1-flash-abliterated", provider: "pi-refuseless"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(model: "deepseek-v4.1-flash-abliterated-fast", provider: "dsh-refuseless"))
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("qwen3.5-abliterated:9b"))
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("qwen3.5-abliterated:4b"))
         XCTAssertEqual(LAAModelCapsule.readableName("qwen3.5-abliterated:9b"), "Qwen 3.5 9B Abliterated")
@@ -1208,6 +1210,74 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertFalse(LAAWorkModelSelection.isAllowedInitialDefault(dots), "Dots must never be chosen as initial default")
         let initial = LAAWorkModelSelection.initialDefaultProfile(in: opts, last: .init(profile: "dots-max", fast: false))
         XCTAssertEqual(initial.profile, "neon-high")
+    }
+
+    /// 2026-12-15 owner policy: Refuseless API restored as DS1214 Abliterated
+    /// (`pi-refuseless` / `deepseek-v4.1-flash-abliterated`) in Session model
+    /// selection and Monet(無検閲) Chat, while ordinary Chat and the retired
+    /// DSH Refuseless route stay excluded.
+    func testRefuselessDS1214RestoredForSessionAndMonetUncensoredOnly() throws {
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("deepseek-v4.1-flash-abliterated"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: "deepseek-v4.1-flash-abliterated", provider: "pi-refuseless"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(model: "deepseek-v4.1-flash-abliterated-fast", provider: "dsh-refuseless"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("kimi-k3.1-pro-abliterated"))
+        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-refuseless", model: "deepseek-v4.1-flash-abliterated"))
+        XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "dsh-refuseless", model: "deepseek-v4.1-flash-abliterated"))
+        XCTAssertEqual(LAAModelCapsule.readableName("deepseek-v4.1-flash-abliterated"), "DeepSeek V4.1 Flash Abliterated")
+
+        let json = #"""
+        {"profiles":[
+          {"id":"opus-medium","label":"Claude Opus 5.5","provider":"claude","model":"claude-opus-5-5","effort":"medium","fast":true,"billing":"Claude 定額"},
+          {"id":"pi-deepseek-1214-abliterated-high","label":"DS1214 Abliterated — DeepSeek V4.1 Flash Abliterated","provider":"pi-refuseless","model":"deepseek-v4.1-flash-abliterated","effort":"high","fast":false,"manual":true,"metered":true,"uncensored":true,"nonConfidential":true,"billing":"Refuseless API 従量 · Pi（無検閲・非機密専用）"}
+        ],"defaultProfile":"opus-medium","defaultMode":"bypass",
+         "chat":{"models":[
+           {"chatProvider":"claude-subscription-directsdk-experimental","chatModel":"claude-opus-5-5"},
+           {"chatProvider":"laa-monet-uncensored","chatModel":"deepseek-v4.1-flash-abliterated","efforts":["high"],"billing":"Refuseless API 従量 · Pi（無検閲・非機密専用）","manual":true,"metered":true,"uncensored":true,"nonConfidential":true}
+         ]}}
+        """#
+        let decoded = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(json.utf8))
+        let sessionModels = LAAWorkModelSelection.models(decoded)
+        let ref = try XCTUnwrap(sessionModels.first { $0.provider == "pi-refuseless" })
+        XCTAssertEqual(ref.model, "deepseek-v4.1-flash-abliterated")
+        XCTAssertEqual(ref.uncensored, true)
+        XCTAssertTrue(ref.nonConfidential)
+        let groups = LAAWorkModelSelection.harnesses(sessionModels, picker: decoded)
+        let currentGroup = try XCTUnwrap(LAAWorkModelSelection.group(of: "pi-deepseek-1214-abliterated-high", fast: false, in: groups))
+        let snapshot = LAAWorkModelSelection.pickerSnapshot(
+            groups: groups, current: currentGroup, chosen: ref, identifier: "test.session.refuseless"
+        ) { _, _ in }
+        let uncensoredItems = snapshot.categories
+            .first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?
+            .items ?? []
+        let refItem = try XCTUnwrap(uncensoredItems.first { $0.model == "deepseek-v4.1-flash-abliterated" })
+        XCTAssertEqual(refItem.provider, "pi-refuseless")
+        XCTAssertEqual(refItem.uncensored, true)
+        XCTAssertTrue(refItem.nonConfidential)
+        XCTAssertEqual(
+            LAAWorkModelSelection.initialDefaultProfile(in: decoded, last: .init(profile: "pi-deepseek-1214-abliterated-high", fast: false)).profile,
+            "opus-medium",
+            "Refuseless must never become the automatic default"
+        )
+
+        let allow = try XCTUnwrap(LAAChatModelAllowList(options: decoded))
+        func info(_ id: String) -> ModelInfo { ModelInfo(id: id, label: nil, reasoningCapable: true) }
+        let providers = [
+            ProviderInfo(name: "claude-subscription-directsdk-experimental", models: [info("claude-opus-5-5[1m]")]),
+            ProviderInfo(name: "laa-monet-uncensored", models: [info("deepseek-v4.1-flash-abliterated")]),
+        ]
+        let monetUncensored = LAAChatModelCatalog.choices(
+            providers, visibility: ModelVisibility(), runningModel: nil, runningProvider: nil,
+            allowed: allow, profile: "laa-monet-uncensored"
+        )
+        XCTAssertEqual(monetUncensored.filter { $0.provider == "laa-monet-uncensored" }.map(\.model),
+                       ["deepseek-v4.1-flash-abliterated"])
+        XCTAssertEqual(monetUncensored.first { $0.provider == "laa-monet-uncensored" }?.uncensored, true)
+        let regular = LAAChatModelCatalog.choices(
+            providers, visibility: ModelVisibility(), runningModel: nil, runningProvider: nil,
+            allowed: allow, profile: "laa-monet"
+        )
+        XCTAssertFalse(regular.contains { $0.provider == "laa-monet-uncensored" },
+                       "DS1214 Abliterated must stay isolated to Monet(無検閲) in Chat")
     }
 }
 #endif

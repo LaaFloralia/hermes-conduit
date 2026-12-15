@@ -87,6 +87,9 @@ targets:
         buildPhase: resources
       - path: docs/laa/assets/callkit-icon-template-120.png
         buildPhase: resources
+      # Fukuoka WeatherKit model/cache shared with the widget; kept outside
+      # Shared/ so the notification extension does not link WeatherKit.
+      - path: LAAWeather
     # The app embeds the Watch app and the three extensions that sign with
     # the LAA team; the Location Push extension is not among them.
     dependencies:REPLACE:
@@ -103,6 +106,9 @@ targets:
         platformFilter: iOS
       - target: ConduitShareExtension
         platformFilter: iOS
+      # Apple-hosted Background Assets downloader (iOS/macOS 26+); older OSes
+      # ignore the extension point and keep using bundled assets.
+      - target: ConduitBackgroundAssets
     settings:
       base:
         # D-35: the executable and bundle wrapper say Hortensia; the Swift module keeps
@@ -304,6 +310,7 @@ targets:
       - path: Conduit/LAA/LAAColors.swift
       - path: Conduit/LAA/LAACopy.swift
       - path: Conduit/LAA/LAATab.swift
+      - path: LAAWeather/LAAFukuokaWeather.swift
     settings:
       base:
         # D-35: the executable and bundle wrapper say HortensiaWidgets; the Swift module keeps
@@ -354,3 +361,38 @@ targets:
         inputFiles: ["$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"]
         script: |
           python3 "$SRCROOT/scripts/laa/brand-bundle.py" --bundle "$TARGET_BUILD_DIR/$WRAPPER_NAME" --kind share --source "$SRCROOT"
+
+  ConduitBackgroundAssets:
+    # Apple-hosted Background Assets (BackgroundAssets 26+, ExtensionKit).
+    productName: HortensiaBackgroundAssets
+    type: extensionkit-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: ConduitBackgroundAssets
+      - path: Shared/Assets/LAAHostedAssetPackIDs.swift
+    settings:
+      base:
+        # D-35: visible names are branded post-build; keep the module name
+        # independent from upstream names and bundle IDs under com.laa-inc.laa.
+        PRODUCT_NAME: HortensiaBackgroundAssets
+        PRODUCT_MODULE_NAME: ConduitBackgroundAssets
+        PRODUCT_BUNDLE_IDENTIFIER: com.laa-inc.laa.BackgroundAssets
+        INFOPLIST_FILE: scripts/laa/BackgroundAssets-Info.plist
+        CODE_SIGN_ENTITLEMENTS: scripts/laa/entitlements/HortensiaBackgroundAssets.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        SUPPORTS_MACCATALYST: YES
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": scripts/laa/entitlements/HortensiaBackgroundAssets.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: ""
+        CODE_SIGN_IDENTITY: "Apple Development"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.9"
+    postBuildScripts:
+      - name: Brand LAA background assets resources
+        basedOnDependencyAnalysis: false
+        inputFiles: ["$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"]
+        script: |
+          python3 "$SRCROOT/scripts/laa/brand-bundle.py" --bundle "$TARGET_BUILD_DIR/$WRAPPER_NAME" --kind background --source "$SRCROOT"

@@ -118,6 +118,7 @@ struct LAAChatsContent: View, Equatable {
                                     .accessibilityLabel(Text(verbatim: "Hortensia · \(LAAStaff.monet.name)"))
                                     .accessibilityIdentifier("laa.chats.host.monet")
                             }
+                            LAAChatWeatherButton()
                             if let usageState, let openUsage {
                                 LAAUsageGaugeButton(usageState: usageState, identifier: "laa.chats.usage", action: openUsage)
                             }

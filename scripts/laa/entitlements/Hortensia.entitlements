@@ -10,6 +10,10 @@
          (com.apple.developer.location.push) are left out: both are granted by
          Apple on request, which this account doesn't have, and a build
          carrying one fails to sign. -->
+    <!-- Apple WeatherKit (Fukuoka City weather icon in the Chat header; the
+         capability is a self-service WeatherKit portal capability). -->
+    <key>com.apple.developer.weatherkit</key>
+    <true/>
     <key>com.apple.developer.healthkit</key>
     <true/>
     <key>com.apple.developer.healthkit.access</key>

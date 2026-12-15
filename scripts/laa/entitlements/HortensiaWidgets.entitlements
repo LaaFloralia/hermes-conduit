@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <!-- Apple WeatherKit (Fukuoka City weather icon in the Chat header and widget). -->
+    <key>com.apple.developer.weatherkit</key>
+    <true/>
     <!-- The LAA build's widgets read the launcher App Group. -->
     <key>com.apple.security.application-groups</key>
     <array>

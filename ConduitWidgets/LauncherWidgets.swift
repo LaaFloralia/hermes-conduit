@@ -48,6 +48,7 @@ struct ConduitWidgets: WidgetBundle {
         #if LAA_BUILD
         LAAEmployeeWidget()
         LAANextEventWidget()
+        LAAFukuokaWeatherWidget()
         #else
         NativeLauncherWidget()
         CharacterLauncherWidget()

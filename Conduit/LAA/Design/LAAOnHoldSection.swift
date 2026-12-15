@@ -10,8 +10,9 @@ enum LAAHeldServicesCopy {
 }
 
 /// Canonical held-service classification shared across Usage and Chat/Session
-/// model pickers (Claude Ultra, Claude API; OpenCode Go and Refuseless restored
-/// to active Usage on 2026-12-14).
+/// model pickers (Claude Ultra, Claude API; OpenCode Go restored 2026-12-14;
+/// Refuseless API / DS1214 Abliterated restored to Session and Monet(無検閲)
+/// pickers on 2026-12-15).
 enum LAAOnHoldPolicy {
     /// Usage card provider IDs placed inside the bottom collapsed `On Hold` section.
     static let heldUsageProviders: Set<String> = [
@@ -38,7 +39,14 @@ enum LAAOnHoldPolicy {
             .replacingOccurrences(of: "custom:", with: "")
         let normalizedModel = model.map(LAAModelFilter.normalizeKey) ?? ""
 
-        // Active ChatGPT Pro (Pi), Colab Pi, and restored OpenCode Go routes are never On Hold.
+        // The retired DSH Refuseless route stays held even when it carries the
+        // restored DS1214 model id; only `pi-refuseless` is active.
+        if cleanProvider == "dsh-refuseless" {
+            return true
+        }
+
+        // Active ChatGPT Pro (Pi), Colab Pi, restored OpenCode Go, and restored
+        // Refuseless API (DS1214 Abliterated) routes are never On Hold.
         if cleanProvider == "pi"
             || cleanProvider == "pi-opencode-go"
             || cleanProvider == "opencode-go"
@@ -46,30 +54,30 @@ enum LAAOnHoldPolicy {
             || cleanProvider == "laa-dsh"
             || cleanProvider == "laa-monet-uncensored"
             || cleanProvider == "pi-colab-llm"
+            || cleanProvider == "pi-refuseless"
             || normalizedModel.hasPrefix("laa-colab-open-llm")
             || normalizedModel.hasPrefix("colab-")
             || normalizedModel == "deepseek-v4-1-flash"
-            || normalizedModel == "minimax-m4" {
+            || normalizedModel == "minimax-m4"
+            || normalizedModel == "deepseek-v4-1-flash-abliterated"
+            || normalizedModel == "deepseek-v4-1-flash-abliterated-fast" {
             return false
         }
         if let explicitFlag {
             return explicitFlag
         }
 
-        // Held providers: legacy direct codex, legacy Refuseless.
+        // Held providers: legacy direct codex, retired DSH Refuseless route.
         if harness?.kind == .dshOrchestrator
             || [
                 "codex",
                 "openai-codex",
-                "pi-refuseless",
-                "dsh-refuseless",
             ].contains(cleanProvider) {
             return true
         }
 
         if cleanProvider == "laa-pi" {
-            if normalizedModel.hasPrefix("kimi-k3-1-pro-abliterated")
-                || normalizedModel.hasPrefix("deepseek-v4-1-flash-abliterated") {
+            if normalizedModel.hasPrefix("kimi-k3-1-pro-abliterated") {
                 return true
             }
         }

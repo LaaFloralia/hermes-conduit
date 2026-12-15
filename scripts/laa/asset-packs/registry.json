@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "ownerApp": "Hortensia",
+  "ownerBundleId": "com.laa-inc.laa",
+  "appleHosted": true,
+  "packs": [
+    {
+      "id": "com.laa-inc.laa.assets.hortensia-staff-motion",
+      "manifest": "hortensia-staff-motion.json",
+      "policy": "prefetch",
+      "source": "docs/laa/assets/staff",
+      "destination": "staff",
+      "approximateSourceBytes": 65445859,
+      "status": "manifest-and-package-verified-upload-pending",
+      "consumer": "StaffAssetResolver.assetPackPresent (Conduit/LAA/Staff/StaffAssets.swift)"
+    },
+    {
+      "id": "com.laa-inc.laa.assets.hortensia-voice-ja",
+      "manifest": null,
+      "policy": "onDemand",
+      "source": null,
+      "destination": null,
+      "status": "reserved-not-shipped-in-app",
+      "note": "Local Live TTS/STT currently runs on the Mac host; add a manifest when Japanese voice weights are bundled in the app."
+    }
+  ],
+  "separateApps": [
+    {
+      "app": "Campanula",
+      "bundleId": "own App ID",
+      "plannedPackId": "com.laa-inc.campanula.assets.voice-ja",
+      "policy": "onDemand",
+      "note": "Campanula must host its own StoreDownloaderExtension and upload packs under its own App Store Connect app record."
+    },
+    {
+      "app": "Journal",
+      "bundleId": "own App ID",
+      "plannedPackId": "com.laa-inc.journal.assets.media",
+      "policy": "onDemand",
+      "note": "Journal must host its own StoreDownloaderExtension and upload packs under its own App Store Connect app record."
+    }
+  ]
+}
