@@ -94,6 +94,7 @@ struct LAAMacShell: View {
             .background(LAAColor.background.ignoresSafeArea())
             .laaSettingsAction(onRequestSettings)
             .environment(\.laaDesktop, true)
+            .environment(\.laaMacModalPresented, showUsage || searchRouter.isPresented)
             .laaTrackWindowOnScreen()
             .laaOwnerAvatarSync(bridge, active: scenePhase == .active)
             .laaStaffThinkingSync(bridge, active: scenePhase == .active)
@@ -167,7 +168,17 @@ struct LAAMacShell: View {
             .onChange(of: commands.toggleSidebar) { _, _ in
                 columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
             }
-            .onChange(of: commands.quickSearch) { _, _ in searchRouter.present() }
+            .onChange(of: commands.quickSearch) { _, _ in
+                if showUsage { showUsage = false }
+                searchRouter.toggle()
+            }
+            .onChange(of: searchRouter.pendingChatReveal) { _, count in
+                guard count > 0 else { return }
+                storedSection = LAAMacSection.chats.rawValue
+                chatConversationShown = true
+                appState.showSidebar = false
+                appState.requestSettingsDismissal()
+            }
             .onChange(of: commands.openSettings) { _, _ in onRequestSettings() }
             .onChange(of: searchRouter.pendingTab, initial: true) { _, tab in
                 guard let tab else { return }

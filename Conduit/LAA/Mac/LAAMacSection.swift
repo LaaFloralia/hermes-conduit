@@ -212,6 +212,19 @@ extension FocusedValues {
     }
 }
 
+private struct LAAMacModalPresentedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True while a Mac shell-level modal (Quick Search or Usage) covers the
+    /// active section, so background section/pane menu commands yield to it.
+    var laaMacModalPresented: Bool {
+        get { self[LAAMacModalPresentedKey.self] }
+        set { self[LAAMacModalPresentedKey.self] = newValue }
+    }
+}
+
 #if targetEnvironment(macCatalyst)
 /// Publishes `LAAMacSectionCommands` with a stable handler box so SwiftUI's
 /// `focusedSceneValue` only invalidates the Mac menu bar when titles,
@@ -228,6 +241,21 @@ private struct LAAMacSectionCommandsModifier: ViewModifier {
             \.laaMacSectionCommands,
             LAAMacSectionCommands(copying: commands, handlers: handlers)
         )
+    }
+}
+
+private struct LAAMacSectionCommandsWriter: View {
+    let commands: LAAMacSectionCommands
+    let enabled: Bool
+    @Environment(\.laaMacModalPresented) private var modalPresented
+
+    var body: some View {
+        if enabled && !modalPresented {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .modifier(LAAMacSectionCommandsModifier(commands: commands))
+                .accessibilityHidden(true)
+        }
     }
 }
 #endif
@@ -247,12 +275,7 @@ extension View {
         // without changing `self`'s structural identity or overwriting a
         // child publisher with `nil`.
         background {
-            if enabled {
-                Color.clear
-                    .frame(width: 0, height: 0)
-                    .modifier(LAAMacSectionCommandsModifier(commands: commands))
-                    .accessibilityHidden(true)
-            }
+            LAAMacSectionCommandsWriter(commands: commands, enabled: enabled)
         }
         #else
         self

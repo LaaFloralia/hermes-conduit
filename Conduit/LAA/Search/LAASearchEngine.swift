@@ -31,6 +31,7 @@ import Foundation
         guard !trimmed.isEmpty else {
             groups = []
             degradedDomains = []
+            alstroemeriaURL = nil
             state = .empty
             return
         }

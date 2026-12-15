@@ -9,7 +9,10 @@ struct LAAUnifiedSearchView: View {
     @ObservedObject private var router = LAASearchRouter.shared
     @StateObject private var engine: LAASearchEngine
     @State private var selectedItemID: String?
+    @State private var selectedRecentIndex: Int?
     @FocusState private var searchFocused: Bool
+    @FocusState private var resultsFocused: Bool
+    @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let onOpenURL: ((URL) -> Void)?
     private let onSelectTab: ((LAATab) -> Void)?
@@ -54,21 +57,37 @@ struct LAAUnifiedSearchView: View {
             LAASearchField(placeholder: LAASearchCopy.placeholder, text: $engine.query,
                            identifier: "unifiedSearch.field", focus: $searchFocused, glass: true)
                 .onSubmit { _ = openSubmitted() }
+                .onKeyPress(.downArrow) { handleDownArrowFromField() }
+                .onKeyPress(.escape) { handleEscape() }
                 .padding(.horizontal, LAASpacing.x1)
             domainChips
             content
+                .focusable(laaDesktop)
+                .focusEffectDisabled()
+                .focused($resultsFocused)
+                .onKeyPress(.downArrow) { handleDownArrowInResults() }
+                .onKeyPress(.upArrow) { handleUpArrowInResults() }
+                .onKeyPress(.return) { handleReturnInResults() }
         }
         .padding(.horizontal, LAASpacing.x4)
         .padding(.top, LAASpacing.x4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(LAAColor.background)
-        .onKeyPress(.downArrow) { moveSelection(by: 1) }
-        .onKeyPress(.upArrow) { moveSelection(by: -1) }
-        .onKeyPress(.return) { openSelected() }
-        .onKeyPress(.escape) { router.isPresented = false; return .handled }
+        .onKeyPress(.escape) { handleEscape() }
+        .laaMacSectionCommands(LAAMacSectionCommands(
+            canCreate: false,
+            canSearch: router.pendingHQDocID == nil,
+            focusSearch: {
+                resultsFocused = false
+                searchFocused = true
+            },
+            canReload: !engine.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && router.pendingHQDocID == nil,
+            reload: { engine.retry(appState: appState, bridge: bridge) }
+        ))
         .sheet(item: hqDocBinding) { doc in
             LAASearchHQDocView(docID: doc.id) { router.pendingHQDocID = nil }
                 .environmentObject(bridge)
+                .laaSheetSize(.page)
         }
         .onAppear {
             guard !isFixture else { return }
@@ -89,11 +108,13 @@ struct LAAUnifiedSearchView: View {
         .onChange(of: engine.query) { _, _ in
             guard !isFixture else { return }
             selectedItemID = nil
+            selectedRecentIndex = nil
             engine.search(appState: appState, bridge: bridge)
         }
         .onChange(of: engine.selectedDomain) { _, _ in
             guard !isFixture else { return }
             selectedItemID = nil
+            selectedRecentIndex = nil
             engine.search(appState: appState, bridge: bridge)
         }
         .onDisappear { engine.cancel() }
@@ -132,12 +153,12 @@ struct LAAUnifiedSearchView: View {
                 .lineLimit(1)
                 .padding(.horizontal, LAASpacing.x3)
                 .frame(minHeight: LAASpacing.minimumTouchTarget)
-                .background(selected ? LAAColor.selectionFill : LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous).stroke(LAAColor.separator, lineWidth: 1))
+                .modifier(LAASearchChipHoverChrome(selected: selected, desktop: laaDesktop))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(identifier)
+        .help(title)
     }
 
     @ViewBuilder private var content: some View {
@@ -152,48 +173,63 @@ struct LAAUnifiedSearchView: View {
     }
 
     private var emptyState: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: LAASpacing.x5) {
-                statusCard(title: LAASearchCopy.emptyLead, detail: LAASearchCopy.emptyHint, systemImage: "magnifyingglass")
-                Button {
-                    engine.selectedDomain = .doc
-                    engine.query = "【記入】"
-                } label: {
-                    HStack(spacing: LAASpacing.x2) {
-                        Image(systemName: "doc.text.magnifyingglass")
-                            .foregroundStyle(LAAColor.link)
-                            .accessibilityHidden(true)
-                        Text(verbatim: LAASearchCopy.quickUnfilled)
-                            .laaTextStyle(.secondary)
-                            .foregroundStyle(LAAColor.link)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: LAASpacing.x5) {
+                    statusCard(title: LAASearchCopy.emptyLead, detail: LAASearchCopy.emptyHint, systemImage: "magnifyingglass")
+                    Button {
+                        engine.selectedDomain = .doc
+                        engine.query = "【記入】"
+                    } label: {
+                        HStack(spacing: LAASpacing.x2) {
+                            Image(systemName: "doc.text.magnifyingglass")
+                                .foregroundStyle(LAAColor.link)
+                                .accessibilityHidden(true)
+                            Text(verbatim: LAASearchCopy.quickUnfilled)
+                                .laaTextStyle(.secondary)
+                                .foregroundStyle(LAAColor.link)
+                        }
+                        .padding(.horizontal, LAASpacing.x3)
+                        .frame(minHeight: LAASpacing.minimumTouchTarget)
+                        .modifier(LAASearchChipHoverChrome(selected: false, desktop: laaDesktop))
                     }
-                    .padding(.horizontal, LAASpacing.x3)
-                    .frame(minHeight: LAASpacing.minimumTouchTarget)
-                    .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous).stroke(LAAColor.separator, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("unifiedSearch.quickUnfilled")
-                if !engine.recents.isEmpty {
-                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                        LAASectionHeader(LAASearchCopy.recents)
-                        surface {
-                            ForEach(Array(engine.recents.enumerated()), id: \.offset) { index, recent in
-                                Button {
-                                    engine.query = recent
-                                } label: {
-                                    rowLabel(title: recent, subtitle: nil, systemImage: "clock")
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("unifiedSearch.quickUnfilled")
+                    if !engine.recents.isEmpty {
+                        VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                            LAASectionHeader(LAASearchCopy.recents)
+                            surface {
+                                ForEach(Array(engine.recents.enumerated()), id: \.offset) { index, recent in
+                                    Button {
+                                        engine.query = recent
+                                    } label: {
+                                        rowLabel(
+                                            title: recent,
+                                            subtitle: nil,
+                                            systemImage: "clock",
+                                            selected: selectedRecentIndex == index
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .id("unifiedSearch.recent.\(index)")
+                                    .accessibilityAddTraits(selectedRecentIndex == index ? .isSelected : [])
+                                    .accessibilityIdentifier("unifiedSearch.recent.\(index)")
+                                    if index + 1 < engine.recents.count { separator }
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("unifiedSearch.recent.\(index)")
-                                if index + 1 < engine.recents.count { separator }
                             }
                         }
                     }
+                    alstroemeriaCard
                 }
-                alstroemeriaCard
+                .padding(.bottom, LAASpacing.x6)
             }
-            .padding(.bottom, LAASpacing.x6)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: selectedRecentIndex) { _, index in
+                guard let index else { return }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.15)) {
+                    proxy.scrollTo("unifiedSearch.recent.\(index)", anchor: .center)
+                }
+            }
         }
     }
 
@@ -220,6 +256,7 @@ struct LAAUnifiedSearchView: View {
                 }
                 .padding(.bottom, LAASpacing.x6)
             }
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: selectedItemID) { _, id in
                 guard let id else { return }
                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.15)) {
@@ -247,7 +284,9 @@ struct LAAUnifiedSearchView: View {
                     }
                     .buttonStyle(.plain)
                     .id(item.id)
+                    .accessibilityAddTraits(selectedItemID == item.id ? .isSelected : [])
                     .accessibilityIdentifier("unifiedSearch.result.\(item.id)")
+                    .help(item.title)
                     if index + 1 < group.items.count { separator }
                 }
             }
@@ -293,11 +332,11 @@ struct LAAUnifiedSearchView: View {
         .padding(.horizontal, LAASpacing.x3)
         .padding(.vertical, LAASpacing.x3)
         .frame(minHeight: LAASpacing.minimumTouchTarget)
-        .background(selectedItemID == item.id ? LAAColor.selectionFill : Color.clear)
+        .modifier(LAASearchRowHoverChrome(selected: selectedItemID == item.id, desktop: laaDesktop))
         .contentShape(Rectangle())
     }
 
-    private func rowLabel(title: String, subtitle: String?, systemImage: String) -> some View {
+    private func rowLabel(title: String, subtitle: String?, systemImage: String, selected: Bool = false) -> some View {
         HStack(spacing: LAASpacing.x3) {
             Image(systemName: systemImage).foregroundStyle(LAAColor.secondaryText).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -311,6 +350,7 @@ struct LAAUnifiedSearchView: View {
         .padding(.horizontal, LAASpacing.x3)
         .padding(.vertical, LAASpacing.x3)
         .frame(minHeight: LAASpacing.minimumTouchTarget)
+        .modifier(LAASearchRowHoverChrome(selected: selected, desktop: laaDesktop))
         .contentShape(Rectangle())
     }
 
@@ -343,9 +383,12 @@ struct LAAUnifiedSearchView: View {
 
     private func surface<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
-        return content()
-            .background(LAAColor.surface, in: shape)
-            .overlay(shape.stroke(LAAColor.separator, lineWidth: 1))
+        return VStack(alignment: .leading, spacing: 0) {
+            content()
+        }
+        .background(LAAColor.surface, in: shape)
+        .overlay(shape.stroke(LAAColor.separator, lineWidth: 1))
+        .clipShape(shape)
     }
 
     private var separator: some View {
@@ -399,19 +442,88 @@ struct LAAUnifiedSearchView: View {
         engine.groups.flatMap(\.items)
     }
 
-    private func moveSelection(by delta: Int) -> KeyPress.Result {
-        guard let next = LAASearchKeyboard.nextSelection(current: selectedItemID, in: allFlatItems, delta: delta) else {
-            return .ignored
+    private func handleDownArrowFromField() -> KeyPress.Result {
+        if !allFlatItems.isEmpty {
+            let plan = LAASearchKeyboard.downArrowFromField(current: selectedItemID, in: allFlatItems)
+            selectedItemID = plan.selection
+            if plan.moveFocusToResults && laaDesktop {
+                searchFocused = false
+                resultsFocused = true
+            }
+            return .handled
         }
-        selectedItemID = next
-        return .handled
+        if engine.state == .empty, !engine.recents.isEmpty {
+            let plan = LAASearchKeyboard.nextRecentIndex(current: selectedRecentIndex, count: engine.recents.count, delta: 1)
+            selectedRecentIndex = plan.index
+            if laaDesktop, plan.index != nil {
+                searchFocused = false
+                resultsFocused = true
+            }
+            return .handled
+        }
+        return .ignored
     }
 
-    private func openSelected() -> KeyPress.Result {
-        guard let item = LAASearchKeyboard.itemToOpen(selectedID: selectedItemID, in: allFlatItems, allowFirstFallback: false) else {
-            return .ignored
+    private func handleDownArrowInResults() -> KeyPress.Result {
+        if !allFlatItems.isEmpty {
+            guard let next = LAASearchKeyboard.nextSelection(current: selectedItemID, in: allFlatItems, delta: 1) else {
+                return .ignored
+            }
+            selectedItemID = next
+            return .handled
         }
-        open(item)
+        if engine.state == .empty, !engine.recents.isEmpty {
+            let plan = LAASearchKeyboard.nextRecentIndex(current: selectedRecentIndex, count: engine.recents.count, delta: 1)
+            selectedRecentIndex = plan.index
+            return .handled
+        }
+        return .ignored
+    }
+
+    private func handleUpArrowInResults() -> KeyPress.Result {
+        if !allFlatItems.isEmpty {
+            let plan = LAASearchKeyboard.upArrowFromResults(current: selectedItemID, in: allFlatItems)
+            selectedItemID = plan.selection
+            if plan.returnFocusToField {
+                resultsFocused = false
+                searchFocused = true
+            }
+            return .handled
+        }
+        if engine.state == .empty, !engine.recents.isEmpty {
+            let plan = LAASearchKeyboard.nextRecentIndex(current: selectedRecentIndex, count: engine.recents.count, delta: -1)
+            selectedRecentIndex = plan.index
+            if plan.returnFocusToField {
+                resultsFocused = false
+                searchFocused = true
+            }
+            return .handled
+        }
+        return .ignored
+    }
+
+    private func handleReturnInResults() -> KeyPress.Result {
+        if let item = LAASearchKeyboard.itemToOpen(selectedID: selectedItemID, in: allFlatItems, allowFirstFallback: false) {
+            open(item)
+            return .handled
+        }
+        if engine.state == .empty, let index = selectedRecentIndex, engine.recents.indices.contains(index) {
+            engine.query = engine.recents[index]
+            selectedRecentIndex = nil
+            resultsFocused = false
+            searchFocused = true
+            return .handled
+        }
+        return .ignored
+    }
+
+    private func handleEscape() -> KeyPress.Result {
+        switch LAASearchKeyboard.escapeAction(hqDocPresented: router.pendingHQDocID != nil) {
+        case .closeHQDoc:
+            router.pendingHQDocID = nil
+        case .dismiss:
+            router.isPresented = false
+        }
         return .handled
     }
 
@@ -424,7 +536,39 @@ struct LAAUnifiedSearchView: View {
     }
 }
 
+enum LAASearchEscapeAction: Equatable {
+    case closeHQDoc
+    case dismiss
+}
+
 enum LAASearchKeyboard {
+    static func escapeAction(hqDocPresented: Bool) -> LAASearchEscapeAction {
+        hqDocPresented ? .closeHQDoc : .dismiss
+    }
+
+    static func downArrowFromField(current: String?, in items: [LAASearchResultItem]) -> (selection: String?, moveFocusToResults: Bool) {
+        guard !items.isEmpty else { return (nil, false) }
+        return (nextSelection(current: current, in: items, delta: 1), true)
+    }
+
+    static func upArrowFromResults(current: String?, in items: [LAASearchResultItem]) -> (selection: String?, returnFocusToField: Bool) {
+        guard !items.isEmpty, let current, current != items.first?.id else {
+            return (nil, true)
+        }
+        return (nextSelection(current: current, in: items, delta: -1), false)
+    }
+
+    static func nextRecentIndex(current: Int?, count: Int, delta: Int) -> (index: Int?, returnFocusToField: Bool) {
+        guard count > 0 else { return (nil, true) }
+        guard let current else {
+            return delta >= 0 ? (0, false) : (count - 1, false)
+        }
+        if delta < 0 && current <= 0 {
+            return (nil, true)
+        }
+        return (max(0, min(count - 1, current + delta)), false)
+    }
+
     static func nextSelection(current: String?, in items: [LAASearchResultItem], delta: Int) -> String? {
         guard !items.isEmpty else { return nil }
         guard let current, let idx = items.firstIndex(where: { $0.id == current }) else {
@@ -439,6 +583,41 @@ enum LAASearchKeyboard {
             return selected
         }
         return allowFirstFallback ? items.first : nil
+    }
+}
+
+private struct LAASearchRowHoverChrome: ViewModifier {
+    let selected: Bool
+    let desktop: Bool
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(selected ? LAAColor.selectionFill : (desktop && hovered ? LAAColor.subtleSurface : Color.clear))
+            .onHover { inside in
+                guard desktop else { return }
+                if hovered != inside { hovered = inside }
+            }
+    }
+}
+
+private struct LAASearchChipHoverChrome: ViewModifier {
+    let selected: Bool
+    let desktop: Bool
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+        content
+            .background(
+                selected ? LAAColor.selectionFill : (desktop && hovered ? LAAColor.subtleSurface : LAAColor.surface),
+                in: shape
+            )
+            .overlay(shape.stroke(selected ? LAAColor.link : LAAColor.separator, lineWidth: 1))
+            .onHover { inside in
+                guard desktop else { return }
+                if hovered != inside { hovered = inside }
+            }
     }
 }
 
@@ -478,7 +657,7 @@ private struct LAASearchHQDocView: View {
                             .laaTextStyle(.body)
                             .foregroundStyle(LAAColor.secondaryText)
                     } else {
-                        ProgressView()
+                        LAALoadingDots()
                             .frame(maxWidth: .infinity, alignment: .center)
                     }
                 }
@@ -487,10 +666,15 @@ private struct LAASearchHQDocView: View {
             .background(LAAColor.background.ignoresSafeArea())
             .navigationTitle(doc?.title ?? LAASearchCopy.doc)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 LAAChromeToolbarItem(placement: .cancellationAction) {
                     LAACloseButton(label: LAASearchCopy.cancel, action: onClose)
                 }
+            }
+            .onKeyPress(.escape) {
+                onClose()
+                return .handled
             }
             .task(id: docID) { await load() }
         }

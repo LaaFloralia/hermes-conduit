@@ -348,6 +348,53 @@ final class LAASearchTests: XCTestCase {
         XCTAssertEqual(LAASearchKeyboard.itemToOpen(selectedID: nil, in: items, allowFirstFallback: true)?.id, "s1")
         XCTAssertEqual(LAASearchKeyboard.itemToOpen(selectedID: "t1", in: items, allowFirstFallback: true)?.id, "t1")
         XCTAssertNil(LAASearchKeyboard.itemToOpen(selectedID: "missing", in: items, allowFirstFallback: false))
+
+        // Focus handoff between search field and results/recents + layered Escape.
+        XCTAssertEqual(LAASearchKeyboard.escapeAction(hqDocPresented: true), .closeHQDoc)
+        XCTAssertEqual(LAASearchKeyboard.escapeAction(hqDocPresented: false), .dismiss)
+
+        let emptyDown = LAASearchKeyboard.downArrowFromField(current: nil, in: [])
+        XCTAssertNil(emptyDown.selection)
+        XCTAssertFalse(emptyDown.moveFocusToResults)
+
+        let firstDown = LAASearchKeyboard.downArrowFromField(current: nil, in: items)
+        XCTAssertEqual(firstDown.selection, "s1")
+        XCTAssertTrue(firstDown.moveFocusToResults)
+
+        let upFromSecond = LAASearchKeyboard.upArrowFromResults(current: "t1", in: items)
+        XCTAssertEqual(upFromSecond.selection, "s1")
+        XCTAssertFalse(upFromSecond.returnFocusToField)
+
+        let upFromFirst = LAASearchKeyboard.upArrowFromResults(current: "s1", in: items)
+        XCTAssertNil(upFromFirst.selection)
+        XCTAssertTrue(upFromFirst.returnFocusToField)
+
+        let recentStart = LAASearchKeyboard.nextRecentIndex(current: nil, count: 3, delta: 1)
+        XCTAssertEqual(recentStart.index, 0)
+        XCTAssertFalse(recentStart.returnFocusToField)
+        let recentUp = LAASearchKeyboard.nextRecentIndex(current: 0, count: 3, delta: -1)
+        XCTAssertNil(recentUp.index)
+        XCTAssertTrue(recentUp.returnFocusToField)
+    }
+
+    @MainActor
+    func testRouterToggleAndChatReveal() {
+        let router = LAASearchRouter()
+        var tabs: [LAATab] = []
+        XCTAssertFalse(router.isPresented)
+        router.toggle()
+        XCTAssertTrue(router.isPresented)
+        router.pendingHQDocID = "doc-1"
+        router.toggle()
+        XCTAssertFalse(router.isPresented)
+        XCTAssertNil(router.pendingHQDocID)
+
+        let beforeReveal = router.pendingChatReveal
+        XCTAssertTrue(router.handle(url: URL(string: "laa://chat")!, appState: nil) { tabs.append($0) })
+        XCTAssertEqual(router.pendingChatReveal, beforeReveal)
+        XCTAssertTrue(router.handle(url: URL(string: "laa://chat/laa-monet")!, appState: nil) { tabs.append($0) })
+        XCTAssertEqual(router.pendingChatReveal, beforeReveal + 1)
+        XCTAssertEqual(tabs.last, .chats)
     }
 
     @MainActor

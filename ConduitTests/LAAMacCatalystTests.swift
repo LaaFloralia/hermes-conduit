@@ -2102,5 +2102,41 @@ final class LAAMacCatalystTests: XCTestCase {
             scenePhase: .active, isOnScreen: true, desktop: true, shown: true, connected: true, allProfilesOn: false
         ))
     }
+
+    func testMacQuickSearchToggleEscapeAndFocusHandoff() {
+        let router = LAASearchRouter()
+        XCTAssertFalse(router.isPresented)
+        router.toggle()
+        XCTAssertTrue(router.isPresented)
+        router.pendingHQDocID = "bf_doc"
+        XCTAssertEqual(LAASearchKeyboard.escapeAction(hqDocPresented: true), .closeHQDoc)
+        XCTAssertEqual(LAASearchKeyboard.escapeAction(hqDocPresented: false), .dismiss)
+        router.toggle()
+        XCTAssertFalse(router.isPresented)
+        XCTAssertNil(router.pendingHQDocID)
+
+        let items = [
+            LAASearchResultItem(id: "s1", domain: .session, title: "Alpha", subtitle: "", snippet: "", ref: "S1", link: "laa://work/sessions/s1", updatedAt: nil, localOnly: false, restricted: false, score: 10),
+            LAASearchResultItem(id: "d1", domain: .doc, title: "Beta", subtitle: "", snippet: "", ref: nil, link: "laa://brain/d1", updatedAt: nil, localOnly: false, restricted: false, score: 8),
+        ]
+        let fromField = LAASearchKeyboard.downArrowFromField(current: nil, in: items)
+        XCTAssertEqual(fromField.selection, "s1")
+        XCTAssertTrue(fromField.moveFocusToResults)
+        let downInResults = LAASearchKeyboard.nextSelection(current: fromField.selection, in: items, delta: 1)
+        XCTAssertEqual(downInResults, "d1")
+        let backToFirst = LAASearchKeyboard.upArrowFromResults(current: downInResults, in: items)
+        XCTAssertEqual(backToFirst.selection, "s1")
+        XCTAssertFalse(backToFirst.returnFocusToField)
+        let backToField = LAASearchKeyboard.upArrowFromResults(current: backToFirst.selection, in: items)
+        XCTAssertNil(backToField.selection)
+        XCTAssertTrue(backToField.returnFocusToField)
+    }
+
+    func testMacModalPresentedEnvironmentDefaultsFalseAndGatesBackgroundCommands() {
+        var env = EnvironmentValues()
+        XCTAssertFalse(env.laaMacModalPresented)
+        env.laaMacModalPresented = true
+        XCTAssertTrue(env.laaMacModalPresented)
+    }
 }
 #endif

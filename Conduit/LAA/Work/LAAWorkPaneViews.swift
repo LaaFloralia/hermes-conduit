@@ -723,9 +723,25 @@ private struct LAAWorkPaneCommandsModifier: ViewModifier {
     }
 }
 
+private struct LAAWorkPaneCommandsWriter: View {
+    let commands: LAAWorkPaneCommands
+    @Environment(\.laaMacModalPresented) private var modalPresented
+
+    var body: some View {
+        if !modalPresented {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .modifier(LAAWorkPaneCommandsModifier(commands: commands))
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 extension View {
     func laaWorkPaneCommands(_ commands: LAAWorkPaneCommands) -> some View {
-        modifier(LAAWorkPaneCommandsModifier(commands: commands))
+        background {
+            LAAWorkPaneCommandsWriter(commands: commands)
+        }
     }
 }
 

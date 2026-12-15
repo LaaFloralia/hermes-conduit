@@ -15,6 +15,9 @@ import UIKit
     @Published var pendingStudioID: String?
     @Published var pendingHQDocID: String?
     @Published var pendingTab: LAATab?
+    /// Incremented when a specific `laa://chat/<target>` deep link is chosen so
+    /// the Mac shell reveals the detail column even if that session was closed.
+    @Published var pendingChatReveal = 0
     /// A Brain/HQ note a chat link named; the shell shows Doc and Doc opens it.
     @Published var pendingDocTarget: LAADocTarget?
 
@@ -28,6 +31,15 @@ import UIKit
         initialQuery = query
         initialDomain = domain
         isPresented = true
+    }
+
+    func toggle() {
+        if isPresented {
+            pendingHQDocID = nil
+            isPresented = false
+        } else {
+            present()
+        }
     }
 
     @discardableResult
@@ -76,17 +88,20 @@ import UIKit
             pendingTab = .chats
             openTab(.chats)
             isPresented = false
-            if let target = parts.first, !target.isEmpty, let appState {
-                if target.hasPrefix("laa-") {
-                    let dashboardID = appState.activeDashboardID
-                        ?? appState.savedDashboardRegistry.dashboards.first?.id
-                        ?? LAAEmployeeWidgetLinks.unresolvedDashboard
-                    let workspace = WidgetWorkspaceID(dashboardID: dashboardID, profile: target)
-                    if let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil) {
-                        _ = appState.routeWidgetLaunchURL(link.url)
+            if let target = parts.first, !target.isEmpty {
+                pendingChatReveal &+= 1
+                if let appState {
+                    if target.hasPrefix("laa-") {
+                        let dashboardID = appState.activeDashboardID
+                            ?? appState.savedDashboardRegistry.dashboards.first?.id
+                            ?? LAAEmployeeWidgetLinks.unresolvedDashboard
+                        let workspace = WidgetWorkspaceID(dashboardID: dashboardID, profile: target)
+                        if let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil) {
+                            _ = appState.routeWidgetLaunchURL(link.url)
+                        }
+                    } else {
+                        Task { @MainActor in _ = await appState.openSession(target) }
                     }
-                } else {
-                    Task { @MainActor in _ = await appState.openSession(target) }
                 }
             }
             return true
