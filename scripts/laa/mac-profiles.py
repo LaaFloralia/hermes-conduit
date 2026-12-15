@@ -303,9 +303,12 @@ def main():
         if profile is not None:
             state = "existing"
         else:
+            # App Services changes invalidate profiles without freeing their names.
+            # Only mint a new name after checking for a reusable ACTIVE profile.
+            name = f"LAA Mac Developer ID {bundle} {uuid.uuid4().hex[:12]}"
             profile = api("POST", "/v1/profiles", {"data": {
                 "type": "profiles",
-                "attributes": {"name": f"LAA Mac Developer ID {bundle}", "profileType": PROFILE_TYPE},
+                "attributes": {"name": name, "profileType": PROFILE_TYPE},
                 "relationships": {
                     "bundleId": {"data": {"type": "bundleIds", "id": bundle_id["id"]}},
                     "certificates": {"data": [{"type": "certificates", "id": certificate["id"]}]},

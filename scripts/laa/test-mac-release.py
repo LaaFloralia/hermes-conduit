@@ -90,6 +90,45 @@ class ReleaseHelpersTests(unittest.TestCase):
         self.assertEqual(selected["id"], "ios")
         self.assertEqual(profile, detail)
 
+    def test_invalid_profile_keeps_its_name_and_replacement_is_reused(self):
+        bundle = profiles.APP_BUNDLE
+        old_name = f"LAA Mac Developer ID {bundle}"
+        entries = [{"id": "old", "attributes": {"profileType": profiles.PROFILE_TYPE,
+                                                "name": old_name, "profileState": "INVALID"}}]
+        cert = {"id": "cert", "attributes": {"serialNumber": "ABC", "expirationDate": "2027-11-30"}}
+        created = []
+
+        def fake_api(method, path, body=None):
+            if method == "POST":
+                self.assertEqual(path, "/v1/profiles")
+                attrs = body["data"]["attributes"]
+                self.assertNotIn(attrs["name"], [p["attributes"]["name"] for p in entries])
+                created.append(attrs["name"])
+                entries.append({"id": "new", "attributes": dict(attrs, profileState="ACTIVE",
+                                uuid="11111111-2222-3333-4444-555555555555", expirationDate="2027-01-01",
+                                profileContent=base64.b64encode(b"fixture").decode())})
+                return {"data": entries[-1]}
+            if path.startswith("/v1/bundleIds?"):
+                return {"data": [{"id": "app", "attributes": {"platform": "IOS", "identifier": bundle}}]}
+            if "/bundleIdCapabilities?" in path:
+                return {"data": [{"attributes": {"capabilityType": k}} for k in ("APP_GROUPS", "PUSH_NOTIFICATIONS")]}
+            if path.startswith("/v1/bundleIds/app/profiles?"):
+                return {"data": entries}
+            if path.startswith(("/v1/certificates?", "/v1/profiles/new/certificates?")):
+                return {"data": [cert]}
+            if path.startswith("/v1/profiles/new?"):
+                return {"data": entries[-1]}
+            self.fail("unexpected API route")
+
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(profiles, "DEST", Path(folder)), patch.object(profiles, "BUNDLES", (bundle,)), \
+             patch.object(profiles, "api", side_effect=fake_api), patch.object(profiles, "token", return_value=""), \
+             patch.object(profiles, "profile_allows_bundle", return_value=True), \
+             patch.object(profiles.sys, "argv", ["profiles", str(Path(folder) / "out.json"), "--serial", "ABC"]):
+            profiles.main()
+            profiles.main()
+        self.assertEqual(len(created), 1)
+
     def test_extension_does_not_require_its_own_push_capability(self):
         bundle = profiles.BUNDLES[1]
         candidate = {"id": "nse", "attributes": {"identifier": bundle, "platform": "UNIVERSAL"}}
