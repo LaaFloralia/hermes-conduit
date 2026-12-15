@@ -173,6 +173,23 @@ SCHEDULE_SUFFIX_RE = re.compile(
     r'[（(](?:毎日[^）)]*|毎時[^）)]*|毎週[^）)]*|毎月[^）)]*|[月火水木金土日・、]+[\d:〜～\-]+|'
     r'第\d+[月火水木金土日][^）)]*|\d+[〜～\-]\d+日[^）)]*|直接実行|全repo[^）)]*)[）)]\s*$'
 )
+RELAY_REFUSAL_RE = re.compile(
+    r'(?:この予約送信(?:で実行できるの|はアプリ内での回答のみ)|この中継はアプリ内の返信専用|'
+    r'新たな並列調査(?:の起動)?[^\n。]*?(?:行っていません|実行していません))'
+)
+RELEASE_NOTICE_TITLES = frozenset({'配信確認'})
+RELEASE_NOTICE_KEY_PREFIXES = ('release:', 'laa-owner-note:release:')
+
+
+def is_relay_refusal_boilerplate(content):
+    raw = str(content or '').strip()
+    return bool(raw and RELAY_REFUSAL_RE.search(raw))
+
+
+def is_release_archive_note(title, key=''):
+    clean_title = str(title or '').strip()
+    clean_key = str(key or '').strip()
+    return clean_title in RELEASE_NOTICE_TITLES or clean_key.startswith(RELEASE_NOTICE_KEY_PREFIXES)
 
 
 def clean_job_name(raw):
@@ -199,6 +216,8 @@ def is_important_routine_report(job, content, *, for_failure=False):
     if not raw or raw == 'NO_REPORT':
         return False
     if _is_noisy_job(job):
+        return False
+    if is_relay_refusal_boilerplate(raw):
         return False
     lines = [line.strip() for line in raw.splitlines() if line.strip() and not RULE_LINE_RE.match(line.strip())
              and not TABLE_SEP_RE.match(line.strip())]
@@ -498,6 +517,7 @@ def store_report(job, content, profile, *, write_note, send, receipt_path, muted
                 job_title = clean_job_name(job.get('name') or job['id'])
                 payload = {'event_id': event_id, 'profile': MONET, 'speaker': profile, 'session_id': chat,
                            'title': f"{STAFF[profile]} · {job_title}",
+                           'headline': job_title,
                            'body': text[:360]}
                 is_failure_outcome = bool(for_failure or outcome in ('failure', 'fix_opened'))
                 if resolved_level == 'quiet' or (not is_failure_outcome and _is_jst_night(now())):
@@ -570,16 +590,141 @@ def record_work_run(home, job, *, runs=WORK_RUNS, now=time.time):
     return line
 
 
+def _is_transient_push_error(exc, client_mod=None):
+    relay_rejected = getattr(client_mod, 'RelayRejected', None) if client_mod is not None else None
+    if relay_rejected is not None and isinstance(exc, relay_rejected):
+        status = getattr(exc, 'status', None)
+        return status is None or int(status) >= 500
+    return isinstance(exc, (TimeoutError, OSError))
+
+
+def _deliver_push_with_retry(client_mod, outgoing, *, max_attempts=3, sleep=time.sleep):
+    """Send a push with bounded transient retry (e.g. APNs 502 timeout) and enqueue fallback."""
+    last_err = None
+    for attempt in range(max(1, int(max_attempts))):
+        try:
+            client_mod.send_now(outgoing)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+            if not _is_transient_push_error(exc, client_mod):
+                raise
+            if attempt + 1 < max_attempts:
+                sleep(1.5 * (attempt + 1))
+    enqueue = getattr(client_mod, 'enqueue', None)
+    if callable(enqueue):
+        try:
+            if enqueue(outgoing):
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+    if last_err is not None:
+        raise last_err
+    return False
+
+
+def _send_routines_push_via_plugin(home, event, *, sleep=time.sleep):
+    from hermes_constants import set_hermes_home_override, reset_hermes_home_override
+    from . import client
+    from .events import push_event, plain_text
+
+    speaker = event.get('speaker') or MONET
+    token = set_hermes_home_override(str(home))
+    try:
+        level = 'passive' if event.get('level') == 'passive' else None
+        outgoing = push_event(
+            'response.ready',
+            identifier=event['event_id'],
+            session_id=event['session_id'],
+            profile=MONET,
+            profile_name=STAFF.get(speaker, STAFF[MONET]),
+            title=event['title'],
+            headline=event.get('headline') or '',
+            title_label='response.ready',
+            session_title='定期実行',
+            body=plain_text(event['body']),
+            level=level,
+        )
+        if hasattr(client, 'paired_devices') and hasattr(client, 'for_device'):
+            targets = client.paired_devices()
+            if not targets:
+                raise RuntimeError('This Hermes profile is not paired with Conduit.')
+            delivered_any = False
+            last_err = None
+            for device, _state in targets:
+                try:
+                    with client.for_device(device):
+                        _deliver_push_with_retry(client, outgoing, sleep=sleep)
+                    delivered_any = True
+                except Exception as exc:  # noqa: BLE001
+                    last_err = exc
+            if not delivered_any and last_err is not None:
+                raise last_err
+        else:
+            _deliver_push_with_retry(client, outgoing, sleep=sleep)
+    finally:
+        reset_hermes_home_override(token)
+
+
+def send_routines_group_push(title, body, *, key, speaker=MONET, session_id, for_failure=False,
+                             push_level=None, prefs_path=None, home=None, receipt_path=None,
+                             now=time.time, send=None):
+    """Push an owner_note written to `定期実行` (`--group routines`) under the same preference/quiet rules."""
+    if is_release_archive_note(title, key):
+        return {'status': 'skipped', 'reason': 'release_archive_only'}
+    resolved_speaker = speaker if speaker in STAFF else MONET
+    clean_title = clean_job_name(title or '定期実行')
+    if not is_important_routine_report({'id': str(key or ''), 'name': clean_title}, body, for_failure=for_failure):
+        return {'status': 'skipped', 'reason': 'filtered'}
+    resolved_level = str(push_level or routine_push_level(prefs_path)).strip().lower()
+    if resolved_level == 'off':
+        return {'status': 'skipped', 'reason': 'archive_only'}
+    concise = format_concise_report(body)
+    if not concise:
+        return {'status': 'skipped', 'reason': 'empty'}
+    event_id = 'routine-note:' + hashlib.sha256(f"{resolved_speaker}:{key or concise}".encode()).hexdigest()
+    target_home = Path(home) if home is not None else (Path.home() / '.hermes/profiles' / MONET)
+    resolved_receipt = (
+        Path(receipt_path)
+        if receipt_path is not None
+        else ((target_home.parent.parent / 'conduit-routine-notifications.db') if send is None else None)
+    )
+    if resolved_receipt is not None:
+        with _db(resolved_receipt) as db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute('SELECT 1 FROM notifications WHERE event_id=?', (event_id,)).fetchone() is not None:
+                return {'status': 'skipped', 'reason': 'duplicate', 'event_id': event_id}
+    payload = {
+        'event_id': event_id,
+        'profile': MONET,
+        'speaker': resolved_speaker,
+        'session_id': session_id,
+        'title': f"{STAFF[resolved_speaker]} · {clean_title}",
+        'headline': clean_title,
+        'body': concise[:360],
+    }
+    if resolved_level == 'quiet' or (not for_failure and _is_jst_night(now())):
+        payload['level'] = 'passive'
+    if send is not None:
+        send(payload)
+    else:
+        _send_routines_push_via_plugin(target_home, payload)
+    if resolved_receipt is not None:
+        with _db(resolved_receipt) as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('INSERT OR IGNORE INTO notifications VALUES (?,?)', (event_id, now()))
+    return {'status': 'accepted', 'event_id': event_id, 'level': payload.get('level') or 'alert'}
+
+
 def show(job, content, profile, *, for_failure=False):
     """Plugin entry: fail visibly rather than fall back into another chat (定期実行 only)."""
     try:
         if not __package__:  # Standalone Work CLI; use the installed overlay.
             from conduit_push import routine_delivery
             return routine_delivery.show(job, content, profile, for_failure=for_failure)
-        from hermes_constants import get_hermes_home, set_hermes_home_override, reset_hermes_home_override
-        from . import client, cron_runs, cron_bot_chat
+        from hermes_constants import get_hermes_home
+        from . import cron_runs, cron_bot_chat
         from .cron_store import CronStore
-        from .events import push_event, plain_text
         try:
             record_work_run(get_hermes_home(), job)
         except Exception:
@@ -604,32 +749,7 @@ def show(job, content, profile, *, for_failure=False):
 
         def send(event):
             # Monet's pairing(s), so the tap opens 定期実行 (the app opens a group by its conversation id).
-            token = set_hermes_home_override(str(home))
-            try:
-                level = 'passive' if event.get('level') == 'passive' else None
-                outgoing = push_event('response.ready', identifier=event['event_id'],
-                    session_id=event['session_id'], profile=MONET, profile_name=STAFF[profile],
-                    title=event['title'], title_label='response.ready', session_title='定期実行',
-                    body=plain_text(event['body']), level=level)
-                if hasattr(client, 'paired_devices') and hasattr(client, 'for_device'):
-                    targets = client.paired_devices()
-                    if not targets:
-                        raise RuntimeError('This Hermes profile is not paired with Conduit.')
-                    delivered_any = False
-                    last_err = None
-                    for device, _state in targets:
-                        try:
-                            with client.for_device(device):
-                                client.send_now(outgoing)
-                            delivered_any = True
-                        except Exception as exc:  # noqa: BLE001
-                            last_err = exc
-                    if not delivered_any and last_err is not None:
-                        raise last_err
-                else:
-                    client.send_now(outgoing)
-            finally:
-                reset_hermes_home_override(token)
+            _send_routines_push_via_plugin(home, event)
 
         push_level = routine_push_level()
         store_report(view, content, profile, write_note=write_note, send=send,

@@ -350,6 +350,155 @@ class RoutineDeliveryTests(unittest.TestCase):
         concise_hp = delivery.format_concise_report(raw_hp)
         self.assertIn('https://www.laa-inc.com/works', concise_hp)
 
+    def test_headline_included_and_relay_refusal_boilerplate_suppressed(self):
+        refusal = (
+            '社長、この予約送信で実行できるのはアプリ内での返信までです。'
+            '新たな並列調査の起動、ローカル資料の参照、別送信は行っていません。'
+        )
+        self.assertFalse(delivery.is_important_routine_report({'id': 'work-fa219fe7', 'name': 'Dots公開リサーチ'}, refusal))
+        self.assertTrue(delivery.is_important_routine_report({'id': 'work-fa219fe7', 'name': 'Dots公開リサーチ'}, refusal, for_failure=True))
+
+        receipt = self.report(run='run-headline', text='更新あり: Chrome 160', profile='laa-cto', job='u5a7e')
+        self.assertEqual(receipt['status'], 'shown')
+        self.assertEqual(self.sent[-1]['headline'], 'Daily')
+        self.assertEqual(self.sent[-1]['title'], 'Ada · Daily')
+
+    def test_transient_push_retry_and_enqueue_fallback(self):
+        class FakeRelayRejected(Exception):
+            def __init__(self, status):
+                super().__init__(f'HTTP {status}')
+                self.status = status
+
+        # Succeeds on retry after transient 502.
+        attempts = []
+        sleeps = []
+
+        class FlakyClient:
+            RelayRejected = FakeRelayRejected
+
+            @staticmethod
+            def send_now(payload):
+                attempts.append(payload)
+                if len(attempts) < 2:
+                    raise FakeRelayRejected(502)
+
+            @staticmethod
+            def enqueue(payload):
+                raise AssertionError('should not enqueue when retry succeeds')
+
+        self.assertTrue(delivery._deliver_push_with_retry(FlakyClient, {'event_id': 'e1'}, max_attempts=3, sleep=sleeps.append))
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(sleeps, [1.5])
+
+        # Falls back to enqueue when all transient retries fail.
+        queued = []
+
+        class DownClient:
+            RelayRejected = FakeRelayRejected
+
+            @staticmethod
+            def send_now(payload):
+                raise FakeRelayRejected(502)
+
+            @staticmethod
+            def enqueue(payload):
+                queued.append(payload)
+                return True
+
+        self.assertTrue(delivery._deliver_push_with_retry(DownClient, {'event_id': 'e2'}, max_attempts=2, sleep=lambda _: None))
+        self.assertEqual(queued, [{'event_id': 'e2'}])
+
+        # Hard 401 auth error raises immediately without retry.
+        class AuthFailClient:
+            RelayRejected = FakeRelayRejected
+
+            @staticmethod
+            def send_now(payload):
+                raise FakeRelayRejected(401)
+
+        with self.assertRaises(FakeRelayRejected):
+            delivery._deliver_push_with_retry(AuthFailClient, {'event_id': 'e3'}, max_attempts=3, sleep=lambda _: None)
+
+    def test_send_routines_group_push_respects_prefs_quiet_hours_and_release_archive(self):
+        import datetime as dt
+
+        day_epoch = dt.datetime(2026, 12, 15, 13, 0, tzinfo=dt.timezone(dt.timedelta(hours=9))).timestamp()
+        night_epoch = dt.datetime(2026, 12, 15, 2, 0, tzinfo=dt.timezone(dt.timedelta(hours=9))).timestamp()
+        prefs = self.root / 'prefs.json'
+        prefs.write_text(json.dumps({'kinds': {'routine': 'alert'}}), encoding='utf-8')
+        pushed = []
+
+        # Release confirmation card is archive-only (no push).
+        rel = delivery.send_routines_group_push(
+            '配信確認', 'HortensiaのTestFlight版を確認しました。',
+            key='release:hortensia:1', speaker='laa-cto', session_id='routines-chat',
+            prefs_path=prefs, now=lambda: day_epoch, send=pushed.append,
+        )
+        self.assertEqual(rel['reason'], 'release_archive_only')
+        self.assertEqual(pushed, [])
+
+        # Actionable daytime routines note pushes with headline + active level.
+        res = delivery.send_routines_group_push(
+            'Monet｜社長タスク', '確認必要: 期限超過タスク2件あり。',
+            key='task-proposals:2026-12-15', speaker='laa-monet', session_id='routines-chat',
+            prefs_path=prefs, now=lambda: day_epoch, send=pushed.append,
+        )
+        self.assertEqual(res['status'], 'accepted')
+        self.assertEqual(res['level'], 'alert')
+        self.assertEqual(pushed[-1]['headline'], '社長タスク')
+        self.assertEqual(pushed[-1]['session_id'], 'routines-chat')
+        self.assertNotIn('level', pushed[-1])
+
+        # Nighttime non-failure pushes passively; failure pushes actively.
+        res_night = delivery.send_routines_group_push(
+            'Ada｜容量監視', '空き容量が低下しています。',
+            key='storage:1', speaker='laa-cto', session_id='routines-chat',
+            prefs_path=prefs, now=lambda: night_epoch, send=pushed.append,
+        )
+        self.assertEqual(res_night['level'], 'passive')
+        self.assertEqual(pushed[-1]['level'], 'passive')
+
+        res_fail = delivery.send_routines_group_push(
+            'Ada｜障害監視', '障害: disk_full',
+            key='storage:2', speaker='laa-cto', session_id='routines-chat',
+            for_failure=True, prefs_path=prefs, now=lambda: night_epoch, send=pushed.append,
+        )
+        self.assertEqual(res_fail['level'], 'alert')
+        self.assertNotIn('level', pushed[-1])
+
+        # Explicit off preference skips push.
+        prefs.write_text(json.dumps({'kinds': {'routine': 'off'}}), encoding='utf-8')
+        res_off = delivery.send_routines_group_push(
+            'Monet｜社長タスク', '確認必要: 1件',
+            key='task-proposals:off', speaker='laa-monet', session_id='routines-chat',
+            prefs_path=prefs, now=lambda: day_epoch, send=pushed.append,
+        )
+        self.assertEqual(res_off['reason'], 'archive_only')
+
+    def test_send_routines_group_push_dedupes_via_receipt_db(self):
+        import datetime as dt
+
+        day_epoch = dt.datetime(2026, 12, 15, 13, 0, tzinfo=dt.timezone(dt.timedelta(hours=9))).timestamp()
+        prefs = self.root / 'prefs.json'
+        prefs.write_text(json.dumps({'kinds': {'routine': 'alert'}}), encoding='utf-8')
+        receipt = self.root / 'routine-notifications.db'
+        pushed = []
+
+        first = delivery.send_routines_group_push(
+            'Monet｜社長タスク', '確認必要: 重複送信しないこと。',
+            key='task-proposals:dedupe-1', speaker='laa-monet', session_id='routines-chat',
+            prefs_path=prefs, receipt_path=receipt, now=lambda: day_epoch, send=pushed.append,
+        )
+        second = delivery.send_routines_group_push(
+            'Monet｜社長タスク', '確認必要: 重複送信しないこと。',
+            key='task-proposals:dedupe-1', speaker='laa-monet', session_id='routines-chat',
+            prefs_path=prefs, receipt_path=receipt, now=lambda: day_epoch, send=pushed.append,
+        )
+        self.assertEqual(first['status'], 'accepted')
+        self.assertEqual(second['status'], 'skipped')
+        self.assertEqual(second['reason'], 'duplicate')
+        self.assertEqual(len(pushed), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
