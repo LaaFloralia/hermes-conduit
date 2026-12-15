@@ -58,6 +58,8 @@ class ReleaseHelpersTests(unittest.TestCase):
                 return profiles.profile_allows_bundle(b"fixture", bundle)
         self.assertTrue(check(profiles.BUNDLES[0], app_entitlements))
         self.assertTrue(check(profiles.BUNDLES[1], {"com.apple.security.application-groups": [profiles.NOTIFICATION_GROUP]}))
+        self.assertTrue(check(profiles.BUNDLES[2], {"com.apple.security.application-groups": [profiles.LAUNCHER_GROUP]}))
+        self.assertFalse(check(profiles.BUNDLES[2], {"com.apple.security.application-groups": [profiles.NOTIFICATION_GROUP]}))
         self.assertFalse(check(profiles.BUNDLES[0], {**app_entitlements, "aps-environment": "development"}))
         self.assertFalse(check(profiles.BUNDLES[0], {**app_entitlements, "com.apple.security.application-groups": [profiles.NOTIFICATION_GROUP]}))
 

@@ -30,7 +30,10 @@ import urllib.parse
 import urllib.request
 import uuid
 
-BUNDLES = ("com.laa-inc.laa", "com.laa-inc.laa.NotificationService")
+APP_BUNDLE = "com.laa-inc.laa"
+NOTIFICATION_BUNDLE = "com.laa-inc.laa.NotificationService"
+BACKGROUND_ASSETS_BUNDLE = "com.laa-inc.laa.BackgroundAssets"
+BUNDLES = (APP_BUNDLE, NOTIFICATION_BUNDLE, BACKGROUND_ASSETS_BUNDLE)
 NOTIFICATION_GROUP = "group.com.laa-inc.laa.notifications"
 LAUNCHER_GROUP = "group.com.laa-inc.laa.launcher"
 PROFILE_TYPE = "MAC_CATALYST_APP_DIRECT"
@@ -176,9 +179,14 @@ def profile_allows_bundle(content, bundle):
         groups = set(entitlements.get("com.apple.security.application-groups", []))
     except (ValueError, TypeError, KeyError, AttributeError, plistlib.InvalidFileException):
         raise ProfilesError("downloaded provisioning profile has invalid entitlements") from None
-    required = {NOTIFICATION_GROUP}
-    if bundle == BUNDLES[0]:
-        required.add(LAUNCHER_GROUP)
+    if bundle == NOTIFICATION_BUNDLE:
+        required = {NOTIFICATION_GROUP}
+    elif bundle == BACKGROUND_ASSETS_BUNDLE:
+        # The Apple-hosted Background Assets downloader shares only Hortensia's
+        # launcher App Group with the app (see BAAppGroupID).
+        required = {LAUNCHER_GROUP}
+    else:
+        required = {NOTIFICATION_GROUP, LAUNCHER_GROUP}
         push = entitlements.get("aps-environment", entitlements.get("com.apple.developer.aps-environment"))
         if push != "production":
             return False
@@ -197,7 +205,7 @@ def select_bundle_profile(bundle, bundle_ids, certificate):
     eligible = []
     failed_profiles = False
     required = {"APP_GROUPS"}
-    if bundle == BUNDLES[0]:
+    if bundle == APP_BUNDLE:
         required.add("PUSH_NOTIFICATIONS")
     for bundle_id in candidates:
         # This relationship endpoint rejects `limit` (HTTP 400 PARAMETER_ERROR.ILLEGAL).
