@@ -6,7 +6,7 @@
 	     shared App Group container (ConduitLauncherAppGroup). -->
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.laa-inc.laa</string>
+		<string>group.com.laa-inc.laa.launcher</string>
 	</array>
 </dict>
 </plist>

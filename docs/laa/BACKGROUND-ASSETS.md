@@ -19,7 +19,7 @@ heavy assets and voice models for Hortensia, Campanula and Journal.
    `scripts/laa/BackgroundAssets-Info.plist` uses
    `EXExtensionPointIdentifier = com.apple.background-asset-downloader-extension`;
    `scripts/laa/entitlements/HortensiaBackgroundAssets.entitlements` carries
-   only the shared App Group `group.com.laa-inc.laa`.
+   only the shared App Group `group.com.laa-inc.laa.launcher`.
 3. **App client** — `Conduit/LAA/Assets/LAAAssetPackClient.swift`
    - `LAAAssetPackBootstrap.activateIfNeeded()` touches
      `AssetPackManager.shared` at app shell appearance (iOS/macOS 26+), which
