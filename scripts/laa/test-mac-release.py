@@ -272,7 +272,15 @@ class ReleaseHelpersTests(unittest.TestCase):
             env = dict(os.environ, PATH=f"{commands}:/usr/bin:/bin:/usr/sbin:/sbin", CURRENT_PROJECT_VERSION="123456")
             run = lambda: subprocess.run(["/bin/bash", str(script), "--archive-only"], env=env, text=True,
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
-            blocked = run()
+            # pgrep sees other processes only; hold the lock with a live
+            # mac-release command line so this check does not depend on an
+            # unrelated release running on the machine.
+            holder = subprocess.Popen(["/bin/bash", "-c", "while :; do sleep 1; done", str(script)])
+            try:
+                blocked = run()
+            finally:
+                holder.terminate()
+                holder.wait(timeout=5)
             self.assertNotEqual(blocked.returncode, 0)
             self.assertIn("release lock cannot be acquired", blocked.stderr)
             self.assertTrue(lock.is_dir())
