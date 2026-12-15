@@ -42,7 +42,9 @@ heavy assets and voice models for Hortensia, Campanula and Journal.
    packages `docs/laa/assets/staff` (65.4 MB source: 20 MB staff `.mov` loops +
    PNG/HEIC stills; destination `staff`, platforms iOS/macOS, policy
    `prefetch` on `firstInstallation` and `subsequentUpdate`) under
-   `com.laa-inc.laa.assets.hortensia-staff-motion`. `sourceRoot` is relative
+   `HortensiaStaffMotion`. Apple asset pack identifiers must be dot-free
+   developer names (App Store Connect rejects dotted identifiers such as
+   `com.laa-inc...` as invalid URL parameter values). `sourceRoot` is relative
    to the manifest (`../../..`). Validate with:
 
    ```sh
@@ -84,10 +86,10 @@ owning app record. For reference, the separation plan is:
 
 | App | Pack ID | Policy | Contents / source | Status |
 |---|---|---|---|---|
-| Hortensia (`com.laa-inc.laa`) | `com.laa-inc.laa.assets.hortensia-staff-motion` | prefetch | `docs/laa/assets/staff` (65.4 MB, 96 files: staff motion loops + stills) | manifest + packaging verified; upload pending ASC |
-| Hortensia (`com.laa-inc.laa`) | `com.laa-inc.laa.assets.hortensia-voice-ja` | on-demand | Japanese TTS/STT weights if bundled (currently Qwen3-TTS/Whisper run on the Mac host, not in the iOS app) | ID reserved; no manifest until weights ship in-app |
-| Campanula (own App ID) | `com.laa-inc.campanula.assets.voice-ja` | on-demand | Campanula voice/model resources | separate app record; add its own extension |
-| Journal (own App ID) | `com.laa-inc.journal.assets.media` | on-demand | Journal heavy media / exports | separate app record; add its own extension |
+| Hortensia (`com.laa-inc.laa`) | `HortensiaStaffMotion` | prefetch | `docs/laa/assets/staff` (65.4 MB, 96 files: staff motion loops + stills) | uploaded 2026-12-15 version 1, `READY_FOR_TESTING`; runtime verification via TestFlight build with dot-free ID pending |
+| Hortensia (`com.laa-inc.laa`) | `HortensiaVoiceJapanese` | on-demand | Japanese TTS/STT weights if bundled (currently Qwen3-TTS/Whisper run on the Mac host, not in the iOS app) | ID reserved; no manifest until weights ship in-app |
+| Campanula (own App ID) | `CampanulaVoiceJapanese` | on-demand | Campanula voice/model resources | separate app record; add its own extension |
+| Journal (own App ID) | `JournalMedia` | on-demand | Journal heavy media / exports | separate app record; add its own extension |
 
 ## Upload and release steps (requires ASC credentials; not run here)
 
@@ -101,7 +103,7 @@ owning app record. For reference, the separation plan is:
    ```sh
    xcrun altool --upload-asset-pack /tmp/hortensia-staff-motion.aar --apple-id 6828276003 <auth flags>
    xcrun altool --asset-pack-status --apple-id 6828276003 \
-     --asset-pack-identifier com.laa-inc.laa.assets.hortensia-staff-motion --version <version>
+     --asset-pack-identifier HortensiaStaffMotion --version <version>
    ```
    Authentication flags come from the existing ASC key flow (never echo keys).
 3. Wait for the asset pack to process and be associated with the app version

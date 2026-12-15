@@ -167,7 +167,7 @@ struct StaffAssetResolver {
     }
 
     /// Heavy staff motion clips can be split into the Apple-hosted Background
-    /// Assets pack `hortensia-staff-motion` ("staff/..." inside the pack).
+    /// Apple-hosted pack `HortensiaStaffMotion` ("staff/..." inside the pack).
     /// Until the bundled copies are removed, bundle files win; once a pack is
     /// downloaded, the same path resolves to the pack's local file URL.
     private func assetPackPresent(_ url: URL) -> URL? {
