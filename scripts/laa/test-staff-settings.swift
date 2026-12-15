@@ -39,6 +39,15 @@ import Foundation
                                      "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "max", "fast": true]
         let decodedDup = try LAAStaffModelSetting.decode(["staff_settings": [dupRow]])[0]
         precondition(decodedDup.choices.count == 2 && decodedDup.current?.supportsFast == true && decodedDup.params != nil)
+        let astraOnly = LAAStaffModelSetting.Choice(model: "gpt-6.3-astra", provider: "laa-pi", efforts: ["high"], supportsFast: false)
+        let voice = LAAStaffModelSetting(profile: "laa-test", revision: "voice:1", choices: [astraOnly],
+                                         model: astraOnly.model, provider: astraOnly.provider, effort: "high", fast: false)
+        let common = LAAStaffModelSetting.commonChoices([rows[0], voice])
+        precondition(common == [astraOnly])
+        precondition(LAAStaffModelSetting.commonChoices([]).isEmpty)
+        precondition(voice.applying(model: astraOnly.model, provider: astraOnly.provider, effort: "max") == nil)
+        precondition(voice.applying(model: astraOnly.model, provider: astraOnly.provider, effort: "high", fast: true) == nil)
+        precondition(rows[0].applying(model: astraOnly.model, provider: astraOnly.provider, effort: "high")?.revision == rows[0].revision)
         // Conflicting duplicate capabilities for the same (provider, model) are rejected in BOTH orders.
         let fastOn: [String: Any] = ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": true]
         let fastOff: [String: Any] = ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": false]

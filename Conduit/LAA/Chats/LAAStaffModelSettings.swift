@@ -18,7 +18,17 @@ struct LAAStaffModelSettings: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.pixelLength) private var pixelLength
+    @State private var voice = false
+    @State private var defaults = false
     @State private var rows: [LAAStaffModelSetting] = []
+    @State private var loadedScope = ""
+    private var scope: String { (defaults ? "default_" : "") + (voice ? "voice" : "chat") }
+    private var regular: [LAAStaffModelSetting] {
+        rows.filter { $0.profile != "laa-\(LAAStaff.monetUncensored.rawValue)" }
+    }
+    private var completeRoster: Bool {
+        Set(regular.map(\.profile)) == Set(canonicalProfileOrder.dropLast())
+    }
     @State private var pendingWrite: PendingWrite?
     @State private var stale = false
     @State private var failure: String?
@@ -41,13 +51,33 @@ struct LAAStaffModelSettings: View {
                 let horizontalInset: CGFloat = laaDesktop ? LAASpace.s24 : (contentWidth < 390 ? LAASpace.s16 : LAASpace.s24)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
+                        VStack(spacing: LAASpace.s12) {
+                            Picker("対象", selection: $voice) {
+                                Text(verbatim: "チャット").tag(false)
+                                Text(verbatim: "電話").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .accessibilityIdentifier("laa.staffModels.channel")
+                            Picker("設定", selection: $defaults) {
+                                Text(verbatim: "現在").tag(false)
+                                Text(verbatim: "デフォルト").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .accessibilityIdentifier("laa.staffModels.scope")
+                            if loadedScope == scope && !rows.isEmpty {
+                                bulkControls
+                            }
+                        }
+                        .disabled(pendingWrite != nil)
+                        .padding(.horizontal, horizontalInset)
+                        .padding(.vertical, LAASpace.s12)
                         if let failure {
                             failureBanner(failure)
                                 .padding(.horizontal, horizontalInset)
                                 .padding(.top, LAASpace.s12)
                                 .padding(.bottom, LAASpace.s12)
                         }
-                        if !rows.isEmpty {
+                        if !rows.isEmpty && loadedScope == scope {
                             LAAGlassClusterScope(spacing: LAASpace.s4) {
                                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                                     LAAStaffModelRow(
@@ -68,7 +98,7 @@ struct LAAStaffModelSettings: View {
                                     }
                                 }
                             }
-                            Text(verbatim: "次の返信から反映します。グループでは推論強度を自動調整する場合があります。Fastは優先処理のリクエストです。")
+                            Text(verbatim: defaults ? "保存しても現在の設定は変わりません。「現在」でデフォルトに戻せます。" : (voice ? "次の通話手番から反映します。履歴やツールを扱えるモデルのみ表示します。" : "次の返信から反映します。一括変更の対象は通常社員のみです。Fastは優先処理のリクエストです。"))
                                 .laaTextStyle(.note)
                                 .foregroundStyle(LAAColor.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -96,7 +126,7 @@ struct LAAStaffModelSettings: View {
                         .accessibilityIdentifier("laa.staffModels.close")
                 }
             }
-            .task(id: connection) { await refresh() }
+            .task(id: connection + "|" + scope) { await refresh() }
         }
         .tint(LAAColor.link)
         .interactiveDismissDisabled(pendingWrite != nil)
@@ -124,24 +154,93 @@ struct LAAStaffModelSettings: View {
         .padding(.bottom, LAASpace.s4)
     }
 
+    private var bulkControls: some View {
+        let choices = LAAStaffModelSetting.commonChoices(regular)
+        return LAAWrapRow(spacing: LAASpace.s12, lineSpacing: LAASpace.s8) {
+            Menu {
+                ForEach(choices, id: \.model) { choice in
+                    Menu {
+                        ForEach(choice.efforts, id: \.self) { effort in
+                            Button {
+                                let targets = regular.compactMap {
+                                    $0.applying(model: choice.model, provider: choice.provider, effort: effort)
+                                }
+                                if targets.count == regular.count { write(targets, field: .model) }
+                            } label: { Text(verbatim: effort.capitalized) }
+                        }
+                    } label: {
+                        Text(verbatim: LAAModelCapsule.displayName(model: choice.model, provider: choice.provider) ?? choice.model)
+                    }
+                }
+            } label: {
+                Text(verbatim: "全社員を一括変更（\(regular.count)名）")
+            }
+            .disabled(choices.isEmpty)
+            .accessibilityHint(Text(verbatim: choices.isEmpty ? "全員に共通するモデルと推論強度がありません。" : ""))
+            .accessibilityIdentifier("laa.staffModels.bulk")
+            if !defaults {
+                Button { write(regular, field: .model, restore: true) } label: {
+                    Text(verbatim: "デフォルトに戻す")
+                }
+                .accessibilityIdentifier("laa.staffModels.restore")
+            }
+            if pendingWrite?.profile == "*" { ProgressView() }
+        }
+        .disabled(stale || !completeRoster)
+    }
+
     private func save(_ requested: LAAStaffModelSetting, field: PendingField) {
-        guard pendingWrite == nil, !stale, let params = requested.params, let client = appState.client,
-              appState.isConnected, let row = rows.first(where: { $0.id == requested.id }),
-              row.revision == requested.revision, !row.confirms(requested) else { return }
+        write([requested], field: field)
+    }
+
+    private func write(_ targets: [LAAStaffModelSetting], field: PendingField, restore: Bool = false) {
+        guard pendingWrite == nil, !stale, loadedScope == scope, !targets.isEmpty,
+              let client = appState.client, appState.isConnected, let dashboard = appState.activeDashboardID,
+              targets.allSatisfy({ target in target.params != nil && rows.contains { $0.id == target.id && $0.revision == target.revision } }) else { return }
         let token = generation
-        pendingWrite = PendingWrite(profile: requested.profile, field: field)
+        let channel = scope
+        pendingWrite = PendingWrite(profile: targets.count == 1 ? targets[0].profile : "*", field: field)
         failure = nil
         Task { @MainActor in
-            // A lost reply is ambiguous. Always read back; never resend the mutation.
-            _ = try? await client.laaGroupsRPC("laa.groups.set_runtime", params: params)
-            guard generation == token, client === appState.client else { return }
+            var requested = targets
+            do {
+                if restore {
+                    let source = "default_" + channel
+                    let result = try await client.laaGroupsRPC("laa.groups.list", params: ["staff_settings": true, "staff_scope": source])
+                    let saved = try LAAStaffModelSetting.decode(result.anyValue)
+                    requested = try targets.map { row in
+                        guard let saved = saved.first(where: { $0.id == row.id }),
+                              saved.revision == source + ":" + (channel == "voice" ? String(row.revision.dropFirst(6)) : row.revision),
+                              let next = row.applying(model: saved.model, provider: saved.provider, effort: saved.effort, fast: saved.fast)
+                        else { throw LAAGroupsFailure.unreadable }
+                        return next
+                    }
+                }
+                // Preflight the entire selection; never replay a write with an ambiguous reply.
+                for next in requested where !rows.contains(where: { $0.confirms(next) }) {
+                    guard generation == token, client === appState.client, dashboard == appState.activeDashboardID,
+                          channel == scope, var params = next.params else { throw LAAGroupsFailure.unreadable }
+                    params["staff_scope"] = channel
+                    _ = try await client.laaGroupsRPC("laa.groups.set_runtime", params: params)
+                }
+            } catch {
+                if restore && requested == targets {
+                    guard generation == token else { return }
+                    failure = "デフォルトを確認できません。設定を再読み込みしてください。"
+                    stale = true
+                    pendingWrite = nil
+                    return
+                }
+            }
+            guard generation == token, client === appState.client, channel == scope else { return }
             await refresh(checking: requested)
         }
     }
 
-    @MainActor private func refresh(checking requested: LAAStaffModelSetting? = nil) async {
+    @MainActor private func refresh(checking requested: [LAAStaffModelSetting]? = nil) async {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-LAA_UI_TEST_STAFF_MODELS") {
+            loadedScope = scope
             rows = LAAStaffModelSetting.ordered(Self.debugFixtureRows(), profileOrder: canonicalProfileOrder)
             stale = false
             failure = nil
@@ -165,22 +264,29 @@ struct LAAStaffModelSettings: View {
             return
         }
         do {
-            let result = try await client.laaGroupsRPC("laa.groups.list", params: ["staff_settings": true])
+            let channel = scope
+            let result = try await client.laaGroupsRPC("laa.groups.list", params: ["staff_settings": true, "staff_scope": channel])
+            guard channel == scope else { return }
             guard !Task.isCancelled, generation == token, client === appState.client,
                   dashboard == appState.activeDashboardID else { return }
             let fresh = try LAAStaffModelSetting.decode(result.anyValue)
-            if let listing = LAAGroupsDecoder.listing(result) {
+            guard channel == "chat" || fresh.allSatisfy({ $0.revision.hasPrefix(channel + ":") }) else {
+                throw LAAGroupsFailure.unreadable
+            }
+            loadedScope = channel
+            if channel == "chat", let listing = LAAGroupsDecoder.listing(result) {
                 LAAGroupsStore.shared.adopt(listing, dashboardID: dashboard)
             }
             rows = LAAStaffModelSetting.ordered(fresh, profileOrder: canonicalProfileOrder)
             stale = false
             guard !rows.isEmpty else { throw LAAGroupsFailure.unreadable }
-            for row in rows {
+            for row in rows where channel == "chat" {
                 LAAChatRuntimeCache.seed(model: row.model, provider: row.provider, effort: row.effort,
                                          dashboardID: dashboard, profile: row.profile)
             }
-            if let requested, !rows.contains(where: { $0.confirms(requested) }) {
-                let message = "変更を確認できませんでした。現在の設定を表示しています。"
+            let missing = (requested ?? []).filter { target in !rows.contains { $0.confirms(target) } }
+            if !missing.isEmpty {
+                let message = "\(missing.count)名の変更を確認できませんでした。保存済みの設定を表示しています。"
                 failure = message
                 AccessibilityNotification.Announcement(message).post()
             }
@@ -205,9 +311,7 @@ struct LAAStaffModelSettings: View {
             ["provider": "laa-agy", "model": "gemini-4-carbon", "efforts": ["low", "medium", "high"], "supports_fast": false],
             ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": true],
         ]
-        let designChoices: [[String: Any]] = [
-            ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["max"], "supports_fast": true],
-        ]
+        let designChoices = standardChoices
         let uncensoredChoices: [[String: Any]] = [
             ["provider": "laa-monet-uncensored", "model": "laa-colab-open-llm-qwen4-huihui", "efforts": ["medium", "high"], "supports_fast": false],
             ["provider": "laa-monet-uncensored", "model": "laa-colab-open-llm", "efforts": ["medium", "high"], "supports_fast": false],

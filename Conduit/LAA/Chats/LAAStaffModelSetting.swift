@@ -75,6 +75,28 @@ struct LAAStaffModelSetting: Decodable, Identifiable, Equatable, Sendable {
             && effort == requested.effort && fast == requested.fast
     }
 
+    /// Only offer pairs valid for every regular employee, never the isolated identity.
+    static func commonChoices(_ rows: [Self]) -> [Choice] {
+        guard let first = rows.first else { return [] }
+        return first.choices.compactMap { choice in
+            let efforts = choice.efforts.filter { effort in
+                rows.allSatisfy { row in
+                    row.choices.contains { $0.model == choice.model && $0.provider == choice.provider && $0.efforts.contains(effort) }
+                }
+            }
+            guard !efforts.isEmpty else { return nil }
+            return Choice(model: choice.model, provider: choice.provider, efforts: efforts, supportsFast: false)
+        }
+    }
+
+    func applying(model: String, provider: String, effort: String, fast: Bool? = nil) -> Self? {
+        guard let choice = choices.first(where: { $0.model == model && $0.provider == provider }),
+              var next = selecting(choice) else { return nil }
+        next.effort = effort
+        if let fast { next.fast = fast }
+        return next.params == nil ? nil : next
+    }
+
     /// Stable canonical ordering matching Employees: Monet first, seated regular employees,
     /// then Monet（無検閲）. Unknown profiles are dropped.
     static func ordered(_ rows: [Self], profileOrder: [String]) -> [Self] {
