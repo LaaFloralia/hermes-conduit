@@ -175,7 +175,8 @@ struct StaffAssetResolver {
         guard #available(iOS 26.0, macOS 26.0, *) else { return nil }
         // Unit/UI test hosts are unsigned and have no team ID; AssetPackManager
         // traps in that environment, and test bundles resolve bundled fixtures.
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+        guard Self.supportsManagedAssetPacks,
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
               ProcessInfo.processInfo.environment["XCTestBundlePath"] == nil,
               Self.hasTeamIdentifier() else { return nil }
         let roots: [URL] = [Bundle.main.resourceURL, Bundle.main.bundleURL].compactMap { $0?.standardizedFileURL }
@@ -190,6 +191,18 @@ struct StaffAssetResolver {
         return packURL
         #else
         return nil
+        #endif
+    }
+
+    /// Managed Apple-hosted packs are delivered through TestFlight/App Store;
+    /// a Developer ID Mac Catalyst build has no App Store receipt and
+    /// AssetPackManager validation would trap. Keep those builds on bundled assets.
+    private static var supportsManagedAssetPacks: Bool {
+        #if targetEnvironment(macCatalyst)
+        guard let receipt = Bundle.main.appStoreReceiptURL else { return false }
+        return FileManager.default.fileExists(atPath: receipt.path)
+        #else
+        return true
         #endif
     }
 

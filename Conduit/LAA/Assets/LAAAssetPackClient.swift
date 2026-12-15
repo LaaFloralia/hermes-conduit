@@ -6,12 +6,30 @@ import Security
 #endif
 import System
 
+/// Managed (Apple-hosted) Background Assets are delivered through TestFlight
+/// or the App Store. A Developer ID Mac Catalyst build has no App Store
+/// receipt, and touching AssetPackManager.shared there traps the process in
+/// `AssetPackManager` validation ("The app couldn't be validated: Underlying
+/// connection interrupted"). Keep Mac Catalyst on the bundled asset path
+/// unless a real App Store receipt is present.
+enum LAAAssetPackHost {
+    static var supportsManagedAssetPacks: Bool {
+        #if targetEnvironment(macCatalyst)
+        guard let receipt = Bundle.main.appStoreReceiptURL else { return false }
+        return FileManager.default.fileExists(atPath: receipt.path)
+        #else
+        return true
+        #endif
+    }
+}
+
 /// Opts the process into Background Assets management as early as possible.
 /// Referencing AssetPackManager.shared activates automatic handling of
 /// Apple-hosted essential and prefetch packs (iOS/macOS 26+).
 enum LAAAssetPackBootstrap {
     static func activateIfNeeded() {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+        guard LAAAssetPackHost.supportsManagedAssetPacks,
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
               ProcessInfo.processInfo.environment["XCTestBundlePath"] == nil,
               hasTeamIdentifier() else { return }
         if #available(iOS 26.0, macOS 26.0, *) {
@@ -48,14 +66,17 @@ actor LAAAssetPackClient {
 
     enum ClientError: Error, Equatable {
         case packNotInManifest(String)
+        case unsupportedHost
     }
 
     func activate() {
+        guard LAAAssetPackHost.supportsManagedAssetPacks else { return }
         _ = AssetPackManager.shared
     }
 
     /// Every Apple-hosted pack currently known to the App Store manifest.
     func availablePacks() async throws -> [AssetPack] {
+        guard LAAAssetPackHost.supportsManagedAssetPacks else { throw ClientError.unsupportedHost }
         let manager = AssetPackManager.shared
         if #available(iOS 27.0, macOS 27.0, *) {
             return Array(try await manager.manifest.assetPacks)
@@ -64,13 +85,15 @@ actor LAAAssetPackClient {
     }
 
     func isLocallyAvailable(_ pack: LAAHostedAssetPackID) -> Bool {
-        AssetPackManager.shared.assetPackIsAvailableLocally(withID: pack.rawValue)
+        guard LAAAssetPackHost.supportsManagedAssetPacks else { return false }
+        return AssetPackManager.shared.assetPackIsAvailableLocally(withID: pack.rawValue)
     }
 
     /// Requests an on-demand pack download and returns whether it is now
     /// locally usable. Essential/prefetch packs are scheduled by the system.
     @discardableResult
     func ensureLocalAvailability(of pack: LAAHostedAssetPackID, requireLatestVersion: Bool = false) async throws -> Bool {
+        guard LAAAssetPackHost.supportsManagedAssetPacks else { throw ClientError.unsupportedHost }
         let manager = AssetPackManager.shared
         guard let assetPack = try await availablePacks().first(where: { $0.id == pack.rawValue }) else {
             throw ClientError.packNotInManifest(pack.rawValue)
@@ -81,7 +104,8 @@ actor LAAAssetPackClient {
 
     /// Reads a file inside a downloaded pack at its destination path.
     nonisolated func contents(at path: String, in pack: LAAHostedAssetPackID) -> Data? {
-        try? AssetPackManager.shared.contents(
+        guard LAAAssetPackHost.supportsManagedAssetPacks else { return nil }
+        return try? AssetPackManager.shared.contents(
             at: FilePath(path),
             searchingInAssetPackWithID: pack.rawValue
         )
@@ -89,6 +113,7 @@ actor LAAAssetPackClient {
 
     /// Returns the local file URL for a downloaded pack file.
     nonisolated func url(at path: String, in pack: LAAHostedAssetPackID) -> URL? {
+        guard LAAAssetPackHost.supportsManagedAssetPacks else { return nil }
         guard let url = try? AssetPackManager.shared.url(for: FilePath(path)),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
