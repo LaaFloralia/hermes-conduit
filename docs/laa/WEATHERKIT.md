@@ -51,6 +51,23 @@ WeatherKit also needs the App Store Connect WeatherKit service accepted for the
 app ID; the runtime reports errors through the normal cache fallback, never a
 crash.
 
+Runtime root cause and fix (2026-12-15): the `Capabilities` checkbox for
+WeatherKit was checked, but the separate **App Services** tab (WeatherKit: "Access the Apple Weather service.") was unchecked on both `com.laa-inc.laa`
+(`TFQS8HQ24S`) and `com.laa-inc.laa.widgets` (`H8BMJ8Q2B6`). Mac logs showed
+`com.apple.weather:AuthService` `Failed to generate jwt token` and the icon
+stayed hidden. After enabling WeatherKit under App Services on both App IDs
+(22:05 and 22:10 JST), the existing signed builds fetched WeatherKit without
+a rebuild: Mac `2612151132` logged `Stored new JWT token` and `Successfully
+created product tuple`, wrote `fukuoka-weather-v1.json` (`くもり`, 9.99°C)
+and both attribution marks into `group.com.laa-inc.laa.launcher`, and showed the
+accessibility button `福岡市の天気、くもり` in the Chat header (detail sheet
+`Apple Weather` link present). iPhone TestFlight `2612151055` showed
+`laa.chats.weather` with `福岡市の天気、くもり` and the attribution hint on the
+Chat tab. Changing App Services invalidated the old provisioning profiles:
+regenerate them before the next archive (Xcode automatic signing for iOS;
+`mac-profiles.py` creates a new ACTIVE `MAC_CATALYST_APP_DIRECT` profile when
+none is active).
+
 ## Refresh and caching
 
 - App header: reads the App Group cache on init; `.task` and scene activation

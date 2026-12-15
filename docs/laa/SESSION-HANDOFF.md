@@ -10,7 +10,7 @@
 - Chat and Work load 40 history rows initially and up to 80 more after rendering settles (BUS-627). Rendering latency remains unmeasured.
 
 - Refuseless APIをDS1214 Abliterated（`pi-refuseless` / `deepseek-v4.1-flash-abliterated`）だけSessionモデル選択とMonet（無検閲）へ復帰。子・フロー・非所有者・機密はブロック、`gate: false`・手動専用・非機密は維持。通常Staff Chatと旧DSH Refuseless経路には出さない。詳細は `bridge/src/sessions/options.mjs`・`service.mjs` と `Conduit/LAA/Design/LAAModelEffortPicker.swift`・`LAAOnHoldSection.swift`・`Conduit/LAA/Chat/LAAChatRuntime.swift`・`Conduit/LAA/Work/LAAWorkModelSelection.swift`。
-- 福岡市の天気アイコン（WeatherKit）をChatタブ上部とウィジェット（small / accessoryCircular / accessoryRectangular）に追加。Apple Weatherの公式マーク・法的帰属リンクを詳細シートとウィジェットに表示し、30分キャッシュ＋単一in-flight更新。 Mac **2612151132** has the signed WeatherKit entitlement. See [WEATHERKIT.md](WEATHERKIT.md).
+- 福岡市の天気アイコン（WeatherKit）をChatタブ上部とウィジェット（small / accessoryCircular / accessoryRectangular）に追加。Apple Weatherの公式マーク・法的帰属リンクを詳細シートとウィジェットに表示し、30分キャッシュ＋単一in-flight更新。2026-12-15 22:05/22:10にDeveloper portalのApp Services側のWeatherKitを`com.laa-inc.laa`と`com.laa-inc.laa.widgets`で有効化した（CapabilitiesだけではJWT生成が失敗しアイコン非表示だった）。有効化後、既存のMac **2612151132**とiPhone TestFlight **2612151055**で天気取得成功を確認（Macは`fukuoka-weather-v1.json`・帰属マーク・Chatヘッダー`福岡市の天気、くもり`、iPhoneは`laa.chats.weather`の天気ボタン）。この変更で旧プロビジョニングプロファイルは無効になったため、次回アーカイブ時に再生成する。 See [WEATHERKIT.md](WEATHERKIT.md).
 - `HortensiaStaffMotion` v1 (prefetch, 96 files) is `READY_FOR_TESTING` in App Store Connect. The accessible Background Assets group cache was empty after foregrounding **2612151055**. This does not prove either download or failure. Keep bundled staff assets until the app confirms local pack availability and reads a file from that pack. See [BACKGROUND-ASSETS.md](BACKGROUND-ASSETS.md).
 
 ## 位置づけ
