@@ -146,7 +146,7 @@ function assertIndependentPickerRoutes(opts) {
   assert.deepEqual(chatCarbon.efforts, ['low', 'medium', 'high']);
 }
 
-test('live HQ models.json (manual parents separate from Claude Max, Pi Google first, 4 Colab models): flow config, routing, and picker invariants', () => {
+test('live HQ models.json (manual parents separate from Claude Max, Pi Google first, 3 Colab models): flow config, routing, and picker invariants', () => {
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
   assert.equal(claudeMaxEnabled(liveTable), false);
   const opts = sessionOptionsFrom(liveTable);
@@ -159,20 +159,21 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.ok(opts.profiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
   assert.ok(!opts.profiles.some((p) => p.id === 'dots-max' || p.provider === 'dots'), 'Dots is retired from Hortensia');
   assert.ok(!opts.switchProfiles.some((p) => p.id === 'dots-max'));
-  for (const colabId of ['pi-colab-qwen4-ja-medium', 'pi-colab-qwen4-huihui-medium', 'pi-colab-qwen4-std-medium', 'pi-colab-llm-medium']) {
+  for (const colabId of ['pi-colab-qwen4-ja-medium', 'pi-colab-qwen4-std-medium', 'pi-colab-llm-medium']) {
     assert.ok(opts.profiles.some((p) => p.id === colabId), `missing Colab picker profile ${colabId}`);
   }
+  assert.ok(!opts.profiles.some((p) => p.id === 'pi-colab-qwen4-huihui-medium'), 'removed Huihui Colab profile must stay absent');
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
-  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-max');
-  assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-max' }), 'neon-xhigh');
+  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-high');
+  assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-high' }), 'neon-xhigh');
   assert.deepEqual(cfg.implementation.allowedProfiles, [
     'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
   ]);
   // Keep the flow verifier aligned with the live Veritas seat in either switch state.
   assert.equal(cfg.verifier.route, liveTable.employees.profiles['laa-reviewer'].profile);
-  assert.equal(cfg.verifier.route, 'pi-gpt-6.3-astra-max');
+  assert.equal(cfg.verifier.route, 'pi-gpt-6.3-astra-high');
   assert.equal(cfg.verifier.fallbackRoute, 'neon-xhigh');
 
   const flow = { id: 'flw_snap', size: 'M', risk: [], request: { title: 'テスト要件', details: '詳細', repo: null }, staff: [] };
@@ -365,22 +366,22 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   const cfgOff = loadFlowConfig({ file: flowOverride, modelsFile, apiOverride: false });
   assert.equal(cfgOff.claudeMax, false);
   assert.deepEqual(cfgOff.problems, []);
-  assert.equal(pickAdvisor(cfgOff), 'pi-gpt-6.3-astra-max');
+  assert.equal(pickAdvisor(cfgOff), 'pi-gpt-6.3-astra-high');
   assert.deepEqual(cfgOff.advisorProfiles.map((a) => [a.profile, a.enabled]), [
-    ['pi-gpt-6.3-astra-max', true], ['neon-xhigh', true],
+    ['pi-gpt-6.3-astra-high', true], ['neon-xhigh', true],
   ]);
   assert.equal(cfgOff.implementation.defaultProfile, 'neon-high');
   assert.deepEqual(cfgOff.implementation.allowedProfiles, [
     'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
   ]);
-  assert.equal(cfgOff.verifier.route, 'pi-gpt-6.3-astra-max');
+  assert.equal(cfgOff.verifier.route, 'pi-gpt-6.3-astra-high');
   assert.equal(cfgOff.verifier.fallbackRoute, 'neon-xhigh');
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(cfgOff)), false, 'loaded flow config must contain zero Claude-subscription ids');
 
   // Round-trip through validateFlowConfig works (CONFIG_KEYS accepts claudeMax).
   const roundTripped = validateFlowConfig(JSON.parse(JSON.stringify(cfgOff)), { apiOverride: false, claudeMax: false });
   assert.equal(roundTripped.claudeMax, false);
-  assert.equal(pickAdvisor(roundTripped), 'pi-gpt-6.3-astra-max');
+  assert.equal(pickAdvisor(roundTripped), 'pi-gpt-6.3-astra-high');
 
   // flowConfigReader reloads automatically when models.json switches from ON to OFF.
   const modelsToggle = join(dir, 'models-toggle.json');
@@ -473,7 +474,7 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', modelsFile, apiOverride: false });
   assert.equal(cfg.claudeMax, false);
-  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-max');
+  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-high');
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(cfg)), false);
   const adv = advisorTask({
     flow: { id: 'flw_live_clone', size: 'M', risk: [], request: { title: 'テスト', details: '詳細', repo: null }, staff: [] },
