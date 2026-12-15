@@ -89,7 +89,11 @@ struct LAAPersonalTaskDetailView: View {
             }
         }
         .sheet(isPresented: $showEdit, onDismiss: { Task { await load() } }) {
-            if let task, let viewerId { LAAPersonalTaskEditor(task: task, viewerId: viewerId, drafts: drafts).environmentObject(bridge) }
+            if let task, let viewerId {
+                LAAPersonalTaskEditor(task: task, viewerId: viewerId, drafts: drafts)
+                    .environmentObject(bridge)
+                    .laaSheetSize(.form)
+            }
         }
         .confirmationDialog(Text(verbatim: "完了にしますか？"),
                             isPresented: Binding(get: { confirmingComplete }, set: { confirmingComplete = $0 }),

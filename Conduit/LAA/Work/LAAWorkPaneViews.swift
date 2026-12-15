@@ -20,10 +20,15 @@ struct LAAWorkPaneArea: View {
     @ObservedObject var drafts: ComposerDraftStore
     let canCreate: Bool
     let onNewSession: () -> Void
+    var onModalPresentedChange: (Bool) -> Void = { _ in }
+
+    private struct InitialInstructionTarget: Identifiable {
+        let id: String
+        let name: String
+    }
 
     @State private var size: CGSize = .zero
-    @State private var hoveredDivider: String?
-    @State private var draggingDivider: String?
+    @State private var initialInstructionTarget: InitialInstructionTarget?
 
     static let space = "laa.work.panes"
     static let gap: CGFloat = 1
@@ -34,43 +39,66 @@ struct LAAWorkPaneArea: View {
 
     private var bounds: CGRect { CGRect(origin: .zero, size: size) }
 
-    private var frames: [String: CGRect] {
-        if let zoomed = layout.zoomedID { return [zoomed: bounds] }
-        return LAAWorkPaneLayout.frames(layout.root, in: bounds, gap: Self.gap)
+    static func canSplit(
+        _ paneID: String,
+        axis: LAAWorkPaneLayout.Axis,
+        canSplitLayout: Bool,
+        size: CGSize,
+        frames: [String: CGRect]
+    ) -> Bool {
+        guard canSplitLayout else { return false }
+        guard let frame = frames[paneID], size != .zero else { return true }
+        return axis == .horizontal
+            ? frame.width >= Self.minimumWidth * 2 + Self.gap
+            : frame.height >= Self.minimumHeight * 2 + Self.gap
     }
 
     var body: some View {
+        let layoutFrames = LAAWorkPaneLayout.frames(layout.root, in: bounds, gap: Self.gap)
+        let displayedFrames = layout.zoomedID.map { [$0: bounds] } ?? layoutFrames
+        let sessionsByID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let paneCommands = commands(layoutFrames: layoutFrames)
         GeometryReader { proxy in
-            let frames = self.frames
             ZStack(alignment: .topLeading) {
                 LAAColor.separator
-                ForEach(layout.panes.filter { frames[$0.id] != nil }) { pane in
-                    let frame = frames[pane.id] ?? .zero
+                ForEach(layout.panes.filter { displayedFrames[$0.id] != nil }) { pane in
+                    let frame = displayedFrames[pane.id] ?? .zero
                     LAAWorkPaneView(
                         pane: pane,
                         size: frame.size,
                         number: layout.number(of: pane.id) ?? 1,
-                        listed: pane.sessionID.flatMap { id in sessions.first { $0.id == id } },
+                        listed: pane.sessionID.flatMap { sessionsByID[$0] },
                         projects: projects, options: options, drafts: drafts,
                         focused: pane.id == layout.focusedID,
                         many: layout.panes.count > 1,
                         zoomed: layout.zoomedID != nil,
-                        canSplitRight: canSplit(pane.id, axis: .horizontal),
-                        canSplitDown: canSplit(pane.id, axis: .vertical),
+                        canSplitRight: Self.canSplit(pane.id, axis: .horizontal, canSplitLayout: layout.canSplit, size: size, frames: layoutFrames),
+                        canSplitDown: Self.canSplit(pane.id, axis: .vertical, canSplitLayout: layout.canSplit, size: size, frames: layoutFrames),
                         canCreate: canCreate,
                         onFocus: { if layout.focusedID != pane.id { layout.focus(pane.id) } },
                         onSplit: { edge in withAnimation(.snappy(duration: 0.22)) { _ = layout.split(pane.id, edge: edge) } },
                         onClose: { withAnimation(.snappy(duration: 0.22)) { layout.close(pane.id) } },
                         onZoom: { layout.focus(pane.id); withAnimation(.snappy(duration: 0.22)) { layout.toggleZoom() } },
                         onNewSession: { layout.focus(pane.id); onNewSession() },
-                        onDrop: { payload, edge in drop(payload, on: pane.id, edge: edge) }
+                        onShowInitialInstruction: { id, name in
+                            initialInstructionTarget = InitialInstructionTarget(id: id, name: name)
+                        },
+                        onDrop: { payload, edge in drop(payload, on: pane.id, edge: edge, layoutFrames: layoutFrames) }
                     )
                     .frame(width: max(0, frame.width), height: max(0, frame.height))
                     .offset(x: frame.minX, y: frame.minY)
                 }
                 if layout.zoomedID == nil {
                     ForEach(LAAWorkPaneLayout.dividers(layout.root, in: bounds, gap: Self.gap), id: \.splitID) { divider in
-                        dividerHandle(divider)
+                        LAAWorkPaneDividerHandle(
+                            divider: divider,
+                            space: Self.space,
+                            gap: Self.gap,
+                            minimumWidth: Self.minimumWidth,
+                            minimumHeight: Self.minimumHeight,
+                            onRatioChange: { ratio in layout.setRatio(divider.splitID, ratio) },
+                            onEqualize: { withAnimation(.snappy(duration: 0.22)) { layout.setRatio(divider.splitID, 0.5) } }
+                        )
                     }
                 }
             }
@@ -82,68 +110,37 @@ struct LAAWorkPaneArea: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.panes")
         .accessibilityValue(Text(verbatim: "\(layout.panes.count)"))
-        .laaWorkPaneCommands(commands)
-    }
-
-    // MARK: Dividers
-
-    /// The hairline between two panes, with a wider strip to grab. It shows
-    /// the link colour while the pointer is on it or it is being dragged;
-    /// a double click gives both sides the same share again.
-    private func dividerHandle(_ divider: LAAWorkPaneLayout.Divider) -> some View {
-        let horizontal = divider.axis == .horizontal
-        let grab: CGFloat = 10
-        let active = hoveredDivider == divider.splitID || draggingDivider == divider.splitID
-        let hit = horizontal
-            ? CGRect(x: divider.rect.midX - grab / 2, y: divider.rect.minY, width: grab, height: divider.rect.height)
-            : CGRect(x: divider.rect.minX, y: divider.rect.midY - grab / 2, width: divider.rect.width, height: grab)
-        return ZStack {
-            Rectangle()
-                .fill(active ? LAAColor.link : Color.clear)
-                .frame(width: horizontal ? 3 : nil, height: horizontal ? nil : 3)
-                .animation(.easeOut(duration: 0.12), value: active)
+        .laaWorkPaneCommands(paneCommands, enabled: initialInstructionTarget == nil)
+        .sheet(item: $initialInstructionTarget) { target in
+            LAAWorkInitialInstruction(sessionID: target.id, sessionName: target.name)
+                .environmentObject(bridge)
+                .laaSheetSize(.page)
         }
-        .frame(width: hit.width, height: hit.height)
-        .contentShape(Rectangle())
-        .offset(x: hit.minX, y: hit.minY)
-        .onHover { inside in
-            if inside { hoveredDivider = divider.splitID } else if hoveredDivider == divider.splitID { hoveredDivider = nil }
+        .onChange(of: initialInstructionTarget != nil, initial: true) { _, open in
+            onModalPresentedChange(open)
         }
-        .gesture(
-            DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
-                .onChanged { value in
-                    draggingDivider = divider.splitID
-                    let minimum = horizontal ? Self.minimumWidth : Self.minimumHeight
-                    layout.setRatio(divider.splitID, LAAWorkPaneLayout.ratio(for: value.location, divider: divider,
-                                                                             gap: Self.gap, minimum: minimum))
-                }
-                .onEnded { _ in draggingDivider = nil }
-        )
-        .onTapGesture(count: 2) { withAnimation(.snappy(duration: 0.22)) { layout.setRatio(divider.splitID, 0.5) } }
-        .accessibilityElement()
-        .accessibilityLabel(Text(verbatim: LAACopy.paneDivider))
-        .accessibilityIdentifier("work.panes.divider.\(divider.splitID)")
-        .help(LAACopy.paneDividerHelp)
+        .onDisappear { onModalPresentedChange(false) }
     }
 
     // MARK: Operations
 
-    private func canSplit(_ paneID: String, axis: LAAWorkPaneLayout.Axis) -> Bool {
-        guard layout.canSplit else { return false }
-        guard let frame = LAAWorkPaneLayout.frames(layout.root, in: bounds, gap: Self.gap)[paneID], size != .zero else { return true }
-        return axis == .horizontal
-            ? frame.width >= Self.minimumWidth * 2 + Self.gap
-            : frame.height >= Self.minimumHeight * 2 + Self.gap
-    }
-
-    private func drop(_ payload: LAAWorkPaneDrag.Payload, on paneID: String, edge: LAAWorkPaneLayout.Edge?) {
+    private func drop(
+        _ payload: LAAWorkPaneDrag.Payload,
+        on paneID: String,
+        edge: LAAWorkPaneLayout.Edge?,
+        layoutFrames: [String: CGRect]
+    ) {
         withAnimation(.snappy(duration: 0.22)) {
             switch (payload, edge) {
             case (.session(let id), nil):
                 layout.place(id, in: paneID)
             case (.session(let id), let edge?):
                 let axis: LAAWorkPaneLayout.Axis = edge == .leading || edge == .trailing ? .horizontal : .vertical
-                if canSplit(paneID, axis: axis) { layout.split(paneID, edge: edge, sessionID: id) } else { layout.place(id, in: paneID) }
+                if Self.canSplit(paneID, axis: axis, canSplitLayout: layout.canSplit, size: size, frames: layoutFrames) {
+                    layout.split(paneID, edge: edge, sessionID: id)
+                } else {
+                    layout.place(id, in: paneID)
+                }
             case (.pane(let source), nil):
                 layout.swap(source, paneID)
             case (.pane(let source), let edge?):
@@ -152,11 +149,11 @@ struct LAAWorkPaneArea: View {
         }
     }
 
-    private var commands: LAAWorkPaneCommands {
+    private func commands(layoutFrames: [String: CGRect]) -> LAAWorkPaneCommands {
         let focused = layout.focusedID
         return LAAWorkPaneCommands(
-            canSplitRight: canSplit(focused, axis: .horizontal),
-            canSplitDown: canSplit(focused, axis: .vertical),
+            canSplitRight: Self.canSplit(focused, axis: .horizontal, canSplitLayout: layout.canSplit, size: size, frames: layoutFrames),
+            canSplitDown: Self.canSplit(focused, axis: .vertical, canSplitLayout: layout.canSplit, size: size, frames: layoutFrames),
             canClose: layout.panes.count > 1 || layout.focused?.sessionID != nil,
             many: layout.panes.count > 1,
             zoomed: layout.zoomedID != nil,
@@ -170,6 +167,55 @@ struct LAAWorkPaneArea: View {
             toggleZoom: { withAnimation(.snappy(duration: 0.22)) { layout.toggleZoom() } },
             equalize: { withAnimation(.snappy(duration: 0.22)) { layout.equalize() } }
         )
+    }
+}
+
+/// Keeps divider hover and drag highlight state local so crossing a 10 pt
+/// splitter with the pointer never rebuilds the surrounding split panes.
+private struct LAAWorkPaneDividerHandle: View {
+    let divider: LAAWorkPaneLayout.Divider
+    let space: String
+    let gap: CGFloat
+    let minimumWidth: CGFloat
+    let minimumHeight: CGFloat
+    let onRatioChange: (CGFloat) -> Void
+    let onEqualize: () -> Void
+
+    @State private var hovered = false
+    @State private var dragging = false
+
+    var body: some View {
+        let horizontal = divider.axis == .horizontal
+        let grab: CGFloat = 10
+        let active = hovered || dragging
+        let hit = horizontal
+            ? CGRect(x: divider.rect.midX - grab / 2, y: divider.rect.minY, width: grab, height: divider.rect.height)
+            : CGRect(x: divider.rect.minX, y: divider.rect.midY - grab / 2, width: divider.rect.width, height: grab)
+        ZStack {
+            Rectangle()
+                .fill(active ? LAAColor.link : Color.clear)
+                .frame(width: horizontal ? 3 : nil, height: horizontal ? nil : 3)
+                .animation(.easeOut(duration: 0.12), value: active)
+        }
+        .frame(width: hit.width, height: hit.height)
+        .contentShape(Rectangle())
+        .offset(x: hit.minX, y: hit.minY)
+        .onHover { hovered = $0 }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .named(space))
+                .onChanged { value in
+                    dragging = true
+                    let minimum = horizontal ? minimumWidth : minimumHeight
+                    onRatioChange(LAAWorkPaneLayout.ratio(for: value.location, divider: divider,
+                                                          gap: gap, minimum: minimum))
+                }
+                .onEnded { _ in dragging = false }
+        )
+        .onTapGesture(count: 2, perform: onEqualize)
+        .accessibilityElement()
+        .accessibilityLabel(Text(verbatim: LAACopy.paneDivider))
+        .accessibilityIdentifier("work.panes.divider.\(divider.splitID)")
+        .help(LAACopy.paneDividerHelp)
     }
 }
 
@@ -198,6 +244,7 @@ private struct LAAWorkPaneView: View {
     let onClose: () -> Void
     let onZoom: () -> Void
     let onNewSession: () -> Void
+    let onShowInitialInstruction: (String, String) -> Void
     let onDrop: (LAAWorkPaneDrag.Payload, LAAWorkPaneLayout.Edge?) -> Void
 
     @State private var live: LAAWorkSession?
@@ -215,7 +262,12 @@ private struct LAAWorkPaneView: View {
                 session: session, sessionID: pane.sessionID, number: number, options: options,
                 focused: focused, many: many, zoomed: zoomed,
                 canSplitRight: canSplitRight, canSplitDown: canSplitDown,
-                onSplit: onSplit, onClose: onClose, onZoom: onZoom
+                onSplit: onSplit, onClose: onClose, onZoom: onZoom,
+                onShowInitialInstruction: {
+                    if let sessionID = pane.sessionID {
+                        onShowInitialInstruction(sessionID, session?.name ?? "")
+                    }
+                }
             )
             .onDrag { LAAWorkPaneDrag.provider(.pane(pane.id)) } preview: {
                 LAAWorkPaneDragPreview(title: session?.name ?? LAACopy.paneEmptyTitle,
@@ -311,8 +363,6 @@ private struct LAAWorkPaneView: View {
 /// The pane's heading. The focused pane carries the link colour on its top
 /// edge and the selection tint, as the sidebar marks its selected row.
 private struct LAAWorkPaneHeader: View {
-    @EnvironmentObject private var bridge: LAABridgeSession
-    @State private var showingInitialInstruction = false
     let session: LAAWorkSession?
     let sessionID: String?
     let number: Int
@@ -325,10 +375,11 @@ private struct LAAWorkPaneHeader: View {
     let onSplit: (LAAWorkPaneLayout.Edge) -> Void
     let onClose: () -> Void
     let onZoom: () -> Void
+    let onShowInitialInstruction: () -> Void
 
     var body: some View {
         HStack(spacing: LAASpacing.x2) {
-            Button { showingInitialInstruction = true } label: {
+            Button(action: onShowInitialInstruction) {
                 identity.frame(maxWidth: .infinity, alignment: .leading).laaControlHitTarget()
             }
                 .buttonStyle(.plain)
@@ -348,9 +399,6 @@ private struct LAAWorkPaneHeader: View {
         .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: 1).accessibilityHidden(true) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.pane.\(number).header")
-        .sheet(isPresented: $showingInitialInstruction) {
-            if let sessionID { LAAWorkInitialInstruction(sessionID: sessionID, sessionName: session?.name ?? "").environmentObject(bridge) }
-        }
     }
 
     private var model: LAAWorkModel? { session?.observed ?? session?.requested }
@@ -725,10 +773,11 @@ private struct LAAWorkPaneCommandsModifier: ViewModifier {
 
 private struct LAAWorkPaneCommandsWriter: View {
     let commands: LAAWorkPaneCommands
+    let enabled: Bool
     @Environment(\.laaMacModalPresented) private var modalPresented
 
     var body: some View {
-        if !modalPresented {
+        if enabled && !modalPresented {
             Color.clear
                 .frame(width: 0, height: 0)
                 .modifier(LAAWorkPaneCommandsModifier(commands: commands))
@@ -738,9 +787,9 @@ private struct LAAWorkPaneCommandsWriter: View {
 }
 
 extension View {
-    func laaWorkPaneCommands(_ commands: LAAWorkPaneCommands) -> some View {
+    func laaWorkPaneCommands(_ commands: LAAWorkPaneCommands, enabled: Bool = true) -> some View {
         background {
-            LAAWorkPaneCommandsWriter(commands: commands)
+            LAAWorkPaneCommandsWriter(commands: commands, enabled: enabled)
         }
     }
 }

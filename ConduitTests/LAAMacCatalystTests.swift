@@ -2138,5 +2138,66 @@ final class LAAMacCatalystTests: XCTestCase {
         env.laaMacModalPresented = true
         XCTAssertTrue(env.laaMacModalPresented)
     }
+
+    func testWorkHubModalPropagationTasksLayeredEscapeAndPaneSplitBounds() {
+        XCTAssertFalse(LAAWorkHub.effectiveMacModalPresented(parent: false, showPairing: false, hasUsagePresentation: false))
+        XCTAssertTrue(LAAWorkHub.effectiveMacModalPresented(parent: true, showPairing: false, hasUsagePresentation: false))
+        XCTAssertTrue(LAAWorkHub.effectiveMacModalPresented(parent: false, showPairing: true, hasUsagePresentation: false))
+        XCTAssertTrue(LAAWorkHub.effectiveMacModalPresented(parent: false, showPairing: false, hasUsagePresentation: true))
+
+        // Work › Tasks layered Escape: search > picks (when not batching) > selection > none.
+        XCTAssertEqual(
+            LAALinearTasksDesktopSelection.escapeAction(
+                searchFocused: true, query: "", hasPicks: true, batchInProgress: false, hasSelection: true
+            ),
+            .clearSearch
+        )
+        XCTAssertEqual(
+            LAALinearTasksDesktopSelection.escapeAction(
+                searchFocused: false, query: "T12", hasPicks: true, batchInProgress: false, hasSelection: true
+            ),
+            .clearSearch
+        )
+        XCTAssertEqual(
+            LAALinearTasksDesktopSelection.escapeAction(
+                searchFocused: false, query: "  ", hasPicks: true, batchInProgress: false, hasSelection: true
+            ),
+            .clearPicks
+        )
+        XCTAssertEqual(
+            LAALinearTasksDesktopSelection.escapeAction(
+                searchFocused: false, query: "", hasPicks: true, batchInProgress: true, hasSelection: true
+            ),
+            .clearSelection
+        )
+        XCTAssertEqual(
+            LAALinearTasksDesktopSelection.escapeAction(
+                searchFocused: false, query: "", hasPicks: false, batchInProgress: false, hasSelection: true
+            ),
+            .clearSelection
+        )
+        XCTAssertEqual(
+            LAALinearTasksDesktopSelection.escapeAction(
+                searchFocused: false, query: "", hasPicks: false, batchInProgress: false, hasSelection: false
+            ),
+            .none
+        )
+
+        XCTAssertEqual(LAALinearTasksDesktopSelection.searchHandoffTarget(current: "t2", navigableIDs: ["t1", "t2"]), "t2")
+        XCTAssertEqual(LAALinearTasksDesktopSelection.searchHandoffTarget(current: "t_old", navigableIDs: ["t1", "t2"]), "t1")
+        XCTAssertNil(LAALinearTasksDesktopSelection.searchHandoffTarget(current: nil, navigableIDs: []))
+
+        // Precomputed pane frame split bounds match minimumWidth/minimumHeight * 2 + gap.
+        let wideFrame = CGRect(
+            x: 0, y: 0,
+            width: LAAWorkPaneArea.minimumWidth * 2 + LAAWorkPaneArea.gap,
+            height: LAAWorkPaneArea.minimumHeight * 2 + LAAWorkPaneArea.gap - 1
+        )
+        let frames = ["p1": wideFrame]
+        XCTAssertTrue(LAAWorkPaneArea.canSplit("p1", axis: .horizontal, canSplitLayout: true, size: wideFrame.size, frames: frames))
+        XCTAssertFalse(LAAWorkPaneArea.canSplit("p1", axis: .vertical, canSplitLayout: true, size: wideFrame.size, frames: frames))
+        XCTAssertFalse(LAAWorkPaneArea.canSplit("p1", axis: .horizontal, canSplitLayout: false, size: wideFrame.size, frames: frames))
+        XCTAssertTrue(LAAWorkPaneArea.canSplit("p1", axis: .vertical, canSplitLayout: true, size: .zero, frames: [:]))
+    }
 }
 #endif

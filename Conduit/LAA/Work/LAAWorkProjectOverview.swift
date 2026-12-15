@@ -40,6 +40,7 @@ struct LAAWorkProjectRow: View {
     var arrived = true
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.laaDesktop) private var desktop
+    @State private var hovered = false
 
     /// Done and total, only when the project has requirements.
     private var counts: (done: Int, total: Int, percent: Int)? {
@@ -79,13 +80,17 @@ struct LAAWorkProjectRow: View {
         .padding(.horizontal, padH)
         .padding(.vertical, padV)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(selected ? LAAColor.selectionFill : LAAColor.surface, in: cardShape)
+        .background(
+            selected ? LAAColor.selectionFill : (desktop && hovered ? LAAColor.subtleSurface : LAAColor.surface),
+            in: cardShape
+        )
         .overlay(
             cardShape
                 .strokeBorder(selected ? LAAColor.link.opacity(0.45) : LAAColor.separator, lineWidth: LAAStroke.rule)
                 .allowsHitTesting(false)
         )
         .contentShape(cardShape)
+        .onHover { inside in if desktop { hovered = inside } }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: accessibilityText))
     }

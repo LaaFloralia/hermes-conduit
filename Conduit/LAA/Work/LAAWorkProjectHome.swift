@@ -107,6 +107,7 @@ struct LAAWorkProjectHome: View {
                 Task { await load(); openedID = created.id }
             }
             .environmentObject(bridge)
+            .laaSheetSize(.form)
         }
         .sheet(isPresented: $showAddRequirement) {
             LAAWorkRequirementAddSheet { addition, key in try await add(addition, key: key) }

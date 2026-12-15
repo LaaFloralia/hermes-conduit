@@ -229,5 +229,61 @@ final class LAAWorkDesktopTests: XCTestCase {
             LAAWorkDesktopList.reconciledSelection(current: "p1", availableIDs: [], userCleared: false)
         )
     }
+
+    func testLayeredEscapeAndSearchHandoffForSessionsAndProjects() {
+        // Active or non-empty search takes precedence over clearing the open detail pane.
+        XCTAssertEqual(LAAWorkDesktopList.escapeAction(searchFocused: true, query: "", hasSelection: true), .clearSearch)
+        XCTAssertEqual(LAAWorkDesktopList.escapeAction(searchFocused: false, query: "S12", hasSelection: true), .clearSearch)
+        // Whitespace-only query when unfocused falls through to clearing selection.
+        XCTAssertEqual(LAAWorkDesktopList.escapeAction(searchFocused: false, query: "   ", hasSelection: true), .clearSelection)
+        XCTAssertEqual(LAAWorkDesktopList.escapeAction(searchFocused: false, query: "", hasSelection: true), .clearSelection)
+        // Nothing active -> return .none so SwiftUI passes Escape through.
+        XCTAssertEqual(LAAWorkDesktopList.escapeAction(searchFocused: false, query: "", hasSelection: false), .none)
+
+        // Search -> list handoff keeps a visible selection or falls back to the first match.
+        XCTAssertEqual(LAAWorkDesktopList.searchHandoffTarget(current: "s2", orderedIDs: ["s1", "s2", "s3"]), "s2")
+        XCTAssertEqual(LAAWorkDesktopList.searchHandoffTarget(current: "s_hidden", orderedIDs: ["s1", "s2"]), "s1")
+        XCTAssertEqual(LAAWorkDesktopList.searchHandoffTarget(current: nil, orderedIDs: ["s1", "s2"]), "s1")
+        XCTAssertNil(LAAWorkDesktopList.searchHandoffTarget(current: nil, orderedIDs: []))
+    }
+
+    func testSessionsAndProjectsMacCommandsGatePairingLoadingAndModals() {
+        let sessionsReady = LAAWorkDesktopList.sessionsMacCommands(
+            paired: true, loading: false, modalPresented: false, create: {}, focusSearch: {}, reload: {}
+        )
+        XCTAssertEqual(sessionsReady.newTitle, "New Session")
+        XCTAssertTrue(sessionsReady.canCreate)
+        XCTAssertTrue(sessionsReady.canSearch)
+        XCTAssertTrue(sessionsReady.canReload)
+
+        let sessionsLoading = LAAWorkDesktopList.sessionsMacCommands(
+            paired: true, loading: true, modalPresented: false, create: {}, focusSearch: {}, reload: {}
+        )
+        XCTAssertTrue(sessionsLoading.canCreate)
+        XCTAssertTrue(sessionsLoading.canSearch)
+        XCTAssertFalse(sessionsLoading.canReload)
+
+        let sessionsModal = LAAWorkDesktopList.sessionsMacCommands(
+            paired: true, loading: false, modalPresented: true, create: {}, focusSearch: {}, reload: {}
+        )
+        XCTAssertFalse(sessionsModal.canCreate)
+        XCTAssertFalse(sessionsModal.canSearch)
+        XCTAssertFalse(sessionsModal.canReload)
+
+        let projectsUnpaired = LAAWorkDesktopList.projectsMacCommands(
+            paired: false, loading: false, modalPresented: false, create: {}, focusSearch: {}, reload: {}
+        )
+        XCTAssertEqual(projectsUnpaired.newTitle, "New Project")
+        XCTAssertFalse(projectsUnpaired.canCreate)
+        XCTAssertTrue(projectsUnpaired.canSearch)
+        XCTAssertFalse(projectsUnpaired.canReload)
+
+        let projectsModal = LAAWorkDesktopList.projectsMacCommands(
+            paired: true, loading: false, modalPresented: true, create: {}, focusSearch: {}, reload: {}
+        )
+        XCTAssertFalse(projectsModal.canCreate)
+        XCTAssertFalse(projectsModal.canSearch)
+        XCTAssertFalse(projectsModal.canReload)
+    }
 }
 #endif

@@ -6,6 +6,13 @@ import SwiftUI
 /// selection when a task is completed or archived, and never auto-selects rows
 /// while viewing the archive.
 enum LAALinearTasksDesktopSelection {
+    enum EscapeAction: Equatable {
+        case clearSearch
+        case clearPicks
+        case clearSelection
+        case none
+    }
+
     static func reconcile(
         current: String?,
         availableIDs: [String],
@@ -22,6 +29,27 @@ enum LAALinearTasksDesktopSelection {
     static func returnSelection(current: String?, navigableIDs: [String]) -> String? {
         guard current == nil else { return nil }
         return navigableIDs.first
+    }
+
+    static func searchHandoffTarget(current: String?, navigableIDs: [String]) -> String? {
+        if let current, navigableIDs.contains(current) { return current }
+        return navigableIDs.first
+    }
+
+    static func escapeAction(
+        searchFocused: Bool,
+        query: String,
+        hasPicks: Bool,
+        batchInProgress: Bool,
+        hasSelection: Bool
+    ) -> EscapeAction {
+        if searchFocused || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .clearSearch
+        }
+        if hasPicks && !batchInProgress {
+            return .clearPicks
+        }
+        return hasSelection ? .clearSelection : .none
     }
 }
 
@@ -605,6 +633,17 @@ struct LAALinearTasksView: View {
                     controls
                     LAASearchField(placeholder: "Search", text: $desktopSearch,
                                    identifier: "work.tasks.desktop.search", focus: $searchFocused)
+                        .onSubmit { handoffSearchToList() }
+                        .onKeyPress(.downArrow) {
+                            handoffSearchToList()
+                            return .handled
+                        }
+                        .onKeyPress(.escape) {
+                            desktopSearch = ""
+                            searchFocused = false
+                            listFocused = true
+                            return .handled
+                        }
                     messages
                     pendingNotice
                     if loading && !loaded { LAALoadingDots() }
@@ -668,14 +707,29 @@ struct LAALinearTasksView: View {
             desktopDetail
         }
         .onKeyPress(.escape) {
-            if !picks.isEmpty, batchProgress == nil {
+            switch LAALinearTasksDesktopSelection.escapeAction(
+                searchFocused: searchFocused,
+                query: desktopSearch,
+                hasPicks: !picks.isEmpty,
+                batchInProgress: batchProgress != nil,
+                hasSelection: desktopSelection != nil
+            ) {
+            case .clearSearch:
+                desktopSearch = ""
+                searchFocused = false
+                listFocused = true
+                return .handled
+            case .clearPicks:
                 picks.clear()
                 return .handled
+            case .clearSelection:
+                userClearedSelection = true
+                desktopSelection = nil
+                listFocused = true
+                return .handled
+            case .none:
+                return .ignored
             }
-            guard desktopSelection != nil else { return .ignored }
-            userClearedSelection = true
-            desktopSelection = nil
-            return .handled
         }
         // ⌘N, ⌘F and ⌘R come from the menu bar, which reads the commands
         // this split publishes.
@@ -684,7 +738,8 @@ struct LAALinearTasksView: View {
             busy: busy,
             hasPending: pending != nil,
             loading: loading,
-            modalPresented: editor != nil || taskRoute.target != nil || detail != nil,
+            modalPresented: editor != nil || taskRoute.target != nil || detail != nil
+                || deleting != nil || completing != nil || confirmingBatch != nil || acknowledge,
             create: {
                 guard bridge.status == .paired, !busy, pending == nil, editor == nil else { return }
                 archivedOnly = false
@@ -740,6 +795,15 @@ struct LAALinearTasksView: View {
         } else {
             LAAMacEmptyDetail(symbol: "checklist", title: "タスクを選んでください。",
                               message: "左の一覧からタスクを選ぶと、ここに詳細とコメントを表示します。")
+        }
+    }
+
+    private func handoffSearchToList() {
+        searchFocused = false
+        listFocused = true
+        if let target = LAALinearTasksDesktopSelection.searchHandoffTarget(current: selectedTaskID, navigableIDs: visibleIDs) {
+            userClearedSelection = false
+            desktopSelection = .task(target)
         }
     }
 

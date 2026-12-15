@@ -42,6 +42,7 @@ struct LAAWorkHub: View {
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabActive) private var tabActive
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
+    @Environment(\.laaMacModalPresented) private var parentMacModalPresented
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
     @StateObject private var storage = LAAWorkHubStorage()
     @EnvironmentObject private var usageState: LAAUsageState
@@ -135,6 +136,22 @@ struct LAAWorkHub: View {
         )
     }
 
+    nonisolated static func effectiveMacModalPresented(
+        parent: Bool,
+        showPairing: Bool,
+        hasUsagePresentation: Bool
+    ) -> Bool {
+        parent || showPairing || hasUsagePresentation
+    }
+
+    private var effectiveMacModalPresented: Bool {
+        Self.effectiveMacModalPresented(
+            parent: parentMacModalPresented,
+            showPairing: showPairing,
+            hasUsagePresentation: usagePresentation != nil
+        )
+    }
+
     private func select(_ value: Section) {
         guard value != section else { return }
         searchFocused = false
@@ -192,6 +209,7 @@ struct LAAWorkHub: View {
             if bridge.status != .paired { connectionState }
             else {
                 sectionContent(drafts: drafts, campaigns: campaigns, proposals: proposals)
+                    .environment(\.laaMacModalPresented, effectiveMacModalPresented)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -280,7 +298,11 @@ struct LAAWorkHub: View {
         #if DEBUG
         .task { await debugLaunch() }
         #endif
-        .sheet(isPresented: $showPairing) { LAAPairingView().environmentObject(bridge) }
+        .sheet(isPresented: $showPairing) {
+            LAAPairingView()
+                .environmentObject(bridge)
+                .laaSheetSize(.form)
+        }
         .sheet(item: $usagePresentation) { presentation in
             LAAUsageSheet(state: usageState, source: presentation.source).environmentObject(bridge)
         }
