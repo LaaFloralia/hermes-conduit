@@ -1195,4 +1195,145 @@ test('Surface-Truth meta-specification sentences about surface-truth.mjs regexes
   ]);
   assert.ok(mixedHp.some((s) => s.surface === 'web_top_route'));
   assert.ok(mixedHp.some((s) => s.surface === 'web_visual_asset'));
+
+  // Exact req_c91ca960858c and req_8db0523db7e5 meta-requirements do not self-deadlock.
+  const reqIosMeta = {
+    title: 'Bridge｜surface-truth.mjs の IOS_TESTFLIGHT_RE がファイル名 ios-use-*.json 等で誤判定する不具合の修正',
+    details: 'Session 01a27e0a-7908-8892-885e-b3cb29f9b47a（req_120ec02df2ad）の独立検収で確定した Bridge surface-truth.mjs の誤判定修正（6回連続 surface_truth_rejected_to_rework）。/Users/laa/dev/hermes-conduit/bridge/src/flow/surface-truth.mjs:53 の IOS_TESTFLIGHT_RE に iOS 前後の境界条件（(?<![\\w/-])・(?![\\w/-]) 等）がなく、131-154行の stripFilesystemPaths もスラッシュ無しの単体ファイル名（全角括弧内の ios-use-20261212-antigravity.json）を除去しないため、非対象要件でも surface_truth_ios_unverified が誤付与される。修正内容：(1) surface-truth.mjs の IOS_TESTFLIGHT_RE に語境界・パス境界を追加して英数字・ハイフン・スラッシュ隣接の ios 部分一致を誤検知しないよう厳格化し（独立した iOS・iOS版・配信・優先・最優先・ビルド・iPhone・TestFlight の捕捉は維持）、必要に応じて stripFilesystemPaths でもスラッシュ無しの既知拡張子ファイル名トークンを除外する。(2) surface-truth.mjs の既存テストに加え、ios-use-20261212-antigravity.json や一般英単語内の ios 部分一致で誤検知しないケースと、iOS版・TestFlight・iPhone の正当なケースを捕捉維持する回帰テストを追加する。',
+  };
+  assert.deepEqual(extractRequestedSurfaces([reqIosMeta.title, reqIosMeta.details]), []);
+
+  const reqHpMeta = {
+    title: 'Bridge｜surface-truth.mjs の HP_SITE_RE・HP_ROOT_INTENT_RE によるサブドメイン誤判定修正',
+    details: '独立検収（Session 01a27e0a-8cca-815b-849d-8818b537ef1a / req_650a05246f9a）で実物再現した誤判定の修正。surface-truth.mjs の HP_SITE_RE（L49）および HP_ROOT_INTENT_RE（L50）にドメイン前後の境界制約がないため、console.laa-inc.com 等の非HPサブドメインやメールアドレス表記に (?:www\\.)?laa-inc\\.com が誤一致し、ROOT_ROUTE_PROOF_RE（L90）との非対称性により退役・404戻し案件で web_top_route を誤判定する。surface-truth.mjs の HP_SITE_RE・HP_ROOT_INTENT_RE を厳格化して非HPサブドメインやメール表記・後方拡張ドメインを誤判定しないようにし、laa-inc.com・www.laa-inc.com・明示的なHP表現の捕捉は維持する。完了条件：dev/hermes-conduit/bridge/src/flow/surface-truth.mjs を修正し、console.laa-inc.com 等の非HPサブドメイン文面と user@laa-inc.com で extractRequestedSurfaces が web_top_route を要求しないこと、および laa-inc.com・www.laa-inc.com は引き続き捕捉することの回帰テストを surface-truth-self-improvement.test.mjs に追加してテスト合格すること。',
+  };
+  assert.deepEqual(extractRequestedSurfaces([reqHpMeta.title, reqHpMeta.details]), []);
+});
+
+test('IOS_TESTFLIGHT_RE and stripFilesystemPaths ignore ios substrings in filenames/tokens/English words while enforcing real iOS/iPhone/TestFlight requests (req_c91ca960858c)', () => {
+  const nonIosCases = [
+    'monid実行ゲート証跡JSON（ios-use-20261212-antigravity.json）をdevへ反映する',
+    'ios-use-20261212-antigravity.json を確認してアーカイブする',
+    '（ios-use-20261212-antigravity.json）と（ios.json）を配置',
+    'app.ios.ts と config.ios の差分を整理する',
+    'ios-use スキル定義を点検してドキュメントを更新する',
+    'my-ios-runner と dev/ios/config と /ios と ios_testflight の参照を整理する',
+    'Compare studios, scenarios, ratios, portfolios, radios, axios, bios, kiosk, and helios telemetry.',
+  ];
+  for (const text of nonIosCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(!surfaces.some((s) => s.surface === 'ios_testflight'), `unexpected ios_testflight for non-iOS case: ${text} -> ${JSON.stringify(surfaces)}`);
+  }
+
+  // Real production false-positive case passes evaluateSurfaceTruth with standard git/JSON evidence (no surface_truth_ios_unverified).
+  const evClean = evaluateSurfaceTruth({
+    originalTexts: ['monid実行ゲート証跡JSON（ios-use-20261212-antigravity.json）をdevへ反映する'],
+    evidenceTexts: ['証跡JSON反映済み・npm test PASS・master push 済み'],
+  });
+  assert.equal(evClean.ok, true, `slashless ios filename must not fail Surface-Truth: ${JSON.stringify(evClean)}`);
+  assert.deepEqual(evClean.required, []);
+
+  // Legitimate iOS / iPhone / TestFlight directives MUST still trigger ios_testflight.
+  const realIosCases = [
+    'Hortensia を iOS 向けにビルドして配信する',
+    'Build and ship the app for iOS.',
+    'iOS版の表示崩れを修正する',
+    'iOS配信を完了して導入版を照合する',
+    'iOS優先で修正を反映する',
+    'iOS最優先でビルドを進める',
+    'iOSビルド（261216）を作成する',
+    'iOS版261216を確認する',
+    '（iOS版）のレイアウトを調整する',
+    'Gazania｜iOS・PCチャートUI刷新',
+    '未完iOS案件のビルドを通す',
+    'iPhone版の通知バグを修正する',
+    'iPhone最優先で配信して',
+    'iPhone実機で導入版を確認する',
+    'TestFlightへアップロードして確認する',
+    'テストフライト配信を完了する',
+  ];
+  for (const text of realIosCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(surfaces.some((s) => s.surface === 'ios_testflight'), `expected ios_testflight for real iOS case: ${text} -> ${JSON.stringify(surfaces)}`);
+  }
+
+  // Real iOS requirement still rejects code-only proof with surface_truth_ios_unverified and passes with TestFlight readback.
+  const iosUnverified = evaluateSurfaceTruth({
+    originalTexts: ['iOS版の通知設定バグを修正する'],
+    evidenceTexts: ['unit test passed and pushed to master'],
+  });
+  assert.equal(iosUnverified.ok, false);
+  assert.equal(iosUnverified.failures[0].code, 'surface_truth_ios_unverified');
+
+  const iosVerified = evaluateSurfaceTruth({
+    originalTexts: ['iOS版の通知設定バグを修正する'],
+    evidenceTexts: ['iPhone TestFlight build 2612161409 を testflight.sh で配信し、ASC VALID を laa-app-gate post で確認済み'],
+  });
+  assert.equal(iosVerified.ok, true);
+});
+
+test('HP_SITE_RE and HP_ROOT_INTENT_RE reject non-HP subdomains, emails, and extended domains while keeping laa-inc.com / www.laa-inc.com / HP enforcement (req_8db0523db7e5)', () => {
+  // Exact production false positive (req_650a05246f9a) + subdomains, emails, extended domains, slashless hp filenames.
+  const nonHpCases = [
+    'Alstroemeria｜console.laa-inc.com実配信と台帳・public-site記述の不整合解消\n1) hq/tools/inventory.yaml・hq/tools/INVENTORY.md・dev/inventory/public-site/cloudflare.config.ts は https://console.laa-inc.com/ を2026-11-27にWorker版 9f0a3852 で公開停止（全URL 404・domains: []）と記載しているが、実測では curl -sI https://console.laa-inc.com/ が HTTP/2 200 を返している。',
+    'console.laa-inc.com の404戻しと台帳整合を完了する',
+    'https://console.laa-inc.com/ のステータスを404へ戻す',
+    'https://api.laa-inc.com/v1/health の応答ヘッダを確認する',
+    'staging.laa-inc.com/ のDNSレコードを整理する',
+    'https://sub.www.laa-inc.com/ の証明書を更新する',
+    'user@laa-inc.com 宛の転送設定を確認する',
+    'floralia@laa-inc.com と mailto:user@laa-inc.com と admin@www.laa-inc.com のエイリアスを確認する',
+    'my-laa-inc.com と fakelaa-inc.com のドメイン監視設定を確認する',
+    'laa-inc.com.jp と www.laa-inc.com.example.org と laa-inc.company を除外リストへ追加する',
+    'laa-inc.com-staging と laa-inc.com_old と laa-inc.com.staging.workers.dev の設定を整理する',
+    '（hp.json）と（hp-config.yaml）のフォーマットを確認する',
+  ];
+  for (const text of nonHpCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(!surfaces.some((s) => s.surface === 'web_top_route'), `unexpected web_top_route for non-HP case: ${text} -> ${JSON.stringify(surfaces)}`);
+  }
+
+  // Real production console.laa-inc.com retirement requirement passes evaluateSurfaceTruth with CLI/curl/inventory proof.
+  const consoleEval = evaluateSurfaceTruth({
+    originalTexts: [nonHpCases[0]],
+    evidenceTexts: ['curl -sI https://console.laa-inc.com/ が 404、inventory:check と laa-console integrity 通過'],
+  });
+  assert.equal(consoleEval.ok, true, `console.laa-inc.com retirement must not fail Surface-Truth: ${JSON.stringify(consoleEval)}`);
+  assert.deepEqual(consoleEval.required, []);
+
+  // Legitimate laa-inc.com / www.laa-inc.com / explicit HP directives MUST still trigger web_top_route.
+  const realHpCases = [
+    'laa-inc.com の表示を更新する',
+    'https://laa-inc.com/ のトップ文言を修正する',
+    'https://laa-inc.com を確認して修正する',
+    'Check live layout on laa-inc.com.',
+    'www.laa-inc.com のポストカードを刷新する',
+    'https://www.laa-inc.com/ を実画面確認する',
+    '（https://www.laa-inc.com/）のダークモードを修正する',
+    'Verify hero rendering on www.laa-inc.com.',
+    'HPを更新して',
+    'HP本番のレイアウトを直す',
+    'ホームページの表記を更新する',
+    '自社サイトの会社概要を更新する',
+    '公式サイトのヘッダーを直す',
+    'トップページの余白を調整する',
+  ];
+  for (const text of realHpCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(surfaces.some((s) => s.surface === 'web_top_route'), `expected web_top_route for real HP case: ${text} -> ${JSON.stringify(surfaces)}`);
+  }
+
+  // Real laa-inc.com request still rejects backend/curl-200-only proof and passes with rendered `/` proof.
+  const hpRejected = evaluateSurfaceTruth({
+    originalTexts: ['https://www.laa-inc.com/ のファーストビューを更新する'],
+    evidenceTexts: ['git push と curl 200 を確認済み'],
+  });
+  assert.equal(hpRejected.ok, false);
+  assert.equal(hpRejected.failures[0].code, 'surface_truth_backend_only');
+
+  const hpAccepted = evaluateSurfaceTruth({
+    originalTexts: ['https://www.laa-inc.com/ のファーストビューを更新する'],
+    evidenceTexts: ['https://www.laa-inc.com/ の実画面をPC(1440x900)とiPhone(390x844)のスクリーンショットで目視確認済み'],
+  });
+  assert.equal(hpAccepted.ok, true);
 });

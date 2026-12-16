@@ -46,11 +46,18 @@ export function stripQuotedReplyBlock(text) {
 // `HP` must stand alone as a word, never as a filesystem path segment
 // (`/Users/laa/dev/hp/components`, `dev/hp-site/...`): the lookarounds reject
 // HP flanked by `/`, `-` or a word char, while bare `HP`, `HP本番`, `HPに…` still match.
-const HP_SITE_RE = /(?:www\.)?laa-inc\.com|(?<![\w/-])HP(?![\w/-])|HP本番|ホームページ|自社サイト|公式サイト|トップページ/iu;
-const HP_ROOT_INTENT_RE = /トップページ|トップ(?:画面|に|へ|の|本体)|ルート\s*\/|ホームページ|(?:www\.)?laa-inc\.com\/(?:\s|$|[」』)、。])|(?<![\w/-])HP本番|(?<![\w/-])HP(?:の|に|へ|を)?(?:ポストカード|3D|アート|ダークモード|更新|刷新|追加)/iu;
+// `laa-inc.com` / `www.laa-inc.com` require domain boundaries so non-HP subdomains
+// (`console.laa-inc.com`, `sub.www.laa-inc.com`), emails (`user@laa-inc.com`), and
+// trailing-extended domains (`laa-inc.com.jp`, `laa-inc.company`) never false-match.
+const HP_SITE_RE = /(?<![\w.@-])(?:www\.)?laa-inc\.com(?![\w-]|\.[\w-])|(?<![\w/.-])HP(?![\w/-]|\.\w)|HP本番|ホームページ|自社サイト|公式サイト|トップページ/iu;
+const HP_ROOT_INTENT_RE = /トップページ|トップ(?:画面|に|へ|の|本体)|ルート\s*\/|ホームページ|(?<![\w.@-])(?:www\.)?laa-inc\.com\/(?:\s|$|[)）」』`、。])|(?<![\w/-])HP本番|(?<![\w/-])HP(?:の|に|へ|を)?(?:ポストカード|3D|アート|ダークモード|更新|刷新|追加)/iu;
 const EXPLICIT_SUBROUTE_RE = /(?:^|[\s(（「『`])(\/(?:design|about|work|works|projects|blog|news|contact|privacy|terms|pricing|journal|studio|preview|staging|lab)(?:\/[a-z0-9_-]+)*)(?=$|[\s)）」』`、。,.])/giu;
 const WEB_VISUAL_RE = /ポストカード|見本画像|実画像|3Dアート|3D(?:表示|表現|セクション|キャンバス)?|WebGL|Awwwards|awwards|ダークモード|ビジュアル|実画面|デザイン刷新|画像を?(?:更新|刷新|差し替え|追加)/iu;
-const IOS_TESTFLIGHT_RE = /\biPhone\b|TestFlight|テストフライト|iOS(?:版|配信|優先|最優先|ビルド)?|iPhone(?:版|優先|最優先|実機|配信)/iu;
+// `iOS` requires word/path/dot boundaries so substrings inside filenames (`ios-use-*.json`),
+// hyphenated/slashed tokens (`ios-use`, `/ios`), or English words (`studios`, `scenarios`,
+// `axios`, `kiosk`) never false-match, while standalone `iOS`, `iOS版`, `iOS配信`, `iOS優先`,
+// `iOS最優先`, `iOSビルド`, `iPhone`, and `TestFlight` remain captured.
+const IOS_TESTFLIGHT_RE = /\biPhone\b|(?<![\w/.-])TestFlight(?![\w/-]|\.\w)|テストフライト|(?<![\w/.-])iOS(?:版|配信|優先|最優先|ビルド|(?![\w/-]|\.\w))|iPhone(?:版|優先|最優先|実機|配信)/iu;
 // Match actual Mac app delivery/build/install/signing/notarization/placement/.app contexts —
 // never bare hardware execution-host references like "Mac miniで取得・実測",
 // Mac Catalyst unit-test-only tasks, or web `.app` domains (`beautifuldecks.app`, `vercel.app`).
@@ -128,13 +135,20 @@ function uniqueStrings(list) {
 // or explicit-subroute requirements. Real web mentions (bare `HP`, `laa-inc.com`,
 // `https://…`, `/design`) are preserved. URLs are never stripped.
 const FS_ROOT_SEGMENTS = new Set(['users', 'home', 'tmp', 'private', 'var', 'opt', 'etc', 'usr', 'system', 'volumes', 'applications', 'library']);
+const KNOWN_FILE_EXT_RE = /\.(?:mjs|cjs|js|ts|tsx|jsx|swift|json|jsonl|md|png|jpe?g|svg|mp4|html|css|vue|py|ya?ml|toml)$/i;
+const SLASHLESS_FILENAME_RE = /^[a-z0-9][a-z0-9._-]*\.(?:mjs|cjs|js|ts|tsx|jsx|swift|json|jsonl|md|png|jpe?g|svg|html|css|vue|py|ya?ml|toml|txt|csv|plist)$/i;
 function isFilesystemPathToken(token) {
   if (/^https?:\/\//i.test(token)) return false;
   const core = token.replace(/^[([{,:;=「『（【]+/, '').replace(/[)}\].,;:!?」』）】、。]+$/, '');
   if (!core) return false;
   if (/^(?:file:|~\/|\.\.?\/|\w:)/i.test(core)) return true;
   const segments = core.split(/[\\/]+/).filter(Boolean);
-  if (segments.length < 2) return false;
+  if (segments.length < 2) {
+    // Strip slashless standalone known-extension filenames (e.g. `ios-use-20261212-antigravity.json`,
+    // `Hero.tsx`), while keeping Mac release verification script names and `.mp4` video deliverables.
+    if (/^verify_mac_release\.py$/i.test(core)) return false;
+    return SLASHLESS_FILENAME_RE.test(core);
+  }
   // Preserve explicit top-level LAA macOS `.app` bundle targets (e.g. `/Applications/LAA.app`)
   // so MAC_APP_RE can still detect them, while stripping deeper subpaths or non-LAA paths like `/Applications/Xcode.app/...`.
   if (/(?:^|[^a-z0-9_-])\/Applications\/(?:LAA|Hortensia|Campanula|Triteleia|Gazania|Astrantia|Console|Alstroemeria|Magnolia)\.app(?![\w./-])/i.test(core)) {
@@ -146,11 +160,11 @@ function isFilesystemPathToken(token) {
   // never strip Japanese prose slashes like `HP/トップページ` or domains like `laa-inc.com/hp-top`.
   const allAsciiPathSegments = segments.every((s) => /^[a-z0-9._-]+$/i.test(s));
   if (allAsciiPathSegments && !/\.com$/i.test(segments[0] ?? '') && lower.some((s) => /^hp(?:$|[-_])/.test(s))) return true;
-  if (allAsciiPathSegments && /\.(?:mjs|cjs|js|ts|tsx|jsx|swift|json|md|png|jpe?g|svg|mp4|html|css|vue|py|ya?ml|toml)$/i.test(core)) return true;
+  if (allAsciiPathSegments && KNOWN_FILE_EXT_RE.test(core)) return true;
   return false;
 }
 function stripFilesystemPaths(text) {
-  return String(text ?? '').replace(/[^\s"'`<>]+/g, (token) => (isFilesystemPathToken(token) ? ' ' : token));
+  return String(text ?? '').replace(/[^\s"'`<>()（）「」『』【】\[\]、。]+/g, (token) => (isFilesystemPathToken(token) ? ' ' : token));
 }
 
 // Strip self-referential sentences that specify Surface-Truth matcher regexes or
