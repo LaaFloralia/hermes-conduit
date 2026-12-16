@@ -171,8 +171,11 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.deepEqual(cfg.implementation.allowedProfiles, [
     'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
   ]);
-  // Keep the flow verifier aligned with the live Veritas seat in either switch state.
-  assert.equal(cfg.verifier.route, liveTable.employees.profiles['laa-reviewer'].profile);
+  // Independent Work review is not the reviewer's employee Chat default.
+  assert.equal(cfg.verifier.route, liveTable.dispatch.roles.review.profile);
+  for (const profiles of [opts.profiles, opts.switchProfiles]) {
+    assert.ok(!profiles.some(({ id, model }) => /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)));
+  }
   assert.equal(cfg.verifier.route, 'pi-gpt-6.3-astra-high');
   assert.equal(cfg.verifier.fallbackRoute, 'neon-xhigh');
 
