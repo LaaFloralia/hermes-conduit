@@ -68,6 +68,17 @@ regenerate them before the next archive (Xcode automatic signing for iOS;
 `mac-profiles.py` creates a new ACTIVE `MAC_CATALYST_APP_DIRECT` profile when
 none is active).
 
+On 2026-12-16 01:32/01:42 UTC, fresh profiles were generated for
+`com.laa-inc.laa` and `com.laa-inc.laa.widgets` (store + development) with the
+WeatherKit entitlement; TestFlight **2612160142** built with them. On that
+build the small **Hortensia weather widget** (`com.laa-inc.laa.widgets.fukuoka-weather`)
+was added to the iPhone 16 Pro Max Home Screen; accessibility read back
+`福岡市の天気、くもり, 画像` and `Apple Weather, 画像`, and the screenshot
+showed only the weather glyph inside the widget with the Apple Weather mark
+below. The header icon stays icon-only; attribution is in the detail sheet.
+The later builds **2612160326** / **2612160359** include the same widget and
+the Background Assets proof line in the detail sheet.
+
 ## Refresh and caching
 
 - App header: reads the App Group cache on init; `.task` and scene activation
