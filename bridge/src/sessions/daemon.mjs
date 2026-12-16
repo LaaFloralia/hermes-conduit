@@ -85,7 +85,10 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
     }
     catch (error) {
       // A transport failure leaves the connection suspect; our own refusals
-      // (404, 409) do not.
+      // (404, 409) and clean RPC rejections like engine_draining do not.
+      if (error?.code === 'engine_draining') {
+        throw new BridgeError(503, 'engine_draining', error.message || 'Work is preparing to reload; retry after the drain', { retryable: true });
+      }
       if (!(error instanceof BridgeError)) dropConnection();
       if (error instanceof BridgeError) throw error;
       throw new BridgeError(503, 'paseo_unavailable', 'Paseo could not confirm the operation', { retryable: true });

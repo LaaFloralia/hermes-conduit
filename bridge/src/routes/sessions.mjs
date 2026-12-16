@@ -264,7 +264,7 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
       // requestId dedupe above keeps a re-run from starting a second session.
       releaseOnError: (error) => !['creation_outcome_unknown', 'request_id_conflict'].includes(error?.code) &&
         ((error?.status >= 400 && error?.status < 500) ||
-          ['delegation_unavailable', 'delegation_busy', 'delegation_failed'].includes(error?.code)), resumeUnresolved: true },
+          ['delegation_unavailable', 'delegation_busy', 'delegation_failed', 'engine_draining', 'paseo_unavailable'].includes(error?.code)), resumeUnresolved: true },
     { method: 'GET', pattern: /^\/v1\/sessions\/(ses_[0-9a-f]{16})$/, auth: true, scope: 'sessions:read', handler: detail },
     { method: 'PATCH', pattern: /^\/v1\/sessions\/(ses_[0-9a-f]{16})$/, auth: true, scope: 'sessions:write', idempotent: true, handler: update },
     { method: 'GET', path: '/v1/session-options', auth: true, scope: 'sessions:read', handler: options },
@@ -319,6 +319,10 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
       scope: 'sessions:write',
       idempotent: true,
       handler: resume,
+      releaseOnError: (error) => !['creation_outcome_unknown', 'request_id_conflict'].includes(error?.code) &&
+        ((error?.status >= 400 && error?.status < 500) ||
+          ['delegation_unavailable', 'delegation_busy', 'delegation_failed', 'engine_draining', 'paseo_unavailable'].includes(error?.code)),
+      resumeUnresolved: true,
     },
   ];
 }

@@ -1310,3 +1310,79 @@ test('daemon: Paseo-not-installed fallthrough maps to 404 not_found without drop
   await assert.rejects(adapter.status('down-agent'), (e) => e.status === 503 && e.code === 'paseo_unavailable');
   assert.equal(closed, 1, 'real transport/engine outage drops the suspect connection');
 });
+
+test('daemon: engine_draining preserves the healthy pooled connection and maps to 503 engine_draining', async () => {
+  let connects = 0, closed = 0;
+  const rows = [{ id: 'real-agent', title: 'Live', status: 'idle', engine: 'laa-work', createdAt: '2026-12-10T00:00:00Z', updatedAt: '2026-12-10T00:00:00Z', labels: {} }];
+  const adapter = daemonAdapter({
+    connect: async () => {
+      connects += 1;
+      return {
+        isConnected: true,
+        close: async () => { closed += 1; },
+        fetchWorkspaces: async () => ({ entries: [] }),
+        fetchAgent: async () => ({ agent: rows[0] }),
+        sendMessage: async () => {
+          const err = new Error('Work is preparing to reload; retry after the drain');
+          err.code = 'engine_draining';
+          throw err;
+        },
+      };
+    },
+    now: () => 1000,
+  });
+
+  await assert.rejects(
+    adapter.send('real-agent', { text: 'hello', messageId: 'm1', images: [], force: true }),
+    (e) => e.status === 503 && e.code === 'engine_draining' && e.retryable === true,
+  );
+  assert.equal(connects, 1);
+  assert.equal(closed, 0, 'clean engine_draining RPC rejection must not drop the live socket');
+  assert.equal((await adapter.status('real-agent')).title, 'Live');
+  assert.equal(connects, 1);
+});
+
+test('sendNow during engine_draining updates held reason from interrupt to engine_unreachable and delivers once drain clears', async (t) => {
+  const { f, service, sessionStore, sends } = outageFixture(t, 'paseo-drain-sendnow-');
+  const child = f.rows.find((a) => a.id === 'child');
+  child.engine = 'laa-work';
+  child.status = 'running';
+  child.activeTurn = true;
+  await service.syncDaemon();
+  const id = daemonSessionID('child');
+
+  const origSend = f.client.sendMessage;
+  f.client.sendMessage = async () => {
+    const err = new Error('Work is preparing to reload; retry after the drain');
+    err.code = 'engine_draining';
+    throw err;
+  };
+
+  // Running session + force-send rejected by engine_draining: must NOT leave false reason='interrupt'.
+  const heldRunning = await service.sendMessage({ id, key: 'k-drain-1', owner: true, body: { message: '終わったの？', messageId: 'msg_drain_1' } });
+  assert.equal(heldRunning.queued, true);
+  let queue = service.view(heldRunning.session).queue;
+  assert.equal(queue.count, 1);
+  assert.equal(queue.items[0].reason, 'engine_unreachable');
+  assert.equal(queue.items[0].attempts, 0);
+
+  // Session becomes idle while drain is still active; second message also held with engine_unreachable.
+  child.status = 'idle';
+  child.activeTurn = false;
+  const heldIdle = await service.sendMessage({ id, key: 'k-drain-2', owner: true, body: { message: '早く終わらせて', messageId: 'msg_drain_2' } });
+  assert.equal(heldIdle.queued, true);
+  queue = service.view(heldIdle.session).queue;
+  assert.equal(queue.count, 2);
+  assert.deepEqual(queue.items.map((item) => item.reason), ['engine_unreachable', 'engine_unreachable']);
+
+  // Flushing while still draining burns zero attempts.
+  await service.flushQueue(id);
+  assert.deepEqual(service.view(sessionStore.get(id)).queue.items.map((item) => item.attempts), [0, 0]);
+  assert.equal(sends().length, 0);
+
+  // Once drain clears, flushQueue delivers both held messages cleanly.
+  f.client.sendMessage = origSend;
+  await service.flushQueue(id);
+  assert.equal(service.view(sessionStore.get(id)).queue.count, 0);
+  assert.deepEqual(sends().map((c) => c[2]), ['終わったの？', '早く終わらせて']);
+});

@@ -1296,6 +1296,18 @@ export function createSessionService({
     return rememberQueue(id) ?? updated?.record ?? requireSession(id);
   }
 
+  function markQueuedReason(id, messageId, reason) {
+    let changed = false;
+    sessionStore.update(id, (record) => {
+      const entry = Array.isArray(record.outbox) ? record.outbox.find((row) => row?.id === messageId) : null;
+      if (!entry || entry.status !== 'queued' || entry.reason === reason) return [];
+      entry.reason = reason;
+      changed = true;
+      return [];
+    });
+    if (changed) invalidateSync();
+  }
+
   /// A send that really failed. "Still working" is not a failure and never
   /// reaches here, so the attempt count a stuck queue shows means something.
   function markAttempt(id, messageId, error) {
@@ -1416,7 +1428,7 @@ export function createSessionService({
         if (followUpBlock(record)) return;
         let observation;
         try {
-          observation = await observe(id, { force: true });
+          observation = await observe(id, { force: true, flush: false });
         } catch {
           return;
         }
@@ -1432,7 +1444,10 @@ export function createSessionService({
           const code = err instanceof BridgeError ? err.code : 'send_failed';
           // The engine is down or draining: nothing was refused, so the row
           // keeps its attempts and is offered again when the engine answers.
-          if (code === 'paseo_unavailable') return;
+          if (code === 'paseo_unavailable' || code === 'engine_draining') {
+            markQueuedReason(id, entry.id, 'engine_unreachable');
+            return;
+          }
           // A session that stopped being eligible between read and send has not consumed an attempt.
           if (code === 'session_busy' || code === 'pending_decision_requires_reply') {
             await observe(id, { force: true }).catch(() => null);
@@ -1491,8 +1506,11 @@ export function createSessionService({
       try {
         await interruptSession(id, { protectDecision: true });
       } catch (err) {
-        if (err instanceof BridgeError && err.code === 'pending_decision_requires_reply') {
+        const code = err instanceof BridgeError ? err.code : null;
+        if (code === 'pending_decision_requires_reply') {
           await observe(id, { force: true }).catch(() => null);
+        } else if (code === 'paseo_unavailable' || code === 'engine_draining' || code === 'delegation_unavailable') {
+          markQueuedReason(id, messageId, 'engine_unreachable');
         }
         session = requireSession(id);
         return { session, queued: queuedEntries(session).some((row) => row.id === messageId) };
@@ -1510,7 +1528,11 @@ export function createSessionService({
         await observe(id, { force: true }).catch(() => null);
       } else if (code === 'session_stopped' || code === 'agent_archived' || code === 'not_found') {
         throw err;
-      } else if (!['session_busy', 'paseo_unavailable', 'delegation_unavailable', 'delegation_busy', 'delegation_timeout'].includes(code)) {
+      } else if (code === 'paseo_unavailable' || code === 'engine_draining' || code === 'delegation_unavailable') {
+        // The engine did not accept the interrupt: replace the optimistic 'interrupt'
+        // reason so clients do not show a false "force-sent" checkmark while held.
+        markQueuedReason(id, messageId, 'engine_unreachable');
+      } else if (!['session_busy', 'delegation_busy', 'delegation_timeout'].includes(code)) {
         markAttempt(id, messageId, err instanceof BridgeError ? err.message : String(err?.message ?? err));
       }
       session = requireSession(id);
@@ -1579,7 +1601,8 @@ export function createSessionService({
           queuedSessions.add(id);
           return sendNow(id, { messageId, text, source: effectiveSource }, before.status);
         }
-        if (daemon && err instanceof BridgeError && err.code === 'paseo_unavailable') {
+        if (daemon && err instanceof BridgeError && (err.code === 'paseo_unavailable' || err.code === 'engine_draining')) {
+          markQueuedReason(id, messageId, 'engine_unreachable');
           queuedSessions.add(id);
           return { session: requireSession(id), queued: true };
         }
@@ -1590,7 +1613,7 @@ export function createSessionService({
     if (held) return { session: record, queued: held.status === 'queued' };
 
     // Read the authoritative status before sending or interrupting a turn.
-    const before = await observe(id, { force: true }).catch((err) => ({ available: false, code: err instanceof BridgeError ? err.code : 'delegation_failed' }));
+    const before = await observe(id, { force: true, flush: false }).catch((err) => ({ available: false, code: err instanceof BridgeError ? err.code : 'delegation_failed' }));
     const current = requireFollowUpTarget(id, before.status);
     if (before.code === 'not_found') throw notFound('session not found');
     const canHoldForDecision = owner || delivery === 'queue';
@@ -1625,7 +1648,7 @@ export function createSessionService({
       if (err instanceof BridgeError && err.code === 'session_busy') {
         return sendNow(id, { messageId, text, source: effectiveSource }, before.status);
       }
-      if (daemon && err instanceof BridgeError && err.code === 'paseo_unavailable') {
+      if (daemon && err instanceof BridgeError && (err.code === 'paseo_unavailable' || err.code === 'engine_draining')) {
         return { session: enqueue(id, { messageId, text, reason: 'engine_unreachable', source: effectiveSource }), queued: true };
       }
       throw err;
@@ -2661,8 +2684,8 @@ function parseSessionId(raw) {
   return raw;
 }
 
-// Observation codes that mean the Work engine itself did not answer.
-const ENGINE_DOWN = new Set(['paseo_unavailable', 'delegation_failed']);
+// Observation codes that mean the Work engine itself did not answer or is draining.
+const ENGINE_DOWN = new Set(['paseo_unavailable', 'delegation_failed', 'engine_draining']);
 
 // `verbatim`: the owner's own words. Checked for content like any field, but
 // passed on exactly as typed: every line break and blank line is part of the
