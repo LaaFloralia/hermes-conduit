@@ -178,6 +178,9 @@ struct LAAAppShell: View {
             }
             .task {
                 LAAAssetPackBootstrap.activateIfNeeded()
+                if #available(iOS 26.4, macOS 26.4, *) {
+                    await LAAAssetPackDiagnostics.runIfNeeded()
+                }
             }
             .task(id: "\(bridge.revision)|\(scenePhase == .active)|\(appState.botRoster.count)|\(appState.sessions.count)") {
                 let revision = bridge.revision

@@ -127,6 +127,16 @@ owning app record. For reference, the separation plan is:
   system-managed storage. No pack-specific runtime read has been observed.
 - A Developer ID signature is not an App Store receipt. Since `4392de4e6`,
   receipt-less Mac Catalyst builds skip the manager to avoid a validation trap.
+- The app writes its runtime probe to App Group
+  `Library/Caches/laa-asset-pack-runtime.json` on launch (and on App Group
+  copies via `xcrun devicectl device copy from --domain-type
+  appGroupDataContainer --domain-identifier group.com.laa-inc.laa.launcher`).
+  The report records `availableBefore`/`after`, the manifest pack IDs,
+  `ensureResult`/`ensureError`, a pack-scoped read of
+  `staff/monet/monet-idle-512.mov` (`packContentsBytes`) and whether that URL
+  is inside the app bundle. `ensureLocalAvailability` is attempted when the
+  prefetched pack is not yet local; remove the probe after the TestFlight
+  device proof if a persistent diagnostic is not wanted.
 - `AssetPackManager` requires a signed team ID; unsigned local test hosts
   skip it (guarded by `XCTestConfigurationFilePath`/`XCTestBundlePath`).
 - `AssetPackManager` APIs are iOS/macOS 26+, so `project-laa.yml` keeps the

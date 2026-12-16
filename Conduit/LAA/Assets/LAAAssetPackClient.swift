@@ -119,4 +119,77 @@ actor LAAAssetPackClient {
         return url
     }
 }
+
+/// Writes a small App Group report of the Background Assets state and a
+/// pack-scoped read. The report lets a TestFlight device proof distinguish the
+/// Apple-hosted pack from the bundled fallback without Console access.
+@available(iOS 26.4, macOS 26.4, *)
+enum LAAAssetPackDiagnostics {
+    static let groupIdentifier = "group.com.laa-inc.laa.launcher"
+    static let relativePath = "Library/Caches/laa-asset-pack-runtime.json"
+    static let samplePath = "staff/monet/monet-idle-512.mov"
+
+    static func runIfNeeded() async {
+        guard LAAAssetPackHost.supportsManagedAssetPacks else { return }
+        var report: [String: Any] = [
+            "timestamp": ISO8601DateFormatter().string(from: Date()),
+            "bundleIdentifier": Bundle.main.bundleIdentifier ?? "",
+            "bundleVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+            "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
+        ]
+        write(report)
+
+        let pack = LAAHostedAssetPackID.hortensiaStaffMotion
+        let client = LAAAssetPackClient.shared
+        report["packID"] = pack.rawValue
+        report["availableBefore"] = await client.isLocallyAvailable(pack)
+        do {
+            report["manifestPackIDs"] = try await client.availablePacks().map(\.id).sorted()
+        } catch {
+            report["manifestError"] = String(describing: error)
+        }
+        let bundleRoot = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).standardizedFileURL
+        let bundledSample = bundleRoot.appendingPathComponent(samplePath)
+        report["bundledSampleExists"] = FileManager.default.fileExists(atPath: bundledSample.path)
+        write(report)
+
+        if !(await client.isLocallyAvailable(pack)) {
+            do {
+                report["ensureResult"] = try await client.ensureLocalAvailability(of: pack, requireLatestVersion: true)
+            } catch {
+                report["ensureError"] = String(describing: error)
+            }
+        }
+        report["availableAfter"] = await client.isLocallyAvailable(pack)
+        report["samplePath"] = samplePath
+        if let data = client.contents(at: samplePath, in: pack) {
+            report["packContentsBytes"] = data.count
+            report["packContentsPrefixHex"] = data.prefix(16).map { String(format: "%02x", $0) }.joined()
+        } else {
+            report["packContentsBytes"] = 0
+            report["packContentsError"] = "noData"
+        }
+        if let url = client.url(at: samplePath, in: pack) {
+            let standardized = url.standardizedFileURL
+            report["packURL"] = standardized.path
+            report["isInsideBundle"] = standardized.path.hasPrefix(bundleRoot.path + "/")
+            report["packFileExists"] = FileManager.default.fileExists(atPath: standardized.path)
+        } else {
+            report["packURLFound"] = false
+        }
+        write(report)
+    }
+
+    private static func write(_ report: [String: Any]) {
+        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier) else { return }
+        let url = container.appendingPathComponent(relativePath)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: url, options: .atomic)
+        } catch {
+            // Diagnostics must never affect app startup.
+        }
+    }
+}
 #endif
