@@ -863,7 +863,7 @@ test('Muse Ember 1.1 Free runs under the Pi harness (pi-opencode-free), never De
   assert.ok(muse, 'Muse Ember 1.1 Free must be listed');
   assert.equal(muse.harnessId, 'pi');
   assert.equal(muse.provider, 'pi-opencode-free');
-  assert.equal(muse.billing, 'OpenCode Free $0 · Pi（12/15まで・非機密専用）');
+  assert.equal(muse.billing, 'OpenCode Free（2026-12-15終了・退役）');
   assert.equal(muse.nonConfidential, true);
   assert.equal(muse.manual, true);
   assert.deepEqual(muse.efforts, ['high', 'xhigh']);
