@@ -11,12 +11,14 @@
       "source": "docs/laa/assets/staff",
       "destination": "staff",
       "approximateSourceBytes": 65445859,
-      "status": "uploaded-ready-for-testing-v1",
+      "status": "verified-ready-for-testing-v2",
       "consumer": "StaffAssetResolver.assetPackPresent (Conduit/LAA/Staff/StaffAssets.swift)",
-      "note": "Apple asset pack identifiers cannot contain dots (App Store Connect rejects them as invalid); use the dot-free developer name.",
-      "uploadedVersion": 1,
-      "uploadedAt": "2026-12-15T17:57:47+09:00",
-      "assetPackVersionUUID": "e7a6192b-99a4-468f-8be7-fcf12330606c"
+      "note": "Apple asset pack identifiers cannot contain dots (App Store Connect rejects them as invalid); use the dot-free developer name. v2 is iOS-only (supersedes v1) and passed real-device runtime readback on iPhone 16 Pro Max 0.1.15 (2612160528).",
+      "uploadedVersion": 2,
+      "assetPackVersionUUID": "9da3e8af-1c42-44aa-9076-a24b55c92ba0",
+      "previousVersionUUID": "e7a6192b-99a4-468f-8be7-fcf12330606c",
+      "runtimeVerifiedAt": "2026-12-16T09:46:35Z",
+      "runtimeVerifiedBuild": "2612160528"
     },
     {
       "id": "HortensiaVoiceJapanese",

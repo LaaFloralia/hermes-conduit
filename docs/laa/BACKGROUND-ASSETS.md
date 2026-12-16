@@ -40,7 +40,7 @@ heavy assets and voice models for Hortensia, Campanula and Journal.
    `AssetPackManager` because it requires a team ID.
 5. **Pack manifest** — `scripts/laa/asset-packs/hortensia-staff-motion.json`
    packages `docs/laa/assets/staff` (65.4 MB source: 20 MB staff `.mov` loops +
-   PNG/HEIC stills; destination `staff`, platforms iOS/macOS, policy
+   PNG/HEIC stills; destination `staff`, platform iOS only in the v2 manifest, policy
    `prefetch` on `firstInstallation` and `subsequentUpdate`) under
    `HortensiaStaffMotion`. Apple asset pack identifiers must be dot-free
    developer names (App Store Connect rejects dotted identifiers such as
@@ -86,7 +86,7 @@ owning app record. For reference, the separation plan is:
 
 | App | Pack ID | Policy | Contents / source | Status |
 |---|---|---|---|---|
-| Hortensia (`com.laa-inc.laa`) | `HortensiaStaffMotion` | prefetch | `docs/laa/assets/staff` (65.4 MB, 96 files: staff motion loops + stills) | v2 (iOS-only, version UUID `9da3e8af-1c42-44aa-9076-a24b55c92ba0`) `READY_FOR_TESTING`, supersedes v1; v2 removes the macOS platform mismatch (`ITMS-91148`). Runtime readback pending the next reachable iPhone |
+| Hortensia (`com.laa-inc.laa`) | `HortensiaStaffMotion` | prefetch | `docs/laa/assets/staff` (65.4 MB, 96 files: staff motion loops + stills) | v2 (iOS-only, version UUID `9da3e8af-1c42-44aa-9076-a24b55c92ba0`) `READY_FOR_TESTING`, supersedes v1 (`ITMS-91148` removed). Runtime readback verified on iPhone 16 Pro Max TestFlight `0.1.15 (2612160528)` (`2026-12-16T09:46:35Z`) |
 | Hortensia (`com.laa-inc.laa`) | `HortensiaVoiceJapanese` | on-demand | Japanese TTS/STT weights if bundled (currently Qwen3-TTS/Whisper run on the Mac host, not in the iOS app) | ID reserved; no manifest until weights ship in-app |
 | Campanula (own App ID) | `CampanulaVoiceJapanese` | on-demand | Campanula voice/model resources | separate app record; add its own extension |
 | Journal (own App ID) | `JournalMedia` | on-demand | Journal heavy media / exports | separate app record; add its own extension |
@@ -129,15 +129,23 @@ owning app record. For reference, the separation plan is:
   TestFlight + Developer ID Catalyst; macOS asset packs are not delivered to
   Developer ID builds) and reached `READY_FOR_TESTING` as iOS-only,
   superseding v1 (`ITMS-91148` platform-discrepancy warning).
-- TestFlight **2612160326** (and the later `eb778699d` build **2612160359**)
+- TestFlight **2612160326** (and later builds **2612160359** / **2612160528**)
   includes the probe plus a compact proof line in the WeatherKit detail sheet
-  (`laa.weather.assetpack.proof`), so `availableBefore`/`availableAfter`,
+  (`laa.weather.assetpack.proof`), recording `availableBefore`/`availableAfter`,
   `manifestPackIDs`, `ensureResult`/`ensureError`, `packContentsBytes`,
-  `packContentsPrefixHex`, `packURL` and `isInsideBundle` can be read through
-  accessibility without a Mac file copy. Bridge reported the iPhone on
-  `0.1.15 (2612160326)` at 2026-12-16 13:18 JST; the iPhone was then away from
-  the Mac (5G/asleep), so the proof line and App Group file have not yet been
-  read back.
+  `packContentsPrefixHex`, `packURL` and `isInsideBundle`.
+- Verified real-device readback (2026-12-16): copied
+  `Library/Caches/laa-asset-pack-runtime.json` from iPhone 16 Pro Max
+  (iOS `27.2.1 (24B156)`, TestFlight `0.1.15 (2612160528)`) via `devicectl`:
+  `timestamp: "2026-12-16T09:46:35Z"`, `availableBefore: true`,
+  `availableAfter: true`, `manifestPackIDs: ["HortensiaStaffMotion"]`,
+  `packFileExists: true`, `isInsideBundle: false` (read from
+  `InternalDaemon` staging for `staff/monet/monet-idle-512.mov`),
+  `packContentsBytes: 385966`, and
+  `packContentsPrefixHex: "00000014667479707174202000000200"` — exact size and
+  16-byte header match against `docs/laa/assets/staff/monet/monet-idle-512.mov`.
+  Bundled copies remain intentionally retained for Developer ID Mac Catalyst
+  builds and older OS versions (< iOS 26).
 - A Developer ID signature is not an App Store receipt. Since `4392de4e6`,
   receipt-less Mac Catalyst builds skip the manager to avoid a validation trap.
 - The app writes its runtime probe to App Group

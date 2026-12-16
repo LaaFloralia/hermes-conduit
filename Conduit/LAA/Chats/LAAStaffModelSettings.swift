@@ -549,7 +549,7 @@ private struct LAAStaffModelRow: View {
 
     @ViewBuilder private var warningNote: some View {
         if staff == .monetUncensored {
-            Text(verbatim: "Colab・公開情報のみ")
+            Text(verbatim: "Colab / Refuseless・公開情報のみ")
                 .laaTextStyle(.note)
                 .foregroundStyle(LAAColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -594,7 +594,7 @@ private struct LAAStaffModelRow: View {
             let isColab = cleanProvider == "laa-monet-uncensored"
                 || choice.model.lowercased().hasPrefix("laa-colab-open-llm")
                 || choice.model.lowercased().hasPrefix("colab-")
-            let sectionTitle = cleanProvider == "laa-monet-uncensored" ? "無検閲（Colab / ローカル）" : routeHarness.name
+            let sectionTitle = cleanProvider == "laa-monet-uncensored" ? "無検閲（Colab / Refuseless）" : routeHarness.name
             let isNonComm = (meta?.nonCommercial == true)
                 || LAAModelFilter.nonCommercialModelKeys.contains(LAAModelFilter.normalizeKey(choice.model))
             return LAAChatModelCatalog.Choice(
