@@ -305,7 +305,7 @@ struct LAAAppShell: View {
                 .tag(LAATab.chats)
             ForEach(LAATab.destinations.filter { $0 != .chats }) { tab in
                 LAANonChatTab(tab: tab, isActive: selectedTab == tab,
-                              generation: workLinkRequest.generation,
+                              generation: tab == .today ? workLinkRequest.planGeneration : workLinkRequest.generation,
                               eventID: workLinkRequest.calendarEvent?.id,
                               calendarID: workLinkRequest.calendarEvent?.calendarID,
                               usageState: usageState, selectedTab: $selectedTab,

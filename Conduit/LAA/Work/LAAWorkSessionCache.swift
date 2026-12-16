@@ -416,6 +416,10 @@ enum LAAConditionalRead<Value> {
     static let shared = LAAWorkLinkRequest()
     @Published var url: URL?
     @Published private(set) var generation: UInt64 = 0
+    /// Identity of the phone's resident Plan root. Keep the last Plan generation
+    /// even when another tab receives a link; the global generation publishes the change.
+    private(set) var planGeneration: UInt64 = 0
+
     var driveLink: LAADriveDeepLink? {
         guard let url else { return nil }
         return LAADriveDeepLink(url: url)
@@ -428,7 +432,9 @@ enum LAAConditionalRead<Value> {
         let legacy = isAppScheme && ["work", "today", "brain", "chat"].contains(url.host ?? "")
         guard rootAlias || legacy || LAADriveDeepLink(url: url) != nil else { return false }
         self.url = rootAlias ? URL(string: "laa://assets") : url
-        generation &+= 1
+        let next = generation &+ 1
+        if url.host == "today" { planGeneration = next }
+        generation = next
         return true
     }
     /// Generations each view has already acted on. The link stays readable,

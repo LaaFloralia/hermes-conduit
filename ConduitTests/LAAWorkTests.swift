@@ -321,6 +321,38 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertTrue(restored.keys.isEmpty, "snapshots are not drafts")
     }
 
+    func testPhonePlanIdentitySurvivesLinksToOtherTabsBeforeAndAfterPlanNavigation() throws {
+        let route = LAAWorkLinkRequest()
+        let initial = route.planGeneration
+        XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://work/decisions"))))
+        XCTAssertEqual(route.planGeneration, initial)
+
+        let event = try XCTUnwrap(URL(string: "hortensia://today/events/abc?calendar=primary"))
+        XCTAssertTrue(route.open(event))
+        let opened = route.planGeneration
+        XCTAssertNotEqual(opened, initial)
+        XCTAssertEqual(route.calendarEvent?.id, "abc")
+        for link in ["laa://chat/all-staff", "laa://brain", "hortensia://drive", "laa://work/sessions"] {
+            let previous = route.generation
+            XCTAssertTrue(route.open(try XCTUnwrap(URL(string: link))))
+            XCTAssertNotEqual(route.generation, previous)
+            XCTAssertEqual(route.planGeneration, opened, link)
+            XCTAssertNil(route.calendarEvent)
+        }
+
+        XCTAssertTrue(route.open(event))
+        XCTAssertNotEqual(route.planGeneration, opened)
+        let reopened = route.planGeneration
+        XCTAssertTrue(route.open(event))
+        XCTAssertNotEqual(route.planGeneration, reopened, "Consecutive taps on the same event must still reopen it")
+        let lastEvent = route.planGeneration
+        XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://today/goals"))))
+        XCTAssertNotEqual(route.planGeneration, lastEvent)
+        let goals = route.planGeneration
+        XCTAssertFalse(route.open(try XCTUnwrap(URL(string: "https://today/events/abc"))))
+        XCTAssertEqual(route.planGeneration, goals)
+    }
+
     func testNotificationLinksPreserveCalendarIdentityAndValidateSessionRoute() throws {
         let route = LAAWorkLinkRequest()
         XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://today/events/same-id?calendar=team%40example.com"))))
