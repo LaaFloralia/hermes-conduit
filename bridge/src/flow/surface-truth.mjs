@@ -57,7 +57,17 @@ const WEB_VISUAL_RE = /ポストカード|見本画像|実画像|3Dアート|3D(
 // hyphenated/slashed tokens (`ios-use`, `/ios`), or English words (`studios`, `scenarios`,
 // `axios`, `kiosk`) never false-match, while standalone `iOS`, `iOS版`, `iOS配信`, `iOS優先`,
 // `iOS最優先`, `iOSビルド`, `iPhone`, and `TestFlight` remain captured.
-const IOS_TESTFLIGHT_RE = /\biPhone\b|(?<![\w/.-])TestFlight(?![\w/-]|\.\w)|テストフライト|(?<![\w/.-])iOS(?:版|配信|優先|最優先|ビルド|(?![\w/-]|\.\w))|iPhone(?:版|優先|最優先|実機|配信)/iu;
+// Contract/config/workflow/doc/policy compound mentions are excluded so hq-only contract
+// requirements without app delivery do not falsely require a build upload.
+const IOS_CONTRACT_NOUN_JP = '(?:配布|配信)?(?:契約(?:不整合|整合|違反|更新)?|設定|ワークフロー|仕様|記述|ドキュメント|文書|台帳|方針|ポリシー|ルール|スキーマ|監査|整合(?:性)?|不整合|チェック|検査)';
+const IOS_CONTRACT_NOUN_EN = '(?:distribution\\s+)?(?:contract|config(?:uration)?|workflow|audience|schema|policy|spec(?:ification)?|docs?|documentation|wording|audit|setting)s?';
+const IOS_TESTFLIGHT_RE = new RegExp([
+  '\\biPhone\\b',
+  `(?<![\\w/.-])TestFlight(?![\\w/-]|\\.\\w|\\s*(?:の)?${IOS_CONTRACT_NOUN_JP}|\\s+${IOS_CONTRACT_NOUN_EN}\\b)`,
+  `テストフライト(?!\\s*(?:の)?${IOS_CONTRACT_NOUN_JP})`,
+  `(?<![\\w/.-])iOS(?:版|配信(?!契約|設定|仕様|方針|ポリシー|ルール|文書|ドキュメント|台帳|ワークフロー)|優先|最優先|ビルド|(?![\\w/-]|\\.\\w|\\s*(?:の)?${IOS_CONTRACT_NOUN_JP}|\\s+${IOS_CONTRACT_NOUN_EN}\\b))`,
+  'iPhone(?:版|優先|最優先|実機|配信)',
+].join('|'), 'iu');
 // Match actual Mac app delivery/build/install/signing/notarization/placement/.app contexts —
 // never bare hardware execution-host references like "Mac miniで取得・実測",
 // Mac Catalyst unit-test-only tasks, or web `.app` domains (`beautifuldecks.app`, `vercel.app`).
@@ -90,6 +100,21 @@ const DRIVE_VIDEO_RE = /(?:PR|ブランド|紹介|解説)動画|ブランド映�
 // Reference-only mentions of an existing video (e.g. "Gazania PR動画で提示した表現含む")
 // describe a UI/style reference rather than requesting a rendered video deliverable.
 const VIDEO_REFERENCE_ONLY_RE = /(?:PR|ブランド|紹介|解説)動画(?:で(?:提示|紹介)した|で(?:示し|出し)た|の(?:表現|デザイン|スタイル|見た目|参考)|を参考に)/giu;
+// Non-delivery references to TestFlight/iOS inside hq harness contract, workflow-config,
+// CLI-flag, or explicitly deferred/negated clauses. Stripped before IOS_TESTFLIGHT_RE so
+// hq-only requirements without app delivery do not falsely trigger `ios_testflight`, while
+// active delivery requests (e.g. `TestFlightへ配信して`, `laa-xcc start <app> --kind testflight`)
+// remain strictly enforced.
+const IOS_TESTFLIGHT_NON_DELIVERY_RE = new RegExp([
+  '\\blaa-xcc\\s+(?:workflow\\s+(?:apply|show)(?:\\s+[\\w.-]+){0,2}\\s+)?--kind(?:=|\\s+)testflight\\b',
+  '(?:次回(?:の)?|次の|今後(?:の)?)(?:実リリース時?|リリース時?|ビルド時?)?\\s*(?:laa-xcc(?:\\s+[\\w.-]+){0,3}\\s+--kind(?:=|\\s+)testflight|(?:TestFlight|テストフライト)(?:配信|リリース|ビルド)?(?:の)?(?:前|時|向け|で|に))',
+  '\\b(?:before|prior\\s+to)\\s+(?:the\\s+)?next\\s+(?:`?laa-xcc(?:\\s+[\\w.-]+){0,3}\\s+--kind(?:=|\\s+)testflight`?|TestFlight(?:\\s+(?:release|build|delivery|upload))?)\\b',
+  '(?:TestFlight|テストフライト)(?:(?:向け|用)?(?:の)?(?:重複)?(?:バイナリ|ビルド|配信|アップロード))?(?:は|を|への?|には)?(?:上げず|上げない|アップロードせず|アップロードしない|配信せず|配信しない|不要|対象外|除く)',
+  '\\b(?:do\\s+not|don\'t|never|without|no)\\s+(?:(?:upload|deliver|ship|release|push)(?:ing)?\\s+)?(?:(?:new|duplicate|extra)\\s+)?(?:(?:binar(?:y|ies)|builds?|releases?)\\s+to\\s+)?(?:TestFlight|iOS)(?:\\s+(?:binar(?:y|ies)|builds?|releases?|deliver(?:y|ies)|uploads?))?\\b',
+  `(?:(?<![\\w/.-])TestFlight|テストフライト|(?<![\\w/.-])iOS|\\biPhone\\b)\\s*(?:の)?${IOS_CONTRACT_NOUN_JP}`,
+  `(?:(?<![\\w/.-])TestFlight|(?<![\\w/.-])iOS|\\biPhone\\b)\\s+${IOS_CONTRACT_NOUN_EN}\\b`,
+  '(?<![\\w/.-])iOS\\s*シミュレーター(?:は|を)?(?:不使用|不要|置かない|禁止|廃止)',
+].join('|'), 'giu');
 
 // --- Evidence validation patterns ---
 
@@ -238,7 +263,8 @@ export function extractRequestedSurfaces(originalTexts = []) {
     });
   }
 
-  if (IOS_TESTFLIGHT_RE.test(combined) && !/iPhone(?:は)?(?:不要|対象外|除く)/u.test(combined)) {
+  const iosText = combined.replace(IOS_TESTFLIGHT_NON_DELIVERY_RE, ' ');
+  if (IOS_TESTFLIGHT_RE.test(iosText) && !/iPhone(?:は)?(?:不要|対象外|除く)/u.test(iosText)) {
     surfaces.push({
       surface: 'ios_testflight',
       label: 'iPhone TestFlight build delivery & readback',
@@ -324,6 +350,21 @@ function isBackendOnlySnippet(text) {
   return BACKEND_OR_CODE_ONLY_RE.test(text);
 }
 
+function extractCheckedItemTexts(items) {
+  if (!Array.isArray(items)) return [];
+  const out = [];
+  for (const it of items) {
+    if (typeof it === 'string') {
+      out.push(it);
+    } else if (it && typeof it === 'object' && !Array.isArray(it)) {
+      if (it.status === 'failed' || it.status === 'unmet') continue;
+      const text = it.item ?? it.text ?? '';
+      if (typeof text === 'string') out.push(text);
+    }
+  }
+  return out;
+}
+
 export function evaluateSurfaceTruth({
   originalTexts = [],
   evidenceTexts = [],
@@ -358,10 +399,10 @@ export function evaluateSurfaceTruth({
   const rawEvidence = uniqueStrings([
     ...(Array.isArray(evidenceTexts) ? evidenceTexts : [evidenceTexts]),
     verdict?.note,
+    verdict?.evidence,
+    ...extractCheckedItemTexts(verdict?.checkedItems),
     verdict?.stages?.stage2?.evidence,
-    ...(Array.isArray(verdict?.stages?.stage2?.checkedItems)
-      ? verdict.stages.stage2.checkedItems.map((it) => (typeof it === 'string' ? it : it?.item ?? it?.text ?? ''))
-      : []),
+    ...extractCheckedItemTexts(verdict?.stages?.stage2?.checkedItems),
     ...(Array.isArray(verdict?.deliverables) ? verdict.deliverables : []),
     requirement?.note,
     requirement?.evidence,

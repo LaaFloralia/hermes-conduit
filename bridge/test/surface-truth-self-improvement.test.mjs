@@ -1337,3 +1337,107 @@ test('HP_SITE_RE and HP_ROOT_INTENT_RE reject non-HP subdomains, emails, and ext
   });
   assert.equal(hpAccepted.ok, true);
 });
+
+test('IOS_TESTFLIGHT_RE ignores hq contract/config/deferred TestFlight clauses while keeping active delivery enforced (req_124d573a77ab)', () => {
+  const nonDeliveryCases = [
+    'Harness｜Xcode Cloud TestFlight配布契約・Colab定期スイープ・Dots Reddit対応\n(1) Xcode Cloud TestFlight契約不整合: hq/harness/xcode-cloud/xcode-cloud.json（L101/220/305/390/472）と test_xcc.py:133 が buildDistributionAudience=INTERNAL_ONLY のため asc_readback.mjs:71 の契約と衝突（ローカル ios-testflight.sh で Gazania 2612162130 / Triteleia 40 を APP_STORE_ELIGIBLE 配信済）。APP_STORE_ELIGIBLE への整合・テスト更新、および次回 laa-xcc --kind testflight 前の ASC Xcode Cloud Build Number 引上げ。',
+    'Harness｜ASC Xcode Cloud Build Number引上げ・hq文書整合・surface-truth修正\n次回 laa-xcc --kind testflight 前に Build Number を単調増加へ更新。アプリ変更ゼロ（changes=same）のまま重複バイナリは上げず、次回実リリース時に f95abe41 後の laa-xcc --kind testflight が通ることを1回確認する。hq/tools/APP-RELEASE.md:71 の旧 INTERNAL_ONLY 記述を更新する。',
+    'TestFlightワークフロー設定を APP_STORE_ELIGIBLE へ揃えて laa-xcc workflow apply gazania --kind testflight を実行する',
+    'hq/tools/APP-RELEASE.md の TestFlight の仕様・記述を現行へ更新する',
+    '次回TestFlight配信前にビルド番号を確認する（TestFlightバイナリは上げない）',
+    'Update Xcode Cloud TestFlight distribution contract and workflow config; before the next `laa-xcc --kind testflight` bump build numbers and do NOT upload duplicate TestFlight binaries.',
+    'Do not upload duplicate binaries to TestFlight while changes=same.',
+    'iOS配信契約を整理し、iOSシミュレーター不使用のポリシーを維持する',
+  ];
+  for (const text of nonDeliveryCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(!surfaces.some((s) => s.surface === 'ios_testflight'), `unexpected ios_testflight for non-delivery case: ${text} -> ${JSON.stringify(surfaces)}`);
+  }
+
+  const hqEval = evaluateSurfaceTruth({
+    originalTexts: [nonDeliveryCases[0]],
+    evidenceTexts: ['hq f95abe41 committed and unittest passed'],
+  });
+  assert.equal(hqEval.ok, true, `hq contract requirement must not fail Surface-Truth: ${JSON.stringify(hqEval)}`);
+  assert.deepEqual(hqEval.required, []);
+
+  // Anti-bypass: active TestFlight delivery or mixed contract + delivery requests stay enforced.
+  const activeDeliveryCases = [
+    'TestFlightへ配信して',
+    'laa-xcc start gazania --kind testflight を実行する',
+    'TestFlight配布契約を更新し、HortensiaをiPhone TestFlightへ配信する',
+    'Update TestFlight contract and deliver Hortensia build to TestFlight.',
+  ];
+  for (const text of activeDeliveryCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(surfaces.some((s) => s.surface === 'ios_testflight'), `expected ios_testflight for active delivery case: ${text} -> ${JSON.stringify(surfaces)}`);
+  }
+});
+
+test('evaluateSurfaceTruth rawEvidence reads top-level verdict.evidence and verdict.checkedItems while ignoring failed/unmet items (req_124d573a77ab)', () => {
+  const iosReq = ['Hortensia を iPhone TestFlight へ配信して'];
+
+  // Top-level verdict.evidence satisfies ios_testflight when carrying concrete ASC/TestFlight proof.
+  const viaTopEvidence = evaluateSurfaceTruth({
+    originalTexts: iosReq,
+    verdict: {
+      note: '検証完了',
+      evidence: 'ASC readback: build 2612161409 VALID / IN_BETA_TESTING',
+    },
+  });
+  assert.equal(viaTopEvidence.ok, true, `expected top-level verdict.evidence to pass: ${JSON.stringify(viaTopEvidence)}`);
+
+  // Top-level verdict.checkedItems (string & passed object) satisfies ios_testflight.
+  const viaCheckedStr = evaluateSurfaceTruth({
+    originalTexts: iosReq,
+    verdict: {
+      note: '検証完了',
+      checkedItems: ['TestFlight build 2612161409 IN_BETA_TESTING confirmed'],
+    },
+  });
+  assert.equal(viaCheckedStr.ok, true);
+
+  const viaCheckedObj = evaluateSurfaceTruth({
+    originalTexts: iosReq,
+    verdict: {
+      note: '検証完了',
+      checkedItems: [{ item: 'ASC build 2612161409 VALID', status: 'passed' }],
+    },
+  });
+  assert.equal(viaCheckedObj.ok, true);
+
+  // Failed/unmet checkedItems entries MUST NOT satisfy Surface-Truth.
+  const viaFailedObj = evaluateSurfaceTruth({
+    originalTexts: iosReq,
+    verdict: {
+      note: '確認中',
+      checkedItems: [
+        { item: 'ASC build 2612161409 VALID', status: 'failed' },
+        { item: 'TestFlight IN_BETA_TESTING', status: 'unmet' },
+      ],
+    },
+  });
+  assert.equal(viaFailedObj.ok, false);
+  assert.equal(viaFailedObj.failures[0].code, 'surface_truth_ios_unverified');
+
+  // Backend-only top-level verdict.evidence still fails both iOS and HP root gates.
+  const iosBackendOnly = evaluateSurfaceTruth({
+    originalTexts: iosReq,
+    verdict: {
+      note: 'テスト完了',
+      evidence: 'unit test passed and pushed to master',
+    },
+  });
+  assert.equal(iosBackendOnly.ok, false);
+  assert.equal(iosBackendOnly.failures[0].code, 'surface_truth_ios_unverified');
+
+  const hpBackendOnly = evaluateSurfaceTruth({
+    originalTexts: ['https://www.laa-inc.com/ のトップを更新する'],
+    verdict: {
+      note: '確認済み',
+      evidence: 'git push と curl 200 を確認済み',
+    },
+  });
+  assert.equal(hpBackendOnly.ok, false);
+  assert.equal(hpBackendOnly.failures[0].code, 'surface_truth_backend_only');
+});
