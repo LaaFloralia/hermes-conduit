@@ -150,7 +150,7 @@ test('payments: icon & category inference', () => {
 
 test('payments: hides cancelling-this-month services and non-renewing contracts', async (t) => {
   assert.equal(isHiddenCancellingPayment({ id: 'contract:devin', name: 'Devin Pro' }), true);
-  assert.equal(isHiddenCancellingPayment({ id: 'contract:opencode-free', name: 'OpenCode Go' }), true);
+  assert.equal(isHiddenCancellingPayment({ id: 'contract:opencode-free', name: 'OpenCode Go' }), false);
   assert.equal(isHiddenCancellingPayment({ id: 'pay_1', name: 'Framer F1' }), true);
   assert.equal(isHiddenCancellingPayment({ id: 'contract:cloudflare', name: 'Cloudflare', autoRenew: false }), true);
   assert.equal(isHiddenCancellingPayment({ id: 'contract:cloudflare:laa-inc-registrar', name: 'laa-inc.com', autoRenew: true }), false);
@@ -176,7 +176,8 @@ test('payments: hides cancelling-this-month services and non-renewing contracts'
 
   const list = await service.list({ month: '2026-12' });
   const idsAndNames = list.items.map((i) => `${i.id}:${i.name}`);
-  assert.equal(list.items.some((i) => /devin|framer|opencode/i.test(`${i.id} ${i.name}`)), false, `Unexpected hidden item in ${idsAndNames}`);
+  assert.equal(list.items.some((i) => /devin|framer/i.test(`${i.id} ${i.name}`)), false, `Unexpected hidden item in ${idsAndNames}`);
+  assert.equal(list.items.some((i) => i.id === 'contract:opencode-free' && i.name === 'OpenCode Go'), true, `Expected OpenCode Go in ${idsAndNames}`);
   assert.equal(list.items.some((i) => i.id === 'contract:cloudflare'), false);
   assert.equal(list.items.some((i) => i.id === 'contract:cloudflare:laa-inc-registrar'), true);
   assert.equal(list.items.some((i) => i.id === 'contract:claude-subscription'), true);

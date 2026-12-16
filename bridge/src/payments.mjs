@@ -27,10 +27,9 @@ const DATE_PATTERN = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const ICON_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const CANCELLING_SERVICE_IDS = new Set([
   'contract:devin',
-  'contract:opencode-free',
   'contract:framer-f1',
 ]);
-const CANCELLING_NAME_PATTERN = /\b(devin(\s+pro)?|framer(\s+f1)?|opencode(\s+go)?)\b/i;
+const CANCELLING_NAME_PATTERN = /\b(devin(\s+pro)?|framer(\s+f1)?)\b/i;
 const CANCELLED_PLAN_PATTERN = /(解約済|解約予定|cancel(?:led|ing)?\s+this\s+month)/i;
 
 /// Returns true for services cancelling this month or non-renewing contracts

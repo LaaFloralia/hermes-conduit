@@ -372,17 +372,17 @@ enum LAATodayPaymentsEngine {
 
     private static let hiddenCancellingIDs: Set<String> = [
         "contract:devin",
-        "contract:opencode-free",
         "contract:framer-f1",
     ]
 
     /// Defense-in-depth client filter matching Bridge `isHiddenCancellingPayment` (fup_d1124ca84cf3):
-    /// hides Devin Pro, Framer F1, OpenCode Go, and cancelled plans from active display.
+    /// hides Devin Pro, Framer F1, and cancelled plans from active display.
+    /// OpenCode Go was re-enabled per owner directive req_03244cc7f070 (2026-12-16).
     static func isHiddenCancellingService(_ item: LAARecurringPayment) -> Bool {
         let lowerID = item.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if hiddenCancellingIDs.contains(lowerID) { return true }
         let hay = "\(lowerID) \(item.name) \(item.plan)".lowercased()
-        if hay.contains("devin") || hay.contains("framer f1") || hay.contains("framer-f1") || hay.contains("opencode") {
+        if hay.contains("devin") || hay.contains("framer f1") || hay.contains("framer-f1") {
             return true
         }
         let planOrNote = "\(item.plan) \(item.note)".lowercased()

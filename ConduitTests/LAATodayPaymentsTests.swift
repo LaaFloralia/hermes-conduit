@@ -156,8 +156,8 @@ final class LAATodayPaymentsTests: XCTestCase {
             month: 12,
             today: jstDate(2026, 12, 5)
         )
-        XCTAssertEqual(summary.itemCount, 1)
-        XCTAssertEqual(summary.occurrences.first?.payment.id, "contract:claude-subscription")
+        XCTAssertEqual(summary.itemCount, 2)
+        XCTAssertEqual(Set(summary.occurrences.map(\.payment.id)), ["contract:claude-subscription", "contract:opencode-free"])
     }
 }
 #endif
