@@ -128,6 +128,10 @@ enum LAAAssetPackDiagnostics {
     static let groupIdentifier = "group.com.laa-inc.laa.launcher"
     static let relativePath = "Library/Caches/laa-asset-pack-runtime.json"
     static let samplePath = "staff/monet/monet-idle-512.mov"
+    /// Compact proof line shown in the weather detail sheet for the internal
+    /// TestFlight build so the pack state and a pack-scoped read are visible
+    /// through accessibility even when the device is away from the Mac.
+    nonisolated(unsafe) static var lastProofText: String?
 
     static func runIfNeeded() async {
         guard LAAAssetPackHost.supportsManagedAssetPacks else { return }
@@ -178,6 +182,10 @@ enum LAAAssetPackDiagnostics {
             report["packURLFound"] = false
         }
         write(report)
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            lastProofText = text
+        }
     }
 
     private static func write(_ report: [String: Any]) {

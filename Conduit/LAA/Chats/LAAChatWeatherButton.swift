@@ -117,6 +117,13 @@ struct LAAFukuokaWeatherSheet: View {
         colorScheme == .dark ? (darkMark ?? lightMark) : (lightMark ?? darkMark)
     }
 
+    private var assetPackProof: String? {
+        if #available(iOS 26.4, macOS 26.4, *) {
+            return LAAAssetPackDiagnostics.lastProofText
+        }
+        return nil
+    }
+
     var body: some View {
         VStack(spacing: LAASpace.s24) {
             HStack {
@@ -171,6 +178,13 @@ struct LAAFukuokaWeatherSheet: View {
                     .laaTextStyle(.note)
                     .foregroundStyle(LAAColor.secondaryText)
                     .multilineTextAlignment(.center)
+                if let proof = assetPackProof {
+                    Text(verbatim: proof)
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .multilineTextAlignment(.leading)
+                        .accessibilityIdentifier("laa.weather.assetpack.proof")
+                }
             }
             .accessibilityIdentifier("laa.weather.attribution")
         }
