@@ -720,6 +720,294 @@ final class LAAChatConnectionTests: XCTestCase {
         XCTAssertEqual(state.liveReasoningSegment?.content, "first private thought")
     }
 
+    func testEmptyThinkingDeltaClearsStatusWithoutStartingTurnOrFlushingPendingCompletion() async throws {
+        defer { LAAGroupsStore.shared.turnAbandoned() }
+        LAAGroupsStore.shared.turnAbandoned()
+        let defaults = makeScratchDefaults("LAAChatConnectionTests-empty-thinking")
+        let state = AppState(defaults: defaults, loadSavedConnection: false,
+                             sessionPresentationCache: SessionPresentationCache(defaults: defaults))
+        state.activeSessionId = session
+
+        // While idle, empty/whitespace thinking.delta must not start a turn, promote
+        // pending speaker attribution, or release an active server compaction claim.
+        state.handleStreamEvent(.statusUpdate(sessionId: session, kind: .compacting, text: "🗜️ compacting"))
+        XCTAssertTrue(state.serverCompactingSessionIDs.contains(session))
+        LAAGroupsStore.shared.noteSpeaker("laa-cto", sessionID: session)
+        for clear in ["", "   \n"] {
+            state.handleStreamEvent(.thinkingStatus(sessionId: session, text: clear))
+            XCTAssertFalse(state.isBusy)
+            XCTAssertEqual(state.turnState, .idle)
+            XCTAssertNil(state.liveTurn.thinkingStatus)
+            XCTAssertNil(LAAGroupsStore.shared.liveSpeaker)
+            XCTAssertTrue(state.serverCompactingSessionIDs.contains(session))
+        }
+
+        // Non-empty thinking.delta activates Thinking, promotes attribution, and
+        // releases compaction; a mid-turn empty clear drops only thinkingStatus
+        // without prematurely marking the running turn idle.
+        state.handleStreamEvent(.thinkingStatus(sessionId: session, text: "working"))
+        XCTAssertTrue(state.isBusy)
+        XCTAssertEqual(state.liveTurn.thinkingStatus, LAACopy.chatThinking)
+        XCTAssertEqual(LAAGroupsStore.shared.liveSpeaker, "laa-cto")
+        XCTAssertFalse(state.serverCompactingSessionIDs.contains(session))
+
+        state.handleStreamEvent(.thinkingStatus(sessionId: session, text: ""))
+        XCTAssertNil(state.liveTurn.thinkingStatus)
+        XCTAssertTrue(state.isBusy)
+
+        // Authoritative idle clears liveTurn.thinkingStatus.
+        state.handleStreamEvent(.thinkingStatus(sessionId: session, text: "working"))
+        state.handleStreamEvent(.sessionInfo(sessionId: session, snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)])))
+        XCTAssertEqual(state.turnState, .idle)
+        XCTAssertNil(state.liveTurn.thinkingStatus)
+
+        // During completion drain, a late empty clear must neither flush the pending
+        // completion early nor flip the turn back to running.
+        state.handleStreamEvent(.messageComplete(sessionId: session, messageId: "m-drain", content: "Done", reasoning: nil))
+        XCTAssertEqual(state.streamingText, "Done")
+        XCTAssertFalse(state.messages.contains { $0.id == "m-drain" })
+        state.handleStreamEvent(.thinkingStatus(sessionId: session, text: ""))
+        XCTAssertFalse(state.isBusy)
+        XCTAssertNil(state.liveTurn.thinkingStatus)
+        XCTAssertFalse(state.messages.contains { $0.id == "m-drain" })
+        try await wait { state.messages.contains { $0.id == "m-drain" && $0.content == "Done" } }
+        XCTAssertEqual(state.streamingText, "")
+    }
+
+    func testLAAChatEventReplaySplitIndexAndResolvedRunningMatrix() {
+        let events: [[String: AnyCodable]] = [
+            ["session_id": .string(session), "seq": .number(2)],
+            ["session_id": .string(session), "seq": .number(3)],
+            ["session_id": .string(session), "seq": .number(4)],
+        ]
+        XCTAssertEqual(LAAChatEventReplay.splitIndex(in: events, firstLiveSequence: nil), 3)
+        XCTAssertEqual(LAAChatEventReplay.splitIndex(in: events, firstLiveSequence: 1), 0)
+        XCTAssertEqual(LAAChatEventReplay.splitIndex(in: events, firstLiveSequence: 3), 1)
+        XCTAssertEqual(LAAChatEventReplay.splitIndex(in: events, firstLiveSequence: 5), 3)
+
+        XCTAssertEqual(LAAChatEventReplay.resolvedRunningAfterReplay(snapshotRunning: false, phase: .running, settledIdleInReplay: false), false)
+        XCTAssertEqual(LAAChatEventReplay.resolvedRunningAfterReplay(snapshotRunning: false, phase: .transitional, settledIdleInReplay: false), false)
+        XCTAssertEqual(LAAChatEventReplay.resolvedRunningAfterReplay(snapshotRunning: false, phase: .idle, settledIdleInReplay: true), false)
+        XCTAssertEqual(LAAChatEventReplay.resolvedRunningAfterReplay(snapshotRunning: true, phase: .transitional, settledIdleInReplay: false), true)
+        XCTAssertEqual(LAAChatEventReplay.resolvedRunningAfterReplay(snapshotRunning: true, phase: .idle, settledIdleInReplay: false), true)
+        XCTAssertNil(LAAChatEventReplay.resolvedRunningAfterReplay(snapshotRunning: true, phase: .idle, settledIdleInReplay: true))
+        XCTAssertEqual(LAAChatEventReplay.resolvedRunningAfterReplay(snapshotRunning: nil, phase: .transitional, settledIdleInReplay: false), false)
+        XCTAssertNil(LAAChatEventReplay.resolvedRunningAfterReplay(snapshotRunning: nil, phase: .running, settledIdleInReplay: false))
+        XCTAssertNil(LAAChatEventReplay.resolvedRunningAfterReplay(snapshotRunning: false, phase: .unsupported, settledIdleInReplay: false))
+    }
+
+    func testReconnectReplayAppliesAuthoritativeIdleAndPreservesNewerLiveTurn() async throws {
+        struct UnexpectedFallback: Error {}
+        func runScenario(
+            _ name: String,
+            seedThinking: Bool = false,
+            drive: @MainActor (LaneR1Socket, [String: Any]) async throws -> Void,
+            verify: @MainActor (AppState) async throws -> Void
+        ) async throws {
+            let (old, first) = try await connect()
+            try await attach(old, first)
+            var sawFirst = false
+            old.onEvent = { if case .messageDelta = $0 { sawFirst = true } }
+            try first.event(frame("message.delta", at: 1, text: "1"))
+            try await wait { sawFirst }
+            first.drop()
+            try await wait { !old.isConnected }
+
+            let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+            let profile = "laa-monet"
+            let defaults = makeScratchDefaults("LAAChatConnectionTests-replay-\(name)")
+            let freshTransport = LaneR1Transport()
+            var ops = ChatResumeLifecycleOperations()
+            ops.mintTicket = { _ in "fresh-ticket" }
+            ops.makeTransport = { freshTransport }
+            ops.loadCatalog = { _, _ in [self.employeeRow(profile: profile)] }
+            ops.loadProfiles = {}
+            ops.loadBotRoster = {}
+            ops.refreshContext = { _, _ in }
+            ops.openSession = { _, _, _ in
+                XCTFail("Expected delta replay without fallback openSession in \(name)")
+                throw UnexpectedFallback()
+            }
+            let state = AppState(
+                defaults: defaults,
+                loadSavedConnection: false,
+                dashboardRegistry: .init(activeDashboardID: dashboard.id, dashboards: [dashboard]),
+                chatResumeLifecycleOperations: ops,
+                sessionPresentationCache: SessionPresentationCache(defaults: defaults)
+            )
+            defer {
+                state.client?.disconnect()
+                old.disconnect()
+                KeychainHelper.clearConnection(dashboardID: dashboard.id)
+                LAAGroupsStore.shared.turnAbandoned()
+            }
+            _ = state.handleScenePhase(.active)
+            state.deviceConditionsChanged(.init(pathSatisfied: true))
+            state.showLogin = false
+            state.setActiveProfileForTesting(profile)
+            state.profiles = [profile]
+            state.sessions = [employeeRow(profile: profile)]
+            state.connection = old.connection
+            state.client = old
+            state.activeSessionId = session
+            if seedThinking {
+                state.handleStreamEvent(.thinkingStatus(sessionId: session, text: "working"))
+            }
+
+            let reconnecting = Task { @MainActor in
+                await state.reconnectForRetry(purpose: .preserveCurrent)
+            }
+            try await self.wait { freshTransport.open != nil }
+            freshTransport.open?(freshTransport.socket)
+            try freshTransport.socket.event(["type": "gateway.ready", "payload": [
+                "replay_epoch": self.epoch,
+                "reasoning_delta_optin": false,
+            ]])
+            let activate = try await self.request("session.activate", freshTransport.socket)
+            try await drive(freshTransport.socket, activate)
+            await reconnecting.value
+            try await verify(state)
+        }
+
+        // 1. Pre-activation thinking.delta + authoritative idle snapshot settles idle and clears stale.
+        try await runScenario("pre-activation-thinking-idle", drive: { socket, activate in
+            try socket.reply(activate, ["session_id": session, "running": false])
+            let since = try await request("session.events.since", socket)
+            try socket.reply(since, [
+                "epoch": epoch, "latest_seq": 2, "truncated": false,
+                "events": [frame("thinking.delta", at: 2, text: "working")],
+            ])
+        }, verify: { state in
+            XCTAssertEqual(state.turnState, .idle)
+            XCTAssertNil(state.liveTurn.thinkingStatus)
+            XCTAssertFalse(state.turnStateIsStale)
+        })
+
+        // 2. Empty replay with pre-disconnect thinkingStatus + authoritative idle clears thinkingStatus.
+        try await runScenario("empty-replay-clears-thinking", seedThinking: true, drive: { socket, activate in
+            try socket.reply(activate, ["session_id": session, "running": false])
+            let since = try await request("session.events.since", socket)
+            try socket.reply(since, [
+                "epoch": epoch, "latest_seq": 1, "truncated": false,
+                "events": [],
+            ])
+        }, verify: { state in
+            XCTAssertEqual(state.turnState, .idle)
+            XCTAssertNil(state.liveTurn.thinkingStatus)
+            XCTAssertFalse(state.turnStateIsStale)
+        })
+
+        // 3. Replayed completion + trailing empty thinking clear stays idle, clears stale, and drains reply.
+        try await runScenario("completion-plus-empty-clear", drive: { socket, activate in
+            try socket.reply(activate, ["session_id": session, "running": false])
+            let since = try await request("session.events.since", socket)
+            try socket.reply(since, [
+                "epoch": epoch, "latest_seq": 4, "truncated": false,
+                "events": [
+                    frame("thinking.delta", at: 2, text: "working"),
+                    ["type": "message.complete", "session_id": session, "seq": 3,
+                     "payload": ["message_id": "m-rc", "content": "Hi"]],
+                    frame("thinking.delta", at: 4, text: ""),
+                ],
+            ])
+        }, verify: { state in
+            XCTAssertEqual(state.turnState, .idle)
+            XCTAssertNil(state.liveTurn.thinkingStatus)
+            XCTAssertFalse(state.turnStateIsStale)
+            try await wait { state.messages.contains { $0.id == "m-rc" && $0.content == "Hi" } }
+        })
+
+        // 4. Stale duplicate seq <= cursor arriving after activation must not push older replay past snapshot.
+        try await runScenario("stale-dup-after-activation", drive: { socket, activate in
+            try socket.reply(activate, ["session_id": session, "running": false])
+            let since = try await request("session.events.since", socket)
+            try socket.event(frame("message.delta", at: 1, text: "dup"))
+            try socket.reply(since, [
+                "epoch": epoch, "latest_seq": 2, "truncated": false,
+                "events": [frame("thinking.delta", at: 2, text: "old")],
+            ])
+        }, verify: { state in
+            XCTAssertEqual(state.turnState, .idle)
+            XCTAssertNil(state.liveTurn.thinkingStatus)
+            XCTAssertFalse(state.turnStateIsStale)
+        })
+
+        // 5. Newer live turn arriving immediately after activation(running: false) survives snapshot.
+        try await runScenario("newer-live-turn-wins", drive: { socket, activate in
+            try socket.reply(activate, ["session_id": session, "running": false])
+            try socket.event(frame("message.start", at: 3, text: ""))
+            let since = try await request("session.events.since", socket)
+            try socket.event(frame("thinking.delta", at: 4, text: "new turn"))
+            try socket.reply(since, [
+                "epoch": epoch, "latest_seq": 3, "truncated": false,
+                "events": [
+                    frame("thinking.delta", at: 2, text: "old"),
+                    frame("message.start", at: 3, text: ""),
+                ],
+            ])
+        }, verify: { state in
+            XCTAssertEqual(state.turnState, .running)
+            XCTAssertEqual(state.liveTurn.thinkingStatus, LAACopy.chatThinking)
+            XCTAssertFalse(state.turnStateIsStale)
+        })
+
+        // A new turn stamped after the snapshot may arrive before its RPC reply,
+        // or only through the subsequent replay batch. Neither can be erased.
+        for early in [true, false] {
+            try await runScenario("snapshot-race-\(early)", drive: { socket, activate in
+                let first = frame("message.start", at: 3, text: "")
+                if early { try socket.event(first) }
+                try socket.reply(activate, ["session_id": session, "running": false, "latest_seq": 2])
+                let since = try await request("session.events.since", socket)
+                try socket.reply(since, [
+                    "epoch": epoch, "latest_seq": 3, "truncated": false,
+                    "events": [frame("thinking.delta", at: 2, text: "old"), first],
+                ])
+            }, verify: { state in
+                XCTAssertEqual(state.turnState, .running)
+                XCTAssertNil(state.liveTurn.thinkingStatus)
+                XCTAssertFalse(state.turnStateIsStale)
+            })
+        }
+
+        // 6. Pre-activation terminal message.complete with activation(running: true) does not resurrect running.
+        try await runScenario("terminal-replay-beats-running-snapshot", drive: { socket, activate in
+            try socket.reply(activate, ["session_id": session, "running": true])
+            let since = try await request("session.events.since", socket)
+            try socket.reply(since, [
+                "epoch": epoch, "latest_seq": 2, "truncated": false,
+                "events": [[
+                    "type": "message.complete", "session_id": session, "seq": 2,
+                    "payload": ["message_id": "m-settled", "content": "Settled"],
+                ]],
+            ])
+        }, verify: { state in
+            XCTAssertEqual(state.turnState, .idle)
+            XCTAssertNil(state.liveTurn.thinkingStatus)
+            XCTAssertFalse(state.turnStateIsStale)
+            try await wait { state.messages.contains { $0.id == "m-settled" && $0.content == "Settled" } }
+        })
+
+        // 7. Live message.complete arriving after activation(running: true) settles idle.
+        try await runScenario("live-complete-after-running-snapshot", drive: { socket, activate in
+            try socket.reply(activate, ["session_id": session, "running": true])
+            let since = try await request("session.events.since", socket)
+            try socket.event([
+                "type": "message.complete", "session_id": session, "seq": 3,
+                "payload": ["message_id": "m-live-done", "content": "Live"],
+            ])
+            try socket.reply(since, [
+                "epoch": epoch, "latest_seq": 2, "truncated": false,
+                "events": [frame("message.delta", at: 2, text: "Li")],
+            ])
+        }, verify: { state in
+            XCTAssertEqual(state.turnState, .idle)
+            XCTAssertNil(state.liveTurn.thinkingStatus)
+            XCTAssertFalse(state.turnStateIsStale)
+            try await wait { state.messages.contains { $0.id == "m-live-done" && $0.content == "Live" } }
+        })
+    }
+
     func testReconnectMergesBufferedAndReplayedDeltasAndOpenRequestsOnce() async throws {
         for cut in 1...3 {
             let (old, first) = try await connect()

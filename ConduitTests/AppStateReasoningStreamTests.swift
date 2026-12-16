@@ -581,6 +581,241 @@ final class AppStateReasoningStreamTests: XCTestCase {
         XCTAssertEqual(state.messages.last?.content, "late thought")
     }
 
+    // MARK: - Scheduled completion alias & freshness guards
+
+    private func waitForCondition(_ condition: () -> Bool) async throws {
+        for _ in 0..<1_000 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        XCTFail("Timed out waiting for scheduled streaming completion")
+    }
+
+    func testScheduledStreamingCompletionFinalizesOnValidActiveAlias() async throws {
+        let state = makeAppState()
+        state.sessions = [
+            SessionSummary(
+                id: "stored-a",
+                alternateIds: ["rt-1"],
+                title: "stored-a",
+                model: "Hermes",
+                updatedLabel: "now",
+                profile: "default",
+                source: .chat,
+                isActive: false,
+                isArchived: false,
+                lineageRootId: nil
+            )
+        ]
+        state.activeSessionId = "stored-a"
+
+        state.handleStreamEvent(
+            .messageComplete(
+                sessionId: "rt-1",
+                messageId: "m-alias",
+                content: "Alias reply",
+                reasoning: nil
+            )
+        )
+        XCTAssertEqual(state.streamingText, "Alias reply")
+        try await waitForCondition {
+            state.messages.contains { $0.id == "m-alias" && $0.content == "Alias reply" }
+        }
+        XCTAssertEqual(state.streamingText, "")
+    }
+
+    func testScheduledStreamingCompletionFinalizesAcrossSameChatResumeAliasRotation() async throws {
+        let state = makeAppState()
+        installActiveSession(state, id: "stored-a")
+
+        state.handleStreamEvent(
+            .messageComplete(
+                sessionId: "stored-a",
+                messageId: "m-resume",
+                content: "Resume reply",
+                reasoning: nil
+            )
+        )
+        let applied = state.applyChatResume(
+            SessionResumeResult(
+                sessionId: "rt-2",
+                storedSessionId: "stored-a",
+                messages: [],
+                snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)])
+            )
+        )
+        XCTAssertTrue(applied)
+        XCTAssertEqual(state.activeSessionId, "rt-2")
+        try await waitForCondition {
+            state.messages.contains { $0.id == "m-resume" && $0.content == "Resume reply" }
+        }
+        XCTAssertEqual(state.streamingText, "")
+    }
+
+    func testScheduledStreamingCompletionFinalizesAcrossAuthoritativeRuntimeRebind() async throws {
+        let defaults = makeScratchDefaults("AppStateReasoningStreamTests-rebind")
+        let index = ConversationIdentityIndex()
+        index.recordAuthoritative(runtimeID: "rt-1", durableID: "stored-a", profile: "default", source: .resume)
+        index.recordAuthoritative(runtimeID: "rt-2", durableID: "stored-a", profile: "default", source: .resume)
+        let state = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            sessionPresentationCache: SessionPresentationCache(defaults: defaults),
+            conversationIdentityIndex: index
+        )
+        state.sessions = []
+        state.activeSessionId = "rt-1"
+
+        state.handleStreamEvent(
+            .messageComplete(
+                sessionId: "rt-1",
+                messageId: "m-rebind",
+                content: "Rebind reply",
+                reasoning: nil
+            )
+        )
+        state.activeSessionId = "rt-2"
+        try await waitForCondition {
+            state.messages.contains { $0.id == "m-rebind" && $0.content == "Rebind reply" }
+        }
+        XCTAssertEqual(state.streamingText, "")
+    }
+
+    #if LAA_BUILD
+    func testReplayCompactionPreservesForegroundDrainAndSuppressesRecoveredMaps() async throws {
+        for phase in [TurnState.running, .reconnecting] {
+            let state = makeAppState()
+            let sid = "compact-recovery"
+            installActiveSession(state, id: sid)
+            state.setTurnStateForTesting(phase)
+            let token = state.beginReconciliation()
+            LAAChatEventReplay.$isRecoveryDelivery.withValue(true) {
+                state.handleStreamEvent(.toolComplete(
+                    sessionId: sid, toolName: "conduit_maps",
+                    toolOutput: #"{"action":"navigate","status":"sent","prompt_id":"old-prompt"}"#,
+                    toolID: "replayed-tool"
+                ))
+                state.handleStreamEvent(.messageComplete(sessionId: sid, messageId: "before-compact",
+                                                        content: "Retained reply", reasoning: nil))
+                state.handleStreamEvent(.statusUpdate(sessionId: sid, kind: .compacted, text: nil))
+            }
+            XCTAssertTrue(state.transcriptFreshnessIsStale)
+            state.applyLAAReplayForegroundSnapshot(SessionRuntimeSnapshot(object: ["running": .bool(false)]), token: token)
+            XCTAssertTrue(state.settleReconciliationAndPublish(token))
+            XCTAssertEqual(state.turnState, .idle)
+            XCTAssertFalse(state.turnStateIsStale)
+            XCTAssertNil(state.mapsNavigateExpected)
+            try await waitForCondition { state.messages.contains { $0.id == "before-compact" } }
+            XCTAssertEqual(state.messages.filter { $0.id == "before-compact" }.count, 1)
+            XCTAssertTrue(state.messages.contains { $0.tool?.id == "replayed-tool" })
+        }
+    }
+    #endif
+
+    func testLaggingResumeKeepsCompletionFromConfirmedPreviousRuntimeWithoutCatalog() async throws {
+        let defaults = makeScratchDefaults("AppStateReasoningStreamTests-previousRuntime")
+        let index = ConversationIdentityIndex()
+        index.recordAuthoritative(runtimeID: "rt-old", durableID: "stored-a", profile: "default", source: .resume)
+        let state = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            sessionPresentationCache: SessionPresentationCache(defaults: defaults),
+            conversationIdentityIndex: index
+        )
+        state.sessions = []
+        state.activeSessionId = "rt-old"
+        state.handleStreamEvent(.messageComplete(sessionId: "rt-old", messageId: "m-old",
+                                                 content: "Prior reply", reasoning: nil))
+        XCTAssertTrue(state.applyChatResume(SessionResumeResult(
+            sessionId: "rt-new", storedSessionId: "stored-a", messages: [],
+            snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)])
+        )))
+        try await waitForCondition { state.messages.contains { $0.id == "m-old" } }
+        XCTAssertEqual(state.messages.filter { $0.id == "m-old" }.count, 1)
+    }
+
+    func testScheduledStreamingCompletionRejectsUnrelatedSessionReattributionProfileAndViewportChange() async throws {
+        func makeAliased() -> AppState {
+            let state = makeAppState()
+            state.sessions = [
+                SessionSummary(
+                    id: "stored-a",
+                    alternateIds: ["rt-1"],
+                    title: "stored-a",
+                    model: "Hermes",
+                    updatedLabel: "now",
+                    profile: "default",
+                    source: .chat,
+                    isActive: false,
+                    isArchived: false,
+                    lineageRootId: nil
+                )
+            ]
+            state.activeSessionId = "stored-a"
+            state.handleStreamEvent(
+                .messageComplete(
+                    sessionId: "rt-1",
+                    messageId: "m-drop",
+                    content: "No",
+                    reasoning: nil
+                )
+            )
+            return state
+        }
+
+        let switchedSession = makeAliased()
+        switchedSession.activeSessionId = "other-session"
+
+        let clearedSession = makeAliased()
+        clearedSession.activeSessionId = nil
+
+        let reattributed = makeAliased()
+        reattributed.sessions = [
+            SessionSummary(
+                id: "stored-a",
+                alternateIds: [],
+                title: "stored-a",
+                model: "Hermes",
+                updatedLabel: "now",
+                profile: "default",
+                source: .chat,
+                isActive: false,
+                isArchived: false,
+                lineageRootId: nil
+            ),
+            SessionSummary(
+                id: "stored-b",
+                alternateIds: ["rt-1"],
+                title: "stored-b",
+                model: "Hermes",
+                updatedLabel: "now",
+                profile: "default",
+                source: .chat,
+                isActive: false,
+                isArchived: false,
+                lineageRootId: nil
+            ),
+        ]
+
+        let switchedProfile = makeAliased()
+        switchedProfile.setActiveProfileForTesting("other-profile")
+
+        let replacedViewport = makeAliased()
+        _ = replacedViewport.beginExplicitChatViewportTransition()
+
+        try await Task.sleep(for: .milliseconds(400))
+
+        for (label, state) in [
+            ("switchedSession", switchedSession),
+            ("clearedSession", clearedSession),
+            ("reattributed", reattributed),
+            ("switchedProfile", switchedProfile),
+            ("replacedViewport", replacedViewport),
+        ] {
+            XCTAssertFalse(state.messages.contains { $0.id == "m-drop" }, label)
+        }
+    }
+
     func testCompletionReasoningTraceDoesNotDuplicateStreamedCard() {
         let state = makeAppState()
         installActiveSession(state, id: "stored-a")

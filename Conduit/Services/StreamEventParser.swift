@@ -24,6 +24,9 @@ enum StreamEventParser {
 
         #if LAA_BUILD
         case "thinking.delta":
+            // Empty text is the explicit clear frame for the live thinking
+            // indicator; preserve it so AppState can clear thinkingStatus
+            // without treating it as active work.
             let text = payload?["text"]?.stringValue ?? obj["text"]?.stringValue ?? ""
             return .thinkingStatus(sessionId: sessionId, text: text)
         #endif

@@ -12,6 +12,13 @@ struct LAAChatEventReplay {
         let sequence: Int
     }
 
+    enum TurnPhase: Equatable {
+        case transitional
+        case idle
+        case running
+        case unsupported
+    }
+
     var epoch: String? {
         didSet { if epoch != oldValue { sequences.removeAll() } }
     }
@@ -59,6 +66,39 @@ struct LAAChatEventReplay {
         guard let id = params["session_id"]?.stringValue, !id.isEmpty,
               let seq = params["seq"]?.intValue, seq > 0 else { return nil }
         return (id, seq)
+    }
+
+    /// Index of the first recovered frame received live after the activation
+    /// response (`firstLiveSequence`). Frames before this index apply before
+    /// the activation snapshot; frames at or after it are newer live edges.
+    static func splitIndex(in events: [[String: AnyCodable]], firstLiveSequence: Int?) -> Int {
+        guard let firstLiveSequence else { return events.endIndex }
+        return events.firstIndex {
+            guard let (_, seq) = identity($0) else { return false }
+            return seq >= firstLiveSequence
+        } ?? events.endIndex
+    }
+
+    /// Authoritative running state to apply after pre-activation replay frames
+    /// and before post-activation live frames:
+    /// - `false` is authoritative idle and clears stale pre-activation running state.
+    /// - `true` restores running unless pre-activation replay already settled idle
+    ///   (e.g. a terminal `message.complete` emitted right before `running` flipped false).
+    /// - `nil` only exits transitional states to idle.
+    static func resolvedRunningAfterReplay(
+        snapshotRunning: Bool?,
+        phase: TurnPhase,
+        settledIdleInReplay: Bool
+    ) -> Bool? {
+        guard phase != .unsupported else { return nil }
+        switch snapshotRunning {
+        case false:
+            return false
+        case true:
+            return settledIdleInReplay ? nil : true
+        case nil:
+            return phase == .transitional ? false : nil
+        }
     }
 }
 #endif

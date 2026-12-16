@@ -1513,6 +1513,9 @@ final class AppState: ObservableObject {
                 // Running again without a send: the same wait under the grace, else a new one.
                 LAAStaffThinking.shared.resumeWait(profile: conversationIdentityProfile)
             }
+            if turnState == .idle, liveTurn.thinkingStatus != nil {
+                liveTurn.thinkingStatus = nil
+            }
             // An idle employee chat past the display cap sheds its oldest
             // turns, after the transition's own updates settle.
             if turnState == .idle, heldTranscriptRowCap != nil {
@@ -6594,6 +6597,9 @@ final class AppState: ObservableObject {
         let streamTextAtBoundary: String?
         let streamSessionIDAtBoundary: String?
         var bufferedEvents: [StreamEvent] = []
+        // Task-local delivery provenance ends when dispatch returns. The
+        // deferred card still needs it at drain, including after delta dedup.
+        var recoveredMapsCalls: Set<String> = []
 
         init(
             token: UUID,
@@ -6627,6 +6633,7 @@ final class AppState: ObservableObject {
     }
 
     private struct PendingStreamingCompletion {
+        let id = UUID()
         let sessionId: String
         let messageId: String?
         let finalContent: String
@@ -6635,6 +6642,10 @@ final class AppState: ObservableObject {
         /// already (`message.complete`'s `response_previewed` /
         /// `response_reused`); the completion settles onto it.
         let shownRowID: String?
+        /// Active session IDs confirmed as aliases of `sessionId` when the
+        /// completion was scheduled during reconciliation or kept across a
+        /// same-chat resume before the catalog refreshes.
+        var confirmedActiveAliases: Set<String> = []
 #if LAA_BUILD
         /// Live group speaker/source/owner-note attribution captured at completion.
         var laaAttribution: LAAGroupsStore.LiveTurnAttribution = .none
@@ -18455,6 +18466,7 @@ final class AppState: ObservableObject {
     func beginReconciliation() -> UUID {
         let token = UUID()
         let bufferedEvents = reconciliation?.bufferedEvents ?? []
+        let recoveredMapsCalls = reconciliation?.recoveredMapsCalls ?? []
         let streamTextAtBoundary: String?
         let streamSessionIDAtBoundary: String?
         if let existingReconciliation = reconciliation {
@@ -18473,6 +18485,7 @@ final class AppState: ObservableObject {
             streamSessionIDAtBoundary: streamSessionIDAtBoundary,
             bufferedEvents: bufferedEvents
         )
+        reconciliation?.recoveredMapsCalls = recoveredMapsCalls
         refreshActiveChatScrollSessionIdentity(isReconciling: true)
         return token
     }
@@ -18717,6 +18730,7 @@ final class AppState: ObservableObject {
             streamSessionIDAtBoundary: priorReconciliation?.streamSessionIDAtBoundary,
             bufferedEvents: bufferedEvents
         )
+        reconciliation?.recoveredMapsCalls = priorReconciliation?.recoveredMapsCalls ?? []
         // Any previously held durable anchors belong to a different reconcile
         // transaction; they are re-adopted below only from a transcript this
         // reconcile actually validated and accepted. A rejected identity
@@ -19959,8 +19973,10 @@ final class AppState: ObservableObject {
             messages: messages
         )
         let pendingForSameChat: PendingStreamingCompletion? = {
-            guard isSameChat, let pending = pendingStreamingCompletion,
-                  resumedIDs.contains(pending.sessionId) else { return nil }
+            guard isSameChat, let pending = pendingStreamingCompletion else { return nil }
+            let knownIDs = chatOwnSessionIDs(for: pending.sessionId)
+                .union(pending.confirmedActiveAliases).union([pending.sessionId])
+            guard !knownIDs.isDisjoint(with: resumedIDs) else { return nil }
             let trimmedID = pending.messageId?.trimmingCharacters(in: .whitespacesAndNewlines)
             let pendingNotice = MessageNormalizer.systemNoticeText(fromText: pending.finalContent)
             let pendingContent = pendingNotice ?? pending.finalContent
@@ -19983,6 +19999,7 @@ final class AppState: ObservableObject {
                 }
             }
             _ = pendingForSameChat
+            pendingStreamingCompletion?.confirmedActiveAliases.insert(result.sessionId)
         } else {
             if isSameChat,
                let recent = recentCompletedReply,
@@ -21250,18 +21267,34 @@ final class AppState: ObservableObject {
                let cursor = previousClient.laaReplayCursor(for: sessionID) {
                 let viewport = chatViewportTransitionGeneration
                 let storedID = durableComposerSessionID(for: sessionID)
-                let restored = await client.laaReplaySession(sessionID, from: cursor, storedID: storedID,
-                    profile: conversationIdentityProfile) {
-                    self.client === client && self.activeSessionId == sessionID
-                        && self.chatViewportTransitionGeneration == viewport && !Task.isCancelled
-                }
+                let evidenceBeforeReplay = turnLifecycleEvidence.revision
+                var appliedReplaySnapshot = false
+                let restored = await client.laaReplaySession(
+                    sessionID,
+                    from: cursor,
+                    storedID: storedID,
+                    profile: conversationIdentityProfile,
+                    isCurrent: {
+                        self.transportAttemptIsCurrent(attemptGeneration)
+                            && self.client === client
+                            && self.activeSessionId == sessionID
+                            && self.chatViewportTransitionGeneration == viewport
+                            && !Task.isCancelled
+                    },
+                    onSnapshot: { snapshot in
+                        guard refreshTransportContinuation(),
+                              self.client === client,
+                              self.activeSessionId == sessionID,
+                              self.chatViewportTransitionGeneration == viewport else { return }
+                        let settledIdle = self.turnLifecycleEvidence.revision != evidenceBeforeReplay
+                            && !self.turnLifecycleEvidence.running
+                        self.applyLAAReplaySnapshot(snapshot, settledIdleInReplay: settledIdle)
+                        appliedReplaySnapshot = true
+                    }
+                )
                 guard refreshTransportContinuation(), self.client === client,
                       chatViewportTransitionGeneration == viewport else { return }
-                if let restored {
-                    if turnState == .reconnecting || turnState == .synchronizing {
-                        setRunning(restored.running == true)
-                        turnStateIsStale = false
-                    }
+                if restored != nil, appliedReplaySnapshot {
                     owedPostConnectBootstrap = nil
                     laaSchedulePostConnectReads(using: client)
                     schedulePendingComposerSendCheck()
@@ -22355,29 +22388,39 @@ final class AppState: ObservableObject {
                let cursor = client.laaReplayCursor(for: requestedSessionID) {
                 let viewport = chatViewportTransitionGeneration
                 let storedID = durableComposerSessionID(for: requestedSessionID)
+                var appliedReplaySnapshot = false
                 let restored = await client.laaReplaySession(
                     requestedSessionID,
                     from: cursor,
                     storedID: storedID,
-                    profile: conversationIdentityProfile
-                ) {
-                    self.client === client
-                        && self.activeSessionId == requestedSessionID
-                        && self.chatViewportTransitionGeneration == viewport
-                        && self.foregroundRefreshOwnsReconciliation(token)
-                        && !Task.isCancelled
-                }
+                    profile: conversationIdentityProfile,
+                    isCurrent: {
+                        self.client === client
+                            && self.activeSessionId == requestedSessionID
+                            && self.chatViewportTransitionGeneration == viewport
+                            && self.foregroundRefreshOwnsReconciliation(token)
+                            && self.automaticChatResumeWorkIsCurrent(automaticWorkToken)
+                            && !Task.isCancelled
+                    },
+                    onSnapshot: { snapshot in
+                        guard self.client === client,
+                              self.activeSessionId == requestedSessionID,
+                              self.chatViewportTransitionGeneration == viewport,
+                              self.foregroundRefreshOwnsReconciliation(token),
+                              self.automaticChatResumeWorkIsCurrent(automaticWorkToken) else { return }
+                        self.applyLAAReplayForegroundSnapshot(snapshot, token: token)
+                        appliedReplaySnapshot = true
+                    }
+                )
                 guard foregroundRefreshOwnsReconciliation(token),
                       automaticChatResumeWorkIsCurrent(automaticWorkToken) else {
                     settleReconciliation(token)
                     return
                 }
-                if let restored {
+                if restored != nil, appliedReplaySnapshot {
                     lifecycleLog.notice(
                         "Foreground refresh: probe=absent → incremental delta replay succeeded"
                     )
-                    setRunning(restored.running == true)
-                    turnStateIsStale = false
                     settleForegroundBoundary(token, automaticWorkToken: automaticWorkToken)
                     return
                 }
@@ -22400,29 +22443,39 @@ final class AppState: ObservableObject {
                let cursor = client.laaReplayCursor(for: requestedSessionID) {
                 let viewport = chatViewportTransitionGeneration
                 let storedID = durableComposerSessionID(for: requestedSessionID)
+                var appliedReplaySnapshot = false
                 let restored = await client.laaReplaySession(
                     requestedSessionID,
                     from: cursor,
                     storedID: storedID,
-                    profile: conversationIdentityProfile
-                ) {
-                    self.client === client
-                        && self.activeSessionId == requestedSessionID
-                        && self.chatViewportTransitionGeneration == viewport
-                        && self.foregroundRefreshOwnsReconciliation(token)
-                        && !Task.isCancelled
-                }
+                    profile: conversationIdentityProfile,
+                    isCurrent: {
+                        self.client === client
+                            && self.activeSessionId == requestedSessionID
+                            && self.chatViewportTransitionGeneration == viewport
+                            && self.foregroundRefreshOwnsReconciliation(token)
+                            && self.automaticChatResumeWorkIsCurrent(automaticWorkToken)
+                            && !Task.isCancelled
+                    },
+                    onSnapshot: { snapshot in
+                        guard self.client === client,
+                              self.activeSessionId == requestedSessionID,
+                              self.chatViewportTransitionGeneration == viewport,
+                              self.foregroundRefreshOwnsReconciliation(token),
+                              self.automaticChatResumeWorkIsCurrent(automaticWorkToken) else { return }
+                        self.applyLAAReplayForegroundSnapshot(snapshot, token: token)
+                        appliedReplaySnapshot = true
+                    }
+                )
                 guard foregroundRefreshOwnsReconciliation(token),
                       automaticChatResumeWorkIsCurrent(automaticWorkToken) else {
                     settleReconciliation(token)
                     return
                 }
-                if let restored {
+                if restored != nil, appliedReplaySnapshot {
                     lifecycleLog.notice(
                         "Foreground refresh: probe=unavailable → incremental delta replay succeeded"
                     )
-                    setRunning(restored.running == true)
-                    turnStateIsStale = false
                     settleForegroundBoundary(token, automaticWorkToken: automaticWorkToken)
                     return
                 }
@@ -22590,6 +22643,48 @@ final class AppState: ObservableObject {
         bufferedEvents.forEach { applyStreamEvent($0) }
         _ = settleReconciliationAndPublish(token, automaticWorkToken: automaticWorkToken)
     }
+
+    #if LAA_BUILD
+    func applyLAAReplayForegroundSnapshot(
+        _ snapshot: SessionRuntimeSnapshot,
+        token: UUID
+    ) {
+        guard token == reconciliationToken, reconciliation?.token == token else { return }
+        let evidenceBefore = turnLifecycleEvidence.revision
+        if var current = reconciliation, current.token == token,
+           !current.bufferedEvents.isEmpty {
+            let buffered = current.bufferedEvents
+            current.bufferedEvents = []
+            reconciliation = current
+            buffered.forEach { applyStreamEvent($0) }
+        }
+        let settledIdle = turnLifecycleEvidence.revision != evidenceBefore
+            && !turnLifecycleEvidence.running
+        applyLAAReplaySnapshot(snapshot, settledIdleInReplay: settledIdle)
+    }
+
+    private func applyLAAReplaySnapshot(
+        _ snapshot: SessionRuntimeSnapshot,
+        settledIdleInReplay: Bool
+    ) {
+        let phase: LAAChatEventReplay.TurnPhase
+        switch turnState {
+        case .reconnecting, .synchronizing: phase = .transitional
+        case .idle: phase = .idle
+        case .running: phase = .running
+        case .unsupportedGateway: phase = .unsupported
+        }
+        guard phase != .unsupported else { return }
+        if let nextRunning = LAAChatEventReplay.resolvedRunningAfterReplay(
+            snapshotRunning: snapshot.running,
+            phase: phase,
+            settledIdleInReplay: settledIdleInReplay
+        ) {
+            setRunning(nextRunning)
+        }
+        turnStateIsStale = false
+    }
+    #endif
 
     /// Adopts an authoritative idle observation: the registry says this
     /// runtime is idle, so a transitional state (.synchronizing /
@@ -36914,7 +37009,9 @@ final class AppState: ObservableObject {
             sessionId = id; statusUpdateOnly = false
         case .toolStart(let id, _, _, _), .toolComplete(let id, _, _, _):
             sessionId = id; statusUpdateOnly = false
-        case .thinkingStatus(let id, _), .clarify(let id, _), .approval(let id, _), .inputPrompt(let id, _):
+        case .thinkingStatus(let id, let text) where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            sessionId = id; statusUpdateOnly = false
+        case .clarify(let id, _), .approval(let id, _), .inputPrompt(let id, _):
             sessionId = id; statusUpdateOnly = false
         #if LAA_BUILD
         case .laaGroupSpeaker(let id, _, _, _):
@@ -37100,6 +37197,30 @@ final class AppState: ObservableObject {
         // authoritatively.
         guard composerSessionIDsAreEquivalent(sessionId, activeSessionId) else { return }
         invalidatePersistedHistoryInvariants()
+        #if LAA_BUILD
+        if LAAChatEventReplay.isRecoveryDelivery {
+            // This is an incremental replay, not a pre-rewrite history fetch.
+            // Do not discard admitted frames, cancel its snapshot or start a
+            // competing resume mid-batch. Its synchronous drain owns liveness.
+            transcriptFreshnessIsStale = true
+            let token = reconciliationToken
+            let epoch = activeClientEpoch
+            let viewport = chatViewportTransitionGeneration
+            let profile = activeProfile
+            LAAChatEventReplay.$isRecoveryDelivery.withValue(false) {
+                Task { @MainActor [weak self] in
+                    guard let self, self.reconciliationToken == token, self.reconciliation == nil,
+                          self.activeClientEpoch == epoch, self.chatViewportTransitionGeneration == viewport,
+                          self.activeProfile == profile, self.transcriptFreshnessIsStale,
+                          self.turnState == .idle, self.locallyOwnedInFlightTurn == nil,
+                          self.pendingStreamingCompletion == nil, self.isConnected,
+                          self.composerSessionIDsAreEquivalent(sessionId, self.activeSessionId) else { return }
+                    await self.syncSession()
+                }
+            }
+            return
+        }
+        #endif
         // A live turn owns the transcript: never replace it underneath the
         // turn. Freshness-stale routes the post-turn authoritative path here.
         if turnState == .running || locallyOwnedInFlightTurn != nil {
@@ -37146,6 +37267,14 @@ final class AppState: ObservableObject {
             heldSideAgentCompletions.append(event)
             return true
         }
+        #if LAA_BUILD
+        if LAAChatEventReplay.isRecoveryDelivery,
+           case .toolComplete(_, let name, _, let rawID) = event,
+           name.lowercased() == "conduit_maps",
+           let id = rawID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+            reconciliation.recoveredMapsCalls.insert(id)
+        }
+        #endif
         reconciliation.bufferedEvents.append(event)
         self.reconciliation = reconciliation
         return true
@@ -37441,13 +37570,20 @@ final class AppState: ObservableObject {
             appendReasoning(text)
             setRunning(true)
 
+        #if LAA_BUILD
+        case .thinkingStatus(_, let text):
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if liveTurn.thinkingStatus != nil { liveTurn.thinkingStatus = nil }
+            } else {
+                finalizePendingStreamingCompletion()
+                LAAGroupsStore.shared.promotePendingIfNeeded(sessionID: streamSessionId)
+                if liveTurn.thinkingStatus == nil { liveTurn.thinkingStatus = LAACopy.chatThinking }
+                setRunning(true)
+            }
+        #else
         case .thinkingStatus:
-            #if LAA_BUILD
-            finalizePendingStreamingCompletion()
-            LAAGroupsStore.shared.promotePendingIfNeeded(sessionID: streamSessionId)
-            if liveTurn.thinkingStatus == nil { liveTurn.thinkingStatus = LAACopy.chatThinking }
-            setRunning(true)
-            #endif
+            break
+        #endif
 
         case .messageComplete(_, let messageId, let content, let reasoning, let alreadyShown):
             scheduleStreamingCompletion(
@@ -37620,7 +37756,10 @@ final class AppState: ObservableObject {
             // Only a result seen for the first time: a replay after a
             // reconnect finds its card already complete.
             #if LAA_BUILD
-            let allowsMapsSideEffect = !LAAChatEventReplay.isRecoveryDelivery
+            let recovered = eventToolID.map { id in
+                reconciliation?.recoveredMapsCalls.contains(id.trimmingCharacters(in: .whitespacesAndNewlines)) == true
+            } ?? false
+            let allowsMapsSideEffect = !LAAChatEventReplay.isRecoveryDelivery && !recovered
             #else
             let allowsMapsSideEffect = true
             #endif
@@ -38956,6 +39095,7 @@ final class AppState: ObservableObject {
             recordLocalOrderingDebtForSettledTurn()
             locallyOwnedInFlightTurn = nil
             #if LAA_BUILD
+            if liveTurn.thinkingStatus != nil { liveTurn.thinkingStatus = nil }
             if pendingStreamingCompletion == nil {
                 LAAGroupsStore.shared.turnAbandoned()
             }
@@ -41384,16 +41524,28 @@ final class AppState: ObservableObject {
             laaMarkTurnVisible(sessionId)
 #endif
         }
-        pendingStreamingCompletion = PendingStreamingCompletion(
+        var confirmedActiveAliases: Set<String> = []
+        if let activeSessionId,
+           let reconciliation,
+           reconciliation.acceptedSessionIDs.contains(activeSessionId),
+           reconciliation.acceptedSessionIDs.contains(sessionId) {
+            confirmedActiveAliases.insert(activeSessionId)
+        }
+        var pending = PendingStreamingCompletion(
             sessionId: sessionId,
             messageId: messageId,
             finalContent: finalContent,
             reasoning: reasoning,
-            shownRowID: shownRowID
+            shownRowID: shownRowID,
+            confirmedActiveAliases: confirmedActiveAliases
         )
 #if LAA_BUILD
-        pendingStreamingCompletion?.laaAttribution = LAAGroupsStore.shared.liveAttribution
+        pending.laaAttribution = LAAGroupsStore.shared.liveAttribution
 #endif
+        let completionID = pending.id
+        let profile = activeProfile
+        let viewportGeneration = chatViewportTransitionGeneration
+        pendingStreamingCompletion = pending
         // The gateway turn is complete immediately; only its final visual tail
         // remains buffered. This keeps Send/Stop/Steer state truthful.
         setRunning(false)
@@ -41414,9 +41566,25 @@ final class AppState: ObservableObject {
             }
             guard !Task.isCancelled,
                   let self,
-                  self.activeSessionId == sessionId else { return }
+                  let pending = self.pendingStreamingCompletion,
+                  pending.id == completionID,
+                  self.activeProfile == profile,
+                  self.chatViewportTransitionGeneration == viewportGeneration,
+                  self.scheduledStreamingCompletionBelongsToActiveSession(pending) else { return }
             self.finalizePendingStreamingCompletion(cancelResponseHapticConclusion: false)
         }
+    }
+
+    private func scheduledStreamingCompletionBelongsToActiveSession(
+        _ pending: PendingStreamingCompletion
+    ) -> Bool {
+        guard !pending.sessionId.isEmpty,
+              let activeSessionId,
+              !activeSessionId.isEmpty else { return false }
+        if eventBelongsToActiveSession(pending.sessionId) { return true }
+        if pending.confirmedActiveAliases.contains(activeSessionId) { return true }
+        return !chatOwnSessionIDs(for: activeSessionId)
+            .isDisjoint(with: chatOwnSessionIDs(for: pending.sessionId))
     }
 
     private func finalizePendingStreamingCompletion(

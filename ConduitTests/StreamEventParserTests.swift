@@ -102,6 +102,48 @@ final class StreamEventParserTests: XCTestCase {
         XCTAssertNil(event)
     }
 
+    // MARK: - thinking.delta
+
+    #if LAA_BUILD
+    func testThinkingDeltaParsesNonEmptyAndPreservesEmptyClearFrame() {
+        let active = parse(#"""
+        {"type": "thinking.delta", "session_id": "s1", "payload": {"text": "working"}}
+        """#)
+        guard case .thinkingStatus(let activeSession, let activeText) = active else {
+            return XCTFail("Expected thinkingStatus, got \(String(describing: active))")
+        }
+        XCTAssertEqual(activeSession, "s1")
+        XCTAssertEqual(activeText, "working")
+
+        for (label, json, expected) in [
+            ("payload empty", #"{"type": "thinking.delta", "session_id": "s1", "payload": {"text": ""}}"#, ""),
+            ("payload empty overrides top-level", #"{"type": "thinking.delta", "session_id": "s1", "text": "stale", "payload": {"text": ""}}"#, ""),
+            ("top-level empty", #"{"type": "thinking.delta", "session_id": "s1", "text": ""}"#, ""),
+            ("whitespace", #"{"type": "thinking.delta", "session_id": "s1", "payload": {"text": "  \n"}}"#, "  \n"),
+            ("missing text", #"{"type": "thinking.delta", "session_id": "s1", "payload": {}}"#, ""),
+        ] {
+            let event = parse(json)
+            guard case .thinkingStatus(let sessionId, let text) = event else {
+                XCTFail("Expected thinkingStatus for \(label), got \(String(describing: event))")
+                continue
+            }
+            XCTAssertEqual(sessionId, "s1", label)
+            XCTAssertEqual(text, expected, label)
+        }
+    }
+    #else
+    func testThinkingDeltaRemainsUnparsedOutsideLAABuild() {
+        for json in [
+            #"{"type": "thinking.delta", "session_id": "s1", "payload": {"text": "working"}}"#,
+            #"{"type": "thinking.delta", "session_id": "s1", "payload": {"text": ""}}"#,
+        ] {
+            if case .unparsed = parse(json) {} else {
+                XCTFail("Expected thinking.delta to remain unparsed without LAA_BUILD: \(json)")
+            }
+        }
+    }
+    #endif
+
     // MARK: - message.complete
 
     func testMessageCompleteWithAllFields() {

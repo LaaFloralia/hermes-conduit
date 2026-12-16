@@ -1264,6 +1264,11 @@ final class HermesClient: ObservableObject {
     private var laaHasClientTurnID = false
     private struct LAAReplayFlight {
         let sessionID: String
+        let cursorSequence: Int
+        var awaitingActivationID = false
+        var activationRequestID: Int?
+        var activationCompleted = false
+        var postActivationFirstSequence: Int?
         var events: [[String: AnyCodable]] = []
         var requests: [(JsonRpcID, String, [String: AnyCodable])] = []
     }
@@ -1795,6 +1800,11 @@ final class HermesClient: ObservableObject {
             }
             logger.notice("Received RPC response id \(id)")
             pending.timer?.invalidate()
+            #if LAA_BUILD
+            if laaReplayFlight?.activationRequestID == id, json.error == nil {
+                laaReplayFlight?.activationCompleted = true
+            }
+            #endif
             if let error = json.error {
                 pending.continuation.resume(throwing: error)
             } else {
@@ -1806,9 +1816,13 @@ final class HermesClient: ObservableObject {
         // Handle stream event notification
         if json.method == "event", let eventObject = json.params?.objectValue {
             #if LAA_BUILD
-            if let sessionID = laaReplayFlight?.sessionID,
-               eventObject["session_id"]?.stringValue == sessionID,
-               LAAChatEventReplay.identity(eventObject) != nil {
+            if let flight = laaReplayFlight,
+               let (eventSessionID, seq) = LAAChatEventReplay.identity(eventObject),
+               eventSessionID == flight.sessionID {
+                if flight.activationCompleted, seq > flight.cursorSequence,
+                   flight.postActivationFirstSequence.map({ seq < $0 }) ?? true {
+                    laaReplayFlight?.postActivationFirstSequence = seq
+                }
                 laaReplayFlight?.events.append(eventObject)
                 return
             }
@@ -2201,6 +2215,12 @@ final class HermesClient: ObservableObject {
         }
 
         let id = incrementRequestId()
+        #if LAA_BUILD
+        if laaReplayFlight?.awaitingActivationID == true {
+            laaReplayFlight?.awaitingActivationID = false
+            laaReplayFlight?.activationRequestID = id
+        }
+        #endif
         let scopedParams = scoped ? scopeParams(params) : (params?.isEmpty == false ? params : nil)
         let encodedParams = scopedParams?.mapValues { AnyCodable.from($0) }
 
@@ -3632,11 +3652,13 @@ final class HermesClient: ObservableObject {
     /// merged with the replay batch before using the normal dispatch path.
     func laaReplaySession(
         _ sessionID: String, from cursor: LAAChatEventReplay.Cursor,
-        storedID: String?, profile: String?, isCurrent: () -> Bool
+        storedID: String?, profile: String?,
+        isCurrent: () -> Bool,
+        onSnapshot: ((SessionRuntimeSnapshot) -> Void)? = nil
     ) async -> SessionRuntimeSnapshot? {
         guard laaReplay.epoch == nil || laaReplay.epoch == cursor.epoch,
               laaReplayFlight == nil, isCurrent() else { return nil }
-        laaReplayFlight = LAAReplayFlight(sessionID: sessionID)
+        laaReplayFlight = LAAReplayFlight(sessionID: sessionID, cursorSequence: cursor.sequence)
         defer {
             // A fallback resume restores the durable prefix and open
             // requests. Don't silently lose any already delivered live
@@ -3663,6 +3685,7 @@ final class HermesClient: ObservableObject {
                 target["include_reasoning_deltas"] = true
             }
             let attachMethod = optsIn ? "session.resume" : "session.activate"
+            laaReplayFlight?.awaitingActivationID = true
             guard let activation = try await rpc(attachMethod, params: target, timeout: 4).objectValue,
                   activation["session_id"]?.stringValue == sessionID, isCurrent() else { return nil }
             let result = try await rpc("session.events.since", params: [
@@ -3670,11 +3693,26 @@ final class HermesClient: ObservableObject {
             ], timeout: 4)
             guard isCurrent(), let flight = laaReplayFlight, let payload = result.objectValue else { return nil }
             if laaReplay.epoch == nil { laaReplay.epoch = payload["epoch"]?.stringValue }
+            // Prefer the snapshot's event boundary, not arrival order. A live event
+            // can beat the activation reply or appear only in the replay batch.
+            let firstAfterSnapshot: Int?
+            if let boundary = activation["latest_seq"] {
+                guard let sequence = boundary.intValue, sequence >= cursor.sequence,
+                      sequence < Int.max, let latest = payload["latest_seq"]?.intValue,
+                      sequence <= latest else { return nil }
+                firstAfterSnapshot = sequence + 1
+            } else {
+                firstAfterSnapshot = flight.postActivationFirstSequence
+            }
             guard let events = laaReplay.recover(sessionID: sessionID, cursor: cursor, result: payload,
                                                  buffered: flight.events) else { return nil }
             laaReplayFlight = nil
             laaNoteAttached(sessionID, storedID: activation["stored_session_id"]?.stringValue ?? storedID, profile: profile)
-            laaDispatchRecoveryEvents(events)
+            let snapshot = resumeResult(from: activation, sessionId: sessionID).snapshot
+            let split = LAAChatEventReplay.splitIndex(in: events, firstLiveSequence: firstAfterSnapshot)
+            if split > 0 { laaDispatchRecoveryEvents(Array(events[..<split])) }
+            onSnapshot?(snapshot)
+            if split < events.endIndex { laaDispatchRecoveryEvents(Array(events[split...])) }
 
             var seen = Set(events.compactMap { object in
                 object["type"]?.stringValue == "request.cancel" ? object["payload"]?.objectValue?["id"]?.stringValue : nil
@@ -3689,7 +3727,7 @@ final class HermesClient: ObservableObject {
                 guard case .string(let idString) = id, seen.insert(idString).inserted else { continue }
                 handleServerRequest(id: id, method: method, params: params)
             }
-            return resumeResult(from: activation, sessionId: sessionID).snapshot
+            return snapshot
         } catch {
             return nil
         }
