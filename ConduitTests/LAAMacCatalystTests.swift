@@ -1,4 +1,5 @@
 #if LAA_BUILD && targetEnvironment(macCatalyst)
+import Combine
 import Foundation
 import SwiftUI
 import XCTest
@@ -787,6 +788,75 @@ final class LAAMacCatalystTests: XCTestCase {
 
         center.post(name: Notification.Name("NSWindowWillCloseNotification"), object: settingsWindow)
         XCTAssertFalse(activity.isOnScreen, "NSWindowWillClose excludes the closing window before AppKit removes it")
+    }
+
+    func testWindowlessStartupDiffersFromUnavailableAppKit() {
+        let center = NotificationCenter()
+        var snapshot: LAAMacAppKitSnapshot?
+        let activity = LAAAppActivity(notificationCenter: center, initialActive: true) { snapshot }
+        XCTAssertTrue(activity.isOnScreen, "No AppKit data preserves the UIKit fallback")
+        snapshot = LAAMacAppKitSnapshot(isActive: true, isHidden: false, windows: [])
+        center.post(name: Notification.Name("NSApplicationDidFinishLaunchingNotification"), object: nil)
+        XCTAssertFalse(activity.isOnScreen, "Do not poll before the first content window appears")
+        snapshot = nil
+        activity.syncFromAppKit()
+        XCTAssertFalse(activity.isOnScreen, "A failed read preserves the last known visibility")
+    }
+
+    func testLastContentWindowClosePausesReadsUntilVisibleWindowReturns() {
+        let center = NotificationCenter()
+        let main = NSObject()
+        let helper = NSObject()
+        let content = LAAMacWindowSnapshot(
+            id: ObjectIdentifier(main), isVisible: true, isMiniaturized: false,
+            isOcclusionVisible: true, isContentWindow: true
+        )
+        let panel = LAAMacWindowSnapshot(
+            id: ObjectIdentifier(helper), isVisible: true, isMiniaturized: false,
+            isOcclusionVisible: true, isContentWindow: false
+        )
+        var windows = [content, panel]
+        let activity = LAAAppActivity(notificationCenter: center, initialActive: true) {
+            LAAMacAppKitSnapshot(isActive: true, isHidden: false, windows: windows)
+        }
+        XCTAssertTrue(activity.isVisibleActive)
+        center.post(name: Notification.Name("NSWindowWillCloseNotification"), object: main)
+        XCTAssertFalse(activity.isOnScreen, "The closing window may still be in NSApp.windows")
+        XCTAssertFalse(activity.isVisibleActive)
+
+        windows = [panel]
+        center.post(name: Notification.Name("NSApplicationDidResignActiveNotification"), object: nil)
+        XCTAssertFalse(activity.isOnScreen, "Helper windows cannot keep polling alive")
+        windows = []
+        center.post(name: UIScene.didActivateNotification, object: nil)
+        XCTAssertFalse(activity.isVisibleActive)
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .active, isOnScreen: activity.isOnScreen, desktop: true))
+
+        windows = [content]
+        center.post(name: UIWindow.didBecomeVisibleNotification, object: nil)
+        XCTAssertTrue(activity.isOnScreen)
+        XCTAssertTrue(activity.isVisibleActive)
+    }
+
+    func testUnhideWithoutContentDoesNotPublishSpuriousResume() {
+        let center = NotificationCenter()
+        let window = NSObject()
+        var windows = [LAAMacWindowSnapshot(
+            id: ObjectIdentifier(window), isVisible: true, isMiniaturized: false,
+            isOcclusionVisible: true, isContentWindow: true
+        )]
+        let activity = LAAAppActivity(notificationCenter: center, initialActive: true) {
+            LAAMacAppKitSnapshot(isActive: true, isHidden: false, windows: windows)
+        }
+        center.post(name: Notification.Name("NSApplicationDidHideNotification"), object: nil)
+        windows = []
+        var visibility: [Bool] = []
+        let observation = activity.$state.map(\.isOnScreen).removeDuplicates().sink { visibility.append($0) }
+        defer { observation.cancel() }
+        center.post(name: Notification.Name("NSApplicationDidUnhideNotification"), object: nil)
+        center.post(name: Notification.Name("NSApplicationDidBecomeActiveNotification"), object: nil)
+        XCTAssertEqual(visibility, [false], "Do not wake polling even transiently before checking the windows")
+        XCTAssertFalse(activity.isVisibleActive)
     }
 
     @MainActor

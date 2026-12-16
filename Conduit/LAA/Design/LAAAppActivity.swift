@@ -188,15 +188,13 @@ final class LAAAppActivity: ObservableObject {
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidBecomeActiveNotification"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isAppKitSyncSuspended else { return }
-                self.handleBecomeActive()
-                self.syncWindowOcclusionFromAppKit()
+                self.applyMacTransition(active: true, hidden: false)
             }
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidResignActiveNotification"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isAppKitSyncSuspended else { return }
-                self.handleResignActive()
-                self.syncWindowOcclusionFromAppKit()
+                self.applyMacTransition(active: false)
             }
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidHideNotification"), object: nil, queue: .main) { [weak self] _ in
@@ -208,8 +206,7 @@ final class LAAAppActivity: ObservableObject {
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidUnhideNotification"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isAppKitSyncSuspended else { return }
-                self.handleUnhide()
-                self.syncWindowOcclusionFromAppKit()
+                self.applyMacTransition(hidden: false)
             }
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSWindowDidChangeOcclusionStateNotification"), object: nil, queue: .main) { [weak self] note in
@@ -302,30 +299,35 @@ final class LAAAppActivity: ObservableObject {
         applyMacSnapshot(snapshot, excludingWindowID: excludingWindowID)
     }
 
-    /// Refreshes only window occlusion from AppKit without overriding an in-flight
-    /// `NSApplicationDidBecomeActive` / `DidResignActive` / `DidUnhide` transition.
-    private func syncWindowOcclusionFromAppKit() {
-        guard !isAppKitSyncSuspended else { return }
-        guard let snapshot = macSnapshotProvider?() else { return }
-        let relevant = snapshot.windows.filter { $0.isContentWindow && ($0.isVisible || $0.isMiniaturized) }
-        trackedWindowsVisible = Dictionary(
-            uniqueKeysWithValues: relevant.map { ($0.id, $0.isVisible && !$0.isMiniaturized && $0.isOcclusionVisible) }
-        )
-        recomputeWindowOcclusion()
+    /// Trust the lifecycle notification for the in-flight transition. Publish it together
+    /// with visibility so an unhide cannot briefly restart reads before checking windows.
+    private func applyMacTransition(active: Bool? = nil, hidden: Bool? = nil) {
+        var next = state
+        if let active { next.appActive = active }
+        if let hidden { next.appHidden = hidden }
+        if let snapshot = macSnapshotProvider?() {
+            next.windowOccluded = reconcileMacWindows(snapshot.windows)
+        }
+        if next != state { state = next }
     }
 
-    func applyMacSnapshot(_ snapshot: LAAMacAppKitSnapshot, excludingWindowID: ObjectIdentifier? = nil) {
-        let relevant = snapshot.windows.filter {
+    /// An authoritative empty list (including the last window at willClose) means
+    /// nothing is on screen. This differs from having no AppKit snapshot at all.
+    private func reconcileMacWindows(_ windows: [LAAMacWindowSnapshot], excludingWindowID: ObjectIdentifier? = nil) -> Bool {
+        let relevant = windows.filter {
             $0.id != excludingWindowID && $0.isContentWindow && ($0.isVisible || $0.isMiniaturized)
         }
         trackedWindowsVisible = Dictionary(
             uniqueKeysWithValues: relevant.map { ($0.id, $0.isVisible && !$0.isMiniaturized && $0.isOcclusionVisible) }
         )
-        let occluded = !trackedWindowsVisible.isEmpty && !trackedWindowsVisible.values.contains(true)
+        return !trackedWindowsVisible.values.contains(true)
+    }
+
+    func applyMacSnapshot(_ snapshot: LAAMacAppKitSnapshot, excludingWindowID: ObjectIdentifier? = nil) {
         let next = LAAAppActivityState(
             appActive: snapshot.isActive,
             appHidden: snapshot.isHidden,
-            windowOccluded: occluded
+            windowOccluded: reconcileMacWindows(snapshot.windows, excludingWindowID: excludingWindowID)
         )
         if next != state { state = next }
     }
@@ -357,7 +359,7 @@ final class LAAAppActivity: ObservableObject {
         }
         let isActive = objcBool(app, "isActive") ?? (UIApplication.shared.applicationState == .active)
         let isHidden = objcBool(app, "isHidden") ?? false
-        let rawWindows = objcObjectArray(app, "windows") ?? []
+        guard let rawWindows = objcObjectArray(app, "windows") else { return nil }
         let windows = rawWindows.map { win -> LAAMacWindowSnapshot in
             let isVisible = objcBool(win, "isVisible") ?? false
             let isMiniaturized = objcBool(win, "isMiniaturized") ?? false
