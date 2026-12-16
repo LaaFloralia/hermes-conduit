@@ -31,7 +31,17 @@ if [ "$archive_only" -eq 0 ] && [ "${LAA_MAC_KEYCHAIN_ACTIVE:-}" != 1 ] && [ "${
 fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false SSH_ASKPASS=/usr/bin/false GIT_CONFIG_GLOBAL=/dev/null
-jobs="${LAA_XCODE_JOBS:-4}"
+# Default xcodebuild parallelism: 4 on a healthy disk, 2 when internal free
+# space is low (< 100 GiB) so parallel compiler jobs stay inside the storage
+# guard. An explicit LAA_XCODE_JOBS always wins.
+laa_build_volume=/Volumes/LAA-Build
+default_jobs=4
+internal_free_gib="$(/bin/df -g / 2>/dev/null | /usr/bin/awk 'NR==2 {print $4}')"
+case "$internal_free_gib" in
+    ''|*[!0-9]*) ;;
+    *) if [ "$internal_free_gib" -lt 100 ]; then default_jobs=2; fi ;;
+esac
+jobs="${LAA_XCODE_JOBS:-$default_jobs}"
 case "$jobs" in [1-9]) ;; *) printf 'error: LAA_XCODE_JOBS must be 1-9\n' >&2; exit 2;; esac
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 redact_signing_names() {
@@ -52,7 +62,16 @@ team="${LAA_TEAM_ID:-PAW258GB42}"
 [ "$team" = PAW258GB42 ] || fail 'LAA_TEAM_ID must be PAW258GB42'
 storage=/Users/laa/hq/harness/build_storage.py
 slot=/Users/laa/hq/harness/build-slot.sh
-derived_data="${LAA_RELEASE_DERIVED_DATA:-$HOME/Library/Caches/laa-build/release-dd/hortensia-mac}"
+derived_data="${LAA_RELEASE_DERIVED_DATA:-}"
+if [ -z "$derived_data" ]; then
+    # Prefer the external LAA-Build volume when it is mounted; fall back to the
+    # internal cache otherwise. An explicit LAA_RELEASE_DERIVED_DATA always wins.
+    if [ -d "$laa_build_volume" ] && /sbin/mount 2>/dev/null | /usr/bin/grep -F " on $laa_build_volume " >/dev/null; then
+        derived_data="$laa_build_volume/Caches/release-dd/hortensia-mac"
+    else
+        derived_data="$HOME/Library/Caches/laa-build/release-dd/hortensia-mac"
+    fi
+fi
 
 # Build + Developer ID export sub-phase: runs under build-slot.sh so the shared
 # Mac mini build slot is released immediately before notarization (--wait) and DMG.
@@ -395,6 +414,7 @@ LAA_BUILD_PRIORITY="$slot_priority" LAA_BUILD_LABEL="$slot_label" \
         LAA_MAC_TREE_STATUS="$tree_status" \
         LAA_RELEASE_CLEAN="$clean_dd" \
         LAA_RELEASE_DERIVED_DATA="$derived_data" \
+        LAA_XCODE_JOBS="$jobs" \
         /bin/bash "$repo/scripts/laa/mac-release.sh" "$@"
 
 if [ -f "$work/external-run.path" ]; then
