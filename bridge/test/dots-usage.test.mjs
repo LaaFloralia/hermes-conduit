@@ -8,6 +8,7 @@ import {
   DEFAULT_DOTS_TIER,
   buildDotsUsageReport,
   dotsStatusOf,
+  normalizeDotsUsage,
   parseDotsUsage,
 } from '../src/dots-usage.mjs';
 import { dotsCommand } from '../src/cli-dots.mjs';
@@ -19,7 +20,26 @@ import { buildWorkPulse } from '../src/sessions/work-pulse.mjs';
 
 const ISO = '2026-12-14T07:20:00.000Z';
 
-test('parseDotsUsage enforces tier=astra-6.3-persistent, subagents=6, and valid status transitions', () => {
+test('existing wave identity survives an effort change; new legacy starts and relabeling fail closed', () => {
+  const old = { status: 'running', waveId: 'legacy-wave', tier: 'astra-6.3-persistent', subagents: 6, startedAt: ISO };
+  assert.equal(normalizeDotsUsage({ dotsUsage: old }).tier, old.tier);
+  assert.equal(normalizeDotsUsage({ dotsUsage: { waveId: 'unknown' } }).tier, null);
+  const used = parseDotsUsage({ status: 'used', sequence: 57, handoffPath: '/tmp/prev' }, ISO, old);
+  assert.equal(used.tier, old.tier);
+  assert.equal(parseDotsUsage({ status: 'used', tier: old.tier }, ISO, used).tier, old.tier);
+  for (const invalid of [old, { ...old, waveId: 'new' }, { status: 'used', waveId: 'new', tier: old.tier },
+    { ...old, status: 'used', tier: DEFAULT_DOTS_TIER }, { status: 'running', waveId: old.waveId }]) {
+    assert.throws(() => parseDotsUsage(invalid, ISO, used), /no tier downgrade/);
+  }
+  assert.throws(() => parseDotsUsage(old, ISO), /no tier downgrade/);
+  const next = parseDotsUsage({ status: 'running', waveId: 'fresh-wave' }, ISO, used);
+  assert.equal(next.tier, 'astra-6.3-ultra');
+  assert.equal(next.handoffPath, null);
+  assert.equal(next.sequence, null);
+  assert.throws(() => parseDotsUsage({ status: 'used', tier: old.tier }, ISO, next), /no tier downgrade/);
+});
+
+test('parseDotsUsage enforces the Ultra plan, subagents=6, and valid status transitions', () => {
   const running = parseDotsUsage({ status: 'running', waveId: 'dots-auto-req_000000000001-ab12cd34' }, ISO);
   assert.equal(running.status, 'running');
   assert.equal(running.tier, DEFAULT_DOTS_TIER);
@@ -117,7 +137,7 @@ test('laa-bridge dots CLI marks requirement, syncs linked active sessions, and r
     {
       status: 'running',
       'wave-id': 'dots-auto-req_0ee7699ba3d1-a1b2c3d4',
-      tier: 'astra-6.3-persistent',
+      tier: 'astra-6.3-ultra',
       subagents: '6',
       'sync-sessions': true,
       json: true,
@@ -140,7 +160,8 @@ test('laa-bridge dots CLI marks requirement, syncs linked active sessions, and r
   const rcStatus = await dotsCommand(['status'], { json: true }, { stateDir: dir, now: () => nowMs });
   assert.equal(rcStatus, 0);
   const report = JSON.parse(lines.at(-1)).data;
-  assert.equal(report.tier, 'astra-6.3-persistent');
+  assert.equal(report.tier, 'astra-6.3-ultra');
+  assert.equal(report.reasoningEffort, 'ultra');
   assert.equal(report.subagents, 6);
   assert.deepEqual(report.requirements.byDotsStatus, {
     unused: 0,
@@ -222,6 +243,20 @@ test('HTTP /v1/dots/usage GET and POST read and update requirement/session dotsU
     assert.equal(after.data.requirements.byDotsStatus.used, 1);
     assert.equal(after.data.sessions.byDotsStatus.used, 1);
     assert.equal(dotsStatusOf(sessionStore.get('ses_aaaaaaaaaaaaaaaa')), 'used');
+    // A late link inherits the existing requirement's effort from the store, not a new request.
+    projectStore.mutate((all) => {
+      const item = all.prj_e5895b351848.requirements[0];
+      item.dotsUsage = { status: 'running', tier: 'astra-6.3-persistent', waveId: 'old-wave', subagents: 6, startedAt: ISO };
+    });
+    const close = postRoute.handler({ rawBody: Buffer.from(JSON.stringify({
+      projectId: 'prj_e5895b351848', requirementId: 'req_aaaaaaaaaaaa', syncSessions: true,
+      dotsUsage: { status: 'used', waveId: 'old-wave', sequence: 61 },
+    })) });
+    assert.equal(close.data.dotsUsage.tier, 'astra-6.3-persistent');
+    assert.deepEqual(sessionStore.get('ses_aaaaaaaaaaaaaaaa').dotsUsage, close.data.dotsUsage);
+    assert.throws(() => postRoute.handler({ rawBody: Buffer.from(JSON.stringify({
+      sessionId: 'ses_aaaaaaaaaaaaaaaa', dotsUsage: { status: 'running', waveId: 'old-wave' },
+    })) }), /no tier downgrade/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

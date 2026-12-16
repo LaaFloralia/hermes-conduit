@@ -1,13 +1,14 @@
 // Canonical per-requirement and per-session GPT Dots usage tracking.
 //
-// Always pins Dots execution metadata to GPT-6.3 Astra highest tier
-// (`astra-6.3-persistent`, 6 parallel subagents) and tracks four mutually
+// New waves request six simultaneous GPT-6.3 Astra [ultra] workers.
+// `tier` identifies the local plan, not a service tier or evidence of execution. Track four mutually
 // exclusive states: `unused`, `running`, `used`, `excluded_confidential`.
 
 import { badRequest } from './errors.mjs';
 
 export const DOTS_STATUSES = new Set(['unused', 'running', 'used', 'excluded_confidential']);
-export const DEFAULT_DOTS_TIER = 'astra-6.3-persistent';
+export const DEFAULT_DOTS_TIER = 'astra-6.3-ultra';
+const LEGACY_DOTS_TIER = 'astra-6.3-persistent';
 export const ALLOWED_DOTS_TIERS = new Set([DEFAULT_DOTS_TIER]);
 export const DEFAULT_DOTS_SUBAGENTS = 6;
 export const MAX_DOTS_SUBAGENTS = 6;
@@ -65,7 +66,7 @@ export function normalizeDotsUsage(record) {
   return {
     status,
     waveId: typeof raw.waveId === 'string' && raw.waveId ? raw.waveId : null,
-    tier: typeof raw.tier === 'string' && raw.tier ? raw.tier : DEFAULT_DOTS_TIER,
+    tier: typeof raw.tier === 'string' && raw.tier ? raw.tier : (raw.waveId ? null : DEFAULT_DOTS_TIER),
     subagents: Number.isInteger(raw.subagents) ? raw.subagents : DEFAULT_DOTS_SUBAGENTS,
     startedAt: typeof raw.startedAt === 'string' ? raw.startedAt : null,
     completedAt: typeof raw.completedAt === 'string' ? raw.completedAt : null,
@@ -103,10 +104,17 @@ export function parseDotsUsage(raw, iso, existing = null) {
     throw badRequest('payload_invalid', 'dotsUsage.waveId is required when status is running');
   }
 
-  const tier = raw.tier === undefined || raw.tier === null ? DEFAULT_DOTS_TIER : raw.tier;
-  if (typeof tier !== 'string' || !ALLOWED_DOTS_TIERS.has(tier)) {
-    throw badRequest('payload_invalid', `dotsUsage.tier must be ${DEFAULT_DOTS_TIER} (no tier downgrade)`);
+  // A wave can outlive a policy change. Close or annotate an existing legacy
+  // wave under its original label, but never admit a new legacy launch.
+  const sameWave = Boolean(waveId && existing?.waveId === waveId);
+  const legacyClose = sameWave && existing.tier === LEGACY_DOTS_TIER
+    && ['running', 'used'].includes(existing.status) && status === 'used';
+  const tier = raw.tier ?? (sameWave ? existing.tier : DEFAULT_DOTS_TIER);
+  if ((sameWave && tier !== existing.tier) || (!legacyClose && !ALLOWED_DOTS_TIERS.has(tier))) {
+    throw badRequest('payload_invalid', `dotsUsage.tier must be ${DEFAULT_DOTS_TIER} for a new wave (no tier downgrade or relabeling)`);
   }
+  // A new identifier cannot inherit the previous wave's timing or evidence.
+  if (!sameWave) existing = null;
 
   const subagents = raw.subagents === undefined || raw.subagents === null ? DEFAULT_DOTS_SUBAGENTS : raw.subagents;
   if (!Number.isInteger(subagents) || subagents < 1 || subagents > MAX_DOTS_SUBAGENTS) {
@@ -245,6 +253,7 @@ export function buildDotsUsageReport({
     schema: 'laa.dots-usage.v1',
     generatedAt: new Date(now()).toISOString(),
     tier: DEFAULT_DOTS_TIER,
+    reasoningEffort: 'ultra',
     subagents: DEFAULT_DOTS_SUBAGENTS,
     requirements: {
       total: reqItems.length,

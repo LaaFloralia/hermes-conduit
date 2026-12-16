@@ -66,7 +66,8 @@ export function createDotsUsageRoutes({ projectStore, sessionStore, now = () => 
         for (const sid of updatedReq.sessionIds) {
           const row = sessionStore.get(sid);
           if (!row || row.daemonDeletedAt || row.archivedAt || row.daemonArchivedAt) continue;
-          const nextUsage = parseDotsUsage(dotsUsage, iso, row.dotsUsage ?? null);
+          // Mirror the validated requirement, including the original effort on late links.
+          const nextUsage = normalizeDotsUsage(updatedReq);
           sessionStore.update(sid, (current) => {
             if (JSON.stringify(current.dotsUsage ?? null) === JSON.stringify(nextUsage)) return [];
             current.dotsUsage = nextUsage;

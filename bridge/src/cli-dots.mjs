@@ -7,7 +7,6 @@ import { badRequest, notFound } from './errors.mjs';
 import {
   buildDotsUsageReport,
   DEFAULT_DOTS_SUBAGENTS,
-  DEFAULT_DOTS_TIER,
   dotsStatusOf,
   normalizeDotsUsage,
   parseDotsUsage,
@@ -20,11 +19,12 @@ import { createSessionStore, SESSION_ID_PATTERN } from './sessions/store.mjs';
 export const DOTS_USAGE = `laa-bridge dots — 要件・Session別 GPT Dots 使用状態（unused|running|used|excluded_confidential）
   laa-bridge dots status [--project <name|id>] [--all] [--json]
   laa-bridge dots mark-req <project name|id> <req_id> --status <status> [--wave-id <id>]
-             [--tier astra-6.3-persistent] [--subagents 6] [--handoff <path>]
+             [--tier astra-6.3-ultra] [--subagents 6] [--handoff <path>]
              [--verified-urls N] [--total-urls N] [--sequence N] [--reason <text>] [--sync-sessions] [--json]
   laa-bridge dots mark-session <ses_id|Work agent UUID> --status <status> [--wave-id <id>]
-             [--tier astra-6.3-persistent] [--subagents 6] [--handoff <path>]
-             [--verified-urls N] [--total-urls N] [--sequence N] [--reason <text>] [--json]`;
+             [--tier astra-6.3-ultra] [--subagents 6] [--handoff <path>]
+             [--verified-urls N] [--total-urls N] [--sequence N] [--reason <text>] [--json]
+  --tier is a local tracking identifier. New waves: six concurrent GPT-6.3 Astra [ultra] workers (reasoning effort: ultra).`;
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -43,7 +43,7 @@ function buildUsagePatchFromFlags(flags) {
   }
   const patch = {
     status: flags.status.trim(),
-    tier: flags.tier !== undefined ? String(flags.tier).trim() : DEFAULT_DOTS_TIER,
+    tier: flags.tier !== undefined ? String(flags.tier).trim() : undefined,
     subagents: flags.subagents !== undefined ? parseOptionalInt(flags.subagents, 'subagents') : DEFAULT_DOTS_SUBAGENTS,
   };
   if (flags['wave-id'] !== undefined) patch.waveId = String(flags['wave-id']).trim() || null;
@@ -136,7 +136,8 @@ export async function dotsCommand(positional, flags, {
         for (const sid of updatedReq.sessionIds) {
           const row = sessionStore.get(sid);
           if (!row || row.daemonDeletedAt || row.archivedAt || row.daemonArchivedAt) continue;
-          const nextUsage = parseDotsUsage(patch, iso, row.dotsUsage ?? null);
+          // Mirror the validated requirement, including the original effort on late links.
+          const nextUsage = normalizeDotsUsage(updatedReq);
           sessionStore.update(sid, (current) => {
             if (JSON.stringify(current.dotsUsage ?? null) === JSON.stringify(nextUsage)) return [];
             current.dotsUsage = nextUsage;
