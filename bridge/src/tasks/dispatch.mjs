@@ -302,7 +302,7 @@ export function createTaskDispatchService({ store, tasks, sessions = null, sessi
     if (r.report || r.phase === 'completed') return 'done';
     if (r.phase === 'failed') return 'failed';
     if (!r.sessionId) return 'queued';
-    if (decision || tree.some((s) => s.phase === 'awaiting_decision')) return 'awaiting_decision';
+    if (decision || tree.some((s) => !s.daemonDeletedAt && s.phase === 'awaiting_decision')) return 'awaiting_decision';
     if (!root || root.daemonDeletedAt || ['error', 'failed', 'stopped', 'stop_unconfirmed', 'closed'].includes(root.phase)) return 'stopped';
     return 'running';
   }

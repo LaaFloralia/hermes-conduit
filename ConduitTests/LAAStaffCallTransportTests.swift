@@ -150,7 +150,7 @@ final class LAAStaffCallTransportTests: XCTestCase {
 /// Writes the instructions an employee call sends, for the headless call
 /// check in the work folder. Runs only when that folder is named.
 @MainActor
-final class LAAStaffCallBriefingDump: XCTestCase {
+final class LAAStaffCallBriefingDumpTests: XCTestCase {
     func testDumpEmployeeBriefings() throws {
         guard let folder = ProcessInfo.processInfo.environment["LAA_BRIEFING_DUMP_DIR"] else {
             throw XCTSkip("no dump folder")

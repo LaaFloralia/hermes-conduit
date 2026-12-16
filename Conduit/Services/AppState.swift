@@ -1988,6 +1988,24 @@ final class AppState: ObservableObject {
     private var sessionsRevision = 0
     private var activeProfileSessionsCache: (key: ActiveProfileSessionsKey, rows: [SessionSummary])?
 
+    private struct SessionDraftRowIndexKey: Equatable {
+        let sessionsRevision: Int
+        let cronSessionsRevision: Int
+    }
+
+    private struct SessionDraftRowIndex {
+        let byID: [String: Int]
+        let rows: [SessionSummary]
+    }
+
+    /// Per-revision index mapping each normalized profile's session nesting IDs
+    /// to the first matching row index in `sessions + cronSessions` order.
+    private var sessionDraftRowIndexCache: (key: SessionDraftRowIndexKey, byProfile: [String: SessionDraftRowIndex])?
+    #if DEBUG
+    var composerDraftKeyIndexRebuildsForTesting = 0
+    var composerDraftKeyRowScansForTesting = 0
+    #endif
+
     /// Kept like `activeProfileSessions`: the default profile holds nearly
     /// every cron run, and the open chat's header and the Chats list under
     /// it read this on every publish.
@@ -7328,6 +7346,44 @@ final class AppState: ObservableObject {
         canonicalSessionID(for: sessionID) ?? sessionID
     }
 
+    private func sessionDraftRowIndex(for profile: String) -> SessionDraftRowIndex {
+        let revisionKey = SessionDraftRowIndexKey(
+            sessionsRevision: sessionsRevision,
+            cronSessionsRevision: cronSessionsRevision
+        )
+        let normalizedProfile = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let cached = sessionDraftRowIndexCache, cached.key == revisionKey {
+            if let existing = cached.byProfile[normalizedProfile] {
+                return existing
+            }
+        } else {
+            sessionDraftRowIndexCache = (revisionKey, [:])
+        }
+        #if DEBUG
+        composerDraftKeyIndexRebuildsForTesting &+= 1
+        #endif
+        var rows: [SessionSummary] = []
+        var byID: [String: Int] = [:]
+        func ingest(_ source: [SessionSummary]) {
+            for row in source {
+                #if DEBUG
+                composerDraftKeyRowScansForTesting &+= 1
+                #endif
+                guard sessionBelongsToProfile(row, profile: profile) else { continue }
+                let rowIndex = rows.count
+                rows.append(row)
+                row.forEachNestingID { nid in
+                    if byID[nid] == nil { byID[nid] = rowIndex }
+                }
+            }
+        }
+        ingest(sessions)
+        ingest(cronSessions)
+        let built = SessionDraftRowIndex(byID: byID, rows: rows)
+        sessionDraftRowIndexCache?.byProfile[normalizedProfile] = built
+        return built
+    }
+
     /// Whether two drafts are the same chat's: the same key, the chat under
     /// another of its ids, or the New Chat draft and the chat it created.
     func composerDraftKeysAreSameChat(_ lhs: ComposerDraftKey, _ rhs: ComposerDraftKey) -> Bool {
@@ -7339,12 +7395,12 @@ final class AppState: ObservableObject {
                 && (chat.sessionID == newChatOpenedSessionID || chat.sessionID == newChatOpenedDurableSessionID)
                 && newChatOpenedDurableSessionID.map(liveChatOwnsComposerDraftSessionID) == true
         }
-        let rows = (sessions + cronSessions).filter { sessionBelongsToProfile($0, profile: lhs.profile) }
-        if let destination = rows.first(where: { $0.nestingIDs.contains(rhs.sessionID) }) {
-            return destination.nestingIDs.contains(lhs.sessionID)
+        let index = sessionDraftRowIndex(for: lhs.profile)
+        if !rhs.sessionID.isEmpty, let destinationIndex = index.byID[rhs.sessionID] {
+            return index.rows[destinationIndex].matchesNestingID(lhs.sessionID)
         }
-        if let origin = rows.first(where: { $0.nestingIDs.contains(lhs.sessionID) }) {
-            return origin.nestingIDs.contains(rhs.sessionID)
+        if !lhs.sessionID.isEmpty, let originIndex = index.byID[lhs.sessionID] {
+            return index.rows[originIndex].matchesNestingID(rhs.sessionID)
         }
         return lhs.profile == activeProfile
             && ComposerBar.draftKeysAreEquivalent(lhs, rhs, identity: activeChatScrollSessionIdentity)

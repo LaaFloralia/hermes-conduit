@@ -89,32 +89,98 @@ struct TurnMetrics: Codable, Sendable {
     }
 
     static func profileLabel(_ value: String) -> String {
-        let known = ["default", "laa-monet", "laa-lavandula", "laa-vanda", "laa-camellia", "laa-lunaria", "laa-freesia", "laa-astrantia"]
-        return known.contains(value) ? value : opaque(value)
+        let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized == "default" { return "default" }
+        if let staff = LAAStaff(profile: normalized) { return "laa-\(staff.rawValue)" }
+        let legacy: Set<String> = [
+            "laa-lavandula", "laa-vanda", "laa-camellia",
+            "laa-lunaria", "laa-freesia", "laa-astrantia",
+        ]
+        if legacy.contains(normalized) { return normalized }
+        return opaque(value)
     }
 }
 
 /// Disk and uploads are off the event path. Reuse the paired-device diagnostics
-/// route with a content-addressed batch, not one Bridge request per turn.
+/// route with a content-addressed batch of only unsent turns, persisting both
+/// cooldown and uploaded `turn_id` cursor across restarts and log rotation.
 actor ChatTurnMetricsStore {
     static let shared = ChatTurnMetricsStore()
     static let filename = "chat-turn-metrics.jsonl"
-    private static let log = Logger(subsystem: "com.laa.hortensia", category: "ChatTurnMetrics")
-    private static let maxBytes = 512 * 1024
-    private var lastAttempt: TimeInterval?
-    private let directory: URL?
-    private let upload: Bool
+    static let cursorFilename = "chat-turn-metrics-cursor.json"
+    static let defaultUploadInterval: TimeInterval = 6 * 3600
+    static let defaultRetryInterval: TimeInterval = 60
+    static let maxTrackedTurnIDs = 4096
 
-    init(directory: URL? = nil, upload: Bool = false) {
-        self.directory = directory
-        self.upload = upload
+    struct UploadCursor: Codable, Equatable {
+        var nextAllowedAt: TimeInterval?
+        var lastUploadedAt: TimeInterval?
+        var uploadedTurnIDs: [String] = []
     }
 
-    private init() { directory = nil; upload = true }
+    private static let log = Logger(subsystem: "com.laa.hortensia", category: "ChatTurnMetrics")
+    private static let maxBytes = 512 * 1024
+    private var cursor: UploadCursor?
+    private var uploadedIDSet: Set<String> = []
+    private var uploadInFlight = false
+    private let directory: URL?
+    private let upload: Bool
+    private let uploadInterval: TimeInterval
+    private let retryInterval: TimeInterval
+    private let nowProvider: @Sendable () -> Date
+    private let sender: @Sendable (String, Data) async -> Bool
+    private let allowInTests: Bool
+
+    init(
+        directory: URL? = nil,
+        upload: Bool = false,
+        uploadInterval: TimeInterval = defaultUploadInterval,
+        retryInterval: TimeInterval = defaultRetryInterval,
+        now: @escaping @Sendable () -> Date = Date.init,
+        sender: @escaping @Sendable (String, Data) async -> Bool = LAADeviceReportUpload.send,
+        allowInTests: Bool = false
+    ) {
+        self.directory = directory
+        self.upload = upload
+        self.uploadInterval = uploadInterval
+        self.retryInterval = retryInterval
+        self.nowProvider = now
+        self.sender = sender
+        self.allowInTests = allowInTests
+    }
+
+    private init() {
+        directory = nil
+        upload = true
+        uploadInterval = Self.defaultUploadInterval
+        retryInterval = Self.defaultRetryInterval
+        nowProvider = Date.init
+        sender = LAADeviceReportUpload.send
+        allowInTests = false
+    }
 
     private var folder: URL? {
         directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             .map { $0.appendingPathComponent("LAA", isDirectory: true) }
+    }
+
+    private func loadCursor(in folder: URL) -> UploadCursor {
+        if let cursor { return cursor }
+        let url = folder.appendingPathComponent(Self.cursorFilename)
+        let loaded = (try? Data(contentsOf: url))
+            .flatMap { try? JSONDecoder().decode(UploadCursor.self, from: $0) }
+            ?? UploadCursor()
+        cursor = loaded
+        uploadedIDSet = Set(loaded.uploadedTurnIDs)
+        return loaded
+    }
+
+    private func saveCursor(_ next: UploadCursor, in folder: URL) {
+        cursor = next
+        let url = folder.appendingPathComponent(Self.cursorFilename)
+        guard let data = try? JSONEncoder().encode(next) else { return }
+        try? data.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     func append(_ metrics: TurnMetrics) async {
@@ -141,24 +207,84 @@ actor ChatTurnMetricsStore {
             defer { try? handle.close() }
             _ = try handle.seekToEnd()
             try handle.write(contentsOf: line)
-            let now = ProcessInfo.processInfo.systemUptime
-            guard upload, lastAttempt.map({ 6 * 3600 <= now - $0 }) ?? true else { return }
+            await uploadPendingIfDue(in: folder)
+        } catch { Self.log.error("Could not append Chat turn metrics") }
+    }
+
+    /// Uploads only turns not yet recorded in the persisted cursor when the
+    /// cooldown has elapsed. Failed attempts leave the cursor intact for retry.
+    func uploadPendingIfDue() async {
+        guard let folder else { return }
+        await uploadPendingIfDue(in: folder)
+    }
+
+    private func uploadPendingIfDue(in folder: URL) async {
+        guard upload, !uploadInFlight else { return }
 #if DEBUG
+        if !allowInTests {
             guard !LAALabNetworkPolicy.current.isActive,
                   ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        }
 #endif
-            let previous = folder.appendingPathComponent(Self.filename + ".1")
-            let lines = [previous, file].compactMap { try? Data(contentsOf: $0) }
-                .flatMap { $0.split(separator: 0x0A) }
-            let rows = lines.compactMap { try? JSONSerialization.jsonObject(with: Data($0)) }
-            guard let body = try? JSONSerialization.data(withJSONObject: ["schema": 1, "turns": rows], options: [.sortedKeys]) else { return }
-            lastAttempt = now
-            if !(await LAADeviceReportUpload.send(name: "metrics-chat-turn-v1.json", json: body)) {
-                // Subsequent turns may retry after a short cooldown, leaving
-                // the bounded local journal readable even when unpaired.
-                lastAttempt = now - 6 * 3600 + 60
+        let nowEpoch = nowProvider().timeIntervalSince1970
+        var state = loadCursor(in: folder)
+        if let nextAllowed = state.nextAllowedAt, nextAllowed.isFinite {
+            let remaining = nextAllowed - nowEpoch
+            if remaining > uploadInterval {
+                // Wall clock moved backward; clamp cooldown instead of stalling.
+                state.nextAllowedAt = nowEpoch + uploadInterval
+                saveCursor(state, in: folder)
+                return
             }
-        } catch { Self.log.error("Could not append Chat turn metrics") }
+            if remaining > 0 { return }
+        }
+        let file = folder.appendingPathComponent(Self.filename)
+        let previous = folder.appendingPathComponent(Self.filename + ".1")
+        let lines = [previous, file].compactMap { try? Data(contentsOf: $0) }
+            .flatMap { $0.split(separator: 0x0A) }
+        var seenInBatch: Set<String> = []
+        var pendingRows: [Any] = []
+        var pendingIDs: [String] = []
+        for rawLine in lines {
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(rawLine)) as? [String: Any] else { continue }
+            guard let turnID = obj["turn_id"] as? String, !turnID.isEmpty else {
+                pendingRows.append(obj)
+                continue
+            }
+            if uploadedIDSet.contains(turnID) || seenInBatch.contains(turnID) { continue }
+            seenInBatch.insert(turnID)
+            pendingIDs.append(turnID)
+            pendingRows.append(obj)
+        }
+        guard !pendingRows.isEmpty,
+              let body = try? JSONSerialization.data(withJSONObject: ["schema": 1, "turns": pendingRows], options: [.sortedKeys]) else {
+            return
+        }
+        uploadInFlight = true
+        // Reserve retry cooldown before suspending so a crash mid-upload does
+        // not re-send immediately on relaunch.
+        state.nextAllowedAt = nowEpoch + retryInterval
+        saveCursor(state, in: folder)
+        let accepted = await sender("metrics-chat-turn-v1.json", body)
+        uploadInFlight = false
+        var updated = loadCursor(in: folder)
+        let finishedEpoch = nowProvider().timeIntervalSince1970
+        if accepted {
+            for id in pendingIDs where !uploadedIDSet.contains(id) {
+                updated.uploadedTurnIDs.append(id)
+                uploadedIDSet.insert(id)
+            }
+            if updated.uploadedTurnIDs.count > Self.maxTrackedTurnIDs {
+                let overflow = updated.uploadedTurnIDs.count - Self.maxTrackedTurnIDs
+                updated.uploadedTurnIDs.removeFirst(overflow)
+                uploadedIDSet = Set(updated.uploadedTurnIDs)
+            }
+            updated.lastUploadedAt = finishedEpoch
+            updated.nextAllowedAt = finishedEpoch + uploadInterval
+        } else {
+            updated.nextAllowedAt = finishedEpoch + retryInterval
+        }
+        saveCursor(updated, in: folder)
     }
 }
 #endif

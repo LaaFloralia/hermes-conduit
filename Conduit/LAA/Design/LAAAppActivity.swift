@@ -457,18 +457,18 @@ final class LAAAppActivity: ObservableObject {
     }
 }
 
-extension EnvironmentValues {
-    /// True while at least one Mac window can be seen on screen (unfocused counts;
-    /// hidden, miniaturized, or fully occluded does not). Always true on iOS.
-    @Entry var laaWindowOnScreen = true
-}
+// `@Entry var laaWindowOnScreen` and `@Entry var laaVisibleActive` live in
+// `StaffAssets.swift` beside `laaTabActive` so Watch and NotificationService
+// targets compile without pulling in `LAAAppActivity`.
 
 private struct LAAWindowOnScreenModifier: ViewModifier {
     @State private var isOnScreen = LAAAppActivity.shared.isOnScreen
+    @State private var isVisibleActive = LAAAppActivity.shared.isVisibleActive
 
     func body(content: Content) -> some View {
         content
             .environment(\.laaWindowOnScreen, isOnScreen)
+            .environment(\.laaVisibleActive, isVisibleActive)
             .onReceive(
                 LAAAppActivity.shared.$state
                     .map(\.isOnScreen)
@@ -476,6 +476,15 @@ private struct LAAWindowOnScreenModifier: ViewModifier {
             ) { visible in
                 if isOnScreen != visible {
                     isOnScreen = visible
+                }
+            }
+            .onReceive(
+                LAAAppActivity.shared.$state
+                    .map(\.isVisibleActive)
+                    .removeDuplicates()
+            ) { active in
+                if isVisibleActive != active {
+                    isVisibleActive = active
                 }
             }
     }

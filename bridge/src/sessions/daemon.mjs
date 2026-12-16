@@ -436,36 +436,36 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
     /// provider's thinking option; the read-back is the only proof it did.
     setThinking: (id, effort) => call(async (c) => {
       if (c.getLastServerInfoMessage?.()?.features?.agentThinkingUpdate !== true) {
-        throw new BridgeError(409, 'effort_unsupported', 'this Paseo daemon cannot change effort');
+        throw new BridgeError(409, 'effort_unsupported', 'this Work engine cannot change effort');
       }
       await agent(c, id);
       try {
         await c.setAgentThinkingOption(id, effort);
       } catch (error) {
         if (error instanceof BridgeError) throw error;
-        throw new BridgeError(409, 'effort_rejected', 'Paseo rejected the effort change');
+        throw new BridgeError(409, 'effort_rejected', 'the Work engine rejected the effort change');
       }
       const after = await agent(c, id);
       const applied = after.effectiveThinkingOptionId ?? after.thinkingOptionId ?? null;
-      if (applied !== effort) throw new BridgeError(409, 'effort_not_applied', 'Paseo did not apply the effort');
+      if (applied !== effort) throw new BridgeError(409, 'effort_not_applied', 'the Work engine did not apply the effort');
       return statusOf(c, after);
     }),
     /// Change the model of a running session, within its provider. The read-back
     /// of the runtime model is the only proof it applied.
     setModel: (id, model) => call(async (c) => {
       if (typeof c.setAgentModel !== 'function') {
-        throw new BridgeError(409, 'model_unsupported', 'this Paseo client cannot change the model');
+        throw new BridgeError(409, 'model_unsupported', 'this Work engine client cannot change the model');
       }
       await agent(c, id);
       try {
         await c.setAgentModel(id, model);
       } catch (error) {
         if (error instanceof BridgeError) throw error;
-        throw new BridgeError(409, 'model_rejected', 'Paseo rejected the model change');
+        throw new BridgeError(409, 'model_rejected', 'the Work engine rejected the model change');
       }
       const after = await agent(c, id);
       const applied = runningModel(after);
-      if (applied !== model) throw new BridgeError(409, 'model_not_applied', 'Paseo did not apply the model');
+      if (applied !== model) throw new BridgeError(409, 'model_not_applied', 'the Work engine did not apply the model');
       return statusOf(c, after);
     }),
     /// Change Fast on a running session. Claude has a boolean toggle and Codex a
@@ -483,10 +483,10 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
         }
       } catch (error) {
         if (error instanceof BridgeError) throw error;
-        throw new BridgeError(409, 'fast_rejected', 'Paseo rejected the Fast change');
+        throw new BridgeError(409, 'fast_rejected', 'the Work engine rejected the Fast change');
       }
       const after = await agent(c, id);
-      if (fastValue(after.features) !== value) throw new BridgeError(409, 'fast_not_applied', 'Paseo did not apply the Fast change');
+      if (fastValue(after.features) !== value) throw new BridgeError(409, 'fast_not_applied', 'the Work engine did not apply the Fast change');
       return statusOf(c, after);
     }),
     send: (id, { text, messageId, images, origin = null, source = null, queue = false, force = true }) => call(async (c) => {

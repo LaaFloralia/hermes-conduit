@@ -339,17 +339,39 @@ function hasCycle(packages) {
 }
 
 const VERDICTS = new Set(['verified', 'candidate_ready', 'rework', 'needs_owner', 'not_mine', 'noted']);
+const VERDICT_FIELDS = new Set(['verdict', 'acceptance', 'note', 'followup', 'decision', 'report', 'stages', 'notifyOwner', 'deliverables', 'by', 'residualDisposition', 'ownerReport', 'knowledge', 'surfaceProof', 'autoRework']);
+const RESIDUAL_ACTIONS = ['finding', 'requirement', 'rework', 'decision', 'drop'];
 
-// Monet's verdict on one inbox event. Thrown codes are short and safe to show.
+const verdictStr = (value, field, maxBytes) => {
+  if (value == null || value === '') throw new Error(`${field}_required`);
+  if (typeof value !== 'string') throw new Error(`${field}_invalid (expected string)`);
+  if (value.includes('\0')) throw new Error(`${field}_invalid (NUL not allowed)`);
+  const actual = bytes(value);
+  if (actual > maxBytes) throw new Error(`${field}_invalid (max ${maxBytes} UTF-8 bytes, got ${actual})`);
+  return value.trim();
+};
+
+const verdictSingleLineNote = (value, code, maxChars = 200) => {
+  const text = String(value);
+  if (!text.trim()) throw new Error(`${code} (non-empty single line required)`);
+  if (/[\r\n\u2028\u2029\0]/u.test(text)) throw new Error(`${code} (must be single line, no newlines)`);
+  const len = [...text].length;
+  if (len > maxChars) throw new Error(`${code} (single line, 1..${maxChars} chars, got ${len})`);
+  return text;
+};
+
+// Monet's verdict on one inbox event. Thrown codes are short and safe to show,
+// keeping the exact machine token prefix followed by actionable schema detail.
 export function parseVerdict(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !VERDICTS.has(raw.verdict)) throw new Error('verdict_invalid');
-  if (Object.keys(raw).some((key) => !['verdict', 'acceptance', 'note', 'followup', 'decision', 'report', 'stages', 'notifyOwner', 'deliverables', 'by', 'residualDisposition', 'ownerReport', 'knowledge', 'surfaceProof', 'autoRework'].includes(key))) throw new Error('verdict_field_unknown');
-  const note = raw.note == null ? null : String(raw.note);
-  if (note !== null && (!note.trim() || [...note].length > 200 || /[\r\n\u2028\u2029\0]/u.test(note))) throw new Error('verdict_note_invalid');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !VERDICTS.has(raw.verdict)) {
+    throw new Error(`verdict_invalid (verdict must be one of ${[...VERDICTS].join('|')})`);
+  }
+  const unknownKeys = Object.keys(raw).filter((key) => !VERDICT_FIELDS.has(key));
+  if (unknownKeys.length) throw new Error(`verdict_field_unknown (${unknownKeys.slice(0, 4).join(', ')})`);
+  const note = raw.note == null ? null : verdictSingleLineNote(raw.note, 'verdict_note_invalid', 200);
   const acceptance = (raw.acceptance ?? []).map((item) => {
     if (!item || typeof item.id !== 'string' || !['passed', 'failed'].includes(item.status)) throw new Error('verdict_acceptance_invalid');
-    const itemNote = item.note == null ? null : String(item.note);
-    if (itemNote !== null && (!itemNote.trim() || [...itemNote].length > 200 || /[\r\n\u2028\u2029\0]/u.test(itemNote))) throw new Error('verdict_acceptance_note_invalid');
+    const itemNote = item.note == null ? null : verdictSingleLineNote(item.note, 'verdict_acceptance_note_invalid', 200);
     return { id: item.id, status: item.status, note: itemNote };
   });
   if (raw.verdict === 'candidate_ready' && (!note || (raw.by != null && raw.by !== 'monet')
@@ -360,16 +382,16 @@ export function parseVerdict(raw) {
     if (!note) throw new Error('verdict_note_required');
     if (acceptance.some((item) => item.status === 'failed')) throw new Error('verdict_verified_with_failed_item');
   }
-  const followup = raw.followup == null ? null : str(raw.followup, 'verdict_followup', 6000);
+  const followup = raw.followup == null ? null : verdictStr(raw.followup, 'verdict_followup', 6000);
   if (raw.verdict === 'rework' && !followup) throw new Error('verdict_followup_required');
   let decision = null;
   if (raw.verdict === 'needs_owner') {
     const d = raw.decision;
-    const options = Array.isArray(d?.options) ? d.options.map((option) => str(typeof option === 'string' ? option : option?.label, 'decision_option', 240)) : [];
+    const options = Array.isArray(d?.options) ? d.options.map((option) => verdictStr(typeof option === 'string' ? option : option?.label, 'decision_option', 240)) : [];
     if (!d || options.length < 2 || options.length > 6) throw new Error('verdict_decision_required');
-    decision = { title: str(d.title, 'decision_title', 180), summary: str(d.summary ?? note ?? d.title, 'decision_summary', 1800), options,
+    decision = { title: verdictStr(d.title, 'decision_title', 180), summary: verdictStr(d.summary ?? note ?? d.title, 'decision_summary', 1800), options,
       recommended: Number.isInteger(d.recommended) && d.recommended >= 0 && d.recommended < options.length ? d.recommended : 0,
-      impact: str(d.impact, 'decision_impact', 600) };
+      impact: verdictStr(d.impact, 'decision_impact', 600) };
   }
   let stages = null;
   if (raw.stages !== undefined && raw.stages !== null) {
@@ -381,7 +403,7 @@ export function parseVerdict(raw) {
       if (s.status !== undefined && !['passed', 'failed', 'skipped'].includes(s.status)) throw new Error(`verdict_${name}_invalid`);
       const out = { status: s.status ?? null };
       for (const field of ['evidence', 'command', 'verifierRoute', 'implementingProfile', 'basis', 'note']) {
-        if (s[field] !== undefined && s[field] !== null) out[field] = str(s[field], `verdict_${name}_${field}`, 600);
+        if (s[field] !== undefined && s[field] !== null) out[field] = verdictStr(s[field], `verdict_${name}_${field}`, 600);
       }
       if (s.deterministicCheck !== undefined) {
         if (typeof s.deterministicCheck !== 'boolean') throw new Error(`verdict_${name}_invalid`);
@@ -441,15 +463,21 @@ export function parseVerdict(raw) {
   }
   let residualDisposition = null;
   if (raw.residualDisposition !== undefined && raw.residualDisposition !== null) {
-    if (!Array.isArray(raw.residualDisposition) || raw.residualDisposition.length > 12) throw new Error('verdict_residual_disposition_invalid');
+    if (!Array.isArray(raw.residualDisposition) || raw.residualDisposition.length > 12) {
+      throw new Error('verdict_residual_disposition_invalid (expected array of at most 12 entries)');
+    }
     residualDisposition = raw.residualDisposition.map((entry) => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('verdict_residual_disposition_invalid');
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        throw new Error('verdict_residual_disposition_invalid (entry must be {item,action,ref?})');
+      }
       const action = entry.action;
-      if (!['finding', 'requirement', 'rework', 'decision', 'drop'].includes(action)) throw new Error('verdict_residual_disposition_invalid');
+      if (!RESIDUAL_ACTIONS.includes(action)) {
+        throw new Error(`verdict_residual_disposition_invalid (action must be ${RESIDUAL_ACTIONS.join('|')}, got ${String(action ?? '')})`);
+      }
       return {
-        item: str(entry.item, 'verdict_residual_item', 300),
+        item: verdictStr(entry.item, 'verdict_residual_item', 300),
         action,
-        ...(entry.ref != null ? { ref: str(entry.ref, 'verdict_residual_ref', 200) } : {}),
+        ...(entry.ref != null ? { ref: verdictStr(entry.ref, 'verdict_residual_ref', 200) } : {}),
       };
     });
   }

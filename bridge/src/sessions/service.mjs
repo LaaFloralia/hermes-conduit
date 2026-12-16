@@ -724,6 +724,15 @@ export function createSessionService({
       sessionStore.update(record.id, (current) => {
         if (current.daemonDeletedAt) return [];
         current.daemonDeletedAt = deletedAt;
+        if (current.favorite !== true) {
+          if (['starting', 'queued', 'running', 'awaiting_review', 'awaiting_decision'].includes(current.phase)) {
+            current.phase = 'closed';
+          }
+          if (!current.archivedAt) {
+            current.archivedAt = deletedAt;
+            if (!current.archiveSource) current.archiveSource = 'daemon_reconciled';
+          }
+        }
         return [];
       });
     }

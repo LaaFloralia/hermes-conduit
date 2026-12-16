@@ -162,7 +162,7 @@
    "class": "not-applicable",
    "reason": "Opt-in live-Bridge credential verification. The dedicated LAA_REAL_BRIDGE_DEVICE_ID is intentionally absent in the fixture-only suite; no production request is made."
   },
-  "ConduitTests/LAAStaffCallBriefingDump/testDumpEmployeeBriefings": {
+  "ConduitTests/LAAStaffCallBriefingDumpTests/testDumpEmployeeBriefings": {
    "result": "Skipped",
    "fingerprint": null,
    "class": "not-applicable",

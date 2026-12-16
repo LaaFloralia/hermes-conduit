@@ -153,10 +153,18 @@ export function createSessionStore({
       && event.payload?.phase === event.payload?.previous);
   }
 
+  const DELETED_ACTIVE_PHASES = new Set(['starting', 'queued', 'running', 'awaiting_review', 'awaiting_decision']);
+
+  function isLegacyStuckTombstonePhase(row) {
+    if (!row || row.favorite === true) return false;
+    if (row.daemonDeletedAt && DELETED_ACTIVE_PHASES.has(row.phase)) return true;
+    return row.phase === 'awaiting_review' && Boolean(row.daemonArchivedAt || row.daemonDeletedAt);
+  }
+
   function needsDaemonTombstoneReconcile(row) {
     if (!row || row.favorite === true) return false;
     if (!(row.daemonArchivedAt || row.daemonDeletedAt)) return false;
-    return row.phase === 'awaiting_review' || !row.archivedAt;
+    return isLegacyStuckTombstonePhase(row) || !row.archivedAt;
   }
 
   function reconcileDaemonTombstoneRow(row) {
@@ -168,7 +176,7 @@ export function createSessionStore({
       if (!row.archiveSource) row.archiveSource = 'daemon_reconciled';
       changed = true;
     }
-    if (row.phase === 'awaiting_review') {
+    if (isLegacyStuckTombstonePhase(row)) {
       row.phase = 'closed';
       changed = true;
     }
@@ -190,7 +198,7 @@ export function createSessionStore({
         const delMs = Date.parse(row.daemonDeletedAt);
         if (Number.isFinite(delMs) && delMs <= deletedCutoff) return true;
       }
-      if (row.phase === 'awaiting_review' && (row.daemonArchivedAt || row.daemonDeletedAt)) return true;
+      if (isLegacyStuckTombstonePhase(row)) return true;
       if (row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt) {
         if (hasNoopPhaseEvents(doc.streams[id])) return true;
         if (compactArchivedAfterMs >= 0) {
@@ -230,7 +238,7 @@ export function createSessionStore({
           continue;
         }
       }
-      if (row.phase === 'awaiting_review' && (row.daemonArchivedAt || row.daemonDeletedAt)) {
+      if (isLegacyStuckTombstonePhase(row)) {
         if (reconcileDaemonTombstoneRow(row)) pruned = true;
       }
       if (row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt) {
@@ -285,7 +293,7 @@ export function createSessionStore({
       const view = state.readView();
       let pending = 0;
       for (const row of Object.values(view.sessions ?? {})) {
-        if (row && row.favorite !== true && row.phase === 'awaiting_review' && (row.daemonArchivedAt || row.daemonDeletedAt)) {
+        if (isLegacyStuckTombstonePhase(row)) {
           pending += 1;
         }
       }
@@ -293,7 +301,7 @@ export function createSessionStore({
       return state.mutate((doc, controls) => {
         let reconciled = 0;
         for (const row of Object.values(doc.sessions ?? {})) {
-          if (row && row.favorite !== true && row.phase === 'awaiting_review' && (row.daemonArchivedAt || row.daemonDeletedAt)) {
+          if (isLegacyStuckTombstonePhase(row)) {
             if (reconcileDaemonTombstoneRow(row)) reconciled += 1;
           }
         }

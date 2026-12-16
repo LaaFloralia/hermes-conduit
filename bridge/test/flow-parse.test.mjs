@@ -80,7 +80,11 @@ test('verdict: each kind carries what applying it needs', () => {
   assert.throws(() => parseVerdict({ verdict: 'needs_owner', note: '確認' }), /decision_required/);
   assert.throws(() => parseVerdict({ verdict: 'approved' }), /verdict_invalid/);
   assert.throws(() => parseVerdict({ verdict: 'noted', extra: 1 }), /verdict_field_unknown/);
-  assert.throws(() => parseVerdict({ verdict: 'noted', note: '二行\nです' }), /verdict_note_invalid/);
+  assert.throws(() => parseVerdict({ verdict: 'noted', note: '二行\nです' }), /verdict_note_invalid.*no newlines/);
+  assert.throws(() => parseVerdict({ verdict: 'verified', note: 'あ'.repeat(201) }), /verdict_note_invalid.*1\.\.200 chars, got 201/);
+  assert.throws(() => parseVerdict({ verdict: 'verified', note: '確認', acceptance: [{ id: 'a1', status: 'passed', note: 'x'.repeat(201) }] }), /verdict_acceptance_note_invalid.*1\.\.200 chars, got 201/);
+  assert.throws(() => parseVerdict({ verdict: 'verified', note: '確認', stages: { stage2: { status: 'passed', evidence: 'e'.repeat(601) } } }), /verdict_stage2_evidence_invalid.*max 600 UTF-8 bytes, got 601/);
+  assert.throws(() => parseVerdict({ verdict: 'verified', note: '確認', residualDisposition: [{ item: '残件', action: 'deferred_next_release' }] }), /verdict_residual_disposition_invalid.*finding\|requirement\|rework\|decision\|drop.*deferred_next_release/);
   const owner = parseVerdict({ verdict: 'needs_owner', note: '色が決まらない', decision: { title: '色', options: ['赤', '青'], recommended: 1, impact: '【必ず社長：ブランドの好み】色' } });
   assert.deepEqual(owner.decision.options, ['赤', '青']);
   assert.equal(owner.decision.summary, '色が決まらない');

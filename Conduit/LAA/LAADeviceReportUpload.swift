@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import CryptoKit
 import Foundation
 import os
 import UIKit
@@ -31,23 +32,81 @@ enum LAADeviceReportUpload {
         }
     }
 
-    @MainActor private static var lastRingAttempt: TimeInterval?
     static let ringInterval: TimeInterval = 6 * 3600
+    static let ringRetryInterval: TimeInterval = 300
+    static let ringNextAttemptKey = "laa.deviceReports.ringNextAttemptAt"
+    static let ringLastDigestKey = "laa.deviceReports.ringLastDigest"
+    @MainActor private static var ringUploadInFlight = false
+
+    private static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
 
     /// The chat socket's last 64 connection steps (`ConnectionDiagnosticsRing`,
-    /// host-free, no bodies), at most once per six hours, so the Bridge's
-    /// device reports can explain tickets that never reached the socket.
-    @MainActor static func sendConnectionRing(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        guard lastRingAttempt.map({ ringInterval <= now - $0 }) ?? true else { return }
+    /// host-free, no bodies), at most once per six hours across restarts, so the
+    /// Bridge's device reports can explain tickets that never reached the socket
+    /// without re-uploading on every cold launch.
+    @MainActor static func sendConnectionRing(
+        now: Date = Date(),
+        defaults: UserDefaults = .standard,
+        ring: ConnectionDiagnosticsRing = .shared,
+        sender: (@Sendable (String, Data) async -> Bool)? = nil,
+        allowInTests: Bool = false
+    ) {
+        let nowEpoch = now.timeIntervalSince1970
 #if DEBUG
-        guard !LAALabNetworkPolicy.current.isActive,
-              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        if !allowInTests {
+            guard !LAALabNetworkPolicy.current.isActive,
+                  ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        }
 #endif
-        lastRingAttempt = now
+        guard !ringUploadInFlight else { return }
+        let previousNext: TimeInterval? = defaults.object(forKey: ringNextAttemptKey) != nil
+            ? defaults.double(forKey: ringNextAttemptKey) : nil
+        if let storedNext = previousNext, storedNext.isFinite {
+            let remaining = storedNext - nowEpoch
+            if remaining > ringInterval {
+                // Wall clock moved backward; clamp cooldown instead of stalling.
+                defaults.set(nowEpoch + ringInterval, forKey: ringNextAttemptKey)
+                return
+            }
+            if remaining > 0 { return }
+        }
+        ringUploadInFlight = true
+        // Reserve retry cooldown before leaving the actor so a crash mid-upload
+        // does not storm on immediate relaunch.
+        defaults.set(nowEpoch + ringRetryInterval, forKey: ringNextAttemptKey)
+        let lastDigest = defaults.string(forKey: ringLastDigestKey)
+        let performSend = sender ?? send
         Task.detached(priority: .utility) {
-            guard let body = ConnectionDiagnosticsRing.shared.uploadBody() else { return }
-            if !(await send(name: "metrics-ws-ring-v1.json", json: body)) {
-                await MainActor.run { lastRingAttempt = now - ringInterval + 300 }
+            guard let body = ring.uploadBody() else {
+                await MainActor.run {
+                    if let previousNext {
+                        defaults.set(previousNext, forKey: ringNextAttemptKey)
+                    } else {
+                        defaults.removeObject(forKey: ringNextAttemptKey)
+                    }
+                    ringUploadInFlight = false
+                }
+                return
+            }
+            let digest = sha256Hex(body)
+            if digest == lastDigest {
+                await MainActor.run {
+                    defaults.set(nowEpoch + ringInterval, forKey: ringNextAttemptKey)
+                    ringUploadInFlight = false
+                }
+                return
+            }
+            let accepted = await performSend("metrics-ws-ring-v1.json", body)
+            await MainActor.run {
+                if accepted {
+                    defaults.set(digest, forKey: ringLastDigestKey)
+                    defaults.set(nowEpoch + ringInterval, forKey: ringNextAttemptKey)
+                } else {
+                    defaults.set(nowEpoch + ringRetryInterval, forKey: ringNextAttemptKey)
+                }
+                ringUploadInFlight = false
             }
         }
     }

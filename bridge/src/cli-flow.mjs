@@ -6,7 +6,8 @@
 import { readFileSync } from 'node:fs';
 import { resolveStateDir } from './config.mjs';
 import { monetPost } from './cli-monet.mjs';
-import { badRequest, notFound } from './errors.mjs';
+import { badRequest, BridgeError, notFound } from './errors.mjs';
+import { parseVerdict } from './flow/parse.mjs';
 import { createFlowStore, FLOW_ID, FLOW_STATES, PACKAGE_ID } from './flow/store.mjs';
 import { createMonetInbox, EVENT_ID } from './monet/inbox.mjs';
 import { SESSION_ID_PATTERN } from './sessions/store.mjs';
@@ -156,7 +157,9 @@ export async function monetCommand(positional, flags, { stateDir = resolveStateD
       case 'ack': {
         only(flags, ['verdict-file', 'json']);
         if (!EVENT_ID.test(target ?? '') || typeof flags['verdict-file'] !== 'string') throw badRequest('flow_operation_invalid', FLOW_USAGE);
-        return done(await post(`/v1/monet/inbox/${target}/ack`, await readObject(flags['verdict-file'], stdin)));
+        const body = await readObject(flags['verdict-file'], stdin);
+        try { parseVerdict(body); } catch (error) { throw new BridgeError(422, 'verdict_invalid', `verdict: ${String(error.message ?? '').slice(0, 240)}`); }
+        return done(await post(`/v1/monet/inbox/${target}/ack`, body));
       }
       case 'digest': {
         only(flags, ['json']);

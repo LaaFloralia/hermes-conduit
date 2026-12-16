@@ -199,6 +199,11 @@ test('laa-bridge flow / monet from a shell: reads work on an empty state; mutati
     assert.equal(out.status, 1, args.join(' '));
     assert.equal(JSON.parse(out.stdout).error, 'monet_caller_required', args.join(' '));
   }
+  const bad = run(['monet', 'ack', 'evt_000000000000', '--verdict-file', '-'], JSON.stringify({ verdict: 'verified', note: 'あ'.repeat(201) }));
+  assert.equal(bad.status, 1);
+  const badJson = JSON.parse(bad.stdout);
+  assert.deepEqual([badJson.error, badJson.status], ['verdict_invalid', 422]);
+  assert.match(badJson.message, /1\.\.200 chars, got 201/);
   const help = run(['flow', '--help']);
   assert.equal(help.status, 0);
   assert.ok(help.stdout.includes('laa-bridge flow start') && help.stdout.includes('laa-bridge monet ack'));

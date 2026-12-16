@@ -836,6 +836,93 @@ final class ComposerDraftStoreTests: XCTestCase {
         XCTAssertEqual(relaunched.unknownSubmissions.map(\.id), [submission.id])
     }
 
+    func testComposerDraftKeyLookupUsesPerRevisionIndexWithoutRescanning() {
+        let suite = "ComposerDraftStoreTests.index.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { return XCTFail("No test defaults") }
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let appState = AppState(defaults: defaults, loadSavedConnection: false)
+        let dashboard = UUID()
+
+        var rows: [SessionSummary] = []
+        rows.reserveCapacity(3020)
+        for i in 0..<3019 {
+            rows.append(SessionSummary(
+                id: "sess-\(i)",
+                alternateIds: [],
+                title: "t\(i)",
+                model: "Hermes",
+                updatedLabel: "now",
+                lastActivityAt: Double(i),
+                profile: "laa-monet",
+                source: .chat,
+                isActive: false,
+                isArchived: false,
+                lineageRootId: nil
+            ))
+        }
+        rows.append(SessionSummary(
+            id: "runtime-target",
+            alternateIds: ["alias-target"],
+            title: "target",
+            model: "Hermes",
+            updatedLabel: "now",
+            lastActivityAt: 9999,
+            profile: "laa-monet",
+            source: .chat,
+            isActive: false,
+            isArchived: false,
+            lineageRootId: nil
+        ))
+        appState.sessions = rows
+        appState.composerDraftKeyIndexRebuildsForTesting = 0
+        appState.composerDraftKeyRowScansForTesting = 0
+
+        let unknownKey = ComposerDraftKey(profile: "laa-monet", sessionID: "sess-0", dashboardID: dashboard)
+        let missKey = ComposerDraftKey(profile: "laa-monet", sessionID: "unlisted-chat", dashboardID: dashboard)
+        let targetKey = ComposerDraftKey(profile: "laa-monet", sessionID: "runtime-target", dashboardID: dashboard)
+        let aliasKey = ComposerDraftKey(profile: "laa-monet", sessionID: "alias-target", dashboardID: dashboard)
+
+        for _ in 0..<100 {
+            XCTAssertFalse(appState.composerDraftKeysAreSameChat(unknownKey, missKey))
+            XCTAssertTrue(appState.composerDraftKeysAreSameChat(targetKey, aliasKey))
+        }
+        XCTAssertEqual(appState.composerDraftKeyIndexRebuildsForTesting, 1)
+        XCTAssertEqual(appState.composerDraftKeyRowScansForTesting, 3020)
+
+        // Updating `sessions` invalidates the index once on the next lookup.
+        appState.sessions.append(SessionSummary(
+            id: "sess-new",
+            alternateIds: ["alias-new"],
+            title: "new",
+            model: "Hermes",
+            updatedLabel: "now",
+            lastActivityAt: 10000,
+            profile: nil,
+            source: .chat,
+            isActive: false,
+            isArchived: false,
+            lineageRootId: nil
+        ))
+        XCTAssertTrue(appState.composerDraftKeysAreSameChat(
+            ComposerDraftKey(profile: "laa-monet", sessionID: "sess-new", dashboardID: dashboard),
+            ComposerDraftKey(profile: "laa-monet", sessionID: "alias-new", dashboardID: dashboard)
+        ))
+        XCTAssertEqual(appState.composerDraftKeyIndexRebuildsForTesting, 2)
+
+        // Zero-allocation `hasUnknownSubmissions` / `firstUnknownSubmission` match `unknownSubmissions`.
+        let store = ComposerDraftStore(capacity: 8)
+        XCTAssertFalse(store.hasUnknownSubmissions)
+        let sub = ComposerDraftStore.Submission(
+            id: UUID(), key: targetKey, dashboardID: dashboard,
+            draft: ComposerDraft(text: "hi", attachments: []), pendingSendID: nil
+        )
+        XCTAssertTrue(store.beginSubmission(sub, clearingDraft: false))
+        XCTAssertFalse(store.hasUnknownSubmissions)
+        store.markSubmissionUnknown(sub.id)
+        XCTAssertTrue(store.hasUnknownSubmissions)
+        XCTAssertEqual(store.firstUnknownSubmission { $0.id == sub.id }?.id, sub.id)
+    }
+
     private func generationMetadataCount(in store: ComposerDraftStore) -> Int {
         let storeMirror = Mirror(reflecting: store)
         guard let generations = storeMirror.children.first(where: { $0.label == "generations" })?.value else {

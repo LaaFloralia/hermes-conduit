@@ -82,6 +82,8 @@ struct LAAAppSettingsCard: View {
     @ObservedObject private var notifications = PushNotificationService.shared
     @Environment(\.laaPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaVisibleActive) private var visibleActive
 
     var body: some View {
         if showsMac {
@@ -137,17 +139,18 @@ struct LAAAppSettingsCard: View {
                     .lineLimit(1)
                 let hit = LAAPlatform.current == .mac ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea
                 let needsAttention = bridge.status != .paired || !appState.isConnected
+                let spinReconnect = appState.isConnecting && !reduceMotion && scenePhase == .active && visibleActive
                 Button {
                     if bridge.status == .paired { Task { await appState.reconnect() } } else { openSettings() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: LAAPlatform.current == .mac ? 13 : 14, weight: .medium))
                         .foregroundStyle(needsAttention ? palette.accent : palette.textMuted)
-                        .rotationEffect(.degrees(appState.isConnecting && !reduceMotion ? 360 : 0))
+                        .rotationEffect(.degrees(spinReconnect ? 360 : 0))
                         .animation(
                             reduceMotion ? nil
-                            : (appState.isConnecting ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default),
-                            value: appState.isConnecting
+                            : (spinReconnect ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default),
+                            value: spinReconnect
                         )
                         .frame(width: hit, height: hit)
                         .contentShape(Rectangle())

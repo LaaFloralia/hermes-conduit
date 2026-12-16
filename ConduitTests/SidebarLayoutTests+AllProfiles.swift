@@ -39,7 +39,14 @@ extension SidebarLayoutTests {
 
     func testAllProfilesLeavesCronRunsAndKanbanWorkersOut() {
         // A Kanban worker's transcript can't open as a chat (Hermes 4132).
-        XCTAssertTrue(AllProfilesChats.sessionsPath.contains("&exclude_sources=cron,kanban&"))
+        XCTAssertTrue(AllProfilesChats.sessionsPath.contains("&exclude_sources=\(SessionSource.chatListExcludedSources)&"))
+        let excluded = Set(SessionSource.chatListExcludedSources.split(separator: ",").map(String.init))
+        XCTAssertTrue(excluded.contains("cron"))
+        XCTAssertTrue(excluded.contains("kanban"))
+        #if LAA_BUILD
+        XCTAssertTrue(excluded.contains("oneshot"))
+        XCTAssertTrue(excluded.contains("tool"))
+        #endif
     }
 
     func testAllProfilesMergesOwnListWithOtherProfilesNewestFirst() {

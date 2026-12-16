@@ -128,9 +128,42 @@ struct StaffAssets: Equatable {
     var defaultMark: URL? = nil
 }
 
+/// Thread-safe registry of standardized file paths returned from Apple-hosted
+/// Background Assets packs so `StaffAssetResolver.isMascot(_:)` stays accurate
+/// once staff assets are served outside the app bundle.
+final class LAAResolvedStaffAssetPackPaths: @unchecked Sendable {
+    static let shared = LAAResolvedStaffAssetPackPaths()
+    private let lock = NSLock()
+    private var paths: Set<String> = []
+
+    func record(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        lock.lock()
+        paths.insert(path)
+        lock.unlock()
+    }
+
+    func contains(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        lock.lock()
+        let hit = paths.contains(path)
+        lock.unlock()
+        return hit
+    }
+
+    #if DEBUG
+    func resetForTesting() {
+        lock.lock()
+        paths.removeAll()
+        lock.unlock()
+    }
+    #endif
+}
+
 struct StaffAssetResolver {
     let root: URL
     var exists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
+    var additionalStaffRoots: [URL] = []
 
     static var bundled: StaffAssetResolver {
         StaffAssetResolver(root: Bundle.main.resourceURL ?? Bundle.main.bundleURL)
@@ -158,7 +191,16 @@ struct StaffAssetResolver {
     }
 
     func isMascot(_ url: URL) -> Bool {
-        url.path.hasPrefix(root.appendingPathComponent("staff", isDirectory: true).path)
+        let standardized = url.standardizedFileURL.path
+        let bundledPrefix = Self.directoryPrefix(root.appendingPathComponent("staff", isDirectory: true))
+        if standardized.hasPrefix(bundledPrefix) { return true }
+        if additionalStaffRoots.contains(where: { standardized.hasPrefix(Self.directoryPrefix($0)) }) { return true }
+        return LAAResolvedStaffAssetPackPaths.shared.contains(url)
+    }
+
+    private static func directoryPrefix(_ directory: URL) -> String {
+        let path = directory.standardizedFileURL.path
+        return path.hasSuffix("/") ? path : path + "/"
     }
 
     private func present(_ url: URL) -> URL? {
@@ -181,13 +223,16 @@ struct StaffAssetResolver {
               Self.hasTeamIdentifier() else { return nil }
         let roots: [URL] = [Bundle.main.resourceURL, Bundle.main.bundleURL].compactMap { $0?.standardizedFileURL }
         guard let ownRoot = roots.first(where: { $0.path == root.standardizedFileURL.path }) else { return nil }
-        let prefix = ownRoot.path.hasSuffix("/") ? ownRoot.path : ownRoot.path + "/"
+        let prefix = Self.directoryPrefix(ownRoot)
         let path = url.standardizedFileURL.path
         guard path.hasPrefix(prefix) else { return nil }
         let relative = String(path.dropFirst(prefix.count))
         guard !relative.isEmpty,
               let packURL = try? AssetPackManager.shared.url(for: FilePath(relative)),
               exists(packURL) else { return nil }
+        if relative.hasPrefix("staff/") {
+            LAAResolvedStaffAssetPackPaths.shared.record(packURL)
+        }
         return packURL
         #else
         return nil
@@ -195,10 +240,12 @@ struct StaffAssetResolver {
     }
 
     /// Managed Apple-hosted packs are delivered through TestFlight/App Store;
-    /// a Developer ID Mac Catalyst build has no App Store receipt and
-    /// AssetPackManager validation would trap. Keep those builds on bundled assets.
+    /// simulators and Developer ID Mac Catalyst builds have no App Store receipt
+    /// and AssetPackManager validation would trap. Keep them on bundled assets.
     private static var supportsManagedAssetPacks: Bool {
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(simulator)
+        return false
+        #elseif targetEnvironment(macCatalyst)
         guard let receipt = Bundle.main.appStoreReceiptURL else { return false }
         return FileManager.default.fileExists(atPath: receipt.path)
         #else
@@ -378,6 +425,14 @@ extension EnvironmentValues {
     /// Defaults to `true` on Mac Catalyst (where sidebar tabs unmount inactive
     /// destinations), watchOS, extensions, and in standalone sheets or previews.
     @Entry var laaTabActive = true
+    /// True while at least one Mac window can be seen on screen (unfocused counts;
+    /// hidden, miniaturized, or fully occluded does not). Always true on iOS,
+    /// watchOS, and extensions.
+    @Entry var laaWindowOnScreen = true
+    /// True while the app is frontmost/active, not hidden, and has at least one
+    /// visible (non-occluded, non-miniaturized) window. Used to pause continuous
+    /// animations on Mac Catalyst even though `scenePhase` stays `.active`.
+    @Entry var laaVisibleActive = true
 }
 #endif
 
@@ -452,17 +507,20 @@ struct LAAStaffThinkingBadge: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaVisibleActive) private var visibleActive
     @State private var pulse = false
 
     static func shouldAnimate(
         state: LAAStaffMotionState,
         reduceMotion: Bool,
         sceneActive: Bool = true,
-        tabActive: Bool = true
+        tabActive: Bool = true,
+        visibleActive: Bool = true
     ) -> Bool {
         !reduceMotion
             && sceneActive
             && tabActive
+            && visibleActive
             && (state == .thinking || state == .researching || state == .tool || state == .speaking)
     }
 
@@ -472,7 +530,8 @@ struct LAAStaffThinkingBadge: View {
             state: state,
             reduceMotion: reduceMotion,
             sceneActive: scenePhase == .active,
-            tabActive: tabActive
+            tabActive: tabActive,
+            visibleActive: visibleActive
         )
     }
     private var accentColor: Color {

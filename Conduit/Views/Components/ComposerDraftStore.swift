@@ -675,6 +675,17 @@ final class ComposerDraftStore: ObservableObject {
         submissions.filter { !activeSubmissions.contains($0.id) }
     }
 
+    /// True when at least one reserved submission is not currently active in flight.
+    /// Avoids allocating a filtered array on every SwiftUI composer update.
+    var hasUnknownSubmissions: Bool {
+        submissions.contains { !activeSubmissions.contains($0.id) }
+    }
+
+    /// Returns the first non-active submission matching `predicate` without allocating.
+    func firstUnknownSubmission(where predicate: (Submission) -> Bool) -> Submission? {
+        submissions.first { !activeSubmissions.contains($0.id) && predicate($0) }
+    }
+
     func isSubmissionActive(_ id: UUID) -> Bool {
         activeSubmissions.contains(id)
     }

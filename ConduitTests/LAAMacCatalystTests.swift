@@ -2199,5 +2199,71 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertFalse(LAAWorkPaneArea.canSplit("p1", axis: .horizontal, canSplitLayout: false, size: wideFrame.size, frames: frames))
         XCTAssertTrue(LAAWorkPaneArea.canSplit("p1", axis: .vertical, canSplitLayout: true, size: .zero, frames: [:]))
     }
+
+    func testB5HiddenStateGatingAndB6AssetPackGuards() async {
+        // B5: LAAMacShell and LAAUsageView stop polling when hidden/occluded even while scenePhase == .active.
+        XCTAssertTrue(LAAMacShell.shouldPoll(scenePhase: .active, isOnScreen: true))
+        XCTAssertTrue(LAAMacShell.shouldPoll(scenePhase: .inactive, isOnScreen: true))
+        XCTAssertFalse(LAAMacShell.shouldPoll(scenePhase: .active, isOnScreen: false))
+        XCTAssertFalse(LAAMacShell.shouldPoll(scenePhase: .background, isOnScreen: true))
+
+        XCTAssertTrue(LAAUsageView.shouldPoll(automaticallyRefresh: true, scenePhase: .active, isOnScreen: true, desktop: true))
+        XCTAssertFalse(LAAUsageView.shouldPoll(automaticallyRefresh: true, scenePhase: .active, isOnScreen: false, desktop: true))
+        XCTAssertFalse(LAAUsageView.shouldPoll(automaticallyRefresh: false, scenePhase: .active, isOnScreen: true, desktop: true))
+        XCTAssertFalse(LAAUsageView.shouldPoll(automaticallyRefresh: true, scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false))
+
+        XCTAssertTrue(LAAStaffThinkingBadge.shouldAnimate(state: .thinking, reduceMotion: false, sceneActive: true, tabActive: true, visibleActive: true))
+        XCTAssertFalse(LAAStaffThinkingBadge.shouldAnimate(state: .thinking, reduceMotion: false, sceneActive: true, tabActive: true, visibleActive: false))
+        XCTAssertTrue(EnvironmentValues().laaVisibleActive)
+
+        // B6: LAAAssetPackHost blocks simulator, XCTest, missing team ID, and unsupported host.
+        XCTAssertTrue(LAAAssetPackHost.canAccessManager(supportsHost: true, simulator: false, environment: [:], hasTeamID: { true }))
+        XCTAssertFalse(LAAAssetPackHost.canAccessManager(supportsHost: false, simulator: false, environment: [:], hasTeamID: { true }))
+        XCTAssertFalse(LAAAssetPackHost.canAccessManager(supportsHost: true, simulator: true, environment: [:], hasTeamID: { true }))
+        XCTAssertFalse(LAAAssetPackHost.canAccessManager(supportsHost: true, simulator: false, environment: ["XCTestConfigurationFilePath": "/x"], hasTeamID: { true }))
+        XCTAssertFalse(LAAAssetPackHost.canAccessManager(supportsHost: true, simulator: false, environment: ["XCTestBundlePath": "/x"], hasTeamID: { true }))
+        XCTAssertFalse(LAAAssetPackHost.canAccessManager(supportsHost: true, simulator: false, environment: [:], hasTeamID: { false }))
+
+        // B6: LAAAssetPackDiagnostics once-gate, build-version dedup, network skip, header-only read.
+        if #available(iOS 26.4, macOS 26.4, *) {
+            let gate = LAAAssetPackDiagnostics.LaunchGate()
+            let first = await gate.claim()
+            let second = await gate.claim()
+            XCTAssertTrue(first)
+            XCTAssertFalse(second)
+
+            XCTAssertTrue(LAAAssetPackDiagnostics.shouldRunForBuild("2612160200", completedVersion: nil))
+            XCTAssertFalse(LAAAssetPackDiagnostics.shouldRunForBuild("2612160200", completedVersion: "2612160200"))
+            XCTAssertTrue(LAAAssetPackDiagnostics.shouldRunForBuild("2612160201", completedVersion: "2612160200"))
+
+            XCTAssertEqual(LAAAssetPackDiagnostics.ensureDownloadSkipReason(for: DeviceConditions(pathSatisfied: false)), "offline")
+            XCTAssertEqual(LAAAssetPackDiagnostics.ensureDownloadSkipReason(for: DeviceConditions(lowPowerMode: true)), "lowPower")
+            XCTAssertEqual(LAAAssetPackDiagnostics.ensureDownloadSkipReason(for: DeviceConditions(lowDataMode: true)), "lowData")
+            XCTAssertEqual(LAAAssetPackDiagnostics.ensureDownloadSkipReason(for: DeviceConditions(expensivePath: true)), "metered")
+            XCTAssertNil(LAAAssetPackDiagnostics.ensureDownloadSkipReason(for: DeviceConditions()))
+
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ba-hdr-\(UUID().uuidString).bin")
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            try? Data([0x00, 0x01, 0x02, 0x03] + Array(repeating: UInt8(0xAA), count: 100)).write(to: tmp)
+            let hdr = LAAAssetPackDiagnostics.sampleFileHeader(at: tmp)
+            XCTAssertEqual(hdr?.size, 104)
+            XCTAssertEqual(hdr?.prefixHex.count, 32) // 16 bytes -> 32 hex chars
+        }
+
+        // B6: StaffAssetResolver.isMascot covers post-unbundle asset pack URLs without matching unrelated paths.
+        LAAResolvedStaffAssetPackPaths.shared.resetForTesting()
+        let bundleRoot = URL(fileURLWithPath: "/tmp/fake-bundle", isDirectory: true)
+        let extraRoot = URL(fileURLWithPath: "/tmp/extra-staff", isDirectory: true)
+        let resolver = StaffAssetResolver(root: bundleRoot, additionalStaffRoots: [extraRoot])
+        let packURL = URL(fileURLWithPath: "/private/var/mobile/Library/BackgroundAssets/pack1/staff/monet/monet-avatar-512.png")
+        let unrelated = URL(fileURLWithPath: "/tmp/user-uploads/photo.png")
+        XCTAssertTrue(resolver.isMascot(bundleRoot.appendingPathComponent("staff/monet/monet-avatar-512.png")))
+        XCTAssertTrue(resolver.isMascot(extraRoot.appendingPathComponent("monet/monet-avatar-512.png")))
+        XCTAssertFalse(resolver.isMascot(packURL))
+        LAAResolvedStaffAssetPackPaths.shared.record(packURL)
+        XCTAssertTrue(resolver.isMascot(packURL))
+        XCTAssertFalse(resolver.isMascot(unrelated))
+        LAAResolvedStaffAssetPackPaths.shared.resetForTesting()
+    }
 }
 #endif

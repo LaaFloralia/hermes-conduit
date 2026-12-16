@@ -51,3 +51,57 @@ test('device reports: bad bodies, scope and authentication', async (t) => {
   assert.equal((await api.request('/v1/device-reports', { method: 'POST', token: readOnly, body: report(3) })).status, 403);
   assert.equal((await api.request('/v1/device-reports', { method: 'POST', body: report(3) })).status, 401);
 });
+
+test('device reports: separate retention buckets keep diagnostics and MetricKit metrics under >60 mixed telemetry uploads and retries', async (t) => {
+  let clock = Date.parse('2026-12-16T00:00:00Z');
+  const api = await startBridge({ now: () => clock });
+  t.after(() => api.close());
+  const token = await api.token(['sessions:read', 'sessions:write']);
+
+  const diagIds = [];
+  for (let i = 0; i < 10; i += 1) {
+    clock += 1000;
+    const res = await api.request('/v1/device-reports', {
+      method: 'POST', token,
+      body: { kind: 'diagnostics', name: `diagnostics-1-2-${i}.json`, appVersion: '0.1.15 (2612160000)', payload: { diag: i } },
+    });
+    assert.equal(res.status, 201);
+    diagIds.push(res.body.data.id);
+  }
+  const metricIds = [];
+  for (let i = 0; i < 10; i += 1) {
+    clock += 1000;
+    const res = await api.request('/v1/device-reports', {
+      method: 'POST', token,
+      body: { kind: 'metrics', name: `metrics-1-2-${i}.json`, appVersion: '0.1.15 (2612160000)', payload: { mk: i } },
+    });
+    assert.equal(res.status, 201);
+    metricIds.push(res.body.data.id);
+  }
+  const telemetryIds = [];
+  for (let i = 0; i < 75; i += 1) {
+    clock += 1000;
+    const name = i % 2 === 0 ? 'metrics-ws-ring-v1.json' : 'metrics-chat-turn-v1.json';
+    const body = { kind: 'metrics', name, appVersion: '0.1.15 (2612160000)', payload: { seq: i, kind: name } };
+    const res = await api.request('/v1/device-reports', { method: 'POST', token, body });
+    assert.equal(res.status, 201);
+    telemetryIds.push(res.body.data.id);
+    if (i < 5) {
+      const retry = await api.request('/v1/device-reports', { method: 'POST', token, body });
+      assert.deepEqual([retry.status, retry.body.data.stored], [200, false]);
+    }
+  }
+
+  const root = join(api.stateDir, 'device-reports');
+  const [deviceDir] = readdirSync(root);
+  const keptFiles = new Set(readdirSync(join(root, deviceDir)));
+  assert.equal(keptFiles.size, 80, '10 diagnostics + 10 MetricKit metrics + 60 telemetry cap');
+  for (const id of diagIds) assert.ok(keptFiles.has(`${id}.json`), `diagnostic ${id} must not be evicted by telemetry`);
+  for (const id of metricIds) assert.ok(keptFiles.has(`${id}.json`), `MetricKit metric ${id} must not be evicted by telemetry`);
+  // Retry of oldest surviving diagnostic still deduplicates cleanly.
+  const diagRetry = await api.request('/v1/device-reports', {
+    method: 'POST', token,
+    body: { kind: 'diagnostics', name: 'diagnostics-1-2-0.json', appVersion: '0.1.15 (2612160000)', payload: { diag: 0 } },
+  });
+  assert.deepEqual([diagRetry.status, diagRetry.body.data.stored], [200, false]);
+});

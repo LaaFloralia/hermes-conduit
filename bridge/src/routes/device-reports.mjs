@@ -13,7 +13,7 @@
 // is named by the payload's content hash, so sending the same report twice
 // stores it once and reports `stored: false`.
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { badRequest } from '../errors.mjs';
 import { parseObjectBody } from './state-file.mjs';
@@ -23,8 +23,49 @@ export const DEVICE_REPORTS_KEPT = 60;
 const NAME = /^[A-Za-z0-9._-]{1,120}$/;
 const VERSION = /^[0-9A-Za-z .()_-]{1,40}$/;
 
-export function deviceReportRoutes({ dir, now = () => Date.now(), kept = DEVICE_REPORTS_KEPT }) {
+function retentionBucketOf(kind, name) {
+  if (kind === 'diagnostics') return 'diagnostics';
+  if (typeof name === 'string' && (name.startsWith('metrics-ws-ring-') || name.startsWith('metrics-chat-turn-'))) {
+    return 'telemetry';
+  }
+  return 'metrics';
+}
+
+function readRetentionBucket(file) {
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const buf = Buffer.allocUnsafe(1024);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    const head = buf.toString('utf8', 0, n);
+    const kindMatch = /"kind"\s*:\s*"(diagnostics|metrics)"/.exec(head);
+    const nameMatch = /"name"\s*:\s*"([^"\\]{1,120})"/.exec(head);
+    if (kindMatch) return retentionBucketOf(kindMatch[1], nameMatch ? nameMatch[1] : null);
+  } catch {
+    // Fall through to full parse below.
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    return retentionBucketOf(parsed?.kind, parsed?.name);
+  } catch {
+    return 'metrics';
+  }
+}
+
+export function deviceReportRoutes({
+  dir,
+  now = () => Date.now(),
+  kept = DEVICE_REPORTS_KEPT,
+  keptDiagnostics = kept,
+  keptMetrics = kept,
+  keptTelemetry = kept,
+}) {
   const root = join(dir, 'device-reports');
+  const caps = { diagnostics: keptDiagnostics, metrics: keptMetrics, telemetry: keptTelemetry };
 
   function folderFor(deviceId) {
     // Device ids are `dev_` and hex; anything else never reaches a path.
@@ -32,11 +73,17 @@ export function deviceReportRoutes({ dir, now = () => Date.now(), kept = DEVICE_
     return join(root, deviceId);
   }
 
-  function prune(folder) {
-    const files = readdirSync(folder).filter((name) => name.endsWith('.json'))
-      .map((name) => ({ name, at: statSync(join(folder, name)).mtimeMs }))
-      .sort((a, b) => a.at - b.at || a.name.localeCompare(b.name));
-    for (const file of files.slice(0, Math.max(0, files.length - kept))) rmSync(join(folder, file.name), { force: true });
+  function prune(folder, targetBucket) {
+    const cap = caps[targetBucket] ?? kept;
+    const files = [];
+    for (const name of readdirSync(folder)) {
+      if (!name.endsWith('.json')) continue;
+      const full = join(folder, name);
+      if (readRetentionBucket(full) !== targetBucket) continue;
+      files.push({ name, at: statSync(full).mtimeMs });
+    }
+    files.sort((a, b) => a.at - b.at || a.name.localeCompare(b.name));
+    for (const file of files.slice(0, Math.max(0, files.length - cap))) rmSync(join(folder, file.name), { force: true });
   }
 
   function post({ device, rawBody }) {
@@ -75,7 +122,7 @@ export function deviceReportRoutes({ dir, now = () => Date.now(), kept = DEVICE_
     }
     chmodSync(temporary, 0o600);
     renameSync(temporary, file);
-    prune(folder);
+    prune(folder, retentionBucketOf(body.kind, body.name));
     return { status: 201, data: { id, stored: true } };
   }
 

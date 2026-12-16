@@ -164,7 +164,17 @@ extension ChatTypographyTests {
 
     @MainActor
     private func sentBubbleTextWidth(_ bubble: UserBubble) throws -> CGFloat {
-        let host = UIHostingController(rootView: bubble.environment(\.selectableTextDrawsUntilTouched, true))
+        let suiteName = "ChatTypographyTests.sentBubble.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let appState = AppState(defaults: defaults, loadSavedConnection: false)
+        let host = UIHostingController(
+            rootView: bubble
+                .chatRows()
+                .environmentObject(appState)
+                .environment(\.selectableTextDrawsUntilTouched, true)
+        )
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         window.rootViewController = host
         window.isHidden = false

@@ -326,4 +326,17 @@ extension SessionSummary {
     var nestingIDs: [String] {
         ([id, storedSessionId].compactMap { $0 } + alternateIds).filter { !$0.isEmpty }
     }
+
+    /// Zero-allocation membership check matching `nestingIDs.contains(_:)`.
+    func matchesNestingID(_ candidate: String) -> Bool {
+        guard !candidate.isEmpty else { return false }
+        return id == candidate || storedSessionId == candidate || alternateIds.contains(candidate)
+    }
+
+    /// Visits each non-empty id in `nestingIDs` order without allocating.
+    func forEachNestingID(_ body: (String) -> Void) {
+        if !id.isEmpty { body(id) }
+        if let storedSessionId, !storedSessionId.isEmpty { body(storedSessionId) }
+        for alt in alternateIds where !alt.isEmpty { body(alt) }
+    }
 }

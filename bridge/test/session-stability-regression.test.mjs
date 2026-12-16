@@ -11,7 +11,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startBridge } from './helpers.mjs';
@@ -399,4 +399,50 @@ test('compactBridgeDb drops storm sessions/update rows while preserving settings
   } finally {
     reopened.close();
   }
+});
+
+test('B8: daemonDeletedAt reconciles unpinned active phases to closed+archivedAt, skips pinned, and stays zero-rewrite idempotent', (t) => {
+  const dir = makeTmpDir(t, 'laa-b8-');
+  const file = join(dir, 'sessions.json');
+  let clock = Date.parse('2026-12-16T00:00:00.000Z');
+  const makeRow = (id, phase, favorite = false) => ({
+    id,
+    requestId: `req-${id}`,
+    name: id,
+    phase,
+    version: 1,
+    favorite,
+    createdAt: '2026-12-15T00:00:00.000Z',
+    updatedAt: '2026-12-15T00:00:00.000Z',
+    daemonArchivedAt: null,
+    daemonDeletedAt: '2026-12-15T12:00:00.000Z',
+    archivedAt: null,
+  });
+  writeFileSync(file, JSON.stringify({
+    schema: 1,
+    sessions: {
+      ses_0000000000000001: makeRow('ses_0000000000000001', 'running', false),
+      ses_0000000000000002: makeRow('ses_0000000000000002', 'awaiting_decision', false),
+      ses_0000000000000003: makeRow('ses_0000000000000003', 'running', true),
+    },
+    streams: {},
+  }));
+  const store = createSessionStore({ file, now: () => clock });
+  const first = store.reconcileDaemonTombstones();
+  assert.equal(first.reconciled, 2);
+  const r1 = store.get('ses_0000000000000001');
+  const r2 = store.get('ses_0000000000000002');
+  const r3 = store.get('ses_0000000000000003');
+  assert.equal(r1.phase, 'closed');
+  assert.equal(r1.archivedAt, '2026-12-15T12:00:00.000Z');
+  assert.equal(r1.archiveSource, 'daemon_reconciled');
+  assert.equal(r2.phase, 'closed');
+  assert.equal(r3.phase, 'running', 'pinned tombstone must remain untouched');
+  assert.equal(r3.archivedAt, null);
+
+  const mtimeBefore = statSync(store.file).mtimeMs;
+  clock += 5000;
+  const second = store.reconcileDaemonTombstones();
+  assert.equal(second.reconciled, 0);
+  assert.equal(statSync(store.file).mtimeMs, mtimeBefore, 'second reconcile must not rewrite sessions.json');
 });

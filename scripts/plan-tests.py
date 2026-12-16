@@ -54,7 +54,7 @@ SCHEMA_VERSION = 2  # 2: unit lanes carry sequential execution batches
 # Planning configuration (overridable via flags for tests).
 DEFAULT_ESTIMATE_S = 20.0          # unseen/new classes: conservative, not sticky
 MIN_LANES = 1
-MAX_LANES = 8
+MAX_LANES = 12
 # Unit lanes execute internally as SEQUENTIAL SMALL xcodebuild invocations
 # ("batches"): a lane's class list is chunked mechanically in stored order,
 # and each batch runs as its own fresh xcodebuild test-without-building

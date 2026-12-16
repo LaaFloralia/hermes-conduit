@@ -33,6 +33,7 @@ struct LAAMacShell: View {
     /// bar can step aside the way it does on the phone.
     @State private var chatConversationShown = false
     @State private var spotlightSyncGate = LAAMacSpotlightSyncGate()
+    @State private var windowOnScreen = LAAAppActivity.shared.isOnScreen
     #if DEBUG
     @State private var seededDailyFixture = false
     #endif
@@ -69,6 +70,14 @@ struct LAAMacShell: View {
         section == .chats && chatConversationShown && !requiresLogin
     }
 
+    private var shouldPoll: Bool {
+        Self.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen)
+    }
+
+    static func shouldPoll(scenePhase: ScenePhase, isOnScreen: Bool) -> Bool {
+        LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: isOnScreen, desktop: true)
+    }
+
     var body: some View {
         split
             .overlay(alignment: .top) {
@@ -96,10 +105,17 @@ struct LAAMacShell: View {
             .environment(\.laaDesktop, true)
             .environment(\.laaMacModalPresented, showUsage || searchRouter.isPresented)
             .laaTrackWindowOnScreen()
-            .laaOwnerAvatarSync(bridge, active: scenePhase == .active)
-            .laaStaffThinkingSync(bridge, active: scenePhase == .active)
-            .task(id: "\(bridge.revision)|\(scenePhase == .active)") {
-                let active = scenePhase == .active
+            .onReceive(
+                LAAAppActivity.shared.$state
+                    .map(\.isOnScreen)
+                    .removeDuplicates()
+            ) { visible in
+                if windowOnScreen != visible { windowOnScreen = visible }
+            }
+            .laaOwnerAvatarSync(bridge, active: shouldPoll)
+            .laaStaffThinkingSync(bridge, active: shouldPoll)
+            .task(id: "\(bridge.revision)|\(shouldPoll)") {
+                let active = shouldPoll
                 if active && bridge.status == .paired {
                     Task { await LAADeviceBuildReporter.shared.report(trigger: "foreground") }
                 }
@@ -218,12 +234,12 @@ struct LAAMacShell: View {
                 .environmentObject(bridge)
                 .laaSheetSize(.page)
             }
-            .task(id: "\(bridge.revision)|\(scenePhase == .active)|\(appState.botRoster.count)|\(appState.sessions.count)") {
+            .task(id: "\(bridge.revision)|\(shouldPoll)|\(appState.botRoster.count)|\(appState.sessions.count)") {
                 let revision = bridge.revision
                 let rosterCount = appState.botRoster.count
                 let sessionCount = appState.sessions.count
                 guard let plan = spotlightSyncGate.plan(
-                    active: scenePhase == .active,
+                    active: shouldPoll,
                     bridgeRevision: revision,
                     rosterCount: rosterCount,
                     sessionCount: sessionCount
@@ -233,7 +249,7 @@ struct LAAMacShell: View {
                         try await Task.sleep(for: .milliseconds(Int((plan.delaySeconds * 1000).rounded())))
                     } catch { return }
                 }
-                guard !Task.isCancelled, scenePhase == .active, LAASpotlightIndexer.isEnabled() else { return }
+                guard !Task.isCancelled, shouldPoll, LAASpotlightIndexer.isEnabled() else { return }
                 await LAASpotlightIndexer.syncFromApp(appState: appState, bridge: bridge)
                 guard !Task.isCancelled else { return }
                 spotlightSyncGate.markSynced(bridgeRevision: revision, rosterCount: rosterCount, sessionCount: sessionCount)

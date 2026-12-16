@@ -371,6 +371,10 @@ struct ComposerBar: View, Equatable {
     }
 
     private var action: ComposerAction {
+        resolvedAction()
+    }
+
+    private func resolvedAction(hasUnknownSubmission: Bool? = nil) -> ComposerAction {
         // A slash command runs on Hermes, so it waits for the chat itself
         // rather than being sent later.
         if appState.composerWaitsForChat, Self.slashPrefix(in: text) != nil { return .unavailable }
@@ -378,13 +382,20 @@ struct ComposerBar: View, Equatable {
         // Hermes replies it doesn't turn the typed message into a Queue.
         let screenshotCounts = pendingScreenshot != nil && !appState.turnState.isRunning
         let proposed = appState.composerAction(hasText: hasText, hasAttachments: !attachments.isEmpty || screenshotCounts)
-        if proposed != .stop && (unknownSubmission != nil || draftStore.persistenceFailed) { return .unavailable }
+        if proposed != .stop && (draftStore.persistenceFailed || (hasUnknownSubmission ?? (unknownSubmission != nil))) {
+            return .unavailable
+        }
         return proposed
     }
 
     private var unknownSubmission: ComposerDraftStore.Submission? {
-        draftStore.unknownSubmissions.first {
-            $0.dashboardID == appState.activeDashboardID && appState.composerDraftKeysAreSameChat($0.key, activeDraftKey)
+        guard draftStore.hasUnknownSubmissions,
+              let dashboardID = appState.activeDashboardID else { return nil }
+        let currentKey = activeDraftKey
+        return draftStore.firstUnknownSubmission {
+            $0.dashboardID == dashboardID
+                && $0.key.profile == currentKey.profile
+                && appState.composerDraftKeysAreSameChat($0.key, currentKey)
         }
     }
 
@@ -404,8 +415,8 @@ struct ComposerBar: View, Equatable {
         action == .stop
     }
 
-    private var actionSymbol: String {
-        switch action {
+    private func actionSymbol(for currentAction: ComposerAction) -> String {
+        switch currentAction {
         case .stop: return "stop.fill"
         case .steer: return BusyInputMode.steer.symbol
         case .interrupt: return BusyInputMode.interrupt.symbol
@@ -424,8 +435,8 @@ struct ComposerBar: View, Equatable {
         nil
     }
 
-    private var actionTint: Color {
-        switch action {
+    private func actionTint(for currentAction: ComposerAction) -> Color {
+        switch currentAction {
         case .stop: return .red
         case .steer, .queue: return .conduitAura
         case .interrupt: return .orange
@@ -434,8 +445,8 @@ struct ComposerBar: View, Equatable {
         }
     }
 
-    private var actionSurfaceTint: Color {
-        action == .unavailable ? Color.primary.opacity(0.025) : actionTint
+    private func actionSurfaceTint(for currentAction: ComposerAction) -> Color {
+        currentAction == .unavailable ? Color.primary.opacity(0.025) : actionTint(for: currentAction)
     }
 
     /// Solid, so the chat scrolling under the composer never shows
@@ -1809,24 +1820,27 @@ struct ComposerBar: View, Equatable {
     /// tap; the menu form has no large content viewer (as ChatTitleControl).
     @ViewBuilder
     private func composerActionButton(size: CGFloat = ComposerShared.controlSize) -> some View {
-        let choices = sendChoices
+        let currentAction = action
+        let choices = sendChoices(for: currentAction)
+        let label = accessibilityLabel(for: currentAction)
+        let chrome = composerActionChrome(for: currentAction)
         if choices.isEmpty {
             Button(action: performComposerAction) {
-                composerActionFace(size: size)
+                composerActionFace(size: size, action: currentAction)
             }
-            .disabled(action == .unavailable)
-            .modifier(composerActionChrome)
+            .disabled(currentAction == .unavailable)
+            .modifier(chrome)
             #if LAA_BUILD
             .buttonStyle(LAATactilePressButtonStyle())
             #endif
             .accessibilityShowsLargeContentViewer {
                 Label {
-                    Text(actionTitle ?? accessibilityLabel)
+                    Text(actionTitle ?? label)
                 } icon: {
-                    Image(systemName: actionSymbol)
+                    Image(systemName: actionSymbol(for: currentAction))
                 }
             }
-            .accessibilityLabel(accessibilityLabel)
+            .accessibilityLabel(label)
 #if LAA_BUILD
             .accessibilityIdentifier("composer.action")
 #endif
@@ -1840,7 +1854,7 @@ struct ComposerBar: View, Equatable {
                     }
                 }
             } label: {
-                composerActionFace(size: size)
+                composerActionFace(size: size, action: currentAction)
             } primaryAction: {
                 performComposerAction()
             }
@@ -1852,13 +1866,13 @@ struct ComposerBar: View, Equatable {
             .buttonStyle(.plain)
             #endif
             .menuIndicator(.hidden)
-            .modifier(composerActionChrome)
-            .accessibilityLabel(accessibilityLabel)
+            .modifier(chrome)
+            .accessibilityLabel(label)
 #if LAA_BUILD
             .accessibilityIdentifier("composer.action")
 #endif
             .accessibilityHint(LAAChatLabels.text("Touch and hold for other ways to send"))
-            .accessibilityAction(named: Text(accessibilityLabel)) {
+            .accessibilityAction(named: Text(label)) {
                 performComposerAction()
             }
             .accessibilityActions {
@@ -1882,19 +1896,21 @@ struct ComposerBar: View, Equatable {
     }
 
     @ViewBuilder
-    private func composerActionFace(size: CGFloat) -> some View {
+    private func composerActionFace(size: CGFloat, action currentAction: ComposerAction) -> some View {
+        let isStop = currentAction == .stop
+        let symbol = actionSymbol(for: currentAction)
 #if LAA_BUILD
         // Work's Send (LAAGlassActionButton's face): 36 pt glass that answers
         // a 44 pt touch, one colour before and after typing (owner,
         // 2026-11-12). With nothing to send it is only disabled.
-        LAAGlassActionFace(systemImage: actionSymbol, role: stopOnly ? .stop : .send,
-                           enabled: action != .unavailable)
+        LAAGlassActionFace(systemImage: symbol, role: isStop ? .stop : .send,
+                           enabled: currentAction != .unavailable)
             .laaComposerPhotoInk()
-            .animation(ConduitMotion.transition, value: action)
+            .animation(ConduitMotion.transition, value: currentAction)
 #else
         HStack(spacing: 6) {
-            Image(systemName: actionSymbol)
-                .font(.system(size: stopOnly ? 12 : 14, weight: .semibold))
+            Image(systemName: symbol)
+                .font(.system(size: isStop ? 12 : 14, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
             if let actionTitle {
                 Text(actionTitle)
@@ -1902,25 +1918,25 @@ struct ComposerBar: View, Equatable {
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
-        .foregroundStyle(action == .unavailable ? Color.secondary.opacity(0.48) : Color.white)
+        .foregroundStyle(currentAction == .unavailable ? Color.secondary.opacity(0.48) : Color.white)
         .frame(minWidth: actionTitle == nil ? size : 86, minHeight: size)
         .padding(.horizontal, actionTitle == nil ? 0 : 4)
         .contentShape(ComposerShared.controlHitShape)
-        .animation(ConduitMotion.transition, value: action)
+        .animation(ConduitMotion.transition, value: currentAction)
 #endif
     }
 
-    private var composerActionChrome: ComposerActionChrome {
-        ComposerActionChrome(tint: actionSurfaceTint, action: action)
+    private func composerActionChrome(for currentAction: ComposerAction) -> ComposerActionChrome {
+        ComposerActionChrome(tint: actionSurfaceTint(for: currentAction), action: currentAction)
     }
 
     /// What touch and hold on the action button offers: the busy modes the
     /// tap doesn't use and the side agents (ComposerSendChoice).
-    private var sendChoices: [ComposerSendChoice] {
+    private func sendChoices(for currentAction: ComposerAction) -> [ComposerSendChoice] {
         guard !appState.composerWaitsForChat, pendingScreenshot == nil else { return [] }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return ComposerSendChoice.choices(
-            for: action,
+            for: currentAction,
             hasAttachments: !attachments.isEmpty,
             isSlashCommand: AppState.parseSlashCommand(trimmed) != nil
         )
@@ -3297,9 +3313,9 @@ struct ComposerBar: View, Equatable {
         }
     }
 
-    private var accessibilityLabel: String {
+    private func accessibilityLabel(for currentAction: ComposerAction) -> String {
 #if LAA_BUILD
-        switch action {
+        switch currentAction {
         case .stop: return LAACopy.chatStop
         case .steer: return LAACopy.chatSteer
         case .interrupt: return LAACopy.chatInterrupt
@@ -3308,7 +3324,7 @@ struct ComposerBar: View, Equatable {
         case .unavailable: return LAACopy.chatComposerUnavailable
         }
 #else
-        switch action {
+        switch currentAction {
         case .stop: return LAAChatLabels.text("Stop response")
         case .steer: return LAAChatLabels.text("Steer with message")
         case .interrupt: return LAAChatLabels.text("Interrupt and correct response")

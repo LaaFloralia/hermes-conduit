@@ -82,6 +82,8 @@ struct LAAUsageView: View {
     @Environment(\.laaThemeID) private var themeID
     private let locale = LAADateText.locale
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
     @ObservedObject private var state: LAAUsageState
     @State private var showPairing = false
     @State private var evaluatedAt = Date()
@@ -123,6 +125,40 @@ struct LAAUsageView: View {
     }
     #endif
 
+    private var shouldTickClock: Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: isModalSheet ? true : tabActive
+        )
+    }
+
+    private var shouldPoll: Bool {
+        Self.shouldPoll(
+            automaticallyRefresh: automaticallyRefresh,
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: isModalSheet ? true : tabActive
+        )
+    }
+
+    static func shouldPoll(
+        automaticallyRefresh: Bool,
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        tabActive: Bool = true
+    ) -> Bool {
+        automaticallyRefresh && LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive
+        )
+    }
+
     var body: some View {
         usageScrollView
         .laaTheme(themeID)
@@ -139,17 +175,25 @@ struct LAAUsageView: View {
         .sheet(isPresented: $showPairing) {
             LAAPairingView().environmentObject(bridge).laaSheetSize(.form)
         }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { evaluatedAt = $0 }
+        .task(id: shouldTickClock) {
+            guard shouldTickClock else { return }
+            evaluatedAt = Date()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                guard !Task.isCancelled else { return }
+                evaluatedAt = Date()
+            }
+        }
         .onChange(of: state.updatedAt) { _, _ in evaluatedAt = Date() }
         .onAppear { if automaticallyRefresh { state.setPresented(true) } }
         .onDisappear { if automaticallyRefresh { state.setPresented(false) } }
-        .task(id: "\(bridge.revision)|\(scenePhase == .active)") {
-            guard automaticallyRefresh, scenePhase == .active else { return }
+        .task(id: "\(bridge.revision)|\(shouldPoll)") {
+            guard shouldPoll else { return }
             evaluatedAt = Date()
             await state.refreshWhileVisible(bridge: bridge)
         }
-        .task(id: "\(bridge.revision)|\(scenePhase == .active)|\(showingHistory)") {
-            guard automaticallyRefresh, scenePhase == .active, showingHistory else { return }
+        .task(id: "\(bridge.revision)|\(shouldPoll)|\(showingHistory)") {
+            guard shouldPoll, showingHistory else { return }
             await refreshHistoryLoop()
         }
         .accessibilityIdentifier(laaDesktop ? "laa.usage.desktop" : "laa.usage")

@@ -91,8 +91,13 @@ extension SessionSource {
 
     /// `exclude_sources` for the chat lists: cron runs have a list of their
     /// own, and Kanban workers stay on the board, as Hermes Desktop's sidebar
-    /// leaves them out.
+    /// leaves them out. LAA builds also exclude internal `oneshot` and `tool`
+    /// runs so supervisor/tool sessions do not crowd out real conversations.
+    #if LAA_BUILD
+    static let chatListExcludedSources = "cron,\(hermesKanbanSource),oneshot,tool"
+    #else
     static let chatListExcludedSources = "cron,\(hermesKanbanSource)"
+    #endif
 }
 
 struct Attachment: Codable, Identifiable, Equatable {

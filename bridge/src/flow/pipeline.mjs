@@ -1845,7 +1845,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (event.state === 'acked') return { event, replayed: true };
     if (event.state === 'failed') throw conflict('monet_event_closed', 'the event already failed; re-arm it first');
     let verdict;
-    try { verdict = parseVerdict(raw); } catch (error) { throw new BridgeError(422, 'verdict_invalid', `verdict: ${chars(error.message, 80)}`); }
+    try { verdict = parseVerdict(raw); } catch (error) { throw new BridgeError(422, 'verdict_invalid', `verdict: ${chars(error.message, 240)}`); }
     if (verdict.note !== null && !isOwnerSurface(verdict.note)) throw new BridgeError(422, 'owner_surface_language', 'note: 日本語で入力してください。');
     const iso = stamp();
     const flow = event.flowId ? flows.get(event.flowId) : null;
