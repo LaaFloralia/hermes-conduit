@@ -350,6 +350,49 @@ final class ChatScrollHostedTests: XCTestCase {
         }
     }
 
+    #if LAA_BUILD && targetEnvironment(macCatalyst)
+    func testDesktopReflowDuringLiveReplyKeepsLatestAndRestoresSettledRows() throws {
+        let mounted = try mount(Self.transcript(0..<40))
+        let view = try XCTUnwrap(mounted.host.view)
+        let initialBounds = view.bounds
+        let settledHeight = mounted.scrollView.contentSize.height
+        print("[ChatReflow] pid=\(ProcessInfo.processInfo.processIdentifier)")
+        func capture(_ name: String) {
+            let image = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
+                view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        mounted.appState.setStreamingTextForTesting(String(repeating: "A reply that wraps as the column narrows. ", count: 24))
+        settle(view)
+        XCTAssertGreaterThan(mounted.scrollView.contentSize.height, settledHeight)
+        // A Catalyst split-pane resize can produce several lazy-stack layouts
+        // in one display frame, while both history and the live tail are visible.
+        for _ in 0..<3 {
+            for width in [360, 520, 390, 620] {
+                view.bounds.size.width = CGFloat(width)
+                view.setNeedsLayout()
+                view.layoutIfNeeded()
+            }
+            view.bounds = initialBounds
+            settle(view, seconds: 0.2)
+        }
+        assertAtLatest(mounted, "follow survives a live resize")
+        capture("live-reflow")
+        mounted.appState.setStreamingTextForTesting("")
+        mounted.appState.messages.append(contentsOf: Self.transcript(40..<42))
+        settle(view)
+        assertAtLatest(mounted, "settled reply remains visible after resize")
+        capture("settled-reflow")
+        browse(mounted, to: mounted.scrollView.contentOffset.y - 500)
+        let row = try XCTUnwrap(mounted.engine.topVisibleMessageID)
+        XCTAssertNotNil(screenY(of: row, in: mounted))
+    }
+    #endif
+
     func testARunningReplyOpenedAgainShowsWhatWasWrittenAtOnce() throws {
         // Opening a chat whose reply is still running seeds the live bubble
         // with everything written so far. It must not be typed out again:

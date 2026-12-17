@@ -72,15 +72,17 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             ProviderInfo(name: "hidden-provider", models: [ModelInfo(id: "uncensored", label: "Uncensored", reasoningCapable: false)]),
         ]
         var hidden = ModelVisibility()
-        hidden.hiddenModels = ["claude\u{1F}local-tts"]
+        hidden.hiddenModels = ["claude\u{1F}claude-mythos-5-2"]
         hidden.hiddenProviders = ["hidden-provider"]
         let choices = LAAChatModelCatalog.choices(providers, visibility: hidden,
                                                   runningModel: "claude-opus-5-5", runningProvider: "claude")
-        XCTAssertEqual(choices.map(\.label), ["Opus 5.5", "Mythos 5.2"])
+        XCTAssertEqual(choices.map(\.label), ["Opus 5.5"])
         XCTAssertEqual(choices.filter(\.current).map(\.model), ["claude-opus-5-5"])
         XCTAssertEqual(LAAChatModelCatalog.sections(choices).map(\.name), ["Claude"])
         let all = LAAChatModelCatalog.choices(providers, visibility: ModelVisibility(), runningModel: nil, runningProvider: nil)
-        XCTAssertEqual(all.map(\.label), ["Opus 5.5", "Mythos 5.2", "Voice", "Uncensored"])
+        // Clearing user visibility cannot restore a policy-hidden local voice route.
+        XCTAssertEqual(all.map(\.label), ["Opus 5.5", "Mythos 5.2", "Uncensored"])
+        XCTAssertFalse(all.contains { $0.model == "local-tts" })
         XCTAssertTrue(all.allSatisfy { !$0.current }, "nothing is checked when Hermes reported no model")
     }
 
@@ -955,11 +957,12 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             harness: sessionLocalByModel["laa-colab-open-llm-qwen4"]?.harness,
             explicit: sessionLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored
         ))
-        let sessionOnHoldModels = Set(sessionSnapshot.onHoldItems.map(\.model))
-        XCTAssertEqual(
-            sessionOnHoldModels,
-            ["gpt-6.2-sol", "minimax-m4"]
-        )
+        // Pi and Pi OpenCode Go override stale onHold flags in the Work fixture.
+        XCTAssertTrue(sessionSnapshot.onHoldItems.isEmpty)
+        let sessionPiModels = sessionSnapshot.categories
+            .first { $0.id == LAAModelPickerCategory.Kind.piAndApi.rawValue }?.items.compactMap(\.model) ?? []
+        XCTAssertTrue(sessionPiModels.contains("gpt-6.2-sol"))
+        XCTAssertTrue(sessionPiModels.contains("minimax-m4"))
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("kimi-k3.1-pro-abliterated"))
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("deepseek-v4.1-flash-abliterated-fast"))
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: "deepseek-v4.1-flash-abliterated", provider: "pi-refuseless"))
@@ -1040,10 +1043,13 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(uncChatLocalByModel["laa-colab-open-llm"]?.uncensored, true)
         XCTAssertEqual(uncChatLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored, true)
         XCTAssertEqual(uncChatLocalByModel["laa-colab-open-llm-qwen4-std"]?.uncensored, false)
-        XCTAssertEqual(
-            Set(chatSnapshot.onHoldItems.map(\.model)),
-            ["gpt-6.2-sol", "minimax-m4"]
-        )
+        // Staff Chat's laa-pi is distinct from Work's pi. MiniMax also has
+        // a model-level exemption, while Sol keeps its explicit Chat hold.
+        XCTAssertEqual(chatSnapshot.onHoldItems.map(\.model), ["gpt-6.2-sol"])
+        let chatPiModels = chatSnapshot.categories
+            .first { $0.id == LAAModelPickerCategory.Kind.piAndApi.rawValue }?.items.compactMap(\.model) ?? []
+        XCTAssertTrue(chatPiModels.contains("minimax-m4"))
+        XCTAssertFalse(chatPiModels.contains("gpt-6.2-sol"))
 
         // Monet(無検閲) hides retired Mac mini Local LLM rows (`qwen3.5-abliterated:*`) unless currently running.
         let monetUncJson = #"""
