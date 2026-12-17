@@ -341,6 +341,7 @@ export function detectReportDebt({
   projectsById = null,
   nowMs = Date.now(),
   thresholds = {},
+  autoLockConfirmations = false,
 } = {}) {
   const cfg = { ...DEFAULT_DEBT_THRESHOLDS, ...thresholds };
   const projects = asProjectMap(projectsById);
@@ -559,6 +560,7 @@ function isLikelyConfirmationReply(text) {
       });
       continue;
     }
+    if (!autoLockConfirmations) continue;
     const existingMark = confirmations?.[row.uid] ?? null;
     if (existingMark && (existingMark.answered || existingMark.covered || existingMark.followupId)) continue;
     const detected = detectOwnerConfirmation(row.text);

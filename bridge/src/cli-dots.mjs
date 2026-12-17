@@ -10,6 +10,7 @@ import {
   dotsStatusOf,
   normalizeDotsUsage,
   parseDotsUsage,
+  readDotsLiveStatus,
 } from './dots-usage.mjs';
 import { createProjectStore } from './routes/projects.mjs';
 import { changeRequirement, REQUIREMENT_ID } from './routes/project-requirements.mjs';
@@ -18,6 +19,7 @@ import { createSessionStore, SESSION_ID_PATTERN } from './sessions/store.mjs';
 
 export const DOTS_USAGE = `laa-bridge dots — 要件・Session別 GPT Dots 使用状態（unused|running|used|excluded_confidential）
   laa-bridge dots status [--project <name|id>] [--all] [--json]
+  laa-bridge dots live [--json]   (2垢 1-interactive/1-prequeued 稼働・リース・回収待ち状態)
   laa-bridge dots mark-req <project name|id> <req_id> --status <status> [--wave-id <id>]
              [--tier astra-6.3-ultra] [--subagents 6] [--handoff <path>]
              [--verified-urls N] [--total-urls N] [--sequence N] [--reason <text>] [--sync-sessions] [--json]
@@ -71,6 +73,26 @@ export async function dotsCommand(positional, flags, {
 
     const projects = createProjectStore({ file: join(stateDir, 'projects.json'), now });
     const sessionStore = createSessionStore({ file: join(stateDir, 'sessions.json'), now });
+
+    if (command === 'live') {
+      if (arg1 !== undefined || Object.keys(flags).some((f) => f !== 'json')) {
+        throw badRequest('dots_operation_invalid', DOTS_USAGE);
+      }
+      const live = readDotsLiveStatus({
+        projects: projects.list(),
+        sessions: sessionStore.all(),
+        now,
+      });
+      if (flags.json) {
+        console.log(JSON.stringify({ ok: true, data: live }));
+      } else {
+        const leaseStr = live.interactiveLease.active ? `lease=${live.interactiveLease.sessionId}(${live.interactiveLease.remainingSeconds}s)` : 'lease=open';
+        console.log(
+          `Dots [${live.slotAllocation.mode}] | pro(prequeued): wave=${live.pro.activeWaveId ?? 'idle'} pending=${live.pro.queueCounts.pending ?? 0} | plus(interactive ${leaseStr}): wave=${live.plus.activeWaveId ?? 'idle'} adv=${live.plus.adviserQueueCounts.pending ?? 0} q=${live.plus.plusQueueCounts.pending ?? 0} | harvest pending=${live.harvest.pendingCount}`,
+        );
+      }
+      return 0;
+    }
 
     if (command === 'status') {
       if (arg1 !== undefined || Object.keys(flags).some((f) => !['project', 'all', 'json'].includes(f))) {

@@ -4,6 +4,9 @@
 // `tier` identifies the local plan, not a service tier or evidence of execution. Track four mutually
 // exclusive states: `unused`, `running`, `used`, `excluded_confidential`.
 
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { badRequest } from './errors.mjs';
 
 export const DOTS_STATUSES = new Set(['unused', 'running', 'used', 'excluded_confidential']);
@@ -264,6 +267,170 @@ export function buildDotsUsageReport({
       total: sessionItems.length,
       byDotsStatus: summarizeDotsStatuses(sessionItems.map((s) => s.dotsStatus)),
       items: sessionItems,
+    },
+  };
+}
+
+const PRE_SUBMIT_NON_UNCERTAIN_ERRORS = new Set([
+  'autopilot_lock_busy',
+  'queue_busy',
+  'lock_busy',
+  'lease_busy',
+]);
+
+function readJsonSafe(filePath, missingFiles, label) {
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    if (missingFiles && label) missingFiles.push(label);
+    return null;
+  }
+}
+
+function countByStatus(items) {
+  const counts = {};
+  if (!Array.isArray(items)) return counts;
+  for (const item of items) {
+    const st = typeof item?.status === 'string' && item.status ? item.status : 'unknown';
+    counts[st] = (counts[st] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function normalizeLease(raw, nowSec) {
+  if (!raw || typeof raw !== 'object') {
+    return { active: false, seat: null, sessionId: null, acquiredAt: null, expiresAt: null, remainingSeconds: 0 };
+  }
+  const sessionId = typeof raw.sessionId === 'string' ? raw.sessionId.trim() : '';
+  const exp = Number(raw.expiresEpoch);
+  if (!sessionId || !Number.isFinite(exp) || exp <= nowSec) {
+    return { active: false, seat: null, sessionId: null, acquiredAt: null, expiresAt: null, remainingSeconds: 0 };
+  }
+  return {
+    active: true,
+    seat: raw.seat === 'plus' ? 'plus' : String(raw.seat ?? 'plus'),
+    sessionId,
+    acquiredAt: typeof raw.acquiredAt === 'string' ? raw.acquiredAt : null,
+    expiresAt: typeof raw.expiresAt === 'string' ? raw.expiresAt : null,
+    remainingSeconds: Math.max(0, Math.round(exp - nowSec)),
+  };
+}
+
+function hasGazaniaPendingUltra(gazaniaState) {
+  if (!gazaniaState || typeof gazaniaState !== 'object') return false;
+  if (gazaniaState.ultra_pending_collect) return true;
+  const entry = gazaniaState.unconfirmed_pending?.ultra;
+  if (!entry) return false;
+  if (typeof entry === 'object') {
+    const err = String(entry.error ?? '').trim().toLowerCase();
+    if (PRE_SUBMIT_NON_UNCERTAIN_ERRORS.has(err)) return false;
+  }
+  return true;
+}
+
+// Fast, read-only, privacy-safe live snapshot of the 2-account Dots loop (no subprocesses, no paths).
+export function readDotsLiveStatus({
+  dualStateDir = process.env.LAA_DOTS_DUAL_STATE_DIR || join(homedir(), '.local/state/laa-dots-dual'),
+  autopilotStateDir = process.env.LAA_DOTS_AUTOPILOT_STATE_DIR || join(homedir(), '.local/state/laa-dots-autopilot'),
+  gazaniaStateFile = process.env.LAA_DOTS_GAZANIA_STATE_FILE || join(homedir(), '.local/state/laa-gazania-colab/research-loop/state.json'),
+  projects = [],
+  sessions = [],
+  now = () => Date.now(),
+} = {}) {
+  const nowMs = now();
+  const nowSec = nowMs / 1000;
+  const missingFiles = [];
+  const dualTick = readJsonSafe(join(dualStateDir, 'status.json'), missingFiles, 'dual/status.json');
+  const plusState = readJsonSafe(join(dualStateDir, 'plus_state.json'), missingFiles, 'dual/plus_state.json');
+  const proQueue = readJsonSafe(join(dualStateDir, 'pro_queue.json'), null, null);
+  const plusQueue = readJsonSafe(join(dualStateDir, 'plus_queue.json'), null, null);
+  const adviserQueue = readJsonSafe(join(dualStateDir, 'adviser_queue.json'), null, null);
+  const leaseRaw = readJsonSafe(join(dualStateDir, 'slot_lease.json'), null, null);
+  const harvestIdx = readJsonSafe(join(dualStateDir, 'harvest_index.json'), null, null);
+  const autopilotState = readJsonSafe(join(autopilotStateDir, 'state.json'), missingFiles, 'autopilot/state.json');
+  const gazaniaState = readJsonSafe(gazaniaStateFile, null, null);
+
+  const proActive = autopilotState?.activeWave && typeof autopilotState.activeWave === 'object' ? autopilotState.activeWave : null;
+  const plusActive = plusState?.activeWave && typeof plusState.activeWave === 'object' ? plusState.activeWave : null;
+  const usageReport = buildDotsUsageReport({ projects, sessions, includeArchived: false, now: () => nowMs });
+  const interactiveLease = normalizeLease(leaseRaw, nowSec);
+
+  return {
+    schema: 'laa.dots-live-status.v1',
+    generatedAt: new Date(nowMs).toISOString(),
+    degraded: missingFiles.length > 0,
+    missingFiles,
+    slotAllocation: {
+      mode: '1_interactive_1_prequeued',
+      interactiveSeat: 'plus',
+      prequeuedSeat: 'pro',
+      backfillInteractiveWhenIdle: true,
+      autoHarvestOnSessionStart: true,
+    },
+    interactiveLease,
+    pro: {
+      dotName: 'Monet',
+      plan: 'Pro',
+      role: 'prequeued',
+      surface: 'chatgpt-app',
+      activeWaveId: proActive?.waveId ?? null,
+      activeTargetId: proActive?.targetId ?? null,
+      activeProjectId: proActive?.projectId ?? null,
+      activeWaveStartedAt: proActive?.startedAt ?? null,
+      lastAction: autopilotState?.lastAction ?? null,
+      lastTickAt: autopilotState?.lastTickAt ?? null,
+      completedCount: Array.isArray(autopilotState?.completed) ? autopilotState.completed.length : (autopilotState?.completedCount ?? 0),
+      queueCounts: countByStatus(proQueue?.items),
+    },
+    plus: {
+      dotName: 'Monet Plus',
+      plan: 'Plus',
+      role: interactiveLease.active ? 'interactive_reserved' : 'interactive',
+      surface: 'chrome-profile3',
+      activeWaveId: plusActive?.waveId ?? null,
+      activeTargetId: plusActive?.id ?? null,
+      activeWaveStartedAt: plusActive?.startedAt ?? null,
+      submissionUncertain: Boolean(plusActive?.submissionUncertain),
+      lastAction: plusState?.lastAction ?? null,
+      lastTickAt: plusState?.lastTickAt ?? null,
+      lastErrorCode: plusState?.lastError?.code ?? null,
+      completedCount: Array.isArray(plusState?.completed) ? plusState.completed.length : 0,
+      timedOutCount: Array.isArray(plusState?.timedOut) ? plusState.timedOut.length : 0,
+      adviserQueueCounts: countByStatus(adviserQueue?.items),
+      plusQueueCounts: countByStatus(plusQueue?.items),
+      gazaniaPendingUltra: hasGazaniaPendingUltra(gazaniaState),
+    },
+    harvest: harvestIdx ? {
+      updatedAt: harvestIdx.updatedAt ?? null,
+      pendingCount: Number(harvestIdx.pendingCount ?? 0),
+      proPendingCount: Number(harvestIdx.proPendingCount ?? 0),
+      plusPendingCount: Number(harvestIdx.plusPendingCount ?? 0),
+      importedCount: Number(harvestIdx.importedCount ?? 0),
+      lastBatchId: harvestIdx.lastBatchId ?? null,
+      lastHarvestAt: harvestIdx.lastHarvestAt ?? null,
+      hasLatestStaging: Boolean(harvestIdx.hasLatestStaging),
+    } : {
+      updatedAt: null,
+      pendingCount: 0,
+      proPendingCount: 0,
+      plusPendingCount: 0,
+      importedCount: 0,
+      lastBatchId: null,
+      lastHarvestAt: null,
+      hasLatestStaging: false,
+    },
+    dualTick: dualTick ? {
+      ok: Boolean(dualTick.ok),
+      at: dualTick.at ?? null,
+      plusAction: dualTick.plus?.action ?? null,
+    } : null,
+    usage: {
+      tier: usageReport.tier,
+      reasoningEffort: usageReport.reasoningEffort,
+      subagents: usageReport.subagents,
+      requirements: usageReport.requirements.byDotsStatus,
+      sessions: usageReport.sessions.byDotsStatus,
     },
   };
 }

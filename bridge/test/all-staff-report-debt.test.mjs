@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAllStaffFollowupStore, indexSessions } from '../src/all-staff-followups.mjs';
@@ -377,7 +377,7 @@ test('detectOwnerConfirmation distinguishes real confirmation asks from negated 
   assert.equal(detectOwnerConfirmation('> 進めてよろしいでしょうか？\n対応済みです。'), null);
 });
 
-test('sweep auto-registers unanswered confirmation-ended Monet turns into 社長確認一覧 and clears on owner reply', () => {
+test('sweep does NOT auto-lock Monet confirmation questions by default, while still clearing pre-existing confirmation locks on owner reply', () => {
   const dir = mkdtempSync(join(tmpdir(), 'laa-confirm-'));
   try {
     let clock = T0;
@@ -394,27 +394,47 @@ test('sweep auto-registers unanswered confirmation-ended Monet turns into 社長
       text: '3案をまとめました。案1（朝の要約配信）で進めてよろしいでしょうか？',
     };
     const res1 = store.sweep({ ownerMessages: [ownerMsg1], assistantRows: [monetAsk], nowMs: T0 + 2 * MIN });
-    assert.equal(res1.createdIds.length, 1);
-    const created = store.list().find((it) => it.id === res1.createdIds[0]);
-    assert.equal(created.status, 'waiting');
-    assert.equal(created.requiresOwnerApproval, true);
-    assert.equal(created.attentionLevel, 'needs_owner');
-    assert.equal(created.confirmation.replyUid, monetAsk.uid);
-    assert.equal(res1.debt.total, 0, 'waiting confirmation item must not create spurious report debt');
+    assert.equal(res1.createdIds.length, 0, 'owner 2026-12-18: never auto-create requiresOwnerApproval locks on agent questions');
+    assert.equal(store.list().length, 0);
 
-    // Second sweep without owner reply is idempotent (no duplicates).
-    const res2 = store.sweep({ ownerMessages: [ownerMsg1], assistantRows: [monetAsk], nowMs: T0 + 5 * MIN });
-    assert.equal(res2.createdIds.length, 0);
+    // Even a Monet reply quoting a confirmation phrase (fup_d1d0efbba785 regression) creates zero locks.
+    const quotedAsk = {
+      uid: uid(204),
+      rowId: 102,
+      at: iso(T0 + 3 * MIN),
+      atMs: T0 + 3 * MIN,
+      author: 'monet',
+      settled: true,
+      mentionsStaff: false,
+      text: '過去の会話末尾の「〜で進めてよろしいですか」が自動登録されていました。',
+    };
+    const resQ = store.sweep({ ownerMessages: [ownerMsg1], assistantRows: [monetAsk, quotedAsk], nowMs: T0 + 4 * MIN });
+    assert.equal(resQ.createdIds.length, 0);
 
-    // Owner answers in All Staff -> auto-clears the confirmation lock cleanly.
+    // Pre-existing legacy auto-confirmation item is still cleared when the owner replies.
+    const legacy = store.create({
+      kind: 'request',
+      title: '旧自動確認待ち',
+      instruction: '案1で進めてよろしいでしょうか？',
+      status: 'waiting',
+      requiresOwnerApproval: true,
+      attentionLevel: 'needs_owner',
+    }, { callerKind: 'monet' });
+    // Attach legacy confirmation metadata directly on the fixture file.
+    const rawPath = join(dir, 'followups.json');
+    const doc = JSON.parse(readFileSync(rawPath, 'utf8'));
+    doc.items.find((it) => it.id === legacy.id).confirmation = { replyUid: monetAsk.uid, ownerMessageUid: ownerMsg1.uid, text: monetAsk.text, at: monetAsk.at };
+    writeFileSync(rawPath, JSON.stringify(doc, null, 2));
+    const store2 = createAllStaffFollowupStore({ file: rawPath, now: () => clock });
+
     const ownerReply = { uid: uid(203), rowId: 105, receivedAt: iso(T0 + 10 * MIN), text: '案1で進めて' };
-    const res3 = store.sweep({
+    const res3 = store2.sweep({
       ownerMessages: [ownerMsg1, ownerReply],
       assistantRows: [monetAsk],
       nowMs: T0 + 11 * MIN,
     });
-    assert.deepEqual(res3.clearedConfirmations, [created.id]);
-    const after = store.list().find((it) => it.id === created.id);
+    assert.deepEqual(res3.clearedConfirmations, [legacy.id]);
+    const after = store2.list().find((it) => it.id === legacy.id);
     assert.equal(after.requiresOwnerApproval, false);
     assert.equal(after.status, 'completed');
     assert.equal(after.completedBy, 'owner_reply');
@@ -423,45 +443,50 @@ test('sweep auto-registers unanswered confirmation-ended Monet turns into 社長
   }
 });
 
-test('sweep keeps pending 社長確認 open when owner sends an unrelated multi-item request batch', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'laa-confirm-keep-'));
-  try {
-    let clock = T0;
-    const store = createAllStaffFollowupStore({ file: join(dir, 'followups.json'), now: () => clock });
-    const ownerMsg1 = { uid: uid(211), rowId: 200, receivedAt: iso(T0), text: '料金プランの構成を確認して' };
-    const monetAsk = {
-      uid: uid(212),
-      rowId: 201,
-      at: iso(T0 + MIN),
-      atMs: T0 + MIN,
-      author: 'monet',
-      settled: true,
-      mentionsStaff: false,
-      text: '案1で進めてよろしいでしょうか？',
-    };
-    const res1 = store.sweep({ ownerMessages: [ownerMsg1], assistantRows: [monetAsk], nowMs: T0 + 2 * MIN });
-    assert.equal(res1.createdIds.length, 1);
-    const id = res1.createdIds[0];
+test('detectReportDebt keeps explicit autoLockConfirmations=true opt-in gated away from unrelated multi-item request batches', () => {
+  const ownerMsg1 = { uid: uid(211), rowId: 200, receivedAt: iso(T0), text: '料金プランの構成を確認して' };
+  const monetAsk = {
+    uid: uid(212),
+    rowId: 201,
+    at: iso(T0 + MIN),
+    atMs: T0 + MIN,
+    author: 'monet',
+    settled: true,
+    mentionsStaff: false,
+    text: '案1で進めてよろしいでしょうか？',
+  };
+  const offPlan = detectReportDebt({ ownerMessages: [ownerMsg1], assistantRows: [monetAsk], nowMs: T0 + 2 * MIN });
+  assert.equal(offPlan.create.length, 0);
 
-    // Owner sends an unrelated multi-item UI spec list in All Staff: must NOT silently clear pending 社長確認!
-    const unrelatedBatch = {
-      uid: uid(213),
-      rowId: 205,
-      receivedAt: iso(T0 + 10 * MIN),
-      text: 'Hortensiaの改修依頼です。\n・タイトル位置を揃える\n・検索バーの高さを縮める\n・通知を5種類に固定する',
-    };
-    const res2 = store.sweep({
-      ownerMessages: [ownerMsg1, unrelatedBatch],
-      assistantRows: [monetAsk],
-      nowMs: T0 + 11 * MIN,
-    });
-    assert.deepEqual(res2.clearedConfirmations, []);
-    const stillPending = store.list().find((it) => it.id === id);
-    assert.equal(stillPending.requiresOwnerApproval, true);
-    assert.equal(stillPending.status, 'waiting');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const onPlan = detectReportDebt({
+    ownerMessages: [ownerMsg1],
+    assistantRows: [monetAsk],
+    nowMs: T0 + 2 * MIN,
+    autoLockConfirmations: true,
+  });
+  assert.equal(onPlan.create.length, 1);
+  assert.equal(onPlan.create[0].requiresOwnerApproval, true);
+  assert.equal(onPlan.create[0].status, 'waiting');
+
+  const unrelatedBatch = {
+    uid: uid(213),
+    rowId: 205,
+    receivedAt: iso(T0 + 10 * MIN),
+    text: 'Hortensiaの改修依頼です。\n・タイトル位置を揃える\n・検索バーの高さを縮める\n・通知を5種類に固定する',
+  };
+  const existingItem = baseItem({
+    id: 'fup_111111111111',
+    status: 'waiting',
+    requiresOwnerApproval: true,
+    confirmation: onPlan.create[0].confirmation,
+  });
+  const keepPlan = detectReportDebt({
+    items: [existingItem],
+    ownerMessages: [ownerMsg1, unrelatedBatch],
+    assistantRows: [monetAsk],
+    nowMs: T0 + 11 * MIN,
+  });
+  assert.deepEqual(keepPlan.clearConfirmations, []);
 });
 
 test('isQuestion ignores query-string ? inside URLs while still detecting real questions with URLs', () => {
