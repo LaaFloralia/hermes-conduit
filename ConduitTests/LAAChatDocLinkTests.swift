@@ -138,6 +138,26 @@ final class LAAChatDocLinkTests: XCTestCase {
         XCTAssertFalse(router.isPresented, "Search closes so Doc shows")
     }
 
+    func testNotesHandoffMapsDocAndBrainLinksToLaaNotes() throws {
+        let target = LAADocTarget(root: .hq, path: "tools/a+b.md", anchor: "概要")
+        let mapped = try XCTUnwrap(LAANotesHandoff.url(for: target))
+        XCTAssertEqual(mapped.scheme, "laanotes")
+        XCTAssertEqual(mapped.host, "doc")
+        XCTAssertEqual(mapped.fragment?.removingPercentEncoding ?? mapped.fragment, "概要")
+        XCTAssertTrue(mapped.absoluteString.contains("a%2Bb.md"))
+
+        XCTAssertEqual(LAANotesHandoff.url(for: URL(string: "laa://doc")!)?.absoluteString, "laanotes://doc")
+        XCTAssertEqual(LAANotesHandoff.url(for: URL(string: "hortensia://doc?root=hq&path=AGENTS.md")!)?.absoluteString,
+                       "laanotes://doc?root=hq&path=AGENTS.md")
+        XCTAssertEqual(LAANotesHandoff.url(for: URL(string: "hortensia://brain/Inbox/x.md")!)?.absoluteString,
+                       "laanotes://doc?root=brain&path=Inbox/x.md")
+        XCTAssertEqual(LAANotesHandoff.url(for: URL(string: "laa://brain/bf_YWJj")!)?.absoluteString,
+                       "laanotes://brain/bf_YWJj")
+        XCTAssertEqual(LAANotesHandoff.url(for: URL(string: "hortensia://daily")!)?.absoluteString, "laanotes://daily")
+        XCTAssertNil(LAANotesHandoff.url(for: URL(string: "hortensia://work/sessions/s1")!))
+        XCTAssertNil(LAANotesHandoff.url(for: URL(string: "https://example.com")!))
+    }
+
     func testResolutionPicksWhereDocReadsTheNote() {
         let brain = LAADocTarget(root: .brain, path: "Inbox/a.md", anchor: nil)
         let hq = LAADocTarget(root: .hq, path: "tools/b.md", anchor: nil)

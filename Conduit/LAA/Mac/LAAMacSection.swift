@@ -6,13 +6,12 @@ import SwiftUI
 
 #if LAA_BUILD && targetEnvironment(macCatalyst)
 
-/// The Mac sidebar's sections, in the order the sidebar and ⌘1–⌘6 show them.
-/// Astrantia contains Drive on both platforms.
+/// The Mac sidebar's sections, in the order the sidebar and ⌘1–⌘5 show them.
+/// Astrantia contains Drive on both platforms; Doc lives in the standalone Notes app (`laanotes://`).
 enum LAAMacSection: String, CaseIterable, Identifiable {
     case chats
     case work
     case today
-    case brain
     case studio
     case usage
 
@@ -23,19 +22,17 @@ enum LAAMacSection: String, CaseIterable, Identifiable {
         case .chats: return .chats
         case .work: return .work
         case .today: return .today
-        case .brain: return .brain
         case .studio: return .studio
         case .usage: return .usage
         }
     }
 
     /// The section a widget link or a daily request asks for, or nil for a
-    /// host this shell doesn't know.
+    /// host this shell doesn't know (Doc/Brain links forward to `laanotes://`).
     init?(linkHost: String) {
         switch linkHost {
         case "work": self = .work
         case "today": self = .today
-        case "brain": self = .brain
         case "assets", "drive", "studio": self = .studio
         case "chat": self = .chats
         default: return nil

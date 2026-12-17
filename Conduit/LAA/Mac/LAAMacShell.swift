@@ -29,6 +29,7 @@ struct LAAMacShell: View {
     @SceneStorage("laa.mac.section") private var storedSection = LAAMacSection.chats.rawValue
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var showUsage = false
+    @State private var showNotesUnavailable = false
     /// The chat section's detail column holds a conversation, so the in-call
     /// bar can step aside the way it does on the phone.
     @State private var chatConversationShown = false
@@ -143,6 +144,15 @@ struct LAAMacShell: View {
                     .presentationDragIndicator(.visible)
             }
             .onChange(of: workLinkRequest.generation, initial: true) { _, _ in
+                if let host = workLinkRequest.url?.host,
+                   (host == "brain" || host == "doc"),
+                   let url = workLinkRequest.claim("mac.shell.notes") {
+                    LAANotesHandoff.open(LAANotesHandoff.url(for: url) ?? LAANotesHandoff.rootURL) {
+                        showNotesUnavailable = true
+                    }
+                    appState.requestSettingsDismissal()
+                    return
+                }
                 let target: LAAMacSection?
                 if workLinkRequest.driveLink != nil {
                     target = .studio
@@ -172,8 +182,9 @@ struct LAAMacShell: View {
                 appState.requestSettingsDismissal()
             }
             .onChange(of: dailyRequest.id, initial: true) { _, request in
-                guard request != nil else { return }
-                storedSection = LAAMacSection.brain.rawValue
+                guard let request else { return }
+                dailyRequest.consume(request)
+                LAANotesHandoff.open(LAANotesHandoff.dailyURL) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()
             }
             .onChange(of: commands.pendingSection) { _, requested in
@@ -199,6 +210,11 @@ struct LAAMacShell: View {
             .onChange(of: searchRouter.pendingTab, initial: true) { _, tab in
                 guard let tab else { return }
                 searchRouter.pendingTab = nil
+                if tab == .brain {
+                    LAANotesHandoff.open(LAANotesHandoff.rootURL) { showNotesUnavailable = true }
+                    appState.requestSettingsDismissal()
+                    return
+                }
                 if tab == .source, let url = URL(string: "laa://assets") { workLinkRequest.open(url) }
                 let target = (tab == .source ? LAAMacSection.studio : LAAMacSection.allCases.first { $0.tab == tab } ?? .chats)
                 storedSection = target.rawValue
@@ -206,12 +222,20 @@ struct LAAMacShell: View {
             }
             .onChange(of: searchRouter.pendingBrainPath, initial: true) { _, path in
                 guard let path, !path.isEmpty else { return }
-                storedSection = LAAMacSection.brain.rawValue
+                searchRouter.pendingBrainPath = nil
+                LAANotesHandoff.open(LAANotesHandoff.url(forBrainPath: path)) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingDocTarget, initial: true) { _, target in
-                guard target != nil else { return }
-                storedSection = LAAMacSection.brain.rawValue
+                guard let target else { return }
+                searchRouter.pendingDocTarget = nil
+                LAANotesHandoff.open(LAANotesHandoff.url(for: target) ?? LAANotesHandoff.rootURL) { showNotesUnavailable = true }
+                appState.requestSettingsDismissal()
+            }
+            .onChange(of: searchRouter.pendingNotesHandoffURL, initial: true) { _, url in
+                guard let url else { return }
+                searchRouter.pendingNotesHandoffURL = nil
+                LAANotesHandoff.open(url) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingStudioID, initial: true) { _, id in
@@ -226,6 +250,10 @@ struct LAAMacShell: View {
             }
             .sheet(isPresented: $searchRouter.isPresented) {
                 LAAUnifiedSearchView(onSelectTab: { tab in
+                    if tab == .brain {
+                        LAANotesHandoff.open(LAANotesHandoff.rootURL) { showNotesUnavailable = true }
+                        return
+                    }
                     if tab == .source, let url = URL(string: "laa://assets") { workLinkRequest.open(url) }
                     let target = (tab == .source ? LAAMacSection.studio : LAAMacSection.allCases.first { $0.tab == tab } ?? .chats)
                     storedSection = target.rawValue
@@ -233,6 +261,11 @@ struct LAAMacShell: View {
                 .environmentObject(appState)
                 .environmentObject(bridge)
                 .laaSheetSize(.page)
+            }
+            .alert(LAANotesHandoff.unavailableTitle, isPresented: $showNotesUnavailable) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(verbatim: LAANotesHandoff.unavailableMessage)
             }
             .task(id: "\(bridge.revision)|\(shouldPoll)|\(appState.botRoster.count)|\(appState.sessions.count)") {
                 let revision = bridge.revision
@@ -325,7 +358,7 @@ struct LAAMacShell: View {
                 .laaCompactColumn()
         case .today:
             NavigationStack {
-                LAATodayView(openBrain: { storedSection = LAAMacSection.brain.rawValue },
+                LAATodayView(openBrain: { LAANotesHandoff.open(LAANotesHandoff.dailyURL) { showNotesUnavailable = true } },
                              onRequestSettings: onRequestSettings,
                              initialEventID: workLinkRequest.calendarEvent?.id,
                              initialCalendarID: workLinkRequest.calendarEvent?.calendarID)
@@ -334,9 +367,6 @@ struct LAAMacShell: View {
                     .laaInteractivePopEnabled()
             }
             .laaCompactColumn()
-        case .brain:
-            LAABrainView(onRequestSettings: onRequestSettings)
-                .laaCompactColumn()
         case .studio:
             NavigationStack {
                 LAAAssetsView(onRequestSettings: onRequestSettings, initialSection: storedSection == "drive" ? .drive : .atelier)

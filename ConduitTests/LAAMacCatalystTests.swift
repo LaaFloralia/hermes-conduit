@@ -59,24 +59,25 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertGreaterThan(LAAMacWindow.initialHeight, LAAMacWindow.minimumHeight)
     }
 
-    /// The sidebar's order and shortcuts, with Drive inside Astrantia.
+    /// The sidebar's order and shortcuts, with Drive inside Astrantia and Doc split to Freesia.
     func testSidebarSectionsMapToTabs() {
         XCTAssertEqual(LAAMacSection.allCases,
-                       [.chats, .work, .today, .brain, .studio, .usage])
-        XCTAssertEqual(LAAMacSection.allCases.map(\.shortcutNumber), [1, 2, 3, 4, 5, 6])
-        XCTAssertEqual(Set(LAAMacSection.allCases.map(\.tab)), Set(LAATab.allCases.filter { $0 != .source }))
+                       [.chats, .work, .today, .studio, .usage])
+        XCTAssertEqual(LAAMacSection.allCases.map(\.shortcutNumber), [1, 2, 3, 4, 5])
+        XCTAssertEqual(Set(LAAMacSection.allCases.map(\.tab)),
+                       Set(LAATab.allCases.filter { $0 != .source && $0 != .brain }))
         XCTAssertEqual(LAAMacSection.allCases.map(\.title),
-                       ["Chat", "Work", "Plan", "Doc", "Astrantia", "Usage"])
-        // The phone's five destinations are all reachable from the sidebar.
+                       ["Chat", "Work", "Plan", "Astrantia", "Usage"])
+        // The phone's four destinations are all reachable from the sidebar.
         XCTAssertTrue(Set(LAATab.destinations).isSubset(of: Set(LAAMacSection.allCases.map(\.tab))))
     }
 
     /// A widget or notification link opens the section it names; an unknown
-    /// host opens nothing rather than guessing.
+    /// host opens nothing rather than guessing (brain/doc forward to Freesia).
     func testWidgetLinkHostsResolveToSections() {
         XCTAssertEqual(LAAMacSection(linkHost: "work"), .work)
         XCTAssertEqual(LAAMacSection(linkHost: "today"), .today)
-        XCTAssertEqual(LAAMacSection(linkHost: "brain"), .brain)
+        XCTAssertNil(LAAMacSection(linkHost: "brain"))
         XCTAssertEqual(LAAMacSection(linkHost: "assets"), .studio)
         XCTAssertEqual(LAAMacSection(linkHost: "drive"), .studio)
         XCTAssertNil(LAAMacSection(linkHost: "settings"))

@@ -673,7 +673,11 @@ struct ConduitApp: App {
             // the same route as an in-app link once Hermes is connected.
             .onOpenURL { url in
                 #if LAA_BUILD
-                if url.scheme == "laa", ["search", "studio", "drive", "brain"].contains(url.host ?? ""),
+                if let handoff = LAANotesHandoff.url(for: url) {
+                    LAASearchRouter.shared.pendingNotesHandoffURL = handoff
+                    return
+                }
+                if url.scheme == "laa", ["search", "studio", "drive"].contains(url.host ?? ""),
                    LAASearchRouter.shared.handle(url: url, appState: appState, openTab: { _ in }) { return }
                 if LAAWorkLinkRequest.shared.open(url) { return }
                 #endif

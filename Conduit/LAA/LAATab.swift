@@ -16,7 +16,7 @@ enum LAATab: String, CaseIterable, Identifiable {
     case source
     case usage
 
-    static let destinations: [LAATab] = [.chats, .work, .today, .brain, .studio]
+    static let destinations: [LAATab] = [.chats, .work, .today, .studio]
 
     var id: String { rawValue }
 

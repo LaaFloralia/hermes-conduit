@@ -15,8 +15,12 @@ struct LAAAppShell: View {
     @StateObject private var usageState = LAAUsageState()
     @ObservedObject private var dailyRequest = LAABrainDailyRequest.shared
     @ObservedObject var employeeCalls: LAAEmployeeCallCoordinator
-    @State private var selectedTab: LAATab = LAATab.launched ?? .chats
+    @State private var selectedTab: LAATab = {
+        let launched = LAATab.launched
+        return launched == .brain ? .chats : (launched ?? .chats)
+    }()
     @State private var usagePresentation: LAAUsagePresentation?
+    @State private var showNotesUnavailable = false
     @State private var settingsCardOpen = false
     @ObservedObject private var tabBarVisibility = LAATabBarVisibility.shared
     @AppStorage(LAAWatchAmbientSource.decisionCountKey) private var decisionCount = 0
@@ -113,7 +117,12 @@ struct LAAAppShell: View {
                     switch host {
                     case "work": selectedTab = .work
                     case "today": selectedTab = .today
-                    case "brain": selectedTab = .brain
+                    case "brain", "doc":
+                        if let url = workLinkRequest.claim("app.shell.notes") {
+                            LAANotesHandoff.open(LAANotesHandoff.url(for: url) ?? LAANotesHandoff.rootURL) {
+                                showNotesUnavailable = true
+                            }
+                        }
                     case "assets", "drive": selectedTab = .studio
                     case "chat":
                         selectedTab = .chats
@@ -135,25 +144,39 @@ struct LAAAppShell: View {
                 appState.requestSettingsDismissal()
             }
             .onChange(of: dailyRequest.id, initial: true) { _, request in
-                guard request != nil else { return }
-                selectedTab = .brain
+                guard let request else { return }
+                dailyRequest.consume(request)
+                LAANotesHandoff.open(LAANotesHandoff.dailyURL) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingTab, initial: true) { _, tab in
                 guard let tab else { return }
                 searchRouter.pendingTab = nil
+                if tab == .brain {
+                    LAANotesHandoff.open(LAANotesHandoff.rootURL) { showNotesUnavailable = true }
+                    appState.requestSettingsDismissal()
+                    return
+                }
                 if tab == .source, let url = URL(string: "laa://assets") { workLinkRequest.open(url) }
                 selectedTab = (tab == .source ? .studio : tab)
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingBrainPath, initial: true) { _, path in
                 guard let path, !path.isEmpty else { return }
-                selectedTab = .brain
+                searchRouter.pendingBrainPath = nil
+                LAANotesHandoff.open(LAANotesHandoff.url(forBrainPath: path)) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingDocTarget, initial: true) { _, target in
-                guard target != nil else { return }
-                selectedTab = .brain
+                guard let target else { return }
+                searchRouter.pendingDocTarget = nil
+                LAANotesHandoff.open(LAANotesHandoff.url(for: target) ?? LAANotesHandoff.rootURL) { showNotesUnavailable = true }
+                appState.requestSettingsDismissal()
+            }
+            .onChange(of: searchRouter.pendingNotesHandoffURL, initial: true) { _, url in
+                guard let url else { return }
+                searchRouter.pendingNotesHandoffURL = nil
+                LAANotesHandoff.open(url) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingStudioID, initial: true) { _, id in
@@ -169,12 +192,21 @@ struct LAAAppShell: View {
             .sheet(isPresented: $searchRouter.isPresented) {
                 NavigationStack {
                     LAAUnifiedSearchView(onSelectTab: { tab in
+                        if tab == .brain {
+                            LAANotesHandoff.open(LAANotesHandoff.rootURL) { showNotesUnavailable = true }
+                            return
+                        }
                         if tab == .source, let url = URL(string: "laa://assets") { workLinkRequest.open(url) }
                         selectedTab = (tab == .source ? .studio : tab)
                     })
                 }
                 .environmentObject(appState)
                 .environmentObject(bridge)
+            }
+            .alert(LAANotesHandoff.unavailableTitle, isPresented: $showNotesUnavailable) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(verbatim: LAANotesHandoff.unavailableMessage)
             }
             .task {
                 LAAAssetPackBootstrap.activateIfNeeded()
@@ -419,27 +451,24 @@ private struct LAANonChatTab: View, Equatable {
 
     var body: some View {
         Group {
-            if tab == .brain {
-                LAABrainView(onRequestSettings: onRequestSettings)
-            } else {
-                NavigationStack {
-                    Group {
-                        if tab == .today {
-                            LAATodayView(openBrain: { selectedTab = .brain }, onRequestSettings: onRequestSettings,
-                                         initialEventID: eventID, initialCalendarID: calendarID)
-                                .id(generation)
-                        } else if tab == .studio {
-                            LAAAssetsView(onRequestSettings: onRequestSettings, isActive: isActive)
-                        } else if tab == .usage {
-                            LAAUsageView(state: usageState)
-                        } else if tab == .work {
-                            LAAWorkHub(onRequestSettings: onRequestSettings)
-                        } else {
-                            LAAAssetsView(onRequestSettings: onRequestSettings, initialSection: .drive, isActive: isActive)
-                        }
+            NavigationStack {
+                Group {
+                    if tab == .today {
+                        LAATodayView(openBrain: { LAASearchRouter.shared.pendingNotesHandoffURL = LAANotesHandoff.dailyURL },
+                                     onRequestSettings: onRequestSettings,
+                                     initialEventID: eventID, initialCalendarID: calendarID)
+                            .id(generation)
+                    } else if tab == .studio {
+                        LAAAssetsView(onRequestSettings: onRequestSettings, isActive: isActive)
+                    } else if tab == .usage {
+                        LAAUsageView(state: usageState)
+                    } else if tab == .work {
+                        LAAWorkHub(onRequestSettings: onRequestSettings)
+                    } else {
+                        LAAAssetsView(onRequestSettings: onRequestSettings, initialSection: .drive, isActive: isActive)
                     }
-                    .laaInteractivePopEnabled()
                 }
+                .laaInteractivePopEnabled()
             }
         }
         .environment(\.laaTabActive, isActive)

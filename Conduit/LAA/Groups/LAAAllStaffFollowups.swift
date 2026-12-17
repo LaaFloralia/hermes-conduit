@@ -1276,11 +1276,15 @@ enum LAAAllStaffFollowupPresentation {
 
     private static func friendlyURLLabel(_ url: URL) -> (title: String, detail: String?) {
         let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "laanotes" {
+            let detail = url.path.isEmpty || url.path == "/" ? nil : url.path
+            return ("Freesia で開く", detail)
+        }
         if scheme == "hortensia" || scheme == "laa" {
             let host = url.host?.lowercased() ?? ""
             switch host {
             case "drive", "assets": return ("Drive ファイルを開く", url.path.isEmpty ? nil : url.path)
-            case "brain", "doc": return ("Doc ノートを開く", url.path.isEmpty ? nil : url.path)
+            case "brain", "doc": return ("Freesia で開く", url.path.isEmpty ? nil : url.path)
             case "work": return ("Work 画面を開く", url.path.isEmpty ? nil : url.path)
             case "chat": return ("チャットを開く", url.path.isEmpty ? nil : url.path)
             default: return ("アプリ内で開く", url.absoluteString)
@@ -1296,6 +1300,7 @@ enum LAAAllStaffFollowupPresentation {
         if lower.hasPrefix("laa-kit") || lower == "laa-brand-system" { return "LAAKit" }
         switch lower {
         case "hermes-conduit": return "Hortensia"
+        case "laa-notes": return "Freesia"
         case "trading-bot": return "Gazania"
         case "voice-input": return "Campanula"
         case "studio": return "Astrantia"

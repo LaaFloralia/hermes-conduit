@@ -18,10 +18,12 @@ import UIKit
     /// Incremented when a specific `laa://chat/<target>` deep link is chosen so
     /// the Mac shell reveals the detail column even if that session was closed.
     @Published var pendingChatReveal = 0
-    /// A Brain/HQ note a chat link named; the shell shows Doc and Doc opens it.
+    /// A Brain/HQ note a chat link named; validated by `LAAChatDocLinks` and forwarded to Freesia (`laanotes://`).
     @Published var pendingDocTarget: LAADocTarget?
+    /// A `laanotes://` URL waiting to be forwarded to the standalone Notes app by the active shell.
+    @Published var pendingNotesHandoffURL: URL?
 
-    /// Doc opens `target` (Chat's file links). Validated by `LAAChatDocLinks`.
+    /// Forwards `target` (Chat's file links) to Freesia. Validated by `LAAChatDocLinks`.
     func openDoc(_ target: LAADocTarget) {
         isPresented = false
         pendingDocTarget = target
@@ -59,23 +61,25 @@ import UIKit
             let domain = LAASearchDomain.allCases.first { $0.rawValue == domainRaw || $0.wireValue == domainRaw }
             present(query: query, domain: domain)
             return true
+        case "doc":
+            if let handoff = LAANotesHandoff.url(for: url) {
+                pendingNotesHandoffURL = handoff
+                isPresented = false
+                return true
+            }
+            return false
         case "brain":
             if let first = parts.first {
                 pendingBrainPath = brainPath(from: first)
-                _ = LAAWorkLinkRequest.shared.open(url)
-                openTab(.brain)
                 isPresented = false
                 return true
             }
             if let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "path" })?.value {
                 pendingBrainPath = path
-                _ = LAAWorkLinkRequest.shared.open(url)
-                openTab(.brain)
                 isPresented = false
                 return true
             }
-            guard LAAWorkLinkRequest.shared.open(url) else { return false }
-            openTab(.brain)
+            pendingNotesHandoffURL = LAANotesHandoff.rootURL
             isPresented = false
             return true
         case "work":
@@ -155,6 +159,87 @@ import UIKit
               let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
               let url = URL(string: identifier) else { return false }
         return handle(url: url, appState: appState, openTab: openTab)
+    }
+}
+
+/// Forwards retired Hortensia Doc/Brain/Daily links to the standalone Notes app (`laanotes://`).
+/// Keeps `LAAChatDocLinks` parsing and `LAABrainPendingStore` frozen Keychain identifiers intact.
+enum LAANotesHandoff {
+    static let scheme = "laanotes"
+    static let dailyURL = URL(string: "laanotes://daily")!
+    static let rootURL = URL(string: "laanotes://doc")!
+    static let unavailableTitle = "Freesia を開けませんでした"
+    static let unavailableMessage = "Freesia（メモアプリ）が見つかりませんでした。TestFlightまたはMac版をインストールしてから開いてください。"
+
+    static func url(for target: LAADocTarget) -> URL? {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "doc"
+        components.queryItems = [
+            URLQueryItem(name: "root", value: target.root.rawValue),
+            URLQueryItem(name: "path", value: target.path),
+        ]
+        components.fragment = target.anchor
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url
+    }
+
+    static func url(for incoming: URL) -> URL? {
+        if let target = LAAChatDocLinks.target(for: incoming) {
+            return url(for: target)
+        }
+        guard let rawScheme = incoming.scheme?.lowercased(),
+              rawScheme == "laa" || rawScheme == "hortensia",
+              let host = incoming.host?.lowercased(),
+              host == "doc" || host == "brain" || host == "daily" else {
+            return nil
+        }
+        if host == "brain" {
+            let parts = incoming.pathComponents.filter { $0 != "/" }
+            if parts.count > 1 {
+                var components = URLComponents()
+                components.scheme = scheme
+                components.host = "doc"
+                components.queryItems = [
+                    URLQueryItem(name: "root", value: "brain"),
+                    URLQueryItem(name: "path", value: parts.joined(separator: "/")),
+                ]
+                components.fragment = incoming.fragment?.removingPercentEncoding ?? incoming.fragment
+                components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+                return components.url
+            }
+        }
+        var components = URLComponents(url: incoming, resolvingAgainstBaseURL: false)
+        components?.scheme = scheme
+        return components?.url
+    }
+
+    static func url(forBrainPath path: String) -> URL {
+        if let target = LAAChatDocLinks.target(forPath: path) ?? LAAChatDocLinks.target(forPath: "Brain/\(path)"),
+           let mapped = url(for: target) {
+            return mapped
+        }
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "doc"
+        components.queryItems = [
+            URLQueryItem(name: "root", value: "brain"),
+            URLQueryItem(name: "path", value: path),
+        ]
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url ?? rootURL
+    }
+
+    @MainActor
+    static func open(_ url: URL, onUnavailable: @escaping @MainActor () -> Void) {
+        #if canImport(UIKit) && !os(watchOS)
+        UIApplication.shared.open(url, options: [:]) { accepted in
+            guard !accepted else { return }
+            Task { @MainActor in onUnavailable() }
+        }
+        #else
+        onUnavailable()
+        #endif
     }
 }
 #endif
