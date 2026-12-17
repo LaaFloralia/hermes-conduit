@@ -27,11 +27,13 @@ struct LAATodayView: View {
     @StateObject private var payments = LAATodayPaymentsStore()
     @StateObject private var routine = LAATodayRoutineStore()
     @StateObject private var goals = LAATodayGoalsStore()
+    @StateObject private var alignment = LAATodayAlignmentStore()
     @State private var showPairing = false
     @State private var showNewEvent = false
     @State private var paymentsCreateID = 0
     @State private var routineCreateID = 0
     @State private var goalsCreateID = 0
+    @State private var alignmentCreateID = 0
     @State private var dayBoundaryRevision = 0
     @State private var selectedEvent: LAACalendarEvent?
     @State private var selectedEventID: String?
@@ -102,7 +104,8 @@ struct LAATodayView: View {
     init(snapshot: LAATodayCalendar, section: LAATodaySection = .schedule,
          paymentsSnapshot: LAATodayPaymentsStore? = nil,
          routineSnapshot: LAATodayRoutineStore? = nil,
-         goalsSnapshot: LAATodayGoalsStore? = nil) {
+         goalsSnapshot: LAATodayGoalsStore? = nil,
+         alignmentSnapshot: LAATodayAlignmentStore? = nil) {
         openBrain = {}
         onRequestSettings = {}
         automaticallyRefresh = false
@@ -113,6 +116,7 @@ struct LAATodayView: View {
         _payments = StateObject(wrappedValue: paymentsSnapshot ?? LAATodayPaymentsStore())
         _routine = StateObject(wrappedValue: routineSnapshot ?? LAATodayRoutineStore())
         _goals = StateObject(wrappedValue: goalsSnapshot ?? LAATodayGoalsStore())
+        _alignment = StateObject(wrappedValue: alignmentSnapshot ?? LAATodayAlignmentStore())
     }
     #endif
 
@@ -159,6 +163,9 @@ struct LAATodayView: View {
         .onChange(of: linkRequest.generation, initial: true) { _, _ in
             if let routed = LAATodaySection.section(for: linkRequest.url) {
                 section = routed
+                if routed == .alignment, let cat = LAATodayAlignmentCategory.category(for: linkRequest.url) {
+                    alignment.selectedCategory = cat
+                }
             }
         }
         .task(id: "\(initialCalendarID ?? ""):dedupe:\(initialEventID ?? ""):rev:\(bridge.revision)") {
@@ -263,6 +270,11 @@ struct LAATodayView: View {
                 goalsCreateID += 1
             }
             .disabled(!goals.canCreate)
+        case .alignment:
+            LAAChromeIconButton(icon: .new, label: LAACopy.Today.addAlignment, identifier: "laa.today.alignment.create") {
+                alignmentCreateID += 1
+            }
+            .disabled(!alignment.canCreate)
         }
     }
 
@@ -352,6 +364,15 @@ struct LAATodayView: View {
                         createID: goalsCreateID,
                         onCreateConsumed: { goalsCreateID = 0 },
                         onConnect: { showPairing = true }
+                    )
+                    .padding(.horizontal, LAASpacing.horizontal)
+                case .alignment:
+                    LAATodayAlignmentView(
+                        store: alignment,
+                        createID: alignmentCreateID,
+                        onCreateConsumed: { alignmentCreateID = 0 },
+                        onConnect: { showPairing = true },
+                        onJumpSection: { section = $0 }
                     )
                     .padding(.horizontal, LAASpacing.horizontal)
                 }
@@ -462,11 +483,13 @@ struct LAATodayView: View {
             payments: payments,
             routine: routine,
             goals: goals,
+            alignment: alignment,
             selectedEventID: $selectedEventID,
             showNewEvent: $showNewEvent,
             paymentsCreateID: $paymentsCreateID,
             routineCreateID: $routineCreateID,
             goalsCreateID: $goalsCreateID,
+            alignmentCreateID: $alignmentCreateID,
             onConnect: { showPairing = true },
             openBrain: openBrain,
             linkedEvent: desktopLinkedEvent,
@@ -528,6 +551,8 @@ struct LAATodayView: View {
             await routine.refresh(bridge: bridge)
         case .goals:
             await goals.load(bridge)
+        case .alignment:
+            await alignment.load(bridge)
         }
     }
 

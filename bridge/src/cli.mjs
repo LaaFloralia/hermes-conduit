@@ -32,6 +32,7 @@ import { CALENDAR_USAGE, calendarCommand } from './cli-calendar.mjs';
 import { GROUPS_USAGE, groupsCommand } from './cli-groups.mjs';
 import { FOLLOWUPS_USAGE, followupsCommand } from './cli-followups.mjs';
 import { GOALS_USAGE, goalsCommand } from './cli-goals.mjs';
+import { ALIGNMENT_USAGE, alignmentCommand } from './cli-alignment.mjs';
 import { PROPOSALS_USAGE, proposalsCommand } from './cli-proposals.mjs';
 import { BUSINESS_USAGE, businessCommand } from './cli-business.mjs';
 import { DOTS_USAGE, dotsCommand } from './cli-dots.mjs';
@@ -75,6 +76,7 @@ ${CALENDAR_USAGE}
 ${GROUPS_USAGE}
 ${FOLLOWUPS_USAGE}
 ${GOALS_USAGE}
+${ALIGNMENT_USAGE}
 ${PROPOSALS_USAGE}
 ${BUSINESS_USAGE}
 ${DOTS_USAGE}
@@ -83,7 +85,7 @@ Loopback port:   ${resolvePort()} (override with LAA_BRIDGE_PORT)
 `;
 
 function fail(message, code = 1) {
-  if (code === 2 && ['habits', 'finding', 'goals', 'proposal', 'business'].includes(process.argv[2]) && process.argv.includes('--json')) {
+  if (code === 2 && ['habits', 'finding', 'goals', 'alignment', 'proposal', 'business'].includes(process.argv[2]) && process.argv.includes('--json')) {
     process.stdout.write(`${JSON.stringify({ ok: false, error: { code: 'usage_error', message } })}\n`);
   }
   process.stderr.write(`laa-bridge: ${message}\n`);
@@ -93,8 +95,8 @@ function fail(message, code = 1) {
 // Flags that take no value, and flags that may repeat (each occurrence is
 // appended). Everything else takes exactly one value; a missing value is a usage
 // error rather than a silent `true`.
-const BOOLEAN_FLAGS = new Set(['json', 'all', 'dry-run', 'include-closed', 'clear-due', 'clear-minutes', 'clear-minimum', 'force', 'allow-live', 'help', 'no-other', 'pending', 'sync-linear', 'monet-log', 'open', 'claim', 'with-requirements', 'detach-requirements', 'reopen', 'waive', 'unlock', 'compliance-enabling', 'accept-all', 'complete', 'sync-sessions']);
-const REPEATED_FLAGS = new Set(['link', 'option', 'image', 'rule']);
+const BOOLEAN_FLAGS = new Set(['json', 'all', 'dry-run', 'include-closed', 'clear-due', 'clear-minutes', 'clear-minimum', 'force', 'allow-live', 'help', 'no-other', 'pending', 'sync-linear', 'monet-log', 'open', 'claim', 'with-requirements', 'detach-requirements', 'reopen', 'waive', 'unlock', 'compliance-enabling', 'accept-all', 'complete', 'sync-sessions', 'sync-owner']);
+const REPEATED_FLAGS = new Set(['link', 'option', 'image', 'rule', 'directive', 'tag']);
 
 function parseArgs(argv) {
   const positional = [];
@@ -360,6 +362,9 @@ if (flags.help) {
     break;
   case 'goals':
     process.exitCode = await goalsCommand(positional, flags);
+    break;
+  case 'alignment':
+    process.exitCode = await alignmentCommand(positional, flags);
     break;
   case 'proposal':
     process.exitCode = await proposalsCommand(positional, flags);

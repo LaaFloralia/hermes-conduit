@@ -13,7 +13,7 @@ import { createStore } from '../src/store.mjs';
 import { createBridge } from '../src/http.mjs';
 import { grantStudio, issuePairing } from '../src/pairing.mjs';
 
-export async function startBridge({ now, testEndpoints = true, drive = null, workspace, tasks = null, sessions = null, decisions = null, brain = null, usage = null, geminiWeb = null, studio = null, ownerTasks = null, habits = null, payments = null, ownerRoutines = null, ownerGoals = null, toolProposals = null, business = null, linearOwnerTasks = null, skills = null, routines = null, staff = null, calls = null, haruCalls = null, calendar = null, instructions = null, voice = null, campaigns = null, bgm = null, rejectedUploadDrainer, log = null, refs = null, monet = null, flow = null, followups = null, supervisorFile = null } = {}) {
+export async function startBridge({ now, testEndpoints = true, drive = null, workspace, tasks = null, sessions = null, decisions = null, brain = null, usage = null, geminiWeb = null, studio = null, ownerTasks = null, habits = null, payments = null, ownerRoutines = null, ownerGoals = null, ownerAlignment = null, toolProposals = null, business = null, linearOwnerTasks = null, skills = null, routines = null, staff = null, calls = null, haruCalls = null, calendar = null, instructions = null, voice = null, campaigns = null, bgm = null, rejectedUploadDrainer, log = null, refs = null, monet = null, flow = null, followups = null, supervisorFile = null } = {}) {
   const clock = now ?? (() => Date.now());
   const dir = mkdtempSync(join(tmpdir(), 'laa-bridge-test-'));
   const stateDir = join(dir, 'state');
@@ -44,6 +44,12 @@ export async function startBridge({ now, testEndpoints = true, drive = null, wor
       planFile: join(dir, 'owner-plan.yaml'),
       habitsFile: join(dir, 'owner-habits.yaml'),
       skillsFile: join(dir, 'owner-skills.yaml'),
+    },
+    ownerAlignment: ownerAlignment ?? {
+      brainRoot: join(dir, 'brain'),
+      alignmentFile: join(dir, 'brain', 'Personal', 'alignment.json'),
+      habitsFile: join(dir, 'owner-habits.yaml'),
+      planFile: join(dir, 'owner-plan.yaml'),
     },
     ...(toolProposals ? { toolProposals } : {}),
     business: business ?? { policyPath: join(dir, 'business-policy.json') },

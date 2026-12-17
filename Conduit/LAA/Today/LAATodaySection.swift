@@ -2,16 +2,18 @@
 import LAAKit
 import SwiftUI
 
-/// The four internal tabs hosted inside Today (owner, 2026-12-05, fup_75f517321672):
+/// The five internal tabs hosted inside Today (Plan):
 /// - `schedule` (予定): CollectUI-crafted Liquid Glass Calendar & Schedule.
 /// - `payments` (支払い): Modular slot for recurring payments / subscriptions (fup_b7accf1be938).
 /// - `routine` (ルーティン): Modular slot for custom daily routines (fup_454d2876fd52), replacing legacy Habits.
 /// - `goals` (目標): Short/Mid/Long goals & monthly profit target synced with Bridge `/v1/owner-goals`.
+/// - `alignment` (壁打ち確定): Brain-synced Japanese view for 計画・ルーティン・目標・マインド・原則・経験 (`req_bfc1cb0df0bf`).
 enum LAATodaySection: String, CaseIterable, Identifiable, Sendable {
     case schedule
     case payments
     case routine
     case goals
+    case alignment
 
     var id: String { rawValue }
 
@@ -21,6 +23,7 @@ enum LAATodaySection: String, CaseIterable, Identifiable, Sendable {
         case .payments: LAACopy.Today.sectionPayments
         case .routine: LAACopy.Today.sectionRoutine
         case .goals: LAACopy.Today.sectionGoals
+        case .alignment: LAACopy.Today.sectionAlignment
         }
     }
 
@@ -30,6 +33,7 @@ enum LAATodaySection: String, CaseIterable, Identifiable, Sendable {
         case .payments: .chart
         case .routine: .routine
         case .goals: .requirementOpen
+        case .alignment: .bookmark
         }
     }
 
@@ -48,6 +52,8 @@ enum LAATodaySection: String, CaseIterable, Identifiable, Sendable {
         case "payments", "subscriptions": return .payments
         case "routine", "routines": return .routine
         case "goals", "goal": return .goals
+        case "alignment", "align", "axis", "core", "plan", "mind", "mindset", "principle", "principles", "experience", "career":
+            return .alignment
         default: return nil
         }
     }
@@ -162,7 +168,7 @@ struct LAATodaySectionSelector: View {
                         .foregroundStyle(lit ? LAAColor.link : LAAColor.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)
+                        .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s4)
                         .frame(maxWidth: desktop ? nil : .infinity,
                                minHeight: desktop ? trackHeight : LAATabHeaderLayout.innerTabPillHeightIPhone)
                         .background {

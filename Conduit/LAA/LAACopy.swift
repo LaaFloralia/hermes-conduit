@@ -30,6 +30,7 @@ enum LAACopy {
         static let sectionPayments = "Payments"
         static let sectionRoutine = "Routine"
         static let sectionGoals = "Goals"
+        static let sectionAlignment = "Align"
         static let todayBadge = "Today"
         static let jumpToToday = "Today"
         static let nowLabel = "Now"
@@ -39,6 +40,7 @@ enum LAACopy {
         static let addPayment = "Add Payment"
         static let addRoutine = "Add Routine"
         static let addGoal = "Add Goal"
+        static let addAlignment = "Add Item"
         static let visibleCalendars = "Visible Calendars"
 
         // Short UI words for Today › Payments (2026-12-05 owner English convention)

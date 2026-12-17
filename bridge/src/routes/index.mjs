@@ -42,6 +42,7 @@ import { createPaymentService } from '../payments.mjs';
 import { ownerRoutineRoutes } from './owner-routines.mjs';
 import { createOwnerGoalService } from '../owner-goals.mjs';
 import { ownerGoalRoutes } from './owner-goals.mjs';
+import { ownerAlignmentRoutes } from './owner-alignment.mjs';
 import { createToolProposalStore } from '../tool-proposals/store.mjs';
 import { createToolProposalService } from '../tool-proposals/service.mjs';
 import { createToolProposalRoutes } from './tool-proposals.mjs';
@@ -672,6 +673,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...paymentRoutes({ dir: store.dir, now, ...options.payments, service: paymentService }),
     ...ownerRoutineRoutes({ dir: store.dir, now, ...options.ownerRoutines }),
     ...ownerGoalRoutes({ service: ownerGoalService }),
+    ...ownerAlignmentRoutes({ dir: store.dir, now, ...(options.ownerAlignment ?? {}) }),
     ...createBusinessRoutes({ service: businessService }),
     ...(!lane ? brainRoutes({
       store,
