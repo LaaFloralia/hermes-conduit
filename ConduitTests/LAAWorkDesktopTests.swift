@@ -109,6 +109,40 @@ final class LAAWorkDesktopTests: XCTestCase {
     }
     #endif
 
+    func testDesktopProjectLinkSurvivesStaleArchiveCacheAndFirstLiveList() throws {
+        let target = try JSONDecoder().decode(LAAWorkProject.self, from: Data(
+            #"{"id":"target","name":"Target","archivedAt":"2026-12-01"}"#.utf8))
+        let other = try JSONDecoder().decode(LAAWorkProject.self, from: Data(
+            #"{"id":"other","name":"Other","archivedAt":"2026-11-30"}"#.utf8))
+        var snapshot = LAAWorkDesktopList.ProjectSnapshot()
+        snapshot.restoreIfNeeded(archived: false) { [LAAWorkProject(id: "active", name: "Active")] }
+        snapshot.open(target) { [other] }
+        XCTAssertEqual(snapshot.archived, true)
+        XCTAssertFalse(snapshot.hasLoaded, "The next list fetch must not validate a partial list with a cached ETag")
+        snapshot.restoreIfNeeded(archived: true) { XCTFail("Polling must not restore over the link"); return [other] }
+        XCTAssertEqual(snapshot.rows.map(\.id), [target.id, other.id])
+        var selection: String? = target.id
+        for rows in [snapshot.rows, [other, target]] {
+            selection = LAAWorkDesktopList.reconciledSelection(
+                current: selection, availableIDs: rows.map(\.id), userCleared: false)
+            XCTAssertEqual(selection, target.id)
+        }
+    }
+
+    func testDesktopProjectLinkBeforeCacheAndRepeatInSameScope() {
+        var snapshot = LAAWorkDesktopList.ProjectSnapshot()
+        let target = LAAWorkProject(id: "target", name: "First")
+        snapshot.open(target) { nil }
+        snapshot.restoreIfNeeded(archived: false) { XCTFail("Cold start must keep the target"); return nil }
+        XCTAssertEqual(snapshot.rows, [target])
+        let updated = LAAWorkProject(id: target.id, name: "Renamed")
+        snapshot.open(updated) { XCTFail("Do not re-read the same cache"); return nil }
+        XCTAssertEqual(snapshot.rows, [updated])
+        snapshot.restoreIfNeeded(archived: true) { [] }
+        XCTAssertTrue(snapshot.hasLoaded)
+        XCTAssertTrue(snapshot.rows.isEmpty, "A manual archive switch must still discard active rows")
+    }
+
     func testKeyboardSelectionStopsAtBothEnds() {
         XCTAssertEqual(LAAWorkDesktopList.next(current: nil, count: 3, delta: 1), 0)
         XCTAssertEqual(LAAWorkDesktopList.next(current: nil, count: 3, delta: -1), 2)

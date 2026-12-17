@@ -268,6 +268,33 @@ enum LAAWorkDesktopList {
         )
     }
 
+    /// Keep the scope and its rows together. A link can resolve before the
+    /// polling task mounts, or switch it to a different archive scope.
+    struct ProjectSnapshot {
+        private(set) var archived: Bool?
+        var rows: [LAAWorkProject] = []
+        var hasLoaded = false
+
+        mutating func restoreIfNeeded(archived: Bool, cache: () -> [LAAWorkProject]?) {
+            guard self.archived != archived else { return }
+            let cached = cache()
+            self.archived = archived
+            rows = cached ?? []
+            hasLoaded = cached != nil
+        }
+
+        mutating func open(_ project: LAAWorkProject, cache: () -> [LAAWorkProject]?) {
+            restoreIfNeeded(archived: project.isArchived, cache: cache)
+            if let index = rows.firstIndex(where: { $0.id == project.id }) {
+                rows[index] = project
+            } else {
+                rows.insert(project, at: 0)
+            }
+            // A detail plus cached rows is not the list described by its ETag.
+            hasLoaded = false
+        }
+    }
+
     /// Reconciles desktop list selection after cache restore or live poll:
     /// keeps a valid selection, preserves an explicit Escape (`userCleared`),
     /// and falls back to the first item on initial load or when the selected
@@ -1043,10 +1070,10 @@ struct LAAWorkDesktopProjectsView: View {
         self.createID = createID; self.onCreateConsumed = onCreateConsumed
     }
 
-    @State private var projects: [LAAWorkProject] = []
+    @State private var snapshot = LAAWorkDesktopList.ProjectSnapshot()
+    private var projects: [LAAWorkProject] { snapshot.rows }
     /// Only for the rows' marks of work running or waiting for the owner.
     @State private var sessions: [LAAWorkSession] = []
-    @State private var hasLoaded = false
     @State private var search = ""
     @State private var selectedID: String?
     @State private var scrollTargetID: String?
@@ -1056,7 +1083,6 @@ struct LAAWorkDesktopProjectsView: View {
     @State private var showNew = false
     @State private var reloadID = 0
     @State private var showArchived = false
-    @State private var loadedArchived: Bool?
     @State private var archivePrompt: LAAWorkArchivePrompt?
     /// The meters' ends rest at 0 until the list first shows rows, then slide
     /// to their values once ("メーターが着く"); scrolling and re-reads do not replay it.
@@ -1121,7 +1147,7 @@ struct LAAWorkDesktopProjectsView: View {
                                 .accessibilityIdentifier("work.project.\(project.id)")
                                 .id(project.id)
                             }
-                            if visible.isEmpty && (hasLoaded || !loading) && failure == nil {
+                            if visible.isEmpty && (snapshot.hasLoaded || !loading) && failure == nil {
                                 Text(verbatim: showArchived ? LAACopy.macNoArchivedProjects : LAACopy.macNoProjects)
                                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                                     .padding(LAASpacing.x4)
@@ -1219,12 +1245,17 @@ struct LAAWorkDesktopProjectsView: View {
             do {
                 let project: LAAWorkProject = try await bridge.read("/v1/projects/\(id)")
                 guard !Task.isCancelled, linkedProject == id else { return }
+                guard project.id == id else { throw LAABridgeError.invalidResponse }
+                let switchingScope = snapshot.archived != project.isArchived
+                snapshot.open(project) { cachedProjects(archived: project.isArchived) }
                 showArchived = project.isArchived
+                if switchingScope { restoreSessionsIfNeeded(archived: project.isArchived) }
                 search = ""
-                if !projects.contains(where: { $0.id == id }) { projects.insert(project, at: 0) }
                 userClearedSelection = false
                 selectedID = id
+                scrollTargetID = id
                 linkedProject = nil
+                reloadID += 1 // Supersede even a same-scope poll that predates the link.
             } catch is CancellationError {
                 return
             } catch {
@@ -1237,9 +1268,10 @@ struct LAAWorkDesktopProjectsView: View {
         // (PROJECT-RULES: both lists are checked).
         .task(id: "\(bridge.revision)-\(refreshID)-\(reloadID)-\(showArchived)-\(LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen))") {
             let targetArchived = showArchived
-            if loadedArchived != targetArchived {
-                restoreProjectsCache(archived: targetArchived)
-                loadedArchived = targetArchived
+            if snapshot.archived != targetArchived {
+                snapshot.restoreIfNeeded(archived: targetArchived) { cachedProjects(archived: targetArchived) }
+                if snapshot.hasLoaded { reconcileProjectSelection() }
+                restoreSessionsIfNeeded(archived: targetArchived)
             }
             guard LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen) else { return }
             await load()
@@ -1268,21 +1300,21 @@ struct LAAWorkDesktopProjectsView: View {
         archived ? "projects:archived" : "projects:list"
     }
 
-    private func restoreProjectsCache(archived: Bool) {
-        let target = projectsCacheTarget(archived: archived)
-        if let cached = LAAWorkSessionCache.read([LAAWorkProject].self, store: drafts, device: bridge.deviceID, target: target) {
-            projects = cached
-            hasLoaded = true
-            let nextSelection = LAAWorkDesktopList.reconciledSelection(
-                current: selectedID,
-                availableIDs: projects.map(\.id),
-                userCleared: userClearedSelection
-            )
-            if selectedID != nextSelection { selectedID = nextSelection }
-        } else {
-            projects = []
-            hasLoaded = false
-        }
+    private func cachedProjects(archived: Bool) -> [LAAWorkProject]? {
+        LAAWorkSessionCache.read([LAAWorkProject].self, store: drafts, device: bridge.deviceID,
+                                 target: projectsCacheTarget(archived: archived))
+    }
+
+    private func reconcileProjectSelection() {
+        let nextSelection = LAAWorkDesktopList.reconciledSelection(
+            current: selectedID,
+            availableIDs: projects.map(\.id),
+            userCleared: userClearedSelection
+        )
+        if selectedID != nextSelection { selectedID = nextSelection }
+    }
+
+    private func restoreSessionsIfNeeded(archived: Bool) {
         if !archived, sessions.isEmpty,
            let cachedSessions = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: "list") {
             sessions = cachedSessions
@@ -1305,33 +1337,33 @@ struct LAAWorkDesktopProjectsView: View {
         guard bridge.status == .paired else { return }
         let archived = showArchived
         let target = projectsCacheTarget(archived: archived)
+        let requestID = reloadID
         let showLoading = LAAWorkDesktopList.showsVisibleLoading(
-            hasLoaded: hasLoaded,
+            hasLoaded: snapshot.hasLoaded,
             hasItems: !projects.isEmpty,
             hasFailure: failure != nil,
             userInitiated: userInitiated
         )
         if showLoading && !loading { loading = true }
-        defer { if showArchived == archived && loading { loading = false } }
+        defer { if showArchived == archived && reloadID == requestID && loading { loading = false } }
         do {
             let query = archived ? [URLQueryItem(name: "archived", value: "only")] : []
-            let projectTag = projects.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: target)
+            let projectTag = snapshot.hasLoaded && !projects.isEmpty
+                ? LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: target) : nil
             let sessionsTag = (!archived && !sessions.isEmpty) ? LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: "list") : nil
             async let projectFetch: LAAConditionalPageResult<LAAWorkProject> = LAAWorkPaging.pagesConditional(
                 bridge, "/v1/projects", query: query, ifNoneMatch: projectTag)
             async let sessionFetch: LAAConditionalPageResult<LAAWorkSession>? = archived ? nil : (try? await LAAWorkPaging.pagesConditional(
                 bridge, "/v1/sessions", ifNoneMatch: sessionsTag))
             let (result, sessionResult) = try await (projectFetch, sessionFetch)
-            guard !Task.isCancelled, showArchived == archived else { return }
+            guard !Task.isCancelled, showArchived == archived, reloadID == requestID else { return }
+            if failure != nil { failure = nil }
+            if !snapshot.hasLoaded { snapshot.hasLoaded = true }
             switch result {
             case .unchanged(let tag):
                 if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: target) }
-                if failure != nil { failure = nil }
-                if !hasLoaded { hasLoaded = true }
             case .updated(let loaded, _, let tag):
-                if loaded != projects { projects = loaded }
-                if failure != nil { failure = nil }
-                if !hasLoaded { hasLoaded = true }
+                if loaded != projects { snapshot.rows = loaded }
                 LAAWorkSessionCache.save(loaded, store: drafts, device: bridge.deviceID, target: target)
                 LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: target)
             }
@@ -1347,16 +1379,11 @@ struct LAAWorkDesktopProjectsView: View {
                     LAAWorkPrefetcher.shared.prefetch(sessions: activeRows, bridge: bridge, drafts: drafts)
                 }
             }
-            let nextSelection = LAAWorkDesktopList.reconciledSelection(
-                current: selectedID,
-                availableIDs: projects.map(\.id),
-                userCleared: userClearedSelection
-            )
-            if selectedID != nextSelection { selectedID = nextSelection }
+            reconcileProjectSelection()
         } catch is CancellationError {
             return
         } catch {
-            guard showArchived == archived else { return }
+            guard !Task.isCancelled, showArchived == archived, reloadID == requestID else { return }
             failure = LAACopy.macProjectsUnreadable
         }
     }
