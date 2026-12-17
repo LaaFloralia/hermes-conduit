@@ -31,7 +31,7 @@ final class LAAWorkShotsUITests: XCTestCase {
         return payload
     }
 
-    /// Sessions, Decisions, Tasks, and the overflow that opens Campaigns.
+    /// Sessions, Decisions, and Tasks (Campaigns moved to Magnolia).
     func testListShotsLight() throws { try listShots("light") }
     func testListShotsDark() throws { try listShots("dark") }
 
@@ -61,10 +61,6 @@ final class LAAWorkShotsUITests: XCTestCase {
         XCTAssertFalse(app.buttons["work.section.campaigns"].exists)
         XCTAssertFalse(app.buttons["work.section.routines"].exists)
         capture(app, "work-sections-\(theme)")
-        LAAWorkSectionUI.open("campaigns", in: app)
-        XCTAssertTrue(app.descendants(matching: .any)["work.campaigns"].firstMatch.waitForExistence(timeout: 10))
-        settle(1)
-        capture(app, "list-campaigns-\(theme)")
     }
 
     /// The task list at the owner's size (about thirty tasks in eight

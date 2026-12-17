@@ -237,16 +237,18 @@ final class LAAWorkUITests: XCTestCase {
         XCTAssertTrue(app.textFields["laa.bridge.address"].waitForExistence(timeout: 10))
     }
 
-    func testWorkSegmentsAndCampaignsWhenUnpaired() {
+    func testWorkSegmentsWhenUnpaired() {
         let app = XCUIApplication()
         app.launchArguments = ["-laa-tab", "work", "-LAA_UI_TEST_ISOLATED_BRIDGE"]
         app.launchInLab()
         XCTAssertTrue(app.buttons["work.section.tasks"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.descendants(matching: .any)["work.segment"].firstMatch.exists)
-        for name in ["sessions", "tasks", "campaigns"] {
+        XCTAssertFalse(app.buttons["work.section.campaigns"].exists)
+        for name in ["sessions", "tasks", "decisions"] {
             LAAWorkSectionUI.open(name, in: app)
             XCTAssertTrue(app.buttons["work.connect"].waitForExistence(timeout: 5))
         }
+        XCTAssertFalse(app.buttons["work.decisions.tab.campaigns"].exists)
         XCTAssertTrue(app.buttons["work.usage"].exists)
     }
 

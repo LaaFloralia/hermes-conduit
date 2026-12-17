@@ -75,7 +75,7 @@ final class LAALabCaptureUITests: XCTestCase {
 
         batch(["work-projects", "work-requirements", "work-sessions", "work-session-history", "work-session-running",
                "work-session-waiting", "work-decisions", "work-decision-detail", "work-tasks", "work-task-detail",
-               "work-campaigns", "usage", "usage-capacity"], tab: "work") { app in
+               "usage", "usage-capacity"], tab: "work") { app in
             let row = wait(project, app)
             if env["LAA_LAB_LONG_JAPANESE"] == "1" {
                 XCTAssertTrue((row.label + app.debugDescription).contains("長い日本語の名前"), "Long fixture is not in the accessibility tree")
@@ -117,10 +117,6 @@ final class LAALabCaptureUITests: XCTestCase {
                     shot("work-decision-detail", after: "work.decision.option.0", app)
                     tap("work.decision.close", app)
                 }
-            }
-            if selected.contains("work-campaigns") {
-                segment("campaigns", app)
-                shot("work-campaigns", after: "work.campaigns", app)
             }
             if needs("work-tasks", "work-task-detail") {
                 segment("tasks", app)

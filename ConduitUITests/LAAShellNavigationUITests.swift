@@ -23,16 +23,16 @@ final class LAAShellNavigationUITests: XCTestCase {
             segment.tap()
             XCTAssertTrue(segment.isSelected)
         }
-        // Four primary sections; Campaigns is inside Decisions.
+        // Four primary sections; Campaigns moved to Magnolia.
         XCTAssertFalse(app.buttons["work.section.more"].exists)
         XCTAssertFalse(app.buttons["work.section.routines"].exists)
         XCTAssertFalse(app.buttons["work.section.campaigns"].exists)
         for name in ["projects", "sessions", "decisions", "tasks"] {
             XCTAssertTrue(app.buttons["work.section.\(name)"].isHittable, "\(name) is hidden")
         }
-        LAAWorkSectionUI.open("campaigns", in: app)
+        LAAWorkSectionUI.open("decisions", in: app)
         XCTAssertTrue(app.buttons["work.section.decisions"].isSelected)
-        XCTAssertEqual(app.buttons["work.decisions.sections"].label, "Campaigns")
+        XCTAssertFalse(app.buttons["work.decisions.tab.campaigns"].exists)
         XCTAssertTrue(app.buttons["work.section.projects"].exists)
         XCTAssertFalse(app.buttons["work.section.skills"].exists)
         XCTAssertTrue(app.buttons["work.usage"].exists)

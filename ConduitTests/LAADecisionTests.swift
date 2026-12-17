@@ -836,14 +836,10 @@ final class LAADecisionTests: XCTestCase {
         XCTAssertGreaterThan(changes, 0)
     }
 
-    func testCampaignAndProposalBoardsQuietPollEmitsZeroObjectWillChangeWhenUnchanged() async throws {
-        let campaignsJSON = Data(#"{"data":{"count":1,"items":[{"key":"k1","eligible":true,"kind":"site","status":"needs_owner","title":"応募A","url":"https://example.invalid/a"}]},"requestId":"req_c1"}"#.utf8)
+    func testProposalBoardQuietPollEmitsZeroObjectWillChangeWhenUnchanged() async throws {
         let proposalsJSON = Data(#"{"data":{"items":[{"id":"tpr_0000000000000099","status":"open","title":"提案A","targetApp":"hortensia","targetAppLabel":"Hortensia","tool":{"name":"ToolA"},"pricingType":"free","requiresOwnerPurchaseApproval":false,"expectedOutcome":"効果","rationale":"根拠"}]},"requestId":"req_p1"}"#.utf8)
         DecisionPollProtocol.ifNoneMatchValues = []
         DecisionPollProtocol.replies = [
-            .init(status: 200, headers: [:], body: campaignsJSON),
-            .init(status: 200, headers: [:], body: campaignsJSON),
-            .init(status: 200, headers: [:], body: campaignsJSON),
             .init(status: 200, headers: [:], body: proposalsJSON),
             .init(status: 200, headers: [:], body: proposalsJSON),
             .init(status: 200, headers: [:], body: proposalsJSON),
@@ -853,19 +849,6 @@ final class LAADecisionTests: XCTestCase {
         let credentials = LAABridgeCredentials(baseURL: URL(string: "http://127.0.0.1:9")!, deviceID: UUID().uuidString, token: "fixture")
         let bridge = LAABridgeSession(client: LAABridgeClient(session: URLSession(configuration: config)),
                                       readCredentials: { credentials })
-
-        let campaigns = LAACampaignBoard()
-        await campaigns.load(bridge, quiet: true)
-        XCTAssertEqual(campaigns.phase, .loaded)
-        XCTAssertEqual(campaigns.items.count, 1)
-
-        var campaignChanges = 0
-        let c1 = campaigns.objectWillChange.sink { _ in campaignChanges += 1 }
-        await campaigns.load(bridge, quiet: true)
-        XCTAssertEqual(campaignChanges, 0, "unchanged quiet campaign poll must not emit objectWillChange")
-        await campaigns.load(bridge, quiet: false)
-        XCTAssertGreaterThan(campaignChanges, 0, "explicit campaign reload still signals loading state")
-        c1.cancel()
 
         let proposals = LAAToolProposalBoard()
         await proposals.load(bridge, quiet: true)
