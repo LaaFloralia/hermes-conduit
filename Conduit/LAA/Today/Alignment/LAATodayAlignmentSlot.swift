@@ -557,7 +557,7 @@ struct LAATodayAlignmentView: View {
         let cat = store.selectedCategory
         let meta = store.categoryMeta(for: cat)
         return HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
-            VStack(alignment: .leading, spacing: LAASpace.s2) {
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
                 Text(verbatim: cat.titleJa)
                     .laaTextStyle(.heading)
                     .foregroundStyle(LAAColor.text)
@@ -622,7 +622,7 @@ struct LAATodayAlignmentView: View {
 
         return HStack(alignment: .top, spacing: LAASpace.s12) {
             if showsGutter {
-                VStack(alignment: .trailing, spacing: LAASpace.s2) {
+                VStack(alignment: .trailing, spacing: LAASpace.s4) {
                     Text(verbatim: item.displayWhenJa ?? "随時")
                         .laaTextStyle(.note)
                         .monospacedDigit()
@@ -631,7 +631,7 @@ struct LAATodayAlignmentView: View {
                         .lineLimit(2)
                 }
                 .frame(width: gutterWidth, alignment: .trailing)
-                .padding(.top, LAASpace.s2)
+                .padding(.top, LAASpace.s4)
 
                 Rectangle()
                     .fill(item.status == .adopted ? LAAColor.link : LAAColor.separator)
