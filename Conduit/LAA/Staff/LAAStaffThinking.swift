@@ -338,7 +338,7 @@ enum LAAStaffThinkingFixture {
     // laa-design:staff-voice begin hq/roles/roster.yaml thinking (Debug fixture)
     static let staff: [LAAStaffMember] = [
         member("monet", "Monet", "解析中…", ["演算処理中…", "最適解を照合中…", "事象を精査中…"]),
-        member("cmo", "Flora", "魅せ方を見定め中…", ["読者の視線を読み中…", "導線の余韻を調律中…", "反応の核を吟味中…"]),
+        member("cmo", "Flora", "表現の純度を検め中…", ["言葉の輪郭を整え中…", "余計な誇張を削ぎ中…", "根拠の筋道を確かめ中…"]),
         member("cfo", "Morgan", "帳尻を拝見中…", ["明細を照らし中…", "配分を調合中…", "差異を見極め中…"]),
         member("cpo", "Kepler", "最小要件を見通し中…", ["非対象を切り分け中…", "完了条件を仕立て中…", "価値の筋道を探り中…"]),
         member("cto", "Ada", "構造を観測中…", ["最短経路を算出中…", "変数を切り分け中…", "破綻点を検証中…"]),

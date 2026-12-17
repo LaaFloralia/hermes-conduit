@@ -230,7 +230,7 @@ final class LAAStaffThinkingTests: XCTestCase {
     func testFixtureMatchesCanonicalRosterAndDropsObsoleteCuteWords() {
         let expectedBaseByID: [String: String] = [
             "monet": "解析中…",
-            "cmo": "魅せ方を見定め中…",
+            "cmo": "表現の純度を検め中…",
             "cfo": "帳尻を拝見中…",
             "cpo": "最小要件を見通し中…",
             "cto": "構造を観測中…",

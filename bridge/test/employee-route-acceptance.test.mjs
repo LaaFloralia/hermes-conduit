@@ -42,7 +42,7 @@ roles:
     thinking: {"base": "照準を合わせ中…", "alt": ["誤差を計測中…"]}
   - id: cmo
     name: Flora
-    thinking: {"base": "魅せ方を見定め中…", "alt": ["反応の核を吟味中…"]}
+    thinking: {"base": "表現の純度を検め中…", "alt": ["根拠の筋道を確かめ中…"]}
   - id: cpo
     name: Kepler
     thinking: {"base": "最小要件を見通し中…", "alt": ["完了条件を仕立て中…"]}
