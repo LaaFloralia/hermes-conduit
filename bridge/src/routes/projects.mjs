@@ -36,7 +36,7 @@ import { createStateFile } from '../store/sqlite-store.mjs';
 import { projectRefItem } from '../refs/items.mjs';
 import { conditionalJson } from './etag.mjs';
 
-import { APPROVAL_FIELDS, assertOwnerApprovalUnlocked, changeRequirement, isOpenRequirement, isOwnerApprovalBlocked, isVerifier, mergeAcceptanceUpdates, parseProgressNote, projectRequirements, REQUIREMENT_ID, validVerificationNote } from './project-requirements.mjs';
+import { APPROVAL_FIELDS, assertOwnerApprovalUnlocked, changeRequirement, isOpenRequirement, isOwnerApprovalBlocked, isVerifier, mergeAcceptanceUpdates, parseProgressNote, projectRequirements, REQUIREMENT_ID, sequenceStateFor, summarizeSequenceStates, validVerificationNote } from './project-requirements.mjs';
 import { dotsStatusOf, normalizeDotsUsage, summarizeDotsStatuses } from '../dots-usage.mjs';
 import { monetAuthorizer } from './monet.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
@@ -249,15 +249,20 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
   }
 
   function detail(project, internal = false) {
+    const allProjects = projects.listView();
     return {
-      ...view(project),
+      ...view(project, allProjects),
       instructions: project.instructions ?? null,
       requirementDenominatorLog: project.requirementDenominatorLog ?? [],
-      requirements: projectRequirements(project).map(({ evidence, ...row }) => ({
-        ...(internal ? { ...row, evidence } : row),
-        dotsStatus: dotsStatusOf(row),
-        dotsUsage: normalizeDotsUsage(row),
-      })),
+      requirements: projectRequirements(project).map(({ evidence, ...row }) => {
+        const sequenceState = sequenceStateFor(row, allProjects);
+        return {
+          ...(internal ? { ...row, evidence } : row),
+          dotsStatus: dotsStatusOf(row),
+          dotsUsage: normalizeDotsUsage(row),
+          ...(sequenceState ? { sequenceState } : {}),
+        };
+      }),
       files: (project.files ?? []).map(({ id, name, size, mimeType, sha256, createdAt }) => ({ id, name, size, mimeType, sha256, createdAt })),
     };
   }
@@ -296,11 +301,11 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
     const limit = parseLimit(url.searchParams.get('limit'));
     const offset = parseCursor(url.searchParams.get('cursor'));
     const archivedOnly = url.searchParams.get('archived') === 'only';
-    const items = projects
-      .list()
+    const allProjects = projects.list();
+    const items = allProjects
       .filter((project) => Boolean(project.archivedAt) === archivedOnly)
       .sort((a, b) => (a.updatedAt === b.updatedAt ? a.id.localeCompare(b.id) : b.updatedAt.localeCompare(a.updatedAt)))
-      .map((project) => view(project));
+      .map((project) => view(project, allProjects));
     const page = items.slice(offset, offset + limit);
     observeVisible();
     return conditionalJson(req, {
@@ -1199,15 +1204,18 @@ function displayed(project) {
     ? { ...project, name: 'Alstroemeria' } : project;
 }
 
-function view(project) {
+function view(project, allProjects = null) {
   const requirements = projectRequirements(project);
   const completed = requirements.filter((item) => item.status === 'completed').length;
   const total = requirements.length;
   const dotsSummary = summarizeDotsStatuses(requirements.filter(isOpenRequirement));
+  const seqProjects = allProjects ?? [project];
+  const sequenceSummary = summarizeSequenceStates(requirements, seqProjects);
   return {
     progressNote: project.progressNote ?? null,
     requirementSummary: { completed, total, rate: total ? completed / total : null },
     dotsSummary,
+    ...(sequenceSummary.queued > 0 || sequenceSummary.groups.length > 0 ? { sequenceSummary } : {}),
     id: project.id,
     name: displayed(project).name,
     nameSource: project.nameSource,
