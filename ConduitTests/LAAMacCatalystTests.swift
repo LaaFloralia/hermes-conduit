@@ -928,6 +928,53 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertFalse(routineOffline.canReload)
     }
 
+    func testTodayDesktopLinkCannotUndoEscapeOrManualSelection() {
+        let event = LAACalendarEvent(id: "work:ev", title: "Review", start: Date(), end: Date(),
+                                     allDay: false, location: nil)
+        for choice in [nil, "other:ev", "work:ev"] as [String?] {
+            var selection = LAATodayDesktopSelection.EventSelection()
+            XCTAssertTrue(selection.beginLink(calendarID: "work", eventID: "ev", cached: event))
+            selection.selectedID = choice
+            XCTAssertFalse(selection.isResolving)
+            XCTAssertFalse(selection.finishLink(event), "A late success must not move the selected day")
+            XCTAssertFalse(selection.finishLink(nil), "A late failure must not display an error")
+            XCTAssertEqual(selection.selectedID, choice)
+            XCTAssertEqual(selection.linkedEvent?.id, choice == event.id ? event.id : nil)
+            XCTAssertFalse(selection.beginLink(calendarID: "work", eventID: "ev", cached: event))
+        }
+    }
+
+    func testTodayDesktopLinkWaitsForItsCalendarAndFinishesOnce() {
+        var other = LAACalendarEvent(id: "other:ev", title: "Other", start: Date(), end: Date(),
+                                     allDay: false, location: nil)
+        other.googleID = "ev"
+        var selection = LAATodayDesktopSelection.EventSelection()
+        XCTAssertTrue(selection.beginLink(calendarID: "work", eventID: "ev", cached: nil))
+        XCTAssertTrue(selection.isResolving)
+        XCTAssertEqual(selection.selectedID, "work:ev")
+        XCTAssertNil(LAATodayDesktopSelection.resolveEvent(selectedID: selection.selectedID, in: [other]))
+        let resolved = LAACalendarEvent(id: "work:ev", title: "Review", start: Date(), end: Date(),
+                                        allDay: false, location: nil)
+        XCTAssertTrue(selection.finishLink(resolved))
+        XCTAssertFalse(selection.isResolving)
+        XCTAssertEqual(selection.linkedEvent?.id, resolved.id)
+        XCTAssertFalse(selection.finishLink(nil))
+        XCTAssertEqual(selection.selectedID, resolved.id)
+    }
+
+    func testTodayDesktopLinkFailureKeepsOnlyAvailableDetail() {
+        let cached = LAACalendarEvent(id: "work:ev", title: "Review", start: Date(), end: Date(),
+                                      allDay: false, location: nil)
+        for event in [cached, nil] {
+            var selection = LAATodayDesktopSelection.EventSelection()
+            XCTAssertTrue(selection.beginLink(calendarID: "work", eventID: "ev", cached: event))
+            XCTAssertTrue(selection.finishLink(nil))
+            XCTAssertFalse(selection.isResolving)
+            XCTAssertEqual(selection.selectedID, event?.id)
+            XCTAssertEqual(selection.linkedEvent?.id, event?.id)
+        }
+    }
+
     func testTodayDesktopSelectionResolvesByIDGoogleIDAndFallback() throws {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
