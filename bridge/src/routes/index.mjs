@@ -712,7 +712,15 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       }) : null,
       now,
     }),
-    ...createDotsUsageRoutes({ projectStore, sessionStore, now }),
+    ...createDotsUsageRoutes({
+      projectStore,
+      sessionStore,
+      deviceStore: store,
+      tokenHash: monetTokenHash,
+      onDeviceAuth: options.onDeviceAuth ?? null,
+      dotsOptions: options.dots ?? {},
+      now,
+    }),
     {
       method: 'GET',
       path: '/v1/sessions/reconcile',

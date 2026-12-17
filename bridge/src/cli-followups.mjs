@@ -49,7 +49,7 @@ export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--al
       --target-project <prj_id>    --target-requirement <req_id>    --assign <laa-staff>
       --linked-session <id>    --linked-request <id>    --linked-model <name>    --linked-effort <level>
       --completion-summary <text>    --artifact <text> (repeatable)
-      --attention <needs_owner|residual|deliverable|none>    --source <owner|monet>    --require-approval
+      --attention <needs_owner|residual|deliverable|none>    --source <owner|monet>    --require-approval (explicit owner order only)
   laa-bridge followups update <fup_id> [--file <json|->] [--title <text>] [--summary <text>] [--instruction <text>]
       [--status <waiting|ready|in_progress|triggered|completed_pending_owner|cancelled>] [--condition <text>]
       [--target-project <prj_id>] [--target-requirement <req_id>] [--assign <laa-staff>]
@@ -391,7 +391,7 @@ export function linkFollowupsToProjects({
           }
           return;
         }
-        const approvalPending = item.requiresOwnerApproval === true && item.ownerApprovalState !== 'approved';
+        const approvalPending = item.requiresOwnerApproval === true && item.ownerApprovalState !== 'approved' && !item.confirmation;
         const linkedSid = resolveSessionForProject(item.work?.sessionId, targetProj.id)
           ?? resolveSessionForProject(item.linkedSessionId, targetProj.id);
         const reqStatus = !approvalPending && item.status === 'in_progress' ? 'in_progress' : 'not_started';

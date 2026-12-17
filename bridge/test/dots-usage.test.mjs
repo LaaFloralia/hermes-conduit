@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,6 +11,7 @@ import {
   dotsStatusOf,
   normalizeDotsUsage,
   parseDotsUsage,
+  readDotsLiveStatus,
 } from '../src/dots-usage.mjs';
 import { dotsCommand } from '../src/cli-dots.mjs';
 import { createDotsUsageRoutes } from '../src/routes/dots-usage.mjs';
@@ -334,5 +336,99 @@ test('buildDotsUsageReport defaults untouched open requirements and active sessi
   assert.equal(report.requirements.items[0].dotsStatus, 'unused');
   assert.equal(report.sessions.byDotsStatus.unused, 1);
   assert.equal(report.sessions.items[0].dotsStatus, 'unused');
+});
+
+test('readDotsLiveStatus and GET /api/dots expose 2-account live status, lease, harvest, and ignore pre-submit lock_busy', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-dots-live-'));
+  try {
+    const dualDir = join(dir, 'dual');
+    const apDir = join(dir, 'autopilot');
+    const gzFile = join(dir, 'gazania.json');
+    mkdirSync(dualDir, { recursive: true });
+    mkdirSync(apDir, { recursive: true });
+    const nowMs = Date.parse('2026-12-18T00:00:00.000Z');
+    const nowSec = nowMs / 1000;
+    writeFileSync(join(dualDir, 'status.json'), JSON.stringify({ ok: true, at: '2026-12-18T00:00:00Z', plus: { action: 'reserved_for_interactive_session' } }));
+    writeFileSync(join(dualDir, 'plus_state.json'), JSON.stringify({ activeWave: null, lastAction: 'collected:w1', lastTickAt: '2026-12-18T00:00:00Z', completed: [{ id: '1' }], timedOut: [] }));
+    writeFileSync(join(dualDir, 'pro_queue.json'), JSON.stringify({ items: [{ status: 'pending' }, { status: 'completed' }] }));
+    writeFileSync(join(dualDir, 'plus_queue.json'), JSON.stringify({ items: [{ status: 'pending' }] }));
+    writeFileSync(join(dualDir, 'adviser_queue.json'), JSON.stringify({ items: [] }));
+    writeFileSync(join(dualDir, 'slot_lease.json'), JSON.stringify({ seat: 'plus', sessionId: 'ses_live1', acquiredAt: '2026-12-17T23:55:00Z', expiresAt: '2026-12-18T00:10:00Z', expiresEpoch: nowSec + 600 }));
+    writeFileSync(join(dualDir, 'harvest_index.json'), JSON.stringify({ updatedAt: '2026-12-18T00:00:00Z', pendingCount: 3, proPendingCount: 2, plusPendingCount: 1, importedCount: 10, lastBatchId: 'resume-1', lastHarvestAt: '2026-12-17T23:50:00Z', hasLatestStaging: true }));
+    writeFileSync(join(apDir, 'state.json'), JSON.stringify({ activeWave: { waveId: 'wave-pro-1', targetId: 'req_1', projectId: 'prj_edfcedd0785c', startedAt: '2026-12-17T23:58:00Z' }, lastAction: 'dispatched:wave-pro-1', lastTickAt: '2026-12-17T23:59:00Z', completed: [{}, {}] }));
+    writeFileSync(gzFile, JSON.stringify({ ultra_pending_collect: null, unconfirmed_pending: { ultra: { error: 'autopilot_lock_busy' } } }));
+
+    const snap = readDotsLiveStatus({ dualStateDir: dualDir, autopilotStateDir: apDir, gazaniaStateFile: gzFile, now: () => nowMs });
+    assert.equal(snap.schema, 'laa.dots-live-status.v1');
+    assert.equal(snap.degraded, false);
+    assert.equal(snap.slotAllocation.mode, '1_interactive_1_prequeued');
+    assert.equal(snap.interactiveLease.active, true);
+    assert.equal(snap.interactiveLease.sessionId, 'ses_live1');
+    assert.equal(snap.interactiveLease.remainingSeconds, 600);
+    assert.equal(snap.plus.role, 'interactive_reserved');
+    assert.equal(snap.plus.gazaniaPendingUltra, false);
+    assert.equal(snap.pro.activeWaveId, 'wave-pro-1');
+    assert.equal(snap.pro.queueCounts.pending, 1);
+    assert.equal(snap.harvest.pendingCount, 3);
+    assert.equal(JSON.stringify(snap).includes(dir), false, 'must not expose host filesystem paths');
+
+    // Dual-auth rejects unauthenticated callers and accepts Monet bearer token.
+    const token = 'test-monet-token-value';
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const projectStore = createProjectStore({ file: join(dir, 'projects.json'), now: () => nowMs });
+    const sessionStore = createSessionStore({ file: join(dir, 'sessions.json'), now: () => nowMs });
+    const routes = createDotsUsageRoutes({
+      projectStore,
+      sessionStore,
+      tokenHash,
+      dotsOptions: { dualStateDir: dualDir, autopilotStateDir: apDir, gazaniaStateFile: gzFile },
+      now: () => nowMs,
+    });
+    const apiRoute = routes.find((r) => r.method === 'GET' && r.path === '/api/dots');
+    const v1Route = routes.find((r) => r.method === 'GET' && r.path === '/v1/dots/status');
+    assert.ok(apiRoute && v1Route);
+    assert.throws(() => apiRoute.handler({ req: { headers: {} } }), (err) => err?.status === 401);
+    const res = apiRoute.handler({ req: { headers: { authorization: `Bearer ${token}` } } });
+    assert.equal(res.status, 200);
+    assert.equal(res.data.pro.activeWaveId, 'wave-pro-1');
+    assert.equal(v1Route.handler({ req: { headers: { authorization: `Bearer ${token}` } } }).data.harvest.pendingCount, 3);
+
+    // Real uncertain post-submit error still sets gazaniaPendingUltra=true; expired lease turns inactive.
+    writeFileSync(gzFile, JSON.stringify({ unconfirmed_pending: { ultra: { error: 'dot_submit_unconfirmed' } } }));
+    const later = readDotsLiveStatus({ dualStateDir: dualDir, autopilotStateDir: apDir, gazaniaStateFile: gzFile, now: () => nowMs + 700_000 });
+    assert.equal(later.interactiveLease.active, false);
+    assert.equal(later.plus.role, 'interactive');
+    assert.equal(later.plus.gazaniaPendingUltra, true);
+
+    // Missing state files report degraded=true cleanly.
+    const deg = readDotsLiveStatus({ dualStateDir: join(dir, 'missing1'), autopilotStateDir: join(dir, 'missing2'), gazaniaStateFile: join(dir, 'missing3'), now: () => nowMs });
+    assert.equal(deg.degraded, true);
+    assert.ok(deg.missingFiles.length >= 3);
+
+    // CLI `dots live --json`
+    const prevDual = process.env.LAA_DOTS_DUAL_STATE_DIR;
+    const prevAp = process.env.LAA_DOTS_AUTOPILOT_STATE_DIR;
+    const prevGz = process.env.LAA_DOTS_GAZANIA_STATE_FILE;
+    process.env.LAA_DOTS_DUAL_STATE_DIR = dualDir;
+    process.env.LAA_DOTS_AUTOPILOT_STATE_DIR = apDir;
+    process.env.LAA_DOTS_GAZANIA_STATE_FILE = gzFile;
+    const logs = [];
+    const origLog = console.log;
+    console.log = (s) => logs.push(s);
+    try {
+      const rc = await dotsCommand(['live'], { json: true }, { stateDir: dir, now: () => nowMs });
+      assert.equal(rc, 0);
+      const parsed = JSON.parse(logs[0]);
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.data.pro.activeWaveId, 'wave-pro-1');
+    } finally {
+      console.log = origLog;
+      if (prevDual === undefined) delete process.env.LAA_DOTS_DUAL_STATE_DIR; else process.env.LAA_DOTS_DUAL_STATE_DIR = prevDual;
+      if (prevAp === undefined) delete process.env.LAA_DOTS_AUTOPILOT_STATE_DIR; else process.env.LAA_DOTS_AUTOPILOT_STATE_DIR = prevAp;
+      if (prevGz === undefined) delete process.env.LAA_DOTS_GAZANIA_STATE_FILE; else process.env.LAA_DOTS_GAZANIA_STATE_FILE = prevGz;
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 

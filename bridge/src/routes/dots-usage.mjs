@@ -1,14 +1,60 @@
 // /v1/dots/usage — Read and update internal per-requirement & per-session Dots usage state.
 
-import { badRequest, notFound } from '../errors.mjs';
-import { buildDotsUsageReport, dotsStatusOf, normalizeDotsUsage, parseDotsUsage } from '../dots-usage.mjs';
+import { authenticate, hasScope } from '../auth.mjs';
+import { BridgeError, badRequest, notFound } from '../errors.mjs';
+import { buildDotsUsageReport, dotsStatusOf, normalizeDotsUsage, parseDotsUsage, readDotsLiveStatus } from '../dots-usage.mjs';
+import { monetAuthorizer } from './monet.mjs';
 import { changeRequirement, REQUIREMENT_ID } from './project-requirements.mjs';
 import { parseObjectBody } from './state-file.mjs';
 import { SESSION_ID_PATTERN } from '../sessions/store.mjs';
 
 const PROJECT_ID = /^prj_[0-9a-f]{12}$/;
 
-export function createDotsUsageRoutes({ projectStore, sessionStore, now = () => Date.now() }) {
+export function createDotsUsageRoutes({
+  projectStore,
+  sessionStore,
+  deviceStore = null,
+  tokenHash = null,
+  onDeviceAuth = null,
+  dotsOptions = {},
+  now = () => Date.now(),
+}) {
+  const checkMonet = tokenHash ? monetAuthorizer(tokenHash) : null;
+  const dualAuth = Boolean(deviceStore || tokenHash);
+  function requireReadAuth(req) {
+    if (!dualAuth) return;
+    const authHeader = req?.headers?.authorization;
+    if (typeof authHeader !== 'string' || !authHeader.trim()) {
+      throw new BridgeError(401, 'unauthenticated', 'Bearer token is required');
+    }
+    if (checkMonet) {
+      try {
+        checkMonet(req);
+        return;
+      } catch {
+        // Fall through to paired device auth.
+      }
+    }
+    if (!deviceStore) throw new BridgeError(401, 'invalid_token', 'token is not recognised');
+    const auth = authenticate(deviceStore.readView ? deviceStore.readView() : deviceStore.read(), authHeader);
+    if (auth.reason === 'missing') throw new BridgeError(401, 'unauthenticated', 'Bearer token is required');
+    if (auth.reason === 'invalid_token') throw new BridgeError(401, 'invalid_token', 'token is not recognised');
+    if (auth.reason === 'token_revoked') throw new BridgeError(401, 'token_revoked', 'device has been revoked');
+    onDeviceAuth?.(auth.device);
+    if (!hasScope(auth.device, 'sessions:read')) {
+      throw new BridgeError(403, 'insufficient_scope', 'device is missing scope sessions:read');
+    }
+  }
+  function getLiveStatus({ req }) {
+    requireReadAuth(req);
+    const data = readDotsLiveStatus({
+      ...dotsOptions,
+      projects: projectStore.list(),
+      sessions: sessionStore.all(),
+      now,
+    });
+    return { status: 200, data };
+  }
   function getUsage({ req }) {
     const url = new URL(req?.url ?? '/', 'http://127.0.0.1');
     const projectId = url.searchParams.get('projectId') || null;
@@ -133,6 +179,8 @@ export function createDotsUsageRoutes({ projectStore, sessionStore, now = () => 
   }
 
   return [
+    { method: 'GET', path: '/api/dots', auth: !dualAuth, ...(dualAuth ? {} : { scope: 'sessions:read' }), handler: getLiveStatus },
+    { method: 'GET', path: '/v1/dots/status', auth: !dualAuth, ...(dualAuth ? {} : { scope: 'sessions:read' }), handler: getLiveStatus },
     { method: 'GET', path: '/v1/dots/usage', auth: true, scope: 'sessions:read', handler: getUsage },
     { method: 'POST', path: '/v1/dots/usage', auth: true, scope: 'sessions:write', idempotent: true, handler: postUsage },
   ];
