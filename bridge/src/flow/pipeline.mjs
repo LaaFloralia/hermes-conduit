@@ -1251,11 +1251,17 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   // Before acknowledgement the supervisor must leave this Session alone. A
   // digest is born acknowledged; otherwise signal only after acceptance. This
   // is a debounced wake, not another inbox item, verdict or direct dispatch.
+  function hasBlockingDecision(row) {
+    return typeof decisions?.hasOpenBlocking === 'function'
+      ? Boolean(decisions.hasOpenBlocking(row))
+      : Boolean(decisions?.hasOpen?.(row));
+  }
+
   function wakeReview(event, row) {
     if (!row || !['session.returned', 'session.error'].includes(event.kind)
       || row.favorite || isPinnedLabel(row.labels) || row.stopRequestedAt || row.pausedAt || row.paused
       || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt || row.parentId || row.routine
-      || isSessionBusy(row) || decisions?.hasOpen?.(row)) return;
+      || isSessionBusy(row) || hasBlockingDecision(row)) return;
     try { onMonetEvent?.({ id: event.id, kind: 'review.ready' }); } catch { /* The periodic sweep remains authoritative. */ }
   }
 
@@ -1562,7 +1568,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   // Called by the session service for every phase change it sees, any origin.
   function onTransition({ previous, current, child = false, labels = null }) {
     try {
-      const hasOpenDecision = decisions?.hasOpen?.(current) ?? false;
+      const hasOpenDecision = hasBlockingDecision(current);
       const input = sessionEvent({ previous, current, child, labels, hasOpenDecision });
       if (!input) return null;
       const offered = offerSession(input, current);
@@ -1653,7 +1659,20 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       return null;
     };
     let offered = 0;
-    for (const input of decisionEvents(readDecisionsView(), { since, now: now(), maxAgeMs: KEEP_MS, link, offerOpen: config().inbox.offerOpenDecisions })) if (inbox.offer(input).created) offered += 1;
+    let firstWake = null;
+    for (const input of decisionEvents(readDecisionsView(), { since, now: now(), maxAgeMs: KEEP_MS, link, offerOpen: config().inbox.offerOpenDecisions })) {
+      const res = inbox.offer(input);
+      if (res.created) {
+        offered += 1;
+        if (!firstWake && res.event?.state === 'new' && res.event?.handler === 'monet'
+          && (res.event.kind === 'decision.opened' || res.event.kind === 'decision.answered')) {
+          firstWake = res.event;
+        }
+      }
+    }
+    if (firstWake) {
+      try { onMonetEvent?.(firstWake); } catch { /* Best-effort wakeup never breaks scan. */ }
+    }
     // Findings retired (2026-12-12): do not enqueue new findingEvents into Monet inbox.
     reconcileInbox();
     return offered;
@@ -2602,7 +2621,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         current: freshRow,
         child: false,
         labels: freshRow.labels ?? null,
-        hasOpenDecision: Boolean(decisions?.hasOpen?.(freshRow)),
+        hasOpenDecision: hasBlockingDecision(freshRow),
       });
       if (!stalledInput) continue;
       const offered = offerSession({ ...stalledInput, packet: { ...stalledInput.packet, reconciled: true } }, freshRow);
@@ -2637,7 +2656,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (row.phase !== 'awaiting_review' || isSessionBusy(row) || row.paused || row.pausedAt || row.stopRequestedAt) continue;
       if (row.favorite === true || isPinnedLabel(row.labels) || row.labels?.['laa.owner']) continue;
       const ctx = ctxMap.forSession(row);
-      if (ctx.isWorkspacePinned || ctx.hasPinnedDescendant || ctx.activeChildren > 0 || ctx.hasOpenDecision || ctx.hasUnackedInbox) continue;
+      if (ctx.isWorkspacePinned || ctx.hasPinnedDescendant || ctx.activeChildren > 0 || (ctx.hasOpenBlockingDecision ?? ctx.hasOpenDecision) || ctx.hasUnackedInbox) continue;
       if (isContinuousSessionRow(row)) continue;
       // Active/stopped flow packages have their own bounded package-check / stop semantics.
       if (findBySession(row.id) || findClosedStoppedBySession(row.id)) continue;

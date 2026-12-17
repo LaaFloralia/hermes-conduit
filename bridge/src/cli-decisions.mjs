@@ -11,6 +11,7 @@ import { createSessionStore } from './sessions/store.mjs';
 import { exitCodeFor } from './cli-tasks.mjs';
 import { BridgeError } from './errors.mjs';
 import { createRefRegistry, normalizeRefInput } from './refs/registry.mjs';
+import { kickSupervisorFastWake } from './flow/wire.mjs';
 
 export const DECISIONS_USAGE = `laa-bridge decide — 判断ボード
   decide add --title <t> --summary <s> --option '<label>[::<detail>][::image=<absolute path>]' (2..6)
@@ -99,6 +100,9 @@ export async function decisionsCommand(argv, flags, io = {}) {
         impact: flags.impact, deadline: flags.deadline, allowOther: !flags['no-other'], requestId: flags['request-id'],
         source: { paseoAgentId: agentArg, name: flags.name ?? null } }, imageInputs, { author: 'agent' });
       result.decision = service.view(result.decision);
+      if (!result.replayed && result.decision.status === 'open' && result.decision.category !== 'owner') {
+        kickSupervisorFastWake({ stateDir: dir, kind: 'decision.opened', id: result.decision.id });
+      }
     } else if (sub === 'status') result = { decision: service.get(id) };
     else if (sub === 'images') {
       // For Monet's design choice (D-47): a model that reads images opens these files.
@@ -122,6 +126,9 @@ export async function decisionsCommand(argv, flags, io = {}) {
       if (flags.option !== undefined && (flags.option.length !== 1 || !/^[1-6]$/.test(flags.option[0]))) usage('--option is one 1-based index');
       const body = flags.option ? { optionIndex: Number(flags.option[0]) - 1 } : { note: requireFlag('note') };
       result = await service.answerAsMonet({ id, body, reason: requireFlag('reason') });
+      if (!result.replayed && result.decision?.id) {
+        kickSupervisorFastWake({ stateDir: dir, kind: 'decision.answered', id: result.decision.id });
+      }
     } else if (sub === 'stats') result = service.stats(flags.since);
     else if (flags['monet-log']) {
       if (flags.audience !== undefined) usage('list --audience cannot be combined with --monet-log');

@@ -139,7 +139,7 @@ export function relatedFollowupsFor(index, { sessionIds = [], requestId = null }
 }
 
 export function createDecisionService({ store, sessionStore = null, sessions = null, daemon = null, notify = notifyOwner,
-  refs = null, observeRefs = null, refreshBadge = null, onOwnerDecision = null, immediateSync = false, log = null, now = () => Date.now(), limits = WAIT_LIMITS,
+  refs = null, observeRefs = null, refreshBadge = null, onOwnerDecision = null, onDecisionEvent = null, immediateSync = false, log = null, now = () => Date.now(), limits = WAIT_LIMITS,
   // (records) → Map(id → cause) of open flow-raised items whose work has settled
   // (settled.mjs); the requirement flow supplies it. Null: nothing is withdrawn.
   settledDecisions = null,
@@ -184,27 +184,50 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
   }
   const recordsView = () => (typeof store.allView === 'function' ? store.allView() : store.all());
   const openDecisionKeysCache = new WeakMap();
+  const EMPTY_OPEN_KEYS = Object.freeze({ all: new Set(), blocking: new Set() });
   function openDecisionKeys(records) {
-    if (!records || typeof records !== 'object') return new Set();
-    let keys = openDecisionKeysCache.get(records);
-    if (!keys) {
-      keys = new Set();
+    if (!records || typeof records !== 'object') return EMPTY_OPEN_KEYS;
+    let entry = openDecisionKeysCache.get(records);
+    if (!entry) {
+      const all = new Set();
+      const blocking = new Set();
       for (const r of records) {
         if (r?.status !== 'open') continue;
-        if (r.source?.sessionId) keys.add(`s:${r.source.sessionId}`);
-        if (r.source?.paseoAgentId) keys.add(`a:${r.source.paseoAgentId}`);
+        const isBlocking = r.category === 'owner';
+        if (r.source?.sessionId) {
+          const key = `s:${r.source.sessionId}`;
+          all.add(key);
+          if (isBlocking) blocking.add(key);
+        }
+        if (r.source?.paseoAgentId) {
+          const key = `a:${r.source.paseoAgentId}`;
+          all.add(key);
+          if (isBlocking) blocking.add(key);
+        }
       }
-      openDecisionKeysCache.set(records, keys);
+      entry = { all, blocking };
+      openDecisionKeysCache.set(records, entry);
     }
-    return keys;
+    return entry;
   }
-  const hasOpen = (session) => {
-    if (!session) return false;
-    const keys = openDecisionKeys(recordsView());
-    return Boolean(
-      (session.id && keys.has(`s:${session.id}`))
-      || (session.delegate?.sessionId && keys.has(`a:${session.delegate.sessionId}`)),
-    );
+  const matchOpenKeys = (session, keys) => Boolean(
+    session && ((session.id && keys.has(`s:${session.id}`))
+      || (session.delegate?.sessionId && keys.has(`a:${session.delegate.sessionId}`))),
+  );
+  const hasOpen = (session) => matchOpenKeys(session, openDecisionKeys(recordsView()).all);
+  // Only strict owner-gated decisions park a session; delegable/unmarked items route to Monet asynchronously.
+  const hasOpenBlocking = (session) => matchOpenKeys(session, openDecisionKeys(recordsView()).blocking);
+  const emitDecisionEvent = (kind, decision) => {
+    if (typeof onDecisionEvent !== 'function' || !decision) return;
+    try {
+      onDecisionEvent({
+        id: decision.id,
+        kind,
+        category: decision.category,
+        sessionId: decision.source?.sessionId ?? null,
+        decisionId: decision.id,
+      });
+    } catch { /* Best-effort wakeup never fails a decision mutation. */ }
   };
   const notificationRetry = new Map();
   let syncing, syncRetryAt = -Infinity;
@@ -518,7 +541,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     return delivering;
   }
   return {
-    view, hasOpen, sync, list, deliverWaiting,
+    view, hasOpen, hasOpenBlocking, sync, list, deliverWaiting,
     get: (id) => {
       const record = store.get(id);
       return withRelated(view(record), relatedContext(), record.source ?? {});
@@ -578,6 +601,8 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       if (added.decision.category === 'owner') {
         void refreshBadge?.();
         if (immediateSync && notify) void sync().catch(() => {});
+      } else if (!added.replayed && added.decision.status === 'open') {
+        emitDecisionEvent('decision.opened', added.decision);
       }
       return added;
     },
@@ -601,6 +626,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
         sessions?.invalidateSync?.();
         void refreshBadge?.();
         if (immediateSync && notify) void sync().catch(() => {});
+        emitDecisionEvent('decision.escalated', result.decision);
       }
       return { decision: view(result.decision), replayed: result.replayed };
     },
@@ -653,12 +679,16 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     },
     async answerAsMonet({ id, body, reason }) {
       const result = store.reserveMonet(id, body, reason);
-      return { decision: view(result.replayed ? result.decision : await deliver(result.decision)), replayed: result.replayed };
+      const updated = result.replayed ? result.decision : await deliver(result.decision);
+      if (!result.replayed) emitDecisionEvent('decision.answered', updated);
+      return { decision: view(updated), replayed: result.replayed };
     },
     async answer({ id, deviceId, body, retry = false }) {
       const result = store.reserve(id, deviceId, body, retry);
       if (!retry && !result.replayed && result.decision.category === 'owner') void refreshBadge?.();
-      const decision = view(result.replayed ? result.decision : await deliver(result.decision));
+      const updated = result.replayed ? result.decision : await deliver(result.decision);
+      if (!retry && !result.replayed) emitDecisionEvent('decision.answered', updated);
+      const decision = view(updated);
       return { decision, ownerBadgeCount: ownerBadgeCount(store.all()) };
     },
   };

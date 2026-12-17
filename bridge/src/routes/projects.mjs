@@ -64,9 +64,15 @@ function completedRequirementIds(projects) {
   return out;
 }
 
-// `onRequirementCompleted(ids)` runs after a write that completed requirements (event-driven
-// follow-up triggers, Harness 1-3); it never runs inside the file lock and never fails a write.
-export function createProjectStore({ file, now = () => Date.now(), onRequirementCompleted = null }) {
+function notStartedRequirementIds(projects) {
+  const out = new Set();
+  for (const project of Object.values(projects ?? {})) for (const row of project?.requirements ?? []) if (row?.status === 'not_started' && !row.withdrawnAt && row.id) out.add(row.id);
+  return out;
+}
+
+// `onRequirementCompleted(ids)` and `onRequirementCreated(ids)` run after a write that
+// changed requirements (event-driven triggers); they never run inside the file lock or fail a write.
+export function createProjectStore({ file, now = () => Date.now(), onRequirementCompleted = null, onRequirementCreated = null }) {
   migrateLegacyProjects(file);
   const state = createStateFile({ file, schema: PROJECT_SCHEMA, initial: () => ({ projects: {} }), migrate: upgradeProjectRecord });
 
@@ -109,20 +115,24 @@ export function createProjectStore({ file, now = () => Date.now(), onRequirement
     },
     mutate(fn) {
       let completed = [];
+      let created = [];
       let skipped = false;
       const out = state.mutate((doc, controls) => {
         doc.projects ??= {};
-        const before = onRequirementCompleted ? completedRequirementIds(doc.projects) : null;
+        const beforeCompleted = onRequirementCompleted ? completedRequirementIds(doc.projects) : null;
+        const beforeCreated = onRequirementCreated ? notStartedRequirementIds(doc.projects) : null;
         const result = fn(doc.projects, {
           skipWrite() {
             skipped = true;
             controls.skipWrite();
           },
         });
-        if (!skipped && before) completed = [...completedRequirementIds(doc.projects)].filter((id) => !before.has(id));
+        if (!skipped && beforeCompleted) completed = [...completedRequirementIds(doc.projects)].filter((id) => !beforeCompleted.has(id));
+        if (!skipped && beforeCreated) created = [...notStartedRequirementIds(doc.projects)].filter((id) => !beforeCreated.has(id));
         return result;
       });
       if (!skipped && completed.length) queueMicrotask(() => { try { onRequirementCompleted(completed); } catch { /* never fails a write */ } });
+      if (!skipped && created.length) queueMicrotask(() => { try { onRequirementCreated(created); } catch { /* never fails a write */ } });
       return out;
     },
     // The instructions a session must apply: the stored body only. A legacy

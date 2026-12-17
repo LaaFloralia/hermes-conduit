@@ -110,22 +110,39 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   // A requirement completed anywhere (Monet, laa-verify, the owner) evaluates follow-up triggers
   // at once instead of waiting for the supervisor's 120 s tick (Harness 1-3).
   let followupTimer = null;
-  const evaluateFollowupsSoon = () => {
+  let pendingCompletedIds = [];
+  const evaluateFollowupsSoon = (ids = []) => {
+    if (Array.isArray(ids)) for (const id of ids) if (id) pendingCompletedIds.push(id);
     if (followupTimer) return;
     followupTimer = setTimeout(() => {
       followupTimer = null;
+      const completedIds = pendingCompletedIds;
+      pendingCompletedIds = [];
       try {
         const projectsById = new Map((projectStore.listView ? projectStore.listView() : projectStore.list()).map((project) => [project.id, project]));
         const sessionsById = new Map(sessionStore.all().map((session) => [session.id, session]));
         const evaluation = followupStore.evaluate({ nowMs: now(), projectsById, sessionsById, completedSessionIds: [], verifiedSessionIds: verifiedSessionIds() });
         if (evaluation?.transitions?.length) {
           monetFlow?.wakeSupervisor?.({ id: evaluation.transitions[0]?.id ?? null, kind: 'followup.ready' });
+        } else if (completedIds.length) {
+          monetFlow?.wakeSupervisor?.({ id: completedIds[0], kind: 'requirement.completed' });
         }
-      } catch { /* the periodic evaluate is the safety net */ }
+      } catch {
+        if (completedIds.length) {
+          try { monetFlow?.wakeSupervisor?.({ id: completedIds[0], kind: 'requirement.completed' }); } catch { /* safety net */ }
+        }
+      }
     }, 500);
     followupTimer.unref?.();
   };
-  const projectStore = createProjectStore({ file: `${store.dir}/projects.json`, now, onRequirementCompleted: evaluateFollowupsSoon });
+  const projectStore = createProjectStore({
+    file: `${store.dir}/projects.json`,
+    now,
+    onRequirementCompleted: evaluateFollowupsSoon,
+    onRequirementCreated: (ids) => {
+      if (ids?.length) monetFlow?.wakeSupervisor?.({ id: ids[0], kind: 'requirement.created' });
+    },
+  });
   const followupStore = options.followups?.store ?? createAllStaffFollowupStore({
     file: `${store.dir}/all-staff-followups.json`,
     now,
@@ -208,6 +225,11 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   const decisions = decisionsOptions.service ?? createDecisionService({
     refs: (kind, key) => refs.refFor(kind, key), observeRefs: () => refs.observeSource('decision'), log: options.log,
     refreshBadge: badgePublisher?.refresh,
+    onDecisionEvent: (ev) => {
+      if (ev?.kind === 'decision.opened' || ev?.kind === 'decision.answered') {
+        monetFlow?.wakeSupervisor?.({ id: ev.id ?? null, kind: ev.kind });
+      }
+    },
     immediateSync: decisionsOptions.immediateSync ?? (!sessionOptions.service && sessionOptions.live === true),
     settledDecisions: (records) => monetFlow?.pipeline.settledDecisions(records) ?? null,
     ...decisionsOptions, store: decisionStore, sessionStore,
@@ -326,7 +348,10 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     calendarOptions.registerCleanup?.(() => clearInterval(timer));
   }
 
-  sessionOptions.registerCleanup?.(() => refs.stop());
+  sessionOptions.registerCleanup?.(() => {
+    if (followupTimer) { clearTimeout(followupTimer); followupTimer = null; pendingCompletedIds = []; }
+    refs.stop();
+  });
   if (sessionOptions.live === true && !lane) {
     sessionOptions.registerCleanup?.(() => { void closeSharedDbs(); });
   }

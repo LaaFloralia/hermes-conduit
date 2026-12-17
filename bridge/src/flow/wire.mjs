@@ -5,7 +5,9 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { defaultStateDir } from '../config.mjs';
+import { laneEnabled } from '../lane/guard.mjs';
 import { createMonetInbox } from '../monet/inbox.mjs';
 import { assignSessionProject } from '../sessions/projects.mjs';
 import { buildLifecycleContextMap } from '../sessions/lifecycle.mjs';
@@ -20,6 +22,44 @@ import { createVerifyRunner, gateChecksAsync, gateEnabled } from '../verify/gate
 
 const DEFAULT_SUPERVISOR_SCRIPT = join(homedir(), 'hq/harness/monet_supervisor.py');
 const DEFAULT_PYTHON = existsSync('/opt/homebrew/bin/python3') ? '/opt/homebrew/bin/python3' : 'python3';
+const DEFAULT_EXTRA_BIN_DIRS = Object.freeze([join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin']);
+
+// launchd runs the Bridge with a minimal PATH (/usr/bin:/bin:/usr/sbin:/sbin),
+// which causes helper CLIs (e.g. `node` via `laa-bridge`) to fail with exit 127.
+export function supervisorEnv(baseEnv = process.env) {
+  const current = typeof baseEnv?.PATH === 'string' && baseEnv.PATH ? baseEnv.PATH : '/usr/bin:/bin:/usr/sbin:/sbin';
+  const parts = current.split(':').filter(Boolean);
+  const missing = DEFAULT_EXTRA_BIN_DIRS.filter((dir) => !parts.includes(dir));
+  return missing.length ? { ...baseEnv, PATH: [...missing, ...parts].join(':') } : { ...baseEnv, PATH: current };
+}
+
+// Best-effort detached wake for CLI commands that mutate the live state dir directly.
+export function kickSupervisorFastWake({
+  stateDir,
+  kind = null,
+  id = null,
+  env = process.env,
+  platform = process.platform,
+  spawnFn = spawn,
+  supervisorScript = DEFAULT_SUPERVISOR_SCRIPT,
+  python = DEFAULT_PYTHON,
+} = {}) {
+  if (platform !== 'darwin' || env?.NODE_TEST_CONTEXT !== undefined || laneEnabled(env)) return false;
+  if (!stateDir || env?.LAA_BRIDGE_STATE_DIR || resolve(stateDir) !== resolve(defaultStateDir())) return false;
+  if (!existsSync(supervisorScript)) return false;
+  try {
+    const child = spawnFn(python, ['-B', supervisorScript, 'fast-wake'], {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...supervisorEnv(env), ...(kind ? { LAA_WAKE_KIND: String(kind) } : {}), ...(id ? { LAA_WAKE_ID: String(id) } : {}) },
+    });
+    child?.on?.('error', () => {});
+    child?.unref?.();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // Event-driven lightweight Bridge supervision wake (`monet_supervisor.py fast-wake`):
 // runs only `run_bridge_supervision` (~300 ms) instead of kicking the full 25–50 s
@@ -47,12 +87,26 @@ export function createSupervisorWaker({
       pendingAfterExit = event ?? pendingAfterExit ?? {};
       return false;
     }
-    if (lastKickAt && t - lastKickAt < minIntervalMs) return false;
+    if (lastKickAt && t - lastKickAt < minIntervalMs) {
+      if (debounceMs > 0 && !timer) {
+        pendingAfterExit = event ?? pendingAfterExit ?? {};
+        const wait = Math.max(1, minIntervalMs - (t - lastKickAt));
+        timer = setTimeout(() => {
+          timer = null;
+          const next = pendingAfterExit;
+          pendingAfterExit = null;
+          if (next) fire(next);
+        }, wait);
+        timer.unref?.();
+      }
+      return false;
+    }
     lastKickAt = t;
     try {
       const child = spawnFn(python, ['-B', supervisorScript, 'fast-wake'], {
         detached: true,
         stdio: 'ignore',
+        env: supervisorEnv(process.env),
       });
       if (child && typeof child.on === 'function') {
         let tracked = false;
@@ -133,7 +187,7 @@ export function createMonetFlow({ dir, now, options = {}, projects, sessionStore
       if (input.body?.archived === true) {
         const row = sessionStore.get(input.id);
         const ctx = row && buildLifecycleContextMap({ sessionStore, projectStore: projects, followupStore, decisions, flows, inbox }).forSession(row);
-        if (!ctx?.hasReviewerVerdict || ctx.hasOpenDecision || ctx.hasUnackedInbox || ctx.hasBusyFlowPackage
+        if (!ctx?.hasReviewerVerdict || ctx.hasOpenDecision || ctx.hasOpenDelegableDecision || ctx.hasUnackedInbox || ctx.hasBusyFlowPackage
           || ctx.hasOpenRequirement || ctx.hasOpenFollowup || ctx.activeChildren) {
           throw conflict('review_required', 'return is not ready for independent closure');
         }

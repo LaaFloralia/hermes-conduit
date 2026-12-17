@@ -5,7 +5,7 @@ import { parseSlip } from '../flow/parse.mjs';
 import { projectRequirements } from '../routes/project-requirements.mjs';
 import { collectPinnedSets, isDaemonWorkspaceId, isManualSession, isPinnedLabel } from './pin-guard.mjs';
 
-export const CONTINUOUS_DIRECTIVE_RE = /\b(?:(?<!\b(?:periodic|scheduled|automated|active)\s+or\s+)continuous(?:ly)?\s+(?:session|loop|run|mode|execution|monitoring|hunt|search|research|accumulation|operation|work|task)(?!\s+(?:constraints?|limits?|quotas?|behaviou?rs?|tests?|checks?|metrics?|specs?|policies|requirements?|without|alerts?|pipelines?|systems?|routines?|jobs?|cron|setup|rules?|coverage|design)\b)|mode\s*[:=]\s*continuous|continuous\s*[:=]\s*true|run\s+continuously|keep\s+running|keep[- _]open|until[- ]?(?:complete|completed|done|finished|resolved)|until\s+all\s+\S+(?:\s+\S+){0,3}\s+(?:complete|completed|done|finished)|(?:24\s*\/\s*7|24x7)(?!\s+(?:daemon|service|health|uptime|watchdog|launchd|bot|crypto|markets?|trading|fx|assets?|feeds?|streams?|data)\b)|(?:do\s+not|never)\s+(?:auto[- ]?)?archive(?:\s+(?:this(?:\s+session)?|me)\b|(?=\s*[.!?\n]|$))|no[- _]auto[- _]archive|don'?t\s+stop\s+until|never\s+stop(?:\s+(?:this\s+session|until)\b|(?=\s*[.!?\n]|$)))\b|(?:24時間(?:RSI|稼働|運用|監視|探索|継続|本完遂)?|継続セッション|継続実行|継続運用|継続監視|継続探索|(?:常時稼働|常駐稼働)(?!(?:の|と|を|が|に|へ|か|や|で(?:の|は|も)|状態|確認|検証|比較|混同|テスト|試験|監視仕様|ログ|前提))|完了まで継続|完遂まで|終わるまで継続|(?:自動アーカイブ禁止|自動保管禁止|アーカイブ禁止)(?!(?:保護|機能|仕様|ルール|ガード|設計|対応|実装))|止めずに続け)/iu;
+export const CONTINUOUS_DIRECTIVE_RE = /\b(?:(?<!\b(?:periodic|scheduled|automated|active)\s+or\s+)continuous(?:ly)?\s+(?:session|loop|run|mode|execution|monitoring|hunt|search|research|accumulation|operation|work|task)(?!\s+(?:constraints?|limits?|quotas?|behaviou?rs?|tests?|checks?|metrics?|specs?|policies|requirements?|without|alerts?|pipelines?|systems?|routines?|jobs?|cron|setup|rules?|coverage|design)\b)|mode\s*[:=]\s*continuous|continuous\s*[:=]\s*true|run\s+continuously|keep\s+running|keep[- _]open|until[- ]?(?:complete|completed|done|finished|resolved)|until\s+all\s+\S+(?:\s+\S+){0,3}\s+(?:complete|completed|done|finished)|(?:24\s*\/\s*7|24x7)(?!\s+(?:daemon|service|health|uptime|watchdog|launchd|bot|crypto|markets?|trading|fx|assets?|feeds?|streams?|data)\b)|(?:do\s+not|never)\s+(?:auto[- ]?)?archive(?:\s+(?:this(?:\s+session)?|me)\b|(?=\s*[.!?\n]|$))|no[- _]auto[- _]archive|don'?t\s+stop\s+until|never\s+stop(?:\s+(?:this\s+session|until)\b|(?=\s*[.!?\n]|$)))\b|(?:24時間(?:RSI|稼働|運用|監視|探索|継続|本完遂)?|継続セッション|継続実行|継続運用|継続監視|継続探索|継続検証(?!(?:の|仕様|設計|テスト|試験|要件|確認|ルール|ガード))|完成まで(?:GPU|継続|探索|検証|回し)|永続(?:ループ|セッション|稼働|実行)(?!(?:の|仕様|設計|テスト|試験|要件|確認|ルール|ガード))|(?:常時稼働|常駐稼働)(?!(?:の|と|を|が|に|へ|か|や|で(?:の|は|も)|状態|確認|検証|比較|混同|テスト|試験|監視仕様|ログ|前提))|完了まで継続|完遂まで|終わるまで継続|(?:自動アーカイブ禁止|自動保管禁止|アーカイブ禁止)(?!(?:保護|機能|仕様|ルール|ガード|設計|対応|実装))|止めずに続け)/iu;
 const NEGATED_RESIDUAL_NOTE_RE = /残件(?:は|も)?(?:なし|ゼロ|0件?|ありません)|問題(?:は|も)?(?:なし|ありません)|エラー(?:は|も)?(?:なし|ゼロ|0件?)|未確認(?:は|も)?(?:なし|0件?)|ブロッカー(?:は)?なし|\bno\s+(?:residuals?|blockers?|caveats?|issues?|errors?)\b/giu;
 const RESIDUAL_NOTE_RE = /残件|一部完了|保留|未反映|未解決|未完|未達|継続中|要再確認|ブロッカー|【残件】|\b(?:partial|blocked|residual|caveat|milestone)\b/iu;
 
@@ -42,7 +42,10 @@ export function isStaleRunningSession(session, { now = null, staleRunningMs = DE
     || ctx.isWorkspacePinned || ctx.hasPinnedDescendant) return false;
   if (isContinuousSessionRow(session, ctx.extraContinuousTexts ?? [])) return false;
   if (Number(ctx.activeChildren ?? 0) > 0) return false;
-  if (ctx.hasOpenDecision) return false;
+  const hasBlockingDecision = ctx.hasOpenBlockingDecision !== undefined
+    ? Boolean(ctx.hasOpenBlockingDecision)
+    : Boolean(ctx.hasOpenDecision);
+  if (hasBlockingDecision) return false;
   const progressMs = lastSessionProgressMs(session, ctx);
   return Number.isFinite(progressMs) && (now - progressMs) >= staleRunningMs;
 }
@@ -99,7 +102,10 @@ export function sessionDisposition(session, ctx = {}) {
   }
   const ownerDevice = isManualSession(session);
   if (isContinuousSessionRow(session, ctx.extraContinuousTexts ?? [])) blockers.push('continuous');
-  if (ctx.hasOpenDecision) blockers.push('open_decision');
+  const hasBlockingDecision = ctx.hasOpenBlockingDecision !== undefined
+    ? Boolean(ctx.hasOpenBlockingDecision)
+    : Boolean(ctx.hasOpenDecision);
+  if (hasBlockingDecision) blockers.push('open_decision');
   if (ctx.hasUnackedInbox) blockers.push('unacked_inbox');
   if (ctx.hasBusyFlowPackage) blockers.push('busy_package');
 
@@ -165,6 +171,9 @@ export function sessionDisposition(session, ctx = {}) {
       if (ctx.hasOpenFollowup && !ctx.ignoreOpenFollowupWhenVerified) {
         return { state: 'parked', action: 'keep', reason: 'open_followups', blockers: ['open_followups'] };
       }
+      if (ctx.hasOpenDelegableDecision) {
+        return { state: 'parked', action: 'keep', reason: 'open_delegable_decision', blockers: ['open_delegable_decision'] };
+      }
       return { state: 'verified', action: 'archive', reason: 'verified_closure', blockers: [] };
     }
     return review(silentReturn ? 'silent_return_needs_review' : 'owner_session_returned');
@@ -207,6 +216,9 @@ export function sessionDisposition(session, ctx = {}) {
     }
     if (ctx.hasOpenFollowup && !ctx.ignoreOpenFollowupWhenVerified) {
       return { state: 'parked', action: 'keep', reason: 'open_followups', blockers: ['open_followups'] };
+    }
+    if (ctx.hasOpenDelegableDecision) {
+      return { state: 'parked', action: 'keep', reason: 'open_delegable_decision', blockers: ['open_delegable_decision'] };
     }
     return { state: 'verified', action: 'archive', reason: 'verified_closure', blockers: [] };
   }
@@ -330,11 +342,17 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
       const hasAny = (set) => keys.some((k) => set.has(k));
       const firstMap = (map) => { for (const k of keys) if (map.has(k)) return map.get(k); return null; };
       const latest = keys.map((k) => latestAckedBySid.get(k)).filter(Boolean).sort((a, b) => b.ts - a.ts)[0];
+      const hasOpenAnyDecision = Boolean(decisions?.hasOpen?.(row));
+      const hasOpenBlockingDecision = typeof decisions?.hasOpenBlocking === 'function'
+        ? Boolean(decisions.hasOpenBlocking(row))
+        : hasOpenAnyDecision;
       return {
         activeChildren: activeChildrenByParent.get(row.id) ?? 0,
         isWorkspacePinned: Boolean(isDaemonWorkspaceId(row.workspaceId) && pinnedWorkspaceIds.has(row.workspaceId)),
         hasPinnedDescendant: pinnedDescendantParents.has(row.id),
-        hasOpenDecision: Boolean(decisions?.hasOpen?.(row)),
+        hasOpenDecision: hasOpenAnyDecision,
+        hasOpenBlockingDecision,
+        hasOpenDelegableDecision: hasOpenAnyDecision && !hasOpenBlockingDecision,
         hasUnackedInbox: hasAny(unackedInboxSids),
         hasBusyFlowPackage: hasAny(busyFlowSids),
         hasOpenRequirement: hasAny(openRequirementSids),

@@ -14,6 +14,7 @@ import { sessionOptionsReader } from './sessions/options.mjs';
 import { composePrompt } from './sessions/service.mjs';
 import { createSessionStore, SESSION_ID_PATTERN } from './sessions/store.mjs';
 import { assignSessionProject, projectSessionViews, resolveProject } from './sessions/projects.mjs';
+import { kickSupervisorFastWake } from './flow/wire.mjs';
 
 export const PROJECTS_USAGE = `laa-bridge projects assign <project name|id> <Work agent UUID|Bridge session ID> [--requirement <req_id>]
   laa-bridge projects req add <project name|id> --title <text> [--details <text>] [--reason <text>] [--source ai|owner] [--after <req_id,...>] [--sequence-group <name>] [--sequence-order <n>] [--json]
@@ -274,7 +275,12 @@ export async function projectsCommand(positional, flags, {
       case 'get': result = handle('GET', pathFor()); break;
       case 'create': result = handle('POST', '/v1/projects', request.body); break;
       case 'update': result = handle('PATCH', pathFor(), request.body); break;
-      case 'requirement_add': result = handle('POST', `${pathFor()}/requirements`, request.body); break;
+      case 'requirement_add': {
+        result = handle('POST', `${pathFor()}/requirements`, request.body);
+        const created = Array.isArray(result?.data?.requirements) ? result.data.requirements.at(-1) : null;
+        if (created?.status === 'not_started') kickSupervisorFastWake({ stateDir, kind: 'requirement.created', id: created.id });
+        break;
+      }
       case 'req_add_cli': {
         let res;
         for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -289,6 +295,7 @@ export async function projectsCommand(positional, flags, {
           }
         }
         const added = Array.isArray(res?.data?.requirements) ? res.data.requirements.at(-1) : null;
+        if (added?.status === 'not_started') kickSupervisorFastWake({ stateDir, kind: 'requirement.created', id: added.id });
         result = {
           status: res.status,
           data: {
@@ -315,6 +322,9 @@ export async function projectsCommand(positional, flags, {
         const updatedReq = Array.isArray(res?.data?.requirements)
           ? res.data.requirements.find((r) => r.id === request.requirementId) ?? null
           : null;
+        if (updatedReq?.status === 'not_started' && Array.isArray(request.body?.afterRequirementIds) && request.body.afterRequirementIds.length === 0) {
+          kickSupervisorFastWake({ stateDir, kind: 'requirement.unblocked', id: updatedReq.id });
+        }
         result = {
           status: res.status,
           data: {
