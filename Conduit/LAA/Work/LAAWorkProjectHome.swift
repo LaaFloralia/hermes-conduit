@@ -30,6 +30,8 @@ struct LAAWorkProjectHome: View {
     @State private var detailTag: String?
     @State private var options: LAAWorkSessionOptions?
     @State private var showEditor = false
+    @State private var showSpecification = false
+    @State private var showSpecificationEditor = false
     @State private var showLauncher = false
     @State private var showImporter = false
     @State private var showAddRequirement = false
@@ -82,17 +84,16 @@ struct LAAWorkProjectHome: View {
                                  seed: sessions.first { $0.id == id } ?? archivedSessions?.first { $0.id == id })
         }
         .navigationDestination(item: $openedRequirement) { id in
-            let requirement = detail?.requirements?.first { $0.id == id }
-            let lookup = LAAWorkLinkedSession.lookup(compact: detail?.sessions, full: sessions + (archivedSessions ?? []))
-            LAAWorkRequirementDetail(requirement: requirement,
-                                     linked: (requirement?.sessionIds ?? []).map { lookup[$0] ?? .unlisted($0) },
-                                     busy: busyRequirement == id,
-                                     canChange: project.etag != nil && !project.isArchived,
-                                     setStatus: { status in if let requirement { Task { await setStatus(status, of: requirement) } } },
-                                     setApproval: { action in if let requirement { Task { await setApproval(action, of: requirement) } } },
-                                     withdraw: { requirement in Task { await withdraw(requirement) } }) { sessionID in
-                LAAWorkSessionDetail(id: sessionID, projects: [project], workspaces: [], drafts: drafts,
-                                     seed: sessions.first { $0.id == sessionID } ?? archivedSessions?.first { $0.id == sessionID })
+            requirementDetailView(id)
+        }
+        .navigationDestination(isPresented: $showSpecification) {
+            LAAWorkProjectSpecificationDetail(
+                project: project,
+                specification: currentSpecification,
+                canChange: project.etag != nil && !project.isArchived,
+                editSpecification: { showSpecificationEditor = true }
+            ) { reqID in
+                requirementDetailView(reqID)
             }
         }
         .sheet(isPresented: $showEditor, onDismiss: { Task { await load() } }) {
@@ -100,6 +101,15 @@ struct LAAWorkProjectHome: View {
                                  drafts: drafts)
                 .environmentObject(bridge)
                 .laaSheetSize(.form)
+        }
+        .sheet(isPresented: $showSpecificationEditor) {
+            LAAWorkProjectSpecificationEditor(
+                projectName: project.name,
+                initialBody: currentSpecification.body
+            ) { body, key in
+                try await saveSpecification(body, key: key)
+            }
+            .laaSheetSize(.form)
         }
         .sheet(isPresented: $showLauncher) {
             LAAWorkSessionLauncher(projects: [project], options: options, drafts: drafts, projectID: project.id) { created in
@@ -133,8 +143,33 @@ struct LAAWorkProjectHome: View {
             isOnScreen: windowOnScreen,
             desktop: laaDesktop,
             tabActive: tabActive,
-            covered: openedID != nil || openedRequirement != nil
+            covered: openedID != nil || openedRequirement != nil || showSpecification
         )
+    }
+
+    private var currentSpecification: LAAWorkProjectSpecification {
+        detail?.specification
+            ?? project.specification
+            ?? LAAWorkProjectSpecification.synthesized(
+                projectName: project.name,
+                instructions: project.instructions,
+                requirements: detail?.requirements ?? project.requirements ?? []
+            )
+    }
+
+    @ViewBuilder private func requirementDetailView(_ id: String) -> some View {
+        let requirement = detail?.requirements?.first { $0.id == id }
+        let lookup = LAAWorkLinkedSession.lookup(compact: detail?.sessions, full: sessions + (archivedSessions ?? []))
+        LAAWorkRequirementDetail(requirement: requirement,
+                                 linked: (requirement?.sessionIds ?? []).map { lookup[$0] ?? .unlisted($0) },
+                                 busy: busyRequirement == id,
+                                 canChange: project.etag != nil && !project.isArchived,
+                                 setStatus: { status in if let requirement { Task { await setStatus(status, of: requirement) } } },
+                                 setApproval: { action in if let requirement { Task { await setApproval(action, of: requirement) } } },
+                                 withdraw: { requirement in Task { await withdraw(requirement) } }) { sessionID in
+            LAAWorkSessionDetail(id: sessionID, projects: [project], workspaces: [], drafts: drafts,
+                                 seed: sessions.first { $0.id == sessionID } ?? archivedSessions?.first { $0.id == sessionID })
+        }
     }
 
     private var actions: LAAWorkProjectActions {
@@ -144,6 +179,8 @@ struct LAAWorkProjectHome: View {
             setApproval: { requirement, action in Task { await setApproval(action, of: requirement) } },
             withdraw: { requirement in Task { await withdraw(requirement) } },
             openRequirement: { openedRequirement = $0 },
+            openSpecification: { showSpecification = true },
+            editSpecification: { showSpecificationEditor = true },
             addRequirement: { actionError = nil; showAddRequirement = true },
             startSession: { showLauncher = true },
             editInstructions: { showEditor = true },
@@ -238,7 +275,9 @@ struct LAAWorkProjectHome: View {
         let next = LAAWorkProjectSnapshot(fetched)
         let merged = fetched.sessions == nil && fetched.requirements != nil && detail?.sessions != nil
             ? LAAWorkProjectSnapshot(progressNote: next.progressNote, requirements: next.requirements,
-                                     sessions: detail?.sessions, sessionCounts: detail?.sessionCounts, savedAt: next.savedAt)
+                                     sessions: detail?.sessions, sessionCounts: detail?.sessionCounts,
+                                     requirementDenominatorLog: next.requirementDenominatorLog,
+                                     specification: next.specification, savedAt: next.savedAt)
             : next
         // Written only when what it shows changed, not on every read.
         if detail?.sameContent(as: merged) != true {
@@ -297,6 +336,16 @@ struct LAAWorkProjectHome: View {
         }
     }
 
+    @MainActor private func saveSpecification(_ body: String?, key: LAABridgeIdempotencyKey) async throws {
+        do {
+            apply(try await LAAWorkSpecificationAPI.saveBody(body, in: project, key: key, bridge: bridge))
+            actionError = nil
+        } catch let failure as LAABridgeHTTPError where LAAWorkHTTP.isVersionConflict(failure) {
+            await load()
+            throw failure
+        }
+    }
+
     // MARK: Files
 
     @MainActor private func upload(_ result: Result<[URL], Error>) async {
@@ -342,14 +391,16 @@ struct LAAWorkProjectHome: View {
 extension LAAWorkProjectSnapshot {
     init(progressNote: String?, requirements: [LAAWorkRequirement]?, sessions: [LAAWorkProjectSession]?,
          sessionCounts: LAAWorkSessionCounts? = nil, requirementDenominatorLog: [LAAWorkDenominatorChange]? = nil,
-         savedAt: Date) {
+         specification: LAAWorkProjectSpecification? = nil, savedAt: Date) {
         self.progressNote = progressNote; self.requirements = requirements; self.sessions = sessions
-        self.sessionCounts = sessionCounts; self.requirementDenominatorLog = requirementDenominatorLog; self.savedAt = savedAt
+        self.sessionCounts = sessionCounts; self.requirementDenominatorLog = requirementDenominatorLog
+        self.specification = specification; self.savedAt = savedAt
     }
 
     func sameContent(as other: Self) -> Bool {
         progressNote == other.progressNote && requirements == other.requirements && sessions == other.sessions
             && sessionCounts == other.sessionCounts && requirementDenominatorLog == other.requirementDenominatorLog
+            && specification == other.specification
     }
 }
 

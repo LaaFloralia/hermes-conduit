@@ -158,6 +158,240 @@ struct LAAWorkDenominatorChange: Codable, Hashable {
     let reason: String
 }
 
+/// Lightweight specification counts shipped in `GET /v1/projects`.
+struct LAAWorkProjectSpecificationSummary: Codable, Hashable {
+    let hasBody: Bool
+    let version: Int
+    let updatedAt: String?
+    let totalCount: Int
+    let openCount: Int
+    let completedCount: Int
+}
+
+/// Always-current synthesized specification for a project (open + implemented requirements
+/// plus optional curated overview body).
+struct LAAWorkProjectSpecification: Codable, Hashable {
+    struct Counts: Codable, Hashable {
+        let total: Int
+        let open: Int
+        let completed: Int
+        let owner: Int
+        let ai: Int
+        let inProgress: Int
+        let awaitingDecision: Int
+        let notStarted: Int
+    }
+
+    struct Item: Codable, Hashable, Identifiable {
+        let requirementId: String
+        let area: String?
+        let summary: String
+        let detailExcerpt: String?
+        let statusValue: String
+        let implemented: Bool
+        let source: String
+        let order: Int
+        let updatedAt: String?
+
+        var id: String { requirementId }
+        var status: LAAWorkRequirementStatus { LAAWorkRequirementStatus(raw: statusValue) }
+        var addedByAI: Bool { source == "ai" }
+
+        enum CodingKeys: String, CodingKey {
+            case requirementId, area, summary, detailExcerpt, implemented, source, order, updatedAt
+            case statusValue = "status"
+        }
+
+        init(requirementId: String, area: String? = nil, summary: String, detailExcerpt: String? = nil,
+             status: LAAWorkRequirementStatus, source: String = "owner", order: Int = 0, updatedAt: String? = nil) {
+            self.requirementId = requirementId
+            self.area = area
+            self.summary = summary
+            self.detailExcerpt = detailExcerpt
+            self.statusValue = status.rawValue
+            self.implemented = status == .completed
+            self.source = source
+            self.order = order
+            self.updatedAt = updatedAt
+        }
+
+        init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            requirementId = try box.decode(String.self, forKey: .requirementId)
+            let rawArea = try? box.decodeIfPresent(String.self, forKey: .area)
+            area = rawArea.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+            summary = try box.decode(String.self, forKey: .summary)
+            let rawExcerpt = try? box.decodeIfPresent(String.self, forKey: .detailExcerpt)
+            detailExcerpt = rawExcerpt.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+            statusValue = (try? box.decodeIfPresent(String.self, forKey: .statusValue)) ?? "unknown"
+            implemented = (try? box.decodeIfPresent(Bool.self, forKey: .implemented)) ?? (statusValue == "completed")
+            source = (try? box.decodeIfPresent(String.self, forKey: .source)) ?? "owner"
+            order = (try? box.decodeIfPresent(Int.self, forKey: .order)) ?? 0
+            updatedAt = try? box.decodeIfPresent(String.self, forKey: .updatedAt)
+        }
+    }
+
+    struct Section: Codable, Hashable, Identifiable {
+        let id: String
+        let kind: String
+        let title: String
+        let count: Int
+        let items: [Item]
+
+        var isOpenSection: Bool { kind == "open" }
+    }
+
+    let body: String?
+    let version: Int
+    let hash: String?
+    let updatedAt: String?
+    let bodyUpdatedAt: String?
+    let newRequirementsSinceBody: Int
+    let overview: String?
+    let counts: Counts
+    let sections: [Section]
+    let markdown: String?
+
+    init(body: String? = nil, version: Int = 0, hash: String? = nil, updatedAt: String? = nil,
+         bodyUpdatedAt: String? = nil, newRequirementsSinceBody: Int = 0, overview: String? = nil,
+         counts: Counts, sections: [Section], markdown: String? = nil) {
+        self.body = body
+        self.version = version
+        self.hash = hash
+        self.updatedAt = updatedAt
+        self.bodyUpdatedAt = bodyUpdatedAt
+        self.newRequirementsSinceBody = newRequirementsSinceBody
+        self.overview = overview
+        self.counts = counts
+        self.sections = sections
+        self.markdown = markdown
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        let rawBody = try? box.decodeIfPresent(String.self, forKey: .body)
+        body = rawBody.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        version = (try? box.decodeIfPresent(Int.self, forKey: .version)) ?? 0
+        hash = try? box.decodeIfPresent(String.self, forKey: .hash)
+        updatedAt = try? box.decodeIfPresent(String.self, forKey: .updatedAt)
+        bodyUpdatedAt = try? box.decodeIfPresent(String.self, forKey: .bodyUpdatedAt)
+        newRequirementsSinceBody = (try? box.decodeIfPresent(Int.self, forKey: .newRequirementsSinceBody)) ?? 0
+        let rawOverview = try? box.decodeIfPresent(String.self, forKey: .overview)
+        overview = rawOverview.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        counts = try box.decode(Counts.self, forKey: .counts)
+        sections = (try? box.decodeIfPresent(LAAWorkLossyList<Section>.self, forKey: .sections))?.items ?? []
+        markdown = try? box.decodeIfPresent(String.self, forKey: .markdown)
+    }
+
+    var allItems: [Item] { sections.flatMap(\.items) }
+    var openItems: [Item] { sections.first(where: \.isOpenSection)?.items ?? [] }
+    var implementedItems: [Item] { sections.first(where: { !$0.isOpenSection })?.items ?? [] }
+
+    /// Client-side fallback synthesis when connected to an older Bridge that predates `specification`.
+    static func synthesized(projectName: String, instructions: String?,
+                            requirements: [LAAWorkRequirement]) -> LAAWorkProjectSpecification {
+        let sorted = requirements.sorted { lhs, rhs in
+            if lhs.order != rhs.order { return lhs.order > rhs.order }
+            return (lhs.updatedAt ?? "") > (rhs.updatedAt ?? "")
+        }
+        func makeItem(_ req: LAAWorkRequirement) -> Item {
+            let trimmed = req.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            var area: String? = nil
+            var summary = trimmed
+            if let sep = trimmed.firstIndex(where: { $0 == "｜" || $0 == "|" }) {
+                let prefix = String(trimmed[..<sep]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let rest = String(trimmed[trimmed.index(after: sep)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rest.isEmpty && prefix.count <= 28 {
+                    summary = rest
+                    if prefix.caseInsensitiveCompare(projectName) != .orderedSame { area = prefix }
+                }
+            }
+            let excerpt: String? = req.details.flatMap { raw in
+                let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty, clean != trimmed else { return nil }
+                return clean.count > 160 ? String(clean.prefix(159)) + "…" : clean
+            }
+            return Item(requirementId: req.id, area: area, summary: summary, detailExcerpt: excerpt,
+                        status: req.status, source: req.source, order: req.order, updatedAt: req.updatedAt)
+        }
+        let openItems = sorted.filter { $0.status != .completed }.map(makeItem)
+        let doneItems = sorted.filter { $0.status == .completed }.map(makeItem)
+        var sections: [Section] = []
+        if !openItems.isEmpty {
+            sections.append(Section(id: "open", kind: "open", title: "未消化・反映予定の仕様", count: openItems.count, items: openItems))
+        }
+        if !doneItems.isEmpty {
+            sections.append(Section(id: "implemented", kind: "implemented", title: "反映済みの仕様", count: doneItems.count, items: doneItems))
+        }
+        let counts = Counts(
+            total: sorted.count,
+            open: openItems.count,
+            completed: doneItems.count,
+            owner: sorted.filter { !$0.addedByAI }.count,
+            ai: sorted.filter(\.addedByAI).count,
+            inProgress: sorted.filter { $0.status == .inProgress }.count,
+            awaitingDecision: sorted.filter { $0.status == .awaitingDecision }.count,
+            notStarted: sorted.filter { $0.status == .notStarted }.count
+        )
+        let scope = instructions?
+            .components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty && !$0.hasPrefix("社長の今回の依頼を優先し") })
+        let overview = scope.map { $0.count > 280 ? String($0.prefix(279)) + "…" : $0 }
+            ?? (counts.total > 0 ? "伝達済みの仕様 \(counts.total)件（未消化 \(counts.open)件・反映済 \(counts.completed)件）。" : nil)
+        let latest = sorted.compactMap(\.updatedAt).max()
+        return LAAWorkProjectSpecification(overview: overview, counts: counts, sections: sections, markdown: nil)
+            .withUpdatedAt(latest)
+    }
+
+    private func withUpdatedAt(_ updatedAt: String?) -> LAAWorkProjectSpecification {
+        LAAWorkProjectSpecification(body: body, version: version, hash: hash, updatedAt: updatedAt,
+                                    bodyUpdatedAt: bodyUpdatedAt, newRequirementsSinceBody: newRequirementsSinceBody,
+                                    overview: overview, counts: counts, sections: sections, markdown: markdown)
+    }
+
+    func renderedMarkdown(projectName: String) -> String {
+        if let markdown, !markdown.isEmpty { return markdown }
+        var lines = ["# \(projectName) 仕様", ""]
+        var meta = ["伝達済み仕様: 全\(counts.total)件（未消化 \(counts.open)件・反映済 \(counts.completed)件）"]
+        if let updatedAt { meta.append("最終更新: \(updatedAt)") }
+        lines.append("> " + meta.joined(separator: " / "))
+        lines.append("")
+        if let body {
+            lines.append("## 概要・基本仕様")
+            lines.append("")
+            lines.append(body)
+            lines.append("")
+        } else if let overview {
+            lines.append("## 概要")
+            lines.append("")
+            lines.append(overview)
+            lines.append("")
+        }
+        for section in sections {
+            lines.append("## \(section.title)（\(section.count)件）")
+            lines.append("")
+            for item in section.items {
+                let mark = item.implemented ? "[x]" : "[ ]"
+                let statusTag: String = switch item.status {
+                case .inProgress: "進行中"
+                case .awaitingDecision: "判断待ち"
+                case .notStarted: "未着手"
+                case .completed: "反映済"
+                case .unknown: "不明"
+                }
+                let areaPrefix = item.area.map { "**\($0)**｜" } ?? ""
+                lines.append("- \(mark) [\(statusTag)] \(areaPrefix)\(item.summary)")
+                if let excerpt = item.detailExcerpt {
+                    lines.append("  - 補足: \(excerpt)")
+                }
+            }
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 /// One of the project's sessions as the project detail lists it.
 struct LAAWorkProjectSession: Codable, Hashable, Identifiable {
     let id: String
@@ -353,12 +587,36 @@ struct LAAWorkProjectSnapshot: Codable, Equatable {
     /// Absent from a reading kept by an earlier build; decoded as nil.
     let sessionCounts: LAAWorkSessionCounts?
     let requirementDenominatorLog: [LAAWorkDenominatorChange]?
+    let specification: LAAWorkProjectSpecification?
     let savedAt: Date
 
     init(_ project: LAAWorkProject, at date: Date = Date()) {
         progressNote = project.progressNote; requirements = project.requirements
         sessions = project.sessions; sessionCounts = project.sessionCounts; savedAt = date
         requirementDenominatorLog = project.requirementDenominatorLog
+        specification = project.specification
+    }
+}
+
+/// Saving or reading the project's curated specification body.
+enum LAAWorkSpecificationAPI {
+    private struct PatchBody: Encodable {
+        let specification: String?
+        func encode(to encoder: Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if let specification { try box.encode(specification, forKey: .specification) }
+            else { try box.encodeNil(forKey: .specification) }
+        }
+        enum CodingKeys: String, CodingKey { case specification }
+    }
+
+    @MainActor static func saveBody(_ body: String?, in project: LAAWorkProject, key: LAABridgeIdempotencyKey,
+                                    bridge: LAABridgeSession) async throws -> LAAWorkProject {
+        guard let etag = project.etag else { throw LAABridgeError.invalidResponse }
+        let trimmed = body?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload = try JSONEncoder().encode(PatchBody(specification: trimmed?.isEmpty == true ? nil : trimmed))
+        return try await LAAWorkHTTP.write(bridge, path: "/v1/projects/\(project.id)", body: payload,
+                                           key: key, method: "PATCH", etag: etag)
     }
 }
 

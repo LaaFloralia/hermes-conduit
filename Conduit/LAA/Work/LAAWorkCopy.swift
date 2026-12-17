@@ -98,6 +98,30 @@ extension LAACopy {
     /// (DESIGN 「日本語と英語」, owner 2026-11-26).
     enum WorkProject {
         static let requirements = "Requirements"
+        static let specification = "仕様"
+        static let openSpecification = "Open"
+        static let editSpecification = "Edit"
+        static let copyMarkdown = "Copy"
+        static let copiedMarkdown = "Copied"
+        static let specificationEmpty = "伝達済みの仕様はまだありません。要件が登録されると自動で最新仕様に反映されます。"
+        static let specificationSearchPrompt = "仕様を検索"
+        static let specificationNoMatches = "一致する仕様はありません。"
+        static let specificationFilterAll = "すべて"
+        static let specificationFilterOpen = "未消化"
+        static let specificationFilterImplemented = "反映済"
+        static let specificationOverviewHeading = "概要"
+        static let specificationBodyPrompt = "このプロジェクトの最新仕様の概要や方針をまとめられます。空にすると要件からの自動集計のみを表示します。"
+        static let specificationEditTitle = "仕様概要を編集"
+        static let specificationClear = "概要をクリア"
+        static func specificationCounts(_ total: Int, open: Int, completed: Int) -> String {
+            "全\(total)件 · 未消化 \(open) · 反映済 \(completed)"
+        }
+        static func specificationNewSinceBody(_ count: Int) -> String {
+            "概要の更新後に追加・更新された仕様が \(count)件あります（下の一覧に反映済み）。"
+        }
+        static func specificationMore(_ remaining: Int) -> String {
+            "ほか \(remaining)件の仕様を見る"
+        }
         static let instructions = "Instructions"
         static let files = "Files"
         static let note = "Note"
