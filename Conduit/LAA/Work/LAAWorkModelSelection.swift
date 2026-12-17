@@ -26,7 +26,7 @@ enum LAAWorkModelSelection {
         var nonConfidential: Bool {
             if profiles.contains(where: { $0.nonConfidential == true }) { return true }
             if !profiles.isEmpty && profiles.allSatisfy({ $0.nonConfidential == false }) { return false }
-            return ["dsh", "pi-opencode-go", "opencode-go", "pi-colab-llm", "pi-refuseless", "pi-google", "dots"].contains(provider.lowercased())
+            return ["dsh", "pi-opencode-go", "opencode-go", "opencode-free", "pi-opencode-free", "pi-openrouter", "pi-colab-llm", "pi-refuseless", "pi-google", "dots"].contains(provider.lowercased())
         }
         var nonCommercial: Bool {
             profiles.contains { $0.nonCommercial == true }
@@ -39,21 +39,42 @@ enum LAAWorkModelSelection {
         }
     }
 
-    /// The models in the model table's order, each once.
+    private static func modelDisplayLabel(for first: LAAWorkSessionOptions.Profile) -> String {
+        let base = LAAWorkSessionStyle.displayModel(LAAWorkSessionStyle.shortLabel(first.label))
+        let lowerModel = first.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lowerModel == "deepseek-v4.1-flash-fast" && !base.lowercased().contains("fast") {
+            return base + " Fast"
+        }
+        if lowerModel.hasSuffix("deepseek-v4.1-flash-free") && !base.lowercased().contains("free") {
+            return base + " Free"
+        }
+        return base
+    }
+
+    /// The models in the model table's order, each once, deduplicating duplicate `(provider, model, effort)` entries.
     static func models(_ options: LAAWorkSessionOptions?) -> [Model] {
         guard let options else { return [] }
         var order: [String] = []
         var byKey: [String: [LAAWorkSessionOptions.Profile]] = [:]
+        var seenEfforts: [String: Int] = [:]
         for item in options.profiles {
             if LAAModelFilter.isHiddenByPolicy(model: item.model, provider: item.provider) { continue }
             let key = item.provider + "\u{1F}" + item.model
+            let effortKey = key + "\u{1F}" + item.effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if byKey[key] == nil { order.append(key) }
+            if let existingIndex = seenEfforts[effortKey] {
+                if let list = byKey[key], list[existingIndex].available == false, item.available != false {
+                    byKey[key]?[existingIndex] = item
+                }
+                continue
+            }
+            seenEfforts[effortKey] = byKey[key, default: []].count
             byKey[key, default: []].append(item)
         }
         return order.compactMap { key in
             guard let profiles = byKey[key], let first = profiles.first else { return nil }
             return Model(provider: first.provider, model: first.model,
-                         label: LAAWorkSessionStyle.displayModel(LAAWorkSessionStyle.shortLabel(first.label)),
+                         label: modelDisplayLabel(for: first),
                          profiles: profiles.sorted { LAAEffort.rank($0.effort) < LAAEffort.rank($1.effort) })
         }
     }
@@ -131,10 +152,11 @@ extension LAAWorkModelSelection {
     /// never be chosen as New Session's initial default (owner, 2026-11-29).
     static func isAllowedInitialDefault(_ profile: LAAWorkSessionOptions.Profile) -> Bool {
         if profile.available == false { return false }
-        if metered(profile) || profile.manual == true || profile.onHold == true { return false }
+        if LAAModelFilter.isHiddenByPolicy(model: profile.model, provider: profile.provider) { return false }
+        if metered(profile) || profile.manual == true || profile.onHold == true || profile.uncensored == true { return false }
         if profile.model.lowercased().hasPrefix("gemini-pro-orchestrator") { return false }
         let provider = profile.provider.lowercased()
-        if ["dsh", "dsh-refuseless", "deepseek", "pi", "pi-google", "pi-opencode-go", "opencode-go", "pi-refuseless", "pi-colab-llm", "pi-local", "dots"].contains(provider) { return false }
+        if ["dsh", "dsh-refuseless", "deepseek", "pi", "pi-google", "pi-opencode-go", "opencode-go", "opencode-free", "pi-opencode-free", "pi-openrouter", "pi-refuseless", "pi-colab-llm", "pi-local", "local", "ollama", "ollama-local", "lmstudio", "dots"].contains(provider) { return false }
         if let harness = profile.harness?.lowercased(),
            ["dsh", "dsh-worker", "dsh-orchestrator", "deepseek"].contains(harness) { return false }
         return true
@@ -347,6 +369,7 @@ extension LAAWorkModelSelection {
         lock: String? = nil,
         handsOver: Bool = false,
         disabled: (Model) -> Bool = { !$0.available },
+        disabledReason: (Model) -> String? = { _ in nil },
         pick: @escaping @MainActor (HarnessGroup, Model) -> Void
     ) -> LAAModelPickerSnapshot {
         var allNotices = notices
@@ -361,12 +384,14 @@ extension LAAWorkModelSelection {
             for section in sections {
                 for model in section.models {
                     if LAAModelFilter.isHiddenByPolicy(model: model.model, provider: model.provider, harness: group.harness) && model.id != chosen?.id { continue }
+                    let isCurrent = group.id == current?.id && model.id == chosen?.id
                     let isMetered = metered(model)
-                    let reason = model.available ? nil : (model.profiles.compactMap(\.unavailableReason).first ?? "Unavailable")
+                    let availabilityReason = model.available ? nil : (model.profiles.compactMap(\.unavailableReason).first ?? "Unavailable")
+                    let customReason = isCurrent ? nil : disabledReason(model)
+                    let reason = customReason ?? availabilityReason
                     let routeNote = model.billing ?? (sections.count > 1 || isMetered ? section.name + (isMetered ? " · Metered" : "") : group.harness.name)
                     let switchesProvider = handsOver && chosen != nil && (other || model.provider != chosen?.provider)
                     let notes = [routeNote, switchesProvider ? "Hands over" : nil, reason].compactMap { $0 }
-                    let isCurrent = group.id == current?.id && model.id == chosen?.id
                     let kind = LAAModelPickerCategorizer.category(
                         harness: group.harness,
                         model: model.model,
@@ -383,11 +408,12 @@ extension LAAWorkModelSelection {
                         model: model.model,
                         provider: model.provider,
                         isCurrent: isCurrent,
-                        isDisabled: lock != nil || isCurrent || disabled(model),
+                        isDisabled: lock != nil || isCurrent || disabled(model) || customReason != nil,
                         accessibilityIdentifier: "\(identifier).\(group.id).\(model.provider).\(model.model)",
                         uncensored: model.uncensored,
                         nonConfidential: model.nonConfidential,
                         nonCommercial: model.nonCommercial,
+                        disabledReason: isCurrent ? nil : (lock ?? reason),
                         onSelect: { pick(group, model) }
                     )
                     categorized.append((kind: kind, item: item))

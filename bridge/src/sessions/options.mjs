@@ -12,6 +12,13 @@ import { supportsPersistent } from './features.mjs';
 import { providerAvailability, withAvailability } from './availability.mjs';
 import { entranceProfiles, workRoute } from './entrance-profiles.mjs';
 import { geminiApiOverrideActive } from './gemini-api-override.mjs';
+import {
+  RETIRED_PROVIDERS,
+  WORKER_ONLY_PROVIDERS,
+  buildCanonicalCatalog,
+  dedupeEfforts,
+  isRetiredLocalOrFree,
+} from './model-catalog.mjs';
 
 export const CLAUDE_SUBSCRIPTION_PROFILE_RE = /^(?:opus|sonnet|mythos|haiku|fable)-/i;
 
@@ -90,7 +97,6 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'hermes-openai-api': { prefix: 'openai-api:', suffix: '（API）' },
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
-const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'dots', 'devin', 'pi-local', 'local', 'ollama-local', 'ollama', 'lmstudio']);
 const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api']);
 const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'pi-colab-llm', 'pi-refuseless', 'pi-google']);
 const UNCENSORED_ROUTES = new Set();
@@ -214,7 +220,7 @@ function pickerOptions(table, availability) {
     const modelEntry = table.models?.[model];
     const modelId = modelEntry?.modelId;
     // HQ keeps retired models as history-only rows (status 'retired'); they are never offered.
-    if (modelEntry?.status === 'retired') continue;
+    if (modelEntry?.status === 'retired' || isRetiredLocalOrFree(null, modelId)) continue;
     const modelLabel = modelEntry?.label ?? modelId ?? '';
     // Per-model safety & license classification from HQ (models.<id>.uncensored / nonCommercial).
     const declaredUncensored = typeof modelEntry?.uncensored === 'boolean' ? modelEntry.uncensored : null;
@@ -230,8 +236,11 @@ function pickerOptions(table, availability) {
       if (provider === 'pi' && (modelId !== 'gpt-6.3-astra' || !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)
         || !table.models[model].effortPolicy?.allowed?.includes(effort) || profile.pool !== 'chatgpt-sub'
         || id !== `pi-${modelId}-${effort}`)) continue;
+      const pool = table.pools?.[profile.pool];
       if (RETIRED_PROVIDERS.has(provider) || disabledHarnesses.has(provider)
-        || ['retired', 'stopped'].includes(table.pools?.[profile.pool]?.status)) continue;
+        || isRetiredLocalOrFree(provider, modelId)
+        || pool?.group === 'ended'
+        || ['retired', 'stopped'].includes(pool?.status)) continue;
       const first = choices[0];
       if (typeof provider !== 'string' || (first && first.provider !== provider) || efforts.has(effort)) continue;
       const wire = wireModel(provider, modelId);
@@ -262,13 +271,16 @@ function pickerOptions(table, availability) {
       efforts.add(effort);
     }
     if (!efforts.has(defaultEffort)) continue;
+    const first = choices[0];
+    // Worker-only providers (e.g. opencode-free, pi-openrouter) must never leak into Session/Chat pickers
+    // even if a malformed picker.models row names them; they are exposed solely in `catalog.entries` as worker-only.
+    if (WORKER_ONLY_PROVIDERS.has(first.provider)) continue;
     const isOrchestratorRow = ORCHESTRATOR_MODELS.has(model) || ORCHESTRATOR_MODELS.has(modelId);
     if (surfaces.includes('session')) {
       for (const choice of choices) profiles.set(choice.id, choice);
       validDefault ||= !isOrchestratorRow && choices.some(({ id, effort, provider }) => id === defaultProfile && effort === defaultEffort
         && table.profiles[id].manual !== true && !NON_DEFAULT_PROVIDERS.has(provider));
     }
-    const first = choices[0];
     const effectiveHarnessId = first.harness && first.harness !== first.provider && knownHarnesses.has(first.harness)
       ? first.harness : harnessId;
     const allManual = choices.every((choice) => choice.manual === true);
@@ -302,7 +314,7 @@ function pickerOptions(table, availability) {
       if (typeof mappedProvider === 'string' && mappedProvider) chatProviders.push(mappedProvider);
     }
     const chatEfforts = Array.isArray(row.chatEfforts) && row.chatEfforts.length
-      ? [...new Set(row.chatEfforts.filter((e) => typeof e === 'string' && e))]
+      ? dedupeEfforts(row.chatEfforts)
       : [...efforts];
     for (const chatProvider of chatProviders) {
       const key = JSON.stringify([chatProvider, modelId]);
@@ -336,10 +348,12 @@ function pickerOptions(table, availability) {
         ? 'pi-neon-high'
         : defaultProfile))
     : null;
-  return { profiles: published, switchProfiles: published,
+  const result = { profiles: published, switchProfiles: published,
     defaultProfile: effectiveDefault, defaultMode: 'bypass',
     harnesses: validDefault ? harnesses.filter((row) => usedHarnesses.has(row.id)) : [], models: validDefault ? models : [],
     chat: { harnesses: validDefault && chatModels.size ? [chatHarness] : [], models: validDefault ? [...chatModels.values()] : [] } };
+  result.catalog = buildCanonicalCatalog(table, result, { disabledHarnesses });
+  return result;
 }
 
 export function sessionOptionsFrom(table, availability = null) {
@@ -415,12 +429,17 @@ export function sessionOptionsReader({ file = resolveModelsFile(), availability 
     const table = readTable();
     const profile = table?.profiles?.[id];
     const disabledHarnesses = disabledClaudeHarnesses(table);
-    if (!table?.picker || !profile || Object.hasOwn(table.aliases ?? {}, id)
+    if (!table?.picker || !profile || Object.hasOwn(table.aliases ?? {}, id)) return null;
+    const pool = table.pools?.[profile.pool];
+    const model = table.models?.[profile.model];
+    if (RETIRED_PROVIDERS.has(profile.harness)
       || disabledHarnesses.has(profile.harness)
-      || ['retired', 'stopped'].includes(table.pools?.[profile.pool]?.status)
+      || pool?.group === 'ended'
+      || ['retired', 'stopped'].includes(pool?.status)
+      || model?.status === 'retired'
+      || isRetiredLocalOrFree(profile.harness, model?.modelId)
       || !SUBSCRIPTION_PROVIDERS.has(profile.harness) || typeof profile.effort !== 'string') return null;
     if (!savedPin && (profile.manual === true || (table.dispatch?.manual_profiles ?? []).includes(id))) return null;
-    const model = table.models?.[profile.model];
     if (typeof model?.modelId !== 'string') return null;
     return withAvailability({ id, provider: profile.harness, model: wireModel(profile.harness, model.modelId),
       effort: profile.effort }, availability?.get(profile.harness) ?? null);

@@ -481,6 +481,9 @@ struct LAAModelCapsule: View {
         if let parsed = parseMiniMaxWireID(raw) {
             return parsed
         }
+        if let parsed = parseMuseEmberWireID(raw) {
+            return parsed
+        }
         if let parsed = parseQwenWireID(raw) {
             return parsed
         }
@@ -518,6 +521,19 @@ struct LAAModelCapsule: View {
             return s.prefix(1).uppercased() + s.dropFirst()
         }
         return (["MiniMax"] + words).joined(separator: " ")
+    }
+
+    private static func parseMuseEmberWireID(_ raw: String) -> String? {
+        let lower = raw.lowercased()
+        guard lower.hasPrefix("muse-ember-") else { return nil }
+        let parts = raw.dropFirst("muse-ember-".count).split(separator: "-")
+        guard !parts.isEmpty else { return "Ember" }
+        let words = parts.map { part -> String in
+            let s = String(part)
+            if s.allSatisfy({ $0.isNumber || $0 == "." }) { return s }
+            return s.prefix(1).uppercased() + s.dropFirst()
+        }
+        return (["Ember"] + words).joined(separator: " ")
     }
 
     private static func parseQwenWireID(_ raw: String) -> String? {
@@ -774,7 +790,11 @@ enum LAAModelFilter {
             || cleanProvider == "devin"
             || cleanProvider == "laa-devin"
             || cleanProvider == "pi-local"
-            || cleanProvider == "local" {
+            || cleanProvider == "local"
+            || cleanProvider == "ollama"
+            || cleanProvider == "ollama-local"
+            || cleanProvider == "lmstudio"
+            || cleanProvider == "pi-opencode-free" {
             return true
         }
         let lower = modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -785,6 +805,10 @@ enum LAAModelFilter {
             || key.hasPrefix("local-")
             || key.hasPrefix("qwen3-5")
             || key == "qwen3:4b"
+            || key == "qwen3-4b"
+            || key == "muse-ember-1-1-free"
+            || lower.hasPrefix("ollama:")
+            || lower.hasPrefix("lmstudio:")
             || (key == "4b" && lower.contains("qwen3")) {
             return true
         }
@@ -954,6 +978,7 @@ struct LAAModelPickerCategory: Identifiable {
         var uncensored: Bool? = nil
         var nonConfidential: Bool = false
         var nonCommercial: Bool = false
+        var disabledReason: String? = nil
         let onSelect: @MainActor () -> Void
     }
 
@@ -1218,6 +1243,14 @@ struct LAAModelPickerSheet: View {
                             .foregroundStyle(LAAColor.secondaryText)
                             .lineLimit(2)
                     }
+                    if item.isDisabled && !item.isCurrent,
+                       let reason = item.disabledReason, !reason.isEmpty,
+                       item.subtitle?.contains(reason) != true {
+                        Text(verbatim: reason)
+                            .laaTextStyle(.note)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .lineLimit(2)
+                    }
                 }
                 Spacer(minLength: LAASpacing.x2)
                 if item.isCurrent {
@@ -1231,6 +1264,7 @@ struct LAAModelPickerSheet: View {
         .buttonStyle(.plain)
         .disabled(item.isDisabled && !item.isCurrent)
         .accessibilityIdentifier(item.accessibilityIdentifier)
+        .accessibilityHint(Text(verbatim: item.isDisabled && !item.isCurrent ? (item.disabledReason ?? "") : ""))
         .accessibilityAddTraits(item.isCurrent ? .isSelected : [])
     }
 }

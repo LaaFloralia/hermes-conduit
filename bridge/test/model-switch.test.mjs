@@ -577,3 +577,59 @@ test('model switcher accepts engine-side quotaSubstitution on continuation witho
   assert.equal(switched.quotaSubstitution.reason, 'parent_astra_redirect_neon');
   assert.equal(switched.quotaSubstitution.resolvedProfile, 'neon-high');
 });
+
+test('mid-session switch rejects pi-refuseless and pi-opencode-go manual models for confidential/child/non-owner and rejects retired routes', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'model-switch-policy-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = createSessionStore({ file: join(dir, 'sessions.json'), now: () => Date.parse(iso) });
+  const base = {
+    initialInstruction: { text: 'test', createdAt: iso, source: 'Bridge' },
+    name: 'policy check', nameSource: 'owner', favorite: false, projectId: 'prj_111111111111',
+    source: 'paseo', requested: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    observed: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    phase: 'awaiting_review', mode: 'bypass', delegate: { sessionId: 'old' }, createdAt: iso, version: 1,
+    modelLog: [],
+  };
+  store.create({ record: { ...base, id: 'ses_parent0000000001', parentId: null, labels: {} } });
+  store.create({ record: { ...base, id: 'ses_child00000000001', parentId: 'ses_parent0000000001', labels: {} } });
+  store.create({ record: { ...base, id: 'ses_conf000000000001', parentId: null, labels: { 'laa.confidential': '1' } } });
+
+  const { sessionOptionsFrom } = await import('../src/sessions/options.mjs');
+  const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
+  const liveOpts = sessionOptionsFrom(liveTable);
+  const service = createSessionService({
+    sessionStore: store,
+    adapter: {},
+    daemon: {
+      continuationSource: async () => { throw new Error('must not be called on rejected switch'); },
+      startContinuation: async () => { throw new Error('must not be called on rejected switch'); },
+    },
+    choices: () => liveOpts,
+    history: async () => ({ items: [] }),
+    now: () => Date.parse(iso),
+    sleep: async () => {},
+    notify: async () => {},
+  });
+  t.after(() => service.close());
+
+  const restrictedTargets = [
+    { provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated', effort: 'high' },
+    { provider: 'pi-opencode-go', model: 'deepseek-v4.1-flash-fast', effort: 'high' },
+    { provider: 'pi-opencode-go', model: 'muse-ember-1.1', effort: 'high' },
+  ];
+  for (const body of restrictedTargets) {
+    await assert.rejects(() => service.updateSession({ id: 'ses_child00000000001', owner: true, body }), (e) => e.code === 'model_choice_invalid');
+    await assert.rejects(() => service.updateSession({ id: 'ses_conf000000000001', owner: true, body }), (e) => e.code === 'model_choice_invalid');
+    await assert.rejects(() => service.updateSession({ id: 'ses_parent0000000001', owner: false, body }), (e) => e.code === 'model_choice_invalid');
+  }
+  const retiredOrForbiddenTargets = [
+    { provider: 'pi-opencode-free', model: 'muse-ember-1.1-free', effort: 'high' },
+    { provider: 'opencode-free', model: 'opencode/deepseek-v4.1-flash-free', effort: 'high' },
+    { provider: 'pi-opencode-go', model: 'deepseek-v4.1-flash', effort: 'high' },
+    { provider: 'ollama', model: 'qwen3.5:9b', effort: 'high' },
+    { provider: 'pi-local', model: 'qwen3.5:9b', effort: 'high' },
+  ];
+  for (const body of retiredOrForbiddenTargets) {
+    await assert.rejects(() => service.updateSession({ id: 'ses_parent0000000001', owner: true, body }), (e) => e.code === 'model_choice_invalid');
+  }
+});

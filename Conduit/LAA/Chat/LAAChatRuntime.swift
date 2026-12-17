@@ -267,6 +267,7 @@ enum LAAChatModelCatalog {
         var nonConfidential: Bool = false
         var nonCommercial: Bool = false
         var onHold: Bool? = nil
+        var disabledReason: String? = nil
         var id: String { provider + "\u{1F}" + model }
     }
 
@@ -366,7 +367,8 @@ enum LAAChatModelCatalog {
                         onHold: meta?.onHold
                     )
                 }
-            guard isClaudeSubscription(provider) else { return listed }
+            let dedupedListed = deduplicatingEffortVariants(listed)
+            guard isClaudeSubscription(provider) else { return dedupedListed }
             let named = Set(provider.models.map { $0.id.replacingOccurrences(of: "[1m]", with: "") })
             let extras = subscriptionExtras
                 .filter { !named.contains($0) && !visibility.hiddenModels.contains("\(provider.name)\u{1F}\($0)") }
@@ -384,8 +386,49 @@ enum LAAChatModelCatalog {
                         onHold: meta?.onHold
                     )
                 }
-            return extras + listed
+            return deduplicatingEffortVariants(extras + dedupedListed)
         }
+    }
+
+    /// Collapse duplicate effort-suffixed variants (e.g. `gemini-4-neon` + `gemini-4-neon-high`)
+    /// within one provider while keeping `-fast` and `[1m]` context routes distinct.
+    private static func deduplicatingEffortVariants(_ items: [Choice]) -> [Choice] {
+        var byExact: [String: Int] = [:]
+        var byBase: [String: Int] = [:]
+        var out: [Choice] = []
+        for item in items {
+            let key = LAAChatModelAllowList.key(item.model)
+            let base = LAAChatModelAllowList.withoutEffort(key)
+            let hasEffortSuffix = key != base
+            if !hasEffortSuffix {
+                let exact = item.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if let idx = byExact[exact] {
+                    if item.current && !out[idx].current { out[idx] = item }
+                    continue
+                }
+                if let idx = byBase[base] {
+                    let prevKey = LAAChatModelAllowList.key(out[idx].model)
+                    if prevKey != LAAChatModelAllowList.withoutEffort(prevKey) {
+                        if !out[idx].current || item.current { out[idx] = item }
+                        byExact[exact] = idx
+                        continue
+                    }
+                }
+                let idx = out.count
+                out.append(item)
+                byExact[exact] = idx
+                if byBase[base] == nil { byBase[base] = idx }
+            } else {
+                if let idx = byBase[base] {
+                    if item.current && !out[idx].current { out[idx] = item }
+                    continue
+                }
+                let idx = out.count
+                out.append(item)
+                byBase[base] = idx
+            }
+        }
+        return out
     }
 
     @MainActor private(set) static var cachedProviders: [ProviderInfo] = []
@@ -487,7 +530,8 @@ enum LAAChatModelCatalog {
                     if LAAModelFilter.isHiddenByPolicy(model: choice.model, provider: choice.provider, harness: group.harness) && !isCurrent { continue }
                     let isMetered = choice.metered || isSectionMetered
                     let routeLabel = choice.billing ?? fallbackRoute
-                    let notes = [routeLabel, other ? "Hands over" : nil].compactMap { $0 }
+                    let rowDisabledReason = isCurrent ? nil : choice.disabledReason
+                    let notes = [routeLabel, other ? "Hands over" : nil, rowDisabledReason].compactMap { $0 }
                     let kind = LAAModelPickerCategorizer.category(
                         harness: group.harness,
                         model: choice.model,
@@ -504,11 +548,12 @@ enum LAAChatModelCatalog {
                         model: choice.model,
                         provider: choice.provider,
                         isCurrent: isCurrent,
-                        isDisabled: lock != nil || isCurrent,
+                        isDisabled: lock != nil || isCurrent || rowDisabledReason != nil,
                         accessibilityIdentifier: "\(identifier).harness.\(group.harness.id).\(choice.provider).\(choice.model)",
                         uncensored: choice.uncensored,
                         nonConfidential: choice.nonConfidential,
                         nonCommercial: choice.nonCommercial,
+                        disabledReason: isCurrent ? nil : (lock ?? rowDisabledReason),
                         onSelect: { pick(choice) }
                     )
                     categorized.append((kind: kind, item: item))
@@ -551,6 +596,20 @@ struct LAAChatModelAllowList: Equatable, Codable {
         var efforts: [String]? = nil
     }
 
+    struct ChatEntry: Equatable, Codable, Sendable {
+        let chatProvider: String
+        let chatModel: String
+        var label: String? = nil
+        var efforts: [String]? = nil
+        var billing: String? = nil
+        var metered: Bool = false
+        var manual: Bool = false
+        var uncensored: Bool? = nil
+        var nonConfidential: Bool = false
+        var nonCommercial: Bool = false
+        var onHold: Bool? = nil
+    }
+
     let keys: Set<String>
     /// The efforts the model table offers each Chat model, by `key` (D-23):
     /// Chat's effort menu shows these and no list of its own. Nil from an
@@ -566,22 +625,27 @@ struct LAAChatModelAllowList: Equatable, Codable {
     var strictProviders: Bool? = nil
     /// Per-`(providerKey + "\u{1F}" + modelKey)` metadata (billing, metered, uncensored, nonConfidential, efforts).
     var routeMeta: [String: RouteMeta]? = nil
+    /// Canonical Chat entries from `options.chat?.models` for reconciling Staff Model pickers.
+    var chatEntries: [ChatEntry]? = nil
 
     init(keys: Set<String>,
          efforts: [String: [String]]? = nil,
          providerModels: [String: Set<String>]? = nil,
          strictProviders: Bool? = nil,
-         routeMeta: [String: RouteMeta]? = nil) {
+         routeMeta: [String: RouteMeta]? = nil,
+         chatEntries: [ChatEntry]? = nil) {
         self.keys = keys
         self.efforts = efforts
         self.providerModels = providerModels
         self.strictProviders = strictProviders
         self.routeMeta = routeMeta
+        self.chatEntries = chatEntries
     }
 
     init?(options: LAAWorkSessionOptions) {
         let chatRows = (options.chat?.models ?? []).filter {
             !LAAModelFilter.isHiddenByPolicy(model: $0.chatModel, provider: $0.chatProvider)
+                && !LAAModelFilter.isHiddenByPolicy(model: $0.chatModel, provider: $0.provider)
         }
         // Prefer Bridge's Chat-only catalog when present; fall back to Work profiles only for older Bridges.
         let ids = chatRows.isEmpty
@@ -595,6 +659,8 @@ struct LAAChatModelAllowList: Equatable, Codable {
         var efforts: [String: [String]] = [:]
         var byProvider: [String: Set<String>] = [:]
         var metaMap: [String: RouteMeta] = [:]
+        var canonicalEntries: [ChatEntry] = []
+        var seenCanonical = Set<String>()
         for row in chatRows {
             let modelKey = Self.key(row.chatModel)
             if let list = row.efforts, !list.isEmpty, efforts[modelKey] == nil {
@@ -615,6 +681,22 @@ struct LAAChatModelAllowList: Equatable, Codable {
                         onHold: row.onHold,
                         efforts: (row.efforts?.isEmpty == false) ? row.efforts : nil
                     )
+                    let canonicalKey = rawProvider + "\u{1F}" + row.chatModel
+                    if seenCanonical.insert(canonicalKey).inserted {
+                        canonicalEntries.append(ChatEntry(
+                            chatProvider: rawProvider,
+                            chatModel: row.chatModel,
+                            label: row.label,
+                            efforts: row.efforts,
+                            billing: row.billing,
+                            metered: row.metered == true,
+                            manual: row.manual == true,
+                            uncensored: row.uncensored,
+                            nonConfidential: row.nonConfidential == true,
+                            nonCommercial: row.nonCommercial == true,
+                            onHold: row.onHold
+                        ))
+                    }
                 }
             }
         }
@@ -622,6 +704,7 @@ struct LAAChatModelAllowList: Equatable, Codable {
         self.providerModels = byProvider.isEmpty ? nil : byProvider
         self.strictProviders = byProvider.isEmpty ? nil : true
         self.routeMeta = metaMap.isEmpty ? nil : metaMap
+        self.chatEntries = canonicalEntries.isEmpty ? nil : canonicalEntries
     }
 
     /// The table's metadata for a specific `(provider, model)` Chat route, or nil.
@@ -643,17 +726,26 @@ struct LAAChatModelAllowList: Equatable, Codable {
         return allowedForProvider.contains(mKey) || allowedForProvider.contains(Self.withoutEffort(mKey))
     }
 
+    private static func dedupedSortedEfforts(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        return raw
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+            .sorted { LAAEffort.rank($0) < LAAEffort.rank($1) }
+    }
+
     /// The table's efforts for a Chat model (preferring provider-specific efforts when known), in LAA's order, or nil.
     func efforts(for model: String?, provider: String? = nil) -> [String]? {
         guard let model else { return nil }
         if let scoped = meta(for: model, provider: provider)?.efforts, !scoped.isEmpty {
-            return scoped.sorted { LAAEffort.rank($0) < LAAEffort.rank($1) }
+            return Self.dedupedSortedEfforts(scoped)
         }
         guard let list = efforts?[Self.key(model)] ?? efforts?[Self.withoutEffort(Self.key(model))] else { return nil }
-        return list.sorted { LAAEffort.rank($0) < LAAEffort.rank($1) }
+        return Self.dedupedSortedEfforts(list)
     }
 
     func allows(_ id: String, provider: String? = nil) -> Bool {
+        guard !LAAModelFilter.isHiddenByPolicy(model: id, provider: provider) else { return false }
         let key = Self.key(id)
         let stripped = Self.withoutEffort(key)
         if let provider {
@@ -700,7 +792,7 @@ struct LAAChatModelAllowList: Equatable, Codable {
         return raw
     }
 
-    private static func withoutEffort(_ key: String) -> String {
+    static func withoutEffort(_ key: String) -> String {
         for suffix in ["-low", "-medium", "-high", "-xhigh", "-max"] where key.hasSuffix(suffix) {
             return String(key.dropLast(suffix.count))
         }
@@ -1177,12 +1269,12 @@ struct LAAChatModelPickers: View {
             if LAAChatModelAllowList.current() == nil {
                 // Cold lineup: wait for the Work catalog before computing choices so
                 // Monet 1:1 and All Staff show the same filtered lineup on first open.
-                async let refreshTask: Void = LAAChatModelAllowList.refresh()
+                async let refreshTask: Void = LAAChatModelAllowList.refresh(bridge)
                 let options = try await operations.options(sessionID)
                 await refreshTask
                 result = options
             } else {
-                Task { await LAAChatModelAllowList.refresh() }
+                Task { await LAAChatModelAllowList.refresh(bridge) }
                 result = try await operations.options(sessionID)
             }
             guard !Task.isCancelled, sessionID == appState.activeSessionId else { return }

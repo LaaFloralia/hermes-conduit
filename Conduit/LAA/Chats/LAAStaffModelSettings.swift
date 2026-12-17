@@ -33,6 +33,7 @@ struct LAAStaffModelSettings: View {
     @State private var stale = false
     @State private var failure: String?
     @State private var generation = UUID()
+    @State private var allowListRevision = 0
 
     private var connection: String {
         "\(appState.activeDashboardID?.uuidString ?? "-")|\(appState.isConnected)|\(String(describing: appState.client.map(ObjectIdentifier.init)))"
@@ -86,6 +87,8 @@ struct LAAStaffModelSettings: View {
                                         stale: stale,
                                         locked: pendingWrite != nil || stale,
                                         desktop: laaDesktop,
+                                        voice: voice,
+                                        allowListRevision: allowListRevision,
                                         change: { next, field in save(next, field: field) }
                                     )
                                     .padding(.horizontal, horizontalInset)
@@ -129,6 +132,10 @@ struct LAAStaffModelSettings: View {
                 }
             }
             .task(id: connection + "|" + scope) { await refresh() }
+            .task { await LAAChatModelAllowList.refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: LAAChatModelAllowList.didChangeNotification)) { _ in
+                allowListRevision &+= 1
+            }
         }
         .tint(LAAColor.link)
         .interactiveDismissDisabled(pendingWrite != nil)
@@ -156,8 +163,38 @@ struct LAAStaffModelSettings: View {
         .padding(.bottom, LAASpace.s4)
     }
 
+    private var canonicalDisabledBulk: [(id: String, title: String, reason: String)] {
+        _ = allowListRevision
+        let common = LAAStaffModelSetting.commonChoices(regular)
+        let excluded = LAAStaffModelSetting.excludedFromCommon(regular)
+        let present = Set(
+            common.map { $0.provider + "\u{1F}" + $0.model }
+                + excluded.map { $0.provider + "\u{1F}" + $0.model }
+        )
+        var items: [(id: String, title: String, reason: String)] = excluded.map { ex in
+            let title = LAAModelCapsule.displayName(model: ex.model, provider: ex.provider) ?? ex.model
+            return (id: "ex|\(ex.provider)|\(ex.model)", title: title, reason: ex.reason)
+        }
+        let entries = LAAChatModelAllowList.current()?.chatEntries ?? []
+        let uncensoredProvider = "laa-\(LAAStaff.monetUncensored.rawValue)"
+        for entry in entries {
+            let cleanProvider = entry.chatProvider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if cleanProvider == uncensoredProvider || entry.uncensored == true { continue }
+            if LAAModelFilter.isHiddenByPolicy(model: entry.chatModel, provider: entry.chatProvider) { continue }
+            let key = entry.chatProvider + "\u{1F}" + entry.chatModel
+            if present.contains(key) { continue }
+            let title = LAAModelCapsule.displayName(model: entry.chatModel, provider: entry.chatProvider) ?? entry.label ?? entry.chatModel
+            let reason = voice
+                ? "現在の通話設定サーバーでは選択できません（共通台帳にのみ登録）。"
+                : "現在の社員設定サーバーでは未公開のため一括変更できません（Chat台帳にのみ登録）。"
+            items.append((id: "cat|\(entry.chatProvider)|\(entry.chatModel)", title: title, reason: reason))
+        }
+        return items
+    }
+
     private var bulkControls: some View {
         let choices = LAAStaffModelSetting.commonChoices(regular)
+        let disabledItems = canonicalDisabledBulk
         return LAAWrapRow(spacing: LAASpace.s12, lineSpacing: LAASpace.s8) {
             Menu {
                 ForEach(choices.indices, id: \.self) { index in
@@ -175,10 +212,22 @@ struct LAAStaffModelSettings: View {
                         Text(verbatim: LAAModelCapsule.displayName(model: choice.model, provider: choice.provider) ?? choice.model)
                     }
                 }
+                if !disabledItems.isEmpty {
+                    Section {
+                        ForEach(disabledItems, id: \.id) { item in
+                            Button {} label: {
+                                Text(verbatim: "\(item.title) — \(item.reason)")
+                            }
+                            .disabled(true)
+                        }
+                    } header: {
+                        Text(verbatim: "選択できないモデル（制約あり）")
+                    }
+                }
             } label: {
                 Text(verbatim: "全社員を一括変更（\(regular.count)名）")
             }
-            .disabled(choices.isEmpty)
+            .disabled(choices.isEmpty && disabledItems.isEmpty)
             .accessibilityHint(Text(verbatim: choices.isEmpty ? "全員に共通するモデルと推論強度がありません。" : ""))
             .accessibilityIdentifier("laa.staffModels.bulk")
             if !defaults {
@@ -240,11 +289,17 @@ struct LAAStaffModelSettings: View {
         }
     }
 
+    private static func sanitized(_ rows: [LAAStaffModelSetting]) -> [LAAStaffModelSetting] {
+        rows.map { row in
+            row.filteringChoices { !LAAModelFilter.isHiddenByPolicy(model: $0.model, provider: $0.provider) }
+        }
+    }
+
     @MainActor private func refresh(checking requested: [LAAStaffModelSetting]? = nil) async {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-LAA_UI_TEST_STAFF_MODELS") {
             loadedScope = scope
-            rows = LAAStaffModelSetting.ordered(Self.debugFixtureRows(), profileOrder: canonicalProfileOrder)
+            rows = Self.sanitized(LAAStaffModelSetting.ordered(Self.debugFixtureRows(), profileOrder: canonicalProfileOrder))
             stale = false
             failure = nil
             pendingWrite = nil
@@ -280,7 +335,7 @@ struct LAAStaffModelSettings: View {
             if channel == "chat", let listing = LAAGroupsDecoder.listing(result) {
                 LAAGroupsStore.shared.adopt(listing, dashboardID: dashboard)
             }
-            rows = LAAStaffModelSetting.ordered(fresh, profileOrder: canonicalProfileOrder)
+            rows = Self.sanitized(LAAStaffModelSetting.ordered(fresh, profileOrder: canonicalProfileOrder))
             stale = false
             guard !rows.isEmpty else { throw LAAGroupsFailure.unreadable }
             for row in rows where channel == "chat" {
@@ -316,7 +371,7 @@ struct LAAStaffModelSettings: View {
         ]
         let designChoices = standardChoices
         let uncensoredChoices: [[String: Any]] = [
-            ["provider": "laa-monet-uncensored", "model": "laa-colab-open-llm-qwen4-huihui", "efforts": ["medium", "high"], "supports_fast": false],
+            ["provider": "laa-monet-uncensored", "model": "deepseek-v4.1-flash-abliterated", "efforts": ["high"], "supports_fast": false],
             ["provider": "laa-monet-uncensored", "model": "laa-colab-open-llm", "efforts": ["medium", "high"], "supports_fast": false],
         ]
         let raw: [[String: Any]] = [
@@ -324,7 +379,7 @@ struct LAAStaffModelSettings: View {
             ["profile": "laa-cto", "revision": "1", "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "high", "fast": true, "choices": standardChoices],
             ["profile": "laa-design", "revision": "1", "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "max", "fast": true, "choices": designChoices],
             ["profile": "laa-argus", "revision": "1", "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "max", "fast": false, "choices": standardChoices],
-            ["profile": "laa-monet-uncensored", "revision": "1", "provider": "laa-monet-uncensored", "model": "laa-colab-open-llm-qwen4-huihui", "effort": "high", "fast": false, "choices": uncensoredChoices],
+            ["profile": "laa-monet-uncensored", "revision": "1", "provider": "laa-monet-uncensored", "model": "deepseek-v4.1-flash-abliterated", "effort": "high", "fast": false, "choices": uncensoredChoices],
         ]
         return (try? LAAStaffModelSetting.decode(["staff_settings": raw])) ?? []
     }
@@ -337,6 +392,8 @@ private struct LAAStaffModelRow: View {
     let stale: Bool
     let locked: Bool
     let desktop: Bool
+    let voice: Bool
+    let allowListRevision: Int
     let change: (LAAStaffModelSetting, LAAStaffModelSettings.PendingField) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -415,7 +472,7 @@ private struct LAAStaffModelRow: View {
     private var snapshotKey: String {
         let choicesKey = uniqueChoices.map { "\($0.provider):\($0.model):\($0.efforts.joined(separator: ","))" }.joined(separator: "|")
         return [row.profile, row.revision, row.provider, row.model, row.effort, "\(row.fast)",
-                "\(stale)", "\(locked)", String(describing: pendingField), choicesKey].joined(separator: "\u{1E}")
+                "\(stale)", "\(locked)", "\(voice)", "\(allowListRevision)", String(describing: pendingField), choicesKey].joined(separator: "\u{1E}")
     }
 
     private var avatarSize: CGFloat { desktop ? 42 : 44 }
@@ -585,7 +642,7 @@ private struct LAAStaffModelRow: View {
 
         let allowList = LAAChatModelAllowList.current()
         let deduped = uniqueChoices
-        let catalogChoices: [LAAChatModelCatalog.Choice] = deduped.map { choice in
+        var catalogChoices: [LAAChatModelCatalog.Choice] = deduped.map { choice in
             let isCurrent = choice == row.current
             let title = LAAModelCapsule.displayName(model: choice.model, provider: choice.provider) ?? choice.model
             let routeHarness = LAAHarness.chat(provider: choice.provider)
@@ -611,6 +668,42 @@ private struct LAAStaffModelRow: View {
                 nonCommercial: isNonComm,
                 onHold: meta?.onHold
             )
+        }
+        // Surface canonical Chat catalog entries missing from the server's writable list as
+        // disabled rows with an explicit constraint reason rather than hiding them silently.
+        let writableKeys = Set(deduped.map { $0.provider + "\u{1F}" + $0.model })
+        let isUncensoredStaff = staff == .monetUncensored
+        let uncensoredProvider = "laa-\(LAAStaff.monetUncensored.rawValue)"
+        for entry in allowList?.chatEntries ?? [] {
+            let cleanProvider = entry.chatProvider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let entryIsUncensored = cleanProvider == uncensoredProvider || entry.uncensored == true
+            if isUncensoredStaff ? (cleanProvider != uncensoredProvider) : entryIsUncensored { continue }
+            if LAAModelFilter.isHiddenByPolicy(model: entry.chatModel, provider: entry.chatProvider) { continue }
+            let key = entry.chatProvider + "\u{1F}" + entry.chatModel
+            if writableKeys.contains(key) { continue }
+            let routeHarness = LAAHarness.chat(provider: entry.chatProvider)
+            let sectionTitle = cleanProvider == uncensoredProvider ? "無検閲（Colab / Refuseless）" : routeHarness.name
+            let title = LAAModelCapsule.displayName(model: entry.chatModel, provider: entry.chatProvider) ?? entry.label ?? entry.chatModel
+            let isNonComm = entry.nonCommercial
+                || LAAModelFilter.nonCommercialModelKeys.contains(LAAModelFilter.normalizeKey(entry.chatModel))
+            let reason = voice
+                ? "現在の通話設定サーバーでは選択できません（共通台帳にのみ登録）。"
+                : "現在の社員設定サーバーでは未公開のため変更できません（Chat台帳にのみ登録）。"
+            catalogChoices.append(LAAChatModelCatalog.Choice(
+                model: entry.chatModel,
+                provider: entry.chatProvider,
+                providerName: sectionTitle,
+                label: title,
+                reasoning: !(entry.efforts ?? []).isEmpty,
+                current: false,
+                billing: entry.billing,
+                metered: entry.metered,
+                uncensored: entry.uncensored,
+                nonConfidential: entry.nonConfidential,
+                nonCommercial: isNonComm,
+                onHold: entry.onHold,
+                disabledReason: reason
+            ))
         }
 
         var notices: [LAAModelPickerSnapshot.Notice] = []

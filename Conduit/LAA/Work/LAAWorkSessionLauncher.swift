@@ -599,7 +599,7 @@ struct LAAWorkSessionLauncher: View {
 
     @discardableResult private func applyProjectDefault() -> Bool {
         guard !starting, let id = projects.first(where: { $0.id == projectID })?.defaultProfile else { return false }
-        guard options?.profiles.contains(where: { $0.id == id && $0.available != false && !LAAWorkModelSelection.metered($0) && $0.onHold != true }) == true else {
+        guard options?.profiles.contains(where: { $0.id == id && $0.available != false && !LAAWorkModelSelection.metered($0) && $0.onHold != true && $0.uncensored != true && !LAAModelFilter.isHiddenByPolicy(model: $0.model, provider: $0.provider) }) == true else {
             profile = ""; fast = false
             error = "プロジェクトの既定モデルは現在選べません。別のモデルを選んでください。"
             return true

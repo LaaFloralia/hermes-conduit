@@ -50,6 +50,7 @@ enum LAAOnHoldPolicy {
         if cleanProvider == "pi"
             || cleanProvider == "pi-opencode-go"
             || cleanProvider == "opencode-go"
+            || cleanProvider == "opencode-free"
             || cleanProvider == "dsh"
             || cleanProvider == "laa-dsh"
             || cleanProvider == "laa-monet-uncensored"
@@ -58,6 +59,9 @@ enum LAAOnHoldPolicy {
             || normalizedModel.hasPrefix("laa-colab-open-llm")
             || normalizedModel.hasPrefix("colab-")
             || normalizedModel == "deepseek-v4-1-flash"
+            || normalizedModel == "deepseek-v4-1-flash-fast"
+            || normalizedModel == "deepseek-v4-1-flash-free"
+            || normalizedModel == "muse-ember-1-1"
             || normalizedModel == "minimax-m4"
             || normalizedModel == "deepseek-v4-1-flash-abliterated"
             || normalizedModel == "deepseek-v4-1-flash-abliterated-fast" {

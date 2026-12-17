@@ -20,7 +20,8 @@ struct LAAWorkLaunchChoices: Codable, Equatable {
         /// Disappearing seats and stricter billing/constraints require a new pick;
         /// purely descriptive `billing` copy tweaks on the same seat do not invalidate it.
         func matches(_ p: LAAWorkSessionOptions.Profile) -> Bool {
-            guard p.available != false else { return false }
+            guard p.available != false,
+                  !LAAModelFilter.isHiddenByPolicy(model: p.model, provider: p.provider) else { return false }
             let current = Self(p, fast: fast, harness: harness)
             guard id == current.id,
                   provider == current.provider,

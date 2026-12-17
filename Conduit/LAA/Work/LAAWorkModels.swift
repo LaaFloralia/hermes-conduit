@@ -635,13 +635,16 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
     /// Real-time independent Reviewer (Veritas) inspection state derived by Bridge.
     /// Absent when unreviewed/running or from an older Bridge.
     var reviewer: ReviewerState? = nil
+    /// True when the session carries confidential data (forbids non-confidential routes).
+    /// Absent from older Bridges.
+    var confidential: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, nameSource, delegateSessionId, requestId, parentId, projectId, workspaceId, cwd, profile
         case requested, observed, runtimeVerified, phase, pending, resumedFrom, resumedTo, queued
         case instructionVersion, instructionHash, createdAt, updatedAt, observedAt, events, observation
         case favorite, archivedAt, mode, fast, persistent, worktree, observedFast, harness, account, capabilities
-        case ownerChanged, modelSwitch, ref, modelChange, queue, recentSentMessageIds, reviewer
+        case ownerChanged, modelSwitch, ref, modelChange, queue, recentSentMessageIds, reviewer, confidential
     }
 
     struct ReviewerState: Codable, Hashable, Sendable {
@@ -902,6 +905,7 @@ extension LAAWorkSession {
         queue = decodeResilientOptional(box, Queue.self, forKey: .queue, context: "LAAWorkSession")
         recentSentMessageIds = decodeLossyStringArray(box, forKey: .recentSentMessageIds, context: "LAAWorkSession")
         reviewer = decodeResilientOptional(box, ReviewerState.self, forKey: .reviewer, context: "LAAWorkSession")
+        confidential = decodeResilientOptional(box, Bool.self, forKey: .confidential, context: "LAAWorkSession")
     }
 }
 

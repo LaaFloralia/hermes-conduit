@@ -40,12 +40,18 @@ struct LAAStaffModelSetting: Decodable, Identifiable, Equatable, Sendable {
         var unique: [Choice] = []
         for choice in choices {
             let key = choice.provider + "\u{1F}" + choice.model
+            var seenEfforts = Set<String>()
+            let normalizedEfforts = choice.efforts
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty && seenEfforts.insert($0).inserted }
+            let normalized = Choice(model: choice.model, provider: choice.provider,
+                                    efforts: normalizedEfforts, supportsFast: choice.supportsFast)
             if let existing = firstByKey[key] {
-                if existing != choice { conflicting.insert(key) }
+                if existing != normalized { conflicting.insert(key) }
                 continue
             }
-            firstByKey[key] = choice
-            unique.append(choice)
+            firstByKey[key] = normalized
+            unique.append(normalized)
         }
         let clean = unique.filter { !conflicting.contains($0.provider + "\u{1F}" + $0.model) }
         return Self(profile: profile, revision: revision, choices: clean,
@@ -95,6 +101,39 @@ struct LAAStaffModelSetting: Decodable, Identifiable, Equatable, Sendable {
         next.effort = effort
         if let fast { next.fast = fast }
         return next.params == nil ? nil : next
+    }
+
+    func filteringChoices(_ isIncluded: (Choice) -> Bool) -> Self {
+        Self(profile: profile, revision: revision, choices: choices.filter(isIncluded),
+             model: model, provider: provider, effort: effort, fast: fast)
+    }
+
+    struct ExcludedChoice: Equatable, Sendable {
+        let model: String
+        let provider: String
+        let reason: String
+    }
+
+    /// Choices present in at least one row that are not valid for every row in `rows`.
+    static func excludedFromCommon(_ rows: [Self]) -> [ExcludedChoice] {
+        guard !rows.isEmpty else { return [] }
+        let common = Set(commonChoices(rows).map { $0.provider + "\u{1F}" + $0.model })
+        var seen = Set<String>()
+        var out: [ExcludedChoice] = []
+        for row in rows {
+            for choice in row.choices {
+                let key = choice.provider + "\u{1F}" + choice.model
+                guard !common.contains(key), seen.insert(key).inserted else { continue }
+                let missingCount = rows.filter { r in
+                    !r.choices.contains { $0.provider == choice.provider && $0.model == choice.model }
+                }.count
+                let reason = missingCount > 0
+                    ? "一部社員（\(missingCount)名）の候補に含まれないため一括変更できません。"
+                    : "全社員で共通する推論強度がないため一括変更できません。"
+                out.append(ExcludedChoice(model: choice.model, provider: choice.provider, reason: reason))
+            }
+        }
+        return out
     }
 
     /// Stable canonical ordering matching Employees: Monet first, seated regular employees,

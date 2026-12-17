@@ -836,19 +836,31 @@ test('h1-3a: active pi-google subscription supersedes earlier metered pi-gemini-
   assert.deepEqual(row.efforts, ['medium', 'high', 'xhigh']);
 });
 
-test('Muse Ember 1.1 Free runs under the Pi harness (pi-opencode-free), never DeepSeek Harness', () => {
+test('retired Muse Ember 1.1 Free (pi-opencode-free) is excluded even without retired flag, while Ember 1.1 Go stays active and DS1214 Free is worker-only', () => {
   const table = {
+    pools: {
+      'google-ai-ultra': { group: 'main', status: 'active' },
+      'opencode-free': { group: 'ended', status: 'retired', ends: '2026-12-15' },
+      'opencode-go': { group: 'small', status: 'active' },
+      'opencode-zen-free': { group: 'small', status: 'manual' },
+    },
     models: {
       'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
       'muse-ember-1.1-free': { label: 'Muse Ember 1.1 Free', modelId: 'muse-ember-1.1-free' },
+      'muse-ember-1.1': { label: 'Ember 1.1 — Muse Ember 1.1', modelId: 'muse-ember-1.1' },
+      'deepseek-flash-free': { label: 'DS1214 Free', modelId: 'opencode/deepseek-v4.1-flash-free' },
     },
     profiles: {
       'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high', pool: 'google-ai-ultra' },
-      'pi-muse-ember-1.1-free-high': { model: 'muse-ember-1.1-free', harness: 'pi-opencode-free', effort: 'high', manual: true, gate: false, pool: 'opencode-free' },
-      'pi-muse-ember-1.1-free-xhigh': { model: 'muse-ember-1.1-free', harness: 'pi-opencode-free', effort: 'xhigh', manual: true, gate: false, pool: 'opencode-free' },
+      'pi-muse-ember-1.1-free-high': { model: 'muse-ember-1.1-free', harness: 'pi-opencode-free', effort: 'high', manual: true, gate: false },
+      'pi-muse-ember-1.1-go-high': { model: 'muse-ember-1.1', harness: 'pi-opencode-go', effort: 'high', manual: true, gate: false, pool: 'opencode-go' },
+      'pi-muse-ember-1.1-go-xhigh': { model: 'muse-ember-1.1', harness: 'pi-opencode-go', effort: 'xhigh', manual: true, gate: false, pool: 'opencode-go' },
+      'opencode-deepseek-flash-free-high': { model: 'deepseek-flash-free', harness: 'opencode-free', effort: 'high', manual: true, gate: false, pool: 'opencode-zen-free' },
     },
     entrances: [
       { kind: 'work', status: 'manual', work: { provider: 'pi-opencode-free', model: '{{id:muse-ember-1.1-free}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-opencode-go', model: '{{id:muse-ember-1.1}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'opencode-free', model: '{{id:deepseek-flash-free}}', thinking: null } },
     ],
     picker: {
       defaultProfile: 'neon-high',
@@ -858,20 +870,29 @@ test('Muse Ember 1.1 Free runs under the Pi harness (pi-opencode-free), never De
       ],
       models: [
         { harnessId: 'antigravity', model: 'gemini-4-neon', profiles: ['neon-high'], defaultEffort: 'high', surfaces: ['session'] },
-        { harnessId: 'pi', model: 'muse-ember-1.1-free', profiles: ['pi-muse-ember-1.1-free-high', 'pi-muse-ember-1.1-free-xhigh'], defaultEffort: 'high', surfaces: ['session'] },
+        { harnessId: 'pi', model: 'muse-ember-1.1-free', profiles: ['pi-muse-ember-1.1-free-high'], defaultEffort: 'high', surfaces: ['session'] },
+        { harnessId: 'pi', model: 'muse-ember-1.1', profiles: ['pi-muse-ember-1.1-go-high', 'pi-muse-ember-1.1-go-xhigh'], defaultEffort: 'high', surfaces: ['session'] },
       ],
     },
   };
   const opts = sessionOptionsFrom(table);
-  const muse = opts.models.find((m) => m.model === 'muse-ember-1.1-free');
-  assert.ok(muse, 'Muse Ember 1.1 Free must be listed');
-  assert.equal(muse.harnessId, 'pi');
-  assert.equal(muse.provider, 'pi-opencode-free');
-  assert.equal(muse.billing, 'OpenCode Free（2026-12-15終了・退役）');
-  assert.equal(muse.nonConfidential, true);
-  assert.equal(muse.manual, true);
-  assert.deepEqual(muse.efforts, ['high', 'xhigh']);
-  assert.ok(!opts.harnesses.some((h) => /deepseek|dsh|opencode/i.test(`${h.id} ${h.name}`)), 'no DeepSeek/OpenCode harness group');
+  assert.equal(opts.models.find((m) => m.model === 'muse-ember-1.1-free'), undefined, 'retired Ember Free must be excluded');
+  assert.equal(opts.profiles.find((p) => p.provider === 'pi-opencode-free'), undefined, 'retired pi-opencode-free must be excluded');
+  const emberGo = opts.models.find((m) => m.model === 'muse-ember-1.1');
+  assert.ok(emberGo, 'active Ember 1.1 Go must remain listed');
+  assert.equal(emberGo.harnessId, 'pi');
+  assert.equal(emberGo.provider, 'pi-opencode-go');
+  assert.equal(emberGo.nonConfidential, true);
+  assert.equal(emberGo.manual, true);
+  assert.deepEqual(emberGo.efforts, ['high', 'xhigh']);
+  // DS1214 Free is NOT in picker arrays, but IS recorded as worker-only in canonical catalog.
+  assert.equal(opts.models.find((m) => /deepseek-v4\.1-flash-free/.test(m.model)), undefined);
+  assert.equal(opts.profiles.find((p) => p.provider === 'opencode-free'), undefined);
+  const dsFreeCat = opts.catalog.entries.find((e) => e.id === 'opencode-free:opencode/deepseek-v4.1-flash-free');
+  assert.ok(dsFreeCat, 'DS1214 Free must appear as worker-only entry in catalog');
+  assert.deepEqual(dsFreeCat.surfaces, ['worker']);
+  assert.equal(dsFreeCat.restrictions.workParent, 'forbidden');
+  assert.equal(dsFreeCat.restrictions.separateFromGo, true);
   assert.equal(opts.defaultProfile, 'neon-high');
 });
 
@@ -959,4 +980,11 @@ test('live /v1/session-options route includes DS1214 Fast & Ember 1.1 on session
   );
   const refProfile = data.profiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');
   assert.ok(refProfile && refProfile.provider === 'pi-refuseless' && refProfile.uncensored === true && refProfile.manual === true && refProfile.nonConfidential === true);
+
+  // Canonical catalog is attached and free of local LLMs and retired Ember 1.1 Free.
+  assert.equal(data.catalog?.schema, 'laa.model-catalog.v1');
+  assert.equal(data.catalog?.valid, true);
+  assert.ok(Array.isArray(data.catalog?.entries) && data.catalog.entries.length > 0);
+  assert.equal(data.catalog.entries.some((e) => localRe.test(JSON.stringify(e))), false);
+  assert.equal(data.catalog.entries.some((e) => /muse-ember-1\.1-free|pi-opencode-free/i.test(JSON.stringify(e))), false);
 });

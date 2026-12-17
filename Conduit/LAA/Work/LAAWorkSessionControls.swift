@@ -64,9 +64,12 @@ struct LAAWorkSessionControls: View {
         let listed = LAAWorkSessionStyle.effortChoices(session, options: options)
         return listed.isEmpty ? (currentEffort.map { [$0] } ?? []) : listed
     }
-    private var models: [LAAWorkModelSelection.Model] { LAAWorkModelSelection.models(options?.switchingOptions).filter {
-        session.capabilities?.providerSwitch == true || $0.provider == session.observed?.provider || ($0.provider == "muse" && !$0.available)
-    } }
+    /// Keep the full canonical switching catalog visible; cross-provider or
+    /// policy-ineligible entries stay listed and disabled with an explicit reason
+    /// rather than disappearing silently.
+    private var models: [LAAWorkModelSelection.Model] {
+        LAAWorkModelSelection.models(options?.switchingOptions)
+    }
     /// False when the last read could not reach Paseo. The value we hold is then
     /// the last confirmed one, not the current setting.
     private var observing: Bool { session.observation?.available != false }
@@ -75,8 +78,11 @@ struct LAAWorkSessionControls: View {
     private var canChangeEffort: Bool {
         sharedLock == nil && session.capabilities?.effort == true && choices.count > 1
     }
+    private var hasSwitchableModel: Bool {
+        models.contains { $0.id != chosen?.id && targetProfile($0) != nil && switchDisabledReason(for: $0) == nil }
+    }
     private var canChangeModel: Bool {
-        sharedLock == nil && (session.capabilities?.model == true || session.capabilities?.providerSwitch == true) && models.count > 1
+        sharedLock == nil && session.persistent != true && hasSwitchableModel
     }
     private var fast: LAAWorkFastControl.Display? {
         LAAWorkFastControl.display(observing: observing, observed: session.observedFast,
@@ -104,8 +110,9 @@ struct LAAWorkSessionControls: View {
     }
     private var modelLock: String? {
         if let sharedLock { return sharedLock }
+        if session.persistent == true { return "Persistent Sessionではモデルを変更できません。" }
         if session.capabilities?.model != true && session.capabilities?.providerSwitch != true { return "このセッションではモデルを変更できません。" }
-        if models.count < 2 { return "切り替えられるモデルがありません。" }
+        if !hasSwitchableModel { return "切り替えられるモデルがありません。" }
         return nil
     }
     private var effortLock: String? {
@@ -166,6 +173,7 @@ struct LAAWorkSessionControls: View {
             placeholder: session.persistent == true ? "∞" : nil,
             menuKey: [String(describing: harnessGroups), chosen?.id ?? "", currentGroup?.id ?? "", currentEffort ?? "",
                       String(describing: choices), "\(canChangeEffort)", mismatch?.requested ?? "", mismatch?.running ?? "",
+                      "\(session.persistent == true)\(session.parentId != nil)\(session.confidential == true)\(session.capabilities?.model == true)\(session.capabilities?.providerSwitch == true)",
                       String(describing: choices.map(offered)), String(describing: harnessGroups.flatMap(\.models).map { targetProfile($0)?.id ?? "" })]
                 .joined(separator: "\u{1E}"),
             sheetBuilder: .init {
@@ -184,7 +192,8 @@ struct LAAWorkSessionControls: View {
                     notices: notices,
                     lock: modelLock,
                     handsOver: true,
-                    disabled: { !$0.available || $0.id == chosen?.id || targetProfile($0) == nil },
+                    disabled: { !$0.available || $0.id == chosen?.id || targetProfile($0) == nil || switchDisabledReason(for: $0) != nil },
+                    disabledReason: { switchDisabledReason(for: $0) },
                     pick: { _, model in changeModel(model) }
                 )
             }
@@ -223,8 +232,64 @@ struct LAAWorkSessionControls: View {
         return model.profiles.first
     }
 
+    private func switchDisabledReason(for model: LAAWorkModelSelection.Model) -> String? {
+        Self.switchDisabledReason(
+            for: model,
+            observedProvider: session.observed?.provider,
+            canChangeModel: session.capabilities?.model == true,
+            canSwitchProvider: session.capabilities?.providerSwitch == true,
+            persistent: session.persistent == true,
+            isChild: session.parentId != nil,
+            confidential: session.confidential == true
+        )
+    }
+
+    static func switchDisabledReason(
+        for model: LAAWorkModelSelection.Model,
+        observedProvider: String?,
+        canChangeModel: Bool,
+        canSwitchProvider: Bool,
+        persistent: Bool,
+        isChild: Bool,
+        confidential: Bool
+    ) -> String? {
+        if !model.available {
+            return model.profiles.compactMap(\.unavailableReason).first ?? "現在利用できません。"
+        }
+        if persistent {
+            return "Persistent Sessionではモデルを変更できません。"
+        }
+        let sameProvider = model.provider == observedProvider
+        if sameProvider && !canChangeModel {
+            return "このセッションでは同一提供元のモデル変更に対応していません。"
+        }
+        if !sameProvider && !canSwitchProvider {
+            return "このセッションでは提供元の途中切替に対応していません。"
+        }
+        let cleanProvider = model.provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleanModel = model.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if cleanProvider == "opencode-free" || cleanProvider == "pi-openrouter" {
+            return "非機密worker専用のためセッションでは使用できません。"
+        }
+        if cleanProvider == "pi-opencode-go" && cleanModel == "deepseek-v4.1-flash" {
+            return "親セッションでは使用できません（Chat・非機密worker専用）。"
+        }
+        let isRestrictedOwnerManual = cleanProvider == "pi-refuseless"
+            || (cleanProvider == "pi-opencode-go" && (cleanModel == "deepseek-v4.1-flash-fast" || cleanModel == "muse-ember-1.1"))
+        if isRestrictedOwnerManual && isChild {
+            return "子セッションでは使用できません（オーナー手動の親セッション・非機密専用）。"
+        }
+        if isRestrictedOwnerManual && confidential {
+            return "機密セッションでは使用できません（非機密データ専用）。"
+        }
+        if confidential && model.nonConfidential {
+            return "機密セッションでは使用できません（非機密データ専用）。"
+        }
+        return nil
+    }
+
     private func changeModel(_ model: LAAWorkModelSelection.Model) {
-        guard canChangeModel, let target = targetProfile(model) else { return }
+        guard canChangeModel, switchDisabledReason(for: model) == nil, let target = targetProfile(model) else { return }
         changingWhat = .model
         changing = true
         notice = nil
