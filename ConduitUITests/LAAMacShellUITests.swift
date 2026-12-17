@@ -63,6 +63,26 @@ final class LAAMacShellUITests: XCTestCase {
                       "⌘3 did not open Today")
     }
 
+    func testQuickSearchOpensMatchedDriveFileInDesktopDetail() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-laa-mac-section", "chats", "-LAA_UI_TEST_ISOLATED_BRIDGE",
+                                "-laa-search-fixture", "drive-file", "-laa-assets-fixture", "normal",
+                                "-LAA_UI_TEST_DRIVE_NO_SPEECH"]
+        app.launchInLab()
+        defer { app.terminate() }
+
+        let result = app.buttons["unifiedSearch.result.drive:fixture"]
+        XCTAssertTrue(result.waitForExistence(timeout: 30))
+        result.click()
+
+        // Only the resolved metadata uses the item ID as the filename. The
+        // search row and the Drive root both show the friendly name instead.
+        XCTAssertTrue(app.buttons["laa.drive.open"].waitForExistence(timeout: 15))
+        let filename = app.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@",
+                                                           "ultra_doc_2", "ultra_doc_2")).firstMatch
+        XCTAssertTrue(filename.waitForExistence(timeout: 5))
+    }
+
     func testFitWindowChangesFrameAndCanRestoreIt() {
         let app = XCUIApplication()
         app.launchEnvironment["LAA_UI_TEST_APPEARANCE_SCHEME"] = "Light"

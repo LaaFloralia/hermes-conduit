@@ -210,14 +210,7 @@ struct LAAMacShell: View {
             .onChange(of: searchRouter.pendingTab, initial: true) { _, tab in
                 guard let tab else { return }
                 searchRouter.pendingTab = nil
-                if tab == .brain {
-                    LAANotesHandoff.open(LAANotesHandoff.rootURL) { showNotesUnavailable = true }
-                    appState.requestSettingsDismissal()
-                    return
-                }
-                if tab == .source, let url = URL(string: "laa://assets") { workLinkRequest.open(url) }
-                let target = (tab == .source ? LAAMacSection.studio : LAAMacSection.allCases.first { $0.tab == tab } ?? .chats)
-                storedSection = target.rawValue
+                selectSearchTab(tab)
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingBrainPath, initial: true) { _, path in
@@ -249,15 +242,7 @@ struct LAAMacShell: View {
                 appState.requestSettingsDismissal()
             }
             .sheet(isPresented: $searchRouter.isPresented) {
-                LAAUnifiedSearchView(onSelectTab: { tab in
-                    if tab == .brain {
-                        LAANotesHandoff.open(LAANotesHandoff.rootURL) { showNotesUnavailable = true }
-                        return
-                    }
-                    if tab == .source, let url = URL(string: "laa://assets") { workLinkRequest.open(url) }
-                    let target = (tab == .source ? LAAMacSection.studio : LAAMacSection.allCases.first { $0.tab == tab } ?? .chats)
-                    storedSection = target.rawValue
-                })
+                LAAUnifiedSearchView(onSelectTab: selectSearchTab)
                 .environmentObject(appState)
                 .environmentObject(bridge)
                 .laaSheetSize(.page)
@@ -321,6 +306,17 @@ struct LAAMacShell: View {
                 #endif
             }
             .onDisappear { appState.showSidebar = false }
+    }
+
+    private func selectSearchTab(_ tab: LAATab) {
+        if tab == .brain {
+            LAANotesHandoff.open(LAANotesHandoff.rootURL) { showNotesUnavailable = true }
+            return
+        }
+        // The router already published the exact Drive link. The sheet and
+        // pendingTab can both fire; reopening the root invalidates that lookup.
+        let target = tab == .source ? LAAMacSection.studio : LAAMacSection.allCases.first { $0.tab == tab } ?? .chats
+        storedSection = target.rawValue
     }
 
     private var split: some View {

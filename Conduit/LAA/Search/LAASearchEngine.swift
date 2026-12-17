@@ -160,7 +160,7 @@ import Foundation
         case "empty": state = .empty
         case "typing": query = "検"; state = .typing
         case "results": query = "検索"; groups = Self.fixtureGroups; state = .results
-        #if os(iOS) && targetEnvironment(simulator) && !targetEnvironment(macCatalyst)
+        #if os(iOS) && (targetEnvironment(simulator) || targetEnvironment(macCatalyst))
         case "drive-file" where arguments.contains("-LAA_UI_TEST_ISOLATED_BRIDGE"):
             query = "Sample"
             let file = LAASearchResultItem(
