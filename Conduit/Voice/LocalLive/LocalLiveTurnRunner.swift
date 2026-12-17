@@ -19,7 +19,12 @@
 //  being spoken: Hermes' reply still lands in the chat.
 //
 //  A reply that is only a silence marker (NO_REPLY, [SILENT]) is never
-//  said: the call stays quiet instead of reading the token out.
+//  said: the call stays quiet instead of reading the token out. Nor is a
+//  Hermes notice for a turn that ended without an answer ("⚠️ No reply:
+//  …", "Operation interrupted…"), which Hermes sends as the reply's text:
+//  the call follows the turn Hermes queued for the user's last correction,
+//  or says in its own words that the reply stopped and the user can ask it
+//  to go on, instead of reading English machinery out in a staff voice.
 //
 //  What the reply writes to be seen (a table, code, links) isn't spoken:
 //  unless Hermes showed it with `conduit_show`, it goes on the call's
@@ -165,6 +170,9 @@ final class LocalLiveTurnRunner {
     private var heldSilence = ""
     /// The open turn's reply was said: nothing more is held back.
     private var releasedSilence = false
+    /// The open turn's reply turned out to be a Hermes notice: none of it is
+    /// said.
+    private var suppressingNotice = false
     /// The open turn's words, with what's to be seen kept out.
     private var splitter = SpokenVisualSplitter()
     /// Hermes showed something with `conduit_show` while answering the
@@ -253,6 +261,7 @@ final class LocalLiveTurnRunner {
         if let active = reply, !active.waitsForStart, !active.correcting,
            let interrupt = backend.interrupt {
             reply = nil
+            resetSilenceHold()
             graceTask?.cancel()
             graceTask = nil
             bargeInInterruptTask?.cancel()
@@ -392,7 +401,22 @@ final class LocalLiveTurnRunner {
             sentToken = following.token
             // Only speak the progress cue when a real slow tool runs (avoid premature
             // "確認しています。" cut-ins during ordinary conversational turns).
-            switch try await backend.submit(chat, words) {
+            let submission: Submission
+            do {
+                submission = try await backend.submit(chat, words)
+            } catch is VoiceThreadBusyError {
+                // A turn got to the chat between the read and the send (the
+                // composer's own check found one running): the words wait
+                // for it as the chat's next turn, as when the read saw it,
+                // rather than the call telling the user to try again later.
+                guard let queue = backend.queue, reply?.token == following.token,
+                      generation == self.generation else { throw VoiceThreadBusyError() }
+                reply?.waitsForStart = true
+                let outcome = try await queue(chat, words)
+                settleWaiting(outcome, for: following.token, ownAhead: false, turnID: turnID, generation: generation)
+                return
+            }
+            switch submission {
             case .started(let runtimeID):
                 if reply?.token == following.token, !runtimeID.isEmpty { reply?.runtimeID = runtimeID }
             case .queued(let runtimeID):
@@ -581,6 +605,7 @@ final class LocalLiveTurnRunner {
                     // answers the queued words.
                     guard id == current.runtimeID, !current.correcting,
                           !VoiceBackgroundJobSupervisor.isInterruptionNotice(content),
+                          Self.hermesNotice(content) == nil,
                           let turn, !turn.spoke, let content else { return }
                     speak(content)
                     return
@@ -634,6 +659,19 @@ final class LocalLiveTurnRunner {
             }
             if current.skipsCompletions > 0 {
                 reply?.skipsCompletions -= 1
+                return
+            }
+            if let notice = Self.hermesNotice(content) ?? (suppressingNotice ? .stopped : nil) {
+                // Hermes' account of a turn that ended without an answer,
+                // sent as the reply: never read out.
+                if notice == .correctionQueued || current.correctionsThisStep > 0 {
+                    // The user's last words run as Hermes' next turn: the
+                    // call follows it, as after a failed corrected reply.
+                    awaitFollowUp(current.token)
+                    return
+                }
+                reply = nil
+                if let turn { say(Self.stoppedLine, to: turn.id, generation: generation) }
                 return
             }
             reply = nil
@@ -721,12 +759,20 @@ final class LocalLiveTurnRunner {
         guard turn != nil, !text.isEmpty else { return }
         cancelProgress()
         turn?.spoke = true
+        guard !suppressingNotice else { return }
         guard !releasedSilence else {
             feedSpoken(text)
             return
         }
         heldSilence += text
-        guard !Self.couldBeSilenceMarker(heldSilence) else { return }
+        if Self.hermesNotice(heldSilence) != nil {
+            // A notice streamed as the reply: nothing of it is said, and its
+            // end says the call's own line instead.
+            suppressingNotice = true
+            heldSilence = ""
+            return
+        }
+        guard !Self.couldBeSilenceMarker(heldSilence), !Self.couldBeNoticePrefix(heldSilence) else { return }
         releasedSilence = true
         let held = heldSilence
         heldSilence = ""
@@ -747,14 +793,16 @@ final class LocalLiveTurnRunner {
     /// after all ("NO." is an answer), dropped when it was the marker.
     private func settleHeldSilence() {
         let held = heldSilence
+        let suppressed = suppressingNotice
         resetSilenceHold()
-        guard !held.isEmpty, !Self.isSilenceMarker(held) else { return }
+        guard !suppressed, !held.isEmpty, !Self.isSilenceMarker(held) else { return }
         feedSpoken(held)
     }
 
     private func resetSilenceHold() {
         heldSilence = ""
         releasedSilence = false
+        suppressingNotice = false
     }
 
     /// A line of the call's own instead of Hermes' reply.
@@ -847,6 +895,53 @@ final class LocalLiveTurnRunner {
         return rest.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // MARK: Hermes notices
+
+    /// A Hermes notice sent as a reply's text when its turn ended without
+    /// an answer (agent/turn_explainers.py, the gateway's interrupt text).
+    enum HermesNotice: Equatable {
+        /// Corrections cancelled every attempt; the last one runs as the
+        /// chat's next turn (`redirect_restart_limit_exceeded`).
+        case correctionQueued
+        /// Any other ending without an answer (a tool result left pending,
+        /// retries spent, an interrupted request).
+        case stopped
+    }
+
+    /// How a notice starts, in the locales a LAA profile runs in: Hermes'
+    /// `explainer.no_reply_prefix` (with and without its sign) and the
+    /// interrupt text of a request cut off mid-call.
+    static let hermesNoticePrefixes: [String] = [
+        // laa-design:allow emoji upstream-hermes-notice-matcher (matches upstream Hermes warning text; never drawn as app UI)
+        "\u{26A0}\u{FE0F} No reply:", "\u{26A0} No reply:", "No reply:",
+        // laa-design:allow emoji upstream-hermes-notice-matcher (matches upstream Hermes warning text; never drawn as app UI)
+        "\u{26A0}\u{FE0F} 応答なし:", "\u{26A0} 応答なし:", "応答なし:", "\u{26A0}\u{FE0F} 応答なし：", "応答なし：",
+        "Operation interrupted",
+    ]
+
+    /// Words in a notice that say the user's last correction runs as the
+    /// next turn.
+    private static let correctionQueuedMarkers = [
+        "correction is queued as the next message",
+        "修正指示は次のメッセージとしてキューに入っています",
+    ]
+
+    /// The notice `text` is, or nil when it's a reply of the model's own.
+    static func hermesNotice(_ text: String?) -> HermesNotice? {
+        guard let text else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard hermesNoticePrefixes.contains(where: { trimmed.hasPrefix($0) }) else { return nil }
+        return correctionQueuedMarkers.contains(where: { trimmed.contains($0) }) ? .correctionQueued : .stopped
+    }
+
+    /// Whether `text`, so far, could still become a notice ("⚠️ No" on the
+    /// way to "⚠️ No reply:").
+    static func couldBeNoticePrefix(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return hermesNoticePrefixes.contains { $0.hasPrefix(trimmed) }
+    }
+
     // MARK: Lines
 
     // Spoken to the user by their speech server. A Hortensia staff call
@@ -894,6 +989,16 @@ final class LocalLiveTurnRunner {
         return "今はうまく受け取れませんでした。もう一度お話しください。"
         #else
         return AppLocalization.string("Hermes couldn't take that just now.")
+        #endif
+    }
+
+    /// Said instead of a Hermes notice that the reply stopped without an
+    /// answer: the call goes on, and the user can ask for the rest.
+    static var stoppedLine: String {
+        #if LAA_BUILD
+        return "途中で止まってしまいました。「続けて」と言っていただければ、続きから進めます。"
+        #else
+        return errorLine
         #endif
     }
 

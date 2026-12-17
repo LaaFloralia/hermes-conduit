@@ -646,6 +646,8 @@ private final class LocalLiveTurnScript {
     /// Whether the chat can hold words for its next turn (Hermes' Queue).
     var canQueue = true
     var queueResult: LocalLiveTurnRunner.Queued = .queued
+    /// Thrown by the next send instead of starting a turn.
+    var submitError: Error?
     /// Runs while a correction is on its way to Hermes.
     var duringRedirect: (() -> Void)?
     /// Runs while words are on their way to wait in the chat.
@@ -669,6 +671,10 @@ private final class LocalLiveTurnScript {
             },
             submit: { [unowned self] _, text in
                 self.submitted.append(text)
+                if let error = self.submitError {
+                    self.submitError = nil
+                    throw error
+                }
                 return self.submission
             },
             redirect: { [unowned self] _, text in
@@ -1256,6 +1262,99 @@ extension VoiceConversationControllerTests {
         await localLiveSettle(until: { !script.done.isEmpty })
         XCTAssertEqual(script.spoken, ["t2:\(LocalLiveTurnRunner.errorLine)"])
         XCTAssertFalse(runner.isFollowingReply)
+    }
+
+    func testLocalLiveTurnNeverSaysAHermesNoticeAndSaysItStopped() async {
+        // req_e2b42cd39a7a: Hermes ends a turn left on a pending tool result
+        // with an English notice as the reply's text, status complete. The
+        // staff voice read it out ("No reply: …" in English) and the call
+        // sounded cut off.
+        // laa-design:allow emoji upstream-hermes-notice-test-fixture (mirrors upstream Hermes notice payload)
+        let notice = "⚠️ No reply: the turn stopped while a tool result was still pending and the model produced no follow-up text. Send `continue` to let it summarize."
+        let script = LocalLiveTurnScript()
+        let runner = script.makeRunner()
+        runner.start(turnID: "t1", text: "Check the requests")
+        await localLiveSettle(until: { !script.submitted.isEmpty })
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m1", content: notice, reasoning: nil))
+        XCTAssertEqual(script.spoken, ["t1:\(LocalLiveTurnRunner.stoppedLine)"])
+        XCTAssertEqual(script.done, ["t1"])
+        XCTAssertFalse(runner.isFollowingReply)
+
+        // Streamed as deltas, in Japanese: none of it is said either.
+        runner.start(turnID: "t2", text: "続けて")
+        await localLiveSettle(until: { script.submitted.count == 2 })
+        // laa-design:allow emoji upstream-hermes-notice-test-fixture (mirrors upstream Hermes notice payload)
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "⚠️ 応答"))
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "なし: 応答を受信する前に、リクエストが呼び出し中に中断されました。"))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m2", content: nil, reasoning: nil))
+        XCTAssertEqual(script.spoken, ["t1:\(LocalLiveTurnRunner.stoppedLine)", "t2:\(LocalLiveTurnRunner.stoppedLine)"])
+
+        // An answer that only starts like one is said whole.
+        runner.start(turnID: "t3", text: "Is it done?")
+        await localLiveSettle(until: { script.submitted.count == 3 })
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "No"))
+        runner.observe(.messageDelta(sessionId: "rt-1", text: ", not yet."))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m3", content: "No, not yet.", reasoning: nil))
+        XCTAssertEqual(script.spoken.last, "t3:No, not yet.")
+        XCTAssertEqual(script.done, ["t1", "t2", "t3"])
+    }
+
+    func testLocalLiveTurnFollowsTheCorrectionHermesQueuedAfterItsRestartLimitNotice() async {
+        // Corrections cancelled every attempt: Hermes ends the turn with a
+        // notice (status complete) and runs the last correction as its next
+        // turn. The call follows that turn instead of reading the notice.
+        // laa-design:allow emoji upstream-hermes-notice-test-fixture (mirrors upstream Hermes notice payload)
+        let notice = "⚠️ No reply: the request was cancelled by a new correction on every attempt, so the turn stopped instead of retrying forever. Your last correction is queued as the next message."
+        XCTAssertEqual(LocalLiveTurnRunner.hermesNotice(notice), .correctionQueued)
+        // laa-design:allow emoji upstream-hermes-notice-test-fixture (mirrors upstream Hermes notice payload)
+        XCTAssertEqual(LocalLiveTurnRunner.hermesNotice("⚠️ 応答なし: 毎回の試行が新しい修正指示によってキャンセルされたため、無限に再試行せずにターンを停止しました。最後の修正指示は次のメッセージとしてキューに入っています。"), .correctionQueued)
+        // laa-design:allow emoji upstream-hermes-notice-test-fixture (mirrors upstream Hermes notice payload)
+        XCTAssertNil(LocalLiveTurnRunner.hermesNotice("⚠️ 注意: 期限は明日です。"))
+        XCTAssertNil(LocalLiveTurnRunner.hermesNotice("No reply needed from you."))
+        let script = LocalLiveTurnScript()
+        script.followUpGrace = .seconds(3_600)
+        let runner = script.makeRunner()
+        runner.start(turnID: "t1", text: "Check the requests")
+        await localLiveSettle(until: { !script.submitted.isEmpty })
+        runner.start(turnID: "t2", text: "the seven of them")
+        await localLiveSettle(until: { script.redirected.count == 1 && !runner.isCorrecting })
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m1", content: notice, reasoning: nil))
+        XCTAssertEqual(script.spoken, [], "the notice is never said")
+        XCTAssertTrue(runner.isWaitingForTurn)
+        runner.observe(.messageStart(sessionId: "rt-1"))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m2", content: "Seven: one running.", reasoning: nil))
+        XCTAssertEqual(script.spoken, ["t2:Seven: one running."])
+        XCTAssertEqual(script.done, ["t2"])
+    }
+
+    func testLocalLiveTurnWaitsWhenATurnGetsToTheChatBetweenTheReadAndTheSend() async {
+        // req_e2b42cd39a7a: the chat read idle, but the composer's own check
+        // found a turn running at the send. The call told the user the chat
+        // was busy and to try again later; the words wait for it instead.
+        let script = LocalLiveTurnScript()
+        script.submitError = VoiceThreadBusyError()
+        let runner = script.makeRunner()
+        runner.start(turnID: "t1", text: "What's next?")
+        await localLiveSettle(until: { !script.queued.isEmpty })
+        XCTAssertEqual(script.submitted, ["What's next?"])
+        XCTAssertEqual(script.queued, ["What's next?"])
+        XCTAssertEqual(script.spoken, ["t1:\(LocalLiveTurnRunner.queuedLine)\n"])
+        XCTAssertTrue(runner.isWaitingForTurn)
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m0", content: "Typed reply", reasoning: nil))
+        runner.observe(.messageStart(sessionId: "rt-1"))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m1", content: "The review.", reasoning: nil))
+        XCTAssertEqual(script.spoken.last, "t1:The review.")
+        XCTAssertEqual(script.done, ["t1"])
+
+        // Where words can't wait in the chat, the call still says it's busy.
+        let plain = LocalLiveTurnScript()
+        plain.canQueue = false
+        plain.submitError = VoiceThreadBusyError()
+        let other = plain.makeRunner()
+        other.start(turnID: "t1", text: "Hi")
+        await localLiveSettle(until: { !plain.done.isEmpty })
+        XCTAssertEqual(plain.spoken, ["t1:\(LocalLiveTurnRunner.busyLine)"])
+        XCTAssertFalse(other.isFollowingReply)
     }
 
     func testLocalLiveTurnNeverSaysASilenceMarker() async {

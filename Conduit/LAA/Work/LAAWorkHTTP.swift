@@ -82,6 +82,10 @@ enum LAAWorkHTTP {
         case "session_running": return "実行中または判断待ちのセッションがあります。止めてからアーカイブしてください。"
         case "session_pinned": return "ピン留め中のセッションはそのままアーカイブできません。ピン留めを解除してアーカイブしてください。"
         case "message_limit_reached": return "このセッションは追加指示の上限に達しました。"
+        // The Bridge's own limits (images at most 4 MiB in all, a body at
+        // most 6 MiB): the app sends pictures well within them, so this is
+        // a long text or an older app's picture.
+        case "payload_too_large": return "送信内容が大きすぎます（画像は合計4MBまで）。画像の枚数か文章を減らしてください。"
         case "message_id_conflict": return "送信IDが別の内容と衝突しました。ログと送信状況を確認してください。"
         case "model_effort_mismatch": return "要求したモデル・推論設定と実際の状態が一致しません。実行状況を確認してください。"
         case "session_not_stopped": return "停止を確認できていないため再開できません。"

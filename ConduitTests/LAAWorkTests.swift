@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import ImageIO
 import LAAKit
 import SwiftUI
 import XCTest
@@ -1494,6 +1495,52 @@ final class LAAWorkTests: XCTestCase {
             sessions: sessions, projects: projects, query: "Needle", projectOrder: false)
         XCTAssertEqual(searched.allOrdered.map(\.id), ["root_idle", "child_running", "grandchild_hit"])
         XCTAssertEqual(searched.depthsByID["grandchild_hit"], 2)
+    }
+
+    /// A picked file's bytes as Photos hands them over: encoded at `pixels`, with an EXIF orientation.
+    private func encodedPicture(pixels: CGSize, orientation: Int = 1, type: CFString = "public.jpeg" as CFString) throws -> Data {
+        let picture = busyPicture(pixels: pixels, tile: 4, scale: 1)
+        let cgImage = try XCTUnwrap(picture.cgImage)
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data, type, 1, nil))
+        CGImageDestinationAddImage(destination, cgImage, [
+            kCGImagePropertyOrientation: orientation,
+            kCGImageDestinationLossyCompressionQuality: 0.95,
+        ] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    func testWorkPicturesFromPickedBytesFitTheUploadAndKeepTheirOrientation() throws {
+        // req_4eeb67a53042: a picked photo or screenshot goes up decoded straight to the upload
+        // size (never a full-size bitmap), within 900 000 bytes and 1600 px, upright.
+        let large = try encodedPicture(pixels: CGSize(width: 4032, height: 3024))
+        XCTAssertGreaterThan(large.count, LAAWorkImageAttachment.maxBytes, "the fixture is larger than one upload")
+        let jpegLarge = try LAAWorkImageAttachment.jpeg(fromData: large).get()
+        XCTAssertLessThanOrEqual(jpegLarge.count, LAAWorkImageAttachment.maxBytes)
+        let sent = try XCTUnwrap(UIImage(data: jpegLarge))
+        XCTAssertEqual(sent.size.width * sent.scale, 1600)
+        XCTAssertEqual(sent.size.height * sent.scale, 1200)
+
+        let screenshot = try encodedPicture(pixels: CGSize(width: 1320, height: 2868), type: "public.png" as CFString)
+        let shot = try XCTUnwrap(UIImage(data: LAAWorkImageAttachment.jpeg(fromData: screenshot).get()))
+        XCTAssertEqual(max(shot.size.width, shot.size.height) * shot.scale, 1600)
+
+        // EXIF orientation 6 (taken in portrait): the upload is upright, 200 × 400.
+        let rotated = try encodedPicture(pixels: CGSize(width: 400, height: 200), orientation: 6)
+        let upright = try XCTUnwrap(UIImage(data: LAAWorkImageAttachment.jpeg(fromData: rotated).get()))
+        XCTAssertEqual(upright.size.width * upright.scale, 200)
+        XCTAssertEqual(upright.size.height * upright.scale, 400)
+
+        // Bytes that aren't a picture say so, instead of a request to shrink it.
+        XCTAssertEqual(LAAWorkImageAttachment.jpeg(fromData: Data("not a picture".utf8)), .failure(.unreadable))
+        XCTAssertFalse(LAAWorkImageAttachment.message(.unreadable).contains("小さく"))
+        XCTAssertFalse(LAAWorkImageAttachment.message(.tooLarge).contains("小さくして"))
+        // Bridge payload_too_large maps to explicit 4 MB guidance.
+        let tooLargeErr = LAABridgeHTTPError(status: 413, code: "payload_too_large", message: "too large", retryable: false, details: nil)
+        XCTAssertTrue(LAAWorkHTTP.message(tooLargeErr).contains("4MB"))
+        // Four fit the Bridge's 4 MiB image budget.
+        XCTAssertLessThanOrEqual(LAAWorkImageAttachment.maxPictures * LAAWorkImageAttachment.maxBytes, 4 * 1024 * 1024)
     }
 }
 #endif
