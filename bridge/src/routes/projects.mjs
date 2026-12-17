@@ -37,6 +37,7 @@ import { projectRefItem } from '../refs/items.mjs';
 import { conditionalJson } from './etag.mjs';
 
 import { APPROVAL_FIELDS, assertOwnerApprovalUnlocked, changeRequirement, isOpenRequirement, isOwnerApprovalBlocked, isVerifier, mergeAcceptanceUpdates, parseProgressNote, projectRequirements, REQUIREMENT_ID, sequenceStateFor, summarizeSequenceStates, validVerificationNote } from './project-requirements.mjs';
+import { parseSpecificationBody, summarizeProjectSpecification, synthesizeProjectSpecification } from './project-specification.mjs';
 import { dotsStatusOf, normalizeDotsUsage, summarizeDotsStatuses } from '../dots-usage.mjs';
 import { monetAuthorizer } from './monet.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
@@ -263,6 +264,7 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
     return {
       ...view(project, allProjects),
       instructions: project.instructions ?? null,
+      specification: synthesizeProjectSpecification(project, { includeMarkdown: false }),
       requirementDenominatorLog: project.requirementDenominatorLog ?? [],
       requirements: projectRequirements(project).map(({ evidence, ...row }) => {
         const sequenceState = sequenceStateFor(row, allProjects);
@@ -275,6 +277,24 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       }),
       files: (project.files ?? []).map(({ id, name, size, mimeType, sha256, createdAt }) => ({ id, name, size, mimeType, sha256, createdAt })),
     };
+  }
+
+  function specification({ params, req }) {
+    const project = requireProject(params[0]);
+    const data = decorate({
+      id: project.id,
+      name: displayed(project).name,
+      version: project.version,
+      etag: etagFor(project.version),
+      specification: synthesizeProjectSpecification(project, { includeMarkdown: true }),
+    });
+    const fingerprint = createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 24);
+    const etag = `W/"${project.version}-${fingerprint}"`;
+    const match = req?.headers?.['if-none-match'];
+    if (typeof match === 'string' && match.split(',').some((tag) => tag.trim() === '*' || tag.trim().replace(/^W\//, '') === etag.slice(2))) {
+      return { status: 304, headers: { etag } };
+    }
+    return { status: 200, data, headers: { etag } };
   }
 
   function mismatch(project) {
@@ -349,6 +369,8 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
     let nameSource;
     let instructions;
     let instructionHash;
+    let specificationBody;
+    let specificationHash;
     let defaultProfile;
     let progressNote;
     try {
@@ -359,6 +381,8 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       rejectInstructionRef(body);
       instructions = parseInstructions(body.instructions);
       instructionHash = instructions === null ? null : hashBody(instructions);
+      specificationBody = parseSpecificationBody(body.specification);
+      specificationHash = specificationBody === null ? null : hashBody(specificationBody);
       defaultProfile = parseDefaultProfile(body.defaultProfile);
       progressNote = parseProgressNote(body.progressNote ?? null);
     } catch (error) {
@@ -391,6 +415,12 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
         instructionHistory: instructionHash === null
           ? []
           : [{ version: 1, hash: instructionHash, body: instructions, updatedAt: iso }],
+        ...(specificationBody !== null ? {
+          specification: specificationBody,
+          specificationHash,
+          specificationVersion: 1,
+          specificationUpdatedAt: iso,
+        } : {}),
         version: 1,
         createdAt: iso,
         updatedAt: iso,
@@ -414,6 +444,9 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
     let refCleared;
     let instructionsChanged;
     let nextHash;
+    let nextSpecification;
+    let specificationChanged;
+    let nextSpecHash;
     let archivedChanged;
     let nextArchivedAt;
     let nextDefaultProfile;
@@ -427,8 +460,8 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       iso = new Date(now()).toISOString();
 
       const requested = body.name !== undefined || body.nameSource !== undefined
-        || body.instructionRef !== undefined || body.instructions !== undefined || body.archived !== undefined
-        || body.defaultProfile !== undefined || body.progressNote !== undefined;
+        || body.instructionRef !== undefined || body.instructions !== undefined || body.specification !== undefined
+        || body.archived !== undefined || body.defaultProfile !== undefined || body.progressNote !== undefined;
       if (!requested) throw badRequest('payload_invalid', 'no supported change was requested');
 
       name = body.name === undefined ? undefined : parseName(body.name, { required: true });
@@ -457,6 +490,13 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       nextHash = instructionsChanged
         ? (nextInstructions === null ? null : hashBody(nextInstructions))
         : (current.instructionHash ?? null);
+      nextSpecification = body.specification === undefined
+        ? (current.specification ?? null)
+        : parseSpecificationBody(body.specification);
+      specificationChanged = nextSpecification !== (current.specification ?? null);
+      nextSpecHash = specificationChanged
+        ? (nextSpecification === null ? null : hashBody(nextSpecification))
+        : (current.specificationHash ?? null);
       const identityChanged = name !== undefined && name !== current.name;
 
       // A PATCH that names fields identical to the stored state is accepted as a
@@ -471,7 +511,7 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       }
       nextProgressNote = body.progressNote === undefined ? current.progressNote ?? null : parseProgressNote(body.progressNote);
       nextDefaultProfile = body.defaultProfile === undefined ? (current.defaultProfile ?? null) : parseDefaultProfile(body.defaultProfile);
-      changed = identityChanged || instructionsChanged || refCleared || archivedChanged
+      changed = identityChanged || instructionsChanged || specificationChanged || refCleared || archivedChanged
         || nextDefaultProfile !== (current.defaultProfile ?? null) || nextProgressNote !== (current.progressNote ?? null);
     } catch (error) {
       throw markBeforeWrite(error);
@@ -504,6 +544,12 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
               updatedAt: iso,
             },
           ].slice(-INSTRUCTION_HISTORY_LIMIT);
+        }
+        if (specificationChanged) {
+          record.specification = nextSpecification;
+          record.specificationVersion = (record.specificationVersion ?? 0) + 1;
+          record.specificationHash = nextSpecHash;
+          record.specificationUpdatedAt = iso;
         }
         record.version += 1;
         record.updatedAt = iso;
@@ -1190,8 +1236,15 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       handler: removeFile,
       releaseOnError: releasesReservation,
     },
-    { method: 'POST', path: '/v1/projects', auth: true, scope: 'sessions:write', idempotent: true, handler: create, releaseOnError: releasesReservation },
+    { method: 'POST', path: '/v1/projects', auth: true, scope: 'sessions:write', idempotent: true, bodyLimit: 128 * 1024, handler: create, releaseOnError: releasesReservation },
     { method: 'GET', pattern: /^\/v1\/projects\/(prj_[0-9a-f]{12})$/, auth: true, scope: 'sessions:read', handler: get },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/projects\/(prj_[0-9a-f]{12})\/specification$/,
+      auth: true,
+      scope: 'sessions:read',
+      handler: specification,
+    },
     {
       method: 'GET',
       pattern: /^\/v1\/projects\/(prj_[0-9a-f]{12})\/instructions\/versions$/,
@@ -1199,7 +1252,7 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       scope: 'sessions:read',
       handler: versions,
     },
-    { method: 'PATCH', pattern: /^\/v1\/projects\/(prj_[0-9a-f]{12})$/, auth: true, scope: 'sessions:write', idempotent: true, handler: patch, releaseOnError: releasesReservation },
+    { method: 'PATCH', pattern: /^\/v1\/projects\/(prj_[0-9a-f]{12})$/, auth: true, scope: 'sessions:write', idempotent: true, bodyLimit: 128 * 1024, handler: patch, releaseOnError: releasesReservation },
   ];
 }
 
@@ -1221,9 +1274,11 @@ function view(project, allProjects = null) {
   const dotsSummary = summarizeDotsStatuses(requirements.filter(isOpenRequirement));
   const seqProjects = allProjects ?? [project];
   const sequenceSummary = summarizeSequenceStates(requirements, seqProjects);
+  const specificationSummary = summarizeProjectSpecification(project);
   return {
     progressNote: project.progressNote ?? null,
     requirementSummary: { completed, total, rate: total ? completed / total : null },
+    specificationSummary,
     dotsSummary,
     ...(sequenceSummary.queued > 0 || sequenceSummary.groups.length > 0 ? { sequenceSummary } : {}),
     id: project.id,

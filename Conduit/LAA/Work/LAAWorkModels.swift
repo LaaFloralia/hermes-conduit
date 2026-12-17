@@ -256,6 +256,8 @@ struct LAAWorkProject: Codable, Identifiable, Hashable {
     /// as a project without requirements, and the detail says what is missing.
     let requirementSummary: LAAWorkRequirementSummary?
     var requirementDenominatorLog: [LAAWorkDenominatorChange]? = nil
+    let specificationSummary: LAAWorkProjectSpecificationSummary?
+    let specification: LAAWorkProjectSpecification?
     let progressNote: String?
     /// The detail's requirements and sessions; nil when the Bridge predates them.
     let requirements: [LAAWorkRequirement]?
@@ -273,7 +275,7 @@ struct LAAWorkProject: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case id, name, nameSource, defaultProfile, instructionRef, instructionHash, instructionVersion
         case instructions, instructionError, version, etag, updatedAt, archivedAt, fileCount, files, ref
-        case requirementSummary, requirementDenominatorLog, progressNote, requirements, sessions, sessionCounts, nextSessionsCursor
+        case requirementSummary, requirementDenominatorLog, specificationSummary, specification, progressNote, requirements, sessions, sessionCounts, nextSessionsCursor
     }
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
@@ -300,6 +302,8 @@ struct LAAWorkProject: Codable, Identifiable, Hashable {
         // cannot read is left out rather than failing the list.
         requirementSummary = try? box.decodeIfPresent(LAAWorkRequirementSummary.self, forKey: .requirementSummary)
         requirementDenominatorLog = ((try? box.decodeIfPresent(LAAWorkLossyList<LAAWorkDenominatorChange>.self, forKey: .requirementDenominatorLog)) ?? nil)?.items
+        specificationSummary = try? box.decodeIfPresent(LAAWorkProjectSpecificationSummary.self, forKey: .specificationSummary)
+        specification = try? box.decodeIfPresent(LAAWorkProjectSpecification.self, forKey: .specification)
         let note = (try? box.decodeIfPresent(String.self, forKey: .progressNote)) ?? nil
         progressNote = note.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         requirements = ((try? box.decodeIfPresent(LAAWorkLossyList<LAAWorkRequirement>.self, forKey: .requirements)) ?? nil)?.items
@@ -334,6 +338,8 @@ struct LAAWorkProject: Codable, Identifiable, Hashable {
         try box.encodeIfPresent(ref, forKey: .ref)
         try box.encodeIfPresent(requirementSummary, forKey: .requirementSummary)
         try box.encodeIfPresent(requirementDenominatorLog, forKey: .requirementDenominatorLog)
+        try box.encodeIfPresent(specificationSummary, forKey: .specificationSummary)
+        try box.encodeIfPresent(specification, forKey: .specification)
         try box.encodeIfPresent(progressNote, forKey: .progressNote)
         try box.encodeIfPresent(requirements, forKey: .requirements)
         try box.encodeIfPresent(sessions, forKey: .sessions)
@@ -345,7 +351,10 @@ struct LAAWorkProject: Codable, Identifiable, Hashable {
     /// and tests). The Bridge's own answer goes through the decoder above.
     init(id: String, name: String, ref: String? = nil, etag: String? = nil, updatedAt: String? = nil,
          instructions: String? = nil, files: [LAAWorkProjectFile]? = nil,
-         requirementSummary: LAAWorkRequirementSummary? = nil, progressNote: String? = nil,
+         requirementSummary: LAAWorkRequirementSummary? = nil,
+         specificationSummary: LAAWorkProjectSpecificationSummary? = nil,
+         specification: LAAWorkProjectSpecification? = nil,
+         progressNote: String? = nil,
          requirements: [LAAWorkRequirement]? = nil, sessions: [LAAWorkProjectSession]? = nil,
          sessionCounts: LAAWorkSessionCounts? = nil) {
         self.id = id; self.name = name; nameSource = "owner"; defaultProfile = nil; hasDefaultProfile = true
@@ -353,7 +362,10 @@ struct LAAWorkProject: Codable, Identifiable, Hashable {
         self.instructions = instructions; instructionError = nil; version = 1; self.etag = etag
         self.updatedAt = updatedAt; archivedAt = nil; fileCount = files?.count; self.files = files
         self.ref = ref; hasInstructionBody = true
-        self.requirementSummary = requirementSummary; self.progressNote = progressNote
+        self.requirementSummary = requirementSummary
+        self.specificationSummary = specificationSummary
+        self.specification = specification
+        self.progressNote = progressNote
         self.requirements = requirements; self.sessions = sessions
         self.sessionCounts = sessionCounts; nextSessionsCursor = nil
     }

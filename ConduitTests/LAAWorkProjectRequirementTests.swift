@@ -290,5 +290,63 @@ final class LAAWorkProjectRequirementTests: XCTestCase {
             XCTAssertFalse(label.unicodeScalars.contains { $0.properties.isEmojiPresentation }, label)
         }
     }
+
+    func testSpecificationDecodesSynthesizesAndRendersMarkdown() throws {
+        let decoded = try project(#"""
+        {"id":"prj_000000000001","name":"Hortensia","etag":"\"5\"",
+         "specificationSummary":{"hasBody":true,"version":2,"updatedAt":"2026-12-17T11:20:00Z","totalCount":2,"openCount":1,"completedCount":1},
+         "specification":{
+           "body":"Hortensiaの最新仕様概要。",
+           "version":2,
+           "hash":"sha256:abc",
+           "updatedAt":"2026-12-17T11:20:00Z",
+           "bodyUpdatedAt":"2026-12-17T11:00:00Z",
+           "newRequirementsSinceBody":1,
+           "overview":"Hortensiaの最新仕様概要。",
+           "counts":{"total":2,"open":1,"completed":1,"owner":2,"ai":0,"inProgress":1,"awaitingDecision":0,"notStarted":0},
+           "sections":[
+             {"id":"open","kind":"open","title":"未消化・反映予定の仕様","count":1,"items":[
+               {"requirementId":"req_1d2f48d1d2a8","area":"Projects","summary":"全Project内に仕様セクションを追加","detailExcerpt":"未消化も含めて最新仕様を表示","status":"in_progress","implemented":false,"source":"owner","order":2,"updatedAt":"2026-12-17T11:20:00Z"}
+             ]},
+             {"id":"implemented","kind":"implemented","title":"反映済みの仕様","count":1,"items":[
+               {"requirementId":"req_000000000001","area":null,"summary":"福岡天気アイコン表示","detailExcerpt":null,"status":"completed","implemented":true,"source":"owner","order":1,"updatedAt":"2026-12-16T00:00:00Z"}
+             ]}
+           ]
+         }}
+        """#)
+        let summary = try XCTUnwrap(decoded.specificationSummary)
+        XCTAssertEqual(summary.totalCount, 2)
+        XCTAssertEqual(summary.openCount, 1)
+        XCTAssertTrue(summary.hasBody)
+        let spec = try XCTUnwrap(decoded.specification)
+        XCTAssertEqual(spec.version, 2)
+        XCTAssertEqual(spec.newRequirementsSinceBody, 1)
+        XCTAssertEqual(spec.openItems.count, 1)
+        XCTAssertEqual(spec.openItems[0].area, "Projects")
+        XCTAssertEqual(spec.implementedItems.count, 1)
+        XCTAssertTrue(spec.renderedMarkdown(projectName: "Hortensia").contains("# Hortensia 仕様"))
+        XCTAssertTrue(spec.renderedMarkdown(projectName: "Hortensia").contains("全Project内に仕様セクションを追加"))
+
+        // Snapshot round-trip preserves specification
+        let snap = LAAWorkProjectSnapshot(decoded, at: Date(timeIntervalSince1970: 10))
+        let encoded = try JSONEncoder().encode(snap)
+        XCTAssertEqual(try JSONDecoder().decode(LAAWorkProjectSnapshot.self, from: encoded), snap)
+
+        // Fallback client-side synthesis works when Bridge predates specification
+        let fallback = LAAWorkProjectSpecification.synthesized(
+            projectName: "Freesia",
+            instructions: "Freesiaは独立メモ・社長タスク管理アプリ。",
+            requirements: [
+                .init(id: "req_1", title: "Freesia｜旧Brain連携", status: .notStarted, order: 1),
+                .init(id: "req_0", title: "Phase 1｜初期構築", source: "ai", status: .completed, order: 0),
+            ]
+        )
+        XCTAssertEqual(fallback.counts.total, 2)
+        XCTAssertEqual(fallback.counts.open, 1)
+        XCTAssertEqual(fallback.counts.completed, 1)
+        XCTAssertEqual(fallback.openItems.first?.summary, "旧Brain連携")
+        XCTAssertNil(fallback.openItems.first?.area)
+        XCTAssertEqual(fallback.implementedItems.first?.area, "Phase 1")
+    }
 }
 #endif
