@@ -76,10 +76,13 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(ref.chatProvider, 'laa-monet-uncensored');
   assert.equal(ref.restrictions.workParent, 'manual_owner_nonconfidential');
 
-  // DS1214 Free is worker-only (separate from Go, never in Session/Chat eligible lists).
+  // DS1214 Free and DeepInfra ZDR are worker-only (separate from Go, never in Session/Chat eligible lists).
   assert.ok(rec.workerOnly.some((w) => w.id === 'opencode-free:opencode/deepseek-v4.1-flash-free'));
+  assert.ok(rec.workerOnly.some((w) => w.id === 'pi-deepinfra:deepseek-ai/DeepSeek-V4.1-Flash-1214'));
   assert.ok(!rec.entrances.sessionNew.eligibleIds.includes('opencode-free:opencode/deepseek-v4.1-flash-free'));
   assert.ok(!rec.entrances.chatRegular.eligibleIds.includes('opencode-free:opencode/deepseek-v4.1-flash-free'));
+  assert.ok(!rec.entrances.sessionNew.eligibleIds.includes('pi-deepinfra:deepseek-ai/DeepSeek-V4.1-Flash-1214'));
+  assert.ok(!rec.entrances.chatRegular.eligibleIds.includes('pi-deepinfra:deepseek-ai/DeepSeek-V4.1-Flash-1214'));
 
   // Zero local LLMs and zero retired Ember 1.1 Free anywhere in catalog entries or picker outputs.
   for (const id of rec.entrances.sessionNew.eligibleIds) {

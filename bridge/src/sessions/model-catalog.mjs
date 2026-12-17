@@ -26,6 +26,7 @@ export const RETIRED_MODEL_KEYS = new Set([
 export const WORKER_ONLY_PROVIDERS = new Set([
   'opencode-free',
   'pi-openrouter',
+  'pi-deepinfra',
 ]);
 
 export const EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'ultracode'];
@@ -43,6 +44,7 @@ const METERED_PROVIDERS = new Set([
   'hermes-openai-api',
   'pi-refuseless',
   'pi-openrouter',
+  'pi-deepinfra',
 ]);
 
 // Mirrors Swift LAAModelFilter normalization (route/prefix/bracket/slash/date stripped, lowercase).
@@ -223,11 +225,13 @@ function collectWorkerOnlyEntries(table, seenIds, disabledHarnesses, now) {
           staffVoice: 'forbidden',
           ownerOnly: false,
           requiresOfficialClient: provider === 'opencode-free',
-          requiresPrepaidBalance: provider === 'pi-openrouter',
+          requiresPrepaidBalance: provider === 'pi-openrouter' || provider === 'pi-deepinfra',
           separateFromGo: provider === 'opencode-free',
           reason: provider === 'opencode-free'
             ? '公式OpenCode CLIの非機密worker専用です（Work親Session禁止・Go枠非消費）'
-            : '前払いOpenRouterクレジット（DeepInfra FP8 ZDR）の非機密worker専用です（Work親Session禁止）',
+            : provider === 'pi-deepinfra'
+              ? '前払いDeepInfra直結クレジット（ZDR）の非機密worker専用です（Work親Session禁止）'
+              : '前払いOpenRouterクレジット（DeepInfra FP8 ZDR）の非機密worker専用です（Work親Session禁止）',
         },
       };
       grouped.set(id, bucket);
