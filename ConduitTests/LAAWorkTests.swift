@@ -134,15 +134,6 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(new.instructions, "共有")
     }
 
-    func testLinearTaskDetailDecodesTaskInsideResponse() throws {
-        // Bridge data contains a task plus optional comments and links.
-        let data = Data(#"{"task":{"id":"linear:BUS-123","source":"linear","sourceId":"BUS-123","title":"依頼","description":"詳細","status":{"name":"Todo","type":"unstarted","category":"open"}},"comments":[],"links":[]}"#.utf8)
-        let task = try JSONDecoder().decode(LAAWorkTaskDetailResponse.self, from: data).task
-        XCTAssertEqual(task.id, "linear:BUS-123")
-        XCTAssertEqual(task.description, "詳細")
-        XCTAssertEqual(task.status?.name, "Todo")
-    }
-
     func testLegacyProjectReferenceCanOnlyBeClearedExplicitly() throws {
         let encoder = JSONEncoder()
         let rename = LAAWorkProjectChanges(name: "名前", instructions: nil)
@@ -667,7 +658,7 @@ final class LAAWorkTests: XCTestCase {
     /// board stays a section beside Sessions, not a card above them.
     func testWorkSectionsInTheReadingOrder() {
         XCTAssertEqual(LAAWorkHub.Section.allCases.map(\.rawValue),
-                       ["projects", "sessions", "decisions", "tasks"])
+                       ["projects", "sessions", "decisions"])
         XCTAssertEqual(LAAWorkHub.Section.allCases.first, .projects)
         XCTAssertFalse(LAAWorkHub.Section.decisions.searchable)
     }
@@ -740,16 +731,6 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(LAAWorkStatus.session("running"), .running)
         XCTAssertEqual(LAAWorkStatus.done.color, LAAColor.link)
         XCTAssertEqual(LAAWorkStatus.error.color, LAAColor.end)
-    }
-
-    /// Every task row carries a unique number: the short one when the Bridge
-    /// sends it, Linear's identifier otherwise.
-    func testTaskNumberFallsBackToTheLinearIdentifier() {
-        let base = LAALinearTask(id: "1", identifier: "BUS-7", title: "t", priority: 0, status: "todo",
-                                 stateName: "Todo", updatedAt: "2026-11-11T00:00:00Z")
-        var numbered = base; numbered.ref = "T12"
-        XCTAssertEqual(LAATaskNumberLabel.number(numbered), "T12")
-        XCTAssertEqual(LAATaskNumberLabel.number(base), "BUS-7")
     }
 
     func testActiveChildPromotesItsWholeTreeAheadOfPinnedCompletedWork() throws {
@@ -1006,13 +987,15 @@ final class LAAWorkTests: XCTestCase {
 
     func testWorkSectionSelectorDividersAppearOnlyBetweenUnselectedNeighbors() {
         let sections = LAAWorkSectionSelector.sections
-        XCTAssertEqual(sections, [.projects, .sessions, .decisions, .tasks])
+        XCTAssertEqual(sections, [.projects, .sessions, .decisions])
         XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 0, in: sections, selection: .decisions))
         XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 1, in: sections, selection: .decisions))
         XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 2, in: sections, selection: .decisions))
         XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 3, in: sections, selection: .decisions))
         XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 2, in: sections, selection: .projects))
-        XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 3, in: sections, selection: .projects))
+        XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 3, in: sections, selection: .projects))
+        // Two-row compact/accessibility split must never duplicate an item across rows.
+        XCTAssertEqual(Array(sections.prefix(2)) + Array(sections.dropFirst(2)), sections)
     }
 
     func testWorkSectionSelectorContrastMeetsWCAGAAInLightAndDarkThemes() {

@@ -28,7 +28,7 @@ enum LAAMacSection: String, CaseIterable, Identifiable {
     }
 
     /// The section a widget link or a daily request asks for, or nil for a
-    /// host this shell doesn't know (Doc/Brain links forward to `laanotes://`).
+    /// host this shell doesn't know (Doc/Brain/Task links forward to `laanotes://`).
     init?(linkHost: String) {
         switch linkHost {
         case "work": self = .work

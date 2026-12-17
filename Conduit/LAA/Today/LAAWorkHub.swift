@@ -64,14 +64,13 @@ struct LAAWorkHub: View {
     /// opened first since 2026-11-11). The board stays beside Sessions, so
     /// what waits for the owner is one tap away.
     enum Section: String, CaseIterable, Identifiable {
-        case projects, sessions, decisions, tasks
+        case projects, sessions, decisions
         var id: String { rawValue }
         var title: String {
             switch self {
             case .projects: String("Projects")
             case .sessions: String("Sessions")
             case .decisions: String("Decisions")
-            case .tasks: String("Tasks")
             }
         }
         /// The board keeps its own list and pull to refresh; nothing to search.
@@ -170,7 +169,9 @@ struct LAAWorkHub: View {
         }
         .onAppear { storage.activateIfNeeded() }
         .onChange(of: linkRequest.generation, initial: true) { _, _ in
-            if linkRequest.url?.host == "work" { storage.activateIfNeeded() }
+            if let url = linkRequest.url, url.host == "work", LAANotesHandoff.url(for: url) == nil {
+                storage.activateIfNeeded()
+            }
         }
     }
 
@@ -247,11 +248,6 @@ struct LAAWorkHub: View {
                         LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Session"), identifier: "work.sessions.new") { createID += 1 }
                             .disabled(bridge.status != .paired)
                     }
-                } else if section == .tasks {
-                    LAAChromeToolbarItem {
-                        LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Task"), identifier: "work.linear.add") { createID += 1 }
-                            .disabled(bridge.status != .paired)
-                    }
                 }
                 #endif
             }
@@ -259,7 +255,9 @@ struct LAAWorkHub: View {
         .tint(LAAColor.link)
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: linkRequest.generation, initial: true) { _, _ in
-            guard linkRequest.url?.host == "work", linkRequest.claim("work.hub") != nil else { return }
+            guard let url = linkRequest.url, url.host == "work",
+                  LAANotesHandoff.url(for: url) == nil,
+                  linkRequest.claim("work.hub") != nil else { return }
             linkedProject = linkRequest.projectTarget
             if linkedProject != nil {
                 section = .projects
@@ -271,8 +269,10 @@ struct LAAWorkHub: View {
                 decisionSection = .decisions
                 decisions.linkedID = linkRequest.decisionTarget
                 select(.decisions)
+            } else if linkRequest.sessionTarget != nil {
+                select(.sessions)
             } else {
-                select(linkRequest.sessionTarget == nil ? .tasks : .sessions)
+                select(.projects)
             }
         }
         .onChange(of: bridge.revision) { _, _ in campaigns.reset(); proposals.reset() }
@@ -333,9 +333,6 @@ struct LAAWorkHub: View {
         } else if section == .sessions {
             LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Session"), identifier: "work.sessions.new") { createID += 1 }
                 .disabled(bridge.status != .paired)
-        } else if section == .tasks {
-            LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Task"), identifier: "work.linear.add") { createID += 1 }
-                .disabled(bridge.status != .paired)
         }
     }
 
@@ -364,7 +361,6 @@ struct LAAWorkHub: View {
             case .campaigns: LAACampaignBoardView(board: campaigns)
             case .proposals: LAAToolProposalBoardView(board: proposals)
             }
-        case .tasks: LAALinearTasksView(drafts: drafts, query: search, createID: createID, onCreateConsumed: { createID = 0 })
         }
     }
 
@@ -383,7 +379,7 @@ struct LAAWorkHub: View {
 
     #if DEBUG
     /// Window shots without typing (scripts/laa/mac-screens.sh):
-    /// `-laa-work-section tasks` opens that section, and
+    /// `-laa-work-section sessions` opens that section, and
     /// `-LAA_UI_TEST_PAIR_CODE <code>` pairs with the local fixture. Pairing
     /// only runs with `-LAA_UI_TEST_ISOLATED_BRIDGE`, whose Keychain entry is
     /// a fresh one per launch, so it never touches a real pairing.
@@ -422,7 +418,7 @@ struct LAAWorkHub: View {
                 Text(verbatim: "Macに接続してください").fontWeight(.semibold)
                 Text(verbatim: bridge.status == .revoked ? LAABridgeError.revoked.japaneseText :
                      bridge.status == .unauthorized ? "この端末の接続を確認できません。もう一度接続してください。" :
-                     "接続するとタスクやセッションを確認できます。")
+                     "接続するとプロジェクトやセッションを確認できます。")
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                 Button { showPairing = true } label: { Text(verbatim: "Connect to Mac") }
                     .laaGlassButton(prominent: true)

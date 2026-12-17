@@ -1284,8 +1284,12 @@ enum LAAAllStaffFollowupPresentation {
             let host = url.host?.lowercased() ?? ""
             switch host {
             case "drive", "assets": return ("Drive ファイルを開く", url.path.isEmpty ? nil : url.path)
-            case "brain", "doc": return ("Freesia で開く", url.path.isEmpty ? nil : url.path)
-            case "work": return ("Work 画面を開く", url.path.isEmpty ? nil : url.path)
+            case "brain", "doc", "tasks": return ("Freesia で開く", url.path.isEmpty || url.path == "/" ? nil : url.path)
+            case "work":
+                if url.pathComponents.dropFirst().first == "tasks" {
+                    return ("Freesia で開く", url.path)
+                }
+                return ("Work 画面を開く", url.path.isEmpty ? nil : url.path)
             case "chat": return ("チャットを開く", url.path.isEmpty ? nil : url.path)
             default: return ("アプリ内で開く", url.absoluteString)
             }

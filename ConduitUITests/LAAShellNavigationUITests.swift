@@ -12,22 +12,24 @@ final class LAAShellNavigationUITests: XCTestCase {
         for name in ["Chat", "Plan", "Doc", "Astrantia", "Work"] {
             XCTAssertTrue(app.laaTab(name).waitForExistence(timeout: 30), "Missing tab \(name)")
         }
-        XCTAssertTrue(app.buttons["work.section.tasks"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["work.section.projects"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["work.section.tasks"].exists)
         XCTAssertTrue(app.buttons["work.section.projects"].isSelected, "Work opens on Projects (owner, 2026-11-23)")
         app.laaTab("Doc").tap()
         XCTAssertTrue(app.staticTexts["laa.brain.title"].waitForExistence(timeout: 10))
         app.laaTab("Work").tap()
-        for name in ["sessions", "tasks"] {
+        for name in ["sessions", "decisions"] {
             let segment = app.buttons["work.section.\(name)"]
             XCTAssertTrue(segment.waitForExistence(timeout: 10))
             segment.tap()
             XCTAssertTrue(segment.isSelected)
         }
-        // Four primary sections; Campaigns is inside Decisions.
+        // Three primary sections; Tasks moved to Freesia and Campaigns is inside Decisions.
         XCTAssertFalse(app.buttons["work.section.more"].exists)
         XCTAssertFalse(app.buttons["work.section.routines"].exists)
         XCTAssertFalse(app.buttons["work.section.campaigns"].exists)
-        for name in ["projects", "sessions", "decisions", "tasks"] {
+        XCTAssertFalse(app.buttons["work.section.tasks"].exists)
+        for name in ["projects", "sessions", "decisions"] {
             XCTAssertTrue(app.buttons["work.section.\(name)"].isHittable, "\(name) is hidden")
         }
         LAAWorkSectionUI.open("campaigns", in: app)

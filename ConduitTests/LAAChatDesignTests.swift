@@ -551,45 +551,6 @@ final class LAAChatDesignTests: XCTestCase {
             allStaffPreview(showStop: true)
         }
 
-        // (2) Tasks UI (Light + Dark)
-        let sampleTasksJSON = #"""
-        [
-          {"id":"11111111-1111-1111-1111-111111111111","identifier":"LAA-401","title":"All Staff 最終最適化のテスト検証","priority":1,"status":"started","stateName":"In Progress","dueDate":"2026-12-06","updatedAt":"2026-12-05T12:00:00Z"},
-          {"id":"22222222-2222-2222-2222-222222222222","identifier":"LAA-402","title":"TestFlight ビルド配信と実機確認","priority":2,"status":"unstarted","stateName":"Todo","dueDate":"2026-12-07","updatedAt":"2026-12-05T11:30:00Z"},
-          {"id":"33333333-3333-3333-3333-333333333333","identifier":"LAA-403","title":"Campanula 音声辞書の同期確認","priority":3,"status":"unstarted","stateName":"Todo","updatedAt":"2026-12-05T11:00:00Z"}
-        ]
-        """#
-        let sampleTasks = try JSONDecoder().decode([LAALinearTask].self, from: Data(sampleTasksJSON.utf8))
-        let rows = sampleTasks.map { LAATaskRowModel(task: $0, genre: .app, shortTitle: false, now: Date()) }
-        for (suffix, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
-            try capture(name: "tasks-\(suffix)", style: style) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                        // No TASKS/タスク/件数 header: removed from Work › Tasks (2026-12-06).
-                        Rectangle().fill(LAAColor.separator).frame(height: 0.5)
-                        .padding(.horizontal, LAASpacing.x4)
-                        .padding(.top, LAASpacing.x3)
-
-                        let activeSection = LAATaskSection(id: "active", title: "進行中 · 優先", symbol: "bolt.fill", tint: LAAColor.link, staff: nil, rows: [rows[0]])
-                        let todoSection = LAATaskSection(id: "todo", title: "未着手", symbol: "circle", tint: LAAColor.secondaryText, staff: nil, rows: [rows[1], rows[2]])
-                        VStack(alignment: .leading, spacing: 0) {
-                            LAATaskSectionHeader(section: activeSection, folded: false, toggle: {})
-                                .padding(.horizontal, LAASpacing.x4)
-                            LAATaskRow(row: rows[0], showsGenre: false, picked: false, selected: false, desktop: false)
-                                .padding(.horizontal, LAASpacing.x4)
-                            LAATaskSectionHeader(section: todoSection, folded: false, toggle: {})
-                                .padding(.horizontal, LAASpacing.x4)
-                                .padding(.top, LAASpacing.x3)
-                            LAATaskRow(row: rows[1], showsGenre: false, picked: true, selected: false, desktop: false)
-                                .padding(.horizontal, LAASpacing.x4)
-                            LAATaskRow(row: rows[2], showsGenre: false, picked: false, selected: false, desktop: false)
-                                .padding(.horizontal, LAASpacing.x4)
-                        }
-                    }
-                }
-                .background(LAAColor.background)
-            }
-        }
     }
 
     @MainActor

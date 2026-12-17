@@ -20,9 +20,9 @@ final class LAASwipeNavigationTests: XCTestCase {
 
     func testWorkSubTabEdgeSwipesStepWithinTabAndClampAtEnds() {
         let sections = LAAWorkHub.Section.allCases
-        XCTAssertEqual(sections, [.projects, .sessions, .decisions, .tasks])
+        XCTAssertEqual(sections, [.projects, .sessions, .decisions])
 
-        // Right-edge leftward swipe: Projects -> Sessions -> Decisions -> Tasks
+        // Right-edge leftward swipe: Projects -> Sessions -> Decisions
         XCTAssertEqual(
             LAAEdgeSwipeNavigationLogic.resolve(
                 edge: .trailing, translationX: -64, translationY: 0, velocityX: -120,
@@ -40,7 +40,7 @@ final class LAASwipeNavigationTests: XCTestCase {
         XCTAssertNil(
             LAAEdgeSwipeNavigationLogic.resolve(
                 edge: .trailing, translationX: -80, translationY: 0, velocityX: -400,
-                stackDepth: 1, current: .tasks, items: sections
+                stackDepth: 1, current: .decisions, items: sections
             )
         )
 

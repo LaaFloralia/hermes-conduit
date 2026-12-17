@@ -137,7 +137,7 @@ final class LAACampaignBoardTests: XCTestCase {
     }
 
     func testCampaignsIsOnlyASectionWithinDecisions() {
-        XCTAssertEqual(LAAWorkHub.Section.allCases, [.projects, .sessions, .decisions, .tasks])
+        XCTAssertEqual(LAAWorkHub.Section.allCases, [.projects, .sessions, .decisions])
         XCTAssertFalse(LAAWorkHub.Section.decisions.searchable)
         XCTAssertEqual(LAAWorkHub.DecisionSection.allCases.map(\.title), ["Decisions", "Campaigns", "Proposals"])
         // Proposals send no notification, so the sub-tabs carry counts; zero stays plain.

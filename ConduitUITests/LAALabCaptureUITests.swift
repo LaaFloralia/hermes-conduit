@@ -12,7 +12,6 @@ final class LAALabCaptureUITests: XCTestCase {
     private let waiting = "work.session.ses_2222222222222222"
     private let history = "work.session.ses_3333333333333333"
     private let decision = "work.decision.dec_0000000000000a01"
-    private let task = "work.task.title.7a1c3d5e-2222-4a2b-9c3d-000000000100"
     private let studio = "laa.studio.work.70175325-5cf4-421f-8a6f-95beae8fca92"
 
     func testCapture() throws {
@@ -74,7 +73,7 @@ final class LAALabCaptureUITests: XCTestCase {
         }
 
         batch(["work-projects", "work-requirements", "work-sessions", "work-session-history", "work-session-running",
-               "work-session-waiting", "work-decisions", "work-decision-detail", "work-tasks", "work-task-detail",
+               "work-session-waiting", "work-decisions", "work-decision-detail",
                "work-campaigns", "usage", "usage-capacity"], tab: "work") { app in
             let row = wait(project, app)
             if env["LAA_LAB_LONG_JAPANESE"] == "1" {
@@ -121,31 +120,6 @@ final class LAALabCaptureUITests: XCTestCase {
             if selected.contains("work-campaigns") {
                 segment("campaigns", app)
                 shot("work-campaigns", after: "work.campaigns", app)
-            }
-            if needs("work-tasks", "work-task-detail") {
-                segment("tasks", app)
-                let filter = wait("work.tasks.quick", app)
-                let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                    filter.label.contains("28件")
-                }, object: filter)
-                XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 15), .completed, "Fixture task count did not load")
-                shot("work-tasks", after: "work.tasks.list", app)
-                if selected.contains("work-task-detail") {
-                    // This row can fall outside the materialized list at
-                    // larger text sizes. Find it through the real search UI.
-                    let search = wait("laa.work.search", app)
-                    search.tap()
-                    // Submit closes the keyboard; at the largest sizes the
-                    // match can still sit under the tab bar, so bring it up.
-                    search.typeText("T30\n")
-                    _ = wait(task, app)
-                    for _ in 0..<4 where hitTarget(task, app) == nil {
-                        app.swipeUp(velocity: .slow)
-                    }
-                    tap(task, app)
-                    shot("work-task-detail", after: "work.task.detail.title", app)
-                    tap("work.task.detail.close", app)
-                }
             }
             if needs("usage", "usage-capacity") {
                 tap("work.usage", app)
