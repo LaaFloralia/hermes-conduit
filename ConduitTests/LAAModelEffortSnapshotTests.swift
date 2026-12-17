@@ -259,8 +259,6 @@ final class LAAModelEffortSnapshotTests: XCTestCase {
             try capture(LAAWorkSessionLauncher(projects: [], options: options,
                                                drafts: LAAWorkDrafts.makeStore(fileURL: tempFile())) { _ in },
                         style: style, name: "pickers-launcher-\(suffix)")
-            try capture(LAALinearTaskEditor(id: "new", task: nil, busy: false, failure: .constant(nil), options: options) { _ in },
-                        style: style, name: "pickers-task-\(suffix)")
         }
     }
 

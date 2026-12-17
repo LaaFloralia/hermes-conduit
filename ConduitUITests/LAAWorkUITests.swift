@@ -26,7 +26,8 @@ final class LAAWorkUITests: XCTestCase {
             app.launchArguments += ["-conduit.themePreference", appearance]
         }
         app.launchInLab()
-        XCTAssertTrue(app.buttons["work.section.tasks"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["work.section.projects"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["work.section.tasks"].exists)
         return app
     }
 
@@ -237,28 +238,20 @@ final class LAAWorkUITests: XCTestCase {
         XCTAssertTrue(app.textFields["laa.bridge.address"].waitForExistence(timeout: 10))
     }
 
-    func testWorkSegmentsAndCampaignsWhenUnpaired() {
+    func testWorkSegmentsWhenUnpaired() {
         let app = XCUIApplication()
         app.launchArguments = ["-laa-tab", "work", "-LAA_UI_TEST_ISOLATED_BRIDGE"]
         app.launchInLab()
-        XCTAssertTrue(app.buttons["work.section.tasks"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["work.section.projects"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["work.section.tasks"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["work.segment"].firstMatch.exists)
-        for name in ["sessions", "tasks", "campaigns"] {
+        XCTAssertFalse(app.buttons["work.section.campaigns"].exists)
+        for name in ["sessions", "decisions"] {
             LAAWorkSectionUI.open(name, in: app)
             XCTAssertTrue(app.buttons["work.connect"].waitForExistence(timeout: 5))
         }
+        XCTAssertFalse(app.buttons["work.decisions.tab.campaigns"].exists)
         XCTAssertTrue(app.buttons["work.usage"].exists)
-    }
-
-    func testOwnerTasksRequirePairingWithoutExposingLegacyLocalTasks() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-laa-tab", "work", "-LAA_UI_TEST_ISOLATED_BRIDGE"]
-        app.launchInLab()
-        XCTAssertTrue(app.buttons["work.section.tasks"].waitForExistence(timeout: 30))
-        app.buttons["work.section.tasks"].tap()
-        XCTAssertTrue(app.buttons["work.connect"].exists)
-        XCTAssertFalse(app.buttons["work.linear.add"].isEnabled)
-        XCTAssertFalse(app.buttons["work.ownerTasks.pending"].exists)
     }
 
     private func captureUnpairedDesign(_ appearance: String) {

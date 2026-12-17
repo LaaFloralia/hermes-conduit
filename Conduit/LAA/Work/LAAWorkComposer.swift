@@ -271,8 +271,8 @@ enum LAAWorkDrafts {
         // draft; the store is otherwise carried across launches on purpose.
         if ProcessInfo.processInfo.arguments.contains("-LAA_UI_TEST_CLEAR_WORK_STORE") {
             try? FileManager.default.removeItem(at: fileURL)
-            // The task list's filter is device state, not part of this run.
-            UserDefaults.standard.removeObject(forKey: LAALinearTaskFilter.storageKey)
+            // Legacy task list filter key, if present from an older build.
+            UserDefaults.standard.removeObject(forKey: "laa.work.taskFilter")
         }
         #endif
         let store = ComposerDraftStore(capacity: ComposerDraftStore.defaultDraftCapacity,
@@ -283,13 +283,24 @@ enum LAAWorkDrafts {
         return store
     }
 
+    private struct RetiredLinearMutation: Decodable {
+        let method: String
+        let body: Data?
+        var isRetired: Bool {
+            if method == "DELETE" { return true }
+            guard method == "PATCH", let body,
+                  let fields = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return false }
+            return fields.keys.contains("completed")
+        }
+    }
+
     /// Retired Linear writes cannot be repeated or reconciled by this version.
     /// Remove their local records before the store is exposed to the UI.
     @MainActor private static func cleanupRetiredLinearMutations(_ store: ComposerDraftStore) {
         for item in store.submissions where item.key.profile == "laa-bridge"
             && item.key.dashboardID == dashboardID && item.key.sessionID.hasSuffix(":linear-owner-operation") {
             guard let (bytes, _) = request(item),
-                  let mutation = try? JSONDecoder().decode(LAALinearTaskMutation.self, from: bytes),
+                  let mutation = try? JSONDecoder().decode(RetiredLinearMutation.self, from: bytes),
                   mutation.isRetired else { continue }
             _ = store.finishSubmission(item.id, restoring: false)
         }

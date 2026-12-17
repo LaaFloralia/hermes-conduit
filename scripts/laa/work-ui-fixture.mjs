@@ -297,7 +297,6 @@ let decisionPosts = 0;
 let decisions = [];
 let showcaseDecisions = [];
 let findings = [];
-let campaigns = [];
 let toolProposals = [];
 const iso = (offsetHours) => new Date(Date.now() + offsetHours * 3600 * 1000).toISOString();
 const resetBoards = () => {
@@ -346,56 +345,6 @@ const resetBoards = () => {
       source: { sessionId: 'ses_3333333333333333', name: '検証' }, sourceRef: 'S3',
       images: [], result: '全4画面で不要な区切り線を外しました', pickup: null, stale: false,
       createdAt: iso(-20), updatedAt: iso(-5), delegatedAt: iso(-12), doneAt: iso(-5),
-    },
-  ];
-  campaigns = [
-    {
-      key: 'camp_grant_01', eligible: true, kind: 'grant', action: 'draft', category: 'grant',
-      categoryLabel: '助成金・補助金', genre: '設備', service: null, addedAt: iso(-10),
-      status: 'needs_owner', title: '小規模事業者向けの設備導入補助',
-      organizer: '地域の商工団体', benefit: '費用の2分の1（上限50万円）',
-      deadline: fixtureDay(2),
-      reason: '対象は従業員5人以下の法人です。申請には事前の登録が要ります。',
-      conditions: '事業計画書と見積書の提出が必要', nextStep: 'GビズIDの確認と見積書の準備',
-      gbizid: true, url: 'https://example.invalid/grant-01', at: iso(-10), decidedAt: null,
-    },
-    {
-      key: 'camp_prize_02', eligible: true, kind: 'site', action: 'agent_apply', category: 'prize',
-      categoryLabel: '懸賞', genre: '文具', service: null, addedAt: iso(-18),
-      status: 'candidate', title: '春の万年筆・ノートセット抽選',
-      organizer: '文具工房', benefit: '万年筆とノート一式（20名）',
-      deadline: fixtureDay(5),
-      reason: '規約への同意と送付先の確認を待っています。',
-      conditions: '1世帯1回まで', nextStep: null,
-      gbizid: false, url: 'https://example.invalid/prize-02', at: iso(-18), decidedAt: null,
-    },
-    {
-      key: 'camp_perk_03', eligible: true, kind: 'site', action: 'proceed', category: 'perk',
-      categoryLabel: '利用者特典', genre: '開発', service: '開発支援プログラム', addedAt: iso(-30),
-      status: 'candidate', title: '開発者向けクラウド利用枠特典',
-      organizer: '開発支援プログラム', benefit: '月次クレジット ¥3,000分',
-      deadline: '通年',
-      reason: null, conditions: '法人ドメインでの登録が必要です。', nextStep: null,
-      gbizid: false, url: 'https://example.invalid/perk-03', at: iso(-30), decidedAt: null,
-    },
-    {
-      key: 'camp_deal_04', eligible: true, kind: 'deal', action: 'browse', category: 'deal',
-      categoryLabel: 'セール', genre: '制作', service: null, addedAt: iso(-6),
-      status: 'listed', title: '制作素材ライブラリの季節セール',
-      organizer: '素材ストア', benefit: '年額プラン 30% OFF',
-      deadline: fixtureDay(10),
-      reason: '制作素材のライセンス更新に合わせて利用できます。',
-      conditions: null, nextStep: null,
-      gbizid: false, url: 'https://example.invalid/deal-04', at: iso(-6), decidedAt: null,
-    },
-    {
-      key: 'camp_done_05', eligible: true, kind: 'site', action: 'agent_apply', category: 'prize',
-      categoryLabel: '懸賞', genre: '食品', service: null, addedAt: iso(-48),
-      status: 'approved', title: '季節の珈琲豆プレゼント',
-      organizer: '珈琲焙煎所', benefit: '焙煎豆 200g',
-      deadline: fixtureDay(12),
-      reason: '次回の定期実行で応募予定です。', conditions: null, nextStep: null,
-      gbizid: false, url: 'https://example.invalid/done-05', at: iso(-48), decidedAt: iso(-3),
     },
   ];
   toolProposals = [
@@ -870,19 +819,6 @@ const api = createLaneFixtureServer(async (req, res) => {
     item.updatedAt = new Date().toISOString();
     if (item.status === 'delegated') item.delegatedAt = item.updatedAt;
     return send(res, 200, { finding: item });
-  }
-  if (path === '/v1/campaigns' && req.method === 'GET') {
-    return send(res, 200, { count: campaigns.length, items: campaigns });
-  }
-  const campaignDecide = path.match(/^\/v1\/campaigns\/([^/]+)\/decide$/);
-  if (campaignDecide && req.method === 'POST') {
-    let raw = ''; for await (const chunk of req) raw += chunk;
-    const body = raw ? JSON.parse(raw) : {};
-    const item = campaigns.find((c) => c.key === campaignDecide[1]);
-    if (!item) { res.writeHead(404); return res.end(); }
-    item.status = body.choice === 'approve' ? 'approved' : 'declined';
-    item.decidedAt = new Date().toISOString();
-    return send(res, 200, { key: item.key, kind: item.kind, status: item.status, decidedAt: item.decidedAt });
   }
   if (path === '/v1/tool-proposals' && req.method === 'GET') {
     const counts = {

@@ -112,14 +112,24 @@ struct LAAAppShell: View {
             .onChange(of: workLinkRequest.generation, initial: true) { _, _ in
                 if workLinkRequest.driveLink != nil {
                     selectedTab = .studio
+                } else if let candidate = workLinkRequest.url,
+                          let handoff = LAANotesHandoff.url(for: candidate) {
+                    if workLinkRequest.claim("app.shell.notes") != nil {
+                        LAANotesHandoff.open(handoff) {
+                            showNotesUnavailable = true
+                        }
+                    } else {
+                        return
+                    }
                 } else {
                     guard let host = workLinkRequest.url?.host else { return }
                     switch host {
                     case "work": selectedTab = .work
                     case "today": selectedTab = .today
-                    case "brain", "doc":
+                    case "brain", "doc", "tasks":
                         if let url = workLinkRequest.claim("app.shell.notes") {
-                            LAANotesHandoff.open(LAANotesHandoff.url(for: url) ?? LAANotesHandoff.rootURL) {
+                            let fallback = host == "tasks" ? LAANotesHandoff.tasksURL : LAANotesHandoff.rootURL
+                            LAANotesHandoff.open(LAANotesHandoff.url(for: url) ?? fallback) {
                                 showNotesUnavailable = true
                             }
                         }
@@ -180,7 +190,8 @@ struct LAAAppShell: View {
             }
             .onChange(of: searchRouter.pendingTaskID, initial: true) { _, id in
                 guard let id, !id.isEmpty else { return }
-                selectedTab = .work
+                searchRouter.pendingTaskID = nil
+                LAANotesHandoff.open(LAANotesHandoff.url(forTaskID: id)) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()
             }
             .sheet(isPresented: $searchRouter.isPresented) {

@@ -82,8 +82,19 @@ import UIKit
             pendingNotesHandoffURL = LAANotesHandoff.rootURL
             isPresented = false
             return true
+        case "tasks":
+            if let handoff = LAANotesHandoff.url(for: url) {
+                pendingNotesHandoffURL = handoff
+                isPresented = false
+                return true
+            }
+            return false
         case "work":
-            if parts.count == 2, parts[0] == "tasks" { pendingTaskID = parts[1] }
+            if let handoff = LAANotesHandoff.url(for: url) {
+                pendingNotesHandoffURL = handoff
+                isPresented = false
+                return true
+            }
             guard LAAWorkLinkRequest.shared.open(url) else { return false }
             openTab(.work)
             isPresented = false
@@ -162,14 +173,41 @@ import UIKit
     }
 }
 
-/// Forwards retired Hortensia Doc/Brain/Daily links to the standalone Notes app (`laanotes://`).
+/// Forwards retired Hortensia Doc/Brain/Daily/Task links to the standalone Notes app (`laanotes://`).
 /// Keeps `LAAChatDocLinks` parsing and `LAABrainPendingStore` frozen Keychain identifiers intact.
 enum LAANotesHandoff {
     static let scheme = "laanotes"
     static let dailyURL = URL(string: "laanotes://daily")!
     static let rootURL = URL(string: "laanotes://doc")!
+    static let tasksURL = URL(string: "laanotes://tasks")!
     static let unavailableTitle = "Freesia を開けませんでした"
-    static let unavailableMessage = "Freesia（メモアプリ）が見つかりませんでした。TestFlightまたはMac版をインストールしてから開いてください。"
+    static let unavailableMessage = "Freesia（メモ・タスクアプリ）が見つかりませんでした。TestFlightまたはMac版をインストールしてから開いてください。"
+
+    private static func isValidTaskIdentifier(_ value: String) -> Bool {
+        !value.isEmpty && value.count <= 200 &&
+            value.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "-_:".unicodeScalars.contains($0) }
+    }
+
+    static func url(forTaskID id: String) -> URL {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isValidTaskIdentifier(trimmed) else { return tasksURL }
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "tasks"
+        components.path = "/\(trimmed)"
+        return components.url ?? tasksURL
+    }
+
+    private static func tasksRootURL(preservingQueryFrom incoming: URL) -> URL {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "tasks"
+        if let queryItems = URLComponents(url: incoming, resolvingAgainstBaseURL: false)?.queryItems,
+           !queryItems.isEmpty {
+            components.queryItems = queryItems
+        }
+        return components.url ?? tasksURL
+    }
 
     static func url(for target: LAADocTarget) -> URL? {
         var components = URLComponents()
@@ -190,8 +228,23 @@ enum LAANotesHandoff {
         }
         guard let rawScheme = incoming.scheme?.lowercased(),
               rawScheme == "laa" || rawScheme == "hortensia",
-              let host = incoming.host?.lowercased(),
-              host == "doc" || host == "brain" || host == "daily" else {
+              let host = incoming.host?.lowercased() else {
+            return nil
+        }
+        if host == "tasks" {
+            let parts = incoming.pathComponents.filter { $0 != "/" }
+            if parts.isEmpty { return tasksRootURL(preservingQueryFrom: incoming) }
+            guard parts.count == 1, isValidTaskIdentifier(parts[0]) else { return nil }
+            return url(forTaskID: parts[0])
+        }
+        if host == "work" {
+            let parts = incoming.pathComponents.filter { $0 != "/" }
+            guard parts.first == "tasks" else { return nil }
+            if parts.count == 1 { return tasksRootURL(preservingQueryFrom: incoming) }
+            guard parts.count == 2, isValidTaskIdentifier(parts[1]) else { return nil }
+            return url(forTaskID: parts[1])
+        }
+        guard host == "doc" || host == "brain" || host == "daily" else {
             return nil
         }
         if host == "brain" {

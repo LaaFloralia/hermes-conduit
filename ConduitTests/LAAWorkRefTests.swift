@@ -48,16 +48,6 @@ final class LAAWorkRefTests: XCTestCase {
         XCTAssertFalse(LAAWorkRef.matches("t1", ref: "T12", text: []))
     }
 
-    func testLinearTaskDecodesTheRefAndToleratesItsAbsence() throws {
-        let base: [String: Any] = [
-            "id": "b9d2f664-cda3-4c56-8d39-c4d6df597254", "identifier": "BUS-1", "title": "Task",
-            "priority": 0, "status": "todo", "stateName": "Todo", "updatedAt": "2026-11-02T00:00:00Z",
-        ]
-        XCTAssertEqual(try decode(base.merging(["ref": "T12"]) { $1 }, LAALinearTask.self).ref, "T12")
-        XCTAssertNil(try decode(base, LAALinearTask.self).ref)
-        XCTAssertNil(try decode(base.merging(["ref": NSNull()]) { $1 }, LAALinearTask.self).ref)
-    }
-
     func testWorkSessionDecodesTheRefAndToleratesItsAbsence() throws {
         let base: [String: Any] = [
             "id": "ses_1", "name": "Session", "requestId": "req", "workspaceId": "ws",
