@@ -659,6 +659,20 @@ final class LAACronReportDisplayTests: XCTestCase {
         XCTAssertEqual(LAARoutineDisplayName.clean("現職業務｜業務Slack（T022FD5NWQN）", displayName: nil), "業務Slack")
         XCTAssertEqual(LAARoutineDisplayName.clean("Shannon｜相場チェック（毎日09:00）", displayName: "  "), "相場チェック")
         XCTAssertEqual(LAARoutineDisplayName.clean("Sherlock｜相場チェック（毎日09:00）", displayName: "  "), "相場チェック")
+
+        let rawReport = """
+        ### 概要
+        ---
+        | 項目 | 状態 | 備考 |
+        | --- | --- | --- |
+        | 配信 | 完了 | 異常なし |
+        ### 次のアクション
+        1件確認しました
+        以上です。
+        """
+        let concise = LAARoutineDisplayName.conciseBody(rawReport)
+        XCTAssertFalse(concise.isTruncated)
+        XCTAssertEqual(concise.text, "・配信 / 完了 / 異常なし\n次のアクション\n1件確認しました")
     }
 }
 #endif

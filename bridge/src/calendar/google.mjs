@@ -66,7 +66,10 @@ export function createGoogleCalendar(options = {}) {
       return task;
     },
     async list({ start, end, calendarIds }) {
-      const cacheKey = `${start}\0${end}\0${(calendarIds ?? []).join(',')}`;
+      const normalizedIds = Array.isArray(calendarIds) && calendarIds.length
+        ? [...new Set(calendarIds)].sort()
+        : [];
+      const cacheKey = `${start}\0${end}\0${normalizedIds.join(',')}`;
       const t = clock();
       if (eventsCacheMs > 0) {
         const hit = eventsCache.get(cacheKey);
@@ -76,7 +79,7 @@ export function createGoogleCalendar(options = {}) {
       }
       const task = (async () => {
         const token = await connection.accessToken();
-        const ids = calendarIds?.length ? calendarIds : [token.calendarId];
+        const ids = normalizedIds.length ? normalizedIds : [token.calendarId];
         const groups = await Promise.all(ids.map(async id => {
           const items = await pages(`calendars/${encodeURIComponent(id)}/events`, { timeMin: start, timeMax: end,
             singleEvents: 'true', orderBy: 'startTime', showDeleted: 'false', maxResults: '250', fields: `items(${eventFields}),nextPageToken` });
@@ -89,7 +92,12 @@ export function createGoogleCalendar(options = {}) {
         }));
         const result = { items: groups.flatMap(g => g.items).sort((a,b) => a.start.localeCompare(b.start)), skippedCount: groups.reduce((sum,g) => sum + g.skippedCount, 0), source: 'google', start, end };
         if (eventsCacheMs > 0) {
-          if (eventsCache.size >= 32) eventsCache.clear();
+          if (eventsCache.has(cacheKey)) eventsCache.delete(cacheKey);
+          while (eventsCache.size >= 32) {
+            const oldestKey = eventsCache.keys().next().value;
+            if (oldestKey === undefined) break;
+            eventsCache.delete(oldestKey);
+          }
           eventsCache.set(cacheKey, { value: result, expiresAt: clock() + eventsCacheMs });
         }
         return result;

@@ -142,6 +142,20 @@ struct LAAOwnerRoutineCreatePayload: Encodable, Sendable {
     }
 }
 
+struct LAAOwnerRoutineTagSnapshot: Codable, Equatable, Sendable {
+    let items: [LAAOwnerRoutineItem]
+    let scheduleLabel: String
+    let rest: LAAOwnerRoutineRest?
+    let checkedDate: String
+    let checkedIDs: [String]
+}
+
+struct LAAOwnerRoutineLocalState: Codable, Sendable {
+    let activeTagID: String
+    let tags: [LAAOwnerRoutineTag]
+    let snapshotsByTag: [String: LAAOwnerRoutineTagSnapshot]
+}
+
 struct LAAOwnerRoutinePatchPayload: Encodable, Sendable {
     var period: String?
     var time: String?
@@ -151,7 +165,29 @@ struct LAAOwnerRoutinePatchPayload: Encodable, Sendable {
     var goalId: String?
     var status: String?
     var durationMinutes: Int?
+    var clearDurationMinutes: Bool = false
     var tagId: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case period, time, name, action, firstStep, goalId, status, durationMinutes, tagId
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(period, forKey: .period)
+        try container.encodeIfPresent(time, forKey: .time)
+        try container.encodeIfPresent(name, forKey: .name)
+        try container.encodeIfPresent(action, forKey: .action)
+        try container.encodeIfPresent(firstStep, forKey: .firstStep)
+        try container.encodeIfPresent(goalId, forKey: .goalId)
+        try container.encodeIfPresent(status, forKey: .status)
+        if clearDurationMinutes {
+            try container.encodeNil(forKey: .durationMinutes)
+        } else {
+            try container.encodeIfPresent(durationMinutes, forKey: .durationMinutes)
+        }
+        try container.encodeIfPresent(tagId, forKey: .tagId)
+    }
 }
 
 struct LAAOwnerRoutineOrderPayload: Encodable, Sendable {
@@ -251,11 +287,11 @@ enum LAATodayRoutineEngine {
     static let durationChoices: [Int] = [15, 20, 30, 45, 60, 90, 120, 180]
     static let defaultBlockDurationMinutes = 30
 
-    static var calendar: Calendar {
+    static let calendar: Calendar = {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Asia/Tokyo") ?? .current
         return cal
-    }
+    }()
 
     static func isoDate(_ date: Date, cal: Calendar = calendar) -> String {
         let c = cal.dateComponents([.year, .month, .day], from: date)

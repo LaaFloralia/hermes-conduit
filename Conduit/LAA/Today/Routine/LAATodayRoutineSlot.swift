@@ -15,12 +15,20 @@ import SwiftUI
     @Published private(set) var isLoading = false
     @Published private(set) var isMutating = false
     @Published private(set) var errorMessage: String?
+    @Published private(set) var loadedTagGeneration = 0
 
     @Published var filter: LAATodayRoutineFilter = .active
+
+    static let cacheTTL: TimeInterval = 60
 
     private let todayProvider: () -> Date
     private var loadsStarted = 0
     private var tagRefreshTask: Task<Void, Never>?
+    private var cacheKey: String?
+    private var tagSnapshots: [String: LAAOwnerRoutineTagSnapshot] = [:]
+    private var tagFetchedAt: [String: Date] = [:]
+    private var tagFetchedDate: [String: String] = [:]
+    private var tagFetchedRevision: [String: Int] = [:]
 
     var canCreate: Bool { true }
 
@@ -32,6 +40,60 @@ import SwiftUI
         isCancelled: Bool
     ) -> Bool {
         !isCancelled && loadID == latestLoadID && requestedTagID == currentTagID
+    }
+
+    nonisolated static func shouldFetch(
+        hasSnapshot: Bool,
+        fetchedAt: Date?,
+        fetchedDate: String?,
+        todayISO: String,
+        fetchedRevision: Int?,
+        bridgeRevision: Int,
+        force: Bool,
+        now: Date = Date(),
+        ttl: TimeInterval = cacheTTL
+    ) -> Bool {
+        if force || !hasSnapshot { return true }
+        guard let fetchedAt, fetchedDate == todayISO, fetchedRevision == bridgeRevision else { return true }
+        let elapsed = now.timeIntervalSince(fetchedAt)
+        return elapsed < 0 || !(elapsed < ttl)
+    }
+
+    private func recordCurrentTagSnapshot() {
+        let snapshot = LAAOwnerRoutineTagSnapshot(
+            items: items,
+            scheduleLabel: scheduleLabel,
+            rest: rest,
+            checkedDate: todayISO,
+            checkedIDs: Array(checkedIDs)
+        )
+        tagSnapshots[activeTagID] = snapshot
+        saveLocal()
+    }
+
+    private func updateActiveTagItemCount() {
+        guard let idx = tags.firstIndex(where: { $0.id == activeTagID }) else { return }
+        let existing = tags[idx]
+        if existing.itemCount != items.count {
+            tags[idx] = LAAOwnerRoutineTag(
+                id: existing.id,
+                name: existing.name,
+                builtIn: existing.builtIn,
+                itemCount: items.count
+            )
+        }
+    }
+
+    private func saveLocal() {
+        guard let cacheKey else { return }
+        LAAGoogleCache.save(
+            LAAOwnerRoutineLocalState(
+                activeTagID: activeTagID,
+                tags: tags,
+                snapshotsByTag: tagSnapshots
+            ),
+            key: cacheKey
+        )
     }
 
     init(todayProvider: @escaping () -> Date = { LAATodayClock.now() }) {
@@ -76,6 +138,11 @@ import SwiftUI
         checkedIDs = Set(response.checkedIds)
         if let incomingTags = response.tags, !incomingTags.isEmpty {
             tags = incomingTags
+            let validIDs = Set(incomingTags.map(\.id))
+            tagSnapshots = tagSnapshots.filter { validIDs.contains($0.key) }
+            tagFetchedAt = tagFetchedAt.filter { validIDs.contains($0.key) }
+            tagFetchedDate = tagFetchedDate.filter { validIDs.contains($0.key) }
+            tagFetchedRevision = tagFetchedRevision.filter { validIDs.contains($0.key) }
         }
         if let active = response.activeTagId, !active.isEmpty {
             activeTagID = active
@@ -86,35 +153,80 @@ import SwiftUI
             scheduleLabel = current.name
         }
         rest = response.rest
+        loadedTagGeneration &+= 1
+        recordCurrentTagSnapshot()
     }
 
     func selectTag(_ tagID: String, bridge: LAABridgeSession) {
         guard tagID != activeTagID else { return }
         activeTagID = tagID
-        if let current = tags.first(where: { $0.id == tagID }) {
-            scheduleLabel = current.name
+        if let cached = tagSnapshots[tagID] {
+            items = cached.items
+            scheduleLabel = cached.scheduleLabel
+            rest = cached.rest
+            checkedIDs = cached.checkedDate == todayISO ? Set(cached.checkedIDs) : []
+            loadedTagGeneration &+= 1
+        } else {
+            items = []
+            rest = nil
+            if let current = tags.first(where: { $0.id == tagID }) {
+                scheduleLabel = current.name
+            }
         }
+        saveLocal()
         tagRefreshTask?.cancel()
         tagRefreshTask = Task { [weak self] in
             await self?.refresh(bridge: bridge)
         }
     }
 
-    func refresh(bridge: LAABridgeSession) async {
-        guard bridge.status == .paired else {
+    func refresh(bridge: LAABridgeSession, force: Bool = false, now: Date = Date()) async {
+        guard bridge.status == .paired, let deviceID = bridge.deviceID else {
             errorMessage = nil
+            return
+        }
+        let identity = deviceID + ":owner-routines"
+        if cacheKey != identity {
+            cacheKey = identity
+            tagFetchedAt = [:]
+            tagFetchedDate = [:]
+            tagFetchedRevision = [:]
+            if let cached = LAAGoogleCache.read(LAAOwnerRoutineLocalState.self, key: identity) {
+                if !cached.tags.isEmpty { tags = cached.tags }
+                tagSnapshots = cached.snapshotsByTag
+                if let snapshot = cached.snapshotsByTag[activeTagID] {
+                    items = snapshot.items
+                    scheduleLabel = snapshot.scheduleLabel
+                    rest = snapshot.rest
+                    checkedIDs = snapshot.checkedDate == todayISO ? Set(snapshot.checkedIDs) : []
+                    loadedTagGeneration &+= 1
+                }
+            }
+        }
+        let requestedTagID = activeTagID
+        let today = todayISO
+        if errorMessage == nil,
+           !Self.shouldFetch(
+               hasSnapshot: tagSnapshots[requestedTagID] != nil,
+               fetchedAt: tagFetchedAt[requestedTagID],
+               fetchedDate: tagFetchedDate[requestedTagID],
+               todayISO: today,
+               fetchedRevision: tagFetchedRevision[requestedTagID],
+               bridgeRevision: bridge.revision,
+               force: force,
+               now: now
+           ) {
             return
         }
         loadsStarted += 1
         let start = loadsStarted
-        let requestedTagID = activeTagID
         isLoading = true
         errorMessage = nil
         defer {
             if start == loadsStarted { isLoading = false }
         }
         do {
-            let path = "/v1/owner-routines?date=\(todayISO)&\(encodedTagQuery())"
+            let path = "/v1/owner-routines?date=\(today)&\(encodedTagQuery())"
             let response: LAAOwnerRoutineListResponse = try await bridge.read(path)
             guard Self.shouldApplyLoadResponse(
                 loadID: start,
@@ -123,6 +235,10 @@ import SwiftUI
                 currentTagID: activeTagID,
                 isCancelled: Task.isCancelled
             ) else { return }
+            let resolvedTagID = response.activeTagId ?? requestedTagID
+            tagFetchedAt[resolvedTagID] = now
+            tagFetchedDate[resolvedTagID] = today
+            tagFetchedRevision[resolvedTagID] = bridge.revision
             applyResponse(response)
         } catch is CancellationError {
             return
@@ -213,6 +329,7 @@ import SwiftUI
                 jsonBody: body
             )
             checkedIDs = Set(response.data.checkedIds)
+            recordCurrentTagSnapshot()
         } catch {
             if nextDone { checkedIDs.remove(id) } else { checkedIDs.insert(id) }
             errorMessage = (error as? LAABridgeError)?.japaneseText ?? "達成状態を更新できませんでした。"
@@ -246,6 +363,8 @@ import SwiftUI
                 jsonBody: body
             )
             items.append(result.data)
+            updateActiveTagItemCount()
+            recordCurrentTagSnapshot()
             return true
         } catch {
             errorMessage = (error as? LAABridgeError)?.japaneseText ?? "ルーティンを追加できませんでした。"
@@ -271,6 +390,7 @@ import SwiftUI
             if let idx = items.firstIndex(where: { $0.id == id }) {
                 items[idx] = result.data
             }
+            recordCurrentTagSnapshot()
             return true
         } catch {
             errorMessage = (error as? LAABridgeError)?.japaneseText ?? "ルーティンを更新できませんでした。"
@@ -291,6 +411,8 @@ import SwiftUI
             )
             items.removeAll { $0.id == id }
             checkedIDs.remove(id)
+            updateActiveTagItemCount()
+            recordCurrentTagSnapshot()
             return true
         } catch {
             errorMessage = (error as? LAABridgeError)?.japaneseText ?? "ルーティンを削除できませんでした。"
@@ -302,6 +424,11 @@ import SwiftUI
         tagRefreshTask?.cancel()
         tagRefreshTask = nil
         loadsStarted += 1
+        cacheKey = nil
+        tagSnapshots = [:]
+        tagFetchedAt = [:]
+        tagFetchedDate = [:]
+        tagFetchedRevision = [:]
         items = []
         checkedIDs = []
         isLoading = false
@@ -452,7 +579,7 @@ struct LAATodayRoutineView: View {
                                 loading: store.isLoading,
                                 modalPresented: showCreateSheet || editingItem != nil || showNewTagSheet || renamingTag != nil,
                                 create: { showCreateSheet = true },
-                                reload: { Task { await store.refresh(bridge: bridge) } }
+                                reload: { Task { await store.refresh(bridge: bridge, force: true) } }
                             ))
 
                         Rectangle()
@@ -633,7 +760,7 @@ struct LAATodayRoutineView: View {
                         proxy.scrollTo("routine-hour-\(target)", anchor: .top)
                     }
                 }
-                .onChange(of: store.activeTagID) { _, _ in
+                .onChange(of: store.loadedTagGeneration) { _, _ in
                     let target = LAATodayRoutineEngine.defaultScrollHour(items: store.visibleItems, now: LAATodayClock.now())
                     proxy.scrollTo("routine-hour-\(target)", anchor: .top)
                 }
@@ -1357,6 +1484,32 @@ private struct LAATodayRoutineEditorSheet: View {
         !saving && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var minuteChoices: [Int] {
+        var values = Array(stride(from: 0, to: 60, by: 5))
+        if !values.contains(minute) {
+            values.append(minute)
+            values.sort()
+        }
+        return values
+    }
+
+    private var durationOptions: [Int] {
+        var values = LAATodayRoutineEngine.durationChoices
+        if !values.contains(durationMinutes) {
+            values.append(durationMinutes)
+            values.sort()
+        }
+        return values
+    }
+
+    private var periodOptions: [String] {
+        var values = LAATodayRoutineEngine.presetPeriods
+        if !period.isEmpty && !values.contains(period) {
+            values.append(period)
+        }
+        return values
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -1373,19 +1526,19 @@ private struct LAATodayRoutineEditorSheet: View {
                                 }
                             }
                             Picker(String("Min"), selection: $minute) {
-                                ForEach(stride(from: 0, to: 60, by: 5).map { $0 }, id: \.self) { m in
+                                ForEach(minuteChoices, id: \.self) { m in
                                     Text(verbatim: String(format: "%02d", m)).tag(m)
                                 }
                             }
                         }
                         Picker(String(LAACopy.Today.duration), selection: $durationMinutes) {
-                            ForEach(LAATodayRoutineEngine.durationChoices, id: \.self) { mins in
+                            ForEach(durationOptions, id: \.self) { mins in
                                 Text(verbatim: "\(mins)m").tag(mins)
                             }
                         }
                     }
                     Picker(String(LAACopy.Today.block), selection: $period) {
-                        ForEach(LAATodayRoutineEngine.presetPeriods, id: \.self) { p in
+                        ForEach(periodOptions, id: \.self) { p in
                             Text(verbatim: p).tag(p)
                         }
                     }
@@ -1449,7 +1602,8 @@ private struct LAATodayRoutineEditorSheet: View {
                 firstStep: trimmedStep,
                 goalId: existing.goalId,
                 status: status.rawValue,
-                durationMinutes: durValue
+                durationMinutes: durValue,
+                clearDurationMinutes: !hasTime && existing.durationMinutes != nil
             )
             ok = await onPatch(existing.id, patch)
         } else {

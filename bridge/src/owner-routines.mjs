@@ -347,12 +347,25 @@ export function createOwnerRoutineService({
     return `${y}-${m}-${d}`;
   }
 
+  let docCache = null;
+
+  function cloneDoc(doc) {
+    return {
+      headerLines: [...doc.headerLines],
+      schemaVersion: doc.schemaVersion,
+      scheduleLabel: doc.scheduleLabel,
+      rest: doc.rest ? { ...doc.rest } : null,
+      habits: doc.habits.map((h) => ({ ...h })),
+    };
+  }
+
   function readDoc() {
-    let raw;
+    let st;
     try {
-      raw = readFileSync(habitsFile, 'utf8');
+      st = statSync(habitsFile);
     } catch (err) {
       if (err?.code === 'ENOENT') {
+        docCache = null;
         return {
           headerLines: [DEFAULT_HEADER],
           schemaVersion: 1,
@@ -363,12 +376,39 @@ export function createOwnerRoutineService({
       }
       throw new BridgeError(503, 'routines_unavailable', 'ルーティン正本を読み込めませんでした。', { retryable: true });
     }
-    return parseOwnerHabitsYaml(raw);
+    if (docCache && docCache.mtimeMs === st.mtimeMs && docCache.size === st.size) {
+      return cloneDoc(docCache.doc);
+    }
+    let raw;
+    try {
+      raw = readFileSync(habitsFile, 'utf8');
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        docCache = null;
+        return {
+          headerLines: [DEFAULT_HEADER],
+          schemaVersion: 1,
+          scheduleLabel: '平日・出勤日',
+          rest: null,
+          habits: [],
+        };
+      }
+      throw new BridgeError(503, 'routines_unavailable', 'ルーティン正本を読み込めませんでした。', { retryable: true });
+    }
+    const parsed = parseOwnerHabitsYaml(raw);
+    docCache = { mtimeMs: st.mtimeMs, size: st.size, doc: cloneDoc(parsed) };
+    return parsed;
   }
 
   function writeDoc(doc) {
     sanitizeRest(doc);
     atomicWriteText(habitsFile, serializeOwnerHabitsYaml(doc));
+    try {
+      const st = statSync(habitsFile);
+      docCache = { mtimeMs: st.mtimeMs, size: st.size, doc: cloneDoc(doc) };
+    } catch {
+      docCache = null;
+    }
   }
 
   function ensureTags(doc) {

@@ -336,3 +336,29 @@ test('a fixture helper script runs through the real execFile and hides stderr on
     return true;
   });
 });
+
+test('calendar list cache normalizes calendarIds order and deduplicates repeated queries within TTL', async () => {
+  let clock = 1_000_000;
+  let eventFetches = 0;
+  const service = createGoogleCalendar({
+    env,
+    now: () => clock,
+    eventsCacheMs: 30_000,
+    fetchImpl: async (url) => {
+      if (String(url).startsWith('https://oauth2.googleapis.com/token')) {
+        return response({ access_token: 'fixture-access', expires_in: 3600 });
+      }
+      eventFetches += 1;
+      return response({ items: [] });
+    },
+  });
+  await service.list({ ...range, calendarIds: ['b@example.com', 'a@example.com'] });
+  assert.equal(eventFetches, 2);
+  // Same calendars in different order hit cache with zero upstream fetches.
+  await service.list({ ...range, calendarIds: ['a@example.com', 'b@example.com', 'a@example.com'] });
+  assert.equal(eventFetches, 2);
+  // Past TTL, upstream is queried again.
+  clock += 31_000;
+  await service.list({ ...range, calendarIds: ['a@example.com', 'b@example.com'] });
+  assert.equal(eventFetches, 4);
+});

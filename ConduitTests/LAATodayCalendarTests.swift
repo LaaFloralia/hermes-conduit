@@ -662,6 +662,71 @@ final class LAATodayCalendarTests: XCTestCase {
         ))
     }
 
+    func testEventsFetchPolicyAndRangeKeyEliminateRedundantSameWeekFetches() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo") ?? .current
+        cal.firstWeekday = 1 // Sunday-first
+        let tue = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 10)))
+        let thu = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 15)))
+        let nextTue = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 22, hour: 10)))
+
+        // Sibling days inside the same week produce the exact same refresh key in Day mode.
+        let keyTue = LAATodayRefreshKey.forState(
+            active: true, section: .schedule, bridgeRevision: 1, mode: .day,
+            selectedDate: tue, filterSelectionRevision: 0, dayBoundaryRevision: 0, calendar: cal
+        )
+        let keyThu = LAATodayRefreshKey.forState(
+            active: true, section: .schedule, bridgeRevision: 1, mode: .day,
+            selectedDate: thu, filterSelectionRevision: 0, dayBoundaryRevision: 0, calendar: cal
+        )
+        let keyNextWeek = LAATodayRefreshKey.forState(
+            active: true, section: .schedule, bridgeRevision: 1, mode: .day,
+            selectedDate: nextTue, filterSelectionRevision: 0, dayBoundaryRevision: 0, calendar: cal
+        )
+        XCTAssertEqual(keyTue, keyThu)
+        XCTAssertNotEqual(keyTue, keyNextWeek)
+
+        // Switching to Month mode expands the fetch range, producing a distinct key.
+        let keyMonth = LAATodayRefreshKey.forState(
+            active: true, section: .schedule, bridgeRevision: 1, mode: .month,
+            selectedDate: tue, filterSelectionRevision: 0, dayBoundaryRevision: 0, calendar: cal
+        )
+        XCTAssertNotEqual(keyTue, keyMonth)
+
+        // Same range key within TTL skips redundant fetch; forced or changed range refetches.
+        let fetchedAt = Date(timeIntervalSince1970: 1_797_000_000)
+        XCTAssertFalse(LAATodayCalendar.shouldFetchEvents(
+            requestKey: "k1", lastRequestKey: "k1", loaded: true,
+            fetchedAt: fetchedAt, fetchedRevision: 2, bridgeRevision: 2,
+            force: false, now: fetchedAt.addingTimeInterval(29)
+        ))
+        XCTAssertTrue(LAATodayCalendar.shouldFetchEvents(
+            requestKey: "k1", lastRequestKey: "k1", loaded: true,
+            fetchedAt: fetchedAt, fetchedRevision: 2, bridgeRevision: 2,
+            force: false, now: fetchedAt.addingTimeInterval(30)
+        ))
+        XCTAssertTrue(LAATodayCalendar.shouldFetchEvents(
+            requestKey: "k2", lastRequestKey: "k1", loaded: true,
+            fetchedAt: fetchedAt, fetchedRevision: 2, bridgeRevision: 2,
+            force: false, now: fetchedAt.addingTimeInterval(2)
+        ))
+        XCTAssertTrue(LAATodayCalendar.shouldFetchEvents(
+            requestKey: "k1", lastRequestKey: "k1", loaded: true,
+            fetchedAt: fetchedAt, fetchedRevision: 2, bridgeRevision: 2,
+            force: true, now: fetchedAt.addingTimeInterval(1)
+        ))
+
+        // Multi-day event marks every spanned day in Year overview heatmap.
+        let multiStart = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 0)))
+        let multiEnd = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 0)))
+        let multiEvent = LAACalendarEvent(id: "multi", title: "Retreat", start: multiStart, end: multiEnd, allDay: true, location: nil)
+        let keys = LAATodayYearOverviewView.eventDayKeys(events: [multiEvent], year: 2026, calendar: cal)
+        XCTAssertTrue(keys.contains("2026-12-15"))
+        XCTAssertTrue(keys.contains("2026-12-16"))
+        XCTAssertTrue(keys.contains("2026-12-17"))
+        XCTAssertFalse(keys.contains("2026-12-18"))
+    }
+
     @MainActor func testToggleCalendarSelectionBumpsFilterRevisionWithoutProgrammaticChurn() {
         let calA = LAAGoogleCalendar(id: "work@example.com", title: "Work", color: "#00585E", selected: true, writable: true)
         let calB = LAAGoogleCalendar(id: "personal@example.com", title: "Personal", color: "#2E6B4A", selected: true, writable: true)

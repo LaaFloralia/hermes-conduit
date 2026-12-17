@@ -230,3 +230,40 @@ test('owner-routines: tag-based fixed routines CRUD, durations, and weekday habi
   assert.equal(deleted.status, 200);
   assert.equal(deleted.body.data.activeTagId, 'weekday');
 });
+
+test('owner-routines: stat-cached habits.yaml picks up external edits and clears weekday durationMinutes cleanly', async (t) => {
+  const dir = dirFor(t);
+  const habitsFile = join(dir, 'habits.yaml');
+  writeFileSync(habitsFile, SAMPLE_YAML, 'utf8');
+  const service = createOwnerRoutineService({
+    dir,
+    habitsFile,
+    now: () => Date.parse('2026-12-17T00:00:00Z'),
+  });
+
+  const initial = service.list({ date: '2026-12-17' });
+  assert.equal(initial.items.length, 3);
+
+  // Set and then clear durationMinutes on a weekday item.
+  const withDur = service.update({ id: 'h-wake-light', body: { durationMinutes: 30 } });
+  assert.equal(withDur.durationMinutes, 30);
+  const clearedDur = service.update({ id: 'h-wake-light', body: { time: '', durationMinutes: null } });
+  assert.equal(clearedDur.time, null);
+  assert.equal(clearedDur.durationMinutes, null);
+
+  // External file update (different size/mtime) invalidates cached parse immediately.
+  const externalUpdated = SAMPLE_YAML + [
+    '  - id: h-external-sync',
+    '    period: 夜',
+    '    time: "22:30"',
+    '    name: 振り返り',
+    '    action: 1行メモ',
+    '    firstStep: null',
+    '    goalId: null',
+    '    status: adopted',
+    '',
+  ].join('\n');
+  writeFileSync(habitsFile, externalUpdated, 'utf8');
+  const afterExternal = service.list({ date: '2026-12-17' });
+  assert.equal(afterExternal.items.some((item) => item.id === 'h-external-sync'), true);
+});
