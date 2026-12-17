@@ -471,6 +471,13 @@ struct LAAWorkDesktopSessionsView: View {
                     }
                     if engineDown && failure == nil { LAAWorkEngineDownLine() }
                     if loading && !hasLoaded && sessions.isEmpty { LAALoadingDots() }
+                    LAAWorkDotsStrip(
+                        isVisible: LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen),
+                        refreshToken: refreshID &+ reloadID,
+                        showTopRule: true
+                    ) { sessionID in
+                        openResolvedSession(sessionID, archived: false)
+                    }
                 }
                 .padding(.horizontal, LAASpacing.x3)
                 .padding(.vertical, LAASpace.s8)
