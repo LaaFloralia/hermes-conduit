@@ -381,9 +381,10 @@ export function createSessionService({
     const floor = automatic || parent ? gradeSession({ ...body, prompt, requirement, files }) : null;
     const role = launchRole === 'advisor' ? 'advisor' : parent ? (floor.domain === 'implementation' ? 'coding-child' : 'child') : 'parent';
     const confidential = isConfidentialSession({ body, prompt, purpose: body.purpose, scope: body.scope, requirement, project, workspace });
-    const check = (profile) => typeof quotaGate === 'function' ? quotaGate({ profile, role, isChild: parent !== null,
+    const check = (profile, { preview = false } = {}) => typeof quotaGate === 'function' ? quotaGate({ profile, role, isChild: parent !== null,
       ...(confidential ? { confidential: true } : {}),
       ...(isOwnerManualPick ? { manual: true } : {}),
+      ...(preview ? { preview: true } : {}),
       ...(parent ? { parentProvider, parentAgentId } : {}) }) : { decision: 'block', reason: 'gate_unavailable' };
     const options = launchChoices();
     const claudeMax = typeof choices.claudeMax === 'function' ? choices.claudeMax() : undefined;
@@ -520,7 +521,9 @@ export function createSessionService({
     const isOwnerManualAgyOpus = owner && body.profile != null && !parent && !flow
       && offered.provider === 'antigravity' && offered.model === 'claude-opus-5-5' && offered.manual === true;
     if (!automatic && !isColabLlm && !isRefuseless && !isOwnerManualAgyOpus) {
-      const verdict = await check(profile);
+      // Bridge pre-flight on pi-opencode-go must use preview=true so it does not consume the 3s
+      // pacing timestamp before laa-work commits authoritative admission on the same create call.
+      const verdict = await check(profile, { preview: offered.provider === 'pi-opencode-go' });
       if (verdict?.decision !== 'allow') {
         const piGoogleToAgy = verdict?.decision === 'substitute'
           && /^pi-(?:neon|hydrogen)-/u.test(profile)
@@ -548,7 +551,7 @@ export function createSessionService({
               reason: verdict.reason ?? null, detail: verdict.detail ?? null, resetsAt: verdict.resetsAt ?? null });
       }
     }
-    if (pictures?.length && offered.provider === 'pi-colab-llm') {
+    if (pictures?.length && (offered.provider === 'pi-colab-llm' || offered.provider === 'pi-refuseless')) {
       throw badRequest('model_choice_invalid', 'this provider accepts text only');
     }
     if (persistent && (effectiveProfile !== profile || !supportsPersistent(offered.provider, offered.model))) {

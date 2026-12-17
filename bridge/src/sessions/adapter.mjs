@@ -84,6 +84,7 @@ const ERROR_MAP = new Map(Object.entries({
   pi_extension_required: [503, 'delegation_unavailable', true],
   quota_exhausted: [409, 'quota_exhausted', true],
   quota_blocked: [409, 'quota_exhausted', true],
+  seat_policy_forbidden: [403, 'model_choice_invalid'],
   plain_prompt_invalid: [400, 'payload_invalid'],
 }));
 

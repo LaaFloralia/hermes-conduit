@@ -245,12 +245,12 @@ test('provider discovery coalesces cold calls, refreshes stale rows and backs of
   assert.equal(calls, 2);
 });
 
-test('new sessions forward explicit Colab (active 3) and Pi Google profile keys unchanged while rejecting retired/on-hold profiles', async (t) => {
+test('new sessions forward explicit owner-manual Refuseless, DS1214 Fast, Ember 1.1, and Pi Google profile keys unchanged while rejecting Colab/retired profiles', async (t) => {
   const calls = [];
   const requested = {
-    'pi-colab-qwen4-ja-high': { provider: 'pi-colab-llm', model: 'laa-colab-open-llm-qwen4-ja', effort: 'high' },
-    'pi-colab-qwen4-std-high': { provider: 'pi-colab-llm', model: 'laa-colab-open-llm-qwen4-std', effort: 'high' },
-    'pi-colab-llm-high': { provider: 'pi-colab-llm', model: 'laa-colab-open-llm', effort: 'high' },
+    'pi-deepseek-1214-abliterated-high': { provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated', effort: 'high' },
+    'pi-deepseek-flash-fast-high': { provider: 'pi-opencode-go', model: 'deepseek-v4.1-flash-fast', effort: 'high' },
+    'pi-muse-ember-1.1-go-high': { provider: 'pi-opencode-go', model: 'muse-ember-1.1', effort: 'high' },
     'pi-neon-high': { provider: 'pi-google', model: 'gemini-4-neon', effort: 'high' },
   };
   const bridge = await startBridge({ sessions: { adapter: {
@@ -270,7 +270,11 @@ test('new sessions forward explicit Colab (active 3) and Pi Google profile keys 
     assert.deepEqual(result.body.data.requested, { profile, ...requested[profile] });
   }
   assert.deepEqual(calls, Object.keys(requested));
-  for (const rejected of ['pi-colab-qwen4-huihui-high', 'pi-kimi-abliterated-high', 'pi-local-uncensored-9b-high', 'mythos-max', 'swe-high', 'pi-claude-opus-high', 'agy-sonnet-high']) {
+  for (const rejected of [
+    'pi-colab-qwen4-ja-high', 'pi-colab-qwen4-std-high', 'pi-colab-llm-high',
+    'pi-colab-qwen4-huihui-high', 'pi-kimi-abliterated-high', 'pi-local-uncensored-9b-high',
+    'mythos-max', 'swe-high', 'pi-claude-opus-high', 'agy-sonnet-high',
+  ]) {
     const rejectedRes = await bridge.request('/v1/sessions', { token, method: 'POST', key: `launch-${rejected}`, body: {
       requestId: `launch-${rejected}`, profile: rejected, prompt: 'fixture only', mode: 'bypass',
     } });
@@ -390,9 +394,9 @@ test('providerAvailability marks models absent from live engine catalog as await
   assert.equal(qwen4.available, false);
   assert.match(qwen4.label, /エンジン反映待ち/);
   assert.match(qwen4.unavailableReason, /エンジン再起動後/);
-  const missingLocal = withAvailability({ id: 'pi-local-high', label: 'Local Qwen', provider: 'pi-local', model: 'qwen3.5:4b' }, states.get('pi-local'));
-  assert.equal(missingLocal.available, false);
-  assert.match(missingLocal.label, /エンジン反映待ち/);
+  const missingRefuseless = withAvailability({ id: 'pi-deepseek-1214-abliterated-high', label: 'DS1214 Abliterated', provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated' }, states.get('pi-refuseless'));
+  assert.equal(missingRefuseless.available, false);
+  assert.match(missingRefuseless.label, /エンジン反映待ち/);
 });
 
 
@@ -936,17 +940,23 @@ test('live /v1/session-options route includes DS1214 Fast & Ember 1.1 on session
   assert.ok(data.efforts.some((e) => e.provider === 'pi-opencode-go' && e.model === 'deepseek-v4.1-flash-fast' && e.efforts.join(',') === 'high,max'));
   assert.ok(data.efforts.some((e) => e.provider === 'pi-opencode-go' && e.model === 'muse-ember-1.1' && e.efforts.join(',') === 'high,xhigh'));
 
-  // Zero local LLM remnants anywhere in the response.
+  // Zero local or Colab LLM entries on Session surface (owner 2026-12-17 fup_7867d9a48adc).
   const localRe = /pi-local|ollama-local|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i;
   for (const list of [data.profiles, data.switchProfiles, data.models, data.harnesses, data.efforts, data.chat.models]) {
     assert.equal(list.some((item) => localRe.test(JSON.stringify(item))), false, `local LLM leaked into /v1/session-options: ${JSON.stringify(list)}`);
   }
-
-  // Colab Open-LLM models stay clearly distinguished as Colab (not local LLM).
-  const colabModels = data.models.filter((m) => m.provider === 'pi-colab-llm');
-  assert.equal(colabModels.length, 3);
-  for (const m of colabModels) {
-    assert.match(m.label, /Colab/, m.model);
-    assert.match(m.billing ?? '', /Colab/, m.model);
+  const colabRe = /pi-colab-llm|laa-colab-open-llm|colab-qwen4|colab-gemma/i;
+  const sessionModels = data.models.filter((m) => Array.isArray(m.surfaces) && m.surfaces.includes('session'));
+  for (const list of [data.profiles, data.switchProfiles, data.efforts, sessionModels]) {
+    assert.equal(list.some((item) => colabRe.test(JSON.stringify(item))), false, `Colab LLM leaked into Session surface: ${JSON.stringify(list)}`);
   }
+
+  // Refuseless DS1214 Abliterated is the SOLE uncensored model on Session surface.
+  const uncensoredSessionModels = sessionModels.filter((m) => m.uncensored === true);
+  assert.deepEqual(
+    uncensoredSessionModels.map((m) => [m.provider, m.model, m.manual, m.nonConfidential, m.efforts]),
+    [['pi-refuseless', 'deepseek-v4.1-flash-abliterated', true, true, ['high']]],
+  );
+  const refProfile = data.profiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');
+  assert.ok(refProfile && refProfile.provider === 'pi-refuseless' && refProfile.uncensored === true && refProfile.manual === true && refProfile.nonConfidential === true);
 });

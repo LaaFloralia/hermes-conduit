@@ -16,7 +16,7 @@ export function quotaBlockedError(verdict = {}) {
 }
 
 export async function checkQuotaGate({ profile, role = 'parent', isChild = false, parentProvider, parentAgentId,
-  confidential = false, manual = false, bin = null, timeoutMs = 18_000, env = process.env, execFileImpl = execFile, spawnSyncImpl = null } = {}) {
+  confidential = false, manual = false, preview = false, bin = null, timeoutMs = 18_000, env = process.env, execFileImpl = execFile, spawnSyncImpl = null } = {}) {
   const block = (reason) => ({ decision: 'block', profile, reason });
   if (typeof profile !== 'string' || !profile) return block('no_profile');
   // Keep synthetic Bridge integrations offline; production cannot disable admission.
@@ -29,6 +29,7 @@ export async function checkQuotaGate({ profile, role = 'parent', isChild = false
   if (isChild) args.push('--child', '--parent-provider', parentProvider, '--parent-agent-id', parentAgentId);
   if (confidential) args.push('--confidential');
   if (manual) args.push('--manual');
+  if (preview) args.push('--preview');
   const gateBin = bin || resolveQuotaGateBin(env);
   const options = { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 256 * 1024,
     env: { ...env, HOME: env.HOME || homedir() } };

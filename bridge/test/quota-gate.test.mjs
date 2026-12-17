@@ -276,3 +276,58 @@ test('installed quota gate returns a schema-valid refusal for an offline invalid
   assert.equal(res.reason, 'invalid_target');
   assert.equal(res.raw?.schema, 'laa.quota-gate.v1');
 });
+
+test('checkQuotaGate passes --preview when requested and createSessionService uses preview for owner-manual pi-opencode-go', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-qg-preview-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let capturedArgs = null;
+  const res = await checkQuotaGate({
+    profile: 'pi-muse-ember-1.1-go-high',
+    role: 'parent',
+    manual: true,
+    preview: true,
+    execFileImpl(_bin, args, _opts, callback) {
+      capturedArgs = args;
+      callback(null, JSON.stringify({ schema: 'laa.quota-gate.v1', decision: 'allow', reason: 'explicit_manual_route' }));
+    },
+  });
+  assert.equal(res.decision, 'allow');
+  assert.deepEqual(capturedArgs, ['check', '--profile', 'pi-muse-ember-1.1-go-high', '--role', 'parent', '--json', '--manual', '--preview']);
+
+  const gateCalls = [];
+  const sessionStore = createSessionStore({ file: join(dir, 'sessions.json') });
+  const profiles = [
+    { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', available: true },
+    { id: 'pi-deepseek-flash-fast-high', provider: 'pi-opencode-go', model: 'deepseek-v4.1-flash-fast', effort: 'high', available: true, manual: true, nonConfidential: true },
+    { id: 'pi-muse-ember-1.1-go-high', provider: 'pi-opencode-go', model: 'muse-ember-1.1', effort: 'high', available: true, manual: true, nonConfidential: true },
+    { id: 'pi-deepseek-1214-abliterated-high', provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated', effort: 'high', available: true, manual: true, nonConfidential: true, uncensored: true },
+  ];
+  const service = createSessionService({
+    sessionStore,
+    adapter: {
+      origin: 'laa-bridge',
+      async create(req) { return { sessionId: `work-${req.profile}`, requested: { profile: req.profile } }; },
+      async status() { return { phase: 'running' }; },
+    },
+    choices: () => ({ defaultProfile: 'neon-high', profiles, switchProfiles: profiles }),
+    findWorkspace: async () => ({ path: dir }),
+    quotaGate: (req) => {
+      gateCalls.push(req);
+      return { decision: 'allow', profile: req.profile, reason: 'explicit_manual_route' };
+    },
+    log: () => {},
+  });
+  for (const profile of ['pi-deepseek-flash-fast-high', 'pi-muse-ember-1.1-go-high', 'pi-deepseek-1214-abliterated-high']) {
+    const created = await service.createSession({
+      deviceId: 'dev-1',
+      owner: true,
+      body: { requestId: `req-${profile}`, profile, prompt: 'hello' },
+    });
+    assert.equal(created.created, true, profile);
+  }
+  assert.equal(gateCalls.length, 2);
+  assert.equal(gateCalls[0].preview, true);
+  assert.equal(gateCalls[0].manual, true);
+  assert.equal(gateCalls[1].preview, true);
+  assert.equal(gateCalls[1].manual, true);
+});

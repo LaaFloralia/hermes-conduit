@@ -159,10 +159,15 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.ok(opts.profiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
   assert.ok(!opts.profiles.some((p) => p.id === 'dots-max' || p.provider === 'dots'), 'Dots is retired from Hortensia');
   assert.ok(!opts.switchProfiles.some((p) => p.id === 'dots-max'));
-  for (const colabId of ['pi-colab-qwen4-ja-medium', 'pi-colab-qwen4-std-medium', 'pi-colab-llm-medium']) {
-    assert.ok(opts.profiles.some((p) => p.id === colabId), `missing Colab picker profile ${colabId}`);
-  }
+  // Owner 2026-12-17 (fup_7867d9a48adc): ZERO Colab/local LLM profiles on Session picker;
+  // Refuseless DS1214 Abliterated is the sole uncensored Session profile.
+  assert.ok(!opts.profiles.some((p) => p.provider === 'pi-colab-llm' || /^pi-colab-/.test(p.id)), 'Colab models must be absent from Session picker');
+  assert.ok(!opts.switchProfiles.some((p) => p.provider === 'pi-colab-llm' || /^pi-colab-/.test(p.id)), 'Colab models must be absent from switchProfiles');
   assert.ok(!opts.profiles.some((p) => p.id === 'pi-colab-qwen4-huihui-medium'), 'removed Huihui Colab profile must stay absent');
+  const uncensoredSession = opts.profiles.filter((p) => p.uncensored === true);
+  assert.deepEqual(uncensoredSession.map((p) => [p.id, p.provider, p.model, p.manual, p.nonConfidential]), [
+    ['pi-deepseek-1214-abliterated-high', 'pi-refuseless', 'deepseek-v4.1-flash-abliterated', true, true],
+  ]);
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
@@ -173,13 +178,17 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   ]);
   // Independent Work review is not the reviewer's employee Chat default.
   assert.equal(cfg.verifier.route, liveTable.dispatch.roles.review.profile);
-  // Owner 2026-12-17: DS1214 Fast and Ember 1.1 are exposed as manual-only non-confidential Session picks;
-  // standard DS1214, DS1214 Free, DS1214 Abliterated, and retired Ember Free stay excluded from Session profiles.
+  // Owner 2026-12-17: DS1214 Fast, Ember 1.1, and Refuseless DS1214 Abliterated are exposed as manual-only
+  // non-confidential Session picks; standard DS1214, DS1214 Free, and retired Ember Free stay excluded.
   const allowedManualGoSession = new Set([
     'pi-deepseek-flash-fast-high',
     'pi-deepseek-flash-fast-max',
     'pi-muse-ember-1.1-go-high',
     'pi-muse-ember-1.1-go-xhigh',
+  ]);
+  const allowedManualSessionDeepSeekEmber = new Set([
+    ...allowedManualGoSession,
+    'pi-deepseek-1214-abliterated-high',
   ]);
   for (const profiles of [opts.profiles, opts.switchProfiles]) {
     for (const pid of allowedManualGoSession) {
@@ -190,13 +199,20 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
       assert.equal(hit.nonConfidential, true);
       assert.notEqual(hit.id, opts.defaultProfile);
     }
+    const refHit = profiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');
+    assert.ok(refHit, 'expected sole uncensored Refuseless Session profile');
+    assert.equal(refHit.provider, 'pi-refuseless');
+    assert.equal(refHit.manual, true);
+    assert.equal(refHit.nonConfidential, true);
+    assert.equal(refHit.uncensored, true);
+    assert.notEqual(refHit.id, opts.defaultProfile);
     assert.ok(
-      !profiles.some(({ id, model }) => !allowedManualGoSession.has(id) && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
-      'only DS1214 Fast and Ember 1.1 may appear among DeepSeek/Ember Session profiles',
+      !profiles.some(({ id, model }) => !allowedManualSessionDeepSeekEmber.has(id) && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
+      'only DS1214 Fast, Ember 1.1, and Refuseless DS1214 Abliterated may appear among DeepSeek/Ember Session profiles',
     );
     assert.ok(
-      !profiles.some(({ id, provider, model }) => /pi-local|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i.test(`${id} ${provider} ${model}`)),
-      'zero local LLM entries may appear in Session profiles',
+      !profiles.some(({ id, provider, model }) => /pi-local|pi-colab-llm|colab-|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i.test(`${id} ${provider} ${model}`)),
+      'zero local or Colab LLM entries may appear in Session profiles',
     );
   }
   assert.equal(cfg.verifier.route, 'pi-gpt-6.3-astra-high');
