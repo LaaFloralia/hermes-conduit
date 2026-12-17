@@ -43,13 +43,13 @@ struct LAAWorkSectionSelector: View {
                     row(Self.sections[...], equal: false).fixedSize(horizontal: true, vertical: false)
                     VStack(alignment: .leading, spacing: 0) {
                         row(Self.sections.prefix(2), equal: false)
-                        row(Self.sections.suffix(2), equal: false)
+                        row(Self.sections.dropFirst(2), equal: false)
                     }
                 }
             } else if typeSize.isAccessibilitySize {
                 VStack(spacing: 0) {
                     row(Self.sections.prefix(2), equal: true)
-                    row(Self.sections.suffix(2), equal: true)
+                    row(Self.sections.dropFirst(2), equal: true)
                 }
             } else {
                 ViewThatFits(in: .horizontal) {

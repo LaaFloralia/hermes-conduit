@@ -429,7 +429,7 @@ enum LAAConditionalRead<Value> {
         let isAppScheme = scheme == "laa" || scheme == "hortensia"
         let rootAlias = isAppScheme && ["assets", "drive"].contains(url.host ?? "") &&
             (url.path.isEmpty || url.path == "/") && url.query == nil
-        let legacy = isAppScheme && ["work", "today", "brain", "chat"].contains(url.host ?? "")
+        let legacy = isAppScheme && ["work", "today", "brain", "doc", "tasks", "chat"].contains(url.host ?? "")
         guard rootAlias || legacy || LAADriveDeepLink(url: url) != nil else { return false }
         self.url = rootAlias ? URL(string: "laa://assets") : url
         let next = generation &+ 1
@@ -536,10 +536,6 @@ enum LAAConditionalRead<Value> {
         guard url?.host == "work", let parts = url?.pathComponents, parts.count == 3,
               parts[1] == "projects", parts[2].range(of: "^prj_[0-9a-f]{12}$", options: .regularExpression) != nil else { return nil }
         return parts[2]
-    }
-    var taskTarget: String? {
-        guard let url else { return nil }
-        return LAALinearTaskRoute.issueID(from: url)
     }
     /// `laa://work/decisions` (the board) or `laa://work/decisions/<id>`.
     var decisionsLink: Bool { url?.host == "work" && url?.pathComponents.dropFirst().first == "decisions" }

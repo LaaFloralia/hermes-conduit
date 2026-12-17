@@ -31,7 +31,7 @@ final class LAAWorkShotsUITests: XCTestCase {
         return payload
     }
 
-    /// Sessions, Decisions, and Tasks (Campaigns moved to Magnolia).
+    /// Sessions and Decisions (Tasks moved to Freesia; Campaigns moved to Magnolia).
     func testListShotsLight() throws { try listShots("light") }
     func testListShotsDark() throws { try listShots("dark") }
 
@@ -48,98 +48,10 @@ final class LAAWorkShotsUITests: XCTestCase {
         settle(1)
         capture(app, "list-decisions-\(theme)")
 
-        app.buttons["work.section.tasks"].tap()
-        XCTAssertTrue(app.staticTexts["work.ref.T12"].waitForExistence(timeout: 20))
-        settle(1)
-        capture(app, "list-tasks-\(theme)")
-        app.buttons["work.tasks.quick"].tap()
-        XCTAssertTrue(app.buttons["work.linear.archive"].waitForExistence(timeout: 5))
-        settle(1)
-        capture(app, "list-tasks-menu-\(theme)")
-        app.buttons["work.tasks.quick.all"].tap()
-
+        XCTAssertFalse(app.buttons["work.section.tasks"].exists)
         XCTAssertFalse(app.buttons["work.section.campaigns"].exists)
         XCTAssertFalse(app.buttons["work.section.routines"].exists)
         capture(app, "work-sections-\(theme)")
-    }
-
-    /// The task list at the owner's size (about thirty tasks in eight
-    /// genres): genre sections, a folded section, the grouping menu, the due
-    /// grouping, a range toggle, the count menu and a quick filter, a ticked
-    /// circle and the detail.
-    func testTaskBoardShotsLight() throws { try taskBoardShots("light") }
-    func testTaskBoardShotsDark() throws { try taskBoardShots("dark") }
-
-    private func taskBoardShots(_ theme: String) throws {
-        let app = try launch(theme, board: "normal", tasks: "many")
-        app.buttons["work.section.tasks"].tap()
-        // The first genre's first row; T12 (その他) sits further down.
-        XCTAssertTrue(app.staticTexts["work.ref.T30"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.buttons["work.tasks.section.genre:app"].waitForExistence(timeout: 10))
-        settle(1)
-        capture(app, "tasks-genre-\(theme)")
-        app.swipeUp(); settle(1)
-        capture(app, "tasks-genre-scrolled-\(theme)")
-        app.swipeDown(); app.swipeDown(); settle(1)
-
-        // Fold the first section and see the next one move up.
-        app.buttons["work.tasks.section.genre:app"].tap(); settle(1)
-        capture(app, "tasks-genre-folded-\(theme)")
-        app.buttons["work.tasks.section.genre:app"].tap(); settle(1)
-
-        app.buttons["work.tasks.grouping"].tap()
-        XCTAssertTrue(app.buttons["work.tasks.grouping.due"].waitForExistence(timeout: 5))
-        settle(1)
-        capture(app, "tasks-grouping-menu-\(theme)")
-        app.buttons["work.tasks.grouping.due"].tap(); settle(1)
-        capture(app, "tasks-due-\(theme)")
-        app.buttons["work.tasks.grouping"].tap()
-        app.buttons["work.tasks.grouping.assignee"].tap(); settle(1)
-        capture(app, "tasks-assignee-\(theme)")
-        app.buttons["work.tasks.grouping"].tap()
-        app.buttons["work.tasks.grouping.genre"].tap(); settle(1)
-
-        // The range toggles: Assigned lit, then off again.
-        app.buttons["work.tasks.filter.assigned"].tap(); settle(1)
-        capture(app, "tasks-filter-assigned-\(theme)")
-        app.buttons["work.tasks.filter.assigned"].tap(); settle(1)
-
-        app.buttons["work.tasks.quick"].tap()
-        XCTAssertTrue(app.buttons["work.tasks.quick.attention"].waitForExistence(timeout: 5))
-        settle(1)
-        capture(app, "tasks-quick-menu-\(theme)")
-        app.buttons["work.tasks.quick.attention"].tap(); settle(1)
-        capture(app, "tasks-quick-attention-\(theme)")
-        app.buttons["work.tasks.quick"].tap()
-        XCTAssertTrue(app.buttons["work.tasks.quick.all"].waitForExistence(timeout: 5))
-        app.buttons["work.tasks.quick.all"].tap(); settle(1)
-
-        // Two picked boxes and the batch button under the controls, then
-        // cleared. T31 and T32, the second and third rows of the first section.
-        let picks = ["7a1c3d5e-2222-4a2b-9c3d-000000000101", "7a1c3d5e-2222-4a2b-9c3d-000000000102"]
-            .map { app.buttons["work.task.select.\($0)"] }
-        if picks.allSatisfy({ $0.waitForExistence(timeout: 5) && $0.isHittable }) {
-            picks.forEach { $0.tap() }
-            XCTAssertTrue(app.buttons["work.tasks.completeSelected"].waitForExistence(timeout: 5))
-            settle(1)
-            capture(app, "tasks-picked-\(theme)")
-            app.buttons["work.tasks.clearSelection"].tap(); settle(1)
-        }
-
-        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "タスク一覧をジャンル別に整える")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.tap()
-        XCTAssertTrue(app.staticTexts["work.task.detail.title"].firstMatch.waitForExistence(timeout: 15))
-        settle(1)
-        capture(app, "tasks-detail-\(theme)")
-        // The detail's 完了にする still asks first; the shot is the question.
-        let complete = app.buttons["work.task.detail.complete"]
-        if complete.waitForExistence(timeout: 5), complete.isHittable {
-            complete.tap()
-            XCTAssertTrue(app.staticTexts["完了にしますか？"].waitForExistence(timeout: 5))
-            settle(1)
-            capture(app, "tasks-detail-confirm-\(theme)")
-        }
     }
 
     private func launch(_ theme: String, board: String? = nil, tasks: String? = nil) throws -> XCUIApplication {
