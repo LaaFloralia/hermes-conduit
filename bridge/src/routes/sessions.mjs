@@ -12,6 +12,7 @@
 // client re-reads instead of assuming it saw everything.
 
 import { sessionRefItem } from '../refs/items.mjs';
+import { createDotsActivityReader, dotsActivityEtag } from '../sessions/dots-activity.mjs';
 import { activeReviewVersions, readReviewerStatus } from '../supervisor-status.mjs';
 import { conditionalJson, etagForJson } from './etag.mjs';
 import { parseObjectBody } from './state-file.mjs';
@@ -49,7 +50,10 @@ export function sessionsEtag(data, nowMs) {
   return etagForJson({ body: stable, bucket: Math.floor(nowMs / SESSION_ETAG_BUCKET_MS) });
 }
 
-export function createSessionRoutes({ sessions, sessionOptions, refreshProviders, supervisorFile, refs = null, daemon = null, reviewerState = null, now = () => Date.now() }) {
+export function createSessionRoutes({ sessions, sessionOptions, refreshProviders, supervisorFile, refs = null, daemon = null, reviewerState = null, dotsActivity = null, now = () => Date.now() }) {
+  const readDotsActivity = typeof dotsActivity === 'function'
+    ? dotsActivity
+    : createDotsActivityReader({ supervisorFile, sessions, refs, now, ...(dotsActivity && typeof dotsActivity === 'object' ? dotsActivity : {}) });
   function refItem(record) {
     return sessionRefItem(record, refs?.refFor);
   }
@@ -249,6 +253,12 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
     // Separate from list ETags: a review can start/finish without a row change.
     { method: 'GET', path: '/v1/sessions/reviewer', auth: true, scope: 'sessions:read',
       handler: async ({ req }) => conditionalJson(req, await readReviewerStatus(supervisorFile, now)) },
+    // Separate from list ETags: Dots seat activity changes independently of session rows.
+    { method: 'GET', path: '/v1/sessions/dots', auth: true, scope: 'sessions:read',
+      handler: async ({ req }) => {
+        const data = await readDotsActivity();
+        return conditionalJson(req, data, { etag: dotsActivityEtag(data) });
+      } },
     // The delegation path could not be started at all (wrapper missing, spawn
     // refused, its state lock is busy, or its caller check timed out before any write), so nothing
     // ran: the same request and key may run again. Without the release a

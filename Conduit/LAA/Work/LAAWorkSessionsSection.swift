@@ -47,6 +47,7 @@ struct LAAWorkSessionsSection: View {
     @State private var openRow: String?
     @State private var expanded = Set<String>()
     @State private var restoredCacheScope: String?
+    @State private var dotsRefreshID = 0
 
     private var searchText: String { query ?? search }
     private var viewTitle: String {
@@ -173,6 +174,7 @@ struct LAAWorkSessionsSection: View {
             }
             .modifier(LAAWorkListBottomEdge())
             .refreshable {
+                dotsRefreshID &+= 1
                 await load(userInitiated: true)
                 await onRefresh?()
             }
@@ -255,6 +257,13 @@ struct LAAWorkSessionsSection: View {
             }
             if !showArchived && hasLoaded {
                 LAAWorkReviewer(tally: LAAWorkReviewerTally(sessions: sessions), compact: true)
+            }
+            LAAWorkDotsStrip(
+                isVisible: shouldPoll,
+                refreshToken: refreshID &+ dotsRefreshID,
+                showTopRule: true
+            ) { sessionID in
+                linkedSessionID = sessionID
             }
             Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
         }
