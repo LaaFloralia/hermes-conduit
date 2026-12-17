@@ -909,3 +909,44 @@ test('picker chatEfforts exposes Carbon low/medium/high in Chat without widening
   assert.deepEqual(chatCarbon.efforts, ['low', 'medium', 'high']);
   assert.equal(chatCarbon.defaultEffort, 'high');
 });
+
+test('live /v1/session-options route includes DS1214 Fast & Ember 1.1 on session surface with zero local LLMs', async () => {
+  const { createSessionRoutes } = await import('../src/routes/sessions.mjs');
+  const { sessionOptionsReader } = await import('../src/sessions/options.mjs');
+  const readOptions = sessionOptionsReader({ file: '/Users/laa/hq/harness/models.json', requirePicker: true });
+  const routes = createSessionRoutes({ sessions: {}, sessionOptions: readOptions });
+  const optRoute = routes.find((r) => r.method === 'GET' && r.path === '/v1/session-options');
+  assert.ok(optRoute, '/v1/session-options route must exist');
+  const res = await optRoute.handler({ req: { url: '/v1/session-options?catalogOnly=true' } });
+  assert.equal(res.status, 200);
+  const data = res.data;
+
+  // DS1214 Fast and Ember 1.1 appear on Session surface (profiles, switchProfiles, models, efforts).
+  const dsFast = data.models.find((m) => m.provider === 'pi-opencode-go' && m.model === 'deepseek-v4.1-flash-fast');
+  const ember = data.models.find((m) => m.provider === 'pi-opencode-go' && m.model === 'muse-ember-1.1');
+  assert.ok(dsFast && dsFast.surfaces.includes('session') && dsFast.surfaces.includes('chat'), 'DS1214 Fast must be on session+chat');
+  assert.deepEqual(dsFast.efforts, ['high', 'max']);
+  assert.equal(dsFast.manual, true);
+  assert.equal(dsFast.nonConfidential, true);
+  assert.ok(ember && ember.surfaces.includes('session') && ember.surfaces.includes('chat'), 'Ember 1.1 must be on session+chat');
+  assert.deepEqual(ember.efforts, ['high', 'xhigh']);
+  assert.equal(ember.manual, true);
+  assert.equal(ember.nonConfidential, true);
+
+  assert.ok(data.efforts.some((e) => e.provider === 'pi-opencode-go' && e.model === 'deepseek-v4.1-flash-fast' && e.efforts.join(',') === 'high,max'));
+  assert.ok(data.efforts.some((e) => e.provider === 'pi-opencode-go' && e.model === 'muse-ember-1.1' && e.efforts.join(',') === 'high,xhigh'));
+
+  // Zero local LLM remnants anywhere in the response.
+  const localRe = /pi-local|ollama-local|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i;
+  for (const list of [data.profiles, data.switchProfiles, data.models, data.harnesses, data.efforts, data.chat.models]) {
+    assert.equal(list.some((item) => localRe.test(JSON.stringify(item))), false, `local LLM leaked into /v1/session-options: ${JSON.stringify(list)}`);
+  }
+
+  // Colab Open-LLM models stay clearly distinguished as Colab (not local LLM).
+  const colabModels = data.models.filter((m) => m.provider === 'pi-colab-llm');
+  assert.equal(colabModels.length, 3);
+  for (const m of colabModels) {
+    assert.match(m.label, /Colab/, m.model);
+    assert.match(m.billing ?? '', /Colab/, m.model);
+  }
+});

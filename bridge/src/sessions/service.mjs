@@ -434,7 +434,11 @@ export function createSessionService({
     const isDsh = offered.provider === 'dsh';
     const isRefuseless = offered.provider === 'dsh-refuseless' || offered.provider === 'pi-refuseless';
     const isColabLlm = offered.provider === 'pi-colab-llm';
-    const isLocalUncensored = offered.provider === 'pi-local' && offered.uncensored === true;
+    const isManualGoSessionModel = offered.provider === 'pi-opencode-go'
+      && ['deepseek-v4.1-flash-fast', 'muse-ember-1.1'].includes(offered.model);
+    if (['pi-local', 'local', 'ollama-local', 'ollama', 'lmstudio'].includes(offered.provider)) {
+      throw badRequest('model_choice_invalid', 'Mac mini local LLM routes are retired');
+    }
     if (offered.provider === 'dsh-refuseless') {
       throw badRequest('model_choice_invalid', 'Refuseless on DSH is retired; use pi-refuseless (DS1214 Abliterated)');
     }
@@ -447,8 +451,8 @@ export function createSessionService({
     if (isColabLlm && (flow || parentId !== null || !owner)) {
       throw badRequest('model_choice_invalid', 'Colab Open-LLM (pi-colab-llm, public-data-only) is blocked for child, flow, and non-owner sessions');
     }
-    if (isLocalUncensored && (flow || parentId !== null || !owner)) {
-      throw badRequest('model_choice_invalid', 'uncensored local routes are blocked for child, flow, and non-owner sessions');
+    if (isManualGoSessionModel && (flow || parentId !== null || !owner || confidential)) {
+      throw badRequest('model_choice_invalid', 'DS1214 Fast and Ember 1.1 on pi-opencode-go require an explicit non-confidential owner Session');
     }
 
     let effectiveProfile = automatic ? offered.id : profile;
@@ -515,7 +519,7 @@ export function createSessionService({
     }
     const isOwnerManualAgyOpus = owner && body.profile != null && !parent && !flow
       && offered.provider === 'antigravity' && offered.model === 'claude-opus-5-5' && offered.manual === true;
-    if (!automatic && !isColabLlm && !isLocalUncensored && !isRefuseless && !isOwnerManualAgyOpus) {
+    if (!automatic && !isColabLlm && !isRefuseless && !isOwnerManualAgyOpus) {
       const verdict = await check(profile);
       if (verdict?.decision !== 'allow') {
         const piGoogleToAgy = verdict?.decision === 'substitute'
@@ -544,7 +548,7 @@ export function createSessionService({
               reason: verdict.reason ?? null, detail: verdict.detail ?? null, resetsAt: verdict.resetsAt ?? null });
       }
     }
-    if (pictures?.length && ['pi-colab-llm', 'pi-local'].includes(offered.provider)) {
+    if (pictures?.length && offered.provider === 'pi-colab-llm') {
       throw badRequest('model_choice_invalid', 'this provider accepts text only');
     }
     if (persistent && (effectiveProfile !== profile || !supportsPersistent(offered.provider, offered.model))) {
@@ -1714,6 +1718,9 @@ export function createSessionService({
       if (requestedTarget.provider === 'pi-colab-llm' && (existing.parentId || !owner)) {
         throw badRequest('model_choice_invalid', 'Colab Open-LLM (pi-colab-llm, public-data-only) is blocked for child and non-owner sessions');
       }
+      if (['pi-local', 'local', 'ollama-local', 'ollama', 'lmstudio'].includes(requestedTarget.provider)) {
+        throw badRequest('model_choice_invalid', 'Mac mini local LLM routes are retired');
+      }
       if (requestedTarget.provider === 'dsh-refuseless') {
         throw badRequest('model_choice_invalid', 'Refuseless on DSH is retired; use pi-refuseless (DS1214 Abliterated)');
       }
@@ -1722,10 +1729,14 @@ export function createSessionService({
       if (isRefuselessTarget && (existing.parentId || !owner || existingConfidential)) {
         throw badRequest('model_choice_invalid', 'uncensored routes (refuseless) are blocked for child, non-owner, and confidential sessions');
       }
+      if (requestedTarget.provider === 'pi-opencode-go'
+        && ['deepseek-v4.1-flash-fast', 'muse-ember-1.1'].includes(requestedTarget.model)
+        && (existing.parentId || !owner || existingConfidential)) {
+        throw badRequest('model_choice_invalid', 'DS1214 Fast and Ember 1.1 on pi-opencode-go require an explicit non-confidential owner Session');
+      }
       let target = requestedTarget;
       const currentProvider = existing.observed?.provider ?? existing.requested?.provider;
       const isColabTarget = target.provider === 'pi-colab-llm';
-      const isLocalTarget = target.provider === 'pi-local';
       const isOwnerManualAgyOpus = owner && !existing.parentId
         && target.provider === 'antigravity' && target.model === 'claude-opus-5-5' && target.manual === true;
       if (target.provider !== currentProvider) {
@@ -1735,7 +1746,7 @@ export function createSessionService({
         if (decisions?.hasOpen(existing)) throw conflict('pending_decision_requires_reply', 'answer the pending decision before switching provider');
         const releaseSwitchLock = switcher.acquire(id);
         try {
-          if (typeof quotaGate === 'function' && !isColabTarget && !isLocalTarget && !isRefuselessTarget && !isOwnerManualAgyOpus) {
+          if (typeof quotaGate === 'function' && !isColabTarget && !isRefuselessTarget && !isOwnerManualAgyOpus) {
             const parent = existing.parentId ? sessionStore.get(existing.parentId) : null;
             const parentProvider = parent?.observed?.provider ?? parent?.requested?.provider ?? null;
             const parentAgentId = parent?.delegate?.sessionId ?? null;

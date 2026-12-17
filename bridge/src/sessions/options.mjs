@@ -90,12 +90,12 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'hermes-openai-api': { prefix: 'openai-api:', suffix: '（API）' },
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
-const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'dots', 'devin', 'pi-local', 'local']);
+const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'dots', 'devin', 'pi-local', 'local', 'ollama-local', 'ollama', 'lmstudio']);
 const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api']);
 const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'pi-colab-llm', 'pi-refuseless', 'pi-google']);
 const UNCENSORED_ROUTES = new Set();
 const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'opencode-go', 'pi-colab-llm', 'pi-refuseless', 'pi-google']);
-const NON_DEFAULT_PROVIDERS = new Set([...RETIRED_PROVIDERS, ...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'pi-local', 'dsh']);
+const NON_DEFAULT_PROVIDERS = new Set([...RETIRED_PROVIDERS, ...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'dsh']);
 const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
 const DSH_ROUTES = { dsh: 'opencode-go' };
@@ -183,7 +183,7 @@ function entranceExists(table, profile, statuses = ['manual']) {
   return typeof modelId === 'string' && (table.entrances ?? []).some((entry) => {
     const route = workRoute(entry);
     return statuses.includes(entry.status) && route?.provider === profile.harness && expandModelId(table, route.model) === wire &&
-      (route.thinking === profile.effort || (['dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'pi-colab-llm', 'pi-local', 'pi-google', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
+      (route.thinking === profile.effort || (['dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'pi-colab-llm', 'pi-google', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
   });
 }
 

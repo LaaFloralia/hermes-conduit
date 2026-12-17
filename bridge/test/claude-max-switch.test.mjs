@@ -173,8 +173,31 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   ]);
   // Independent Work review is not the reviewer's employee Chat default.
   assert.equal(cfg.verifier.route, liveTable.dispatch.roles.review.profile);
+  // Owner 2026-12-17: DS1214 Fast and Ember 1.1 are exposed as manual-only non-confidential Session picks;
+  // standard DS1214, DS1214 Free, DS1214 Abliterated, and retired Ember Free stay excluded from Session profiles.
+  const allowedManualGoSession = new Set([
+    'pi-deepseek-flash-fast-high',
+    'pi-deepseek-flash-fast-max',
+    'pi-muse-ember-1.1-go-high',
+    'pi-muse-ember-1.1-go-xhigh',
+  ]);
   for (const profiles of [opts.profiles, opts.switchProfiles]) {
-    assert.ok(!profiles.some(({ id, model }) => /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)));
+    for (const pid of allowedManualGoSession) {
+      const hit = profiles.find((p) => p.id === pid);
+      assert.ok(hit, `expected owner-manual Session profile ${pid}`);
+      assert.equal(hit.provider, 'pi-opencode-go');
+      assert.equal(hit.manual, true);
+      assert.equal(hit.nonConfidential, true);
+      assert.notEqual(hit.id, opts.defaultProfile);
+    }
+    assert.ok(
+      !profiles.some(({ id, model }) => !allowedManualGoSession.has(id) && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
+      'only DS1214 Fast and Ember 1.1 may appear among DeepSeek/Ember Session profiles',
+    );
+    assert.ok(
+      !profiles.some(({ id, provider, model }) => /pi-local|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i.test(`${id} ${provider} ${model}`)),
+      'zero local LLM entries may appear in Session profiles',
+    );
   }
   assert.equal(cfg.verifier.route, 'pi-gpt-6.3-astra-high');
   assert.equal(cfg.verifier.fallbackRoute, 'neon-xhigh');
