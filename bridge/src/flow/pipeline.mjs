@@ -17,7 +17,7 @@ import { isOwnerSurface } from '../owner-surface.mjs';
 import { assertOwnerApprovalUnlocked, isOwnerApprovalBlocked, projectRequirements, REQUIREMENT_ID, REQUEST_ID_PATTERN } from '../routes/project-requirements.mjs';
 import { isVerified } from '../notify/completion-report.mjs';
 import { decisionEvents, findingEvents, sessionEvent, stalledSessionEvent } from '../monet/events.mjs';
-import { monetDigest } from '../monet/inbox.mjs';
+import { KEEP_MS, monetDigest } from '../monet/inbox.mjs';
 import { buildLifecycleContextMap, DEFAULT_STALE_RUNNING_MS, isContinuousSessionRow, isSessionBusy, isStaleRunningSession, noteSignalsResidual } from '../sessions/lifecycle.mjs';
 import { packetFor } from '../monet/evidence.mjs';
 import { CODE_VERIFIER, GATE_HANDLER, gateChecks, hasGateCandidate, MAX_CODE_REWORK, reworkText, verificationSummary } from '../verify/gate.mjs';
@@ -1653,7 +1653,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       return null;
     };
     let offered = 0;
-    for (const input of decisionEvents(readDecisionsView(), { since, link, offerOpen: config().inbox.offerOpenDecisions })) if (inbox.offer(input).created) offered += 1;
+    for (const input of decisionEvents(readDecisionsView(), { since, now: now(), maxAgeMs: KEEP_MS, link, offerOpen: config().inbox.offerOpenDecisions })) if (inbox.offer(input).created) offered += 1;
     // Findings retired (2026-12-12): do not enqueue new findingEvents into Monet inbox.
     reconcileInbox();
     return offered;
@@ -1921,11 +1921,45 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     // text, commit-SHA, curl-200, or wrong-subpage evidence. Rejects fake completions and
     // triggers concrete rework when a resumable session is available.
     let triggeredSurfaceAutoRework = false;
+    let cachedLastText = null;
     if (isSession && effective === 'verified') {
       const originalTexts = extractOriginalItems({ flow, requirement, event, followups: linkedFollowups, session });
       const surfaceEval = evaluateSurfaceTruth({ originalTexts, verdict, requirement });
       if (!surfaceEval.ok) {
-        if (session && typeof runners.send === 'function' && verdict.autoRework !== false) {
+        const failureSig = surfaceEval.failures.map((f) => `${f.surface}:${f.code}`).sort().join(',');
+        const codeSig = surfaceEval.failures.map((f) => f.code).sort().join(',');
+        const reqId = requirement?.id ?? null;
+        let priorSameSurface = null;
+        if (session && failureSig && typeof inbox.list === 'function') {
+          const recent = inbox.list({ state: 'acked', kind: 'session.returned', limit: 200 });
+          for (let i = recent.length - 1; i >= 0; i -= 1) {
+            const ev = recent[i];
+            if (ev.id === event.id || ev.sessionId !== session.id) continue;
+            if ((ev.requirementId ?? null) !== reqId) continue;
+            const st = ev.verdict?.surfaceTruth;
+            if (ev.verdict?.verdict !== 'rework' || st?.ok !== false) continue;
+            const prevCodes = Array.isArray(st.failedCodes) ? [...st.failedCodes].sort().join(',') : '';
+            const prevSig = typeof st.signature === 'string' ? st.signature : prevCodes;
+            if (prevSig && (prevSig === failureSig || prevSig === codeSig)) {
+              priorSameSurface = ev;
+              break;
+            }
+          }
+        }
+        let suppressDuplicateRework = false;
+        if (priorSameSurface && session) {
+          if (!pkg) {
+            // Standalone sessions have no pkg.rework cap; never loop identical surface-truth reworks.
+            suppressDuplicateRework = true;
+          } else {
+            cachedLastText = await runners.lastReply?.(session.id).catch(() => '') ?? '';
+            const slipStatus = String(parseSlip(cachedLastText).slip?.status || parseSlip(cachedLastText).slip?.RESULT || '').trim().toLowerCase();
+            if (slipStatus === 'blocked' || /surface_truth/i.test(cachedLastText)) {
+              suppressDuplicateRework = true;
+            }
+          }
+        }
+        if (session && typeof runners.send === 'function' && verdict.autoRework !== false && !suppressDuplicateRework) {
           effective = 'rework';
           triggeredSurfaceAutoRework = true;
           verdict = {
@@ -1941,12 +1975,24 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
           report('surface_truth_rejected_to_rework', {
             eventId,
             sessionId: session.id,
-            requirementId: requirement?.id ?? null,
+            requirementId: reqId,
             codes: surfaceEval.failures.map((f) => f.code),
           });
         } else {
+          if (suppressDuplicateRework) {
+            report('surface_truth_rework_deduped', {
+              eventId,
+              priorEventId: priorSameSurface.id,
+              sessionId: session.id,
+              requirementId: reqId,
+              codes: surfaceEval.failures.map((f) => f.code),
+            });
+          }
           throw new BridgeError(422, 'surface_truth_mismatch', formatSurfaceTruthError(surfaceEval), {
-            details: { surfaceTruth: surfaceEval },
+            details: {
+              surfaceTruth: surfaceEval,
+              ...(suppressDuplicateRework ? { duplicateReworkSuppressed: true, priorEventId: priorSameSurface.id } : {}),
+            },
           });
         }
       } else if (surfaceEval.required.length > 0) {
@@ -1989,7 +2035,6 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     // Empty-return / capacity-waiting guard: a session still queued for Mac mini capacity
     // or exiting with 0-char empty output (no slip, no assistant reply) must NEVER increment
     // pkg.rework, pollute failure-index, or raise '手直しが収束しません' on the Decision Board.
-    let cachedLastText = null;
     if (isSession && effective === 'rework' && session && !triggeredSurfaceAutoRework) {
       cachedLastText = await runners.lastReply?.(session.id).catch(() => '') ?? '';
       if (isEmptyOrCapacityOnly(cachedLastText)) {
@@ -2231,6 +2276,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         ok: result.surfaceTruth.ok === true,
         required: (result.surfaceTruth.required ?? []).map((s) => s.surface),
         failedCodes: (result.surfaceTruth.failures ?? []).map((f) => f.code),
+        signature: (result.surfaceTruth.failures ?? []).map((f) => `${f.surface}:${f.code}`).sort().join(','),
       }
       : null;
     const verdictEvidence = verdict.stages?.stage2?.evidence ?? null;

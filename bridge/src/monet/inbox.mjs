@@ -26,7 +26,8 @@ export const EVENT_KINDS = ['session.returned', 'session.error', 'session.stalle
 const HANDLERS = ['monet', 'pipeline', 'digest'];
 const TERMINAL = ['acked', 'failed'];
 const KEEP_TERMINAL = 400;
-const KEEP_MS = 14 * 86400_000;
+export const KEEP_MS = 14 * 86400_000;
+const KEEP_SEEN_KEYS = 4000;
 
 const idOrNull = (value, pattern) => (typeof value === 'string' && pattern.test(value) ? value : null);
 const claimPriority = (event) => {
@@ -55,17 +56,70 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
       terminalCount += 1;
       if (terminalCount > KEEP_TERMINAL || time - Date.parse(event.at) > KEEP_MS) return true;
     }
+    const seen = doc?.seenKeys;
+    if (seen && typeof seen === 'object') {
+      const entries = Object.entries(seen);
+      if (entries.length > KEEP_SEEN_KEYS) return true;
+      for (const [, meta] of entries) {
+        const ts = Date.parse(typeof meta === 'string' ? meta : meta?.at ?? '');
+        if (!Number.isFinite(ts) || time - ts > KEEP_MS) return true;
+      }
+    }
     return false;
+  }
+  function seenStub(key, meta, input, handler) {
+    const at = typeof meta === 'string' ? meta : (meta?.at || stamp());
+    const id = typeof meta === 'object' && typeof meta?.id === 'string' ? meta.id : null;
+    const state = typeof meta === 'object' && meta?.state === 'failed' ? 'failed' : 'acked';
+    return {
+      id, key, kind: input.kind, handler, state, at, ackedAt: at,
+      claimedAt: null, attempts: 0, verdict: state === 'acked' ? { verdict: 'noted', by: 'bridge' } : null,
+      error: null, packet: {},
+    };
   }
   function prune(doc) {
     const time = now();
+    let changed = false;
     const terminal = doc.events.filter((event) => TERMINAL.includes(event.state)).sort((a, b) => b.at.localeCompare(a.at));
     const drop = new Set(terminal.filter((event, index) => index >= KEEP_TERMINAL || time - Date.parse(event.at) > KEEP_MS).map((event) => event.id));
     if (drop.size) {
+      for (const event of doc.events) {
+        if (!drop.has(event.id) || !event.key) continue;
+        const at = event.ackedAt || event.at;
+        const ts = Date.parse(at);
+        if (Number.isFinite(ts) && time - ts <= KEEP_MS) {
+          doc.seenKeys ??= {};
+          doc.seenKeys[event.key] = { id: event.id, at, ...(event.state === 'failed' ? { state: 'failed' } : {}) };
+        }
+      }
       doc.events = doc.events.filter((event) => !drop.has(event.id));
-      return true;
+      changed = true;
     }
-    return false;
+    if (doc.seenKeys && typeof doc.seenKeys === 'object') {
+      const live = [];
+      for (const [k, meta] of Object.entries(doc.seenKeys)) {
+        const at = typeof meta === 'string' ? meta : meta?.at ?? '';
+        const ts = Date.parse(at);
+        if (!Number.isFinite(ts) || time - ts > KEEP_MS) {
+          delete doc.seenKeys[k];
+          changed = true;
+        } else {
+          live.push([k, ts]);
+        }
+      }
+      if (live.length > KEEP_SEEN_KEYS) {
+        live.sort((a, b) => a[1] - b[1]);
+        for (let i = 0; i < live.length - KEEP_SEEN_KEYS; i += 1) {
+          delete doc.seenKeys[live[i][0]];
+        }
+        changed = true;
+      }
+      if (Object.keys(doc.seenKeys).length === 0) {
+        delete doc.seenKeys;
+        changed = true;
+      }
+    }
+    return changed;
   }
   const read = () => access(() => { const doc = file.read(); doc.events ??= []; return doc; });
   const readView = () => access(() => file.readView());
@@ -101,10 +155,24 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
       if (Array.isArray(view?.events) && view.since) {
         const fastExisting = view.events.find((row) => row.key === input.key);
         if (fastExisting) return { event: structuredClone(fastExisting), created: false };
+        const fastSeen = view.seenKeys && Object.prototype.hasOwnProperty.call(view.seenKeys, input.key) ? view.seenKeys[input.key] : null;
+        if (fastSeen) {
+          const ts = Date.parse(typeof fastSeen === 'string' ? fastSeen : fastSeen?.at ?? '');
+          if (Number.isFinite(ts) && now() - ts <= KEEP_MS) {
+            return { event: seenStub(input.key, fastSeen, input, handler), created: false };
+          }
+        }
       }
       return mutate((doc, { markDirty }) => {
         const existing = doc.events.find((row) => row.key === input.key);
         if (existing) return { event: existing, created: false };
+        const seen = doc.seenKeys && Object.prototype.hasOwnProperty.call(doc.seenKeys, input.key) ? doc.seenKeys[input.key] : null;
+        if (seen) {
+          const ts = Date.parse(typeof seen === 'string' ? seen : seen?.at ?? '');
+          if (Number.isFinite(ts) && now() - ts <= KEEP_MS) {
+            return { event: seenStub(input.key, seen, input, handler), created: false };
+          }
+        }
         const sessionId = idOrNull(input.sessionId, /^ses_[0-9a-f]{6,40}$/);
         if (input.kind === 'session.returned' && sessionId && handler === 'monet') {
           const ackedAt = stamp();
@@ -300,6 +368,9 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
         const event = find(doc, id);
         if (event.state === 'failed') {
           Object.assign(event, { state: 'new', attempts: 0, error: null, ackedAt: null, claimedAt: null });
+          if (event.key && doc.seenKeys && Object.prototype.hasOwnProperty.call(doc.seenKeys, event.key)) {
+            delete doc.seenKeys[event.key];
+          }
           markDirty();
         }
         return event;

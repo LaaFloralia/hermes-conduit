@@ -69,8 +69,12 @@ export function stalledSessionEvent({ current, child = false, labels = null, has
 // raised) — and `skipOpen` for one that needs no turn while open. Without a
 // link, an answer stored with no conversation to deliver it to goes to Monet
 // (the drop the inbox exists to close) and a delivered one is digest-only.
-export function decisionEvents(records, { since, link = () => null, offerOpen = true } = {}) {
-  const from = Date.parse(since ?? 0) || 0;
+export function decisionEvents(records, { since, now = null, maxAgeMs = null, link = () => null, offerOpen = true } = {}) {
+  const sinceMs = Date.parse(since ?? 0) || 0;
+  const ageCutoff = (typeof maxAgeMs === 'number' && Number.isFinite(maxAgeMs) && maxAgeMs > 0 && typeof now === 'number' && Number.isFinite(now))
+    ? now - maxAgeMs
+    : 0;
+  const from = Math.max(sinceMs, ageCutoff);
   const events = [];
   for (const r of records) {
     const { fields = {}, answered = null, skipOpen = false } = link(r) ?? {};
@@ -80,7 +84,7 @@ export function decisionEvents(records, { since, link = () => null, offerOpen = 
         handler: answered ?? (r.delivery.state === 'stored' ? 'monet' : 'digest'),
         packet: { title: r.title, label: r.answer.label, note: r.answer.note ?? null, answeredBy: r.answer.answeredBy ?? 'owner',
           overturned: r.overturned === true, delivery: r.delivery.state, optionIndex: r.answer.optionIndex } });
-    } else if (offerOpen && !skipOpen && r.status === 'open' && r.category === 'delegable' && Date.parse(r.createdAt) >= from) {
+    } else if (offerOpen && !skipOpen && r.status === 'open' && r.category === 'delegable' && Date.parse(r.createdAt) >= sinceMs) {
       // Monet answers these with the recommended option; the owner can overturn (AGENTS, 2026-11-28).
       events.push({ ...base, kind: 'decision.opened', audience: classifyAudience({ kind: 'decision.opened', category: r.category, impact: r.impact }).audience, key: `${r.id}:open`, handler: 'monet',
         packet: { title: r.title, summary: r.summary, options: r.options.map((o) => o.label), recommended: r.options.findIndex((o) => o.recommended), deadline: r.deadline } });
