@@ -97,9 +97,42 @@ const MAC_APP_RE = new RegExp([
   '(?<![\\w.-])\\.app(?![\\w.])',
 ].join('|'), 'iu');
 const DRIVE_VIDEO_RE = /(?:PR|ブランド|紹介|解説)動画|ブランド映像|(?:動画|映像)(?:.{0,24}(?:Drive|ドライブ|MP4|納品|書き出し|アップロード))|hortensia:\/\/drive|\bMP4\b/iu;
-// Reference-only mentions of an existing video (e.g. "Gazania PR動画で提示した表現含む")
-// describe a UI/style reference rather than requesting a rendered video deliverable.
-const VIDEO_REFERENCE_ONLY_RE = /(?:PR|ブランド|紹介|解説)動画(?:で(?:提示|紹介)した|で(?:示し|出し)た|の(?:表現|デザイン|スタイル|見た目|参考)|を参考に)/giu;
+// Reference-only mentions of an existing video (e.g. "Gazania PR動画で提示した表現含む",
+// "YouTubeの動画のUI参考") describe a UI/style reference rather than requesting a rendered video deliverable.
+const VIDEO_REFERENCE_ONLY_RE = /(?:(?:PR|ブランド|紹介|解説)動画|YouTube(?:の)?動画)(?:で(?:(?:提示|紹介)し|示し|出し)た|の(?:表現|デザイン|スタイル|見た目|参考|UI|構成)|を参考に)/giu;
+// Drive-only prototype-storage requests (e.g. "Driveに各試作(3D、動画、画像、資料etc…)をあとで教えて",
+// "HP 3D・iOS 3Dエフェクト試作のDrive格納") ask for prototype artifacts in Drive rather than live
+// production HP deployment or TestFlight/Mac app delivery. Unless an explicit live deploy/release
+// imperative is also present for that surface, do not demand live HP/iOS/Mac deployment proofs.
+const DRIVE_PROTOTYPE_STORAGE_RE = new RegExp([
+  'Drive(?:に|へ|の|内|上)?\\s*.{0,16}?(?:各)?(?:試作|プロトタイプ|モック(?:アップ)?)',
+  '(?:各)?(?:試作|プロトタイプ|モック(?:アップ)?)(?:品|版|物|案)?\\s*(?:の|を)?\\s*Drive(?:格納|保存|保管|配置|投入|提出|アップロード|上げ|へ|に)',
+  '(?:各)?(?:試作|プロトタイプ|モック(?:アップ)?)(?:品|版|物|案)?の?(?:格納|保存|保管)先.{0,8}Drive',
+  '\\bDrive[- ]?only\\s+(?:prototype|mock(?:up)?|draft|concept|exploration)s?\\b',
+  '\\b(?:store|save|put|upload|deliver|place)\\s+(?:the\\s+)?(?:prototype|mock(?:up)?|draft)s?\\s+(?:to|in|on|into)\\s+Drive\\b',
+].join('|'), 'iu');
+const LIVE_HP_DEPLOY_RE = new RegExp([
+  'HP本番',
+  '(?<![\\w.@-])(?:www\\.)?laa-inc\\.com(?![\\w-]|\\.[\\w-])',
+  '本番(?:HP|サイト|トップ|環境)?(?:へ|に|の|を)\\s*.{0,10}?(?:反映|公開|デプロイ|差し替え|刷新|更新|リリース)',
+  '(?:(?<![\\w/.-])HP(?![\\w/-]|\\.\\w)|トップページ|ホームページ|自社サイト|公式サイト)(?:の|へ|に|を)\\s*.{0,16}?(?:本番)?(?:公開|デプロイ|反映|差し替え|刷新|更新)(?:して|する|を行う|まで完了|まで検証|まで完結)',
+  '\\b(?:deploy|publish|ship|update|refresh|replace)\\s+(?:(?:the|live|production)\\s+)?(?:hp|homepage|top\\s*page|landing\\s*page|site|website|laa-inc\\.com)\\b',
+  '\\b(?:deploy|publish)\\s+(?:to|on)\\s+(?:production|live)\\b',
+].join('|'), 'iu');
+const LIVE_IOS_DEPLOY_RE = new RegExp([
+  '(?<![\\w/.-])TestFlight(?![\\w/-]|\\.\\w)(?:へ|に|の|を)?\\s*(?:配信|アップロード|リリース|提出|上げ)(?:して|する|を行う|まで)?',
+  '\\blaa-xcc\\s+start\\b',
+  '(?<![\\w/.-])(?:iOS|iPhone)(?:版|アプリ|実機)?(?:へ|に|の|を)?\\s*(?:配信|リリース|TestFlight)(?:して|する|を行う|まで)?',
+  '\\b(?:deliver|release|ship|upload|push)\\s+(?:(?:the|new|latest)\\s+)?(?:app|build|ios|iphone|hortensia|campanula|triteleia|gazania|astrantia)\\s+(?:to\\s+)?(?:testflight|ios|iphone|asc)\\b',
+  '\\b(?:deliver|release|ship|upload|push)\\s+(?:to|on)\\s+testflight\\b',
+].join('|'), 'iu');
+const LIVE_MAC_DEPLOY_RE = new RegExp([
+  '(?:両)?Mac(?:版|\\s*mini|\\s*Catalyst)?(?:アプリ)?(?:へ|に|の|を)?\\s*(?:配信|リリース|導入|配置|署名|公証)(?:して|する|を行う|まで)?',
+  'mac-release\\.sh',
+  'laa-mac-place',
+  'verify_mac_release',
+  '\\b(?:deliver|release|ship|install|deploy|notarize)\\s+(?:(?:the|new|latest)\\s+)?(?:mac|macos|app|build)\\b',
+].join('|'), 'iu');
 // Non-delivery references to TestFlight/iOS inside hq harness contract, workflow-config,
 // CLI-flag, or explicitly deferred/negated clauses. Stripped before IOS_TESTFLIGHT_RE so
 // hq-only requirements without app delivery do not falsely trigger `ios_testflight`, while
@@ -230,13 +263,16 @@ export function extractRequestedSurfaces(originalTexts = []) {
     if (route !== '/') explicitSubroutes.add(route);
   }
 
+  const isDrivePrototypeStorage = DRIVE_PROTOTYPE_STORAGE_RE.test(combined);
   const mentionsHp = HP_SITE_RE.test(combined);
   const mentionsRoot = HP_ROOT_INTENT_RE.test(combined);
   const mentionsVisual = WEB_VISUAL_RE.test(combined);
+  const hpLiveDeployRequired = !isDrivePrototypeStorage || LIVE_HP_DEPLOY_RE.test(combined);
 
   // If the owner asked about HP / laa-inc.com / top page without exclusively restricting to a subpage,
-  // require root route `/` verification.
-  if (mentionsRoot || (mentionsHp && explicitSubroutes.size === 0)) {
+  // require root route `/` verification — unless the request is strictly for Drive prototype storage
+  // with no live HP deployment imperative.
+  if (hpLiveDeployRequired && (mentionsRoot || (mentionsHp && explicitSubroutes.size === 0))) {
     surfaces.push({
       surface: 'web_top_route',
       expectedRoute: '/',
@@ -246,7 +282,7 @@ export function extractRequestedSurfaces(originalTexts = []) {
 
   for (const route of explicitSubroutes) {
     // Only require explicit subroute if the owner explicitly requested work on it (not merely complaining it landed there).
-    if (!/だけ|のみ|に置い|ミス|ではなく|じゃなく/u.test(combined)) {
+    if (hpLiveDeployRequired && !/だけ|のみ|に置い|ミス|ではなく|じゃなく/u.test(combined)) {
       surfaces.push({
         surface: 'web_explicit_route',
         expectedRoute: route,
@@ -255,7 +291,7 @@ export function extractRequestedSurfaces(originalTexts = []) {
     }
   }
 
-  if ((mentionsHp || mentionsRoot || explicitSubroutes.size > 0) && mentionsVisual) {
+  if (hpLiveDeployRequired && (mentionsHp || mentionsRoot || explicitSubroutes.size > 0) && mentionsVisual) {
     surfaces.push({
       surface: 'web_visual_asset',
       expectedRoute: mentionsRoot || explicitSubroutes.size === 0 ? '/' : [...explicitSubroutes][0],
@@ -264,14 +300,16 @@ export function extractRequestedSurfaces(originalTexts = []) {
   }
 
   const iosText = combined.replace(IOS_TESTFLIGHT_NON_DELIVERY_RE, ' ');
-  if (IOS_TESTFLIGHT_RE.test(iosText) && !/iPhone(?:は)?(?:不要|対象外|除く)/u.test(iosText)) {
+  const iosLiveDeployRequired = !isDrivePrototypeStorage || LIVE_IOS_DEPLOY_RE.test(iosText);
+  if (iosLiveDeployRequired && IOS_TESTFLIGHT_RE.test(iosText) && !/iPhone(?:は)?(?:不要|対象外|除く)/u.test(iosText)) {
     surfaces.push({
       surface: 'ios_testflight',
       label: 'iPhone TestFlight build delivery & readback',
     });
   }
 
-  if (MAC_APP_RE.test(combined) && !/Mac(?:は)?(?:不要|対象外|除く)/u.test(combined)) {
+  const macLiveDeployRequired = !isDrivePrototypeStorage || LIVE_MAC_DEPLOY_RE.test(combined);
+  if (macLiveDeployRequired && MAC_APP_RE.test(combined) && !/Mac(?:は)?(?:不要|対象外|除く)/u.test(combined)) {
     surfaces.push({
       surface: 'mac_app',
       label: 'Mac mini signed/notarized app installation & readback',

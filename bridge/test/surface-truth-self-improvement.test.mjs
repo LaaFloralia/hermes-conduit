@@ -1441,3 +1441,113 @@ test('evaluateSurfaceTruth rawEvidence reads top-level verdict.evidence and verd
   assert.equal(hpBackendOnly.ok, false);
   assert.equal(hpBackendOnly.failures[0].code, 'surface_truth_backend_only');
 });
+
+test('Drive-only prototype requests (Astrantia S122) do not trigger live HP/iOS/Mac deployment gates unless deploy imperative is present', () => {
+  const s122Title = 'Colab・AI Ultra 2垢(Flow等)・Muse Video2・Maps MCPフル活用によるAstrantia強化（Shannon基準3D社員+モーション・会社アイコン/ヘッダー・HP 3D・iOS 3Dエフェクト試作のDrive格納）';
+  const s122Details = [
+    '他にもHPの3D強化とかも色々あるやろ',
+    'というか後IOSアプリの細かいデザインで3D含めたエフェクト・素材とかも作らんと。',
+    '一々判断ボードに投げなくて良いから、Driveに各試作(3D、動画、画像、資料etc…)をあとで教えて',
+  ].join('\n');
+
+  assert.deepEqual(extractRequestedSurfaces([s122Title]), []);
+  assert.deepEqual(extractRequestedSurfaces([s122Details]), []);
+  assert.deepEqual(extractRequestedSurfaces([s122Title, s122Details]), []);
+  assert.deepEqual(extractRequestedSurfaces(['Drive-only prototypes for HP 3D hero and iOS animations; save prototypes to Drive.']), []);
+  assert.deepEqual(extractRequestedSurfaces(['MacアプリのUIプロトタイプをDrive保存する']), []);
+
+  const s122Eval = evaluateSurfaceTruth({
+    originalTexts: [s122Title, s122Details],
+    evidenceTexts: ['Astrantia強化試作154件(SHA256一致)・Drive格納リンク hortensia://drive?account=workspace&id=abc123&kind=file'],
+  });
+  assert.equal(s122Eval.ok, true, `Drive-only prototype must pass Surface-Truth: ${JSON.stringify(s122Eval)}`);
+
+  // Mixed prototype + explicit live deployment MUST remain enforced.
+  const mixedHp = extractRequestedSurfaces(['HP 3D試作のDrive格納と、HP本番(www.laa-inc.com)のトップページを更新して']);
+  assert.ok(mixedHp.some((s) => s.surface === 'web_top_route'));
+  assert.ok(mixedHp.some((s) => s.surface === 'web_visual_asset'));
+  assert.ok(!mixedHp.some((s) => s.surface === 'ios_testflight'));
+
+  const mixedIos = extractRequestedSurfaces(['iOS 3Dエフェクト試作のDrive格納に加えて、HortensiaをTestFlightへ配信して']);
+  assert.ok(mixedIos.some((s) => s.surface === 'ios_testflight'));
+
+  // Reference-only video mentions ("YouTubeの動画", "Gazania PR動画") do not demand MP4 deliverable.
+  assert.deepEqual(extractRequestedSurfaces(['YouTubeの動画のUI参考をもとにレイアウトを整理する']), []);
+});
+
+test('pipeline deduplicates identical surface_truth_rejected_to_rework dispatches on standalone sessions', async (t) => {
+  const dir = makeTmp(t);
+  const clock = Date.parse('2026-12-17T00:00:00.000Z');
+  const now = () => clock;
+  const iso = () => new Date(clock).toISOString();
+  const projectId = 'prj_222222222222';
+  const sessionStore = createSessionStore({ file: join(dir, 'sessions.json'), now });
+  const decisionStore = createDecisionStore({ dir, now });
+  const inbox = createMonetInbox({ dir, now });
+  const flows = createFlowStore({ dir, now });
+  const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
+  projects.mutate((all) => {
+    all[projectId] = {
+      id: projectId, name: 'HP本番', nameSource: 'owner', version: 1, createdAt: iso(), updatedAt: iso(),
+      requirements: [{
+        id: 'req_bbbbbbbbbbbb', title: 'HP本番のトップページを更新して', details: 'www.laa-inc.com を更新',
+        source: 'owner', status: 'in_progress', order: 0, sessionIds: ['ses_00000000000000bb'],
+        acceptance: [{ id: 'a1', text: 'HP本番更新', status: 'open', note: null, checkedAt: null }], updatedAt: iso(),
+      }],
+    };
+  });
+  const requirements = {
+    get: (pid, rid) => (projects.get(pid)?.requirements ?? []).find((r) => r.id === rid) ?? null,
+    list: (pid) => (projects.get(pid)?.requirements ?? []).filter((r) => !r.withdrawnAt),
+    forSession: (pid, sid) => (projects.get(pid)?.requirements ?? []).find((r) => (r.sessionIds ?? []).includes(sid)) ?? null,
+    update: () => null,
+  };
+  sessionStore.create({
+    record: {
+      id: 'ses_00000000000000bb', requestId: 'req-standalone-1', projectId, name: 'HP本番更新',
+      profile: 'neon-xhigh', phase: 'awaiting_review', version: 1, favorite: false,
+      archivedAt: null, daemonArchivedAt: null, daemonDeletedAt: null, createdAt: iso(), updatedAt: iso(),
+    },
+  });
+  const sent = [];
+  const reports = [];
+  const pipeline = createFlowPipeline({
+    flows, inbox, sessionStore, decisionStore, requirements,
+    log: (entry) => reports.push(entry),
+    runners: {
+      async send(payload) { sent.push(payload); return { ok: true }; },
+      async lastReply() { return 'RESULT: blocked\nCHANGED: none\nRESIDUAL: surface_truth_mismatch\nNEEDS_OWNER: none'; },
+    },
+    now,
+    config: () => ({
+      maxRunningPackages: 5, maxRework: 2,
+      inbox: { leaseMs: 600000, maxAttempts: 3, verifyOrigins: ['hermes-conduit'] },
+      verifier: { profile: 'laa-reviewer', route: 'pi-gpt-6.3-astra-high', fallbackRoute: 'neon-xhigh' },
+      guards: {
+        failureIndex: { enabled: false, maxEntries: 200, maxAgeDays: 30, maxPerPrompt: 3 },
+        multiStageVerify: { enabled: false },
+        limits: { maxRunningPackages: 5, maxRework: 2, maxWaitMinutes: 60, scope: 'owned-files-only', permissions: 'unchanged' },
+      },
+    }),
+  });
+  const ev1 = inbox.offer({
+    kind: 'session.returned', key: 'ses_00000000000000bb:ret:1', handler: 'monet',
+    projectId, requirementId: 'req_bbbbbbbbbbbb', sessionId: 'ses_00000000000000bb',
+    packet: { session: { id: 'ses_00000000000000bb', name: 'HP本番更新' } },
+  }).event;
+  const first = await pipeline.applyVerdict(ev1.id, { verdict: 'verified', by: 'monet', note: 'git sha と curl 200 のみ確認' });
+  assert.equal(first.applied, 'rework');
+  assert.equal(sent.length, 1);
+
+  const ev2 = inbox.offer({
+    kind: 'session.returned', key: 'ses_00000000000000bb:ret:2', handler: 'monet',
+    projectId, requirementId: 'req_bbbbbbbbbbbb', sessionId: 'ses_00000000000000bb',
+    packet: { session: { id: 'ses_00000000000000bb', name: 'HP本番更新' } },
+  }).event;
+  await assert.rejects(
+    () => pipeline.applyVerdict(ev2.id, { verdict: 'verified', by: 'monet', note: 'git sha と curl 200 のみ確認' }),
+    (err) => err.status === 422 && err.code === 'surface_truth_mismatch' && err.details?.duplicateReworkSuppressed === true && err.details?.priorEventId === ev1.id,
+  );
+  assert.equal(sent.length, 1, 'identical repeat surface-truth rework must NOT be dispatched again');
+  assert.ok(reports.some((r) => r.event === 'surface_truth_rework_deduped'));
+});

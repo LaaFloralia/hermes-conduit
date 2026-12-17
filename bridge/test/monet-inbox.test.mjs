@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createMonetInbox, monetDigest } from '../src/monet/inbox.mjs';
+import { KEEP_MS, createMonetInbox, monetDigest } from '../src/monet/inbox.mjs';
 import { decisionEvents, findingEvents, sessionEvent, sessionOrigin } from '../src/monet/events.mjs';
 import { lastAssistantText, packetFor } from '../src/monet/evidence.mjs';
 import { createDecisionStore } from '../src/decisions/store.mjs';
@@ -403,4 +403,84 @@ test('no-op duplicate offer, reconcile, claim and replayed ack skip disk writes 
   assert.equal(after.ino, before.ino, 'no-op inbox calls must not atomically rewrite monet-inbox.json');
   assert.equal(after.mtimeMs, before.mtimeMs, 'no-op inbox calls must not touch monet-inbox.json mtime');
   assert.ok(elapsedMs < 1000, `300 duplicate offers + no-op reconcile/claim took ${elapsedMs}ms`);
+});
+
+test('pruned terminal keys stay deduplicated in seenKeys across restarts with zero disk write, and decisionEvents skips expired answers', (t) => {
+  const h = harness(t);
+  const firstDecKey = `dec_${'1'.repeat(16)}:answer:1`;
+  const first = h.inbox.offer({
+    kind: 'decision.answered',
+    key: firstDecKey,
+    decisionId: `dec_${'1'.repeat(16)}`,
+    handler: 'monet',
+    origin: 'monet',
+    packet: { title: '旧判断', delivery: 'stored' },
+  });
+  assert.equal(first.created, true);
+  h.inbox.claim({ limit: 1 });
+  h.inbox.ack(first.event.id, { verdict: 'noted', note: '確認済み' });
+
+  // Push >400 terminal digest events so firstDecKey is evicted from `events` into `seenKeys`.
+  for (let i = 0; i < 410; i += 1) {
+    h.clock.now += 1000;
+    h.inbox.offer({
+      kind: 'decision.answered',
+      key: `dec_${String(i + 2).padStart(16, '0')}:answer:1`,
+      decisionId: `dec_${String(i + 2).padStart(16, '0')}`,
+      handler: 'digest',
+      origin: 'work',
+      packet: { title: `d${i}`, delivery: 'delivered' },
+    });
+  }
+  assert.equal(h.inbox.counts().acked, 400);
+
+  const before = statSync(h.inbox.file);
+  const replay = h.inbox.offer({
+    kind: 'decision.answered',
+    key: firstDecKey,
+    decisionId: `dec_${'1'.repeat(16)}`,
+    handler: 'monet',
+    origin: 'monet',
+    packet: { title: '旧判断', delivery: 'stored' },
+  });
+  assert.equal(replay.created, false, 'evicted terminal key must not be re-offered as new');
+  assert.equal(replay.event.id, first.event.id);
+  assert.equal(replay.event.state, 'acked');
+  const after = statSync(h.inbox.file);
+  assert.equal(after.ino, before.ino, 'seenKeys hit must not rewrite monet-inbox.json');
+  assert.equal(after.mtimeMs, before.mtimeMs);
+
+  // Persists across reopen.
+  const reopened = h.reopen();
+  assert.equal(reopened.offer({
+    kind: 'decision.answered',
+    key: firstDecKey,
+    decisionId: `dec_${'1'.repeat(16)}`,
+    handler: 'monet',
+    packet: { title: '旧判断' },
+  }).created, false);
+
+  // decisionEvents skips answered decisions older than maxAgeMs while keeping recent and open ones.
+  const nowMs = T0 + KEEP_MS + 3600_000;
+  const oldAnswered = {
+    id: `dec_${'a'.repeat(16)}`, status: 'answered', title: '古い回答', category: 'delegable',
+    createdAt: new Date(T0).toISOString(), options: [{ label: 'A', recommended: true }],
+    source: { sessionId: null, paseoAgentId: null },
+    answer: { optionIndex: 0, label: 'A', answeredAt: new Date(T0).toISOString(), answeredBy: 'monet' },
+    delivery: { state: 'stored', attempts: 1 },
+  };
+  const recentAnswered = {
+    ...oldAnswered, id: `dec_${'b'.repeat(16)}`, title: '新しい回答',
+    answer: { ...oldAnswered.answer, answeredAt: new Date(nowMs - 60_000).toISOString() },
+  };
+  const oldOpen = {
+    ...oldAnswered, id: `dec_${'c'.repeat(16)}`, status: 'open', title: '古い未回答',
+    answer: null, delivery: null,
+  };
+  const emitted = decisionEvents([oldAnswered, recentAnswered, oldOpen], {
+    since: new Date(T0 - 1000).toISOString(),
+    now: nowMs,
+    maxAgeMs: KEEP_MS,
+  });
+  assert.deepEqual(emitted.map((e) => e.decisionId), [recentAnswered.id, oldOpen.id]);
 });
