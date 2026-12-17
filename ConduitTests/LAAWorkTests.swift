@@ -1520,7 +1520,7 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertFalse(LAAWorkImageAttachment.message(.unreadable).contains("小さく"))
         XCTAssertFalse(LAAWorkImageAttachment.message(.tooLarge).contains("小さくして"))
         // Bridge payload_too_large maps to explicit 4 MB guidance.
-        let tooLargeErr = LAABridgeHTTPError(status: 413, code: "payload_too_large", message: "too large", retryable: false, details: nil)
+        let tooLargeErr = LAABridgeHTTPError(status: 413, code: "payload_too_large", message: "too large", retryable: false, details: nil, requestId: nil, currentETag: nil)
         XCTAssertTrue(LAAWorkHTTP.message(tooLargeErr).contains("4MB"))
         // Four fit the Bridge's 4 MiB image budget.
         XCTAssertLessThanOrEqual(LAAWorkImageAttachment.maxPictures * LAAWorkImageAttachment.maxBytes, 4 * 1024 * 1024)

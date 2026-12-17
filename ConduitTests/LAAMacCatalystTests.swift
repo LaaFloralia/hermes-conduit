@@ -248,7 +248,7 @@ final class LAAMacCatalystTests: XCTestCase {
         }
         XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .chats), "Chat (⌘1)")
         XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .work), "Work (⌘2)")
-        XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .usage), "Usage (⌘6)")
+        XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .usage), "Usage (⌘5)")
     }
 
     func testSidebarConnectionUsesShapesAndSemanticTones() {
