@@ -41,6 +41,8 @@ schemes:
             - LAAStaffPlacementTests
             - LAAStaffThinkingTests
             - LAATodayTimelineScrollAnchorTests
+            - LAAWorkTests/testPhoneSessionLinkDoesNotReopenOnBackOrSectionReentry()
+            - LAAWorkTests/testPhoneSessionLinkRejectsStaleDelegateResultsAndResumesCancellation()
         - name: ConduitUITests
           selectedTests:
             - LAATodayUITests/testTodayAppearanceSnapshots()

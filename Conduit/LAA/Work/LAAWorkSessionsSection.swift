@@ -120,7 +120,9 @@ struct LAAWorkSessionsSection: View {
             LAAWorkProjectHome(project: project, drafts: drafts)
                 .onAppear { LAAWorkSessionProjects.noteOpened(project.id) }
         }
-        .task(id: linkRequest.generation) { await openLinkedSession() }
+        .task(id: linkRequest.generation) { [generation = linkRequest.generation] in
+            await openLinkedSession(generation: generation)
+        }
         .sheet(isPresented: $showLauncher) {
             LAAWorkSessionLauncher(projects: projects, options: options, drafts: drafts) { created in
                 showLauncher = false
@@ -442,16 +444,18 @@ struct LAAWorkSessionsSection: View {
         }
     }
 
-    @MainActor private func openLinkedSession() async {
-        guard let target = linkRequest.sessionTarget else { return }
-        if let id = linkRequest.sessionID { linkedSessionID = id; return }
-        if let known = sessions.first(where: { $0.delegateSessionId == target }) { linkedSessionID = known.id; return }
-        do {
+    @MainActor private func openLinkedSession(generation: UInt64) async {
+        let result = await linkRequest.resolvePhoneSessionLink(generation: generation) { target in
+            if let known = sessions.first(where: { $0.delegateSessionId == target }) { return known.id }
             let rows: [LAAWorkSession] = try await LAAWorkPaging.all(bridge, "/v1/sessions", query: [URLQueryItem(name: "scope", value: "all")])
-            guard !Task.isCancelled, linkRequest.sessionTarget == target else { return }
-            guard let row = rows.first(where: { $0.delegateSessionId == target }) else { failure = "リンク先の会話を確認できません。"; return }
-            linkedSessionID = row.id
-        } catch { if !Task.isCancelled { failure = "リンク先の会話を読み取れません。再接続して確認してください。" } }
+            return rows.first { $0.delegateSessionId == target }?.id
+        }
+        switch result {
+        case .ignored: break
+        case .open(let id): linkedSessionID = id
+        case .notFound: failure = "リンク先の会話を確認できません。"
+        case .unavailable: failure = "リンク先の会話を読み取れません。再接続して確認してください。"
+        }
     }
 
     @MainActor private func load(userInitiated: Bool = false) async {

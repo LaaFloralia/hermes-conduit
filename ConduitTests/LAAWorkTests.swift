@@ -353,6 +353,46 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(route.planGeneration, goals)
     }
 
+    func testPhoneSessionLinkDoesNotReopenOnBackOrSectionReentry() async throws {
+        let route = LAAWorkLinkRequest()
+        let url = try XCTUnwrap(URL(string: "hortensia://work/sessions/ses_0123456789abcdef"))
+        for _ in 0..<2 {
+            XCTAssertTrue(route.open(url))
+            XCTAssertNotNil(route.claim("work.hub"))
+            for expected in [LAAWorkLinkRequest.PhoneSessionLink.open("ses_0123456789abcdef"), .ignored, .ignored] {
+                let result = await route.resolvePhoneSessionLink(generation: route.generation) { _ in
+                    XCTFail("Direct links must not fetch the session list")
+                    return nil
+                }
+                XCTAssertEqual(result, expected)
+            }
+        }
+    }
+
+    func testPhoneSessionLinkRejectsStaleDelegateResultsAndResumesCancellation() async throws {
+        let route = LAAWorkLinkRequest()
+        let url = try XCTUnwrap(URL(string: "laa://work/sessions/agent-from-paseo"))
+        XCTAssertTrue(route.open(url))
+        let original = route.generation
+        let stale = await route.resolvePhoneSessionLink(generation: original) { target in
+            XCTAssertEqual(target, "agent-from-paseo")
+            XCTAssertTrue(route.open(url))
+            return "obsolete"
+        }
+        XCTAssertEqual(stale, .ignored)
+        let cancelled = await route.resolvePhoneSessionLink(generation: route.generation) { _ in
+            throw CancellationError()
+        }
+        XCTAssertEqual(cancelled, .ignored)
+        let resumed = await route.resolvePhoneSessionLink(generation: route.generation) { _ in "resolved" }
+        XCTAssertEqual(resumed, .open("resolved"))
+        let replay = await route.resolvePhoneSessionLink(generation: route.generation) { _ in
+            XCTFail("Returning to Sessions must not repeat the delegate lookup")
+            return nil
+        }
+        XCTAssertEqual(replay, .ignored)
+    }
+
     func testNotificationLinksPreserveCalendarIdentityAndValidateSessionRoute() throws {
         let route = LAAWorkLinkRequest()
         XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://today/events/same-id?calendar=team%40example.com"))))

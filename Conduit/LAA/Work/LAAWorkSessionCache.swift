@@ -461,6 +461,36 @@ enum LAAConditionalRead<Value> {
         guard id.range(of: "^[A-Za-z0-9_-]{1,200}$", options: .regularExpression) != nil else { return nil }
         return id
     }
+    enum PhoneSessionLink: Equatable {
+        case ignored, open(String), notFound, unavailable
+    }
+
+    /// Returning from a detail or rebuilding the Sessions section restarts its task.
+    /// Consume the link only after resolution: a cancelled lookup must be resumable,
+    /// and a second tap on the same URL belongs to a different generation.
+    func resolvePhoneSessionLink(
+        generation expected: UInt64,
+        lookup: @MainActor (String) async throws -> String?
+    ) async -> PhoneSessionLink {
+        let consumer = "work.phone.sessions"
+        guard !Task.isCancelled, generation == expected, handled[consumer] != expected,
+              let target = sessionTarget else { return .ignored }
+        let result: PhoneSessionLink
+        if let sessionID {
+            result = .open(sessionID)
+        } else {
+            do {
+                result = try await lookup(target).map(PhoneSessionLink.open) ?? .notFound
+            } catch is CancellationError {
+                return .ignored
+            } catch {
+                result = .unavailable
+            }
+        }
+        guard !Task.isCancelled, generation == expected, claim(consumer) != nil else { return .ignored }
+        return result
+    }
+
     var projectTarget: String? {
         guard url?.host == "work", let parts = url?.pathComponents, parts.count == 3,
               parts[1] == "projects", parts[2].range(of: "^prj_[0-9a-f]{12}$", options: .regularExpression) != nil else { return nil }
