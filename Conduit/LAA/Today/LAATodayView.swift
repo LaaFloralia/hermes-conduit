@@ -124,8 +124,7 @@ struct LAATodayView: View {
     @State private var alignmentCreateID = 0
     @State private var dayBoundaryRevision = 0
     @State private var phoneSelection = LAAPhoneCalendarSelection.pending
-    @State private var selectedEventID: String?
-    @State private var desktopLinkedEvent: LAACalendarEvent?
+    @State private var desktopSelection = LAATodayDesktopSelection.EventSelection()
     @State private var phoneContainerWidth: CGFloat = 440
     private let initialEventID: String?
     private let initialCalendarID: String?
@@ -179,7 +178,9 @@ struct LAATodayView: View {
         _calendar = StateObject(wrappedValue: useFixture ? LAATodayCalendar.debugFixture() : LAATodayCalendar())
         let args = ProcessInfo.processInfo.arguments
         if let selIdx = args.firstIndex(of: "-laa-today-selected"), args.indices.contains(selIdx + 1) {
-            _selectedEventID = State(initialValue: args[selIdx + 1])
+            var selection = LAATodayDesktopSelection.EventSelection()
+            selection.selectedID = args[selIdx + 1]
+            _desktopSelection = State(initialValue: selection)
         }
         #else
         self.automaticallyRefresh = true
@@ -581,7 +582,7 @@ struct LAATodayView: View {
             routine: routine,
             goals: goals,
             alignment: alignment,
-            selectedEventID: $selectedEventID,
+            selectedEventID: $desktopSelection.selectedID,
             showNewEvent: $showNewEvent,
             paymentsCreateID: $paymentsCreateID,
             routineCreateID: $routineCreateID,
@@ -589,14 +590,12 @@ struct LAATodayView: View {
             alignmentCreateID: $alignmentCreateID,
             onConnect: { showPairing = true },
             openBrain: openBrain,
-            linkedEvent: desktopLinkedEvent,
+            linkedEvent: desktopSelection.linkedEvent,
+            resolvingEventLink: desktopSelection.isResolving,
             deepLinkError: deepLinkError
         )
-        .onChange(of: selectedEventID) { _, next in
-            guard let linked = desktopLinkedEvent else { return }
-            if next.map({ !LAATodayDesktopSelection.matches(linked, id: $0) }) ?? true {
-                desktopLinkedEvent = nil
-            }
+        .onChange(of: section == .schedule && !showNewEvent) { _, browsing in
+            if !browsing, desktopSelection.isResolving { desktopSelection.selectedID = nil }
         }
         .environmentObject(bridge)
     }
@@ -609,23 +608,30 @@ struct LAATodayView: View {
         let generation = linkRequest.generation
         let revision = bridge.revision
         if laaDesktop {
+            // A Mac tab switch recreates the root. Do not replay a consumed link.
+            guard !Task.isCancelled, let target = linkRequest.calendarEvent,
+                  target.id == id, target.calendarID == calendarId,
+                  linkRequest.claim("mac.plan.event") != nil,
+                  desktopSelection.beginLink(calendarID: calendarId, eventID: id, cached: matched) else { return }
             section = .schedule
-            desktopLinkedEvent = matched
-            selectedEventID = matched?.id ?? id
         } else {
             guard !Task.isCancelled, phoneSelection.beginLink(cached: matched) else { return }
             section = .schedule
+        }
+        defer {
+            // A cancelled or superseded read must not leave range reconciliation suspended.
+            if laaDesktop, desktopSelection.isResolving { desktopSelection.selectedID = nil }
         }
         do {
             let path = try LAACalendarRequest.eventPath(id: id, calendarID: calendarId)
             let response: LAABridgeResponse<LAACalendarResponse.Event> = try await bridge.request(method: "GET", path: path)
             let resolved = try response.data.value()
             if laaDesktop {
-                desktopLinkedEvent = resolved
+                guard !Task.isCancelled, generation == linkRequest.generation, revision == bridge.revision,
+                      section == .schedule, !showNewEvent, desktopSelection.finishLink(resolved) else { return }
                 if !Calendar.current.isDate(resolved.start, inSameDayAs: calendar.selectedDate) {
                     calendar.selectedDate = resolved.start
                 }
-                selectedEventID = resolved.id
             } else {
                 guard !Task.isCancelled, generation == linkRequest.generation, revision == bridge.revision,
                       phoneSelection.finishLink(resolved) else { return }
@@ -635,8 +641,12 @@ struct LAATodayView: View {
             if !laaDesktop {
                 guard !Task.isCancelled, generation == linkRequest.generation, revision == bridge.revision,
                       phoneSelection.finishLink(nil) else { return }
-            } else if desktopLinkedEvent == nil, selectedEventID == id {
-                selectedEventID = nil
+            } else {
+                guard !Task.isCancelled, generation == linkRequest.generation, revision == bridge.revision,
+                      section == .schedule, !showNewEvent, desktopSelection.isResolving else { return }
+                // The range may have populated the linked row during the request.
+                let live = calendar.events.first { $0.id == desktopSelection.selectedID }
+                guard desktopSelection.finishLink(live) else { return }
             }
             deepLinkError = LAATodayCalendar.message(for: error)
         }

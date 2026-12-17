@@ -22,6 +22,7 @@ struct LAATodayDesktopView: View {
     let onConnect: () -> Void
     let openBrain: () -> Void
     var linkedEvent: LAACalendarEvent? = nil
+    var resolvingEventLink = false
     var deepLinkError: String? = nil
 
     @Environment(\.colorScheme) private var colorScheme
@@ -45,6 +46,8 @@ struct LAATodayDesktopView: View {
     }
 
     private func reconcileSelection() {
+        // The current range can finish before the linked event's day is known.
+        guard !resolvingEventLink else { return }
         let reconciled = LAATodayDesktopSelection.reconciledSelectionID(
             selectedEventID,
             loaded: calendar.loaded,
@@ -710,6 +713,42 @@ private struct LAATodayDesktopMonthCell: View {
 /// Pure selection, deep-link reconciliation, and keyboard-navigation logic for
 /// Mac Plan › Schedule so both Day and Week/Month/List splits follow one rule.
 enum LAATodayDesktopSelection {
+    /// One Mac Plan root per link. Every write through the split's binding,
+    /// including Escape or selecting the same row again, supersedes the read.
+    struct EventSelection {
+        private enum Phase { case pending, resolving, settled }
+        private var phase = Phase.pending
+        private var id: String?
+        private(set) var linkedEvent: LAACalendarEvent?
+
+        var isResolving: Bool { phase == .resolving }
+        var selectedID: String? {
+            get { id }
+            set {
+                phase = .settled
+                if newValue != id { linkedEvent = nil }
+                id = newValue
+            }
+        }
+
+        mutating func beginLink(calendarID: String, eventID: String, cached: LAACalendarEvent?) -> Bool {
+            guard phase == .pending else { return false }
+            phase = .resolving
+            // The same Google ID may occur on more than one calendar.
+            id = cached?.id ?? "\(calendarID):\(eventID)"
+            linkedEvent = cached
+            return true
+        }
+
+        mutating func finishLink(_ event: LAACalendarEvent?) -> Bool {
+            guard isResolving else { return false }
+            phase = .settled
+            linkedEvent = event ?? linkedEvent
+            id = linkedEvent?.id
+            return true
+        }
+    }
+
     struct NavigableRow: Equatable {
         let eventID: String
         let googleID: String?
