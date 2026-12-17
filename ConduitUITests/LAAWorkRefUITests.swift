@@ -27,12 +27,8 @@ final class LAAWorkRefUITests: XCTestCase {
         let pair = app.buttons["laa.bridge.pair"]
         if !pair.isHittable { app.swipeUp() }
         pair.tap()
-        XCTAssertTrue(app.buttons["work.section.tasks"].waitForExistence(timeout: 15)); app.buttons["work.section.tasks"].tap()
-        // The title is the row's open button, found by its label. At the
-        // largest text sizes the first rows can start below the screen.
-        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "次の打ち合わせを確認する")).firstMatch
-        for _ in 0..<4 where !first.waitForExistence(timeout: 5) { app.swipeUp() }
-        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["work.section.projects"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["work.section.tasks"].exists)
         return app
     }
 
@@ -53,28 +49,8 @@ final class LAAWorkRefUITests: XCTestCase {
         app.textFields["laa.work.search"]
     }
 
-    func testTasksIsTheDefaultSectionAndPriorityIsGone() throws {
-        let app = try launch()
-        XCTAssertTrue(app.buttons["work.section.tasks"].isSelected)
-        XCTAssertFalse(app.buttons["work.section.priority"].exists)
-        XCTAssertFalse(app.staticTexts["Priority"].exists)
-        XCTAssertTrue(app.staticTexts["work.ref.T12"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["work.ref.T13"].exists)
-    }
-
     func testEveryListAndDetailShowsItsShortNumber() throws {
         let app = try launch()
-        // Task row, then its detail: the short number and Linear's identifier.
-        let task = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "次の打ち合わせを確認する")).firstMatch
-        XCTAssertTrue(task.waitForExistence(timeout: 10))
-        task.press(forDuration: 1.5)
-        let open = app.buttons["Details"]
-        XCTAssertTrue(open.waitForExistence(timeout: 5)); open.tap()
-        let meta = app.staticTexts["work.task.detail.ref"]
-        XCTAssertTrue(meta.waitForExistence(timeout: 10))
-        XCTAssertEqual(meta.label, "T12 · BUS-TEST1")
-        app.buttons["work.task.detail.close"].tap()
-
         // Sessions: every row and the session's own header.
         section(app, "sessions")
         XCTAssertTrue(app.staticTexts["work.ref.S1"].waitForExistence(timeout: 15))
@@ -98,29 +74,8 @@ final class LAAWorkRefUITests: XCTestCase {
 
     }
 
-    func testLargestTextKeepsTheTaskReferenceOnOneLine() throws {
-        let app = try launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        let task = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "次の打ち合わせを確認する")).firstMatch
-        if !task.isHittable { app.swipeUp() }
-        task.press(forDuration: 1.5)
-        let open = app.buttons["詳細・コメント"]
-        XCTAssertTrue(open.waitForExistence(timeout: 5)); open.tap()
-        let meta = app.staticTexts["work.task.detail.ref"]
-        XCTAssertTrue(meta.waitForExistence(timeout: 10))
-        XCTAssertEqual(meta.label, "T12 · BUS-TEST1")
-        XCTAssertGreaterThan(meta.frame.width, meta.frame.height * 3)
-    }
-
     func testSearchFindsAShortNumberAndTheRowText() throws {
         let app = try launch()
-        let field = searchField(app)
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
-        field.tap(); field.typeText("t12")
-        XCTAssertTrue(app.staticTexts["work.ref.T12"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["work.ref.T13"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "今週の振り返りをまとめる")).firstMatch.waitForNonExistence(timeout: 5))
-
-        // Moving to another section clears the search and shows its rows.
         section(app, "sessions")
         XCTAssertTrue(app.staticTexts["work.ref.S1"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["work.ref.S2"].exists)
@@ -128,13 +83,6 @@ final class LAAWorkRefUITests: XCTestCase {
         sessionField.tap(); sessionField.typeText("s2")
         XCTAssertTrue(app.staticTexts["work.ref.S2"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["work.ref.S1"].waitForNonExistence(timeout: 5))
-
-        // A word still finds the row by its text.
-        section(app, "tasks")
-        let taskField = searchField(app)
-        taskField.tap(); taskField.typeText("振り返り")
-        XCTAssertTrue(app.staticTexts["work.ref.T13"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["work.ref.T12"].waitForNonExistence(timeout: 5))
     }
 }
 
@@ -165,14 +113,8 @@ final class LAAWorkRefSnapshotTests: XCTestCase {
         pair.tap()
         // Projects is now the initial section (9602ddcc), and the task
         // title is exposed in the accessible row button (d3288e4d).
-        let tasks = app.buttons["work.section.tasks"]
-        XCTAssertTrue(tasks.waitForExistence(timeout: 20)); tasks.tap()
-        XCTAssertTrue(firstTask(app).waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["work.section.projects"].waitForExistence(timeout: 20))
         return app
-    }
-
-    private func firstTask(_ app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "次の打ち合わせを確認する")).firstMatch
     }
 
     func testWorkScreensLight() throws { try capture("light") }
@@ -180,24 +122,10 @@ final class LAAWorkRefSnapshotTests: XCTestCase {
 
     private func capture(_ appearance: String) throws {
         let app = try launch(appearance)
-        attach("shots-tasks-\(appearance)")
-
         let sessions = app.buttons["work.section.sessions"]
         sessions.tap()
         XCTAssertTrue(app.staticTexts["work.session.ses_1111111111111111"].waitForExistence(timeout: 20))
         attach("shots-sessions-\(appearance)")
-
-        let tasks = app.buttons["work.section.tasks"]
-        tasks.tap()
-        XCTAssertTrue(firstTask(app).waitForExistence(timeout: 20))
-        // The phone's search only exists from this candidate on; master shows
-        // the same list, so the capture still names the state.
-        let field = LAAWorkRefUITests.openSearch(app)
-        if field.exists {
-            field.tap(); field.typeText("t12")
-            Thread.sleep(forTimeInterval: 1)
-        }
-        attach("shots-search-\(appearance)")
     }
 
     private func attach(_ name: String) {

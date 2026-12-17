@@ -147,7 +147,7 @@ enum LAADecisionCardMarkShape: Equatable {
 }
 
 enum LAADecisionCardTitleWeight: Equatable {
-    /// 600 — open owner decision / open finding / waiting campaign / open proposal.
+    /// 600 — open owner decision / open finding / open proposal.
     case strong
     /// 500 — delegated finding / deferred proposal.
     case medium
@@ -204,7 +204,7 @@ struct LAADecisionCardNote {
     }
 }
 
-/// Shared card view for Work › Decisions, Findings, Campaigns and Proposals (`SPEC.md` §A).
+/// Shared card view for Work › Decisions, Findings and Proposals (`SPEC.md` §A).
 /// Surface fill, 1px `rule` outline, radius 16, no glass, no shadow, no nested cards.
 /// Plum (`attention`) is used only as ink, `▲`, and a 2pt left spine — never a fill.
 struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {

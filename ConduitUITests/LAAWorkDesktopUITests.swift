@@ -86,18 +86,6 @@ final class LAAWorkDesktopUITests: XCTestCase {
     }
     #endif
 
-    func testTaskListSelectsIntoDetailColumn() throws {
-        let app = try launch(tab: "work")
-        let list = app.descendants(matching: .any)["work.desktop.tasks.list"].firstMatch
-        guard list.waitForExistence(timeout: 25) else { throw XCTSkip("Work desktop layout is not active") }
-        let row = app.buttons["work.task.b9d2f664-cda3-4c56-8d39-c4d6df597254"]
-        XCTAssertTrue(row.waitForExistence(timeout: 15))
-        row.tap()
-        let title = app.descendants(matching: .any)["work.task.detail.title"].firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 15))
-        XCTAssertGreaterThan(title.frame.minX, list.frame.midX)
-    }
-
     func testTodayEventSelectsIntoDetailColumn() throws {
         let app = try launch(tab: "today")
         let list = app.descendants(matching: .any)["laa.today.desktop.list"].firstMatch

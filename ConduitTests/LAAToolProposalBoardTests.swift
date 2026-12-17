@@ -142,8 +142,11 @@ final class LAAToolProposalBoardTests: XCTestCase {
     }
 
     func testBoardReadsAlwaysIncludeProposalsOnDecisionsPages() {
+        XCTAssertEqual(LAAWorkHub.DecisionSection.allCases.map(\.title), ["Decisions", "Proposals"])
+        XCTAssertEqual(LAAWorkHub.DecisionSection.decisions.title(decisions: 2), "Decisions 2")
+        XCTAssertEqual(LAAWorkHub.DecisionSection.proposals.title(decisions: 2, proposals: 3), "Proposals 3")
+        XCTAssertEqual(LAAWorkHub.DecisionSection.proposals.title(decisions: 2, proposals: 0), "Proposals")
         XCTAssertEqual(LAAWorkHub.boardReads(section: .decisions, page: .decisions).proposals, true)
-        XCTAssertEqual(LAAWorkHub.boardReads(section: .decisions, page: .campaigns).proposals, true)
         XCTAssertEqual(LAAWorkHub.boardReads(section: .decisions, page: .proposals).proposals, true)
         XCTAssertEqual(LAAWorkHub.boardReads(section: .projects, page: .proposals).proposals, false)
     }

@@ -5,15 +5,12 @@ import Foundation
 extension LAACopy {
     enum WorkTab {
         static let title = "Work"
-        static let subtitle = "Sessions, projects and tasks."
-        static let segments = ["Sessions", "Projects", "Tasks"]
+        static let subtitle = "Projects, sessions and decisions."
         static let sessions = "Sessions"
         static let projects = "Projects"
-        static let tasks = "Tasks"
         static let decisions = "Decisions"
         static let skills = "Skills"
         static let project = "Project"
-        static let task = "Task"
         static let newSession = "New Session"
         static let newProject = "New Project"
         static let editProject = "Edit Project"
@@ -68,7 +65,6 @@ extension LAACopy {
         static let saveMine = "Save Changes"
         static let compare = "Compare Versions"
         static let save = "Save"
-        static let openTask = "Open"
         static let projectName = "Project Name"
 
         // Keep Work list headings and actions consistent with its menus.
