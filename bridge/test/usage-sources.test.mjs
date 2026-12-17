@@ -520,9 +520,9 @@ test('Refuseless USD keeps its unit and priority, without Antigravity, nanoGPT, 
     { id: 'antigravity', available: true, updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 90 }] },
   ]);
-  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 8),
+  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 9),
     ['opencode-go', 'claude', 'codex', 'google-ai-pro-ultra',
-      'muse', 'claude-api', 'grok-bot', 'refuseless']);
+      'muse', 'claude-api', 'grok-bot', 'deepinfra', 'refuseless']);
   // ChatGPT Pro (`codex`) is active again (2026-12-12) and always keeps its slot in the feed.
   assert.equal(items.some(item => item.id === 'provider.codex.quota'), true);
   assert.equal(items.some(item => item.id.startsWith('provider.retired-provider.')), false);

@@ -18,6 +18,7 @@ enum LAAOnHoldPolicy {
     static let heldUsageProviders: Set<String> = [
         "claude",
         "claude-api",
+        "opencode-go",
     ]
 
     static func isHeldUsageProvider(_ provider: String) -> Bool {
@@ -25,8 +26,7 @@ enum LAAOnHoldPolicy {
     }
 
     /// True when a Chat or Session model choice belongs in the bottom collapsed
-    /// `On Hold` disclosure (legacy non-Pi Codex or retired Refuseless routes).
-    /// OpenCode Go was restored from On Hold on 2026-12-14.
+    /// `On Hold` disclosure (OpenCode Go since 2026-12-18, legacy non-Pi Codex, or retired Refuseless routes).
     static func isHeldModel(
         explicitFlag: Bool? = nil,
         provider: String?,
@@ -39,30 +39,28 @@ enum LAAOnHoldPolicy {
             .replacingOccurrences(of: "custom:", with: "")
         let normalizedModel = model.map(LAAModelFilter.normalizeKey) ?? ""
 
-        // The retired DSH Refuseless route stays held even when it carries the
-        // restored DS1214 model id; only `pi-refuseless` is active.
-        if cleanProvider == "dsh-refuseless" {
+        // Retired DSH Refuseless and On Hold OpenCode Go routes stay in On Hold (owner, 2026-12-18).
+        if cleanProvider == "dsh-refuseless"
+            || cleanProvider == "pi-opencode-go"
+            || cleanProvider == "opencode-go"
+            || cleanProvider == "dsh"
+            || cleanProvider == "laa-dsh" {
             return true
         }
 
-        // Active ChatGPT Pro (Pi), Colab Pi, restored OpenCode Go, and restored
-        // Refuseless API (DS1214 Abliterated) routes are never On Hold.
+        // Active ChatGPT Pro (Pi), DeepInfra direct (pi-deepinfra), Colab Pi, OpenCode Free,
+        // and Refuseless API (DS1214 Abliterated) routes are never On Hold.
         if cleanProvider == "pi"
-            || cleanProvider == "pi-opencode-go"
-            || cleanProvider == "opencode-go"
+            || cleanProvider == "pi-deepinfra"
+            || cleanProvider == "deepinfra"
             || cleanProvider == "opencode-free"
-            || cleanProvider == "dsh"
-            || cleanProvider == "laa-dsh"
             || cleanProvider == "laa-monet-uncensored"
             || cleanProvider == "pi-colab-llm"
             || cleanProvider == "pi-refuseless"
             || normalizedModel.hasPrefix("laa-colab-open-llm")
             || normalizedModel.hasPrefix("colab-")
-            || normalizedModel == "deepseek-v4-1-flash"
-            || normalizedModel == "deepseek-v4-1-flash-fast"
+            || normalizedModel == "deepseek-v4-1-flash-1214"
             || normalizedModel == "deepseek-v4-1-flash-free"
-            || normalizedModel == "muse-ember-1-1"
-            || normalizedModel == "minimax-m4"
             || normalizedModel == "deepseek-v4-1-flash-abliterated"
             || normalizedModel == "deepseek-v4-1-flash-abliterated-fast" {
             return false
@@ -81,7 +79,11 @@ enum LAAOnHoldPolicy {
         }
 
         if cleanProvider == "laa-pi" {
-            if normalizedModel.hasPrefix("kimi-k3-1-pro-abliterated") {
+            if normalizedModel.hasPrefix("kimi-k3-1-pro-abliterated")
+                || normalizedModel == "deepseek-v4-1-flash"
+                || normalizedModel == "deepseek-v4-1-flash-fast"
+                || normalizedModel == "muse-ember-1-1"
+                || normalizedModel == "minimax-m4" {
                 return true
             }
         }

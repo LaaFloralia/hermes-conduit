@@ -1229,6 +1229,9 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("kimi-k3.1-pro-abliterated"))
         XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-refuseless", model: "deepseek-v4.1-flash-abliterated"))
         XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "dsh-refuseless", model: "deepseek-v4.1-flash-abliterated"))
+        XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "pi-opencode-go", model: "deepseek-v4.1-flash"))
+        XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "pi-opencode-go", model: "muse-ember-1.1"))
+        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-deepinfra", model: "deepseek-ai/DeepSeek-V4.1-Flash-1214"))
         XCTAssertEqual(LAAModelCapsule.readableName("deepseek-v4.1-flash-abliterated"), "DeepSeek V4.1 Flash Abliterated")
 
         let json = #"""

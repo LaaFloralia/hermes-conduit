@@ -136,7 +136,7 @@ struct LAAHarness: Hashable, Identifiable {
     /// (`metered`, LAAWorkModelSelection.metered). Offered only by hand and
     /// labelled so.
     static func metered(workProvider id: String) -> Bool {
-        ["claude-api", "pi-openai-api", "pi-gemini-api", "pi-claude-api", "pi-refuseless",
+        ["claude-api", "pi-openai-api", "pi-gemini-api", "pi-claude-api", "pi-deepinfra", "pi-refuseless",
          "hermes-claude-api", "hermes-openai-api", "dsh-refuseless"]
             .contains(id.lowercased())
     }

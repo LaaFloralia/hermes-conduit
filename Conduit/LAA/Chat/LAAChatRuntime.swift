@@ -333,7 +333,7 @@ enum LAAChatModelCatalog {
         return providers.filter { !visibility.hiddenProviders.contains($0.name) }.flatMap { provider in
             let running = runningProvider.map(provider.matches) == true
             let cleanProvider = provider.name.lowercased().replacingOccurrences(of: "custom:", with: "")
-            let defaultNonConfidential = cleanProvider == "opencode-go"
+            let defaultNonConfidential = cleanProvider == "opencode-go" || cleanProvider == "pi-deepinfra" || cleanProvider == "deepinfra"
             let listed = provider.models
                 .filter { !visibility.hiddenModels.contains("\(provider.name)\u{1F}\($0.id)") }
                 .filter { !isDedicated(model: $0.id, provider: provider) || ($0.id == runningModel && running) }

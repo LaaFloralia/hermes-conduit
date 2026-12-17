@@ -119,6 +119,8 @@ export const USAGE_PROVIDERS = Object.freeze([
   // DeepSeek API and Liquid AI left Usage on 2026-11-29 (owner); usage-meters
   // still collects Liquid AI for the availability watch, and the Bridge skips it.
   { id: 'grok-bot', label: 'Grok Bot', kind: 'quota' },
+  // DeepInfra prepaid credit balance (/payment/checklist periodic refresh; Auto Top-Up OFF, 2026-12-18).
+  { id: 'deepinfra', label: 'DeepInfra', kind: 'balance' },
   // Refuseless (2026-12-14 owner): restored to active Usage list; reads live /v1/credits
   // when configured and reports honest `not_configured` (never zero) when key is absent.
   { id: 'refuseless', label: 'Refuseless', kind: 'balance' },

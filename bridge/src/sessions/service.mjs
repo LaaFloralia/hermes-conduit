@@ -437,6 +437,8 @@ export function createSessionService({
     const isColabLlm = offered.provider === 'pi-colab-llm';
     const isManualGoSessionModel = offered.provider === 'pi-opencode-go'
       && ['deepseek-v4.1-flash-fast', 'muse-ember-1.1'].includes(offered.model);
+    const isManualDeepInfraSessionModel = offered.provider === 'pi-deepinfra'
+      && offered.model === 'deepseek-ai/DeepSeek-V4.1-Flash-1214';
     if (['pi-local', 'local', 'ollama-local', 'ollama', 'lmstudio'].includes(offered.provider)) {
       throw badRequest('model_choice_invalid', 'Mac mini local LLM routes are retired');
     }
@@ -454,6 +456,9 @@ export function createSessionService({
     }
     if (isManualGoSessionModel && (flow || parentId !== null || !owner || confidential)) {
       throw badRequest('model_choice_invalid', 'DS1214 Fast and Ember 1.1 on pi-opencode-go require an explicit non-confidential owner Session');
+    }
+    if (isManualDeepInfraSessionModel && (flow || confidential || (parentId === null && !owner))) {
+      throw badRequest('model_choice_invalid', 'DeepInfra DS1214 requires a non-confidential subagent child or explicit owner-manual Session (Main auto parents remain Neon/Astra)');
     }
 
     let effectiveProfile = automatic ? offered.id : profile;
@@ -1736,6 +1741,11 @@ export function createSessionService({
         && ['deepseek-v4.1-flash-fast', 'muse-ember-1.1'].includes(requestedTarget.model)
         && (existing.parentId || !owner || existingConfidential)) {
         throw badRequest('model_choice_invalid', 'DS1214 Fast and Ember 1.1 on pi-opencode-go require an explicit non-confidential owner Session');
+      }
+      if (requestedTarget.provider === 'pi-deepinfra'
+        && requestedTarget.model === 'deepseek-ai/DeepSeek-V4.1-Flash-1214'
+        && (existingConfidential || (!existing.parentId && !owner))) {
+        throw badRequest('model_choice_invalid', 'DeepInfra DS1214 requires a non-confidential subagent child or explicit owner-manual Session');
       }
       let target = requestedTarget;
       const currentProvider = existing.observed?.provider ?? existing.requested?.provider;

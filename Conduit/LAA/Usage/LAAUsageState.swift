@@ -323,6 +323,7 @@ struct LAAUsageGroup: Identifiable {
         let links = [
             "provider.opencode-go": "https://opencode.ai/console",
             "provider.claude": "https://claude.ai/settings/usage",
+            "provider.deepinfra": "https://deepinfra.com/dash/billing",
             "provider.refuseless": "https://refuseless.com/console/billing",
             "provider.claude-api": "https://platform.claude.com/settings/billing",
         ]
@@ -334,6 +335,8 @@ struct LAAUsageGroup: Identifiable {
         switch itemID {
         case "provider.claude-api.balance":
             return URL(string: "https://platform.claude.com/settings/billing")
+        case "provider.deepinfra.balance":
+            return URL(string: "https://deepinfra.com/dash/billing")
         case "provider.refuseless.balance":
             return URL(string: "https://refuseless.com/console/billing")
         default:
