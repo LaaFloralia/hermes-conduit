@@ -397,6 +397,7 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
         if LAADriveByteRangeCache.shared.read(key: cacheKey, offset: alignedStart, maxLength: 1) != nil { return }
 
         let (oldTail, gen): (Task<Void, Never>?, UInt64) = lock.withLock {
+            guard !closed else { return (nil, 0) }
             let old = tailPrefetchTask
             tailPrefetchGeneration &+= 1
             tailPrefetchActive = true
@@ -404,6 +405,7 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
             return (old, tailPrefetchGeneration)
         }
         oldTail?.cancel()
+        guard gen != 0 else { return }
         let task = Task(priority: .userInitiated) { [weak self] in
             defer { self?.finishTailPrefetch(generation: gen) }
             guard let self, !Task.isCancelled else { return }
@@ -418,7 +420,7 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
             ) { _ in }
         }
         lock.withLock {
-            if tailPrefetchGeneration == gen { tailPrefetchTask = task } else { task.cancel() }
+            if !closed && tailPrefetchGeneration == gen { tailPrefetchTask = task } else { task.cancel() }
         }
     }
 

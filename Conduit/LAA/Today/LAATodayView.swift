@@ -190,8 +190,9 @@ struct LAATodayView: View {
             calendar.updateToday()
             while !Task.isCancelled {
                 let now = Date()
-                let midnight = Calendar.current.date(byAdding: .day, value: 1,
-                                                     to: Calendar.current.startOfDay(for: now))!
+                let startOfToday = Calendar.current.startOfDay(for: now)
+                let midnight = Calendar.current.date(byAdding: .day, value: 1, to: startOfToday)
+                    ?? startOfToday.addingTimeInterval(86_400)
                 do { try await Task.sleep(for: .seconds(max(1, midnight.timeIntervalSince(now)))) } catch { return }
                 guard !Task.isCancelled, canRefresh else { return }
                 calendar.updateToday()

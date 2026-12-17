@@ -535,8 +535,8 @@ private struct LAAOwnerDisclosure<Preview: View, Full: View>: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: "折りたたむ"))
-                .accessibilityValue(Text(verbatim: "展開"))
+                .accessibilityLabel(Text(verbatim: "Collapse"))
+                .accessibilityValue(Text(verbatim: "Expanded"))
                 .accessibilityIdentifier("\(accessibilityPrefix).toggle")
             }
         case .collapsed:
@@ -578,7 +578,7 @@ private struct LAAOwnerCollapseToggleLabel: View {
                 Image(systemName: "photo.on.rectangle").accessibilityHidden(true)
                 Text(verbatim: photos).monospacedDigit().padding(.trailing, LAASpacing.x1)
             }
-            Text(verbatim: expanded ? "折りたたむ" : "全文を表示")
+            Text(verbatim: expanded ? "Collapse" : "Expand")
             Image(systemName: expanded ? "chevron.up" : "chevron.down").accessibilityHidden(true)
         }
         .font(.caption.weight(.medium))

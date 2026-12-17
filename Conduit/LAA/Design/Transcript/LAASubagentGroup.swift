@@ -111,7 +111,7 @@ struct LAASubagentSheet: View {
                     .padding(LAASpacing.horizontal)
             }
             .background(LAAColor.background)
-            .navigationTitle(Text(verbatim: "子 \(children.count)"))
+            .navigationTitle(Text(verbatim: children.count == 1 ? "Agent 1" : "Agents \(children.count)"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String("Done"), action: done) } }
         }

@@ -845,7 +845,7 @@ struct LAAWorkPaneMenu: Commands {
 }
 
 extension LAACopy {
-    static let paneMenu = "ペイン"
+    static let paneMenu = "Panes"
     static let paneSplitRight = "Split Right"
     static let paneSplitDown = "Split Down"
     static let paneNext = "Next Pane"

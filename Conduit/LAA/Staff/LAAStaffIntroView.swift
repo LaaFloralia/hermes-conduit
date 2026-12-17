@@ -5,7 +5,7 @@ import SwiftUI
 /// what they take on. Taken from each role's own definition in HQ
 /// (`hq/roles/<role>/SOUL.md`), shortened; nothing here adds a duty.
 extension LAACopy {
-    static let staffIntroDuty = "担当"
+    static let staffIntroDuty = "Role"
     static let staffIntroVoice = "Call Voice"
     static let staffIntroVoiceNote = "通話の声を社員ごとに設定します"
     static let staffIntroConversation = "Chat"

@@ -84,7 +84,7 @@ struct LAASearchField: View {
                 .transition(dropletTransition)
             } else if trailingAction == .dismiss {
                 Button(action: leaveField) {
-                    Text(verbatim: "完了")
+                    Text(verbatim: "Done")
                         .laaTextStyle(.secondary)
                         .fontWeight(.medium)
                         .foregroundStyle(LAAColor.link)

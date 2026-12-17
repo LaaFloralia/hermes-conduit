@@ -84,6 +84,7 @@ final class LAADriveStreamGrantCache: @unchecked Sendable {
     private let capacity: Int
     private var entries: [Key: Entry] = [:]
     private var inflight: [Key: InflightEntry] = [:]
+    private var prefetchTasks: [Key: Task<Void, Never>] = [:]
     private var generations: [Key: UInt64] = [:]
     private var nextGeneration: UInt64 = 0
     private var tick: UInt64 = 0
@@ -241,18 +242,32 @@ final class LAADriveStreamGrantCache: @unchecked Sendable {
         try await grantOrFetchEntry(for: key, refresh: refresh, fetcher: fetcher).grant
     }
 
-    /// Fire-and-forget grant warmup from UI surfaces that know a Drive media ID
-    /// before mounting `LAADrivePlayer`.
+    /// Tracked grant warmup from visible Drive UI surfaces before mounting `LAADrivePlayer`.
+    /// Callers must cancel via `cancelPrefetches()` when Drive leaves the screen or enters background.
     @MainActor
-    func prefetch(id: String, account: LAADriveAccountID, bridge: LAABridgeSession, expectedVersion: String? = nil, priority: TaskPriority = .userInitiated) {
-        guard LAADriveData.available(bridge) else { return }
+    @discardableResult
+    func prefetch(id: String, account: LAADriveAccountID, bridge: LAABridgeSession, expectedVersion: String? = nil, priority: TaskPriority = .userInitiated) -> Task<Void, Never>? {
+        guard LAADriveData.available(bridge) else { return nil }
         let key = Key(revision: bridge.revision, account: account, id: id)
-        if grantEntry(for: key) != nil { return }
-        Task(priority: priority) {
+        if grantEntry(for: key) != nil { return nil }
+        let alreadyPrefetching: Bool = lock.withLock { prefetchTasks[key] != nil }
+        if alreadyPrefetching { return lock.withLock { prefetchTasks[key] } }
+        let task = Task(priority: priority) { [weak self] in
+            defer {
+                self?.lock.withLock {
+                    _ = self?.prefetchTasks.removeValue(forKey: key)
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
             _ = try? await self.grantOrFetch(for: key) {
                 try await bridge.driveStreamGrant(id: id, account: account, expectedVersion: expectedVersion)
             }
         }
+        lock.withLock {
+            prefetchTasks[key]?.cancel()
+            prefetchTasks[key] = task
+        }
+        return task
     }
 
     /// Proactively warms direct stream grants for the first few visible videos in
@@ -262,16 +277,39 @@ final class LAADriveStreamGrantCache: @unchecked Sendable {
         guard LAADriveData.available(bridge), limit > 0 else { return }
         var count = 0
         for item in items where item.isMedia && item.downloadable == true && (item.size ?? 0) > 0 {
-            prefetch(id: item.id, account: account, bridge: bridge, expectedVersion: item.version, priority: .utility)
+            _ = prefetch(id: item.id, account: account, bridge: bridge, expectedVersion: item.version, priority: .utility)
             count += 1
             if count >= limit { break }
         }
+    }
+
+    /// Cancels any speculative video grant prefetches (and their orphan in-flight fetches)
+    /// when Drive becomes hidden, switches tabs, or enters background.
+    func cancelPrefetches() {
+        let tasks: [Task<Void, Never>] = lock.withLock {
+            let active = Array(prefetchTasks.values)
+            for key in prefetchTasks.keys {
+                if let pending = inflight.removeValue(forKey: key) {
+                    pending.task.cancel()
+                }
+                _ = bumpGenerationLocked(for: key)
+            }
+            prefetchTasks.removeAll()
+            pruneGenerationsLocked()
+            return active
+        }
+        tasks.forEach { $0.cancel() }
+    }
+
+    var activePrefetchCount: Int {
+        lock.withLock { prefetchTasks.count }
     }
 
     func invalidate(_ key: Key) {
         lock.withLock {
             _ = bumpGenerationLocked(for: key)
             _ = entries.removeValue(forKey: key)
+            prefetchTasks.removeValue(forKey: key)?.cancel()
             inflight.removeValue(forKey: key)?.task.cancel()
             pruneGenerationsLocked()
         }
@@ -280,6 +318,8 @@ final class LAADriveStreamGrantCache: @unchecked Sendable {
     func removeAll() {
         lock.withLock {
             entries.removeAll()
+            prefetchTasks.values.forEach { $0.cancel() }
+            prefetchTasks.removeAll()
             inflight.values.forEach { $0.task.cancel() }
             inflight.removeAll()
             generations.removeAll()

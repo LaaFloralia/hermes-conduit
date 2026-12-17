@@ -215,10 +215,12 @@ struct LAAAssetsView: View {
             folderMessage = nil
             LAADriveDecodedThumbnails.removeAll()
             LAADriveFolderMetadataCache.shared.removeAll()
+            LAADriveStreamGrantCache.shared.removeAll()
             Task { await thumbnailCache.removeAll() }
         }
         .onDisappear {
             folderTask?.cancel()
+            LAADriveStreamGrantCache.shared.cancelPrefetches()
             // Do not cancel an in-flight Drive deep link while this tab stays active
             // (transient sheet dismissals on iPhone fire onDisappear while switching to Studio).
             if !isActive {
@@ -439,9 +441,9 @@ struct LAAAssetsView: View {
             HStack(spacing: LAASpacing.x3) {
                 Text(verbatim: "Driveリンクを開けませんでした").laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
                 if let deepLinkExternalURL {
-                    Button(String("Google Driveで開く")) { UIApplication.shared.open(deepLinkExternalURL) }
+                    Button(LAACopy.Drive.workspace) { UIApplication.shared.open(deepLinkExternalURL) }
                 }
-                Button(String("閉じる")) { deepLinkFailed = false }
+                Button(String("Close")) { deepLinkFailed = false }
             }
             .accessibilityIdentifier("laa.drive.deepLink.error")
         }

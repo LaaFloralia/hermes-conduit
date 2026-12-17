@@ -123,6 +123,10 @@ struct LAADriveDetailLoadKey: Equatable {
 
 struct LAADriveDetailView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var laaTabActive
+    @Environment(\.laaDesktop) private var laaDesktop
     @ObservedObject private var appLanguage = AppLanguageStore.shared
     let item: LAADriveItem
     let account: LAADriveAccountID
@@ -259,7 +263,12 @@ struct LAADriveDetailView: View {
             guard LAADriveDetailLoadKey.shouldAdopt(requested: requested, current: current, isCancelled: Task.isCancelled) else { return }
             metadata = loaded
             loading = false
-            if loaded.isMedia {
+            if loaded.isMedia && LAAAppActivityState.shouldPoll(
+                scenePhase: scenePhase,
+                isOnScreen: windowOnScreen,
+                desktop: laaDesktop,
+                tabActive: laaTabActive
+            ) {
                 LAADriveStreamGrantCache.shared.prefetch(id: loaded.id, account: account, bridge: bridge)
             }
         } catch is CancellationError {
@@ -289,6 +298,10 @@ private extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }
 
 struct LAADrivePreviewView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var laaTabActive
+    @Environment(\.laaDesktop) private var laaDesktop
     @ObservedObject private var appLanguage = AppLanguageStore.shared
     let item: LAADriveItem
     var account: LAADriveAccountID = .workspace
@@ -332,7 +345,16 @@ struct LAADrivePreviewView: View {
                         }
                     }
                 }
-                .task(id: "\(account.rawValue):\(currentMedia.id)") {
+                .task(id: "\(account.rawValue):\(currentMedia.id):\(scenePhase == .active && windowOnScreen && laaTabActive)") {
+                    guard LAAAppActivityState.shouldPoll(
+                        scenePhase: scenePhase,
+                        isOnScreen: windowOnScreen,
+                        desktop: laaDesktop,
+                        tabActive: laaTabActive
+                    ) else {
+                        LAADriveStreamGrantCache.shared.cancelPrefetches()
+                        return
+                    }
                     let siblings = media.filter { $0.id != currentMedia.id }
                     LAADriveStreamGrantCache.shared.prefetchVideos(siblings, account: account, bridge: bridge, limit: 2)
                 }
@@ -366,7 +388,10 @@ struct LAADrivePreviewView: View {
         .sheet(isPresented: $showShare) {
             if let localFile { LAADriveShareSheet(items: [localFile.url], onComplete: { showShare = false }) }
         }
-        .onDisappear { releaseLocal() }
+        .onDisappear {
+            releaseLocal()
+            LAADriveStreamGrantCache.shared.cancelPrefetches()
+        }
         .task(id: "\(retry):\(account.rawValue):\(bridge.revision)") {
             guard !item.isMedia, !(item.isImage && images.count > 1) else { return }
             loading = true; error = nil; data = nil; releaseLocal()

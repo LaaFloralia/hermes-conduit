@@ -44,17 +44,17 @@ struct LAACalendarEditor: View {
                     } label: { Text(verbatim: "Calendar") }.disabled(event != nil)
                     Toggle(isOn: $allDay) { Text(verbatim: "All Day") }
                         .toggleStyle(.laaLiquidGlass)
-                    DatePicker(selection: $start, displayedComponents: allDay ? [.date] : [.date, .hourAndMinute]) { Text(verbatim: "開始") }
-                    DatePicker(selection: $end, in: start..., displayedComponents: allDay ? [.date] : [.date, .hourAndMinute]) { Text(verbatim: allDay ? "終了（この日は含まない）" : "End") }
+                    DatePicker(selection: $start, displayedComponents: allDay ? [.date] : [.date, .hourAndMinute]) { Text(verbatim: "Start") }
+                    DatePicker(selection: $end, in: start..., displayedComponents: allDay ? [.date] : [.date, .hourAndMinute]) { Text(verbatim: "End") }
                     TextField(text: $location) { Text(verbatim: "Location") }
-                    TextField(text: $attendees, axis: .vertical) { Text(verbatim: "参加者のメール（カンマ区切り）") }
+                    TextField(text: $attendees, axis: .vertical) { Text(verbatim: "Attendees") }
                         .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField(text: $notes, axis: .vertical) { Text(verbatim: "Notes") }.lineLimit(4...12)
                 }
                 if event?.recurringEventId == nil {
                     Section {
                         Menu {
-                            Button { recurrence = "" } label: { Text(verbatim: "繰り返さない") }
+                            Button { recurrence = "" } label: { Text(verbatim: "Never") }
                             Button { recurrence = "RRULE:FREQ=DAILY" } label: { Text(verbatim: "Daily") }
                             Button { recurrence = "RRULE:FREQ=WEEKLY" } label: { Text(verbatim: "Weekly") }
                             Button { recurrence = "RRULE:FREQ=MONTHLY" } label: { Text(verbatim: "Monthly") }
@@ -63,11 +63,11 @@ struct LAACalendarEditor: View {
                     } header: { Text(verbatim: "Repeat") }
                 }
                 Picker(selection: $reminder) {
-                    Text(verbatim: "Googleの既定").tag(-1)
-                    Text(verbatim: "Start Time").tag(0)
-                    Text(verbatim: "10分前").tag(10)
-                    Text(verbatim: "30分前").tag(30)
-                    Text(verbatim: "1日前").tag(1440)
+                    Text(verbatim: "Default").tag(-1)
+                    Text(verbatim: "At Start").tag(0)
+                    Text(verbatim: "10m Before").tag(10)
+                    Text(verbatim: "30m Before").tag(30)
+                    Text(verbatim: "1d Before").tag(1440)
                 } label: { Text(verbatim: "Alert") }
                 if let message { Text(verbatim: message).foregroundStyle(LAAColor.attention) }
             }
@@ -93,11 +93,14 @@ struct LAACalendarEditor: View {
                 }
             }
             .onChange(of: start) { _, value in
-                if allDay && !(value < end) { end = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: value))! }
+                if allDay && !(value < end) {
+                    let startOfDay = Calendar.current.startOfDay(for: value)
+                    end = Calendar.current.date(byAdding: .day, value: 1, to: startOfDay) ?? startOfDay.addingTimeInterval(86_400)
+                }
             }
     }
     private var recurrenceTitle: String {
-        ["": "繰り返さない", "RRULE:FREQ=DAILY": "毎日", "RRULE:FREQ=WEEKLY": "毎週",
+        ["": "Never", "RRULE:FREQ=DAILY": "Daily", "RRULE:FREQ=WEEKLY": "Weekly",
          "RRULE:FREQ=MONTHLY": "Monthly", "RRULE:FREQ=YEARLY": "Yearly"][recurrence] ?? "Custom"
     }
     private func save() async {

@@ -104,6 +104,7 @@ import { createSearchRoutes } from './search.mjs';
 import { createStudioBackend } from '../studio/backend.mjs';
 import { createWorkPulseWriter } from '../sessions/work-pulse.mjs';
 import { createDotsUsageRoutes } from './dots-usage.mjs';
+import { workBgmRoutes } from './bgm.mjs';
 
 export function businessRoutes({ store, now = () => Date.now(), options = {}, lane = null } = {}) {
   // A requirement completed anywhere (Monet, laa-verify, the owner) evaluates follow-up triggers
@@ -750,6 +751,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...deviceRoutes({ store, now }),
     ...refRoutes({ refs }),
     ...ownerProfileRoutes({ dir: store.dir }),
+    ...workBgmRoutes(options.bgm ?? {}),
     ...deviceReportRoutes({ dir: store.dir, now }),
     ...signpostRoutes({ dir: store.dir, now }),
     ...phoneUseRoutes({ service: options.phoneUse?.service ?? createPhoneUse({ dir: store.dir, now, devices: (id) => (store.readView ? store.readView() : store.read()).devices?.[id] ?? null }) }),

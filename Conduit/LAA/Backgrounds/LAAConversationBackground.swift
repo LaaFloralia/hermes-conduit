@@ -303,23 +303,23 @@ struct LAABackgroundPicker: View {
                             }
                             .listRowBackground(Color.clear)
                         } header: {
-                            Text(verbatim: "プレビュー")
+                            Text(verbatim: "Preview")
                         }
                     }
                     Section {
                         Picker(selection: Binding(get: { value.fitMode }, set: { value.fitMode = $0; persist() })) {
-                            Text(verbatim: "自動（自然サイズ）").tag(LAABackground.FitMode.auto)
-                            Text(verbatim: "全体表示").tag(LAABackground.FitMode.fit)
-                            Text(verbatim: "画面いっぱい").tag(LAABackground.FitMode.fill)
+                            Text(verbatim: "Auto").tag(LAABackground.FitMode.auto)
+                            Text(verbatim: "Fit").tag(LAABackground.FitMode.fit)
+                            Text(verbatim: "Fill").tag(LAABackground.FitMode.fill)
                         } label: {
-                            Text(verbatim: "表示サイズ")
+                            Text(verbatim: "Display")
                         }
                         .pickerStyle(.segmented)
                         .accessibilityIdentifier("background.photo.fitMode")
 
                         VStack(alignment: .leading, spacing: LAASpacing.x1) {
                             HStack {
-                                Text(verbatim: "拡大率 \(String(format: "%.2fx", value.photoScale))")
+                                Text(verbatim: "Zoom \(String(format: "%.2fx", value.photoScale))")
                                 Spacer()
                                 if abs(value.photoScale - 1.0) > 0.01 || abs(value.photoOffsetY) > 0.005 {
                                     Button {
@@ -327,20 +327,20 @@ struct LAABackgroundPicker: View {
                                         value.photoOffsetY = 0.0
                                         persist()
                                     } label: {
-                                        Text(verbatim: "リセット")
+                                        Text(verbatim: "Reset")
                                     }
                                     .laaTextStyle(.secondary)
                                 }
                             }
                             Slider(value: Binding(get: { value.photoScale }, set: { value.photoScale = $0; persist() }), in: 0.5...2.5, step: 0.05)
-                                .accessibilityLabel(Text(verbatim: "拡大率"))
+                                .accessibilityLabel(Text(verbatim: "Zoom"))
                                 .accessibilityIdentifier("background.photo.scale")
                         }
 
                         VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                            Text(verbatim: "上下位置 \(Int((value.photoOffsetY * 100).rounded()))%")
+                            Text(verbatim: "Vertical Offset \(Int((value.photoOffsetY * 100).rounded()))%")
                             Slider(value: Binding(get: { value.photoOffsetY }, set: { value.photoOffsetY = $0; persist() }), in: -0.5...0.5)
-                                .accessibilityLabel(Text(verbatim: "上下位置"))
+                                .accessibilityLabel(Text(verbatim: "Vertical Offset"))
                                 .accessibilityIdentifier("background.photo.offsetY")
                         }
 

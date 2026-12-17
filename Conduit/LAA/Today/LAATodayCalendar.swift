@@ -233,7 +233,8 @@ struct LAACalendarResponse: Codable {
             parts.queryItems = [URLQueryItem(name: "start", value: iso.string(from: range.start)), URLQueryItem(name: "end", value: iso.string(from: range.end))]
                 + selectedCalendarIDs.sorted().map { URLQueryItem(name: "calendarId", value: $0) }
             parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-            let response: LAABridgeResponse<LAACalendarResponse> = try await bridge.request(method: "GET", path: parts.string!, timeout: 30)
+            guard let requestPath = parts.string else { throw LAABridgeError.invalidAddress }
+            let response: LAABridgeResponse<LAACalendarResponse> = try await bridge.request(method: "GET", path: requestPath, timeout: 30)
             let values = try response.data.items.map { try $0.value() }.sorted { $0.start < $1.start }
             guard current == generation, !Task.isCancelled else { return }
             events = values; skippedCount = response.data.skippedCount ?? 0; loaded = true; saveLocal()

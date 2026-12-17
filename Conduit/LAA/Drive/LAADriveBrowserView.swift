@@ -11,6 +11,9 @@ import UniformTypeIdentifiers
 struct LAADriveBrowserView: View {
     @ObservedObject private var appLanguage = AppLanguageStore.shared
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var laaTabActive
     typealias Loader = LAADriveBrowseController.Loader
     typealias ThumbnailLoader = @MainActor (LAADriveListingItem) async throws -> Data?
     typealias ShortcutLoader = @MainActor (LAADriveListingItem, Set<String>) async throws -> LAADriveListingItem
@@ -88,6 +91,15 @@ struct LAADriveBrowserView: View {
     @State private var keyboardFocusedID: String?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var dropTargeted = false
+
+    private var canPrefetchMedia: Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: desktop,
+            tabActive: laaTabActive
+        )
+    }
     @State private var droppedFile: DroppedFile?
 
     @State private var fileType: LAADriveFileFilter = .all
@@ -196,7 +208,7 @@ struct LAADriveBrowserView: View {
                     Button {
                         showSystemFolders = true
                     } label: {
-                        Text(verbatim: "表示")
+                        Text(verbatim: "Show")
                             .laaTextStyle(.note)
                             .foregroundStyle(LAAColor.link)
                             .frame(minHeight: (desktop ? LAACanvas.mac : .iphone).touchTarget)
@@ -285,8 +297,17 @@ struct LAADriveBrowserView: View {
                 keyboardFocusedID = reconciled
             }
         }
+        .onChange(of: canPrefetchMedia) { _, active in
+            if !active {
+                LAADriveStreamGrantCache.shared.cancelPrefetches()
+            } else if !controller.items.isEmpty {
+                LAADriveStreamGrantCache.shared.prefetchVideos(controller.items.map(\.item), account: account, bridge: bridge, limit: 3)
+            }
+        }
         .onChange(of: controller.items) { _, items in
-            LAADriveStreamGrantCache.shared.prefetchVideos(items.map(\.item), account: account, bridge: bridge, limit: 3)
+            if canPrefetchMedia {
+                LAADriveStreamGrantCache.shared.prefetchVideos(items.map(\.item), account: account, bridge: bridge, limit: 3)
+            }
             guard fileType == .all, search.isEmpty else { return }
             availableKinds = Set(items.lazy.filter { !$0.item.isFolder }.map {
                 if $0.item.mimeType.hasPrefix("video/") { return .video }
@@ -297,6 +318,7 @@ struct LAADriveBrowserView: View {
         .onDisappear {
             dismissSearchFocus()
             cancelResolution()
+            LAADriveStreamGrantCache.shared.cancelPrefetches()
         }
         // ⌘F and ⌘R act on this column: the search field above the list and
         // the header's reload, the same two controls the Mac shows. Upload

@@ -83,7 +83,7 @@ final class LAATodayUITests: XCTestCase {
             XCTAssertTrue(app.buttons["settings.chat"].waitForExistence(timeout: 10))
             XCTAssertFalse(app.buttons["settings.ai-usage"].exists)
             XCTAssertTrue(app.staticTexts["Connect"].exists)
-            XCTAssertTrue(app.staticTexts["プロフィール"].exists)
+            XCTAssertTrue(app.staticTexts["Profile"].exists)
             let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             shot.name = "settings-after-\(appearance)"
             shot.lifetime = .keepAlways

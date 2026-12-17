@@ -18,6 +18,9 @@ struct LAAChatWeatherButton: View {
     @State private var didFinishInitialLoad: Bool
     @State private var showingDetails = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var laaTabActive
+    @Environment(\.laaDesktop) private var laaDesktop
 
     init(identifier: String = "laa.chats.weather", store: LAAFukuokaWeatherStore = .production) {
         self.identifier = identifier
@@ -48,10 +51,19 @@ struct LAAChatWeatherButton: View {
                 .accessibilityHidden(true)
             }
         }
-        .task { await refresh() }
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            Task { await refresh() }
+        .task(id: LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: laaTabActive
+        )) {
+            guard LAAAppActivityState.shouldPoll(
+                scenePhase: scenePhase,
+                isOnScreen: windowOnScreen,
+                desktop: laaDesktop,
+                tabActive: laaTabActive
+            ) else { return }
+            await refresh()
         }
         .sheet(isPresented: $showingDetails) {
             LAAFukuokaWeatherSheet(reading: reading, store: store)
@@ -128,7 +140,7 @@ struct LAAFukuokaWeatherSheet: View {
         VStack(spacing: LAASpace.s24) {
             HStack {
                 Spacer(minLength: 0)
-                LAAChromeIconButton(systemName: "xmark", label: "閉じる", identifier: "laa.weather.close") {
+                LAAChromeIconButton(systemName: "xmark", label: "Close", identifier: "laa.weather.close") {
                     dismiss()
                 }
             }
@@ -180,7 +192,7 @@ struct LAAFukuokaWeatherSheet: View {
                     .multilineTextAlignment(.center)
                 if let proof = assetPackProof {
                     Text(verbatim: proof)
-                        .font(.system(size: 9, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(LAAColor.secondaryText)
                         .multilineTextAlignment(.leading)
                         .accessibilityIdentifier("laa.weather.assetpack.proof")

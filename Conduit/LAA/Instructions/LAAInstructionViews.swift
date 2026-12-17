@@ -70,7 +70,7 @@ private struct LAAInstructionEditor: View {
                     Button { editing.toggle() } label: {
                         Label {
                             if editing {
-                                Text(verbatim: AppLocalization.formattingLocale.language.languageCode?.identifier == "ja" ? "プレビュー" : "Preview")
+                                Text(verbatim: "Preview")
                             } else { Text("Edit") }
                         } icon: { Image(systemName: editing ? "eye" : "pencil") }
                     }.disabled(busy)
@@ -82,7 +82,7 @@ private struct LAAInstructionEditor: View {
                     }
                 }
                 LAAChromeToolbarItem {
-                    LAAChromeIconButton(systemName: "arrow.clockwise", label: "再読み込み") {
+                    LAAChromeIconButton(systemName: "arrow.clockwise", label: "Reload") {
                         if dirty { confirmReload = true } else { Task { await load() } }
                     }.disabled(busy)
                 }

@@ -5,6 +5,7 @@ import MediaPlayer
 
 enum LAABGMPlaybackEvent: Equatable {
     case playing
+    case ended
     case failed
 }
 
@@ -14,11 +15,23 @@ enum LAABGMPlaybackEvent: Equatable {
 protocol LAABGMPlaybackEngine: AnyObject {
     var onEvent: ((LAABGMPlaybackEvent) -> Void)? { get set }
     func loadAndPlay(url: URL)
+    func loadAndPlay(url: URL, loop: Bool, volume: Float)
+    func setVolume(_ volume: Float)
     func pause()
     func stop()
 }
 
-/// Live-stream `AVPlayer` engine with bounded startup and stall watchdogs.
+extension LAABGMPlaybackEngine {
+    func loadAndPlay(url: URL, loop: Bool, volume: Float) {
+        setVolume(volume)
+        loadAndPlay(url: url)
+    }
+
+    func setVolume(_ volume: Float) {}
+}
+
+/// `AVPlayer` / `AVQueuePlayer` + `AVPlayerLooper` engine for both local cached
+/// Work BGM tracks (with gapless looping & volume trim) and live HTTPS radio streams.
 @MainActor
 final class LAAAVPlayerBGMEngine: LAABGMPlaybackEngine {
     var onEvent: ((LAABGMPlaybackEvent) -> Void)?
@@ -26,11 +39,13 @@ final class LAAAVPlayerBGMEngine: LAABGMPlaybackEngine {
     private let startupTimeout: Duration
     private let stallTimeout: Duration
     private var player: AVPlayer?
+    private var playerLooper: AVPlayerLooper?
     private var statusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
     private var notificationTokens: [NSObjectProtocol] = []
     private var watchdogTask: Task<Void, Never>?
     private var generation: UInt64 = 0
+    private var currentVolume: Float = 1.0
 
     init(
         startupTimeout: Duration = .seconds(15),
@@ -40,15 +55,46 @@ final class LAAAVPlayerBGMEngine: LAABGMPlaybackEngine {
         self.stallTimeout = stallTimeout
     }
 
+    deinit {
+        watchdogTask?.cancel()
+        statusObservation?.invalidate()
+        timeControlObservation?.invalidate()
+        let center = NotificationCenter.default
+        for token in notificationTokens {
+            center.removeObserver(token)
+        }
+        playerLooper?.disableLooping()
+        player?.pause()
+    }
+
     func loadAndPlay(url: URL) {
+        loadAndPlay(url: url, loop: false, volume: currentVolume)
+    }
+
+    func loadAndPlay(url: URL, loop: Bool, volume: Float) {
         teardown()
         generation &+= 1
         let activeGeneration = generation
+        currentVolume = min(max(volume.isFinite ? volume : 1.0, 0.0), 1.0)
 
         let item = AVPlayerItem(url: url)
-        item.preferredForwardBufferDuration = 4.0
-        let avPlayer = AVPlayer(playerItem: item)
-        avPlayer.automaticallyWaitsToMinimizeStalling = true
+        let isLocalFile = url.isFileURL
+        let avPlayer: AVPlayer
+        if isLocalFile, loop {
+            let queuePlayer = AVQueuePlayer()
+            queuePlayer.automaticallyWaitsToMinimizeStalling = false
+            queuePlayer.volume = currentVolume
+            playerLooper = AVPlayerLooper(player: queuePlayer, templateItem: item)
+            avPlayer = queuePlayer
+        } else {
+            if !isLocalFile {
+                item.preferredForwardBufferDuration = 4.0
+            }
+            let singlePlayer = AVPlayer(playerItem: item)
+            singlePlayer.automaticallyWaitsToMinimizeStalling = !isLocalFile
+            singlePlayer.volume = currentVolume
+            avPlayer = singlePlayer
+        }
         self.player = avPlayer
 
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
@@ -74,34 +120,60 @@ final class LAAAVPlayerBGMEngine: LAABGMPlaybackEngine {
         }
 
         let center = NotificationCenter.default
+        var tokens: [NSObjectProtocol] = []
         let failedToken = center.addObserver(
             forName: AVPlayerItem.failedToPlayToEndTimeNotification,
-            object: item,
+            object: isLocalFile && loop ? nil : item,
             queue: nil
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.emitFailure(for: activeGeneration)
             }
         }
-        let stalledToken = center.addObserver(
-            forName: AVPlayerItem.playbackStalledNotification,
-            object: item,
-            queue: nil
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.generation == activeGeneration else { return }
-                self.armWatchdog(duration: self.stallTimeout, generation: activeGeneration)
-            }
-        }
-        notificationTokens = [failedToken, stalledToken]
+        tokens.append(failedToken)
 
-        armWatchdog(duration: startupTimeout, generation: activeGeneration)
+        if !isLocalFile {
+            let stalledToken = center.addObserver(
+                forName: AVPlayerItem.playbackStalledNotification,
+                object: item,
+                queue: nil
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.generation == activeGeneration else { return }
+                    self.armWatchdog(duration: self.stallTimeout, generation: activeGeneration)
+                }
+            }
+            tokens.append(stalledToken)
+        } else if !loop {
+            let endedToken = center.addObserver(
+                forName: AVPlayerItem.didPlayToEndTimeNotification,
+                object: item,
+                queue: nil
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.generation == activeGeneration else { return }
+                    self.watchdogTask?.cancel()
+                    self.watchdogTask = nil
+                    self.onEvent?(.ended)
+                }
+            }
+            tokens.append(endedToken)
+        }
+
+        notificationTokens = tokens
+        armWatchdog(duration: isLocalFile ? .seconds(8) : startupTimeout, generation: activeGeneration)
         avPlayer.play()
     }
 
+    func setVolume(_ volume: Float) {
+        let clamped = min(max(volume.isFinite ? volume : 1.0, 0.0), 1.0)
+        currentVolume = clamped
+        player?.volume = clamped
+    }
+
     func pause() {
-        // For live internet radio, tear down the live HTTP item on pause so
-        // we never hold stale buffers or bleed audio while voice owns the route.
+        // Tear down the active item on pause so we never hold stale buffers
+        // or bleed audio while voice/calls own the route.
         teardown()
     }
 
@@ -139,13 +211,15 @@ final class LAAAVPlayerBGMEngine: LAABGMPlaybackEngine {
             center.removeObserver(token)
         }
         notificationTokens.removeAll()
+        playerLooper?.disableLooping()
+        playerLooper = nil
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
     }
 }
 
-/// Remote control handlers answered while Lofi BGM owns Now Playing.
+/// Remote control handlers answered while Work BGM owns Now Playing.
 struct LAABGMRemoteCommands {
     var play: @MainActor () -> Bool
     var pause: @MainActor () -> Bool
@@ -154,14 +228,63 @@ struct LAABGMRemoteCommands {
     var nextTrack: @MainActor () -> Bool
 }
 
+/// Unified metadata presented to Lock Screen / Control Center Now Playing.
+struct LAABGMNowPlayingMetadata: Equatable, Sendable {
+    let id: String
+    let title: String
+    let artist: String
+    let isLiveStream: Bool
+    let duration: Double?
+
+    init(station: LAABGMStation) {
+        self.id = station.id
+        self.title = station.name
+        self.artist = station.broadcaster
+        self.isLiveStream = true
+        self.duration = nil
+    }
+
+    init(track: LAABGMOfficialTrack) {
+        self.id = track.id
+        self.title = track.title
+        self.artist = track.nowPlayingArtist
+        self.isLiveStream = false
+        self.duration = track.durationSec
+    }
+}
+
 @MainActor
 protocol LAABGMNowPlayingPresenting: AnyObject {
     func begin(station: LAABGMStation, isPlaying: Bool, commands: LAABGMRemoteCommands)
     func update(station: LAABGMStation, isPlaying: Bool)
+    func begin(metadata: LAABGMNowPlayingMetadata, isPlaying: Bool, commands: LAABGMRemoteCommands)
+    func update(metadata: LAABGMNowPlayingMetadata, isPlaying: Bool)
     func end()
 }
 
-/// Lock screen, Control Center, and headphone controls for Lofi BGM.
+extension LAABGMNowPlayingPresenting {
+    func begin(metadata: LAABGMNowPlayingMetadata, isPlaying: Bool, commands: LAABGMRemoteCommands) {
+        let synthetic = LAABGMStation(
+            id: metadata.id,
+            name: metadata.title,
+            broadcaster: metadata.artist,
+            streamURL: URL(string: "https://laa.local/\(metadata.id)")!
+        )
+        begin(station: synthetic, isPlaying: isPlaying, commands: commands)
+    }
+
+    func update(metadata: LAABGMNowPlayingMetadata, isPlaying: Bool) {
+        let synthetic = LAABGMStation(
+            id: metadata.id,
+            name: metadata.title,
+            broadcaster: metadata.artist,
+            streamURL: URL(string: "https://laa.local/\(metadata.id)")!
+        )
+        update(station: synthetic, isPlaying: isPlaying)
+    }
+}
+
+/// Lock screen, Control Center, and headphone controls for Work BGM.
 /// Cleared synchronously before voice or Read Aloud acquires audio so
 /// remote controls never collide across features.
 @MainActor
@@ -170,6 +293,14 @@ final class SystemLAABGMNowPlaying: LAABGMNowPlayingPresenting {
     private var hiddenCommands: [MPRemoteCommand] = []
 
     func begin(station: LAABGMStation, isPlaying: Bool, commands: LAABGMRemoteCommands) {
+        begin(metadata: LAABGMNowPlayingMetadata(station: station), isPlaying: isPlaying, commands: commands)
+    }
+
+    func update(station: LAABGMStation, isPlaying: Bool) {
+        update(metadata: LAABGMNowPlayingMetadata(station: station), isPlaying: isPlaying)
+    }
+
+    func begin(metadata: LAABGMNowPlayingMetadata, isPlaying: Bool, commands: LAABGMRemoteCommands) {
         end()
         let center = MPRemoteCommandCenter.shared()
         register(center.playCommand) { commands.play() }
@@ -182,12 +313,12 @@ final class SystemLAABGMNowPlaying: LAABGMNowPlayingPresenting {
         for command in hiddenCommands {
             command.isEnabled = false
         }
-        applyInfo(station: station, isPlaying: isPlaying)
+        applyInfo(metadata: metadata, isPlaying: isPlaying)
     }
 
-    func update(station: LAABGMStation, isPlaying: Bool) {
+    func update(metadata: LAABGMNowPlayingMetadata, isPlaying: Bool) {
         guard !targets.isEmpty else { return }
-        applyInfo(station: station, isPlaying: isPlaying)
+        applyInfo(metadata: metadata, isPlaying: isPlaying)
     }
 
     func end() {
@@ -204,14 +335,18 @@ final class SystemLAABGMNowPlaying: LAABGMNowPlayingPresenting {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
-    private func applyInfo(station: LAABGMStation, isPlaying: Bool) {
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
-            MPMediaItemPropertyTitle: station.name,
-            MPMediaItemPropertyArtist: station.broadcaster,
-            MPNowPlayingInfoPropertyIsLiveStream: true,
+    private func applyInfo(metadata: LAABGMNowPlayingMetadata, isPlaying: Bool) {
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: metadata.title,
+            MPMediaItemPropertyArtist: metadata.artist,
+            MPNowPlayingInfoPropertyIsLiveStream: metadata.isLiveStream,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
         ]
+        if let duration = metadata.duration, duration > 0, !metadata.isLiveStream {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     private static func unsupportedCommands(_ center: MPRemoteCommandCenter) -> [MPRemoteCommand] {

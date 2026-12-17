@@ -49,9 +49,9 @@ import SwiftUI
             return
         }
         loading = true
-        defer { loading = false }
         loadsStarted += 1
         let start = loadsStarted
+        defer { if start == loadsStarted { loading = false } }
         let revision = writeRevision
         do {
             let fresh: LAATodayGoalsPayload = try await bridge.read("/v1/owner-goals")
@@ -137,10 +137,15 @@ import SwiftUI
         writeRevision += 1
         defer { saving = false }
         do {
-            let query = payload?.revision.isEmpty == false ? "?baseRevision=\(payload!.revision)" : ""
+            var parts = URLComponents()
+            parts.path = "/v1/owner-goals/\(id)"
+            if let baseRevision = payload?.revision, !baseRevision.isEmpty {
+                parts.queryItems = [URLQueryItem(name: "baseRevision", value: baseRevision)]
+            }
+            let deletePath = parts.string ?? "/v1/owner-goals/\(id)"
             let response: LAABridgeResponse<LAATodayGoalsPayload> = try await bridge.request(
                 method: "DELETE",
-                path: "/v1/owner-goals/\(id)\(query)"
+                path: deletePath
             )
             payload = response.data
             phase = .loaded

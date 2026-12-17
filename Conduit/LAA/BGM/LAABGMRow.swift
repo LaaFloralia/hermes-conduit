@@ -2,22 +2,23 @@
 import LAAKit
 import SwiftUI
 
-/// Profile settings card row for random Lofi work-BGM playback.
+/// Profile settings card row for one-tap Work BGM playback (LAA Official or Lofi Radio).
 /// Sits directly on the shared glass settings card (never nested glass, no new card).
 struct LAABGMRow: View {
     @ObservedObject var player: LAABGMPlayer
+    @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaPalette) private var palette
 
     var body: some View {
         let hit = LAAPlatform.current == .mac ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea
         let iconSize = LAAPlatform.current == .mac ? LAAIconSize.inline : LAAIconSize.row
 
-        LAASettingsCardRow("Lofi", icon: .audio) {
+        LAASettingsCardRow("Work BGM", icon: .audio) {
             HStack(spacing: LAASpace.s4) {
-                stationIndicator
+                trackIndicator
                 HStack(spacing: 0) {
                     Button {
-                        player.next()
+                        player.next(bridge: bridge)
                     } label: {
                         Image(systemName: "forward.end")
                             .font(.system(size: iconSize, weight: .regular))
@@ -26,12 +27,12 @@ struct LAABGMRow: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "Next station"))
+                    .accessibilityLabel(Text(verbatim: "Next Track"))
                     .accessibilityIdentifier("laa.tabbar.bgm.next")
-                    .help(Text(verbatim: "Next station"))
+                    .help(Text(verbatim: "Next Track"))
 
                     Button {
-                        player.toggle()
+                        player.toggle(bridge: bridge)
                     } label: {
                         LAAIconImage(
                             player.isActive ? .stop : .play,
@@ -55,13 +56,13 @@ struct LAABGMRow: View {
     }
 
     @ViewBuilder
-    private var stationIndicator: some View {
+    private var trackIndicator: some View {
         switch player.state {
         case .idle:
             EmptyView()
         case .loading, .playing:
-            if let station = player.currentStation {
-                Text(verbatim: station.name)
+            if let title = player.currentDisplayTitle {
+                Text(verbatim: title)
                     .laaFont(LAAPlatform.current.canvas.small)
                     .foregroundStyle(palette.textMuted)
                     .lineLimit(1)

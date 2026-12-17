@@ -523,6 +523,7 @@ private enum SettingsDestination: Hashable {
     case profile, model, usage, chat, voice, hermesCalls, workspace, memory, advanced, capabilities, gateway, conduitPlugin, savedDashboards, appearance, notifications, syncedPreferences, health, location, phone, shortcutInbox, screenQuestion, about
     #if LAA_BUILD
     case laaPredictive
+    case laaWorkBGM
     #endif
 
 #if LAA_BUILD && LAA_INSTRUCTION_EDITOR
@@ -1024,6 +1025,8 @@ struct SettingsView: View {
         #if LAA_BUILD
         case .laaPredictive:
             PredictiveSettingsPage()
+        case .laaWorkBGM:
+            LAABGMSettingsView()
         #endif
         case .capabilities:
             CapabilitiesView()
@@ -1422,38 +1425,40 @@ private struct SettingsHome: View {
     #if LAA_BUILD
     @ViewBuilder private var laaSections: some View {
         VStack(alignment: .leading, spacing: 8) {
-            LAASectionHeader("接続")
+            LAASectionHeader("Connection")
             LAAMacSettingsCard()
             LAAHaruCallSettingsRow()
         }
         VStack(alignment: .leading, spacing: 8) {
-            LAASectionHeader("プロフィール")
+            LAASectionHeader("Profile")
             LAAOwnerAvatarSettingsCard()
         }
         VStack(alignment: .leading, spacing: 8) {
-            LAASectionHeader("AI社員")
+            LAASectionHeader("Staff")
             LAAListSurface {
-                laaLink(.model, icon: "cpu", title: "モデル")
+                laaLink(.model, icon: "cpu", title: "Models")
                 LAAListDivider()
-                laaLink(.chat, icon: "bubble.left.and.bubble.right", title: "チャット", identifier: "settings.chat")
+                laaLink(.chat, icon: "bubble.left.and.bubble.right", title: "Chat", identifier: "settings.chat")
                 LAAListDivider()
-                laaLink(.voice, icon: "mic.and.signal.meter", title: "音声", identifier: "settings.voice")
+                laaLink(.voice, icon: "mic.and.signal.meter", title: "Voice", identifier: "settings.voice")
                 if appState.supportsHermesCalls {
                     LAAListDivider()
-                    laaLink(.hermesCalls, icon: "phone.arrow.down.left", title: "着信", identifier: "settings.hermes-calls")
+                    laaLink(.hermesCalls, icon: "phone.arrow.down.left", title: "Incoming Calls", identifier: "settings.hermes-calls")
                 }
             }
         }
         VStack(alignment: .leading, spacing: 8) {
-            LAASectionHeader("アプリ")
+            LAASectionHeader("App")
             LAAListSurface {
                 laaLink(.appearance, icon: "circle.lefthalf.filled", title: "Appearance", identifier: "settings.appearance")
                 LAAListDivider()
-                laaLink(.notifications, icon: "bell", title: "通知", identifier: "settings.notifications")
+                laaLink(.laaWorkBGM, icon: "music.note", title: "Work BGM", identifier: "settings.work-bgm")
+                LAAListDivider()
+                laaLink(.notifications, icon: "bell", title: "Notifications", identifier: "settings.notifications")
                 LAAListDivider()
                 LAAListRow { LAASearchSettingsRow().frame(maxWidth: .infinity, alignment: .leading) }
                 LAAListDivider()
-                laaLink(.laaPredictive, icon: "text.cursor", title: "入力候補", identifier: "settings.predictive")
+                laaLink(.laaPredictive, icon: "text.cursor", title: "Predictive Text", identifier: "settings.predictive")
                 LAAListDivider()
                 laaLink(.about, icon: "shield", title: LAACopy.dataAndLicenses)
             }

@@ -14,7 +14,8 @@ enum LAACalendarDates {
     static func allDayRange(start: Date, end: Date, calendar: Calendar = .current) -> DateInterval {
         let first = calendar.startOfDay(for: start)
         let proposed = calendar.startOfDay(for: end)
-        return DateInterval(start: first, end: proposed > first ? proposed : calendar.date(byAdding: .day, value: 1, to: first)!)
+        let nextDay = calendar.date(byAdding: .day, value: 1, to: first) ?? first.addingTimeInterval(86_400)
+        return DateInterval(start: first, end: proposed > first ? proposed : nextDay)
     }
 }
 
@@ -58,7 +59,7 @@ enum LAACalendarMode: String, CaseIterable, Identifiable {
         let today = calendar.startOfDay(for: now)
         return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }.filter { day in
             if day == today { return true }
-            let end = calendar.date(byAdding: .day, value: 1, to: day)!
+            let end = calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)
             return events.contains { $0.overlaps(start: day, end: end) }
         }
     }
@@ -80,17 +81,20 @@ enum LAACalendarMode: String, CaseIterable, Identifiable {
     /// Logical local-day span represented by this mode (always <= 42 days).
     func range(containing date: Date, calendar: Calendar = .current) -> DateInterval {
         let day = calendar.startOfDay(for: date)
+        let fallbackDayEnd = calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)
+        let fallbackWeek = DateInterval(start: day, end: calendar.date(byAdding: .day, value: 7, to: day) ?? day.addingTimeInterval(86_400 * 7))
         switch self {
         case .day:
-            return DateInterval(start: day, end: calendar.date(byAdding: .day, value: 1, to: day)!)
+            return DateInterval(start: day, end: fallbackDayEnd)
         case .week:
-            return calendar.dateInterval(of: .weekOfYear, for: date)!
+            return calendar.dateInterval(of: .weekOfYear, for: date) ?? fallbackWeek
         case .month, .year:
-            let month = calendar.dateInterval(of: .month, for: date)!
-            let start = calendar.dateInterval(of: .weekOfYear, for: month.start)!.start
-            return DateInterval(start: start, end: calendar.date(byAdding: .day, value: 42, to: start)!)
+            let monthStart = calendar.dateInterval(of: .month, for: date)?.start ?? day
+            let start = calendar.dateInterval(of: .weekOfYear, for: monthStart)?.start ?? monthStart
+            let end = calendar.date(byAdding: .day, value: 42, to: start) ?? start.addingTimeInterval(86_400 * 42)
+            return DateInterval(start: start, end: end)
         case .list:
-            return DateInterval(start: day, end: calendar.date(byAdding: .day, value: 7, to: day)!)
+            return fallbackWeek
         }
     }
 
@@ -98,13 +102,15 @@ enum LAACalendarMode: String, CaseIterable, Identifiable {
     /// Day mode fetches its full 7-day week so the Week Strip renders event dots
     /// across all 7 days and tapping sibling days is instant.
     func fetchRange(containing date: Date, calendar: Calendar = .current) -> DateInterval {
+        let day = calendar.startOfDay(for: date)
+        let fallbackWeek = DateInterval(start: day, end: calendar.date(byAdding: .day, value: 7, to: day) ?? day.addingTimeInterval(86_400 * 7))
         switch self {
         case .day, .week:
-            return calendar.dateInterval(of: .weekOfYear, for: date)!
+            return calendar.dateInterval(of: .weekOfYear, for: date) ?? fallbackWeek
         case .month, .year:
             return range(containing: date, calendar: calendar)
         case .list:
-            let week = calendar.dateInterval(of: .weekOfYear, for: date)!
+            let week = calendar.dateInterval(of: .weekOfYear, for: date) ?? fallbackWeek
             let agenda = range(containing: date, calendar: calendar)
             let start = min(week.start, agenda.start)
             let end = max(week.end, agenda.end)
