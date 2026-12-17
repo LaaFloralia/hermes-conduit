@@ -192,4 +192,7 @@ test('isContinuousSessionRow matches GPU continuous verification while rejecting
   assert.equal(isContinuousSessionRow({ name: 'Research・GPU｜手法完成までGPU継続検証(Neon親＋WebGemini・Dots併用)' }), true);
   assert.equal(isContinuousSessionRow({ name: '探索｜完成まで継続して実行' }), true);
   assert.equal(isContinuousSessionRow({ name: '仕様書｜継続検証の設計テスト' }), false);
+  assert.equal(isContinuousSessionRow({ name: 'Harness｜改修', initialInstruction: { text: 'so the system continues operating 24/7 without owner intervention.' } }), false);
+  assert.equal(isContinuousSessionRow({ name: 'Triteleia｜Dots常時稼働強化・連携' }), false);
+  assert.equal(isContinuousSessionRow({ name: 'Console｜全体の仕組みの地図・24時間の流れ' }), false);
 });

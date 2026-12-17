@@ -58,5 +58,26 @@ export function geminiWebRoutes(service) {
         data: service.getDelegation(decodeParam(params[0], 'invalid_job_id')),
       }),
     },
+    {
+      method: 'POST',
+      path: '/v1/gemini-web/owner-fallback',
+      auth: true,
+      scope: 'sessions:write',
+      idempotent: true,
+      handler: async ({ rawBody }) => ({
+        status: 202,
+        data: await service.createOwnerFallback(parseObjectBody(rawBody)),
+      }),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/v1\/gemini-web\/owner-fallback\/([^/]+)$/,
+      auth: true,
+      scope: 'sessions:read',
+      handler: ({ params }) => ({
+        status: 200,
+        data: service.getOwnerFallback(decodeParam(params[0], 'invalid_job_id')),
+      }),
+    },
   ];
 }

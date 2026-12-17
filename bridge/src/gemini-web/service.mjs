@@ -35,6 +35,9 @@ export const STATIC_ROLES = Object.freeze({
 
 export const ULTRA2_DELEGATION_KINDS = new Set([
   'session-subtask',
+  'session-adviser',
+  'ja-routine',
+  'task-media',
   'deep-research',
   'oss-trial',
   'public-collect',
@@ -45,6 +48,8 @@ export const ULTRA2_DELEGATION_KINDS = new Set([
   'visual-qa-public',
   'nightly-research',
 ]);
+
+const ULTRA1_THREAD_RE = /^https:\/\/gemini\.google\.com\/u\/1\/app\/[0-9a-f]{12,32}$/;
 
 export const UNVERIFIED_PROVENANCE = Object.freeze({
   unverified: true,
@@ -411,7 +416,8 @@ export function createGeminiWebService({
       }));
     }
 
-    const surface = normalizeSurface(body.surface, 'task');
+    const defaultSurface = kind === 'session-adviser' ? 'chat' : 'task';
+    const surface = normalizeSurface(body.surface, defaultSurface);
     const model = normalizeModel(body.model, 'carbon');
     const thinking = normalizeThinking(body.thinking, surface, model, 'high');
     const budgetPct = body.budgetPct !== undefined ? Number(body.budgetPct) : STATIC_ROLES.ultra2.budgetPct;
@@ -503,10 +509,149 @@ export function createGeminiWebService({
     };
   }
 
+  // Ultra1 instant owner public Q&A / brainstorming fallback (primary meter exhaustion) ----
+  function getOwnerFallback(jobId) {
+    if (!JOB_ID_RE.test(jobId) || jobId.includes('..')) {
+      throw badRequest('invalid_job_id', 'invalid fallback jobId');
+    }
+    const found = readQueueJobRecord(queueDir, jobId);
+    if (!found) throw notFound('fallback job not found');
+    const summary = safeJobSummary(found.rec, found.bucket, true);
+    if (summary.accountId && summary.accountId !== 'ultra1') {
+      throw notFound('fallback job not found');
+    }
+    if (summary.kind && summary.kind !== 'owner-fallback') {
+      throw notFound('fallback job not found');
+    }
+    return { fallback: summary };
+  }
+
+  async function createOwnerFallback(body = {}) {
+    if (body.account && body.account !== 'ultra1') {
+      throw markBeforeWrite(badRequest('account_role_mismatch', 'Owner instant fallback is statically pinned to ultra1 (autoFailover=false).'));
+    }
+    const dataClass = typeof body.dataClass === 'string' && body.dataClass.trim() ? body.dataClass.trim() : 'public';
+    if (dataClass !== 'public' && dataClass !== 'synthetic') {
+      throw markBeforeWrite(new BridgeError(422, 'confidential_content_blocked', 'Owner Web Gemini fallback only accepts public or synthetic dataClass.'));
+    }
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    if (!prompt) throw markBeforeWrite(badRequest('prompt_required', 'prompt is required'));
+    if (prompt.length > MAX_MESSAGE_CHARS) {
+      throw markBeforeWrite(badRequest('prompt_too_long', `prompt max ${MAX_MESSAGE_CHARS} chars`));
+    }
+    let threadUrl = null;
+    if (body.threadUrl !== undefined && body.threadUrl !== null && body.threadUrl !== '') {
+      const candidate = String(body.threadUrl).trim().split('?')[0].split('#')[0];
+      if (!ULTRA1_THREAD_RE.test(candidate)) {
+        throw markBeforeWrite(badRequest('invalid_thread_url', 'threadUrl must be an ultra1 (/u/1/app/<id>) thread URL'));
+      }
+      threadUrl = candidate;
+    }
+
+    const gate = checkConfidentialText(prompt);
+    if (!gate.ok) {
+      throw markBeforeWrite(new BridgeError(422, 'confidential_content_blocked', 'Confidential content blocked by mechanical non-confidential guard.', {
+        details: { findings: gate.findings },
+      }));
+    }
+
+    const surface = normalizeSurface(body.surface, 'chat');
+    const model = normalizeModel(body.model, 'carbon');
+    const thinking = normalizeThinking(body.thinking, surface, model, 'high');
+    const budgetPct = body.budgetPct !== undefined ? Number(body.budgetPct) : STATIC_ROLES.ultra1.budgetPct;
+    if (!Number.isInteger(budgetPct) || budgetPct < 1 || budgetPct > STATIC_ROLES.ultra1.budgetPct) {
+      throw markBeforeWrite(badRequest('invalid_budget_pct', `budgetPct for ultra1 must be an integer between 1 and ${STATIC_ROLES.ultra1.budgetPct}`));
+    }
+
+    const ultra1 = usageSummary().ultra1;
+    if (ultra1.fresh) {
+      const usedMax = Math.max(ultra1.fiveHour?.usedPercent ?? -1, ultra1.weekly?.usedPercent ?? -1);
+      if (usedMax >= budgetPct) {
+        throw markBeforeWrite(new BridgeError(429, 'ultra_limit_reached', 'Ultra1 pre-limit guard reached; never failing over to Ultra2.', {
+          retryable: true,
+          details: {
+            accountId: 'ultra1',
+            budgetPct,
+            autoFailover: false,
+            fiveHour: ultra1.fiveHour,
+            weekly: ultra1.weekly,
+          },
+        }));
+      }
+    }
+
+    const runner = enqueueRunner || defaultCliEnqueue;
+    const { exitCode, payload } = await runner({
+      cliBin,
+      queueDir,
+      prompt,
+      kind: 'owner-fallback',
+      dataClass,
+      account: 'ultra1',
+      surface,
+      model,
+      thinking,
+      thread: threadUrl,
+      budgetPct,
+      metadata: {
+        label: typeof body.label === 'string' ? body.label.slice(0, 80) : 'owner-instant-fallback',
+      },
+      tmpDir,
+    });
+
+    if (exitCode === 2 || payload?.error === 'gate_refused') {
+      throw markBeforeWrite(new BridgeError(422, 'confidential_content_blocked', 'Prompt refused by mechanical confidentiality gate.', {
+        details: { findings: payload?.findings ?? [] },
+      }));
+    }
+    if (exitCode === 4 || payload?.error === 'budget_limit_reached' || payload?.error === 'usage_limit_reached') {
+      throw markBeforeWrite(new BridgeError(429, 'ultra_limit_reached', 'Ultra1 pre-limit guard reached; never failing over to Ultra2.', {
+        retryable: true,
+        details: {
+          accountId: 'ultra1',
+          budgetPct,
+          autoFailover: false,
+          fiveHour: payload?.fiveHour ?? ultra1.fiveHour,
+          weekly: payload?.weekly ?? ultra1.weekly,
+        },
+      }));
+    }
+    if (exitCode !== 0 || !payload?.ok || !payload?.jobId) {
+      throw new BridgeError(503, 'gemini_web_enqueue_failed', payload?.message || 'Gemini Web queue unavailable', {
+        retryable: true,
+      });
+    }
+
+    return {
+      fallback: {
+        jobId: payload.jobId,
+        status: 'queued',
+        ready: false,
+        terminal: false,
+        accountId: 'ultra1',
+        role: STATIC_ROLES.ultra1.role,
+        priority: STATIC_ROLES.ultra1.priority,
+        kind: 'owner-fallback',
+        dataClass,
+        surface,
+        model,
+        thinking,
+        threadUrl,
+        budgetPct,
+        createdAt: payload.createdAt ?? nowIso(),
+        collectUrl: `/v1/gemini-web/owner-fallback/${payload.jobId}`,
+        ...UNVERIFIED_PROVENANCE,
+      },
+      ultra1,
+    };
+  }
+
   return {
     status,
     listDelegations,
     getDelegation,
     createDelegation,
+    getOwnerFallback,
+    createOwnerFallback,
   };
 }
