@@ -9,6 +9,7 @@
 
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { gzip } from 'node:zlib';
 import {
   BODY_LIMIT_BYTES,
   IDEMPOTENCY_INFLIGHT_GRACE_MS,
@@ -36,6 +37,52 @@ import { LANE_HEADER, laneEnabled, laneMissing, validateLane } from './lane/guar
 import { laneAdapters, refusedLaneEdge } from './lane/adapters.mjs';
 import { resolvePort } from './config.mjs';
 import { readSupervisorStatus } from './supervisor-status.mjs';
+
+// JSON responses at least this large go gzip-compressed to a client that
+// accepts it (URLSession, fetch). Level 5 keeps a 1 MB list under ~10 ms.
+export const GZIP_MIN_BYTES = 1024;
+const GZIP_LEVEL = 5;
+
+function parseQuality(params) {
+  const qParam = params.map((p) => p.trim()).find((p) => p.startsWith('q='));
+  if (qParam === undefined) return 1;
+  const raw = qParam.slice(2).trim();
+  if (!/^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(raw)) return Number.NaN;
+  return Number(raw);
+}
+
+export function acceptsGzip(req) {
+  const header = req?.headers?.['accept-encoding'];
+  if (typeof header !== 'string' || !header.trim()) return false;
+  let explicitQ = null;
+  let wildcardQ = null;
+  for (const part of header.split(',')) {
+    const [rawName, ...params] = part.split(';');
+    const name = rawName.trim().toLowerCase();
+    if (!name) continue;
+    const q = parseQuality(params);
+    if (Number.isNaN(q)) continue;
+    if (name === 'gzip' || name === 'x-gzip') {
+      explicitQ = explicitQ === null ? q : Math.max(explicitQ, q);
+    } else if (name === '*') {
+      wildcardQ = wildcardQ === null ? q : Math.max(wildcardQ, q);
+    }
+  }
+  if (explicitQ !== null) return explicitQ > 0;
+  return wildcardQ !== null && wildcardQ > 0;
+}
+
+function mergeVaryAcceptEncoding(headers = {}) {
+  const existingKey = Object.keys(headers).find((k) => k.toLowerCase() === 'vary');
+  const existing = existingKey ? String(headers[existingKey] ?? '').trim() : '';
+  if (!existing) return { ...headers, vary: 'accept-encoding' };
+  const tokens = existing.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+  if (tokens.includes('*') || tokens.includes('accept-encoding')) return headers;
+  const merged = { ...headers };
+  if (existingKey !== 'vary') delete merged[existingKey];
+  merged.vary = `${existing}, accept-encoding`;
+  return merged;
+}
 
 export { BridgeError };
 
@@ -144,21 +191,43 @@ export function createBridge({
     // would throw inside the error path.
     if (res.writableEnded || res.destroyed) return;
     const payload = `${JSON.stringify(body)}\n`;
-    res.writeHead(status, {
+    const byteLength = Buffer.byteLength(payload);
+    const base = mergeVaryAcceptEncoding({
       'content-type': 'application/json; charset=utf-8',
-      'content-length': Buffer.byteLength(payload),
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
       'x-request-id': requestId,
       ...headers,
     });
-    res.end(payload);
+    const plain = () => {
+      if (res.writableEnded || res.destroyed) return;
+      res.writeHead(status, { ...base, 'content-length': byteLength });
+      res.end(payload);
+    };
+    if (!acceptsGzip(res.req) || byteLength < GZIP_MIN_BYTES) return plain();
+    // Off the event loop: a list or a conversation page is hundreds of KB of
+    // JSON, sent to the iPhone over cellular every few seconds.
+    gzip(payload, { level: GZIP_LEVEL }, (error, compressed) => {
+      if (error) return plain();
+      if (res.writableEnded || res.destroyed) return;
+      res.writeHead(status, {
+        ...base,
+        'content-encoding': 'gzip',
+        'content-length': compressed.length,
+      });
+      res.end(compressed);
+    });
   }
 
   function ok(res, status, data, requestId, headers = {}) {
     if (status === 304) {
       if (!res.writableEnded && !res.destroyed) {
-        res.writeHead(status, { 'cache-control': 'no-store', 'x-request-id': requestId, ...headers });
+        const responseHeaders = mergeVaryAcceptEncoding({
+          'cache-control': 'no-store',
+          'x-request-id': requestId,
+          ...headers,
+        });
+        res.writeHead(status, responseHeaders);
         res.end();
       }
       return;
