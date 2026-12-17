@@ -68,6 +68,38 @@ struct LAATodayRefreshKey: Equatable, Sendable {
     }
 }
 
+/// One phone Plan root per Plan link (`.id(planGeneration)` in the shell).
+/// A sheet dismissal is a selection too: a late read must not present it again.
+enum LAAPhoneCalendarSelection {
+    case pending
+    case resolving(LAACalendarEvent?)
+    case settled(LAACalendarEvent?)
+
+    var event: LAACalendarEvent? {
+        get {
+            switch self {
+            case .pending: nil
+            case .resolving(let event), .settled(let event): event
+            }
+        }
+        set { self = .settled(newValue) }
+    }
+
+    mutating func beginLink(cached: LAACalendarEvent?) -> Bool {
+        guard case .pending = self else { return false }
+        self = .resolving(cached)
+        return true
+    }
+
+    /// On failure keep an already visible cached detail, but only report the
+    /// error if the user is still waiting for this particular request.
+    mutating func finishLink(_ resolved: LAACalendarEvent?) -> Bool {
+        guard case .resolving(let cached) = self else { return false }
+        self = .settled(resolved ?? cached)
+        return true
+    }
+}
+
 struct LAATodayView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var scenePhase
@@ -91,7 +123,7 @@ struct LAATodayView: View {
     @State private var goalsCreateID = 0
     @State private var alignmentCreateID = 0
     @State private var dayBoundaryRevision = 0
-    @State private var selectedEvent: LAACalendarEvent?
+    @State private var phoneSelection = LAAPhoneCalendarSelection.pending
     @State private var selectedEventID: String?
     @State private var desktopLinkedEvent: LAACalendarEvent?
     @State private var phoneContainerWidth: CGFloat = 440
@@ -189,7 +221,7 @@ struct LAATodayView: View {
                 behindSettingsCard: behindSettingsCard,
                 showPairing: showPairing,
                 showNewEvent: showNewEvent,
-                hasSelectedEvent: selectedEvent != nil
+                hasSelectedEvent: phoneSelection.event != nil
             )
         )
         .background(LAAColor.background)
@@ -209,7 +241,7 @@ struct LAATodayView: View {
             .environmentObject(bridge)
             .laaSheetSize(.form)
         }
-        .laaPhoneDetail(desktop: laaDesktop, item: $selectedEvent) { event in
+        .laaPhoneDetail(desktop: laaDesktop, item: $phoneSelection.event) { event in
             LAACalendarDetail(event: event, calendars: calendar.calendars) {
                 Task { await refresh(forceEvents: true) }
             }
@@ -217,6 +249,9 @@ struct LAATodayView: View {
             .laaSheetSize(.page)
         }
         .onChange(of: linkRequest.generation, initial: true) { _, _ in
+            // Phone event links select Schedule in openLinkedEvent, once per root.
+            // Reappearing after dismissal must not reset a later section choice.
+            guard laaDesktop || initialEventID == nil else { return }
             if let routed = LAATodaySection.section(for: linkRequest.url) {
                 section = routed
                 if routed == .alignment, let cat = LAATodayAlignmentCategory.category(for: linkRequest.url) {
@@ -435,6 +470,12 @@ struct LAATodayView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .onChange(of: tabActive && section == .schedule && !showNewEvent) { _, browsing in
+            // Abandon an outstanding lookup when the user leaves or starts composing.
+            if !browsing, initialEventID != nil, case .resolving = phoneSelection {
+                phoneSelection.event = nil
+            }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if abs(phoneContainerWidth - width) > 0.5 { phoneContainerWidth = width }
         }
@@ -477,8 +518,8 @@ struct LAATodayView: View {
                         day: calendar.selectedDate,
                         events: calendar.events,
                         calendars: calendar.calendars,
-                        selectedEventID: selectedEvent?.id,
-                        onSelect: { selectedEvent = $0 }
+                        selectedEventID: phoneSelection.event?.id,
+                        onSelect: { phoneSelection.event = $0 }
                     )
                 case .week:
                     LAATodayWeekMatrixView(
@@ -492,7 +533,7 @@ struct LAATodayView: View {
                                 calendar.selectedDate = date
                             }
                         },
-                        onSelectEvent: { selectedEvent = $0 }
+                        onSelectEvent: { phoneSelection.event = $0 }
                     )
                 case .month:
                     LAATodayMonthCalendarView(
@@ -500,7 +541,7 @@ struct LAATodayView: View {
                         events: calendar.events,
                         calendars: calendar.calendars,
                         onSelectDate: { calendar.selectedDate = $0 },
-                        onSelectEvent: { selectedEvent = $0 }
+                        onSelectEvent: { phoneSelection.event = $0 }
                     )
                 case .year:
                     LAATodayYearOverviewView(
@@ -521,7 +562,7 @@ struct LAATodayView: View {
                         days: LAACalendarMode.agendaDays(events: calendar.events, now: calendar.selectedDate),
                         events: calendar.events,
                         calendars: calendar.calendars,
-                        onSelectEvent: { selectedEvent = $0 }
+                        onSelectEvent: { phoneSelection.event = $0 }
                     )
                 }
             }
@@ -564,14 +605,16 @@ struct LAATodayView: View {
 
     private func openLinkedEvent() async {
         guard let id = initialEventID, let calendarId = initialCalendarID, bridge.status == .paired else { return }
-        section = .schedule
         let matched = calendar.events.first { $0.googleID == id && $0.calendarId == calendarId }
+        let generation = linkRequest.generation
+        let revision = bridge.revision
         if laaDesktop {
+            section = .schedule
             desktopLinkedEvent = matched
             selectedEventID = matched?.id ?? id
         } else {
-            selectedEvent = matched
-            selectedEventID = matched?.id
+            guard !Task.isCancelled, phoneSelection.beginLink(cached: matched) else { return }
+            section = .schedule
         }
         do {
             let path = try LAACalendarRequest.eventPath(id: id, calendarID: calendarId)
@@ -584,12 +627,15 @@ struct LAATodayView: View {
                 }
                 selectedEventID = resolved.id
             } else {
-                selectedEvent = resolved
-                selectedEventID = resolved.id
+                guard !Task.isCancelled, generation == linkRequest.generation, revision == bridge.revision,
+                      phoneSelection.finishLink(resolved) else { return }
             }
             deepLinkError = nil
         } catch {
-            if laaDesktop, desktopLinkedEvent == nil, selectedEventID == id {
+            if !laaDesktop {
+                guard !Task.isCancelled, generation == linkRequest.generation, revision == bridge.revision,
+                      phoneSelection.finishLink(nil) else { return }
+            } else if desktopLinkedEvent == nil, selectedEventID == id {
                 selectedEventID = nil
             }
             deepLinkError = LAATodayCalendar.message(for: error)

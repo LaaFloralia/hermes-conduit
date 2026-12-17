@@ -633,6 +633,50 @@ final class LAATodayCalendarTests: XCTestCase {
         }
     }
 
+    func testPhoneEventLinkCannotReopenDismissedSheetOrReplaceManualSelection() {
+        let start = Date(timeIntervalSince1970: 1_797_000_000)
+        let cached = LAACalendarEvent(id: "one:same", title: "Cached", start: start, end: start.addingTimeInterval(60),
+                                      allDay: false, location: nil, googleID: "same", calendarId: "one")
+        let other = LAACalendarEvent(id: "two:same", title: "Other", start: start, end: start.addingTimeInterval(60),
+                                     allDay: false, location: nil, googleID: "same", calendarId: "two")
+        var dismissed = LAAPhoneCalendarSelection.pending
+        XCTAssertTrue(dismissed.beginLink(cached: cached))
+        XCTAssertEqual(dismissed.event?.id, cached.id)
+        dismissed.event = nil // SwiftUI writes nil through sheet(item:) on swipe-down.
+        XCTAssertFalse(dismissed.finishLink(cached))
+        XCTAssertNil(dismissed.event)
+        XCTAssertFalse(dismissed.beginLink(cached: cached), "Reappearing must not replay the link")
+
+        var manual = LAAPhoneCalendarSelection.pending
+        XCTAssertTrue(manual.beginLink(cached: nil))
+        manual.event = other
+        XCTAssertFalse(manual.finishLink(cached))
+        XCTAssertEqual(manual.event?.id, other.id)
+        manual.event = nil
+        XCTAssertFalse(manual.finishLink(nil), "A stale failure must not surface an error")
+    }
+
+    func testPhoneEventLinkRefreshesOnceAndPreservesCacheOnFailure() {
+        let start = Date(timeIntervalSince1970: 1_797_000_000)
+        let cached = LAACalendarEvent(id: "one:event", title: "Meeting", start: start, end: start.addingTimeInterval(60),
+                                      allDay: false, location: nil)
+        var fresh = cached
+        fresh.notes = "Updated"
+        for initial in [cached, nil] {
+            var selection = LAAPhoneCalendarSelection.pending
+            XCTAssertTrue(selection.beginLink(cached: initial))
+            XCTAssertFalse(selection.beginLink(cached: nil))
+            XCTAssertTrue(selection.finishLink(fresh))
+            XCTAssertEqual(selection.event?.notes, "Updated")
+            XCTAssertFalse(selection.finishLink(nil))
+            XCTAssertFalse(selection.beginLink(cached: initial))
+        }
+        var failed = LAAPhoneCalendarSelection.pending
+        XCTAssertTrue(failed.beginLink(cached: cached))
+        XCTAssertTrue(failed.finishLink(nil))
+        XCTAssertEqual(failed.event?.id, cached.id)
+    }
+
     func testIdenticalEventIDsInDifferentCalendarsRemainDistinctAndKeepDetail() throws {
         let source = #"{"items":[{"id":"same","calendarId":"one+team@example.com","title":"Meeting","start":"2026-11-02T01:00:00Z","end":"2026-11-02T02:00:00Z","allDay":false,"description":"Notes","etag":"version","attendees":[{"email":"guest@example.com","name":"Guest","response":"accepted"}],"attachments":[{"title":"Brief","url":"https://example.com/brief"}],"recurrence":["RRULE:FREQ=WEEKLY"]},{"id":"same","calendarId":"two@example.com","title":"Other","start":"2026-11-02T01:00:00Z","end":"2026-11-02T02:00:00Z","allDay":false}]}"#
         let decoded = try JSONDecoder().decode(LAACalendarResponse.self, from: Data(source.utf8))

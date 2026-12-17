@@ -41,6 +41,9 @@ schemes:
             - LAAStaffPlacementTests
             - LAAStaffThinkingTests
             - LAATodayTimelineScrollAnchorTests
+            - LAATodayCalendarTests/testPhoneEventLinkCannotReopenDismissedSheetOrReplaceManualSelection()
+            - LAATodayCalendarTests/testPhoneEventLinkRefreshesOnceAndPreservesCacheOnFailure()
+            - LAAWorkTests/testPhonePlanIdentitySurvivesLinksToOtherTabsBeforeAndAfterPlanNavigation()
             - LAAWorkTests/testPhoneSessionLinkDoesNotReopenOnBackOrSectionReentry()
             - LAAWorkTests/testPhoneSessionLinkRejectsStaleDelegateResultsAndResumesCancellation()
         - name: ConduitUITests
