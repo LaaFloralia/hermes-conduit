@@ -160,6 +160,18 @@ import Foundation
         case "empty": state = .empty
         case "typing": query = "検"; state = .typing
         case "results": query = "検索"; groups = Self.fixtureGroups; state = .results
+        #if os(iOS) && targetEnvironment(simulator) && !targetEnvironment(macCatalyst)
+        case "drive-file" where arguments.contains("-LAA_UI_TEST_ISOLATED_BRIDGE"):
+            query = "Sample"
+            let file = LAASearchResultItem(
+                id: "drive:fixture", domain: .driveUltra, title: "Ultra Sample.pdf", subtitle: "", snippet: "",
+                ref: nil, link: "laa://drive?account=ultra&id=ultra_doc_2&kind=file",
+                updatedAt: nil, localOnly: false, restricted: false, score: 100
+            )
+            groups = [LAASearchResultGroup(domain: .driveUltra, label: LAASearchDomain.driveUltra.displayTitle,
+                                           total: 1, items: [file])]
+            state = .results
+        #endif
         case "no-results": query = "存在しない語"; state = .noResults
         case "offline": query = "検索"; groups = Self.fixtureGroups; degradedDomains = ["drive_ultra"]; state = .offline
         case "error": query = "検索"; state = .error("fixture error")

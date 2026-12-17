@@ -152,13 +152,7 @@ struct LAAAppShell: View {
             .onChange(of: searchRouter.pendingTab, initial: true) { _, tab in
                 guard let tab else { return }
                 searchRouter.pendingTab = nil
-                if tab == .brain {
-                    LAANotesHandoff.open(LAANotesHandoff.rootURL) { showNotesUnavailable = true }
-                    appState.requestSettingsDismissal()
-                    return
-                }
-                if tab == .source, let url = URL(string: "laa://assets") { workLinkRequest.open(url) }
-                selectedTab = (tab == .source ? .studio : tab)
+                selectSearchTab(tab)
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingBrainPath, initial: true) { _, path in
@@ -191,14 +185,7 @@ struct LAAAppShell: View {
             }
             .sheet(isPresented: $searchRouter.isPresented) {
                 NavigationStack {
-                    LAAUnifiedSearchView(onSelectTab: { tab in
-                        if tab == .brain {
-                            LAANotesHandoff.open(LAANotesHandoff.rootURL) { showNotesUnavailable = true }
-                            return
-                        }
-                        if tab == .source, let url = URL(string: "laa://assets") { workLinkRequest.open(url) }
-                        selectedTab = (tab == .source ? .studio : tab)
-                    })
+                    LAAUnifiedSearchView(onSelectTab: selectSearchTab)
                 }
                 .environmentObject(appState)
                 .environmentObject(bridge)
@@ -309,6 +296,16 @@ struct LAAAppShell: View {
                 #endif
             }
             .onDisappear { appState.showSidebar = false }
+    }
+
+    private func selectSearchTab(_ tab: LAATab) {
+        if tab == .brain {
+            LAANotesHandoff.open(LAANotesHandoff.rootURL) { showNotesUnavailable = true }
+            return
+        }
+        // Search already published the exact Drive URL. Both the sheet callback
+        // and pendingTab can fire for one tap; neither should reopen the root.
+        selectedTab = tab == .source ? .studio : tab
     }
 
     @ViewBuilder

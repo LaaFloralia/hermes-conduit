@@ -9,6 +9,37 @@ import XCTest
 final class LAACloudScreensUITests: XCTestCase {
     private static let tabs = ["chats", "today", "studio", "work", "brain", "source", "usage"]
 
+    func testDriveSearchOpensMatchedFile() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["CONDUIT_UITEST"] = "1"
+        app.launchArguments += ["-CONDUIT_UITEST", "1",
+                                "-CONDUIT_UI_TEST_CONNECTED_DASHBOARD", "https://conduit-ui-test.invalid",
+                                "-CONDUIT_UI_TEST_PROFILES", "work,staging",
+                                "-LAA_UI_TEST_ISOLATED_BRIDGE", "-LAA_UI_TEST_DRIVE_NO_SPEECH",
+                                "-laa-tab", "chats", "-laa-search-fixture", "drive-file",
+                                "-laa-assets-fixture", "normal", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
+        app.launchInLab()
+        defer { app.terminate() }
+        let search = app.buttons["laa.chats.unifiedSearch"]
+        XCTAssertTrue(search.waitForExistence(timeout: 30))
+        search.tap()
+        let result = app.buttons["unifiedSearch.result.drive:fixture"]
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+
+        // Listing metadata in the isolated Drive fixture names each file by ID.
+        // The root and the search result itself never display this filename.
+        let detail = app.descendants(matching: .any)["laa.drive.detail"].firstMatch
+        XCTAssertTrue(detail.waitForExistence(timeout: 15))
+        let filename = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "ultra_doc_2")).firstMatch
+        XCTAssertTrue(filename.waitForExistence(timeout: 5))
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "drive-search-file-iphone16promax"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testTabScreens() {
         continueAfterFailure = true
         for tab in Self.tabs {

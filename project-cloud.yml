@@ -49,6 +49,7 @@ schemes:
             # Day timeline 05:00 label inside the viewport at 06:44 (Iris P2).
             - LAATodayUITests/testDayTimelineFirstHourLabelIsNotClippedAtScrollTop()
             - LAACloudScreensUITests/testTabScreens()
+            - LAACloudScreensUITests/testDriveSearchOpensMatchedFile()
             # Fixture-only iOS check of the All Staff header (selected staff name + role, switch); excluded on Catalyst.
             - LAAChatsUITests/testAllStaffHeaderDisplaysSelectedStaffNameAndRoleAndUpdatesOnSwitch()
             # Chat roster routes; laa-soap (owner, 2026-12-07) and retired laa-monet-dots (owner, 2026-12-14) stay hidden.
