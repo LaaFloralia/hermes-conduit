@@ -16,7 +16,8 @@ import { createSessionStore, SESSION_ID_PATTERN } from './sessions/store.mjs';
 import { assignSessionProject, projectSessionViews, resolveProject } from './sessions/projects.mjs';
 
 export const PROJECTS_USAGE = `laa-bridge projects assign <project name|id> <Work agent UUID|Bridge session ID> [--requirement <req_id>]
-  laa-bridge projects req add <project name|id> --title <text> [--details <text>] [--reason <text>] [--source ai|owner] [--json]
+  laa-bridge projects req add <project name|id> --title <text> [--details <text>] [--reason <text>] [--source ai|owner] [--after <req_id,...>] [--sequence-group <name>] [--sequence-order <n>] [--json]
+  laa-bridge projects req depend <project name|id> <req_id> [--after <req_id,...>|--clear-after] [--sequence-group <name>|--clear-sequence-group] [--sequence-order <n>|--clear-sequence-order] [--json]
   laa-bridge projects list|get [project] [--json]
   laa-bridge projects open [--all] [--json]  open requirements (withdrawn and completed excluded; --all adds archived projects)
   laa-bridge projects lock <project name|id> <req_id> [--reason <text>] [--json]
@@ -81,7 +82,8 @@ export async function projectsCommand(positional, flags, {
   const [command, target, sessionId, extra] = positional;
   try {
     if (flags.help) { console.log(PROJECTS_USAGE); return 0; }
-    if (extra !== undefined) throw badRequest('project_operation_invalid', PROJECTS_USAGE);
+    const isReqDepend = (command === 'req' && target === 'depend') || command === 'req-depend';
+    if (!isReqDepend && extra !== undefined) throw badRequest('project_operation_invalid', PROJECTS_USAGE);
     if (command === 'report') {
       if (sessionId !== undefined || !/^prj_[0-9a-f]{12}$/.test(target ?? '') || typeof flags['request-id'] !== 'string'
         || Object.keys(flags).some((flag) => !['request-id', 'json'].includes(flag))) throw badRequest('project_operation_invalid', PROJECTS_USAGE);
@@ -172,12 +174,36 @@ export async function projectsCommand(positional, flags, {
     if (command === 'assign' && Object.keys(flags).some((flag) => !['requirement', 'json'].includes(flag))) {
       throw badRequest('project_operation_invalid', PROJECTS_USAGE);
     }
+    const parseAfterFlag = (raw) => {
+      if (typeof raw !== 'string') throw badRequest('payload_invalid', '--after must be comma-separated requirement IDs');
+      const ids = raw.split(',').map((s) => s.trim()).filter(Boolean);
+      if (!ids.length) throw badRequest('payload_invalid', '--after requires at least one requirement ID');
+      return ids;
+    };
+    const parseSeqOrderFlag = (raw) => {
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1 || n > 1000) throw badRequest('payload_invalid', '--sequence-order must be an integer 1..1000');
+      return n;
+    };
     const isReqAdd = (command === 'req' && target === 'add') || command === 'req-add';
     if (isReqAdd) {
       const reqProject = command === 'req' ? sessionId : target;
       const reqExtra = command === 'req' ? extra : sessionId;
-      const allowed = ['title', 'details', 'reason', 'source', 'json'];
+      const allowed = ['title', 'details', 'reason', 'source', 'after', 'sequence-group', 'sequence-order', 'json'];
       if (!reqProject || reqExtra !== undefined || typeof flags.title !== 'string' || !flags.title.trim()
+        || Object.keys(flags).some((flag) => !allowed.includes(flag))) {
+        throw badRequest('project_operation_invalid', PROJECTS_USAGE);
+      }
+    }
+    if (isReqDepend) {
+      const depProject = command === 'req' ? sessionId : target;
+      const depReqId = command === 'req' ? extra : sessionId;
+      const allowed = ['after', 'clear-after', 'sequence-group', 'clear-sequence-group', 'sequence-order', 'clear-sequence-order', 'json'];
+      const hasMutation = ['after', 'clear-after', 'sequence-group', 'clear-sequence-group', 'sequence-order', 'clear-sequence-order'].some((k) => flags[k] !== undefined);
+      if (!depProject || !REQUIREMENT_ID.test(depReqId ?? '') || !hasMutation
+        || (flags.after !== undefined && flags['clear-after'])
+        || (flags['sequence-group'] !== undefined && flags['clear-sequence-group'])
+        || (flags['sequence-order'] !== undefined && flags['clear-sequence-order'])
         || Object.keys(flags).some((flag) => !allowed.includes(flag))) {
         throw badRequest('project_operation_invalid', PROJECTS_USAGE);
       }
@@ -192,6 +218,22 @@ export async function projectsCommand(positional, flags, {
           status: 'not_started',
           ...(flags.details !== undefined ? { details: flags.details } : {}),
           ...(flags.reason !== undefined ? { reason: flags.reason } : {}),
+          ...(flags.after !== undefined ? { afterRequirementIds: parseAfterFlag(flags.after) } : {}),
+          ...(flags['sequence-group'] !== undefined ? { sequenceGroup: flags['sequence-group'] } : {}),
+          ...(flags['sequence-order'] !== undefined ? { sequenceOrder: parseSeqOrderFlag(flags['sequence-order']) } : {}),
+        },
+      }
+      : isReqDepend ? {
+        op: 'req_depend_cli',
+        project: command === 'req' ? sessionId : target,
+        requirementId: command === 'req' ? extra : sessionId,
+        body: {
+          ...(flags.after !== undefined ? { afterRequirementIds: parseAfterFlag(flags.after) } : {}),
+          ...(flags['clear-after'] === true ? { afterRequirementIds: [] } : {}),
+          ...(flags['sequence-group'] !== undefined ? { sequenceGroup: flags['sequence-group'] } : {}),
+          ...(flags['clear-sequence-group'] === true ? { sequenceGroup: null } : {}),
+          ...(flags['sequence-order'] !== undefined ? { sequenceOrder: parseSeqOrderFlag(flags['sequence-order']) } : {}),
+          ...(flags['clear-sequence-order'] === true ? { sequenceOrder: null } : {}),
         },
       }
       : command === 'assign' ? {
@@ -253,6 +295,32 @@ export async function projectsCommand(positional, flags, {
             projectId: res.data?.id ?? null,
             etag: res.data?.etag ?? null,
             requirement: added ?? null,
+          },
+        };
+        break;
+      }
+      case 'req_depend_cli': {
+        let res;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const project = resolve();
+          request.etag = `"${project.version}"`;
+          try {
+            res = handle('PATCH', `/v1/projects/${project.id}/requirements/${request.requirementId}`, request.body);
+            break;
+          } catch (err) {
+            if (err?.status === 412 && attempt === 0) continue;
+            throw err;
+          }
+        }
+        const updatedReq = Array.isArray(res?.data?.requirements)
+          ? res.data.requirements.find((r) => r.id === request.requirementId) ?? null
+          : null;
+        result = {
+          status: res.status,
+          data: {
+            projectId: res.data?.id ?? null,
+            etag: res.data?.etag ?? null,
+            requirement: updatedReq,
           },
         };
         break;

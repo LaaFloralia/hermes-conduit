@@ -12,6 +12,8 @@ const STATES = new Set(['not_started', 'in_progress', 'awaiting_decision', 'comp
 const SOURCES = new Set(['owner', 'ai']);
 const VERIFY_FIELDS = ['verifiedBy', 'note', 'evidence', 'requestId', 'deliverables', 'recurrence', 'surfaceProof', 'defectLoop'];
 const DOTS_FIELDS = ['dotsUsage'];
+export const SEQUENCE_FIELDS = ['afterRequirementIds', 'sequenceGroup', 'sequenceOrder'];
+const MAX_PREREQUISITES = 12;
 // Written by the requirement flow (Monet's verdicts and the Bridge pipeline) only: an
 // implementation session must not be able to rewrite what it will be checked against.
 const DESIGN_FIELDS = ['acceptance', 'design', 'flowId'];
@@ -419,21 +421,194 @@ export function isOpenRequirement(item) {
   return Boolean(item) && typeof item === 'object' && !item.withdrawnAt && item.status !== 'completed';
 }
 
+export function isRequirementVerifiedComplete(item) {
+  if (!item || typeof item !== 'object' || item.withdrawnAt || item.status !== 'completed') return false;
+  if (!item.verifiedAt || !isRecordedVerifier(item.verifiedBy)) return false;
+  if (Array.isArray(item.acceptance) && item.acceptance.some((a) => a && a.status !== 'passed')) return false;
+  return true;
+}
+
+function parseAfterRequirementIds(raw, { selfId = null } = {}) {
+  if (raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_PREREQUISITES) {
+    throw badRequest('payload_invalid', `afterRequirementIds must be an array of at most ${MAX_PREREQUISITES} requirement IDs`);
+  }
+  const seen = new Set();
+  const out = [];
+  for (const id of raw) {
+    if (typeof id !== 'string' || !REQUIREMENT_ID.test(id)) {
+      throw badRequest('payload_invalid', 'each afterRequirementIds entry must be a valid requirement ID (req_...)');
+    }
+    if (selfId && id === selfId) {
+      throw new BridgeError(400, 'requirement_dependency_cycle', `requirement ${selfId} cannot depend on itself`);
+    }
+    if (seen.has(id)) {
+      throw badRequest('payload_invalid', 'afterRequirementIds must not contain duplicates');
+    }
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+function parseSequenceGroup(raw) {
+  if (raw === null) return null;
+  if (!oneLine(raw, 64)) {
+    throw badRequest('payload_invalid', 'sequenceGroup must be null or a single-line string up to 64 characters');
+  }
+  return raw.trim();
+}
+
+function parseSequenceOrder(raw) {
+  if (raw === null) return null;
+  if (!Number.isInteger(raw) || raw < 1 || raw > 1000) {
+    throw badRequest('payload_invalid', 'sequenceOrder must be null or an integer between 1 and 1000');
+  }
+  return raw;
+}
+
+function assertNoDependencyCycle(activeRequirements, targetId, nextDeps) {
+  if (!targetId || !Array.isArray(nextDeps) || !nextDeps.length) return;
+  const graph = new Map();
+  for (const req of activeRequirements ?? []) {
+    if (!req || !req.id || req.withdrawnAt) continue;
+    graph.set(req.id, req.id === targetId ? nextDeps : (Array.isArray(req.afterRequirementIds) ? req.afterRequirementIds : []));
+  }
+  graph.set(targetId, nextDeps);
+  const visiting = new Set();
+  const stack = [...nextDeps];
+  while (stack.length) {
+    const cur = stack.pop();
+    if (cur === targetId) {
+      throw new BridgeError(409, 'requirement_dependency_cycle', `dependency cycle detected involving ${targetId}`);
+    }
+    if (visiting.has(cur)) continue;
+    visiting.add(cur);
+    const deps = graph.get(cur);
+    if (Array.isArray(deps)) {
+      for (const dep of deps) stack.push(dep);
+    }
+  }
+}
+
+function applySequenceFields(next, body, { selfId = null, activeRequirements = [] } = {}) {
+  if (body.afterRequirementIds !== undefined) {
+    const parsed = parseAfterRequirementIds(body.afterRequirementIds, { selfId });
+    if (selfId) assertNoDependencyCycle(activeRequirements, selfId, parsed);
+    next.afterRequirementIds = parsed;
+  }
+  if (body.sequenceGroup !== undefined) {
+    next.sequenceGroup = parseSequenceGroup(body.sequenceGroup);
+  }
+  if (body.sequenceOrder !== undefined) {
+    next.sequenceOrder = parseSequenceOrder(body.sequenceOrder);
+  }
+}
+
+function indexActiveRequirements(allProjects) {
+  const byId = new Map();
+  const byGroup = new Map();
+  for (const proj of allProjects ?? []) {
+    if (!proj || proj.archivedAt) continue;
+    for (const req of projectRequirementsRaw(proj)) {
+      if (req.withdrawnAt || !req.id) continue;
+      byId.set(req.id, { projectId: proj.id, requirement: req });
+      if (typeof req.sequenceGroup === 'string' && req.sequenceGroup.trim()) {
+        const key = req.sequenceGroup.trim();
+        let list = byGroup.get(key);
+        if (!list) { list = []; byGroup.set(key, list); }
+        list.push(req);
+      }
+    }
+  }
+  return { byId, byGroup };
+}
+
+export function sequenceStateFor(item, allProjects = [], index = null) {
+  if (!item || typeof item !== 'object') return null;
+  const deps = Array.isArray(item.afterRequirementIds) ? item.afterRequirementIds.filter((id) => typeof id === 'string' && REQUIREMENT_ID.test(id)) : [];
+  const group = typeof item.sequenceGroup === 'string' && item.sequenceGroup.trim() ? item.sequenceGroup.trim() : null;
+  const order = Number.isInteger(item.sequenceOrder) ? item.sequenceOrder : null;
+  if (!deps.length && !group) return null;
+  const resolved = index ?? indexActiveRequirements(allProjects);
+  const satisfiedBy = [];
+  const blockedBy = [];
+  for (const depId of deps) {
+    const entry = resolved.byId.get(depId);
+    if (entry && isRequirementVerifiedComplete(entry.requirement)) satisfiedBy.push(depId);
+    else blockedBy.push(depId);
+  }
+  const activeGroupSiblings = [];
+  if (group) {
+    for (const sib of resolved.byGroup.get(group) ?? []) {
+      if (sib.id === item.id || sib.withdrawnAt || sib.status === 'completed') continue;
+      if (sib.status === 'in_progress' || sib.status === 'awaiting_decision' || (Array.isArray(sib.sessionIds) && sib.sessionIds.length > 0)) {
+        activeGroupSiblings.push(sib.id);
+      }
+    }
+  }
+  const ready = item.status === 'not_started' && !item.withdrawnAt && blockedBy.length === 0 && activeGroupSiblings.length === 0;
+  let label;
+  if (item.status === 'completed') label = '完了済み';
+  else if (item.status === 'in_progress') label = '順次実行中';
+  else if (item.status === 'awaiting_decision') label = '判断待ち';
+  else if (blockedBy.length > 0) label = `Veritas検収待ち（前提${blockedBy.length}件）`;
+  else if (activeGroupSiblings.length > 0) label = `順番待機中（同グループ実行中${activeGroupSiblings.length}件）`;
+  else label = '前提検収済み・実行可能';
+  return {
+    group,
+    order,
+    afterRequirementIds: deps,
+    blockedBy,
+    satisfiedBy,
+    activeGroupSiblings,
+    ready,
+    trigger: 'veritas_verified',
+    label,
+  };
+}
+
+export function summarizeSequenceStates(requirements, allProjects = []) {
+  const index = indexActiveRequirements(allProjects);
+  let queued = 0;
+  let waitingPrereq = 0;
+  let ready = 0;
+  const groups = new Set();
+  for (const item of requirements ?? []) {
+    if (!isOpenRequirement(item)) continue;
+    const state = sequenceStateFor(item, allProjects, index);
+    if (!state) continue;
+    if (state.group) groups.add(state.group);
+    if (item.status === 'not_started') {
+      queued += 1;
+      if (state.ready) ready += 1;
+      else waitingPrereq += 1;
+    }
+  }
+  return { queued, waitingPrereq, ready, groups: [...groups].sort() };
+}
+
 // Open requirements across projects (archived projects excluded unless asked), plus how
 // many non-completed rows were left out as withdrawn, so a raw count can be reconciled.
 export function openRequirementsSummary(projects, { includeArchived = false } = {}) {
   const items = [];
   const byStatus = {};
   let withdrawnExcluded = 0;
+  const seqIndex = indexActiveRequirements(projects);
   for (const project of projects ?? []) {
     if (!project || (project.archivedAt && !includeArchived)) continue;
     for (const item of projectRequirementsRaw(project)) {
       if (item.status === 'completed') continue;
       if (item.withdrawnAt) { withdrawnExcluded += 1; continue; }
       byStatus[item.status] = (byStatus[item.status] ?? 0) + 1;
+      const sequenceState = sequenceStateFor(item, projects, seqIndex);
       items.push({ projectId: project.id, projectName: project.name ?? null, id: item.id, title: item.title ?? '', status: item.status,
         sessionIds: item.sessionIds ?? [], flowId: item.flowId ?? null, updatedAt: item.updatedAt ?? null,
-        dotsStatus: dotsStatusOf(item), dotsUsage: normalizeDotsUsage(item) });
+        dotsStatus: dotsStatusOf(item), dotsUsage: normalizeDotsUsage(item),
+        ...(Array.isArray(item.afterRequirementIds) && item.afterRequirementIds.length ? { afterRequirementIds: item.afterRequirementIds } : {}),
+        ...(item.sequenceGroup ? { sequenceGroup: item.sequenceGroup } : {}),
+        ...(Number.isInteger(item.sequenceOrder) ? { sequenceOrder: item.sequenceOrder } : {}),
+        ...(sequenceState ? { sequenceState } : {}) });
     }
   }
   return { open: items.length, byStatus, byDotsStatus: summarizeDotsStatuses(items.map((r) => r.dotsStatus)), withdrawnExcluded, items };
@@ -491,7 +666,7 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     return changed;
   }
   if (action === 'add') {
-    fields(body, ['title', 'details', 'source', 'status', 'sessionIds', 'reason', ...VERIFY_FIELDS, ...DESIGN_FIELDS, ...APPROVAL_FIELDS, ...DOTS_FIELDS]);
+    fields(body, ['title', 'details', 'source', 'status', 'sessionIds', 'reason', ...VERIFY_FIELDS, ...DESIGN_FIELDS, ...APPROVAL_FIELDS, ...DOTS_FIELDS, ...SEQUENCE_FIELDS]);
     if (!SOURCES.has(body.source)) throw badRequest('payload_invalid', 'source must be owner or ai');
     const nextStatus = body.status === undefined ? 'not_started' : status(body.status);
     if (nextStatus !== 'completed' && active.filter(isOpenRequirement).length >= MAX_OPEN_REQUIREMENTS) {
@@ -501,6 +676,7 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     verification(next, body, iso, author);
     designFields(next, body, author);
     approvalFields(null, next, body, iso, author);
+    applySequenceFields(next, body, { activeRequirements: active });
     if (body.dotsUsage !== undefined) next.dotsUsage = parseDotsUsage(body.dotsUsage, iso, null);
     assertAcceptancePassed(next.acceptance, body.status, author, next.flowId ?? null);
     if (author === 'agent' && body.reason !== undefined) assertOwnerSurface(body.reason, 'reason');
@@ -582,10 +758,11 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
       if (reason !== undefined) next.approvalReason = reason;
     }
   } else {
-    fields(body, ['title', 'details', 'status', 'sessionIds', ...VERIFY_FIELDS, ...DESIGN_FIELDS, ...APPROVAL_FIELDS, ...DOTS_FIELDS]);
+    fields(body, ['title', 'details', 'status', 'sessionIds', ...VERIFY_FIELDS, ...DESIGN_FIELDS, ...APPROVAL_FIELDS, ...DOTS_FIELDS, ...SEQUENCE_FIELDS]);
     verification(next, body, iso, author);
     designFields(next, body, author);
     approvalFields(item, next, body, iso, author);
+    applySequenceFields(next, body, { selfId: item.id, activeRequirements: active });
     if (body.dotsUsage !== undefined) next.dotsUsage = parseDotsUsage(body.dotsUsage, iso, item.dotsUsage ?? null);
     assertAcceptancePassed(next.acceptance ?? item.acceptance, body.status, author, next.flowId ?? item.flowId ?? null);
     // Replaying the same verified transition must not re-date the evidence.
