@@ -817,6 +817,7 @@ enum LAAChatRuntimeCopy {
         case .contextOverflow: return "会話がモデルの上限を超えました。"
         case .toolFailed: return "操作を完了できませんでした。"
         case .runtimeUnavailable: return "接続できませんでした。"
+        case .replyWithheld: return "安全確認のため、応答の表示を控えました。"
         case .rejected: return "現在の状態では受け付けられません。"
         case .internal: return "処理を完了できませんでした。実行済みの操作がないか確認してください。"
         }

@@ -86,5 +86,124 @@ final class LAAFailedTurnCopyTests: XCTestCase {
             return XCTFail("Expected the interruption")
         }
     }
+
+    func testOwnerReplyWithheldMapsAndRendersConsistentNotice() {
+        let expectedNotice = "安全確認のため、応答の表示を控えました。"
+        XCTAssertEqual(ChatRuntimeFailure(.replyWithheld).localizedDescription, expectedNotice)
+        XCTAssertEqual(LAAChatRuntimeCopy.failureNotice(.init(.replyWithheld)), expectedNotice)
+        XCTAssertNotEqual(expectedNotice, ChatRuntimeFailure(.internal).localizedDescription)
+        XCTAssertFalse(expectedNotice.contains("owner_reply_withheld"))
+
+        // Direct, nested error_surface, and case-insensitive mappings all resolve to .replyWithheld.
+        let directPayloads: [[String: Any]] = [
+            ["code": "owner_reply_withheld"],
+            ["code": "OWNER_REPLY_WITHHELD"],
+            ["failure_reason": "owner_reply_withheld"],
+            ["failure_class": "owner_reply_withheld"],
+            ["code": "reply_withheld"],
+            ["error": ["code": "owner_reply_withheld"]],
+            ["status": "error", "error_surface": ["layer": "runtime", "code": "owner_reply_withheld", "retryable": false]],
+        ]
+        for raw in directPayloads {
+            let payload = AnyCodable.from(raw).objectValue ?? [:]
+            XCTAssertEqual(HermesChatFailure.failure(payload).code, .replyWithheld, "Expected .replyWithheld for \(raw)")
+        }
+
+        // Live message.complete frame emitted by Hermes tui_gateway.
+        func parse(_ payload: [String: Any]) -> StreamEvent? {
+            StreamEventParser.parse(params: AnyCodable.from(["type": "message.complete", "session_id": "fixture", "payload": payload]))
+        }
+        guard case .messageError(_, let bareLive) = parse([
+            "status": "error",
+            "recoverable": false,
+            "error_surface": ["layer": "runtime", "code": "owner_reply_withheld", "retryable": false]
+        ]) else {
+            return XCTFail("Expected live owner_reply_withheld error")
+        }
+        XCTAssertEqual(bareLive, expectedNotice)
+
+        let safeReason = "条件が未確定のため返答を保留しました。"
+        guard case .messageError(_, let reasonedLive) = parse([
+            "status": "error",
+            "text": safeReason,
+            "error": safeReason,
+            "recoverable": false,
+            "error_surface": ["layer": "runtime", "code": "owner_reply_withheld", "retryable": false]
+        ]) else {
+            return XCTFail("Expected live owner_reply_withheld error with safe reason")
+        }
+        XCTAssertEqual(reasonedLive, expectedNotice + "\n理由：" + safeReason)
+
+        // Persisted failed_turn rows (both object and JSON-string display_metadata).
+        let jsonMetadata = #"{"error":"Withheld.","error_surface":{"layer":"runtime","code":"owner_reply_withheld","retryable":false}}"#
+        let rows: [[String: Any]] = [
+            [
+                "role": "assistant",
+                "content": "Withheld.",
+                "display_kind": "failed_turn",
+                "finish_reason": "error",
+                "display_metadata": [
+                    "error": "Withheld.",
+                    "error_surface": ["layer": "runtime", "code": "owner_reply_withheld", "retryable": false]
+                ]
+            ],
+            [
+                "role": "assistant",
+                "content": "Withheld.",
+                "display_kind": "failed_turn",
+                "finish_reason": "error",
+                "display_metadata": jsonMetadata
+            ]
+        ]
+        XCTAssertEqual(MessageNormalizer.normalizeMessages(rows.map(AnyCodable.from)).map(\.content),
+                       [expectedNotice, expectedNotice])
+    }
+
+    func testExistingFailureCodeMappingsRemainIntact() {
+        let stringCases: [([String: Any], ChatRuntimeFailure.Code)] = [
+            (["code": "rate_limit"], .quotaExhausted),
+            (["code": "rate_limited"], .quotaExhausted),
+            (["code": "insufficient_quota"], .quotaExhausted),
+            (["quota_exhausted": true], .quotaExhausted),
+            (["code": "model_not_found"], .modelUnavailable),
+            (["code": "unsupported_model"], .modelUnavailable),
+            (["code": "cancelled"], .interrupted),
+            (["code": "keyboardinterrupt"], .interrupted),
+            (["code": "request_timeout"], .timeout),
+            (["code": "deadline_exceeded"], .timeout),
+            (["code": "context_length_exceeded"], .contextOverflow),
+            (["code": "prompt_too_long"], .contextOverflow),
+            (["code": "tool_error"], .toolFailed),
+            (["code": "tool_execution_failed"], .toolFailed),
+            (["code": "connection_error"], .runtimeUnavailable),
+            (["code": "service_unavailable"], .runtimeUnavailable),
+            (["code": "overloaded"], .runtimeUnavailable),
+            (["code": "busy"], .rejected),
+            (["code": "steer_rejected"], .rejected),
+            (["code": "invalid_params"], .rejected),
+            (["status": "error", "error_surface": ["layer": "provider", "code": "unknown", "retryable": true]], .internal),
+            (["code": "unrecognized_code"], .internal),
+        ]
+        for (raw, expected) in stringCases {
+            let payload = AnyCodable.from(raw).objectValue ?? [:]
+            XCTAssertEqual(HermesChatFailure.failure(payload).code, expected, "Mismatch for \(raw)")
+        }
+
+        let numberCases: [(Int, ChatRuntimeFailure.Code)] = [
+            (402, .quotaExhausted),
+            (429, .quotaExhausted),
+            (408, .timeout),
+            (504, .timeout),
+            (-32602, .rejected),
+            (4009, .rejected),
+            (502, .runtimeUnavailable),
+            (503, .runtimeUnavailable),
+            (500, .internal),
+        ]
+        for (number, expected) in numberCases {
+            let payload = AnyCodable.from(["code": number]).objectValue ?? [:]
+            XCTAssertEqual(HermesChatFailure.failure(payload).code, expected, "Mismatch for code \(number)")
+        }
+    }
 }
 #endif

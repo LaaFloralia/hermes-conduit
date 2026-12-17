@@ -66,7 +66,13 @@ enum HermesChatFailure {
     }
 
     static func failure(_ payload: [String: AnyCodable], fallback: ChatRuntimeFailure.Code = .internal) -> ChatRuntimeFailure {
-        let nested = ["error", "data", "billing", "quota"].compactMap { payload[$0]?.objectValue }
+        var nested = ["error", "error_surface", "data", "billing", "quota"].compactMap { payload[$0]?.objectValue }
+        if let displayMetadata = decodeObject(payload["display_metadata"]) {
+            nested.append(displayMetadata)
+            if let surface = displayMetadata["error_surface"]?.objectValue {
+                nested.append(surface)
+            }
+        }
         let fields = [payload] + nested
         let retryAt = fields.lazy.compactMap {
             parseDate($0["retry_at"] ?? $0["retry_at_ms"] ?? $0["reset_at"] ?? $0["resets_at"])
@@ -134,6 +140,18 @@ enum HermesChatFailure {
         return formatter.date(from: raw)
     }
 
+    private static func decodeObject(_ value: AnyCodable?) -> [String: AnyCodable]? {
+        guard let value else { return nil }
+        if let object = value.objectValue { return object }
+        guard let text = value.stringValue,
+              let data = text.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data),
+              let object = parsed as? [String: Any] else {
+            return nil
+        }
+        return object.mapValues { AnyCodable.from($0) }
+    }
+
     private enum CodeMap {
         static func string(_ raw: String) -> ChatRuntimeFailure.Code? {
             if let code = ChatRuntimeFailure.Code(rawValue: raw) { return code }
@@ -145,6 +163,7 @@ enum HermesChatFailure {
             case "context_length_exceeded", "context_window_exceeded", "prompt_too_long", "context_overflow_error": return .contextOverflow
             case "tool_error", "tool_execution_failed": return .toolFailed
             case "connection_error", "service_unavailable", "session_not_found", "provider_unavailable", "overloaded": return .runtimeUnavailable
+            case "owner_reply_withheld": return .replyWithheld
             case "busy", "session_busy", "session_not_owned", "steer_rejected", "invalid_params": return .rejected
             default: return nil
             }

@@ -142,7 +142,7 @@ struct ChatRuntimeFailure: Error, LocalizedError, Equatable, Sendable {
     enum Code: String, Sendable {
         case quotaExhausted = "quota_exhausted", modelUnavailable = "model_unavailable", interrupted, timeout
         case contextOverflow = "context_overflow", toolFailed = "tool_failed", runtimeUnavailable = "runtime_unavailable"
-        case rejected, `internal`
+        case replyWithheld = "reply_withheld", rejected, `internal`
     }
     let code: Code
     let retryAt: Date?
