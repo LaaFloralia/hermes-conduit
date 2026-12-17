@@ -461,6 +461,47 @@ enum LAAConditionalRead<Value> {
         guard id.range(of: "^[A-Za-z0-9_-]{1,200}$", options: .regularExpression) != nil else { return nil }
         return id
     }
+    enum DesktopSessionLink: Equatable {
+        case ignored, notFound, unavailable
+        /// A direct ID can open immediately, before its archive status is known.
+        case open(String, archived: Bool?)
+    }
+
+    /// The desktop section can disappear mid-lookup, or mount before pairing
+    /// finishes. Leave the link pending in both cases, but never let an old
+    /// lookup claim a newer tap (including a second tap on the same URL).
+    func resolveDesktopSessionLink(
+        generation expected: UInt64,
+        bridge: LAABridgeSession,
+        sessions: [LAAWorkSession],
+        lookup: @MainActor () async throws -> [LAAWorkSession]
+    ) async -> DesktopSessionLink {
+        let consumer = "work.desktop.sessions"
+        guard !Task.isCancelled, generation == expected, handled[consumer] != expected,
+              let target = sessionTarget else { return .ignored }
+        let revision = bridge.revision
+        let result: DesktopSessionLink
+        if let known = LAAWorkDesktopList.matchingSession(for: target, in: sessions) {
+            result = .open(known.id, archived: known.isArchived)
+        } else if let sessionID {
+            result = .open(sessionID, archived: nil)
+        } else {
+            guard bridge.status == .paired else { return .ignored }
+            do {
+                let rows = try await lookup()
+                let match = LAAWorkDesktopList.matchingSession(for: target, in: rows)
+                result = match.map { .open($0.id, archived: $0.isArchived) } ?? .notFound
+            } catch is CancellationError {
+                return .ignored
+            } catch {
+                result = .unavailable
+            }
+        }
+        guard !Task.isCancelled, generation == expected, bridge.revision == revision,
+              claim(consumer) != nil else { return .ignored }
+        return result
+    }
+
     enum PhoneSessionLink: Equatable {
         case ignored, open(String), notFound, unavailable
     }

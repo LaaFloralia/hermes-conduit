@@ -567,7 +567,9 @@ struct LAAWorkDesktopSessionsView: View {
             }
         }
         #endif
-        .task(id: linkRequest.generation) { await openLinkedSession() }
+        .task(id: "\(linkRequest.generation)|\(bridge.revision)") { [generation = linkRequest.generation] in
+            await openLinkedSession(generation: generation)
+        }
         // Edit is a modal form; opening a session stays in the pane beside the list.
         .sheet(item: $editingProject, onDismiss: { reloadID += 1 }) { project in
             LAAWorkProjectEditor(project: project, canEditInstructions: true, drafts: drafts)
@@ -807,41 +809,29 @@ struct LAAWorkDesktopSessionsView: View {
         scrollTargetID = id
     }
 
-    @MainActor private func openLinkedSession() async {
-        guard let target = linkRequest.sessionTarget,
-              linkRequest.claim("work.desktop.sessions") != nil else { return }
-        if let known = LAAWorkDesktopList.matchingSession(for: target, in: sessions) {
-            openResolvedSession(known.id, archived: known.isArchived)
-            return
-        }
-        if let id = linkRequest.sessionID {
-            openResolvedSession(id, archived: showArchived)
-            guard bridge.status == .paired else { return }
-            if let row: LAAWorkSession = try? await bridge.read("/v1/sessions/\(id)"), !Task.isCancelled {
-                if row.isArchived != showArchived {
-                    showArchived = row.isArchived
-                }
-                scrollTargetID = row.id
-            }
-            return
-        }
-        guard bridge.status == .paired else { return }
-        do {
-            let rows: [LAAWorkSession] = try await LAAWorkPaging.all(
+    @MainActor private func openLinkedSession(generation: UInt64) async {
+        let result = await linkRequest.resolveDesktopSessionLink(
+            generation: generation, bridge: bridge, sessions: sessions
+        ) {
+            try await LAAWorkPaging.all(
                 bridge, "/v1/sessions", query: [URLQueryItem(name: "scope", value: "all")]
             )
-            guard !Task.isCancelled else { return }
-            guard let row = LAAWorkDesktopList.matchingSession(for: target, in: rows) else {
-                failure = "リンク先の会話を確認できません。"
-                return
-            }
-            openResolvedSession(row.id, archived: row.isArchived)
-        } catch is CancellationError {
-            return
-        } catch {
-            if !Task.isCancelled {
-                failure = "リンク先の会話を読み取れません。再接続して確認してください。"
-            }
+        }
+        switch result {
+        case .ignored: return
+        case .notFound: failure = "リンク先の会話を確認できません。"
+        case .unavailable: failure = "リンク先の会話を読み取れません。再接続して確認してください。"
+        case .open(let id, let archived):
+            let initialFilter = showArchived
+            openResolvedSession(id, archived: archived ?? initialFilter)
+            // A late metadata response must not move a different pane or
+            // undo a manual archive filter change after the link opened.
+            guard archived == nil, bridge.status == .paired,
+                  let row: LAAWorkSession = try? await bridge.read("/v1/sessions/\(id)"),
+                  !Task.isCancelled, linkRequest.generation == generation,
+                  selectedID == id, row.id == id, showArchived == initialFilter else { return }
+            if row.isArchived != showArchived { showArchived = row.isArchived }
+            scrollTargetID = row.id
         }
     }
 

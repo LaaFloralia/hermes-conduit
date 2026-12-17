@@ -9,6 +9,7 @@ final class LAAWorkDesktopTests: XCTestCase {
         name: String? = nil,
         projectId: String? = nil,
         parentId: String? = nil,
+        delegateSessionId: String? = nil,
         phase: String = "idle",
         updatedAt: String = "2026-11-29T00:00:00Z",
         favorite: Bool = false,
@@ -31,11 +32,82 @@ final class LAAWorkDesktopTests: XCTestCase {
             "favorite": favorite,
             "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"]
         ]
+        if let delegateSessionId { json["delegateSessionId"] = delegateSessionId }
         if let projectId { json["projectId"] = projectId }
         if let archivedAt { json["archivedAt"] = archivedAt }
         if let pendingCount { json["pending"] = ["count": pendingCount] }
         return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
     }
+
+    #if DEBUG && targetEnvironment(macCatalyst)
+    @MainActor
+    func testDesktopLinkSurvivesPairingAndCancelledLookupThenOpensArchivedPaneOnce() async throws {
+        let route = LAAWorkLinkRequest()
+        XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://work/sessions/delegate-1"))))
+        let generation = route.generation
+        let row = try decodeSession("ses_0123456789abcdef", delegateSessionId: "delegate-1",
+                                    archivedAt: "2026-12-12T10:00:00Z")
+        let unpaired = LAABridgeSession(statusForTesting: .unpaired)
+        let paired = LAABridgeSession(statusForTesting: .paired)
+        let waiting = await route.resolveDesktopSessionLink(generation: generation, bridge: unpaired, sessions: []) {
+            XCTFail("No list read before pairing"); return []
+        }
+        XCTAssertEqual(waiting, .ignored)
+        let cancelled = await route.resolveDesktopSessionLink(generation: generation, bridge: paired, sessions: []) {
+            throw CancellationError()
+        }
+        XCTAssertEqual(cancelled, .ignored)
+        let resumed = await route.resolveDesktopSessionLink(generation: generation, bridge: paired, sessions: []) { [row] }
+        XCTAssertEqual(resumed, .open(row.id, archived: true))
+        let replay = await route.resolveDesktopSessionLink(generation: generation, bridge: paired, sessions: []) {
+            XCTFail("Rebuilding the section must not fetch a consumed link"); return []
+        }
+        XCTAssertEqual(replay, .ignored)
+    }
+
+    @MainActor
+    func testDesktopLinkRejectsSupersededLookupAndKeepsNewTapPending() async throws {
+        let route = LAAWorkLinkRequest()
+        let bridge = LAABridgeSession(statusForTesting: .paired)
+        let url = try XCTUnwrap(URL(string: "hortensia://work/sessions/delegate-2"))
+        let row = try decodeSession("ses_0123456789abcdef", delegateSessionId: "delegate-2")
+        XCTAssertTrue(route.open(url))
+        let first = route.generation
+        let stale = await route.resolveDesktopSessionLink(generation: first, bridge: bridge, sessions: []) {
+            XCTAssertTrue(route.open(url))
+            return [row]
+        }
+        XCTAssertEqual(stale, .ignored)
+        let cached = await route.resolveDesktopSessionLink(generation: route.generation, bridge: bridge, sessions: [row]) {
+            XCTFail("A known delegate needs no list read"); return []
+        }
+        XCTAssertEqual(cached, .open(row.id, archived: false))
+        XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://work/sessions/\(row.id)"))))
+        let direct = await route.resolveDesktopSessionLink(generation: route.generation, bridge: bridge, sessions: []) {
+            XCTFail("A direct ID must not wait for the list"); return []
+        }
+        XCTAssertEqual(direct, .open(row.id, archived: nil))
+    }
+
+    @MainActor
+    func testDesktopLinkIgnoresResultWhenTaskCancelledEvenIfReadSucceeds() async throws {
+        let route = LAAWorkLinkRequest()
+        let bridge = LAABridgeSession(statusForTesting: .paired)
+        XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://work/sessions/missing"))))
+        let task = Task { @MainActor in
+            await route.resolveDesktopSessionLink(generation: route.generation, bridge: bridge, sessions: []) {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return []
+            }
+        }
+        let stale = await task.value
+        XCTAssertEqual(stale, .ignored)
+        let missing = await route.resolveDesktopSessionLink(generation: route.generation, bridge: bridge, sessions: []) { [] }
+        XCTAssertEqual(missing, .notFound)
+        let replay = await route.resolveDesktopSessionLink(generation: route.generation, bridge: bridge, sessions: []) { [] }
+        XCTAssertEqual(replay, .ignored)
+    }
+    #endif
 
     func testKeyboardSelectionStopsAtBothEnds() {
         XCTAssertEqual(LAAWorkDesktopList.next(current: nil, count: 3, delta: 1), 0)
