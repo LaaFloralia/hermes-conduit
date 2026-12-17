@@ -1010,12 +1010,23 @@ struct ChatView: View {
                 noteRecentHistoryLayout(value.scope)
 #endif
             }
+#if LAA_BUILD && targetEnvironment(macCatalyst)
+            .backgroundPreferenceValue(ChatScrollRowFramesPreferenceKey.self) { frames in
+                ChatRowFrameRelay(frames: frames, deliver: scrollEngine.rowFramesChanged)
+                    .id(activeScrollSessionKey)
+            }
+            .backgroundPreferenceValue(ChatScrollLiveRowFramesPreferenceKey.self) { frames in
+                ChatRowFrameRelay(frames: frames, deliver: scrollEngine.liveRowFramesChanged)
+                    .id(activeScrollSessionKey)
+            }
+#else
             .onPreferenceChange(ChatScrollRowFramesPreferenceKey.self) { frames in
                 scrollEngine.rowFramesChanged(frames)
             }
             .onPreferenceChange(ChatScrollLiveRowFramesPreferenceKey.self) { frames in
                 scrollEngine.liveRowFramesChanged(frames)
             }
+#endif
             .onChange(of: scenePhase) { _, phase in
                 // In the background iOS still lays this view out for
                 // app-switcher snapshots, and a backgrounded app gets little
@@ -1593,6 +1604,49 @@ private struct ChatRenderedScrollContentPreferenceKey: PreferenceKey {
         value = nextValue() ?? value
     }
 }
+
+#if LAA_BUILD && targetEnvironment(macCatalyst)
+/// Catalyst may lay out the lazy stack several times per frame. Binding the
+/// preferences (even via task(id:)) feeds intermediate geometry back into
+/// SwiftUI. Keep only the latest snapshot, including empty ones, until layout
+/// returns. Each session and row kind owns its own non-interactive relay.
+private struct ChatRowFrameRelay: UIViewRepresentable {
+    typealias Frames = [String: ChatScrollRowFrame]
+    let frames: Frames
+    let deliver: @MainActor (Frames) -> Void
+
+    final class RelayView: UIView {
+        var pending: Frames?
+        var delivered: Frames?
+    }
+
+    func makeUIView(context: Context) -> RelayView {
+        let view = RelayView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: RelayView, context: Context) {
+        if view.pending != nil {
+            view.pending = frames
+            return
+        }
+        guard view.delivered != frames else { return }
+        view.pending = frames
+        DispatchQueue.main.async { [weak view, deliver] in
+            guard let view, let latest = view.pending else { return }
+            view.pending = nil
+            guard latest != view.delivered else { return }
+            view.delivered = latest
+            deliver(latest)
+        }
+    }
+
+    static func dismantleUIView(_ view: RelayView, coordinator: ()) {
+        view.pending = nil
+    }
+}
+#endif
 
 /// Frames of the message rows SwiftUI has laid out, keyed by message id.
 private struct ChatScrollRowFramesPreferenceKey: PreferenceKey {
