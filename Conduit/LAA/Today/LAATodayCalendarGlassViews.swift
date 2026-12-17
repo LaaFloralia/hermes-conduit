@@ -255,12 +255,13 @@ struct LAATodayCalendarHeaderCard: View {
         let days = weekDays
         let weekID = days.first.map { LAADateText.string($0, .dateFile) } ?? ""
         let selectedDayID = LAADateText.string(calendar.selectedDate, .dateFile)
+        let eventDays = daysWithEvents(in: days, calendar: cal)
         return ZStack {
             HStack(spacing: LAASpace.s4) {
                 ForEach(days, id: \.timeIntervalSince1970) { day in
                     let selected = cal.isDate(day, inSameDayAs: calendar.selectedDate)
                     let today = cal.isDateInToday(day)
-                    let hasEvents = dayHasEvents(day, calendar: cal)
+                    let hasEvents = eventDays.contains(day)
                     weekStripCell(day: day, selected: selected, today: today, hasEvents: hasEvents)
                 }
             }
@@ -377,9 +378,22 @@ struct LAATodayCalendarHeaderCard: View {
         .accessibilityIdentifier("laa.today.weekstrip.day.\(dayID)")
     }
 
-    private func dayHasEvents(_ day: Date, calendar cal: Calendar) -> Bool {
-        guard let end = cal.date(byAdding: .day, value: 1, to: day) else { return false }
-        return calendar.events.contains { $0.overlaps(start: day, end: end) }
+    private func daysWithEvents(in days: [Date], calendar cal: Calendar) -> Set<Date> {
+        guard !days.isEmpty, !calendar.events.isEmpty else { return [] }
+        let spans: [(day: Date, end: Date)] = days.compactMap { day in
+            guard let end = cal.date(byAdding: .day, value: 1, to: day) else { return nil }
+            return (day, end)
+        }
+        guard let firstStart = spans.first?.day, let lastEnd = spans.last?.end else { return [] }
+        var matched = Set<Date>()
+        for event in calendar.events {
+            guard event.overlaps(start: firstStart, end: lastEnd) else { continue }
+            for span in spans where !matched.contains(span.day) && event.overlaps(start: span.day, end: span.end) {
+                matched.insert(span.day)
+            }
+            if matched.count == spans.count { break }
+        }
+        return matched
     }
 }
 
@@ -1480,7 +1494,10 @@ struct LAATodayDayTimelineView: View {
         canvasWidth: CGFloat,
         nowDate: Date
     ) -> some View {
-        let nowMins = LAATodayTimelineLayout.nowMinutes(now: nowDate, on: day)
+        let cal = Calendar.current
+        let dayStart = cal.startOfDay(for: day)
+        let todayStart = cal.startOfDay(for: nowDate)
+        let nowMins = LAATodayTimelineLayout.nowMinutes(now: nowDate, on: day, calendar: cal)
 
         return ZStack(alignment: .topLeading) {
             LAATodayTimelineScrollAnchors(scale: plan.scale, prefix: "hour-")
@@ -1497,7 +1514,7 @@ struct LAATodayDayTimelineView: View {
                 let blockWidth = CGFloat(hFrame.width)
                 let blockHeight = CGFloat(placed.height)
                 let blockPalette = LAATodayCalendarPalette.blockPalette(for: placed.event, in: calendars, palette: palette)
-                let blockState = scheduleState(for: placed, nowMinutes: nowMins, nowDate: nowDate)
+                let blockState = scheduleState(for: placed, nowMinutes: nowMins, dayStart: dayStart, todayStart: todayStart)
                 let isSelected = selectedEventID == placed.event.id
                 let calName = LAATodayCalendarPalette.calendarName(for: placed.event, in: calendars)
 
@@ -1531,11 +1548,9 @@ struct LAATodayDayTimelineView: View {
     private func scheduleState(
         for placed: LAATodayTimelineLayout.PlacedEvent,
         nowMinutes: Double?,
-        nowDate: Date
+        dayStart: Date,
+        todayStart: Date
     ) -> LAATodayTimelineBlockState {
-        let cal = Calendar.current
-        let dayStart = cal.startOfDay(for: day)
-        let todayStart = cal.startOfDay(for: nowDate)
         if dayStart < todayStart {
             return .past
         }
@@ -1762,7 +1777,7 @@ struct LAATodayWeekMatrixView: View {
                         .accessibilityIdentifier("laa.calendar.event.\(bar.event.googleID ?? bar.event.id)")
                     }
 
-                    if today, let minutes = LAATodayTimelineLayout.nowMinutes(now: Date(), on: day) {
+                    if today, let minutes = LAATodayTimelineLayout.nowMinutes(now: LAATodayClock.now(), on: day) {
                         Rectangle()
                             .fill(LAAColor.link)
                             .frame(width: 1.5, height: rowHeight - 8)
@@ -1798,8 +1813,10 @@ struct LAATodayMonthCalendarView: View {
         let days = LAACalendarMode.monthGridDays(containing: selectedDate, calendar: cal)
         let buckets = LAATodayMonthLayout.eventsByDay(events, days: days, calendar: cal)
         let selectedStart = cal.startOfDay(for: selectedDate)
-        let selectedEnd = cal.date(byAdding: .day, value: 1, to: selectedStart) ?? selectedStart
-        let selectedEvents = events.filter { $0.overlaps(start: selectedStart, end: selectedEnd) }
+        let selectedEvents = buckets[selectedStart] ?? {
+            let selectedEnd = cal.date(byAdding: .day, value: 1, to: selectedStart) ?? selectedStart
+            return events.filter { $0.overlaps(start: selectedStart, end: selectedEnd) }
+        }()
 
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: LAASpace.s24) {
@@ -1911,7 +1928,7 @@ struct LAATodayYearOverviewView: View {
         let cal = Calendar.current
         let year = cal.component(.year, from: selectedDate)
         let columns = Array(repeating: GridItem(.flexible(), spacing: LAASpace.s12), count: desktop ? 4 : 3)
-        let eventDayKeys = Set(events.map { LAADateText.string($0.start, .dateFile) })
+        let eventDayKeys = Self.eventDayKeys(events: events, year: year, calendar: cal)
 
         ScrollView(.vertical) {
             LazyVGrid(columns: columns, spacing: LAASpace.s12) {
@@ -1990,6 +2007,29 @@ struct LAATodayYearOverviewView: View {
         .accessibilityLabel(Text(verbatim: "\(cal.component(.year, from: monthStart))年\(month)月"))
         .accessibilityAddTraits(isSelectedMonth ? .isSelected : [])
         .accessibilityIdentifier("laa.today.year.month.\(month)")
+    }
+
+    static func eventDayKeys(events: [LAACalendarEvent], year: Int, calendar cal: Calendar = .current) -> Set<String> {
+        guard !events.isEmpty,
+              let yearStart = cal.date(from: DateComponents(year: year, month: 1, day: 1)),
+              let yearEnd = cal.date(from: DateComponents(year: year + 1, month: 1, day: 1)) else {
+            return []
+        }
+        var keys = Set<String>()
+        for event in events where event.overlaps(start: yearStart, end: yearEnd) {
+            let clampedStart = event.start < yearStart ? yearStart : cal.startOfDay(for: event.start)
+            let lastMoment = event.end.addingTimeInterval(-1)
+            let clampedEnd = yearEnd < event.end ? yearEnd.addingTimeInterval(-1) : lastMoment
+            var cursor = clampedStart
+            var guardCount = 0
+            while !(clampedEnd < cursor), guardCount < 370 {
+                keys.insert(LAADateText.string(cursor, .dateFile))
+                guard let next = cal.date(byAdding: .day, value: 1, to: cursor) else { break }
+                cursor = next
+                guardCount += 1
+            }
+        }
+        return keys
     }
 }
 

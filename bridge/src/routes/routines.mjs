@@ -82,7 +82,7 @@ export function normalizeRoutineName(raw) {
   if (typeof raw !== 'string') return '';
   let text = raw.replace(/\s+/g, ' ').trim();
   // Strip redundant "<Staff/Category>｜" or "<Prefix>：" prefixes repeatedly if chained cleanly.
-  text = text.replace(/^(?:Monet|Euler|Merlin|Ada|Morgan|Shannon|Sherlock|Talos|Argus|現職業務|Studio|キャンペーン・助成金|LAA完成 v2|Pokémon GO)\s*[｜:]\s*/i, '');
+  text = text.replace(/^(?:Monet|Flora|Kepler|Solon|Ada|Morgan|Shannon|Sherlock|Talos|Argus|Fermi|Iris|Veritas|Euler|Merlin|現職業務|Studio|キャンペーン・助成金|LAA完成 v2|Pokémon GO)\s*[｜:]\s*/i, '');
   // Strip trailing parenthesized internal slugs/IDs/schedule notes.
   text = text.replace(/（(?:[A-Za-z0-9._:-]{3,}|毎日[^）]*|全repo[^）]*)）\s*$/u, '');
   text = text.replace(/\(([A-Za-z0-9._:-]{3,})\)\s*$/u, '');

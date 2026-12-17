@@ -20,6 +20,8 @@ export const PROJECTS_USAGE = `laa-bridge projects assign <project name|id> <Wor
   laa-bridge projects req add <project name|id> --title <text> [--details <text>] [--reason <text>] [--source ai|owner] [--after <req_id,...>] [--sequence-group <name>] [--sequence-order <n>] [--json]
   laa-bridge projects req depend <project name|id> <req_id> [--after <req_id,...>|--clear-after] [--sequence-group <name>|--clear-sequence-group] [--sequence-order <n>|--clear-sequence-order] [--json]
   laa-bridge projects list|get [project] [--json]
+  laa-bridge projects spec <project name|id> [--markdown] [--json]
+  laa-bridge projects spec set <project name|id> [--file <md|->] [--text <text>] [--clear] [--json]
   laa-bridge projects open [--all] [--json]  open requirements (withdrawn and completed excluded; --all adds archived projects)
   laa-bridge projects lock <project name|id> <req_id> [--reason <text>] [--json]
   laa-bridge projects approve <project name|id> <req_id> --owner-instruction <text> [--unlock] [--json]  trusted Monet runner only
@@ -73,6 +75,23 @@ async function readJsonFileOrStdin(filePath, input) {
   throw badRequest('payload_invalid', 'expected a JSON object');
 }
 
+async function readTextFileOrStdin(filePath) {
+  if (filePath === '-') {
+    const chunks = [];
+    let bytes = 0;
+    for await (const chunk of process.stdin) {
+      bytes += chunk.length;
+      if (bytes > 65_536) throw badRequest('payload_oversize', 'specification input exceeds 64 KiB');
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  }
+  let raw;
+  try { raw = readFileSync(filePath); } catch { throw badRequest('input_unreadable', 'the input file cannot be read'); }
+  if (raw.length > 65_536) throw badRequest('payload_oversize', 'specification input exceeds 64 KiB');
+  return raw.toString('utf8');
+}
+
 export async function projectsCommand(positional, flags, {
   stateDir = resolveStateDir(),
   input = readInput,
@@ -84,6 +103,8 @@ export async function projectsCommand(positional, flags, {
   try {
     if (flags.help) { console.log(PROJECTS_USAGE); return 0; }
     const isReqDepend = (command === 'req' && target === 'depend') || command === 'req-depend';
+    const isSpecSet = command === 'spec' && target === 'set';
+    const isSpecGet = command === 'spec' && target !== 'set';
     if (!isReqDepend && extra !== undefined) throw badRequest('project_operation_invalid', PROJECTS_USAGE);
     if (command === 'report') {
       if (sessionId !== undefined || !/^prj_[0-9a-f]{12}$/.test(target ?? '') || typeof flags['request-id'] !== 'string'
@@ -209,7 +230,26 @@ export async function projectsCommand(positional, flags, {
         throw badRequest('project_operation_invalid', PROJECTS_USAGE);
       }
     }
+    if (isSpecGet) {
+      const allowed = ['markdown', 'json'];
+      if (!target || sessionId !== undefined || Object.keys(flags).some((flag) => !allowed.includes(flag))) {
+        throw badRequest('project_operation_invalid', PROJECTS_USAGE);
+      }
+    }
+    let specSetBody = null;
+    if (isSpecSet) {
+      const allowed = ['file', 'text', 'clear', 'json'];
+      const modeCount = [flags.file !== undefined, flags.text !== undefined, flags.clear === true].filter(Boolean).length;
+      if (!sessionId || modeCount !== 1 || Object.keys(flags).some((flag) => !allowed.includes(flag))) {
+        throw badRequest('project_operation_invalid', PROJECTS_USAGE);
+      }
+      if (flags.clear === true) specSetBody = { specification: null };
+      else if (flags.text !== undefined) specSetBody = { specification: String(flags.text) };
+      else specSetBody = { specification: await readTextFileOrStdin(String(flags.file)) };
+    }
     const request = command === 'rpc' ? await input()
+      : isSpecGet ? { op: 'specification_get', project: target, markdown: flags.markdown === true }
+      : isSpecSet ? { op: 'specification_set_cli', project: sessionId, body: specSetBody }
       : isReqAdd ? {
         op: 'req_add_cli',
         project: command === 'req' ? sessionId : target,
@@ -273,6 +313,37 @@ export async function projectsCommand(positional, flags, {
     switch (request.op) {
       case 'list': result = handle('GET', '/v1/projects'); break;
       case 'get': result = handle('GET', pathFor()); break;
+      case 'specification_get': {
+        result = handle('GET', `${pathFor()}/specification`);
+        if (request.markdown === true && !flags.json) {
+          process.stdout.write(result.data?.specification?.markdown ?? '');
+          return 0;
+        }
+        break;
+      }
+      case 'specification_set_cli': {
+        let res;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const project = resolve();
+          request.etag = `"${project.version}"`;
+          try {
+            res = handle('PATCH', `/v1/projects/${project.id}`, request.body);
+            break;
+          } catch (err) {
+            if (err?.status === 412 && attempt === 0) continue;
+            throw err;
+          }
+        }
+        result = {
+          status: res.status,
+          data: {
+            projectId: res.data?.id ?? null,
+            etag: res.data?.etag ?? null,
+            specification: res.data?.specification ?? null,
+          },
+        };
+        break;
+      }
       case 'create': result = handle('POST', '/v1/projects', request.body); break;
       case 'update': result = handle('PATCH', pathFor(), request.body); break;
       case 'requirement_add': {

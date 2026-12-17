@@ -8,8 +8,64 @@ struct LAATodayRefreshKey: Equatable, Sendable {
     let bridgeRevision: Int
     let mode: LAACalendarMode
     let dayStartSeconds: TimeInterval
+    let fetchRangeEndSeconds: TimeInterval
     let filterSelectionRevision: Int
     let dayBoundaryRevision: Int
+
+    init(
+        active: Bool,
+        section: LAATodaySection,
+        bridgeRevision: Int,
+        mode: LAACalendarMode,
+        dayStartSeconds: TimeInterval,
+        fetchRangeEndSeconds: TimeInterval = 0,
+        filterSelectionRevision: Int,
+        dayBoundaryRevision: Int
+    ) {
+        self.active = active
+        self.section = section
+        self.bridgeRevision = bridgeRevision
+        self.mode = mode
+        self.dayStartSeconds = dayStartSeconds
+        self.fetchRangeEndSeconds = fetchRangeEndSeconds
+        self.filterSelectionRevision = filterSelectionRevision
+        self.dayBoundaryRevision = dayBoundaryRevision
+    }
+
+    static func forState(
+        active: Bool,
+        section: LAATodaySection,
+        bridgeRevision: Int,
+        mode: LAACalendarMode,
+        selectedDate: Date,
+        filterSelectionRevision: Int,
+        dayBoundaryRevision: Int,
+        calendar: Calendar = .current
+    ) -> LAATodayRefreshKey {
+        if section == .schedule {
+            let range = mode.fetchRange(containing: selectedDate, calendar: calendar)
+            return LAATodayRefreshKey(
+                active: active,
+                section: section,
+                bridgeRevision: bridgeRevision,
+                mode: mode,
+                dayStartSeconds: range.start.timeIntervalSince1970,
+                fetchRangeEndSeconds: range.end.timeIntervalSince1970,
+                filterSelectionRevision: filterSelectionRevision,
+                dayBoundaryRevision: dayBoundaryRevision
+            )
+        }
+        return LAATodayRefreshKey(
+            active: active,
+            section: section,
+            bridgeRevision: bridgeRevision,
+            mode: mode,
+            dayStartSeconds: 0,
+            fetchRangeEndSeconds: 0,
+            filterSelectionRevision: filterSelectionRevision,
+            dayBoundaryRevision: dayBoundaryRevision
+        )
+    }
 }
 
 struct LAATodayView: View {
@@ -67,12 +123,12 @@ struct LAATodayView: View {
     }
 
     private var refreshKey: LAATodayRefreshKey {
-        LAATodayRefreshKey(
+        LAATodayRefreshKey.forState(
             active: canRefresh,
             section: section,
             bridgeRevision: bridge.revision,
             mode: calendar.mode,
-            dayStartSeconds: Calendar.current.startOfDay(for: calendar.selectedDate).timeIntervalSince1970,
+            selectedDate: calendar.selectedDate,
             filterSelectionRevision: calendar.filterSelectionRevision,
             dayBoundaryRevision: dayBoundaryRevision
         )
@@ -148,14 +204,14 @@ struct LAATodayView: View {
         .sheet(isPresented: $showPairing) { LAAPairingView().environmentObject(bridge) }
         .sheet(isPresented: $showNewEvent) {
             LAACalendarEditor(event: nil, calendars: calendar.calendars, date: calendar.selectedDate) {
-                Task { await refresh() }
+                Task { await refresh(forceEvents: true) }
             }
             .environmentObject(bridge)
             .laaSheetSize(.form)
         }
         .laaPhoneDetail(desktop: laaDesktop, item: $selectedEvent) { event in
             LAACalendarDetail(event: event, calendars: calendar.calendars) {
-                Task { await refresh() }
+                Task { await refresh(forceEvents: true) }
             }
             .environmentObject(bridge)
             .laaSheetSize(.page)
@@ -171,7 +227,7 @@ struct LAATodayView: View {
         .task(id: "\(initialCalendarID ?? ""):dedupe:\(initialEventID ?? ""):rev:\(bridge.revision)") {
             await openLinkedEvent()
         }
-        .refreshable { await refresh(forceCalendars: true) }
+        .refreshable { await refresh(forceCalendars: true, forceEvents: true) }
         .task(id: refreshKey) {
             #if DEBUG
             await debugLaunch()
@@ -398,7 +454,7 @@ struct LAATodayView: View {
             }
             if let message = calendar.errorMessage {
                 VStack(alignment: .leading, spacing: LAASpace.s8) {
-                    LAAInlineFailure(reason: message) { Task { await refresh(forceCalendars: true) } }
+                    LAAInlineFailure(reason: message) { Task { await refresh(forceCalendars: true, forceEvents: true) } }
                         .accessibilityIdentifier("laa.today.error")
                     if bridge.status != .paired {
                         Button { showPairing = true } label: { Text(verbatim: LAACopy.pairingTitle) }
@@ -540,15 +596,15 @@ struct LAATodayView: View {
         }
     }
 
-    private func refresh(forceCalendars: Bool = false) async {
+    private func refresh(forceCalendars: Bool = false, forceEvents: Bool = false) async {
         guard automaticallyRefresh else { return }
         switch section {
         case .schedule:
-            await calendar.refresh(bridge: bridge, forceCalendars: forceCalendars)
+            await calendar.refresh(bridge: bridge, forceCalendars: forceCalendars, forceEvents: forceEvents)
         case .payments:
-            await payments.refresh(bridge: bridge)
+            await payments.refresh(bridge: bridge, force: forceCalendars || forceEvents)
         case .routine:
-            await routine.refresh(bridge: bridge)
+            await routine.refresh(bridge: bridge, force: forceCalendars || forceEvents)
         case .goals:
             await goals.load(bridge)
         case .alignment:

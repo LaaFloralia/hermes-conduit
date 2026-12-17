@@ -19,8 +19,31 @@ import SwiftUI
     @Published var selectedDay: Int?
     @Published var showAnnualOverview = false
 
+    static let cacheTTL: TimeInterval = 60
+
+    private struct SummaryCacheKey: Equatable {
+        let dataRevision: Int
+        let year: Int
+        let month: Int
+        let todayCode: Int
+    }
+
+    private struct AnnualCacheKey: Equatable {
+        let dataRevision: Int
+        let year: Int
+        let todayCode: Int
+    }
+
     private let todayProvider: () -> Date
     private var loadsStarted = 0
+    private var dataRevision = 0
+    private var cacheKey: String?
+    private var lastFetchedAt: Date?
+    private var lastFetchedRevision: Int?
+    private var cachedSummaryKey: SummaryCacheKey?
+    private var cachedSummary: LAAPaymentsMonthSummary?
+    private var cachedAnnualKey: AnnualCacheKey?
+    private var cachedAnnual: [LAAPaymentsYearMonthTotal]?
 
     var canCreate: Bool { true }
 
@@ -30,6 +53,47 @@ import SwiftUI
         isCancelled: Bool
     ) -> Bool {
         !isCancelled && loadID == latestLoadID
+    }
+
+    nonisolated static func shouldFetch(
+        hasLoaded: Bool,
+        fetchedAt: Date?,
+        fetchedRevision: Int?,
+        bridgeRevision: Int,
+        force: Bool,
+        now: Date = Date(),
+        ttl: TimeInterval = cacheTTL
+    ) -> Bool {
+        if force || !hasLoaded { return true }
+        guard let fetchedAt, fetchedRevision == bridgeRevision else { return true }
+        let elapsed = now.timeIntervalSince(fetchedAt)
+        return elapsed < 0 || !(elapsed < ttl)
+    }
+
+    private func invalidateProjectionCache() {
+        dataRevision &+= 1
+        cachedSummaryKey = nil
+        cachedSummary = nil
+        cachedAnnualKey = nil
+        cachedAnnual = nil
+    }
+
+    private func currentTodayCode(for date: Date) -> Int {
+        let c = LAATodayPaymentsEngine.calendar.dateComponents([.year, .month, .day], from: date)
+        return (c.year ?? 0) * 10_000 + (c.month ?? 0) * 100 + (c.day ?? 0)
+    }
+
+    private func saveLocal() {
+        guard let cacheKey else { return }
+        LAAGoogleCache.save(
+            LAAPaymentsLocalState(
+                items: items,
+                paidOverrides: paidOverrides,
+                ratesDate: ratesDate,
+                ledgerError: ledgerError
+            ),
+            key: cacheKey
+        )
     }
 
     init(todayProvider: @escaping () -> Date = { Date() }) {
@@ -46,22 +110,47 @@ import SwiftUI
     }
 
     var summary: LAAPaymentsMonthSummary {
-        LAATodayPaymentsEngine.project(
+        let now = todayProvider()
+        let key = SummaryCacheKey(
+            dataRevision: dataRevision,
+            year: displayYear,
+            month: displayMonth,
+            todayCode: currentTodayCode(for: now)
+        )
+        if cachedSummaryKey == key, let cached = cachedSummary {
+            return cached
+        }
+        let computed = LAATodayPaymentsEngine.project(
             items: items,
             paidOverrides: paidOverrides,
             year: displayYear,
             month: displayMonth,
-            today: todayProvider()
+            today: now
         )
+        cachedSummaryKey = key
+        cachedSummary = computed
+        return computed
     }
 
     var annualTotals: [LAAPaymentsYearMonthTotal] {
-        LAATodayPaymentsEngine.annualTotals(
+        let now = todayProvider()
+        let key = AnnualCacheKey(
+            dataRevision: dataRevision,
+            year: displayYear,
+            todayCode: currentTodayCode(for: now)
+        )
+        if cachedAnnualKey == key, let cached = cachedAnnual {
+            return cached
+        }
+        let computed = LAATodayPaymentsEngine.annualTotals(
             items: items,
             paidOverrides: paidOverrides,
             year: displayYear,
-            today: todayProvider()
+            today: now
         )
+        cachedAnnualKey = key
+        cachedAnnual = computed
+        return computed
     }
 
     var isCurrentMonth: Bool {
@@ -102,9 +191,33 @@ import SwiftUI
         showAnnualOverview = false
     }
 
-    func refresh(bridge: LAABridgeSession) async {
-        guard bridge.status == .paired else {
+    func refresh(bridge: LAABridgeSession, force: Bool = false, now: Date = Date()) async {
+        guard bridge.status == .paired, let deviceID = bridge.deviceID else {
             errorMessage = nil
+            return
+        }
+        let identity = deviceID + ":payments"
+        if cacheKey != identity {
+            cacheKey = identity
+            lastFetchedAt = nil
+            lastFetchedRevision = nil
+            if let cached = LAAGoogleCache.read(LAAPaymentsLocalState.self, key: identity) {
+                items = cached.items
+                paidOverrides = cached.paidOverrides
+                ratesDate = cached.ratesDate
+                ledgerError = cached.ledgerError
+                invalidateProjectionCache()
+            }
+        }
+        if errorMessage == nil,
+           !Self.shouldFetch(
+               hasLoaded: lastFetchedAt != nil,
+               fetchedAt: lastFetchedAt,
+               fetchedRevision: lastFetchedRevision,
+               bridgeRevision: bridge.revision,
+               force: force,
+               now: now
+           ) {
             return
         }
         loadsStarted += 1
@@ -126,6 +239,10 @@ import SwiftUI
             paidOverrides = response.paidOverrides
             ratesDate = response.ratesDate
             ledgerError = response.ledgerError
+            lastFetchedAt = now
+            lastFetchedRevision = bridge.revision
+            invalidateProjectionCache()
+            saveLocal()
         } catch is CancellationError {
             return
         } catch {
@@ -154,6 +271,8 @@ import SwiftUI
                 jsonBody: body
             )
             items.append(result.data)
+            invalidateProjectionCache()
+            saveLocal()
             if let day = result.data.billingDay {
                 selectedDay = day
             }
@@ -183,6 +302,8 @@ import SwiftUI
             if let paid = payload.paid, let month = payload.month {
                 paidOverrides["\(id)|\(month)"] = paid
             }
+            invalidateProjectionCache()
+            saveLocal()
             return true
         } catch {
             errorMessage = (error as? LAABridgeError)?.japaneseText ?? "定期支払いを更新できませんでした。"
@@ -197,6 +318,7 @@ import SwiftUI
         let overrideKey = "\(occurrence.payment.id)|\(monthKey)"
         let previous = paidOverrides[overrideKey]
         paidOverrides[overrideKey] = nextPaid
+        invalidateProjectionCache()
         do {
             let payload = LAAPaymentPatchPayload(month: monthKey, paid: nextPaid)
             let body = try JSONEncoder().encode(payload)
@@ -206,12 +328,14 @@ import SwiftUI
                 path: "/v1/payments/\(encoded)",
                 jsonBody: body
             )
+            saveLocal()
         } catch {
             if let previous {
                 paidOverrides[overrideKey] = previous
             } else {
                 paidOverrides.removeValue(forKey: overrideKey)
             }
+            invalidateProjectionCache()
             errorMessage = (error as? LAABridgeError)?.japaneseText ?? "支払い状態を更新できませんでした。"
         }
     }
@@ -229,6 +353,8 @@ import SwiftUI
             )
             items.removeAll { $0.id == id }
             paidOverrides = paidOverrides.filter { !$0.key.hasPrefix("\(id)|") }
+            invalidateProjectionCache()
+            saveLocal()
             return true
         } catch {
             errorMessage = (error as? LAABridgeError)?.japaneseText ?? "削除できませんでした。"
@@ -238,6 +364,9 @@ import SwiftUI
 
     func reset() {
         loadsStarted += 1
+        cacheKey = nil
+        lastFetchedAt = nil
+        lastFetchedRevision = nil
         items = []
         paidOverrides = [:]
         ratesDate = nil
@@ -245,6 +374,7 @@ import SwiftUI
         isLoading = false
         isMutating = false
         errorMessage = nil
+        invalidateProjectionCache()
     }
 
     #if DEBUG
@@ -254,6 +384,7 @@ import SwiftUI
         if let year { self.displayYear = year }
         if let month { self.displayMonth = month }
         if let selectedDay { self.selectedDay = selectedDay }
+        invalidateProjectionCache()
     }
     #endif
 }
@@ -354,7 +485,7 @@ struct LAATodayPaymentsView: View {
                         loading: store.isLoading,
                         modalPresented: showCreateSheet || editingPayment != nil,
                         create: { showCreateSheet = true },
-                        reload: { Task { await store.refresh(bridge: bridge) } }
+                        reload: { Task { await store.refresh(bridge: bridge, force: true) } }
                     ))
                 } detail: {
                     desktopDetailPane(summary: summary)
@@ -1432,16 +1563,21 @@ private struct LAATodayPaymentEditorSheet: View {
     private func submit() async {
         saving = true
         defer { saving = false }
-        let parsedAmount = Double(amountText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let trimmedAmount = amountText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedAmount = Double(trimmedAmount)
         let dayValue: Int? = hasBillingDay ? billingDay : nil
-        let monthValue: Int? = (cadence == .yearly || cadence == .quarterly) ? billingMonth : nil
+        let usesMonth = cadence == .yearly || cadence == .quarterly
+        let monthValue: Int? = usesMonth ? billingMonth : nil
         let ok: Bool
         if let existing {
             var patch = LAAPaymentPatchPayload(
                 amount: parsedAmount,
+                clearAmount: trimmedAmount.isEmpty && existing.amount != nil,
                 currency: currency.rawValue,
                 billingDay: dayValue,
+                clearBillingDay: !hasBillingDay,
                 billingMonth: monthValue,
+                clearBillingMonth: !usesMonth && existing.billingMonth != nil,
                 category: category.rawValue,
                 iconKey: iconKey,
                 note: note.trimmingCharacters(in: .whitespacesAndNewlines)

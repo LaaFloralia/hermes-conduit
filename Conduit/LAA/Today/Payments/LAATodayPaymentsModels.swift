@@ -142,19 +142,61 @@ struct LAAPaymentCreatePayload: Encodable, Sendable {
     let note: String
 }
 
+struct LAAPaymentsLocalState: Codable, Sendable {
+    let items: [LAARecurringPayment]
+    let paidOverrides: [String: Bool]
+    let ratesDate: String?
+    let ledgerError: String?
+}
+
 struct LAAPaymentPatchPayload: Encodable, Sendable {
     var name: String?
     var plan: String?
     var amount: Double?
+    var clearAmount: Bool = false
     var currency: String?
     var cadence: String?
     var billingDay: Int?
+    var clearBillingDay: Bool = false
     var billingMonth: Int?
+    var clearBillingMonth: Bool = false
     var category: String?
     var iconKey: String?
     var note: String?
     var month: String?
     var paid: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, plan, amount, currency, cadence, billingDay, billingMonth, category, iconKey, note, month, paid
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(name, forKey: .name)
+        try container.encodeIfPresent(plan, forKey: .plan)
+        if clearAmount {
+            try container.encodeNil(forKey: .amount)
+        } else {
+            try container.encodeIfPresent(amount, forKey: .amount)
+        }
+        try container.encodeIfPresent(currency, forKey: .currency)
+        try container.encodeIfPresent(cadence, forKey: .cadence)
+        if clearBillingDay {
+            try container.encodeNil(forKey: .billingDay)
+        } else {
+            try container.encodeIfPresent(billingDay, forKey: .billingDay)
+        }
+        if clearBillingMonth {
+            try container.encodeNil(forKey: .billingMonth)
+        } else {
+            try container.encodeIfPresent(billingMonth, forKey: .billingMonth)
+        }
+        try container.encodeIfPresent(category, forKey: .category)
+        try container.encodeIfPresent(iconKey, forKey: .iconKey)
+        try container.encodeIfPresent(note, forKey: .note)
+        try container.encodeIfPresent(month, forKey: .month)
+        try container.encodeIfPresent(paid, forKey: .paid)
+    }
 }
 
 struct LAAPaymentPaidResponse: Decodable, Sendable {
@@ -238,6 +280,8 @@ struct LAAPaymentGlyph: Equatable, Sendable {
             return .init(iconKey: "slack", assetName: "LAASlackMark", symbol: "number", usesAccent: false)
         case "devin":
             return .init(iconKey: "devin", assetName: "LAADevinMark", symbol: "cpu.fill", usesAccent: false)
+        case "opencode":
+            return .init(iconKey: "opencode", assetName: nil, symbol: "terminal.fill", usesAccent: true)
         default:
             return .init(iconKey: "creditcard", assetName: nil, symbol: "creditcard", usesAccent: false)
         }
@@ -259,6 +303,7 @@ struct LAAPaymentGlyph: Equatable, Sendable {
             ("google", ["google", "workspace", "ultra"]),
             ("youtube", ["youtube"]),
             ("github", ["github"]),
+            ("opencode", ["opencode"]),
             ("x", ["x.com", "twitter", "x premium", "xプレミアム"]),
             ("spotify", ["spotify"]),
             ("apple", ["apple", "icloud"]),
@@ -326,12 +371,12 @@ struct LAAPaymentsYearMonthTotal: Identifiable, Equatable, Sendable {
 }
 
 enum LAATodayPaymentsEngine {
-    static var calendar: Calendar {
+    static let calendar: Calendar = {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Asia/Tokyo") ?? .current
         cal.firstWeekday = 2 // Monday-first, matching CollectUI & reference screenshot
         return cal
-    }
+    }()
 
     static func monthKey(year: Int, month: Int) -> String {
         String(format: "%04d-%02d", year, month)
@@ -559,11 +604,23 @@ enum LAATodayPaymentsEngine {
     }
 
     static func formatYen(_ amount: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.locale = Locale(identifier: "ja_JP")
-        let body = formatter.string(from: NSNumber(value: amount)) ?? String(amount)
-        return "¥\(body)"
+        let negative = amount < 0
+        let digits = String(amount.magnitude)
+        guard digits.count > 3 else {
+            return negative ? "-¥\(digits)" : "¥\(digits)"
+        }
+        var grouped = ""
+        grouped.reserveCapacity(digits.count + (digits.count - 1) / 3 + (negative ? 2 : 1))
+        if negative { grouped.append("-") }
+        grouped.append("¥")
+        let firstGroup = digits.count % 3
+        for (index, ch) in digits.enumerated() {
+            if index > 0 && (index - firstGroup) % 3 == 0 {
+                grouped.append(",")
+            }
+            grouped.append(ch)
+        }
+        return grouped
     }
 
     static func formatOriginalCurrency(amount: Double?, currency: LAAPaymentCurrency) -> String? {

@@ -153,7 +153,7 @@ struct LAATodayDesktopView: View {
                                 .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
                         }
                         if let message = calendar.errorMessage {
-                            LAAInlineFailure(reason: message) { Task { await calendar.refresh(bridge: bridge) } }
+                            LAAInlineFailure(reason: message) { Task { await calendar.refresh(bridge: bridge, forceCalendars: true, forceEvents: true) } }
                                 .accessibilityIdentifier("laa.today.error")
                         }
                         if calendar.skippedCount > 0 {
@@ -201,7 +201,7 @@ struct LAATodayDesktopView: View {
                     canCreate: calendar.calendars.contains(where: \.writable),
                     create: { showNewEvent = true },
                     canReload: true,
-                    reload: { Task { await calendar.refresh(bridge: bridge) } }
+                    reload: { Task { await calendar.refresh(bridge: bridge, forceCalendars: true, forceEvents: true) } }
                 ))
 
                 Rectangle()
@@ -212,7 +212,7 @@ struct LAATodayDesktopView: View {
                 Group {
                     if let selectedEvent {
                         LAACalendarDetail(event: selectedEvent, calendars: calendar.calendars, changed: {
-                            Task { await calendar.refresh(bridge: bridge) }
+                            Task { await calendar.refresh(bridge: bridge, forceEvents: true) }
                         }, onClose: { selectedEventID = nil })
                     } else {
                         LAAMacEmptyDetail(symbol: "calendar", title: LAACopy.macNoEventTitle)
@@ -363,7 +363,7 @@ struct LAATodayDesktopView: View {
                 canCreate: calendar.calendars.contains(where: \.writable),
                 create: { showNewEvent = true },
                 canReload: true,
-                reload: { Task { await calendar.refresh(bridge: bridge) } }
+                reload: { Task { await calendar.refresh(bridge: bridge, forceCalendars: true, forceEvents: true) } }
             ))
         } detail: {
             detail
@@ -415,7 +415,7 @@ struct LAATodayDesktopView: View {
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
             }
             if let message = calendar.errorMessage {
-                LAAInlineFailure(reason: message) { Task { await calendar.refresh(bridge: bridge) } }
+                LAAInlineFailure(reason: message) { Task { await calendar.refresh(bridge: bridge, forceCalendars: true, forceEvents: true) } }
                     .accessibilityIdentifier("laa.today.error")
             }
             if calendar.skippedCount > 0 {
@@ -472,7 +472,7 @@ struct LAATodayDesktopView: View {
     @ViewBuilder private var detail: some View {
         if let selectedEvent {
             LAACalendarDetail(event: selectedEvent, calendars: calendar.calendars, changed: {
-                Task { await calendar.refresh(bridge: bridge) }
+                Task { await calendar.refresh(bridge: bridge, forceEvents: true) }
             }, onClose: { selectedEventID = nil })
         } else {
             switch calendar.mode {
@@ -522,7 +522,7 @@ struct LAATodayDesktopView: View {
                         Image(systemName: "calendar.badge.exclamationmark")
                             .font(.system(size: LAACanvas.mac.number, weight: .light)).foregroundStyle(LAAColor.secondaryText)
                         Text(verbatim: message).multilineTextAlignment(.center).foregroundStyle(LAAColor.text)
-                        Button { Task { await calendar.refresh(bridge: bridge) } } label: { Text(verbatim: "Retry") }
+                        Button { Task { await calendar.refresh(bridge: bridge, forceCalendars: true, forceEvents: true) } } label: { Text(verbatim: "Retry") }
                             .laaGlassButton(prominent: true)
                     }
                     .padding(LAASpace.s32).frame(maxWidth: 560)

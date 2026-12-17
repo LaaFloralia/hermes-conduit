@@ -10,6 +10,24 @@ enum LAARoutineDisplayName {
         "現職業務｜", "Studio｜", "キャンペーン・助成金｜", "LAA完成 v2｜", "Pokémon GO：", "Pokémon GO:"
     ]
 
+    private static let whitespaceRegex = try! NSRegularExpression(pattern: "\\s+")
+    private static let trailingMetadataRegex = try! NSRegularExpression(
+        pattern: "[（(](?:[A-Za-z0-9._:-]{3,}|毎日[^）)]*|毎時[^）)]*|毎週[^）)]*|毎月[^）)]*|[月火水木金土日・、]+[\\d:〜～\\-]+|第\\d+[月火水木金土日][^）)]*|\\d+[〜～\\-]\\d+日[^）)]*|直接実行|全repo[^）)]*)[）)]\\s*$"
+    )
+    private static let dividerLineRegex = try! NSRegularExpression(pattern: "^[-=*_─━]{3,}$")
+    private static let tableSeparatorRegex = try! NSRegularExpression(pattern: "^\\|?(?:\\s*:?-{2,}:?\\s*\\|)+\\s*:?-{2,}:?\\s*\\|?$")
+    private static let markdownHeadingRegex = try! NSRegularExpression(pattern: "^#{1,6}\\s+")
+
+    private static func replacing(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.stringByReplacingMatches(in: text, range: range, withTemplate: template)
+    }
+
+    private static func matches(_ regex: NSRegularExpression, in text: String) -> Bool {
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.firstMatch(in: text, range: range) != nil
+    }
+
     static func clean(_ raw: String, displayName: String? = nil) -> String {
         if let displayName {
             let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -19,17 +37,13 @@ enum LAARoutineDisplayName {
     }
 
     static func normalize(_ raw: String) -> String {
-        var text = raw.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        var text = replacing(whitespaceRegex, in: raw, with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         for prefix in redundantPrefixes where text.hasPrefix(prefix) {
             text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             break
         }
-        text = text.replacingOccurrences(
-            of: "[（(](?:[A-Za-z0-9._:-]{3,}|毎日[^）)]*|毎時[^）)]*|毎週[^）)]*|毎月[^）)]*|[月火水木金土日・、]+[\\d:〜～\\-]+|第\\d+[月火水木金土日][^）)]*|\\d+[〜～\\-]\\d+日[^）)]*|直接実行|全repo[^）)]*)[）)]\\s*$",
-            with: "",
-            options: .regularExpression
-        )
+        text = replacing(trailingMetadataRegex, in: text, with: "")
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
     }
@@ -48,8 +62,8 @@ enum LAARoutineDisplayName {
                 kept.append(line)
                 continue
             }
-            if line.range(of: "^[-=*_─━]{3,}$", options: .regularExpression) != nil { continue }
-            if line.range(of: "^\\|?(?:\\s*:?-{2,}:?\\s*\\|)+\\s*:?-{2,}:?\\s*\\|?$", options: .regularExpression) != nil { continue }
+            if matches(dividerLineRegex, in: line) { continue }
+            if matches(tableSeparatorRegex, in: line) { continue }
             if line.hasPrefix("|"), line.hasSuffix("|") {
                 let cells = line.trimmingCharacters(in: CharacterSet(charactersIn: "|"))
                     .components(separatedBy: "|")
@@ -60,7 +74,8 @@ enum LAARoutineDisplayName {
                     continue
                 }
                 line = "・" + cells.prefix(4).joined(separator: " / ")
-            } else if let range = line.range(of: "^#{1,6}\\s+", options: .regularExpression) {
+            } else if let match = markdownHeadingRegex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+                      let range = Range(match.range, in: line) {
                 let heading = String(line[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
                 if ["概要", "詳細", "まとめ", "サマリー", "Summary", "Details"].contains(heading) { continue }
                 line = heading

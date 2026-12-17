@@ -15,6 +15,7 @@ const execFileAsync = promisify(execFile);
 
 const SCHEMA = 1;
 const LEDGER_CACHE_MS = 5 * 60 * 1000;
+const LEDGER_ERROR_RETRY_MS = 15 * 1000;
 const DEFAULT_USD_JPY = 155;
 const DEFAULT_EUR_JPY = 165;
 const DEFAULT_GBP_JPY = 195;
@@ -268,29 +269,50 @@ export function createPaymentService({
   });
   const ledgerReader = readLedgerContracts ?? defaultLedgerReader();
   let ledgerCache = { fetchedAt: 0, ratesDate: null, contracts: [], error: null };
+  let ledgerInFlight = null;
+
+  function fetchLedgerNow() {
+    if (ledgerInFlight) return ledgerInFlight;
+    const task = (async () => {
+      try {
+        const result = await ledgerReader();
+        ledgerCache = {
+          fetchedAt: now(),
+          ratesDate: result?.ratesDate ?? null,
+          contracts: Array.isArray(result?.contracts) ? result.contracts : [],
+          error: null,
+        };
+      } catch {
+        ledgerCache = {
+          fetchedAt: now(),
+          ratesDate: ledgerCache.ratesDate,
+          contracts: ledgerCache.contracts,
+          error: 'ledger_unavailable',
+        };
+      }
+      return ledgerCache;
+    })().finally(() => {
+      if (ledgerInFlight === task) ledgerInFlight = null;
+    });
+    ledgerInFlight = task;
+    return task;
+  }
 
   async function loadLedger() {
     const ts = now();
-    if (ledgerCache.fetchedAt > 0 && ts - ledgerCache.fetchedAt < LEDGER_CACHE_MS) {
-      return ledgerCache;
+    if (ledgerCache.fetchedAt > 0) {
+      const ttl = ledgerCache.error ? LEDGER_ERROR_RETRY_MS : LEDGER_CACHE_MS;
+      const age = ts - ledgerCache.fetchedAt;
+      if (age >= 0 && age < ttl) {
+        return ledgerCache;
+      }
+      // Stale-while-revalidate when we already have a good ledger snapshot.
+      if (!ledgerCache.error && ledgerCache.contracts.length > 0) {
+        void fetchLedgerNow();
+        return ledgerCache;
+      }
     }
-    try {
-      const result = await ledgerReader();
-      ledgerCache = {
-        fetchedAt: ts,
-        ratesDate: result?.ratesDate ?? null,
-        contracts: Array.isArray(result?.contracts) ? result.contracts : [],
-        error: null,
-      };
-    } catch {
-      ledgerCache = {
-        fetchedAt: ts,
-        ratesDate: ledgerCache.ratesDate,
-        contracts: ledgerCache.contracts,
-        error: 'ledger_unavailable',
-      };
-    }
-    return ledgerCache;
+    return fetchLedgerNow();
   }
 
   function currentJstMonth() {

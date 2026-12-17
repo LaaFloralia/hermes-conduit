@@ -353,3 +353,10 @@ test('routines project clean Japanese displayName, bounded matchNames, and prese
   assert.equal(invalid.status, 400);
   assert.equal(invalid.body.error.code, 'invalid_staff');
 });
+
+test('routines: normalizeRoutineName strips all seated staff prefixes consistently', async () => {
+  const { normalizeRoutineName } = await import('../src/routes/routines.mjs');
+  for (const staff of ['Monet', 'Flora', 'Kepler', 'Solon', 'Ada', 'Morgan', 'Shannon', 'Talos', 'Argus', 'Fermi', 'Iris', 'Veritas']) {
+    assert.equal(normalizeRoutineName(`${staff}｜日次確認（毎日08:00）`), '日次確認');
+  }
+});

@@ -216,3 +216,87 @@ test('payments API: scopes, CRUD, paid toggle, and persistence across HTTP', asy
   assert.equal((await bridge.request(`/v1/payments/${encodeURIComponent('contract:cloudflare')}`, { method: 'DELETE', token })).status, 403);
   assert.equal((await bridge.request(`/v1/payments/${encodeURIComponent(payId)}`, { method: 'DELETE', token })).status, 200);
 });
+
+test('payments: coalesces concurrent ledger reads, recovers quickly after transient error, and SWR refreshes stale ledger', async (t) => {
+  const dir = dirFor(t);
+  let clock = Date.parse('2026-12-17T00:00:00Z');
+  let reads = 0;
+  let shouldFail = false;
+  let releasePending = null;
+
+  const service = createPaymentService({
+    dir,
+    now: () => clock,
+    readLedgerContracts: async () => {
+      reads += 1;
+      if (releasePending) {
+        const gate = releasePending;
+        releasePending = null;
+        await gate;
+      }
+      if (shouldFail) throw new Error('temporary ledger timeout');
+      return {
+        ratesDate: `2026-12-17-r${reads}`,
+        contracts: [
+          {
+            id: 'contract:cloudflare',
+            name: 'Cloudflare',
+            plan: 'Workers Paid',
+            status: 'active',
+            amount: 5,
+            currency: 'USD',
+            cadence: 'monthly',
+            monthlyYen: 800,
+            next: { kind: 'date', date: '2026-12-11' },
+            attention: [],
+          },
+        ],
+      };
+    },
+  });
+
+  // 1) Concurrent cold calls coalesce into one reader invocation.
+  let resolveGate;
+  releasePending = new Promise((resolve) => { resolveGate = resolve; });
+  const p1 = service.list({ month: '2026-12' });
+  const p2 = service.list({ month: '2026-12' });
+  resolveGate();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(reads, 1);
+  assert.equal(r1.ratesDate, '2026-12-17-r1');
+  assert.equal(r2.ratesDate, '2026-12-17-r1');
+
+  // 2) Past 5-minute TTL, SWR serves cached snapshot immediately and triggers background refresh.
+  clock += 5 * 60 * 1000 + 1000;
+  const staleHit = await service.list({ month: '2026-12' });
+  assert.equal(staleHit.ratesDate, '2026-12-17-r1');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(reads, 2);
+  const refreshed = await service.list({ month: '2026-12' });
+  assert.equal(refreshed.ratesDate, '2026-12-17-r2');
+
+  // 3) Transient error on a fresh service retries after short 15s backoff rather than 5 min.
+  const dir2 = dirFor(t);
+  let errClock = Date.parse('2026-12-17T00:00:00Z');
+  let errReads = 0;
+  const flaky = createPaymentService({
+    dir: dir2,
+    now: () => errClock,
+    readLedgerContracts: async () => {
+      errReads += 1;
+      if (errReads === 1) throw new Error('offline');
+      return sampleLedger();
+    },
+  });
+  const firstFail = await flaky.list({ month: '2026-12' });
+  assert.equal(firstFail.ledgerError, 'ledger_unavailable');
+  assert.equal(errReads, 1);
+  errClock += 10_000;
+  await flaky.list({ month: '2026-12' });
+  assert.equal(errReads, 1);
+  errClock += 6_000; // 16s total -> retries and recovers
+  const recovered = await flaky.list({ month: '2026-12' });
+  assert.equal(errReads, 2);
+  assert.equal(recovered.ledgerError, null);
+  assert.equal(recovered.items.length, 3);
+});

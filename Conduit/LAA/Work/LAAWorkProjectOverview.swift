@@ -175,6 +175,8 @@ struct LAAWorkProjectActions {
     var withdraw: (LAAWorkRequirement) -> Void = { _ in }
     /// Opens one requirement's own page (full text, notes and sessions).
     var openRequirement: (String) -> Void = { _ in }
+    var openSpecification: () -> Void = {}
+    var editSpecification: () -> Void = {}
     var addRequirement: () -> Void = {}
     var startSession: () -> Void = {}
     var editInstructions: () -> Void = {}
@@ -218,6 +220,11 @@ struct LAAWorkProjectPage: View {
     @State private var withdrawing: LAAWorkRequirement?
 
     private var board: LAAWorkRequirementBoard? { detail?.requirements.map(LAAWorkRequirementBoard.init) }
+    private var resolvedSpecification: LAAWorkProjectSpecification? {
+        if let spec = detail?.specification ?? project.specification { return spec }
+        guard let requirements = detail?.requirements else { return nil }
+        return LAAWorkProjectSpecification.synthesized(projectName: project.name, instructions: project.instructions, requirements: requirements)
+    }
 
     var body: some View {
         Group {
@@ -269,6 +276,14 @@ struct LAAWorkProjectPage: View {
                 }
                 if let note = detail?.progressNote { LAAWorkProjectNote(text: note) }
             }
+            LAAWorkProjectSpecificationSection(
+                specification: resolvedSpecification,
+                phase: phase,
+                canChange: canChange,
+                openSpecification: actions.openSpecification,
+                editSpecification: actions.editSpecification,
+                openRequirement: actions.openRequirement
+            )
             requirementsSection
             sessionsSection
         }

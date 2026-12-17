@@ -138,7 +138,7 @@ continue to use `/v1/sessions/{id}/decision` and `/reply`. Optional boolean
 changing the record; closed decisions remain `decision_closed`. Device/request-ID
 replays are checked before expiry and ignore `quick` in the answer digest.
 
-Work › Campaigns uses the campaign-hunt skill's `ledger.py list` (v4) and
+Magnolia › Campaigns (and compatible clients; removed from Hortensia's UI on 2026-12-17) uses the campaign-hunt skill's `ledger.py list` (v4) and
 `ledger.py decide <key> approve|decline [--kind <kind>]`. Install the v4 skill
 before this Bridge. The Bridge never reads the ledger file or profile; it runs
 `/usr/bin/python3 ~/.agents/skills/campaign-hunt/scripts/ledger.py` (overridable

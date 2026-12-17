@@ -144,10 +144,21 @@ struct LAAMacShell: View {
                     .presentationDragIndicator(.visible)
             }
             .onChange(of: workLinkRequest.generation, initial: true) { _, _ in
+                if let candidate = workLinkRequest.url,
+                   let handoff = LAANotesHandoff.url(for: candidate) {
+                    if workLinkRequest.claim("mac.shell.notes") != nil {
+                        LAANotesHandoff.open(handoff) {
+                            showNotesUnavailable = true
+                        }
+                        appState.requestSettingsDismissal()
+                    }
+                    return
+                }
                 if let host = workLinkRequest.url?.host,
-                   (host == "brain" || host == "doc"),
+                   (host == "brain" || host == "doc" || host == "tasks"),
                    let url = workLinkRequest.claim("mac.shell.notes") {
-                    LAANotesHandoff.open(LAANotesHandoff.url(for: url) ?? LAANotesHandoff.rootURL) {
+                    let fallback = host == "tasks" ? LAANotesHandoff.tasksURL : LAANotesHandoff.rootURL
+                    LAANotesHandoff.open(LAANotesHandoff.url(for: url) ?? fallback) {
                         showNotesUnavailable = true
                     }
                     appState.requestSettingsDismissal()
@@ -238,7 +249,8 @@ struct LAAMacShell: View {
             }
             .onChange(of: searchRouter.pendingTaskID, initial: true) { _, id in
                 guard let id, !id.isEmpty else { return }
-                storedSection = LAAMacSection.work.rawValue
+                searchRouter.pendingTaskID = nil
+                LAANotesHandoff.open(LAANotesHandoff.url(forTaskID: id)) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()
             }
             .sheet(isPresented: $searchRouter.isPresented) {

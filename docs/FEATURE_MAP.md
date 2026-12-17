@@ -858,7 +858,7 @@ On the Mac (Catalyst only; the phone keeps one session per screen), Work › Ses
 store · the session and project API · the owner-task API · Console job observations
 
 **Code**
-- Work UI and request journal: `Conduit/LAA/Today/LAAWorkHub.swift`, `Conduit/LAA/Work/LAALinearTasksView.swift`, `Conduit/LAA/Work/LAALinearTask.swift`, `Conduit/LAA/Work/LAATaskRun.swift` (execution record, status labels, filters, create body, completion and the batch of picked tasks), `Conduit/LAA/Work/LAATaskBoard.swift` (genres, groupings, quick filters, due words, the section value, the picks), `Conduit/LAA/Work/LAATaskRows.swift` (select box, row, section header, controls, the batch bar), `Conduit/LAA/Staff/StaffAvatarView.swift` (`LAAStaffStill`), `Conduit/LAA/Work/LAAWorkView.swift`,
+- Work UI and request journal: `Conduit/LAA/Today/LAAWorkHub.swift`, `Conduit/LAA/Work/LAAWorkViewModifiers.swift`, `Conduit/LAA/Staff/StaffAvatarView.swift` (`LAAStaffStill`), (Task UI removed on 2026-12-17 and migrated to the standalone Freesia `laa-notes` app; task links forward to `laanotes://tasks` via `LAANotesHandoff` in `Conduit/LAA/Search/LAASearchRouter.swift`),
   `Conduit/LAA/Work/LAAWorkRef.swift` (short numbers, label and the one search rule),
   `Conduit/LAA/Work/LAAWorkListPicker.swift` (the list pulldown Sessions and Tasks start with),
   `Conduit/LAA/Work/LAAWorkStatusMark.swift` (done, error, waiting and running marks for sessions and routines),
@@ -867,16 +867,14 @@ store · the session and project API · the owner-task API · Console job observ
   `Conduit/LAA/Work/LAAWorkCopy.swift`, `Conduit/LAA/Work/LAAWorkSectionSelector.swift`
 - Usage meters and refresh: `Conduit/LAA/Usage/LAAUsageView.swift`, `Conduit/LAA/Usage/LAAUsageCards.swift`, `Shared/Widgets/LAAUsageReading.swift`, `Shared/Widgets/LAAWidgetUsageBuilder.swift`, `ConduitWidgets/LAA/LAAEmployeeWidgetViews.swift`, `bridge/src/routes/index.mjs`, `bridge/src/routes/usage.mjs`, `bridge/src/usage/capacity.mjs`, `bridge/src/usage/routine.mjs`, `docs/laa/USAGE.md`; tests: `ConduitTests/LAAUsage/LAAUsageBarRenderingTests.swift`, `ConduitUITests/LAALabCaptureUITests.swift`, `bridge/test/capacity.test.mjs`, `bridge/test/usage-routine.test.mjs`
 - Mac Catalyst list/detail columns: `Conduit/LAA/Mac/LAADesktopLayout.swift`,
-  `Conduit/LAA/Work/LAAWorkDesktop.swift`, `Conduit/LAA/Work/LAALinearTasksView.swift`,
+  `Conduit/LAA/Work/LAAWorkDesktop.swift`,
   `Conduit/LAA/Today/LAAWorkHub.swift`; tests: `ConduitTests/LAAWorkDesktopTests.swift`,
   `ConduitUITests/LAAWorkDesktopUITests.swift`
 - Mac Catalyst split session panes: `Conduit/LAA/Work/LAAWorkPanes.swift` (the layout tree, frames,
   dividers, focus and drop regions), `Conduit/LAA/Work/LAAWorkPaneViews.swift` (the pane area, heading,
   drag and drop, the Pane menu), `Conduit/LAA/Mac/LAAMacCommands.swift`; tests:
   `ConduitTests/LAAWorkPaneLayoutTests.swift`
-- Legacy local owner tasks (retained without automatic migration): `Conduit/LAA/Work/LAAOwnerTasksView.swift`,
-  `Conduit/LAA/Work/LAAOwnerTaskAPI.swift`, `Conduit/LAA/Work/LAAOwnerTaskOutbox.swift`,
-  `Conduit/LAA/Work/LAAOwnerTaskLocalDrafts.swift`
+- Legacy local owner tasks: iOS/Mac UI removed on 2026-12-17 (open rows previously migrated to Linear `BUS` and retired in Freesia `laa-notes`); Bridge endpoints remain intact for backend/agent compatibility.
 - LAA composer formatting and instruction-file editor: `Conduit/LAA/Instructions/`; keyboard menu inserts Markdown at the selection and preview renders it. Instruction editing is disabled in both app and Bridge pending independent review. It uses dedicated scopes, conditional saves and backups; external non-cooperating writers retain a check-to-rename race.
 - Composer primitives: `Conduit/Views/Components/ComposerPasteTextView.swift`,
   `Conduit/Views/Components/ComposerFullEditor.swift`, `Conduit/Views/Components/ComposerDraftStore.swift`
@@ -886,23 +884,17 @@ store · the session and project API · the owner-task API · Console job observ
 - Short numbers (refs): `bridge/src/refs/registry.mjs`, `bridge/src/refs/service.mjs`, `bridge/src/refs/items.mjs`, `bridge/src/refs/routes.mjs`, `bridge/src/refs/cli.mjs`, `bridge/src/refs/present.mjs`, `bridge/test/refs.test.mjs`; contract: `bridge/README.md`, `docs/laa/BRIDGE.md` §9
   List cache and latency regressions: `bridge/src/tasks/list-cache.mjs`,
   `bridge/test/linear-list-cache.test.mjs`, `bridge/test/linear-owner-performance.test.mjs`.
-- Tests: `ConduitTests/LAATaskBoardTests.swift` (genres, groupings, chips, due words, picks), `ConduitTests/LAALinearTaskTests.swift`, `ConduitTests/LAATaskRunTests.swift` (statuses, filters, create body, completion and the batch over a loopback Bridge), `ConduitTests/LAAWorkTests.swift`, `ConduitTests/LAAWorkRefTests.swift`, `ConduitTests/LAAOwnerTaskAPITests.swift`,
-  `ConduitUITests/LAAWorkUITests.swift`, `ConduitUITests/LAAWorkSessionUITests.swift`, `ConduitUITests/LAAWorkLinearUITests.swift`, `ConduitUITests/LAATaskRunUITests.swift`,
+- Tests: `ConduitTests/LAAWorkTests.swift`, `ConduitTests/LAAWorkRefTests.swift`,
+  `ConduitUITests/LAAWorkUITests.swift`, `ConduitUITests/LAAWorkSessionUITests.swift`, `ConduitUITests/LAATaskRunUITests.swift`,
   `ConduitUITests/LAAWorkRefUITests.swift`, `ConduitUITests/LAAWorkShotsUITests.swift`, `scripts/laa/work-ui-fixture.mjs`
 
-- Full Linear client: `Conduit/LAA/Work/LAAPersonalTaskList.swift`, `Conduit/LAA/Work/LAAPersonalTaskDetail.swift`,
-  `Conduit/LAA/Work/LAAPersonalTaskEditor.swift`, `Conduit/LAA/Work/LAAPersonalTaskConnections.swift`,
-  `Conduit/LAA/Work/LAAPersonalInbox.swift`, `Conduit/LAA/Work/LAAPersonalTaskQueue.swift`,
-  `Conduit/LAA/Work/LAALinearTaskCache.swift`, `Conduit/LAA/Work/LAALinearTaskRoute.swift`,
-  `Conduit/LAA/Work/LAATaskSessionReferences.swift`; contract: `bridge/docs/personal-tasks.md`.
-  Bridge: `bridge/src/tasks/personal.mjs`, `bridge/src/tasks/agent-inbox.mjs`,
+- Full Linear client: in-app Task UI moved to standalone `laa-notes` (Freesia) on 2026-12-17; contract: `bridge/docs/personal-tasks.md`.
+  Bridge (preserved for Freesia and agents): `bridge/src/tasks/personal.mjs`, `bridge/src/tasks/agent-inbox.mjs`,
   `bridge/src/tasks/owner-notifications.mjs`, `bridge/src/tasks/operation-ledger.mjs`,
-  `bridge/src/routes/personal-tasks.mjs`. Tests: `ConduitTests/LAAPersonalTaskTests.swift`,
-  `ConduitTests/LAAPersonalTaskQueueTests.swift`, `ConduitTests/LAALinearTaskIntegrationTests.swift`,
-  `ConduitUITests/LAAFullTaskUITests.swift`, `bridge/test/agent-inbox.test.mjs`, `bridge/test/linear-actor.test.mjs`.
+  `bridge/src/routes/personal-tasks.mjs`. Tests: `bridge/test/agent-inbox.test.mjs`, `bridge/test/linear-actor.test.mjs`.
 
 **Rulings**
-- Work uses a four-destination selector with overflow and keeps New available while a session is open. Usage and its widget share kit meter semantics; the Bridge refreshes MacBook capacity and API balances at 05:00 JST, separately from interactive Sync.
+- Work uses a three-destination selector (`Projects`, `Sessions`, `Decisions`; `Tasks` moved to Freesia and task deep links forward to `laanotes://tasks`) and keeps New available while a session is open. Usage and its widget share kit meter semantics; the Bridge refreshes MacBook capacity and API balances at 05:00 JST, separately from interactive Sync.
 - Session and successor writes keep the exact body, request ID and idempotency
   key until their outcome is known; the existing composer never sends through
   Hermes for these requests. Event history gaps trigger a detail and artifact
@@ -1260,31 +1252,28 @@ this repo, that a decision about looks carries pictures (RUNTIME 「判断ボー
 
 ## LAA campaign decisions
 
-Work › `Campaigns` lists confirmed eligible offers and choices without sending individual Decision Board questions. A type menu lists the categories present, using ledger labels: 懸賞, 登録特典, 助成金・補助金, 機能追加, 利用者特典, セール and future categories. Waiting rows and deals are ordered by category and genre, deadline, or newest. `応募済み` rows are hidden by default and appear by search or the `応募済` status filter. Deals only open the offer page. The Work count is the number waiting for a choice; chosen rows still move under 判断済み and can change until acted on.
+Migrated out of Hortensia to Magnolia (`/offers?tab=campaigns` / `/campaigns`) on 2026-12-17 (`req_421cf3ee4ead`, `req_f6073392fe49`). Hortensia's Work › Decisions section now shows `Decisions` and `Proposals` only; the shared Bridge route remains here as the single backend for Magnolia and compatible clients, serving confirmed eligible offers (`懸賞`, `登録特典`, `助成金・補助金`, `機能追加`, `利用者特典`, `セール`) from the campaign-hunt v4 ledger.
 
-**Siblings:** campaign-hunt routine and ledger `list`/`decide` (skill repo) · Bridge route and README · Work hub count · Mac Work (shared view) · shared `LAASearchField` · lab capture fixture
+**Siblings:** campaign-hunt routine and ledger `list`/`decide` (skill repo) · Bridge route and README · Magnolia Campaigns UI
 
 **Code**
-- App: `Conduit/LAA/Work/Campaigns/LAACampaignBoard.swift`, rows and Mac list/detail from `Conduit/LAA/Work/Decisions/LAADecisionCard.swift`; hub section and count: `Conduit/LAA/Today/LAAWorkHub.swift`
 - Bridge: `bridge/src/routes/campaigns.mjs`, registered in `bridge/src/routes/index.mjs`; contract: `bridge/README.md`
-- Tests: `ConduitTests/LAACampaignBoardTests.swift`, `bridge/test/campaigns.test.mjs`, `scripts/laa/lab/capture-fixture.mjs`
+- Tests: `bridge/test/campaigns.test.mjs`, `ConduitTests/LAAToolProposalBoardTests.swift`
 
 **Rulings**
-- The Bridge runs the skill's `list` and `decide` commands, never reads the ledger file, and forwards only allowlisted fields. The app asks for `?kind=all&status=all` for local search; omitting `kind` keeps the older site-only route.
-- HO-20–23 (2026-11-26): the routine verifies conditions at runtime against 1Password and logs only the eligibility result/reason. It uses the Google Sub3 X account for authorized no-phone/no-address entries; offers without those fields do not wait for a choice. Applied rows require a read-back receipt; deals never take a decision.
-- Read with `sessions:read`, decide with `sessions:write` and `Idempotency-Key`, the decision board's scopes; no new
-  scope. Choosing twice records the same state, so a failed attempt frees its key.
-- No confirmation dialog: the choice stays changeable until the run reads it.
-- Rows are `LAADecisionCard`s like the decision board (2026-12-06) with no action buttons on the card: `Open` and `work.campaign.decide.<id>` live in `LAACampaignDetailView`, a sheet on the iPhone and the right pane of `LAADecisionListDetail` on the Mac, and in the row's context menu; ↑ ↓ move the selection on the Mac.
+- The Bridge runs the skill's `list` and `decide` commands, never reads the ledger file, and forwards only allowlisted fields. Clients ask for `?kind=all&status=all` for local search; omitting `kind` keeps the older site-only route.
+- HO-20–23 (2026-11-26): the routine verifies conditions at runtime against 1Password and logs only the eligibility result/reason. Applied rows require a read-back receipt; deals never take a decision.
+- Read with `sessions:read`, decide with `sessions:write` and `Idempotency-Key`, the decision board's scopes; no new scope. Choosing twice records the same state, so a failed attempt frees its key.
 - Kinds, actions and categories are open strings. Unverified and expired rows are filtered in the ledger, Bridge and app, with deadline days evaluated in Asia/Tokyo.
+- 2026-12-17: removed the Hortensia SwiftUI campaign board, polling, and sub-tab; campaign browsing, filtering, and decisions live exclusively in Magnolia.
 
 **Owner check on the device**
-- Open Work › Campaigns. Use the type menu, then search or select 応募済; deals are browse-only and expired or ineligible rows never appear.
+- Open Hortensia Work › Decisions and confirm only `Decisions` and `Proposals` appear (no `Campaigns` sub-tab). Open Magnolia › Campaigns to view and manage campaigns.
 
 **Open gaps**
-- No notification or link opens the section yet; the count refreshes with the hub every 15 seconds.
+- None in Hortensia; future campaign ledger extensions are scoped alongside the campaign-hunt skill and Bridge contract.
 
-**Checked:** 2026-12-06, laa/ui-refresh-integration (laa/ui-refresh-decisions f6f89badc: shared `LAADecisionCard`, `LAACampaignDetailView` sheet and Mac detail pane, keyboard navigation; `LAACampaignBoardTests`; Mac 1280 × 820 light/dark captures; `laa-app-gate pre hortensia`); 2026-11-28, laa/v2-design-residual (the type menu reads All Types and the filter's state group Status); 2026-11-27, laa/v2-design-polish (each waiting row's choices in one menu (`work.campaign.decide.<id>`), the overflow shows Campaigns selected, the category not repeated under its own heading, search placeholder Search); 2026-11-26, cceebc05 (HO-20–23): Bridge and app coverage for verified eligibility, JST expiry, the category menu, applied search and browse-only deals.
+**Checked:** 2026-12-17, laa/remove-campaigns-ui-20261217 (removed Hortensia Campaigns UI/board/tests/fixtures while retaining shared Bridge `/v1/campaigns` route for Magnolia; verified Bridge tests, repo checks, `laa-design check`, and build gate).
 
 ## LAA answers from a notification, and which Mac notifications arrive
 
@@ -4461,7 +4450,7 @@ and the widget's pickers (no status), and no Settings caption or doc names it
 
 **Code**
 - Status: `Conduit/Services/AppState.swift` (sessionLiveStatus, refreshLiveSessionStatuses, recordActiveListEvidence, chatListPollTick, readPendingCatalogChange, laaMacWindowOnScreen, laaMacOnScreenChanged), `Conduit/Services/SessionLiveStatusIndex.swift`, `Conduit/Services/PowerPolicy.swift` (ChatListPollPacer)
-- Mac window visibility: `Conduit/LAA/Design/LAAAppActivity.swift` (`LAAAppActivityState.isOnScreen`, `LAAAppActivityState.shouldPoll`, `LAAAppActivity.readMacAppKitSnapshot`, `syncFromAppKit`, `EnvironmentValues.laaWindowOnScreen`, `laaTrackWindowOnScreen`), `Conduit/LAA/Mac/LAAMacShell.swift`, `Conduit/LAA/Work/LAAWorkDesktop.swift`, `Conduit/LAA/Work/LAAWorkProjectHome.swift`, `Conduit/LAA/Work/LAAWorkSessionDetail.swift`, `Conduit/LAA/Work/LAALinearTasksView.swift`, `Conduit/LAA/Work/Decisions/LAADecisionBoard.swift`, `Conduit/LAA/Work/Decisions/LAADecisionDetailView.swift`, `Conduit/LAA/Today/LAAWorkHub.swift`, `Conduit/LAA/Studio/LAAStudioHome.swift`, `ConduitTests/LAAMacCatalystTests.swift` (testOffScreenMacWindowPausesChatListReadsAndCatchesUpOnReturn, testShouldPollGatesMacOffScreenWindowsAndPreservesSideBySideAndIOS, testAppActivityMacBackgroundLaunchSeedsInactiveAndOccludedFromAppKitSnapshot, testReadMacAppKitSnapshotInspectsLiveNSApplicationOnCatalyst), `ConduitTests/LAAWorkDesktopTests.swift`, `ConduitTests/LAAStudioTests.swift`
+- Mac window visibility: `Conduit/LAA/Design/LAAAppActivity.swift` (`LAAAppActivityState.isOnScreen`, `LAAAppActivityState.shouldPoll`, `LAAAppActivity.readMacAppKitSnapshot`, `syncFromAppKit`, `EnvironmentValues.laaWindowOnScreen`, `laaTrackWindowOnScreen`), `Conduit/LAA/Mac/LAAMacShell.swift`, `Conduit/LAA/Work/LAAWorkDesktop.swift`, `Conduit/LAA/Work/LAAWorkProjectHome.swift`, `Conduit/LAA/Work/LAAWorkSessionDetail.swift`, `Conduit/LAA/Work/Decisions/LAADecisionBoard.swift`, `Conduit/LAA/Work/Decisions/LAADecisionDetailView.swift`, `Conduit/LAA/Today/LAAWorkHub.swift`, `Conduit/LAA/Studio/LAAStudioHome.swift`, `ConduitTests/LAAMacCatalystTests.swift` (testOffScreenMacWindowPausesChatListReadsAndCatchesUpOnReturn, testShouldPollGatesMacOffScreenWindowsAndPreservesSideBySideAndIOS, testAppActivityMacBackgroundLaunchSeedsInactiveAndOccludedFromAppKitSnapshot, testReadMacAppKitSnapshotInspectsLiveNSApplicationOnCatalyst), `ConduitTests/LAAWorkDesktopTests.swift`, `ConduitTests/LAAStudioTests.swift`
 - Rows: `Conduit/Views/V2/V2SessionRow.swift` (V2SessionStatus, v2RowStatus), `Conduit/Views/V2/V2ChatsView.swift` (the poll's task, showsLiveRows, nestSummary, V2ProjectRow), `Conduit/Views/V2/V2ProjectPage.swift`, `Conduit/Views/SidebarView.swift`
 - What the list column shows: `Conduit/Views/V2/V2Shell.swift` (V2SplitLayout.showsChatRows)
 - Tests: `ConduitTests/AppStateChatResumeTests.swift` (testOpenChatLiveStatusPrecedence, testAnotherProfilesRowInAllFollowsTheRegistry), `ConduitTests/V2SplitLayoutTests.swift` (testV2ListColumnKeepsLiveRowsBesideTheChat)
@@ -4520,7 +4509,7 @@ point at the map and its check
 **Code**
 - LAA build branding, localized bundle resources and extension names: `project-laa.yml`, `project-personal.yml`, `scripts/laa/brand-bundle.py`, `scripts/laa/brand-copy.json`, `scripts/laa/check-brand-bundle.py`, `scripts/laa/testflight.sh`, `Shared/LAAProductBrand.swift`, `Conduit/Views/Login/LoginScreens.swift`, `Conduit/Models/AppIconChoice.swift`, `Conduit/Theme.swift`
 - Shared type, spacing and controls: `Conduit/LAA/Design/LAAComponents.swift`, `Conduit/LAA/Design/LAAModelDisplay.swift`, `Conduit/LAA/Design/LAATokens.swift`.
-- Root Settings and control labels: `Conduit/LAA/LAASettingsAction.swift`, `Conduit/LAA/LAAAppShell.swift`, `Conduit/LAA/Chats/LAAChatsContent.swift`, `Conduit/LAA/Brain/LAABrainView.swift`, `Conduit/LAA/Assets/LAAAssetsView.swift`, `Conduit/LAA/Work/LAAWorkView.swift`, `Conduit/LAA/Today/LAAWorkHub.swift` (LAAWorkToolbar), `Conduit/LAA/Usage/LAAUsageView.swift`, `Conduit/Views/LoginView.swift`, `Conduit/LAA/LAACopy.swift`, `Conduit/LAA/LAAPairingView.swift`, `Conduit/LAA/Call/LAAEmployeeCallView.swift`
+- Root Settings and control labels: `Conduit/LAA/LAASettingsAction.swift`, `Conduit/LAA/LAAAppShell.swift`, `Conduit/LAA/Chats/LAAChatsContent.swift`, `Conduit/LAA/Brain/LAABrainView.swift`, `Conduit/LAA/Assets/LAAAssetsView.swift`, `Conduit/LAA/Today/LAAWorkHub.swift` (LAAWorkToolbar), `Conduit/LAA/Usage/LAAUsageView.swift`, `Conduit/Views/LoginView.swift`, `Conduit/LAA/LAACopy.swift`, `Conduit/LAA/LAAPairingView.swift`, `Conduit/LAA/Call/LAAEmployeeCallView.swift`
 - Widgets, Watch and sharing: `ConduitWidgets/LauncherWidgets.swift`, `ConduitWidgets/HermesTurnLiveActivity.swift`, `ConduitWatch/WatchTheme.swift`, `ConduitWatch/ConduitWatchShortcuts.swift`, `Shared/Widgets/WidgetConfiguration.swift`, `Shared/Widgets/WidgetLocalization.swift`, `ConduitShareExtension/ShareDraftSheet.swift`, `Conduit/LAA/Design/LAAColorValues.swift`, `assets/laa/LAAAccent.xcassets/Contents.json`
 - Static voice copy and redacted notifications: `Conduit/Voice/GeminiLive/GeminiLiveConversationController.swift`, `Conduit/Voice/SpeechServerSpeech.swift`, `Conduit/Voice/VoiceBackgroundJobs.swift`, `Shared/WatchVoice/WatchCallAnswer.swift`, `Shared/WatchVoice/WatchJobRelay.swift`, `Shared/Notifications/NotificationCopy.swift`, `ConduitNotificationService/NotificationService.swift`
 - Tests: `scripts/tests/test_laa_brand_bundle.py`, `scripts/tests/test_laa_brand_bundle_check.py`, `ConduitTests/LAABuildBrandTests.swift`, `ConduitTests/LAADesignTokensTests.swift`, `ConduitUITests/LAAChromeUITests.swift`, `ConduitUITests/LAAStaffCallUITests.swift`
@@ -4816,7 +4805,7 @@ The LAA employee transcript and composer, including the cached opening preview a
 
 **Code**
 - Follow-up field, message actions and the model menu: `Conduit/LAA/Work/LAAWorkComposer.swift`, `Conduit/LAA/Work/LAAWorkImageAttachment.swift`, `Conduit/LAA/Work/LAAWorkMessageForm.swift`, `Conduit/LAA/Work/LAAWorkMessageActions.swift`, `Conduit/LAA/Work/LAAWorkMessageRow.swift`, `Conduit/LAA/Work/LAAWorkSessionParts.swift`, `Conduit/LAA/Design/LAAEffortMark.swift`, `Conduit/LAA/Design/LAAModelMark.swift`, `Conduit/LAA/Design/LAAModelEffortPicker.swift`, `Conduit/LAA/Design/LAAGlassActionButton.swift`, `assets/laa/LAAAccent.xcassets/LAADeepSeekMark.imageset/Contents.json`, `Conduit/LAA/Work/LAAWorkPaneViews.swift`, `scripts/laa/work-ui-fixture.mjs`, `ConduitUITests/LAAChatPolishUITests.swift`, `ConduitUITests/LAAWorkSessionUITests.swift`, `ConduitUITests/LAASessionModelDisplayUITests.swift`
-- Sessions and projects: `Conduit/LAA/Work/LAAWorkSessionsSection.swift`, `Conduit/LAA/Work/LAAWorkArchivePrompt.swift`, `Conduit/LAA/Work/LAAWorkDesktop.swift`, `Conduit/LAA/Work/LAAWorkStatusMark.swift`, `Conduit/LAA/Work/LAAWorkSessionLauncher.swift`, `Conduit/LAA/Work/LAAWorkSessionSubmission.swift`, `ConduitTests/LAAWorkSessionSubmissionTests.swift`, `Conduit/LAA/Work/LAAWorkModelSelection.swift`, `Conduit/LAA/Work/LAAWorkSessionControls.swift`, `Conduit/LAA/Work/LAAWorkProjectsSection.swift`, `Conduit/LAA/Work/LAAWorkView.swift`, `Conduit/LAA/Work/LAAWorkSessionDetail.swift`, `Conduit/LAA/Work/LAAWorkProject.swift`, `Conduit/LAA/Work/LAAWorkModels.swift`, `Conduit/LAA/Work/LAAWorkTranscriptPages.swift`, `Conduit/Views/Components/TranscriptBackfillControl.swift`, `Conduit/LAA/Work/LAAWorkSessionProjectMove.swift`, `Conduit/LAA/Work/LAAWorkInitialInstruction.swift`
+- Sessions and projects: `Conduit/LAA/Work/LAAWorkSessionsSection.swift`, `Conduit/LAA/Work/LAAWorkArchivePrompt.swift`, `Conduit/LAA/Work/LAAWorkDesktop.swift`, `Conduit/LAA/Work/LAAWorkStatusMark.swift`, `Conduit/LAA/Work/LAAWorkSessionLauncher.swift`, `Conduit/LAA/Work/LAAWorkSessionSubmission.swift`, `ConduitTests/LAAWorkSessionSubmissionTests.swift`, `Conduit/LAA/Work/LAAWorkModelSelection.swift`, `Conduit/LAA/Work/LAAWorkSessionControls.swift`, `Conduit/LAA/Work/LAAWorkProjectsSection.swift`, `Conduit/LAA/Work/LAAWorkSessionDetail.swift`, `Conduit/LAA/Work/LAAWorkProject.swift`, `Conduit/LAA/Work/LAAWorkModels.swift`, `Conduit/LAA/Work/LAAWorkTranscriptPages.swift`, `Conduit/Views/Components/TranscriptBackfillControl.swift`, `Conduit/LAA/Work/LAAWorkSessionProjectMove.swift`, `Conduit/LAA/Work/LAAWorkInitialInstruction.swift`
 - Project requirements and progress (list rows, detail page, owner's requirement changes, fixture): `Conduit/LAA/Work/LAAWorkProjectRequirements.swift`, `Conduit/LAA/Work/LAAWorkProjectOverview.swift`, `Conduit/LAA/Work/LAAWorkProjectHome.swift`, `Conduit/LAA/Work/LAAWorkProjectFixtureView.swift`, `Conduit/LAA/Work/LAAWorkCopy.swift`, `bridge/src/routes/projects.mjs`, `bridge/src/routes/project-requirements.mjs`, `Conduit/LAA/Work/LAAWorkRequirementDetail.swift`, `ConduitTests/LAAWorkProjectRequirementTests.swift`, `ConduitTests/LAAWorkProjectSnapshotTests.swift`
 - Name and first instruction sheet: `Conduit/LAA/Work/LAAWorkInitialInstruction.swift`, `Conduit/LAA/Work/LAAWorkSessionDetail.swift`, `Conduit/LAA/Work/LAAWorkPaneViews.swift`, `bridge/src/sessions/service.mjs` (initialInstruction), `bridge/src/routes/sessions.mjs`, `bridge/test/sessions.test.mjs`, `bridge/test/first-prompt.test.mjs`, `ConduitUITests/LAAWorkSessionUITests.swift`
 - Directory, decisions, images and notifications: `bridge/src/sessions/daemon.mjs`, `bridge/src/sessions/images.mjs`, `bridge/src/sessions/local-images.mjs`, `bridge/src/sessions/history.mjs`, `bridge/src/notify/index.mjs`, `bridge/src/notify/deliver.py`, `Conduit/LAA/Work/LAAWorkSessionCache.swift`, `Conduit/LAA/Work/LAAWorkSessionDecision.swift`, `Conduit/LAA/Work/LAAWorkSessionImage.swift`, `bridge/test/paseo-daemon.test.mjs`, `ConduitUITests/LAAPaseoUITests.swift`, `scripts/laa/paseo-ui-fixture.mjs`
@@ -5021,7 +5010,7 @@ on the engine the Mac chooses (Local Live, or Gemini Live once it is on). This i
 
 ## LAA Work v3 integration (2026-11-11)
 
-Work presents Projects, Sessions, Decisions (with Campaigns) and Tasks and opens on Projects (owner, 2026-11-23: opening a project shows its requirements, done and under way, with its Sessions; Work opened on Sessions from 2026-11-11, with projects behind 「プロジェクトを管理」 in the Sessions menu, which is gone). Decisions is the board's own section with its count on the segment, and existing answer sheets handle replies. Sessions can still be grouped by project; a project row opens `LAAWorkProjectHome` on the phone and the Mac's list and detail (`LAAWorkDesktopProjectsView`), with rename, instructions, archive and restore. A new project is the Projects section's own first button; Sessions' + makes a Session only. Skills and routines are listed in Alstroemeria › Digital, not in Hortensia (2026-12-10); Usage opens from the Work gauge. Session tools are not listed; a running session ends with one thinking.../Compacting... line (LAA Work session presentation); cached transcripts remain visible during refresh. iPhone and Mac retain their list/detail routes and existing task/session mutations.
+Work presents Projects, Sessions, Decisions (with Proposals) and Tasks and opens on Projects (owner, 2026-11-23: opening a project shows its requirements, done and under way, with its Sessions; Work opened on Sessions from 2026-11-11, with projects behind 「プロジェクトを管理」 in the Sessions menu, which is gone). Decisions is the board's own section with its count on the segment, and existing answer sheets handle replies. Sessions can still be grouped by project; a project row opens `LAAWorkProjectHome` on the phone and the Mac's list and detail (`LAAWorkDesktopProjectsView`), with rename, instructions, archive and restore. A new project is the Projects section's own first button; Sessions' + makes a Session only. Skills and routines are listed in Alstroemeria › Digital, not in Hortensia (2026-12-10); Usage opens from the Work gauge. Session tools are not listed; a running session ends with one thinking.../Compacting... line (LAA Work session presentation); cached transcripts remain visible during refresh. iPhone and Mac retain their list/detail routes and existing task/session mutations.
 
 **Siblings:** Work on iPhone and Mac · Usage · decision sheets · session tools
 

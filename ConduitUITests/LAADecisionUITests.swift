@@ -338,9 +338,7 @@ final class LAADecisionUITests: XCTestCase {
             XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'work.decision.dec_'")).firstMatch
                 .waitForExistence(timeout: 15))
             screenshot("work-decisions-after-\(style)", app)
-            app.buttons["work.section.tasks"].tap()
-            XCTAssertTrue(app.buttons["work.tasks.quick"].waitForExistence(timeout: 15))
-            screenshot("work-tasks-after-\(style)", app)
+            XCTAssertFalse(app.buttons["work.section.tasks"].exists)
             XCTAssertEqual(app.activityIndicators.count, 0)
             app.buttons["work.usage"].tap()
             XCTAssertTrue(app.staticTexts["Usage"].waitForExistence(timeout: 15))

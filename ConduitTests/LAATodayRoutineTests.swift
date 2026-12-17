@@ -102,5 +102,31 @@ final class LAATodayRoutineTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(block.horizontalFrame(canvasWidth: 344).width, 150)
         }
     }
+
+    func testRoutinePatchClearDurationAndFetchTTLPolicy() throws {
+        let patch = LAAOwnerRoutinePatchPayload(
+            time: "",
+            durationMinutes: nil,
+            clearDurationMinutes: true
+        )
+        let data = try JSONEncoder().encode(patch)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["time"] as? String, "")
+        XCTAssertTrue(json["durationMinutes"] is NSNull)
+
+        let t0 = Date(timeIntervalSince1970: 1_797_000_000)
+        XCTAssertFalse(LAATodayRoutineStore.shouldFetch(
+            hasSnapshot: true, fetchedAt: t0, fetchedDate: "2026-12-17", todayISO: "2026-12-17",
+            fetchedRevision: 2, bridgeRevision: 2, force: false, now: t0.addingTimeInterval(59)
+        ))
+        XCTAssertTrue(LAATodayRoutineStore.shouldFetch(
+            hasSnapshot: true, fetchedAt: t0, fetchedDate: "2026-12-16", todayISO: "2026-12-17",
+            fetchedRevision: 2, bridgeRevision: 2, force: false, now: t0.addingTimeInterval(10)
+        ))
+        XCTAssertTrue(LAATodayRoutineStore.shouldFetch(
+            hasSnapshot: true, fetchedAt: t0, fetchedDate: "2026-12-17", todayISO: "2026-12-17",
+            fetchedRevision: 2, bridgeRevision: 2, force: true, now: t0.addingTimeInterval(1)
+        ))
+    }
 }
 #endif

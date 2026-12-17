@@ -37,25 +37,53 @@ struct LAACalendarResponse: Codable {
         var recurringEventId: String? = nil
         var timeZone: String? = nil
 
+        private static let isoLock = NSLock()
+        private static let isoFormatter: ISO8601DateFormatter = {
+            let f = ISO8601DateFormatter()
+            return f
+        }()
+        private static let isoFractionalFormatter: ISO8601DateFormatter = {
+            let f = ISO8601DateFormatter()
+            f.formatOptions.insert(.withFractionalSeconds)
+            return f
+        }()
+
+        private static func parseISO8601(_ text: String) -> Date? {
+            isoLock.lock()
+            defer { isoLock.unlock() }
+            if let value = isoFormatter.date(from: text) { return value }
+            return isoFractionalFormatter.date(from: text)
+        }
+
+        private static func parseAllDayYMD(_ text: String, calendar: Calendar) -> Date? {
+            let bytes = Array(text.utf8)
+            guard bytes.count == 10, bytes[4] == 45, bytes[7] == 45 else { return nil }
+            func digits(_ range: Range<Int>) -> Int? {
+                var value = 0
+                for idx in range {
+                    let b = bytes[idx]
+                    guard b >= 48 && b <= 57 else { return nil }
+                    value = value * 10 + Int(b - 48)
+                }
+                return value
+            }
+            guard let year = digits(0..<4), let month = digits(5..<7), let day = digits(8..<10) else { return nil }
+            let components = DateComponents(year: year, month: month, day: day)
+            guard let value = calendar.date(from: components),
+                  calendar.component(.year, from: value) == year,
+                  calendar.component(.month, from: value) == month,
+                  calendar.component(.day, from: value) == day else { return nil }
+            return value
+        }
+
         func value(calendar inputCalendar: Calendar = .current) throws -> LAACalendarEvent {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = inputCalendar.timeZone
             func date(_ text: String) -> Date? {
                 if allDay {
-                    guard text.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else { return nil }
-                    let parts = text.split(separator: "-").compactMap { Int($0) }
-                    guard parts.count == 3 else { return nil }
-                    let components = DateComponents(year: parts[0], month: parts[1], day: parts[2])
-                    guard let value = calendar.date(from: components),
-                          calendar.component(.year, from: value) == parts[0],
-                          calendar.component(.month, from: value) == parts[1],
-                          calendar.component(.day, from: value) == parts[2] else { return nil }
-                    return value
+                    return Self.parseAllDayYMD(text, calendar: calendar)
                 }
-                let formatter = ISO8601DateFormatter()
-                if let value = formatter.date(from: text) { return value }
-                formatter.formatOptions.insert(.withFractionalSeconds)
-                return formatter.date(from: text)
+                return Self.parseISO8601(text)
             }
             guard let first = date(start), let last = date(end), first < last else { throw LAABridgeError.invalidResponse }
             var event = LAACalendarEvent(id: calendarId.map { $0 + ":" + id } ?? id, title: title, start: first, end: last, allDay: allDay, location: location)
@@ -88,13 +116,25 @@ struct LAACalendarResponse: Codable {
     /// Remembers the last non-list calendar mode when toggling between Agenda and Calendar.
     @Published private(set) var lastCalendarMode: LAACalendarMode = .day
     static let calendarsCacheTTL: TimeInterval = 60
+    static let eventsCacheTTL: TimeInterval = 30
+    private static let queryISOLock = NSLock()
+    private static let queryISOFormatter = ISO8601DateFormatter()
     private var cacheKey: String?
     private var calendarsFetchedAt: Date?
     private var calendarsFetchedRevision: Int?
+    private var lastEventsRequestKey: String?
+    private var eventsFetchedAt: Date?
+    private var eventsFetchedRevision: Int?
     private var generation = 0
     private var currentDay = Calendar.current.startOfDay(for: Date())
     // LAA personal copy is rendered with Text(verbatim:).
     private static let connectMessage = "Disconnected"
+
+    private nonisolated static func formatQueryISO(_ date: Date) -> String {
+        queryISOLock.lock()
+        defer { queryISOLock.unlock() }
+        return queryISOFormatter.string(from: date)
+    }
 
     init() {
         #if DEBUG
@@ -149,11 +189,10 @@ struct LAACalendarResponse: Codable {
     static func requestPath(now: Date = Date(), calendar: Calendar = .current) -> String {
         let start = calendar.startOfDay(for: now)
         let end = calendar.date(byAdding: .day, value: 7, to: start) ?? start
-        let formatter = ISO8601DateFormatter()
         var parts = URLComponents()
         parts.path = "/v1/calendar/events"
-        parts.queryItems = [URLQueryItem(name: "start", value: formatter.string(from: start)),
-                           URLQueryItem(name: "end", value: formatter.string(from: end))]
+        parts.queryItems = [URLQueryItem(name: "start", value: formatQueryISO(start)),
+                           URLQueryItem(name: "end", value: formatQueryISO(end))]
         return parts.string ?? "/v1/calendar/events"
     }
 
@@ -163,6 +202,8 @@ struct LAACalendarResponse: Codable {
         } else {
             selectedCalendarIDs.insert(id)
         }
+        lastEventsRequestKey = nil
+        eventsFetchedAt = nil
         filterSelectionRevision &+= 1
     }
 
@@ -185,10 +226,32 @@ struct LAACalendarResponse: Codable {
         return elapsed < 0 || !(elapsed < ttl)
     }
 
-    func refresh(bridge: LAABridgeSession, forceCalendars: Bool = false, now: Date = Date()) async {
+    /// Reuses already-loaded events for the exact same `(range, selectedCalendarIDs)`
+    /// within `ttl` on the same bridge revision so switching sub-tabs (Schedule <->
+    /// Payments <-> Routine) or tapping sibling days in an already-fetched week/month
+    /// avoids redundant Bridge + Google Calendar round-trips.
+    nonisolated static func shouldFetchEvents(
+        requestKey: String,
+        lastRequestKey: String?,
+        loaded: Bool,
+        fetchedAt: Date?,
+        fetchedRevision: Int?,
+        bridgeRevision: Int,
+        force: Bool,
+        now: Date = Date(),
+        ttl: TimeInterval = eventsCacheTTL
+    ) -> Bool {
+        if force || !loaded || lastRequestKey != requestKey { return true }
+        guard let fetchedAt, fetchedRevision == bridgeRevision else { return true }
+        let elapsed = now.timeIntervalSince(fetchedAt)
+        return elapsed < 0 || !(elapsed < ttl)
+    }
+
+    func refresh(bridge: LAABridgeSession, forceCalendars: Bool = false, forceEvents: Bool = false, now: Date = Date()) async {
         guard bridge.status == .paired, let deviceID = bridge.deviceID else {
             cacheKey = nil; calendars = []; selectedCalendarIDs = []
             calendarsFetchedAt = nil; calendarsFetchedRevision = nil
+            lastEventsRequestKey = nil; eventsFetchedAt = nil; eventsFetchedRevision = nil
             await refresh(isPaired: false) { LAACalendarResponse(items: []) }; return
         }
         let identity = deviceID + ":calendar"
@@ -196,22 +259,43 @@ struct LAACalendarResponse: Codable {
             cacheKey = identity
             calendarsFetchedAt = nil
             calendarsFetchedRevision = nil
+            lastEventsRequestKey = nil
+            eventsFetchedAt = nil
+            eventsFetchedRevision = nil
             let cached = LAAGoogleCache.read(LAACalendarLocalState.self, key: identity)
             calendars = cached?.calendars ?? []; selectedCalendarIDs = Set(cached?.selectedIDs ?? [])
             events = cached?.events ?? []; skippedCount = cached?.skippedCount ?? 0; loaded = cached != nil
+        }
+        let needCalendars = Self.shouldFetchCalendars(
+            hasCalendars: !calendars.isEmpty,
+            fetchedAt: calendarsFetchedAt,
+            fetchedRevision: calendarsFetchedRevision,
+            bridgeRevision: bridge.revision,
+            force: forceCalendars,
+            now: now
+        )
+        let previewRange = mode.fetchRange(containing: selectedDate)
+        let previewKey = Self.eventsRequestKey(range: previewRange, calendarIDs: selectedCalendarIDs)
+        if !needCalendars,
+           !selectedCalendarIDs.isEmpty,
+           errorMessage == nil,
+           !Self.shouldFetchEvents(
+               requestKey: previewKey,
+               lastRequestKey: lastEventsRequestKey,
+               loaded: loaded,
+               fetchedAt: eventsFetchedAt,
+               fetchedRevision: eventsFetchedRevision,
+               bridgeRevision: bridge.revision,
+               force: forceEvents || forceCalendars,
+               now: now
+           ) {
+            return
         }
         isLoading = true; errorMessage = nil
         generation += 1; let current = generation
         defer { if current == generation { isLoading = false } }
         do {
-            if Self.shouldFetchCalendars(
-                hasCalendars: !calendars.isEmpty,
-                fetchedAt: calendarsFetchedAt,
-                fetchedRevision: calendarsFetchedRevision,
-                bridgeRevision: bridge.revision,
-                force: forceCalendars,
-                now: now
-            ) {
+            if needCalendars {
                 let list: LAABridgeResponse<LAAGoogleCalendarList> = try await bridge.request(method: "GET", path: "/v1/calendar/calendars")
                 guard current == generation, !Task.isCancelled else { return }
                 let previous = Set(calendars.map(\.id))
@@ -222,22 +306,40 @@ struct LAACalendarResponse: Codable {
                 calendarsFetchedRevision = bridge.revision
             }
             if selectedCalendarIDs.isEmpty {
-                events = []; skippedCount = 0; loaded = true; saveLocal()
+                events = []; skippedCount = 0; loaded = true
+                lastEventsRequestKey = nil; eventsFetchedAt = now; eventsFetchedRevision = bridge.revision
+                saveLocal()
                 LAACalendarSnapshot.save(nil)
                 WidgetCenter.shared.reloadTimelines(ofKind: "LAANextEvent")
                 return
             }
             let range = mode.fetchRange(containing: selectedDate)
+            let requestKey = Self.eventsRequestKey(range: range, calendarIDs: selectedCalendarIDs)
+            if !Self.shouldFetchEvents(
+                requestKey: requestKey,
+                lastRequestKey: lastEventsRequestKey,
+                loaded: loaded,
+                fetchedAt: eventsFetchedAt,
+                fetchedRevision: eventsFetchedRevision,
+                bridgeRevision: bridge.revision,
+                force: forceEvents || forceCalendars,
+                now: now
+            ) {
+                return
+            }
             var parts = URLComponents(); parts.path = "/v1/calendar/events"
-            let iso = ISO8601DateFormatter()
-            parts.queryItems = [URLQueryItem(name: "start", value: iso.string(from: range.start)), URLQueryItem(name: "end", value: iso.string(from: range.end))]
+            parts.queryItems = [URLQueryItem(name: "start", value: Self.formatQueryISO(range.start)), URLQueryItem(name: "end", value: Self.formatQueryISO(range.end))]
                 + selectedCalendarIDs.sorted().map { URLQueryItem(name: "calendarId", value: $0) }
             parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
             guard let requestPath = parts.string else { throw LAABridgeError.invalidAddress }
             let response: LAABridgeResponse<LAACalendarResponse> = try await bridge.request(method: "GET", path: requestPath, timeout: 30)
             let values = try response.data.items.map { try $0.value() }.sorted { $0.start < $1.start }
             guard current == generation, !Task.isCancelled else { return }
-            events = values; skippedCount = response.data.skippedCount ?? 0; loaded = true; saveLocal()
+            events = values; skippedCount = response.data.skippedCount ?? 0; loaded = true
+            lastEventsRequestKey = requestKey
+            eventsFetchedAt = now
+            eventsFetchedRevision = bridge.revision
+            saveLocal()
             // Only publish a next-event snapshot when this range contains now (avoid Foundation Date >=).
             if !(now < range.start) && range.end > now {
                 LAACalendarSnapshot.save(.init(updatedAt: now, events: values))
@@ -247,6 +349,12 @@ struct LAACalendarResponse: Codable {
             guard current == generation, !Task.isCancelled else { return }
             errorMessage = Self.message(for: error)
         }
+    }
+
+    nonisolated static func eventsRequestKey(range: DateInterval, calendarIDs: Set<String>) -> String {
+        let startSec = Int64(range.start.timeIntervalSince1970.rounded())
+        let endSec = Int64(range.end.timeIntervalSince1970.rounded())
+        return "\(startSec):\(endSec):" + calendarIDs.sorted().joined(separator: ",")
     }
 
     private func saveLocal() {

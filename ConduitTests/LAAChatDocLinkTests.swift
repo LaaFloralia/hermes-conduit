@@ -154,6 +154,14 @@ final class LAAChatDocLinkTests: XCTestCase {
         XCTAssertEqual(LAANotesHandoff.url(for: URL(string: "laa://brain/bf_YWJj")!)?.absoluteString,
                        "laanotes://brain/bf_YWJj")
         XCTAssertEqual(LAANotesHandoff.url(for: URL(string: "hortensia://daily")!)?.absoluteString, "laanotes://daily")
+        XCTAssertEqual(LAANotesHandoff.url(for: URL(string: "laa://tasks")!)?.absoluteString, "laanotes://tasks")
+        XCTAssertEqual(LAANotesHandoff.url(for: URL(string: "hortensia://tasks?new=1")!)?.absoluteString, "laanotes://tasks?new=1")
+        XCTAssertEqual(LAANotesHandoff.url(for: URL(string: "laa://tasks/BUS-642")!)?.absoluteString, "laanotes://tasks/BUS-642")
+        XCTAssertEqual(LAANotesHandoff.url(for: URL(string: "laa://work/tasks")!)?.absoluteString, "laanotes://tasks")
+        XCTAssertEqual(LAANotesHandoff.url(for: URL(string: "hortensia://work/tasks/linear%3ABUS-123")!)?.absoluteString,
+                       "laanotes://tasks/linear:BUS-123")
+        XCTAssertNil(LAANotesHandoff.url(for: URL(string: "laa://work/tasks/a/b")!))
+        XCTAssertNil(LAANotesHandoff.url(for: URL(string: "laa://work/tasks/..")!))
         XCTAssertNil(LAANotesHandoff.url(for: URL(string: "hortensia://work/sessions/s1")!))
         XCTAssertNil(LAANotesHandoff.url(for: URL(string: "https://example.com")!))
     }

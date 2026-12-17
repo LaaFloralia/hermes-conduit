@@ -324,8 +324,11 @@ final class LAASearchTests: XCTestCase {
         XCTAssertEqual(router.initialQuery, "abc")
         XCTAssertEqual(router.initialDomain, .session)
         XCTAssertTrue(router.handle(url: URL(string: "laa://work/tasks/task-1")!, appState: nil) { tabs.append($0) })
-        XCTAssertEqual(router.pendingTaskID, "task-1")
-        XCTAssertEqual(tabs.last, .work)
+        XCTAssertEqual(router.pendingNotesHandoffURL?.absoluteString, "laanotes://tasks/task-1")
+        XCTAssertFalse(router.isPresented)
+        XCTAssertNil(tabs.last)
+        XCTAssertTrue(router.handle(url: URL(string: "laa://tasks/BUS-42")!, appState: nil) { tabs.append($0) })
+        XCTAssertEqual(router.pendingNotesHandoffURL?.absoluteString, "laanotes://tasks/BUS-42")
         XCTAssertTrue(router.handle(url: URL(string: "laa://search/doc/bf_aHEvcmVhZG1lLm1k")!, appState: nil) { tabs.append($0) })
         XCTAssertEqual(router.pendingHQDocID, "bf_aHEvcmVhZG1lLm1k")
         XCTAssertTrue(router.handle(url: URL(string: "laa://drive?account=ultra&id=d1&kind=file")!, appState: nil) { tabs.append($0) })
@@ -398,24 +401,14 @@ final class LAASearchTests: XCTestCase {
     }
 
     @MainActor
-    func testWorkLinkRequestParsesTaskTarget() {
+    func testWorkLinkRequestAcceptsLegacyTaskLinksForShellHandoff() {
         let request = LAAWorkLinkRequest()
-        XCTAssertNil(request.taskTarget)
         XCTAssertTrue(request.open(URL(string: "laa://work/tasks/LAA-42")!))
-        XCTAssertEqual(request.taskTarget, "LAA-42")
+        XCTAssertEqual(request.url.flatMap(LAANotesHandoff.url(for:))?.absoluteString, "laanotes://tasks/LAA-42")
+        XCTAssertTrue(request.open(URL(string: "laa://tasks/LAA-43")!))
+        XCTAssertEqual(request.url.flatMap(LAANotesHandoff.url(for:))?.absoluteString, "laanotes://tasks/LAA-43")
         XCTAssertTrue(request.open(URL(string: "laa://work/sessions/ses_0123456789abcdef")!))
-        XCTAssertNil(request.taskTarget)
-    }
-
-    func testTaskBoardMatchingTaskMatchesIDAndCaseInsensitiveIdentifier() {
-        let tasks = [
-            LAALinearTask(id: "uuid-1", identifier: "LAA-10", title: "Alpha", description: nil, dueDate: nil, priority: 2, status: "started", stateName: "In Progress", updatedAt: "2026-12-09T00:00:00Z"),
-            LAALinearTask(id: "uuid-2", identifier: "LAA-20", title: "Beta", description: nil, dueDate: nil, priority: 3, status: "unstarted", stateName: "Todo", updatedAt: "2026-12-09T00:00:00Z"),
-        ]
-        XCTAssertEqual(LAATaskBoard.matchingTask(for: "uuid-2", in: tasks)?.id, "uuid-2")
-        XCTAssertEqual(LAATaskBoard.matchingTask(for: "laa-10", in: tasks)?.id, "uuid-1")
-        XCTAssertNil(LAATaskBoard.matchingTask(for: "missing", in: tasks))
-        XCTAssertNil(LAATaskBoard.matchingTask(for: "   ", in: tasks))
+        XCTAssertNil(request.url.flatMap(LAANotesHandoff.url(for:)))
     }
 
     @MainActor

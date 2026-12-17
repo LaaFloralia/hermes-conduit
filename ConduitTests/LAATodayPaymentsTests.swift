@@ -159,5 +159,51 @@ final class LAATodayPaymentsTests: XCTestCase {
         XCTAssertEqual(summary.itemCount, 2)
         XCTAssertEqual(Set(summary.occurrences.map(\.payment.id)), ["contract:claude-subscription", "contract:opencode-free"])
     }
+
+    func testPatchPayloadExplicitNullsOpenCodeGlyphAndYenFormatting() throws {
+        // Explicit clear flags emit JSON null instead of omitting keys.
+        let patch = LAAPaymentPatchPayload(
+            amount: nil,
+            clearAmount: true,
+            billingDay: nil,
+            clearBillingDay: true,
+            billingMonth: nil,
+            clearBillingMonth: true
+        )
+        let data = try JSONEncoder().encode(patch)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertTrue(json["amount"] is NSNull)
+        XCTAssertTrue(json["billingDay"] is NSNull)
+        XCTAssertTrue(json["billingMonth"] is NSNull)
+
+        // OpenCode Go maps to terminal symbol with accent tint without violating selectable asset invariants.
+        let openCode = LAAPaymentGlyph.descriptor(for: "opencode", name: "OpenCode Go")
+        XCTAssertEqual(openCode.iconKey, "opencode")
+        XCTAssertEqual(openCode.symbol, "terminal.fill")
+        XCTAssertTrue(openCode.usesAccent)
+        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "creditcard", name: "OpenCode Go").iconKey, "opencode")
+
+        // Fast integer yen formatter edge cases.
+        XCTAssertEqual(LAATodayPaymentsEngine.formatYen(0), "¥0")
+        XCTAssertEqual(LAATodayPaymentsEngine.formatYen(999), "¥999")
+        XCTAssertEqual(LAATodayPaymentsEngine.formatYen(1000), "¥1,000")
+        XCTAssertEqual(LAATodayPaymentsEngine.formatYen(1_234_567), "¥1,234,567")
+        XCTAssertEqual(LAATodayPaymentsEngine.formatYen(-12_345), "-¥12,345")
+
+        // Store fetch TTL skips redundant refreshes on same bridge revision.
+        let t0 = Date(timeIntervalSince1970: 1_797_000_000)
+        XCTAssertFalse(LAATodayPaymentsStore.shouldFetch(
+            hasLoaded: true, fetchedAt: t0, fetchedRevision: 1, bridgeRevision: 1,
+            force: false, now: t0.addingTimeInterval(59)
+        ))
+        XCTAssertTrue(LAATodayPaymentsStore.shouldFetch(
+            hasLoaded: true, fetchedAt: t0, fetchedRevision: 1, bridgeRevision: 1,
+            force: false, now: t0.addingTimeInterval(60)
+        ))
+        XCTAssertTrue(LAATodayPaymentsStore.shouldFetch(
+            hasLoaded: true, fetchedAt: t0, fetchedRevision: 1, bridgeRevision: 1,
+            force: true, now: t0.addingTimeInterval(5)
+        ))
+    }
 }
 #endif

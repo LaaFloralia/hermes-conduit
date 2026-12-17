@@ -23,7 +23,7 @@ struct LAAWorkProjectFixtureView: View {
     static let launchArgument = "-LAA_WORK_PROJECT_FIXTURE"
 
     enum Mode: String, CaseIterable {
-        case list, detail, empty, loading, error, offline, legacy, done, many, requirement
+        case list, detail, empty, loading, error, offline, legacy, done, many, requirement, specification
     }
 
     let state: Mode
@@ -55,7 +55,10 @@ struct LAAWorkProjectFixtureView: View {
 
     @ViewBuilder private var phone: some View {
         NavigationStack {
-            if state == .list { phoneList } else if state == .requirement { requirementScreen } else { detailScreen }
+            if state == .list { phoneList }
+            else if state == .requirement { requirementScreen }
+            else if state == .specification { specificationScreen }
+            else { detailScreen }
         }
         .tint(LAAColor.link)
     }
@@ -110,6 +113,19 @@ struct LAAWorkProjectFixtureView: View {
             .accessibilityIdentifier("laa.work.project.fixture.requirement")
     }
 
+    private var specificationScreen: some View {
+        let target = Self.projects[0]
+        let spec = target.specification ?? LAAWorkProjectSpecification.synthesized(
+            projectName: target.name,
+            instructions: target.instructions,
+            requirements: Self.requirements
+        )
+        return LAAWorkProjectSpecificationDetail(project: target, specification: spec, canChange: true, editSpecification: {}) { _ in
+            EmptyView()
+        }
+        .accessibilityIdentifier("laa.work.project.fixture.specification")
+    }
+
     #if targetEnvironment(macCatalyst)
     private var desktop: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
@@ -139,7 +155,11 @@ struct LAAWorkProjectFixtureView: View {
                 .padding(.vertical, LAASpace.s8)
             }
         } detail: {
-            NavigationStack { if state == .requirement { requirementScreen } else { detailScreen } }
+            NavigationStack {
+                if state == .requirement { requirementScreen }
+                else if state == .specification { specificationScreen }
+                else { detailScreen }
+            }
         }
     }
     #endif

@@ -4,7 +4,7 @@ import SwiftUI
 import UserNotifications
 
 /// Shared polling and Mac split-view selection rules for Work › Decisions
-/// (Decisions, Campaigns, Proposals): quiet background polls keep `loading`
+/// (Decisions, Proposals): quiet background polls keep `loading`
 /// steady once loaded, and explicit Escape clears stay cleared across polls
 /// while still auto-selecting on initial load or when the selected item leaves.
 enum LAADecisionDesktopSelection {

@@ -256,4 +256,169 @@ test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', a
   const statusRes = await bridge.request('/v1/gemini-web/status', { token });
   assert.equal(statusRes.status, 200);
   assert.equal(statusRes.body.data.queue.queued, 1);
+
+  const advCli = await bridge.request('/v1/gemini-web/delegations', {
+    method: 'POST',
+    token,
+    key: 'real-cli-adv',
+    body: {
+      kind: 'session-adviser',
+      dataClass: 'public',
+      prompt: 'Advise on idempotency key retention window trade-offs in REST APIs.',
+      sessionId: 'ses_cli_adv',
+    },
+  });
+  assert.equal(advCli.status, 202, JSON.stringify(advCli.body));
+  assert.equal(advCli.body.data.delegation.accountId, 'ultra2');
+  assert.equal(advCli.body.data.delegation.surface, 'chat');
+  assert.equal(advCli.body.data.delegation.thinking, 'high');
+
+  const fbCli = await bridge.request('/v1/gemini-web/owner-fallback', {
+    method: 'POST',
+    token,
+    key: 'real-cli-fb',
+    body: {
+      dataClass: 'public',
+      prompt: '公開デザインのタイポグラフィ設計で押さえるべき基本原則を3点教えて。',
+    },
+  });
+  assert.equal(fbCli.status, 202, JSON.stringify(fbCli.body));
+  assert.equal(fbCli.body.data.fallback.accountId, 'ultra1');
+  assert.equal(fbCli.body.data.fallback.surface, 'chat');
+  assert.equal(fbCli.body.data.fallback.model, 'carbon');
+  assert.equal(fbCli.body.data.fallback.thinking, 'high');
+});
+
+test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra1 Carbon High) honor static partition and guards', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-gw-adv-fb-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const geminiStateDir = join(dir, 'gemini-state');
+  const queueDir = join(geminiStateDir, 'queue');
+  const calls = [];
+  const now = new Date().toISOString();
+  writeUsage(geminiStateDir, {
+    ultra1: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 5, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
+    ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 10, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 5 } },
+  });
+
+  const bridge = await startBridge({
+    geminiWeb: { geminiStateDir, queueDir, enqueueRunner: makeFakeEnqueue(queueDir, calls) },
+  });
+  t.after(() => bridge.close());
+  const token = await bridge.token(AUTH_SCOPES);
+
+  // session-adviser defaults to Chat Carbon High on Ultra2 (<=80%)
+  const adv = await bridge.request('/v1/gemini-web/delegations', {
+    method: 'POST',
+    token,
+    key: 'adv-u2-1',
+    body: {
+      kind: 'session-adviser',
+      dataClass: 'public',
+      prompt: 'Compare optimistic concurrency vs MVCC for public offline-first sync.',
+      sessionId: 'ses_adv_01',
+    },
+  });
+  assert.equal(adv.status, 202);
+  assert.equal(adv.body.data.delegation.accountId, 'ultra2');
+  assert.equal(adv.body.data.delegation.surface, 'chat');
+  assert.equal(adv.body.data.delegation.model, 'carbon');
+  assert.equal(adv.body.data.delegation.thinking, 'high');
+  assert.equal(adv.body.data.delegation.budgetPct, 80);
+
+  // ja-routine & task-media route on Ultra2 Task Carbon
+  const ja = await bridge.request('/v1/gemini-web/delegations', {
+    method: 'POST',
+    token,
+    key: 'ja-u2-1',
+    body: {
+      kind: 'ja-routine',
+      dataClass: 'public',
+      prompt: '公開記事の要点を自然な日本語で要約してください。',
+      routineId: 'ja-public-digest',
+    },
+  });
+  assert.equal(ja.status, 202);
+  assert.equal(ja.body.data.delegation.surface, 'task');
+  assert.equal(ja.body.data.delegation.model, 'carbon');
+
+  // Owner instant fallback pins to Ultra1 Chat Carbon High (<=90%), interactive priority
+  const fb = await bridge.request('/v1/gemini-web/owner-fallback', {
+    method: 'POST',
+    token,
+    key: 'fb-u1-1',
+    body: {
+      prompt: '公開プロダクトのオンボーディング案を3つ比較して。',
+      threadUrl: 'https://gemini.google.com/u/1/app/1122334455667788',
+    },
+  });
+  assert.equal(fb.status, 202);
+  assert.equal(fb.body.data.fallback.accountId, 'ultra1');
+  assert.equal(fb.body.data.fallback.priority, 'interactive');
+  assert.equal(fb.body.data.fallback.kind, 'owner-fallback');
+  assert.equal(fb.body.data.fallback.surface, 'chat');
+  assert.equal(fb.body.data.fallback.model, 'carbon');
+  assert.equal(fb.body.data.fallback.thinking, 'high');
+  assert.equal(fb.body.data.fallback.budgetPct, 90);
+  assert.equal(fb.body.data.fallback.unverified, true);
+  assert.equal(fb.body.data.fallback.writebackAllowed, false);
+
+  // Rejects ultra2 account override, bad thread URL, and confidential content on owner-fallback
+  const badAcct = await bridge.request('/v1/gemini-web/owner-fallback', {
+    method: 'POST',
+    token,
+    key: 'fb-bad-acct',
+    body: { account: 'ultra2', prompt: 'Public brainstorming' },
+  });
+  assert.equal(badAcct.status, 400);
+  assert.equal(badAcct.body.error.code, 'account_role_mismatch');
+
+  const badThread = await bridge.request('/v1/gemini-web/owner-fallback', {
+    method: 'POST',
+    token,
+    key: 'fb-bad-thread',
+    body: { prompt: 'Public brainstorming', threadUrl: 'https://gemini.google.com/u/2/app/1122334455667788' },
+  });
+  assert.equal(badThread.status, 400);
+  assert.equal(badThread.body.error.code, 'invalid_thread_url');
+
+  const conf = await bridge.request('/v1/gemini-web/owner-fallback', {
+    method: 'POST',
+    token,
+    key: 'fb-conf',
+    body: { prompt: 'Summarize /Users/laa/Brain/Memory/decisions.md' },
+  });
+  assert.equal(conf.status, 422);
+  assert.equal(conf.body.error.code, 'confidential_content_blocked');
+
+  // Collect completed owner fallback job
+  const fbJobId = fb.body.data.fallback.jobId;
+  completeQueuedJob(queueDir, fbJobId, {
+    account: 'ultra1',
+    surface: 'chat',
+    model: 'carbon',
+    thinking: 'high',
+    thread: 'https://gemini.google.com/u/1/app/1122334455667788',
+    responseText: '結論: 3案の比較結果です。',
+    outDir: join(dir, 'out-u1'),
+  });
+  const got = await bridge.request(`/v1/gemini-web/owner-fallback/${fbJobId}`, { token });
+  assert.equal(got.status, 200);
+  assert.equal(got.body.data.fallback.ready, true);
+  assert.match(got.body.data.fallback.response, /結論/);
+
+  // Ultra1 90% pre-limit stops cleanly with 429 and autoFailover=false
+  writeUsage(geminiStateDir, {
+    ultra1: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 92, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
+    ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 5, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
+  });
+  const limited = await bridge.request('/v1/gemini-web/owner-fallback', {
+    method: 'POST',
+    token,
+    key: 'fb-limit',
+    body: { prompt: 'Public brainstorming when Ultra1 is full' },
+  });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.body.error.code, 'ultra_limit_reached');
+  assert.equal(limited.body.error.details.autoFailover, false);
 });
