@@ -51,8 +51,9 @@ final class LAAModelCatalogTests: XCTestCase {
     func testReadableNameAndOnHoldPolicyForEmberAndDS1214Variants() {
         XCTAssertEqual(LAAModelCapsule.readableName("muse-ember-1.1"), "Ember 1.1")
         XCTAssertEqual(LAAModelCapsule.readableName("deepseek-ai/DeepSeek-V4.1-Flash-1214"), "DeepSeek V4.1 Flash (DeepInfra)")
-        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "laa-pi", model: "muse-ember-1.1"))
-        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "laa-pi", model: "deepseek-v4.1-flash-fast"))
+        XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "laa-pi", model: "muse-ember-1.1"))
+        XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "laa-pi", model: "deepseek-v4.1-flash-fast"))
+        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-deepinfra", model: "deepseek-ai/DeepSeek-V4.1-Flash-1214"))
         XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "opencode-free", model: "deepseek-v4.1-flash-free"))
     }
 

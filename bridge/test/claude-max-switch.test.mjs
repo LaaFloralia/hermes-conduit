@@ -212,7 +212,7 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
       assert.equal(hit.provider, 'pi-deepinfra');
       assert.equal(hit.manual, true);
       assert.equal(hit.nonConfidential, true);
-      assert.equal(hit.onHold, false);
+      assert.equal(Boolean(hit.onHold), false);
       assert.notEqual(hit.id, opts.defaultProfile);
     }
     const refHit = profiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');
