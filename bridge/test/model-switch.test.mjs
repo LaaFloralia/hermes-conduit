@@ -612,6 +612,10 @@ test('mid-session switch rejects pi-refuseless and pi-opencode-go manual models 
   });
   t.after(() => service.close());
 
+  // Session view projects confidential: true only for confidential sessions so clients disable non-confidential switches.
+  assert.equal(service.view(store.get('ses_conf000000000001')).confidential, true);
+  assert.equal(service.view(store.get('ses_parent0000000001')).confidential, undefined);
+
   const restrictedTargets = [
     { provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated', effort: 'high' },
     { provider: 'pi-opencode-go', model: 'deepseek-v4.1-flash-fast', effort: 'high' },
@@ -622,6 +626,9 @@ test('mid-session switch rejects pi-refuseless and pi-opencode-go manual models 
     await assert.rejects(() => service.updateSession({ id: 'ses_conf000000000001', owner: true, body }), (e) => e.code === 'model_choice_invalid');
     await assert.rejects(() => service.updateSession({ id: 'ses_parent0000000001', owner: false, body }), (e) => e.code === 'model_choice_invalid');
   }
+  const deepinfraTarget = { provider: 'pi-deepinfra', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', effort: 'high' };
+  await assert.rejects(() => service.updateSession({ id: 'ses_conf000000000001', owner: true, body: deepinfraTarget }), (e) => e.code === 'model_choice_invalid');
+  await assert.rejects(() => service.updateSession({ id: 'ses_parent0000000001', owner: false, body: deepinfraTarget }), (e) => e.code === 'model_choice_invalid');
   const retiredOrForbiddenTargets = [
     { provider: 'pi-opencode-free', model: 'muse-ember-1.1-free', effort: 'high' },
     { provider: 'opencode-free', model: 'opencode/deepseek-v4.1-flash-free', effort: 'high' },

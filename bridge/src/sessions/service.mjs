@@ -2399,6 +2399,7 @@ export function createSessionService({
       mode: MODES.has(record.mode) ? record.mode : 'default',
       fast: record.fast === true,
       ...(record.persistent ? { persistent: true } : {}),
+      ...(record.labels?.['laa.confidential'] === '1' || record.labels?.['laa.confidential'] === true || record.confidential === true ? { confidential: true } : {}),
       favorite: record.favorite === true,
       archivedAt: record.archivedAt ?? record.daemonArchivedAt ?? null,
       worktree: isWorktree(record),

@@ -235,8 +235,9 @@ final class LAAHarnessSelectionTests: XCTestCase {
         let groups = LAAChatModelCatalog.harnesses(choices)
         XCTAssertEqual(groups.map(\.harness.kind), [.hermes], "all Hermes-hosted staff routes unify under Hermes")
         XCTAssertEqual(groups[0].choices.filter { $0.provider == slug }.map(\.model), ["claude-mythos-5-2", "claude-opus-5-5[1m]"])
+        // D-42 (bf51a499): GPT API was removed from LAAChatModelCatalog.routeNames, so gpt-api keeps its provider slug.
         XCTAssertEqual(LAAChatModelCatalog.sections(groups[0].choices).map(\.name),
-                       [slug, "openai-codex", "laa-dsh", "Gemini", "GPT API"])
+                       [slug, "openai-codex", "laa-dsh", "Gemini", "gpt-api"])
         XCTAssertTrue(LAAChatModelCatalog.meteredSection(groups[0].choices.filter { $0.provider == "gpt-api" }))
         XCTAssertFalse(LAAChatModelCatalog.meteredSection(groups[0].choices.filter { $0.provider == "openai-codex" }))
         // Every choice under a harness matches its resolved chat harness.
