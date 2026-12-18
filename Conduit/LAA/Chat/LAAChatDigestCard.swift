@@ -36,7 +36,18 @@ struct LAAChatDigestCard: View {
         return disclosure?.isExpanded(itemsKey, default: false) ?? false
     }
 
+    /// Ordinary assistant replies always show the full details instead of the
+    /// collapsed summary; owner-authored cards keep the existing disclosure.
+    static func forcesDetailsExpanded(_ model: LAAChatDigestCardModel) -> Bool {
+        model.kind == .reply
+    }
+
+    static func showsFooter(_ model: LAAChatDigestCardModel) -> Bool {
+        model.kind != .reply
+    }
+
     private var detailsExpanded: Bool {
+        if Self.forcesDetailsExpanded(model) { return true }
         if let local = localDetailsExpanded, local.id == messageID { return local.value }
         return disclosure?.isExpanded(detailsKey, default: false) ?? false
     }
@@ -73,10 +84,6 @@ struct LAAChatDigestCard: View {
                 expandedDisclosureSection
                     .padding(.horizontal, padH)
                     .padding(.vertical, itemPadV)
-
-                ruleLine
-                footerBar
-                    .padding(.horizontal, padH)
             } else {
                 if let headline = model.headline, !headline.isEmpty {
                     ruleLine
@@ -275,7 +282,7 @@ struct LAAChatDigestCard: View {
 
     private var footerBar: some View {
         HStack(spacing: LAASpace.s12 * scale) {
-            if hiddenItemCount > 0, !(model.kind == .reply && detailsExpanded) {
+            if hiddenItemCount > 0, Self.showsFooter(model) {
                 Button(action: toggleItems) {
                     HStack(spacing: LAASpace.s4 * scale) {
                         Text(verbatim: itemsExpanded ? "Collapse" : "+\(hiddenItemCount) more")

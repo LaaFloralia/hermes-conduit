@@ -388,6 +388,21 @@ final class LAAChatDigestTests: XCTestCase {
             return XCTFail("Expected alert card")
         }
 
+        let replyRaw = """
+        結論として、Chatの返信はサマリーカードではなく、最初から詳細を開いた状態で表示します。
+
+        - 返信カードはdetailsが常に展開される
+        - 折りたたみボタンは表示しない
+        - 社長の依頼文は従来のカード表示のまま
+        """
+        let replyMsg = ChatMessage(id: "snap-reply", role: .assistant, content: replyRaw, timestamp: "2026-12-14T03:10:00Z")
+        guard case .card(let replyModel) = LAAChatDigest.presentation(for: replyMsg) else {
+            return XCTFail("Expected reply card")
+        }
+        XCTAssertEqual(replyModel.kind, .reply)
+        XCTAssertTrue(LAAChatDigestCard.forcesDetailsExpanded(replyModel))
+        XCTAssertFalse(LAAChatDigestCard.showsFooter(replyModel))
+
         let author = LAASender.Author(
             profile: "laa-monet",
             name: "Monet",
@@ -455,8 +470,42 @@ final class LAAChatDigestTests: XCTestCase {
             }
         }
 
+        func captureReply(name: String, style: UIUserInterfaceStyle) throws {
+            let previous = scene.windows.first(where: \.isKeyWindow)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 440, height: 956)
+            window.traitOverrides.horizontalSizeClass = .compact
+            window.traitOverrides.userInterfaceStyle = style
+            let view = ScrollView {
+                LAAChatDigestCard(messageID: replyMsg.id, model: replyModel)
+                    .padding(.horizontal, LAASpace.s24)
+                    .padding(.vertical, LAASpace.s24)
+            }
+            .background(LAAColor.background)
+            .preferredColorScheme(style == .dark ? .dark : .light)
+
+            window.rootViewController = UIHostingController(rootView: view)
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
+            window.layoutIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+            }
+            XCTAssertEqual(image.cgImage?.width, 440)
+            XCTAssertEqual(image.cgImage?.height, 956)
+            if let shotsDir, let data = image.pngData() {
+                try data.write(to: shotsDir.appendingPathComponent("\(name).png"))
+            }
+        }
+
         try capture(name: "after-chat-digest-light", style: .light)
         try capture(name: "after-chat-digest-dark", style: .dark)
+        try captureReply(name: "after-chat-reply-expanded-light", style: .light)
+        try captureReply(name: "after-chat-reply-expanded-dark", style: .dark)
     }
 }
 #endif

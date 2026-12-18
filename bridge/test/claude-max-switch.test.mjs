@@ -211,6 +211,8 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
       assert.equal(hit.manual, true);
       assert.equal(Boolean(hit.nonConfidential), false);
       assert.equal(Boolean(hit.onHold), false);
+      assert.ok(!/DeepInfra/.test(hit.label), 'Session picker model label must not expose DeepInfra');
+      assert.ok(!/DeepInfra/.test(hit.billing ?? ''), 'Session picker billing label must not expose DeepInfra');
       assert.equal(opts.defaultProfile, 'pi-deepinfra-deepseek-flash-high');
     }
     const refHit = profiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');
