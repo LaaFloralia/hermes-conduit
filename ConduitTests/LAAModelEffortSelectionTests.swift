@@ -780,8 +780,8 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         let activeItems = snapshot.categories.flatMap(\.items)
         let allItems = activeItems + snapshot.onHoldItems
         XCTAssertEqual(allItems.count, 15)
-        XCTAssertEqual(activeItems.count, 15, "All 15 active models (including Pi ChatGPT Pro and restored OpenCode Go) stay in primary categories")
-        XCTAssertEqual(snapshot.onHoldItems.count, 0, "OpenCode Go restored to active (2026-12-14); no On Hold models in this active lineup")
+        XCTAssertEqual(activeItems.count, 13, "13 active non-held models stay in primary categories while OpenCode Go (DS1214, MiniMax M4) folds into On Hold")
+        XCTAssertEqual(snapshot.onHoldItems.count, 2, "OpenCode Go moved to On Hold (2026-12-18 req_3f9fd31a722d); DS1214 and MiniMax M4 fold into On Hold")
         // 3. Every staff picker item (especially Staff Neon on laa-agy) displays Hermes icon — matching post-selection capsule
         for item in allItems {
             XCTAssertEqual(item.harness.kind, .hermes, "Staff picker item \(item.id) must display Hermes icon")
@@ -790,7 +790,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(neonItem.harness.kind, .hermes)
         XCTAssertTrue(neonItem.isCurrent)
 
-        let minimaxItem = try XCTUnwrap(activeItems.first { $0.provider == "laa-pi" && $0.model == "minimax-m4" })
+        let minimaxItem = try XCTUnwrap(snapshot.onHoldItems.first { $0.provider == "laa-pi" && $0.model == "minimax-m4" })
         XCTAssertEqual(minimaxItem.title, "MiniMax M4")
         XCTAssertTrue(minimaxItem.nonConfidential)
         XCTAssertEqual(minimaxItem.subtitle, "OpenCode Go 定額 · Pi（手動・非機密専用）")
@@ -804,8 +804,9 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.2-astra"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.2-sol"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.1-terra"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
-        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}deepseek-v4.1-flash"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
-        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}minimax-m4"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
+        XCTAssertNil(categoryByID["hermes|laa-pi\u{1F}deepseek-v4.1-flash"])
+        XCTAssertNil(categoryByID["hermes|laa-pi\u{1F}minimax-m4"])
+        XCTAssertEqual(Set(snapshot.onHoldItems.compactMap(\.model)), ["deepseek-v4.1-flash", "minimax-m4"])
         XCTAssertNil(categoryByID["hermes|laa-pi\u{1F}laa-colab-open-llm"])
         XCTAssertNil(categoryByID["hermes|laa-devin\u{1F}swe-2-1-medium"])
 
@@ -957,12 +958,12 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             harness: sessionLocalByModel["laa-colab-open-llm-qwen4"]?.harness,
             explicit: sessionLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored
         ))
-        // Pi and Pi OpenCode Go override stale onHold flags in the Work fixture.
-        XCTAssertTrue(sessionSnapshot.onHoldItems.isEmpty)
+        // Pi overrides stale onHold flags on gpt-6.2-sol; OpenCode Go (minimax-m4) stays On Hold per 2026-12-18 req_3f9fd31a722d.
+        XCTAssertEqual(sessionSnapshot.onHoldItems.compactMap(\.model), ["minimax-m4"])
         let sessionPiModels = sessionSnapshot.categories
             .first { $0.id == LAAModelPickerCategory.Kind.piAndApi.rawValue }?.items.compactMap(\.model) ?? []
         XCTAssertTrue(sessionPiModels.contains("gpt-6.2-sol"))
-        XCTAssertTrue(sessionPiModels.contains("minimax-m4"))
+        XCTAssertFalse(sessionPiModels.contains("minimax-m4"))
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("kimi-k3.1-pro-abliterated"))
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("deepseek-v4.1-flash-abliterated-fast"))
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: "deepseek-v4.1-flash-abliterated", provider: "pi-refuseless"))
@@ -1043,12 +1044,11 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(uncChatLocalByModel["laa-colab-open-llm"]?.uncensored, true)
         XCTAssertEqual(uncChatLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored, true)
         XCTAssertEqual(uncChatLocalByModel["laa-colab-open-llm-qwen4-std"]?.uncensored, false)
-        // Staff Chat's laa-pi is distinct from Work's pi. MiniMax also has
-        // a model-level exemption, while Sol keeps its explicit Chat hold.
-        XCTAssertEqual(chatSnapshot.onHoldItems.map(\.model), ["gpt-6.2-sol"])
+        // Staff Chat's laa-pi is distinct from Work's pi; both Sol (explicit hold) and OpenCode Go MiniMax M4 fold into On Hold (2026-12-18 req_3f9fd31a722d).
+        XCTAssertEqual(chatSnapshot.onHoldItems.map(\.model), ["gpt-6.2-sol", "minimax-m4"])
         let chatPiModels = chatSnapshot.categories
             .first { $0.id == LAAModelPickerCategory.Kind.piAndApi.rawValue }?.items.compactMap(\.model) ?? []
-        XCTAssertTrue(chatPiModels.contains("minimax-m4"))
+        XCTAssertFalse(chatPiModels.contains("minimax-m4"))
         XCTAssertFalse(chatPiModels.contains("gpt-6.2-sol"))
 
         // Monet(無検閲) hides retired Mac mini Local LLM rows (`qwen3.5-abliterated:*`) unless currently running.
