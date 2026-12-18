@@ -62,7 +62,8 @@ import { calendarRoutes } from './calendar.mjs';
 import { routineRoutes } from './routines.mjs';
 import { staffRoutes } from './staff.mjs';
 import { callEngineRoutes, localPrewarmRoute } from './calls.mjs';
-import { createHaruCliAdapter, haruCallRoutes } from './calls-haru.mjs';
+import { createColabUsageProbe } from './calls-haru.mjs';
+import { staffVoiceSettingsRoutes } from './calls-voice-settings.mjs';
 import { instructionRoutes } from './instructions.mjs';
 import { voiceRoutes } from './voice.mjs';
 import { voiceLeaseRoutes } from './voice-lease.mjs';
@@ -484,9 +485,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   });
   sessionOptions.registerCleanup?.(() => searchService.close());
 
-  const haruAdapter = lane
-    ? null
-    : (options.haruCalls?.adapter ?? createHaruCliAdapter({ file: options.calls?.file, ...(options.haruCalls ?? {}) }));
+  const colabUsage = lane ? null : (options.haruCalls?.adapter ?? createColabUsageProbe(options.haruCalls));
   const paymentService = options.payments?.service ?? createPaymentService({
     dir: store.dir,
     now,
@@ -495,7 +494,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   const builtStaffRoutes = staffRoutes({ ...options.staff, log: options.log, lane });
   const builtUsageRoutes = !lane
     ? usageRoutes({
-      haruAdapter: sessionOptions.live === true ? haruAdapter : null,
+      haruAdapter: sessionOptions.live === true ? colabUsage : null,
       collectMacBook: sessionOptions.live === true,
       routineFile: `${store.dir}/usage-routine.json`,
       ...(options.usage ?? {}),
@@ -662,12 +661,11 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...builtStaffRoutes,
     ...callEngineRoutes({
       ...options.calls,
-      haruStatus: haruAdapter ? () => (typeof haruAdapter.fastStatus === 'function' ? haruAdapter.fastStatus() : haruAdapter.status()) : null,
       log: options.log,
       lane,
     }),
     ...(!lane ? [localPrewarmRoute(options.calls)] : []),
-    ...(!lane ? haruCallRoutes({ file: options.calls?.file, adapter: haruAdapter, log: options.log }) : []),
+    ...(!lane ? staffVoiceSettingsRoutes(options.calls) : []),
     ...ownerTaskRoutes({ service: ownerTaskService }),
     ...habitRoutes({ dir: store.dir, now, ...options.habits }),
     ...paymentRoutes({ dir: store.dir, now, ...options.payments, service: paymentService }),

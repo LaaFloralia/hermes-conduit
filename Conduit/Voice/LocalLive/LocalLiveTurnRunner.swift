@@ -32,6 +32,9 @@
 //
 
 import Foundation
+#if LAA_BUILD
+import Combine
+#endif
 
 @MainActor
 final class LocalLiveTurnRunner {
@@ -160,7 +163,13 @@ final class LocalLiveTurnRunner {
         /// for the words it couldn't fit: the user's own.
         var awaitsFollowUp = false
     }
-    private var reply: Reply?
+    private var reply: Reply? {
+        didSet {
+            #if LAA_BUILD
+            if oldValue?.token != reply?.token { activityChanged.send() }
+            #endif
+        }
+    }
     /// Gives a reply that failed after corrections a moment to come back
     /// as the turn Hermes runs for the words it couldn't fit.
     private var graceTask: Task<Void, Never>?
@@ -186,6 +195,21 @@ final class LocalLiveTurnRunner {
     private var bargeInInterruptTask: Task<Void, Never>?
     /// Bumped by every new turn and reset, so older work stops at its next step.
     private var generation = 0
+    #if LAA_BUILD
+    private var receivedTurnIDs = Set<String>()
+    let activityChanged = PassthroughSubject<Void, Never>()
+    private var receipt = LocalLiveReceipt() { didSet { activityChanged.send() } }
+    var allStaffOutcome: LocalLiveReceipt.Outcome? { receipt.outcome }
+
+    @discardableResult
+    private func finishReceipt() -> Bool {
+        guard let outcome = receipt.outcome, outcome != .read, let turn else { return false }
+        reply = nil
+        receipt.seal()
+        say(receipt.outcome?.line ?? Self.errorLine, to: turn.id, generation: generation)
+        return true
+    }
+    #endif
 
     private var progressTask: Task<Void, Never>?
     private var progressSuppressed = false
@@ -222,6 +246,12 @@ final class LocalLiveTurnRunner {
     var isWaitingForTurn: Bool { reply?.waitsForStart == true }
 
     func start(turnID: String, text: String) {
+        #if LAA_BUILD
+        // A reconnect may replay the final transcription with the same ID.
+        guard receivedTurnIDs.insert(turnID).inserted else { return }
+        receipt = LocalLiveReceipt()
+        receipt.expect(text)
+        #endif
         // The plugin cancels a turn before sending the next: whatever is
         // still open here has nobody waiting for it.
         cancelProgress()
@@ -278,11 +308,18 @@ final class LocalLiveTurnRunner {
     /// reply Hermes is writing is still followed, for the next turn.
     func dropTurn() {
         cancelProgress()
+        #if LAA_BUILD
+        if turn != nil, receipt.outcome == .checking { receipt.seal() }
+        #endif
         turn = nil
     }
 
     /// The call ended.
     func reset() {
+        #if LAA_BUILD
+        receivedTurnIDs.removeAll()
+        receipt = LocalLiveReceipt()
+        #endif
         generation += 1
         task?.cancel()
         task = nil
@@ -432,6 +469,9 @@ final class LocalLiveTurnRunner {
             }
         } catch {
             if let sentToken, reply?.token == sentToken { reply = nil }
+            #if LAA_BUILD
+            if generation == self.generation, sentToken != nil, finishReceipt() { return }
+            #endif
             say(Self.spokenFailure(for: error), to: turnID, generation: generation)
         }
     }
@@ -617,6 +657,18 @@ final class LocalLiveTurnRunner {
                 }
             }
         }
+        #if LAA_BUILD
+        if !current.correcting, current.skipsCompletions == 0, turn != nil {
+            switch event {
+            case .toolStart(let id, "laa_all_staff", let input, let token) where id == current.runtimeID:
+                receipt.start(id: token, input: input)
+            case .toolComplete(let id, "laa_all_staff", let output, let token) where id == current.runtimeID:
+                receipt.complete(id: token, output: output, profile: current.profile)
+                cancelProgress()
+            default: break
+            }
+        }
+        #endif
         if case .toolStart(let id, let name, _, _) = event, id == current.runtimeID {
             if name == PresentedCard.toolName { showedCard = true }
             cancelProgress()
@@ -648,6 +700,9 @@ final class LocalLiveTurnRunner {
             // the user talked over: the new turn doesn't say them.
             guard !current.correcting else { return }
             reply?.skipsInterruption = false
+            #if LAA_BUILD
+            if let outcome = receipt.outcome, outcome != .read { return }
+            #endif
             speak(text)
         case .messageComplete(let id, _, let content, _, _):
             guard id == current.runtimeID else { return }
@@ -675,6 +730,9 @@ final class LocalLiveTurnRunner {
                 return
             }
             reply = nil
+            #if LAA_BUILD
+            if finishReceipt() { return }
+            #endif
             if let turn, !turn.spoke, let content { speak(content) }
             finishTurn()
         case .messageInterrupted(let id):
@@ -684,6 +742,9 @@ final class LocalLiveTurnRunner {
                 return
             }
             reply = nil
+            #if LAA_BUILD
+            if finishReceipt() { return }
+            #endif
             finishTurn()
         case .messageError(let id, _):
             guard id == current.runtimeID else { return }
@@ -701,6 +762,9 @@ final class LocalLiveTurnRunner {
                 return
             }
             reply = nil
+            #if LAA_BUILD
+            if finishReceipt() { return }
+            #endif
             if let turn { say(Self.errorLine, to: turn.id, generation: generation) }
         case .approval(let id, let activity):
             guard id == current.runtimeID else { return }

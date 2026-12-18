@@ -14,7 +14,7 @@ import Foundation
         checkCauses()
         checkClassifier()
         checkPolicy()
-        print("Call recovery: all 9 causes, pure classifier branches, and 35 s recovery policy checks passed")
+        print("Call recovery: all \(LAACallFailureCause.allCases.count) causes, pure classifier branches, and 35 s recovery policy checks passed")
     }
 
     private static func checkCauses() {
@@ -27,6 +27,8 @@ import Foundation
             (.consentNeeded, "音声の送信を許可してください", false, false),
             (.busy, "別の通話を終了してください", true, false),
             (.noEngine, "通話の接続先がありません", false, false),
+            (.missingVoice, "この社員の参照音声を利用できません", false, false),
+            (.speechSettings, "社員電話の音声設定とモデルの導入状況を確認してください", false, false),
             (.unknown, "音声に接続できませんでした", true, true),
         ]
 
@@ -71,12 +73,9 @@ import Foundation
         expect(LAACallFailureCause.classify(error: URLError(.timedOut)) == .macUnreachable, "URLError timedOut")
         expect(LAACallFailureCause.classify(error: URLError(.userAuthenticationRequired)) == .authRejected, "URLError auth")
 
-        // Haru failure codes
-        expect(LAACallFailureCause.classify(LAACallFailureInput(haruFailureCode: "haru_busy")) == .busy, "haru_busy")
-        expect(LAACallFailureCause.classify(LAACallFailureInput(haruFailureCode: "haru_auth_rejected")) == .authRejected, "haru_auth_rejected")
-        expect(LAACallFailureCause.classify(LAACallFailureInput(haruFailureCode: "haru_handshake_timeout")) == .serviceStarting, "haru_handshake_timeout")
-        expect(LAACallFailureCause.classify(LAACallFailureInput(haruFailureCode: "haru_unavailable")) == .serviceStarting, "haru_unavailable")
-        expect(LAACallFailureCause.classify(LAACallFailureInput(haruFailureCode: "haru_connection_lost")) == .unknown, "haru_connection_lost")
+        // Unsupported legacy server messages never become owner-facing copy.
+        let legacy = LAACallFailureCause.classify(LAACallFailureInput(detail: "haru_connection_lost"))
+        expect(legacy == .unknown && !legacy.message.contains("haru"), "retired route")
 
         // Detail-string classification for controller .failed(String)
         expect(LAACallFailureCause.classify(LAACallFailureInput(detail: "Conduit needs the microphone for voice.")) == .microphoneDenied, "mic detail")

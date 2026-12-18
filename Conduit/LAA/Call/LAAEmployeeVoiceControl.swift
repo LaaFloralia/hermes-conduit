@@ -52,14 +52,14 @@ struct LAAEmployeeVoiceHost {
     var prepareOpen: (LAAEmployeeCallContext) async -> LAAEmployeeVoiceOpenResult? = { _ in nil }
     /// Releases a prepared plan when readiness fails before `open`.
     var clearPreparedOpen: () -> Void = {}
-    /// Polls Local Live readiness (`app.localLiveClient.status()`). Returns `.notNeeded` for Haru / non-Local plans.
+    /// Polls Local Live readiness (`app.localLiveClient.status()`). Returns `.notNeeded` for non-Local plans.
     var checkLocalReadiness: (LAAEmployeeCallContext) async -> LAAEmployeeVoiceReadiness = { _ in .notNeeded }
     /// Optional synchronous hook on the live Local Live controller's `$phase` so CallKit handoff can be pinned
     /// before `VoicePlacedCalls` observes `isLocalLiveActive == false`.
     var observeLocalLiveFailure: ((@escaping (LAACallFailureCause) -> Void) -> AnyCancellable?)? = nil
     /// Observes `AppState.laaMinimizeCallRequest` so opening a chat from a live call minimizes to the chat.
     var observeMinimize: ((@escaping () -> Void) -> AnyCancellable?)? = nil
-    /// True when Local Live is the currently presented live controller (direct or Haru fallback).
+    /// True when Local Live is the currently presented live controller.
     var isLocalLivePresented: () -> Bool = { false }
     /// Pins CallKit handoff if `voicePlacedCalls.canStartVoice(callStart)` still holds.
     var beginRestartHandoff: () -> Bool = { false }
@@ -601,11 +601,7 @@ private extension LAAEmployeeVoiceHost {
                 var result = [app.objectWillChange.sink { _ in changed() },
                               app.voiceConversationController.objectWillChange.sink { _ in changed() },
                               audio.objectWillChange.sink { _ in changed() }]
-                // Subscribe unconditionally to live controllers that Haru can hand off to (Mythos B14).
-                if app.laaHaruControllerCreated || app.laaHaruCallShown {
-                    result.append(app.laaHaruController.objectWillChange.sink { _ in changed() })
-                }
-                if app.showGeminiLiveSheet || app.minimisedLiveVoice == .geminiLive || app.laaHaruCallShown || app.laaCallHandoff != nil {
+                if app.showGeminiLiveSheet || app.minimisedLiveVoice == .geminiLive || app.laaCallHandoff != nil {
                     result.append(app.geminiLiveController.objectWillChange.sink { _ in changed() })
                 }
                 if app.showQwenLiveSheet || app.minimisedLiveVoice == .qwenLive {
@@ -617,8 +613,9 @@ private extension LAAEmployeeVoiceHost {
                 if app.showGrokLiveSheet || app.minimisedLiveVoice == .grokLive {
                     result.append(app.grokLiveController.objectWillChange.sink { _ in changed() })
                 }
-                if app.showLocalLiveSheet || app.minimisedLiveVoice == .localLive || app.laaHaruCallShown || app.laaCallHandoff != nil {
+                if app.showLocalLiveSheet || app.minimisedLiveVoice == .localLive || app.laaCallHandoff != nil {
                     result.append(app.localLiveController.objectWillChange.sink { _ in changed() })
+                    result.append(app.localLiveTurns.activityChanged.sink { _ in changed() })
                 }
                 return result
             },
@@ -636,14 +633,11 @@ private extension LAAEmployeeVoiceHost {
                 }
                 guard let app, ownsVoiceStart else { return }
                 ownsVoiceStart = false
-                // Compare plan ID rather than full struct so Haru -> fallback retains ownership (Mythos B13).
                 guard app.laaStaffCallPlan == nil || app.laaStaffCallPlan?.id == ownedPlan?.id else { return }
                 app.endVoiceForPlacedCall()
                 // A failed live call may no longer be active or scheduled,
                 // but its presentation and context still need full teardown.
-                if app.laaHaruCallShown || app.isLAAHaruActive || app.laaCallHandoff != nil {
-                    app.closeLAAHaruCall(reason: .userEnded)
-                }
+                if app.laaCallHandoff != nil { app.clearLAACallHandoff() }
                 if app.showGeminiLiveSheet || app.minimisedLiveVoice == .geminiLive { app.closeGeminiLiveConversation() }
                 if app.showQwenLiveSheet || app.minimisedLiveVoice == .qwenLive { app.closeQwenLiveConversation() }
                 if app.showGPTLiveSheet || app.minimisedLiveVoice == .gptLive { app.closeGPTLiveConversation() }
@@ -695,11 +689,11 @@ private extension LAAEmployeeVoiceHost {
             checkLocalReadiness: { [weak app] _ in
                 guard let app else { return .notReady(.unknown) }
                 let needsLocalLive: Bool
-                if app.showLocalLiveSheet && !app.laaHaruCallShown {
+                if app.showLocalLiveSheet {
                     needsLocalLive = true
                 } else if let plan = ownedPlan ?? app.laaStaffCallPlan {
-                    // Haru plans and Gemini Live plans are never delayed by local speech startup.
-                    needsLocalLive = !plan.isHaru && plan.activeVoiceEngine == .localLive
+                    // Gemini Live plans are never delayed by local speech startup.
+                    needsLocalLive = plan.activeVoiceEngine == .localLive
                 } else {
                     needsLocalLive = app.configuredLiveVoiceEngine(profile: app.activeProfile) == .localLive
                 }
@@ -708,6 +702,11 @@ private extension LAAEmployeeVoiceHost {
                 do {
                     let voiceStatus = try await app.localLiveClient.status()
                     if voiceStatus.available {
+                        if let plan = ownedPlan ?? app.laaStaffCallPlan, let staff = LAAStaff(profile: plan.profile),
+                           let snapshot = try await LAAStaffCallEngineStore.shared.speechSnapshot(for: staff),
+                           !snapshot.canStart(staff) {
+                            return .notReady(snapshot.missing.contains(staff.rawValue) ? .missingVoice : .speechSettings)
+                        }
                         app.recordRecentLAALocalLiveStatus(voiceStatus)
                         return .ready
                     }
@@ -726,19 +725,18 @@ private extension LAAEmployeeVoiceHost {
                 }
             },
             observeLocalLiveFailure: { [weak app] onFailure in
-                guard let app, app.showLocalLiveSheet || app.laaHaruCallShown || app.laaCallHandoff != nil else {
+                guard let app, app.showLocalLiveSheet || app.laaCallHandoff != nil else {
                     return nil
                 }
                 return app.localLiveController.$phase.dropFirst().sink { [weak app] newPhase in
-                    guard let app, app.showLocalLiveSheet, !app.laaHaruCallShown else { return }
+                    guard let app, app.showLocalLiveSheet else { return }
                     guard case .failed(let raw) = newPhase else { return }
                     let cause = classifyLiveControllerFailure(
                         raw: raw,
                         hostIssue: app.localLiveController.hostIssue,
                         awaitingConsent: app.localLiveController.awaitingConsent,
                         isAppConnected: app.isConnected,
-                        isLocalLive: true,
-                        isHaru: false
+                        isLocalLive: true
                     )
                     onFailure(cause)
                 }
@@ -751,10 +749,10 @@ private extension LAAEmployeeVoiceHost {
             },
             isLocalLivePresented: { [weak app] in
                 guard let app else { return false }
-                return app.showLocalLiveSheet && !app.laaHaruCallShown
+                return app.showLocalLiveSheet
             },
             beginRestartHandoff: { [weak app] in
-                guard let app, app.showLocalLiveSheet, !app.laaHaruCallShown, app.laaCallHandoff == nil else {
+                guard let app, app.showLocalLiveSheet, app.laaCallHandoff == nil else {
                     return false
                 }
                 let callStart = capturedCallStart ?? app.voicePlacedCalls.currentVoiceStart
@@ -782,7 +780,7 @@ private extension LAAEmployeeVoiceHost {
                     if activeRestartHandoffID == handoffID { activeRestartHandoffID = nil }
                     if app.laaCallHandoff?.id == handoffID { app.clearLAACallHandoff() }
                 }
-                guard app.showLocalLiveSheet, !app.laaHaruCallShown, app.isConnected,
+                guard app.showLocalLiveSheet, app.isConnected,
                       app.laaCallHandoff?.id == handoffID else { return false }
                 let callStart = app.laaCallHandoff?.callStart ?? capturedCallStart ?? app.voicePlacedCalls.currentVoiceStart
                 guard app.voicePlacedCalls.canStartVoice(callStart) else { return false }
@@ -861,7 +859,6 @@ private extension LAAEmployeeVoiceHost {
             return LAACallFailureCause.classify(LAACallFailureInput(
                 isAppConnected: isAppConnected,
                 httpStatus: httpError.status,
-                haruFailureCode: httpError.code,
                 detail: httpError.message
             ))
         }
@@ -875,11 +872,10 @@ private extension LAAEmployeeVoiceHost {
                 return .macUnreachable
             case .unavailable:
                 return .serviceStarting
-            case .other(let status, let code):
+            case .other(let status, _):
                 return LAACallFailureCause.classify(LAACallFailureInput(
                     isAppConnected: isAppConnected,
-                    httpStatus: status,
-                    haruFailureCode: code
+                    httpStatus: status
                 ))
             default:
                 return .unknown
@@ -893,19 +889,17 @@ private extension LAAEmployeeVoiceHost {
         hostIssue: LiveVoiceHostIssue?,
         awaitingConsent: LiveVoiceModeName?,
         isAppConnected: Bool,
-        isLocalLive: Bool,
-        isHaru: Bool
+        isLocalLive: Bool
     ) -> LAACallFailureCause {
         if awaitingConsent != nil { return .consentNeeded }
         if hostIssue == .pluginMissing { return .noEngine }
         // A missing approved reference is not a transient connection failure.
         // Don't spend a recovery attempt or move the call to another voice.
-        if isLocalLive, raw == LocalLiveSession.slotUnavailable { return .noEngine }
+        if isLocalLive, raw == LocalLiveSession.slotUnavailable { return .missingVoice }
         return LAACallFailureCause.classify(LAACallFailureInput(
             isAppConnected: isAppConnected,
             pluginMissing: hostIssue == .pluginMissing,
             isLocalLiveStatusUnavailable: isLocalLive && hostIssue == .notSetUp,
-            haruFailureCode: isHaru ? raw : nil,
             detail: raw
         ))
     }
@@ -918,25 +912,9 @@ private extension LAAEmployeeVoiceHost {
         var speaking = false
         var activity: LAAEmployeeCallActivity = .ready
         var routeLabel: String? = Self.plannedRouteLabel(app.laaStaffCallPlan)
-        var voiceNote: String? = app.laaHaruFallbackNotice
+        var voiceNote: String?
         if app.laaCallHandoff != nil {
             phase = .reconnecting
-        } else if app.laaHaruCallShown {
-            let mapped = livePhase(
-                app.laaHaruController.phase,
-                scheduled: app.laaHaruStartTask != nil,
-                hostIssue: app.laaHaruController.hostIssue,
-                awaitingConsent: app.laaHaruController.awaitingConsent,
-                isAppConnected: app.isConnected,
-                isLocalLive: false,
-                isHaru: true
-            )
-            phase = mapped.phase
-            failure = mapped.failure
-            isUnscheduledIdle = mapped.unscheduledIdle
-            speaking = app.laaHaruController.phase == .speaking
-            routeLabel = LAAHaruCopy.callRouteHaru
-            voiceNote = LAAHaruCopy.activeBanner
         } else if app.showVoiceSheet {
             if case .failed(let raw) = app.voiceConversationController.state,
                !app.voiceConversationController.failedForAudioInterruption {
@@ -950,7 +928,7 @@ private extension LAAEmployeeVoiceHost {
                 phase = .connected
                 level = Float(VoiceLevelMeterMath.displayFraction(forLevel: app.voiceConversationController.microphoneLevel))
             }
-            if routeLabel == nil { routeLabel = LAAHaruCopy.callRouteClassic }
+            if routeLabel == nil { routeLabel = LAACallRouteCopy.callRouteClassic }
         } else if app.showGeminiLiveSheet || app.minimisedLiveVoice == .geminiLive {
             let mapped = livePhase(
                 app.geminiLiveController.phase,
@@ -958,14 +936,13 @@ private extension LAAEmployeeVoiceHost {
                 hostIssue: app.geminiLiveController.hostIssue,
                 awaitingConsent: app.geminiLiveController.awaitingConsent,
                 isAppConnected: app.isConnected,
-                isLocalLive: false,
-                isHaru: false
+                isLocalLive: false
             )
             phase = mapped.phase
             failure = mapped.failure
             isUnscheduledIdle = mapped.unscheduledIdle
             speaking = app.geminiLiveController.phase == .speaking
-            routeLabel = LAAHaruCopy.callRouteGeminiLive
+            routeLabel = LAACallRouteCopy.callRouteGeminiLive
         } else if app.showQwenLiveSheet || app.minimisedLiveVoice == .qwenLive {
             let mapped = livePhase(
                 app.qwenLiveController.phase,
@@ -973,8 +950,7 @@ private extension LAAEmployeeVoiceHost {
                 hostIssue: app.qwenLiveController.hostIssue,
                 awaitingConsent: app.qwenLiveController.awaitingConsent,
                 isAppConnected: app.isConnected,
-                isLocalLive: false,
-                isHaru: false
+                isLocalLive: false
             )
             phase = mapped.phase
             failure = mapped.failure
@@ -1001,8 +977,7 @@ private extension LAAEmployeeVoiceHost {
                 hostIssue: app.grokLiveController.hostIssue,
                 awaitingConsent: app.grokLiveController.awaitingConsent,
                 isAppConnected: app.isConnected,
-                isLocalLive: false,
-                isHaru: false
+                isLocalLive: false
             )
             phase = mapped.phase
             failure = mapped.failure
@@ -1015,16 +990,19 @@ private extension LAAEmployeeVoiceHost {
                 hostIssue: app.localLiveController.hostIssue,
                 awaitingConsent: app.localLiveController.awaitingConsent,
                 isAppConnected: app.isConnected,
-                isLocalLive: true,
-                isHaru: false
+                isLocalLive: true
             )
             phase = mapped.phase
             failure = mapped.failure
             isUnscheduledIdle = mapped.unscheduledIdle
             speaking = app.localLiveController.phase == .speaking
+            let turns = app.localLiveTurns
+            if turns.isFollowingReply && !speaking { activity = .thinking }
+            else if app.localLiveController.phase == .listening { activity = .listening }
+            voiceNote = turns.allStaffOutcome?.line
             routeLabel = app.laaStaffCallPlan?.isIsolatedUncensoredCall == true
-                ? LAAHaruCopy.callRouteLocalLiveIsolated
-                : LAAHaruCopy.callRouteLocalLive
+                ? LAACallRouteCopy.callRouteLocalLiveIsolated
+                : LAACallRouteCopy.callRouteLocalLive
         } else {
             phase = .ended
         }
@@ -1045,14 +1023,13 @@ private extension LAAEmployeeVoiceHost {
 
     static func plannedRouteLabel(_ plan: LAAEmployeeCallPlan?) -> String? {
         guard let plan else { return nil }
-        if plan.isHaru { return LAAHaruCopy.callRouteHaru }
         switch plan.activeVoiceEngine {
         case .localLive:
             return plan.isIsolatedUncensoredCall
-                ? LAAHaruCopy.callRouteLocalLiveIsolated
-                : LAAHaruCopy.callRouteLocalLive
+                ? LAACallRouteCopy.callRouteLocalLiveIsolated
+                : LAACallRouteCopy.callRouteLocalLive
         case .geminiLive:
-            return LAAHaruCopy.callRouteGeminiLive
+            return LAACallRouteCopy.callRouteGeminiLive
         case .qwenLive, .gptLive, .grokLive, .none:
             return nil
         }
@@ -1082,8 +1059,7 @@ private extension LAAEmployeeVoiceHost {
                 hostIssue: nil,
                 awaitingConsent: awaitingConsent,
                 isAppConnected: isAppConnected,
-                isLocalLive: false,
-                isHaru: false
+                isLocalLive: false
             )
             return (.failed(cause.message), cause, false)
         }
@@ -1095,8 +1071,7 @@ private extension LAAEmployeeVoiceHost {
         hostIssue: LiveVoiceHostIssue? = nil,
         awaitingConsent: LiveVoiceModeName? = nil,
         isAppConnected: Bool = true,
-        isLocalLive: Bool = false,
-        isHaru: Bool = false
+        isLocalLive: Bool = false
     ) -> (phase: LAAEmployeeCallPhase, failure: LAACallFailureCause?, unscheduledIdle: Bool) {
         switch phase {
         case .idle:
@@ -1117,8 +1092,7 @@ private extension LAAEmployeeVoiceHost {
                 hostIssue: hostIssue,
                 awaitingConsent: awaitingConsent,
                 isAppConnected: isAppConnected,
-                isLocalLive: isLocalLive,
-                isHaru: isHaru
+                isLocalLive: isLocalLive
             )
             return (.failed(cause.message), cause, false)
         }

@@ -9,25 +9,16 @@ struct LAAEmployeeCallPlan: Equatable {
         case haru(fallback: VoiceCallEngine?)
     }
 
-    let id: UUID
+    let id = UUID()
     let profile: String
     /// The standard engine's voice selector. Local Live receives the staff
-    /// profile ID for per-call reference resolution; Haru uses `voiceSlot`.
+    /// profile ID for per-call reference resolution.
     let voice: String?
     let dashboardID: UUID?
-    /// Standard voice engine (or Haru's fallback engine when `route` is `.haru`).
     let engine: VoiceCallEngine
-    /// Active call route (standard engine or Haru with optional one-shot fallback).
-    let route: Route
-    /// Per-staff Haru reference voice slot id (`"monet"`, `"cto"`, …); nil for standard engines.
-    let voiceSlot: String?
-    /// True once this plan has already transitioned from Haru to its fallback engine.
-    let fellBackFromHaru: Bool
-
-    var isHaru: Bool {
-        if case .haru = route { return true }
-        return false
-    }
+    var route: Route { .engine(engine) }
+    // Compatibility for the older AppState launch switch. No plan can select this route.
+    var isHaru: Bool { false }
 
     /// True for the isolated uncensored Monet channel, which must never access
     /// regular Monet's private data, memory, host tools, or other chats.
@@ -35,11 +26,7 @@ struct LAAEmployeeCallPlan: Equatable {
         LAAStaff(profile: profile) == .monetUncensored
     }
 
-    /// The standard `VoiceCallEngine` currently executing this plan; nil while Haru runs.
-    var activeVoiceEngine: VoiceCallEngine? {
-        if case .engine(let active) = route { return active }
-        return nil
-    }
+    var activeVoiceEngine: VoiceCallEngine? { engine }
 
     /// A callable profile isn't evidence that its draft WAV is approved. The
     /// proxy rechecks the actual reference before any synthesis. Never warm
@@ -52,34 +39,9 @@ struct LAAEmployeeCallPlan: Equatable {
         }
     }
 
-    var haruFallbackEngine: VoiceCallEngine? {
-        if case .haru(let fallback) = route { return fallback }
-        return nil
-    }
-
     /// The engines an employee call may run on. GPT-Live is not one: LAA has
     /// no GPT contract (D-42), so no plan can name it.
     static let engines: [VoiceCallEngine] = [.geminiLive, .localLive]
-
-    init(
-        id: UUID = UUID(),
-        profile: String,
-        voice: String?,
-        dashboardID: UUID?,
-        engine: VoiceCallEngine,
-        route: Route? = nil,
-        voiceSlot: String? = nil,
-        fellBackFromHaru: Bool = false
-    ) {
-        self.id = id
-        self.profile = profile
-        self.voice = voice
-        self.dashboardID = dashboardID
-        self.engine = engine
-        self.route = route ?? .engine(engine)
-        self.voiceSlot = voiceSlot
-        self.fellBackFromHaru = fellBackFromHaru
-    }
 
     static func make(profile: String, engine: VoiceCallEngine, savedVoice: String?, dashboardID: UUID? = nil) -> Self? {
         guard let staff = LAAStaff(profile: profile), staff.supportsCalls, engines.contains(engine) else { return nil }
@@ -89,53 +51,13 @@ struct LAAEmployeeCallPlan: Equatable {
             profile: profile,
             voice: LAAEmployeeCallVoice.resolved(savedVoice, staff: staff, engine: engine),
             dashboardID: dashboardID,
-            engine: engine,
-            route: .engine(engine),
-            voiceSlot: nil,
-            fellBackFromHaru: false
+            engine: engine
         )
     }
 
     static func make(profile: String, route: Route, savedVoice: String?, dashboardID: UUID? = nil) -> Self? {
-        guard let staff = LAAStaff(profile: profile), staff.supportsCalls else { return nil }
-        switch route {
-        case .engine(let engine):
-            return make(profile: profile, engine: engine, savedVoice: savedVoice, dashboardID: dashboardID)
-        case .haru(let fallback):
-            // Isolated uncensored Monet is hard-blocked from Colab Haru across all call surfaces.
-            guard staff != .monetUncensored else { return nil }
-            if let fallback, !engines.contains(fallback) { return nil }
-            let slot = HaruLiveProtocol.normalizedVoiceSlot(staff.rawValue)
-            return Self(
-                profile: profile,
-                voice: nil,
-                dashboardID: dashboardID,
-                engine: fallback ?? .localLive,
-                route: .haru(fallback: fallback),
-                voiceSlot: slot,
-                fellBackFromHaru: false
-            )
-        }
-    }
-
-    /// One-shot transition from Haru to its fallback standard engine, preserving `id`
-    /// so `LAAEmployeeVoiceControl` retains call ownership across the swap (Mythos B13).
-    func fallingBackFromHaru(savedVoice: String?) -> Self? {
-        guard !fellBackFromHaru,
-              case .haru(let fallback?) = route,
-              let staff = LAAStaff(profile: profile),
-              Self.engines.contains(fallback) else { return nil }
-        if staff == .monetUncensored, fallback != .localLive { return nil }
-        return Self(
-            id: id,
-            profile: profile,
-            voice: LAAEmployeeCallVoice.resolved(savedVoice, staff: staff, engine: fallback),
-            dashboardID: dashboardID,
-            engine: fallback,
-            route: .engine(fallback),
-            voiceSlot: nil,
-            fellBackFromHaru: true
-        )
+        guard case .engine(let engine) = route else { return nil }
+        return make(profile: profile, engine: engine, savedVoice: savedVoice, dashboardID: dashboardID)
     }
 }
 
@@ -302,10 +224,8 @@ extension AppState {
         }
     }
 
-    /// A resumed call stays on the engine its plan was made for (Haru never resumes saved calls;
-    /// isolated uncensored Monet only resumes on Local Live when enabled).
+    /// A resumed call stays on its original engine.
     func laaVoiceResumeEngine(profile: String) -> VoiceCallEngine? {
-        if laaStaffCallPlan?.isHaru == true { return nil }
         if laaStaffCallPlan?.isIsolatedUncensoredCall == true || LAAStaff(profile: profile) == .monetUncensored {
             return LAAStaffCallEngineStore.shared.config.isEnabled(.localLive) ? .localLive : nil
         }
@@ -405,7 +325,8 @@ enum LAACallTranscriptExport {
         case .originChat:
             return "承知しました、社長。ここまでの通話内容をチャットに書き出しました。"
         case .allStaff:
-            return "承知しました、社長。ここまでの通話内容をAll Staffに書き出しました。"
+            // Only a matched tool receipt can confirm an All Staff write.
+            return "All Staffの結果は未確認です。"
         }
     }
 }

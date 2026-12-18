@@ -197,7 +197,7 @@ struct MainView: View {
 
     private var isVoiceConversationShown: Bool {
         #if LAA_BUILD
-        if appState.laaHaruCallShown || appState.laaCallHandoff != nil { return true }
+        if appState.laaCallHandoff != nil { return true }
         #endif
         return appState.showVoiceSheet || appState.showQwenLiveSheet || appState.showGeminiLiveSheet || appState.showGPTLiveSheet
             || appState.showGrokLiveSheet || appState.showLocalLiveSheet
@@ -293,7 +293,7 @@ struct MainView: View {
                     || appState.showLocalLiveSheet
                     || {
                         #if LAA_BUILD
-                        return appState.laaHaruCallShown || appState.laaCallHandoff != nil
+                        return appState.laaCallHandoff != nil
                         #else
                         return false
                         #endif
@@ -542,7 +542,7 @@ struct MainView: View {
             || appState.showLocalLiveSheet
             || {
                 #if LAA_BUILD
-                return appState.laaHaruCallShown || appState.laaCallHandoff != nil
+                return appState.laaCallHandoff != nil
                 #else
                 return false
                 #endif
