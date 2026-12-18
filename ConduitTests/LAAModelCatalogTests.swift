@@ -69,7 +69,8 @@ final class LAAModelCatalogTests: XCTestCase {
         XCTAssertEqual(listed.count, 1)
         let model = try XCTUnwrap(listed.first)
         XCTAssertEqual(model.profiles.count, 2, "duplicate effort profile must be collapsed")
-        XCTAssertEqual(model.profiles.first?.id, "ds-fast-high-2", "available duplicate replaces unavailable one")
+        XCTAssertEqual(model.profiles.map(\.id), ["ds-fast-max", "ds-fast-high-2"], "efforts sort high-to-low and available duplicate replaces unavailable one")
+        XCTAssertEqual(model.profiles.first(where: { $0.effort.lowercased() == "high" })?.id, "ds-fast-high-2", "available duplicate replaces unavailable one")
         XCTAssertTrue(model.label.lowercased().contains("fast"), "Fast suffix must be preserved: \(model.label)")
 
         let uncensored = profile("unc", "antigravity", "custom-unc", "Unc", "high", uncensored: true)
