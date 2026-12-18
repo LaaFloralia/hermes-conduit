@@ -247,6 +247,7 @@ struct LAAWorkSessionDetail: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @State private var transcriptVisible = false
     @State private var poll = LAAWorkTranscriptPoll()
     @State private var snapshotInFlight = false
@@ -536,8 +537,26 @@ struct LAAWorkSessionDetail: View {
             isOnScreen: windowOnScreen,
             desktop: laaDesktop,
             tabActive: tabActive,
-            covered: openedChildID != nil
+            covered: Self.isCovered(
+                openedChildID: openedChildID,
+                behindSettingsCard: behindSettingsCard,
+                showingLauncher: showingLauncher,
+                showingChildren: showingChildren,
+                showingInitialInstruction: showingInitialInstruction
+            )
         )
+    }
+
+    /// The transcript stays covered while a child subagent is pushed, while the
+    /// iPhone settings card sits over the screen, or while one of the detail's
+    /// own sheets (launcher, subagents, first prompt) is open; the long-poll
+    /// and snapshot refresh must pause until the transcript is back.
+    nonisolated static func isCovered(openedChildID: String?,
+                                      behindSettingsCard: Bool,
+                                      showingLauncher: Bool,
+                                      showingChildren: Bool,
+                                      showingInitialInstruction: Bool) -> Bool {
+        openedChildID != nil || behindSettingsCard || showingLauncher || showingChildren || showingInitialInstruction
     }
 
     /// What restarts the observation. Built outside `body`: inside the long

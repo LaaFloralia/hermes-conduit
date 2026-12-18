@@ -12,6 +12,7 @@ struct LAADecisionDetailView: View {
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @Environment(\.displayScale) private var displayScale
     @ObservedObject var board: LAADecisionBoard
     @ObservedObject var drafts: ComposerDraftStore
@@ -123,8 +124,22 @@ struct LAADecisionDetailView: View {
             isOnScreen: windowOnScreen,
             desktop: laaDesktop,
             tabActive: tabActive,
-            covered: viewer != nil || browser != nil || drivePreview != nil
+            covered: Self.isCovered(
+                behindSettingsCard: behindSettingsCard,
+                viewer: viewer != nil,
+                browser: browser != nil,
+                drivePreview: drivePreview != nil
+            )
         )
+    }
+
+    /// One place for what covers the decision on the phone: the iPhone settings
+    /// card and the detail's own picture, link and Drive preview sheets.
+    nonisolated static func isCovered(behindSettingsCard: Bool,
+                                      viewer: Bool,
+                                      browser: Bool,
+                                      drivePreview: Bool) -> Bool {
+        behindSettingsCard || viewer || browser || drivePreview
     }
 
     private var scrollBody: some View {

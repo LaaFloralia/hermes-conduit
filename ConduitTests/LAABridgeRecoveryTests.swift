@@ -167,5 +167,52 @@ final class LAABridgeRecoveryTests: XCTestCase {
             desktop: true, tabActive: true, covered: true
         ))
     }
+
+    func testWorkSessionDetailSheetsCoverObservation() {
+        // Its own sheets (launcher, subagents, first prompt) cover the transcript
+        // just like a pushed child, and so does the iPhone settings card.
+        XCTAssertFalse(LAAWorkSessionDetail.isCovered(
+            openedChildID: nil, behindSettingsCard: false,
+            showingLauncher: false, showingChildren: false, showingInitialInstruction: false
+        ))
+        XCTAssertTrue(LAAWorkSessionDetail.isCovered(
+            openedChildID: "ses_child", behindSettingsCard: false,
+            showingLauncher: false, showingChildren: false, showingInitialInstruction: false
+        ))
+        XCTAssertTrue(LAAWorkSessionDetail.isCovered(
+            openedChildID: nil, behindSettingsCard: true,
+            showingLauncher: false, showingChildren: false, showingInitialInstruction: false
+        ))
+        XCTAssertTrue(LAAWorkSessionDetail.isCovered(
+            openedChildID: nil, behindSettingsCard: false,
+            showingLauncher: true, showingChildren: false, showingInitialInstruction: false
+        ))
+        XCTAssertTrue(LAAWorkSessionDetail.isCovered(
+            openedChildID: nil, behindSettingsCard: false,
+            showingLauncher: false, showingChildren: true, showingInitialInstruction: false
+        ))
+        XCTAssertTrue(LAAWorkSessionDetail.isCovered(
+            openedChildID: nil, behindSettingsCard: false,
+            showingLauncher: false, showingChildren: false, showingInitialInstruction: true
+        ))
+    }
+
+    func testDecisionDetailSheetsAndSettingsCardCoverPolling() {
+        XCTAssertFalse(LAADecisionDetailView.isCovered(
+            behindSettingsCard: false, viewer: false, browser: false, drivePreview: false
+        ))
+        XCTAssertTrue(LAADecisionDetailView.isCovered(
+            behindSettingsCard: true, viewer: false, browser: false, drivePreview: false
+        ))
+        XCTAssertTrue(LAADecisionDetailView.isCovered(
+            behindSettingsCard: false, viewer: true, browser: false, drivePreview: false
+        ))
+        XCTAssertTrue(LAADecisionDetailView.isCovered(
+            behindSettingsCard: false, viewer: false, browser: true, drivePreview: false
+        ))
+        XCTAssertTrue(LAADecisionDetailView.isCovered(
+            behindSettingsCard: false, viewer: false, browser: false, drivePreview: true
+        ))
+    }
 }
 #endif
