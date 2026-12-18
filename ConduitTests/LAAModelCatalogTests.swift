@@ -57,6 +57,18 @@ final class LAAModelCatalogTests: XCTestCase {
         XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "opencode-free", model: "deepseek-v4.1-flash-free"))
     }
 
+    func testNewSessionUsesPromotedDirectHighOnlyWhenAvailable() {
+        let key = "pi-deepinfra-deepseek-flash-high"
+        for available in [true, false] {
+            let direct = profile(key, "pi-deepinfra", "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+                                 "DS1214", "high", available: available, manual: true)
+            let options = LAAWorkSessionOptions(profiles: [direct], defaultProfile: key, defaultMode: "bypass")
+            let choice = LAAWorkModelSelection.initialDefaultProfile(in: options, last: nil)
+            XCTAssertEqual(choice.profile, available ? key : "")
+            XCTAssertFalse(choice.fast)
+        }
+    }
+
     func testWorkModelSelectionPreservesFastLabelDedupesEffortsAndBlocksForbiddenDefaults() throws {
         let fastUnavail = profile("ds-fast-high-1", "pi-opencode-go", "deepseek-v4.1-flash-fast",
                                   "DS1214 Fast — DeepSeek V4.1 Flash 1214 Fast", "high", available: false, manual: true, nonConfidential: true)

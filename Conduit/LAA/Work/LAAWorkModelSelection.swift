@@ -172,11 +172,16 @@ extension LAAWorkModelSelection {
             && profile.provider.lowercased() == "pi-google"
     }
 
-    /// Resolves New Session's starting model: last non-DeepSeek, non-API
-    /// choice if still valid, else the Bridge's defaultProfile if allowed,
-    /// else the first allowed profile. Never returns DeepSeek or an API seat.
+    /// An explicit Workspace DS1214 promotion takes priority over a stale favorite.
     static func initialDefaultProfile(in options: LAAWorkSessionOptions,
                                       last: LAAWorkModelFavorite?) -> (profile: String, fast: Bool) {
+        if options.defaultProfile == "pi-deepinfra-deepseek-flash-high" {
+            guard let direct = options.profiles.first(where: { $0.id == options.defaultProfile }),
+                  direct.provider == "pi-deepinfra", direct.model == "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+                  direct.effort == "high", direct.available != false, direct.onHold != true,
+                  direct.uncensored != true, direct.nonConfidential != true else { return ("", false) }
+            return (direct.id, false)
+        }
         if let last,
            let restored = options.profiles.first(where: { $0.id == last.profile }),
            isAllowedInitialDefault(restored) {
