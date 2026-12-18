@@ -11,6 +11,7 @@ struct LAAWorkSessionsSection: View {
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @ObservedObject var drafts: ComposerDraftStore
     @ObservedObject private var sessionCache = LAAWorkSessionCache.shared
     let refreshID: Int
@@ -60,6 +61,8 @@ struct LAAWorkSessionsSection: View {
         isOnScreen: Bool,
         desktop: Bool,
         tabActive: Bool,
+        behindSettingsCard: Bool,
+        hasArchivePrompt: Bool,
         hasOpenedSession: Bool,
         hasLinkedSession: Bool,
         hasProjectHome: Bool,
@@ -71,7 +74,7 @@ struct LAAWorkSessionsSection: View {
             isOnScreen: isOnScreen,
             desktop: desktop,
             tabActive: tabActive,
-            covered: hasOpenedSession || hasLinkedSession || hasProjectHome || showLauncher || hasEditingProject
+            covered: behindSettingsCard || hasArchivePrompt || hasOpenedSession || hasLinkedSession || hasProjectHome || showLauncher || hasEditingProject
         )
     }
 
@@ -91,6 +94,8 @@ struct LAAWorkSessionsSection: View {
             isOnScreen: windowOnScreen,
             desktop: laaDesktop,
             tabActive: tabActive,
+            behindSettingsCard: behindSettingsCard,
+            hasArchivePrompt: archivePrompt != nil,
             hasOpenedSession: opened != nil,
             hasLinkedSession: linkedSessionID != nil,
             hasProjectHome: projectHome != nil,

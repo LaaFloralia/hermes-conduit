@@ -117,6 +117,7 @@ struct LAAWorkHub: View {
         isOnScreen: Bool,
         desktop: Bool,
         tabActive: Bool,
+        behindSettingsCard: Bool,
         showPairing: Bool,
         hasUsagePresentation: Bool
     ) -> Bool {
@@ -125,7 +126,7 @@ struct LAAWorkHub: View {
             isOnScreen: isOnScreen,
             desktop: desktop,
             tabActive: tabActive,
-            covered: showPairing || hasUsagePresentation
+            covered: behindSettingsCard || showPairing || hasUsagePresentation
         )
     }
 
@@ -302,6 +303,7 @@ struct LAAWorkHub: View {
             isOnScreen: windowOnScreen,
             desktop: laaDesktop,
             tabActive: tabActive,
+            behindSettingsCard: behindSettingsCard,
             showPairing: showPairing,
             hasUsagePresentation: usagePresentation != nil
         )

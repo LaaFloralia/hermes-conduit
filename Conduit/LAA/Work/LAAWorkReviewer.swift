@@ -78,15 +78,33 @@ struct LAAWorkReviewer: View {
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.laaTabActive) private var tabActive
     @Environment(\.laaWindowOnScreen) private var onScreen
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @State private var poll = LAAWorkReviewerPollState()
     @State private var loading = true
     @State private var showingActivity = false
 
     private var snapshot: LAAReviewerSnapshot? { poll.snapshot }
 
+    nonisolated static func shouldPoll(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        tabActive: Bool,
+        behindSettingsCard: Bool
+    ) -> Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive,
+            covered: behindSettingsCard
+        )
+    }
+
     private var visible: Bool {
-        bridge.status == .paired && (desktop || tabActive) && LAAAppActivityState.shouldPoll(
-            scenePhase: phase, isOnScreen: onScreen, desktop: desktop)
+        bridge.status == .paired && (desktop || tabActive) && Self.shouldPoll(
+            scenePhase: phase, isOnScreen: onScreen, desktop: desktop,
+            tabActive: desktop || tabActive, behindSettingsCard: behindSettingsCard)
     }
 
     private var summary: String {

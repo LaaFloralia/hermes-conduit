@@ -16,6 +16,7 @@ struct LAAWorkProjectHome: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @ObservedObject var drafts: ComposerDraftStore
     @State private var project: LAAWorkProject
     @State private var detail: LAAWorkProjectSnapshot?
@@ -137,13 +138,32 @@ struct LAAWorkProjectHome: View {
         }
     }
 
-    private var shouldPoll: Bool {
+    nonisolated static func shouldPoll(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        tabActive: Bool,
+        behindSettingsCard: Bool,
+        covered: Bool
+    ) -> Bool {
         LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: isOnScreen,
+            desktop: desktop,
+            tabActive: tabActive,
+            covered: behindSettingsCard || covered
+        )
+    }
+
+    private var shouldPoll: Bool {
+        Self.shouldPoll(
             scenePhase: scenePhase,
             isOnScreen: windowOnScreen,
             desktop: laaDesktop,
             tabActive: tabActive,
+            behindSettingsCard: behindSettingsCard,
             covered: openedID != nil || openedRequirement != nil || showSpecification
+                || showSpecificationEditor || showEditor || showLauncher || showAddRequirement || showImporter
         )
     }
 

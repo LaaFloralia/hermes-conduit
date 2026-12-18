@@ -749,35 +749,74 @@ final class LAAWorkTests: XCTestCase {
     func testWorkHubAndProjectsSectionPausePollingOffTabOrWhenCoveredBySheets() {
         XCTAssertTrue(LAAWorkHub.shouldPollBoards(
             scenePhase: .active, isOnScreen: true, desktop: false,
-            tabActive: true, showPairing: false, hasUsagePresentation: false))
+            tabActive: true, behindSettingsCard: false, showPairing: false, hasUsagePresentation: false))
         XCTAssertFalse(LAAWorkHub.shouldPollBoards(
             scenePhase: .active, isOnScreen: true, desktop: false,
-            tabActive: false, showPairing: false, hasUsagePresentation: false))
+            tabActive: false, behindSettingsCard: false, showPairing: false, hasUsagePresentation: false))
         XCTAssertFalse(LAAWorkHub.shouldPollBoards(
             scenePhase: .active, isOnScreen: true, desktop: false,
-            tabActive: true, showPairing: true, hasUsagePresentation: false))
+            tabActive: true, behindSettingsCard: true, showPairing: false, hasUsagePresentation: false))
         XCTAssertFalse(LAAWorkHub.shouldPollBoards(
             scenePhase: .active, isOnScreen: true, desktop: false,
-            tabActive: true, showPairing: false, hasUsagePresentation: true))
+            tabActive: true, behindSettingsCard: false, showPairing: true, hasUsagePresentation: false))
+        XCTAssertFalse(LAAWorkHub.shouldPollBoards(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            tabActive: true, behindSettingsCard: false, showPairing: false, hasUsagePresentation: true))
         XCTAssertFalse(LAAWorkHub.shouldPollBoards(
             scenePhase: .background, isOnScreen: true, desktop: false,
-            tabActive: true, showPairing: false, hasUsagePresentation: false))
+            tabActive: true, behindSettingsCard: false, showPairing: false, hasUsagePresentation: false))
 
         XCTAssertTrue(LAAWorkProjectsSection.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: false,
-            tabActive: true, hasOpenedProject: false, showNew: false))
+            tabActive: true, behindSettingsCard: false, hasArchivePrompt: false,
+            hasOpenedProject: false, showNew: false))
         XCTAssertFalse(LAAWorkProjectsSection.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: false,
-            tabActive: false, hasOpenedProject: false, showNew: false))
+            tabActive: false, behindSettingsCard: false, hasArchivePrompt: false,
+            hasOpenedProject: false, showNew: false))
         XCTAssertFalse(LAAWorkProjectsSection.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: false,
-            tabActive: true, hasOpenedProject: true, showNew: false))
+            tabActive: true, behindSettingsCard: true, hasArchivePrompt: false,
+            hasOpenedProject: false, showNew: false))
         XCTAssertFalse(LAAWorkProjectsSection.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: false,
-            tabActive: true, hasOpenedProject: false, showNew: true))
+            tabActive: true, behindSettingsCard: false, hasArchivePrompt: true,
+            hasOpenedProject: false, showNew: false))
+        XCTAssertFalse(LAAWorkProjectsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            tabActive: true, behindSettingsCard: false, hasArchivePrompt: false,
+            hasOpenedProject: true, showNew: false))
+        XCTAssertFalse(LAAWorkProjectsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false,
+            tabActive: true, behindSettingsCard: false, hasArchivePrompt: false,
+            hasOpenedProject: false, showNew: true))
         XCTAssertFalse(LAAWorkProjectsSection.shouldPoll(
             scenePhase: .inactive, isOnScreen: true, desktop: false,
-            tabActive: true, hasOpenedProject: false, showNew: false))
+            tabActive: true, behindSettingsCard: false, hasArchivePrompt: false,
+            hasOpenedProject: false, showNew: false))
+
+        XCTAssertTrue(LAAWorkProjectHome.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: false, covered: false))
+        XCTAssertFalse(LAAWorkProjectHome.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: true, covered: false))
+        XCTAssertFalse(LAAWorkProjectHome.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: false, covered: true))
+
+        XCTAssertTrue(LAAWorkReviewer.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: false))
+        XCTAssertFalse(LAAWorkReviewer.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: true))
+        XCTAssertFalse(LAAWorkReviewer.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false,
+            behindSettingsCard: false))
+        XCTAssertTrue(LAAWorkReviewer.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: true, tabActive: false,
+            behindSettingsCard: false))
     }
 
     func testStatusMarksSeparateDoneFromError() {
@@ -1402,34 +1441,52 @@ final class LAAWorkTests: XCTestCase {
     func testWorkSessionsSectionPausesPollingOffTabOrWhenCoveredBySheetsOrPushedDetails() {
         XCTAssertTrue(LAAWorkSessionsSection.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: false, hasArchivePrompt: false,
             hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: false,
             showLauncher: false, hasEditingProject: false))
         XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false,
+            behindSettingsCard: false, hasArchivePrompt: false,
             hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: false,
             showLauncher: false, hasEditingProject: false))
         XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: true, hasArchivePrompt: false,
+            hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: false,
+            showLauncher: false, hasEditingProject: false))
+        XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: false, hasArchivePrompt: true,
+            hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: false,
+            showLauncher: false, hasEditingProject: false))
+        XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
+            scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: false, hasArchivePrompt: false,
             hasOpenedSession: true, hasLinkedSession: false, hasProjectHome: false,
             showLauncher: false, hasEditingProject: false))
         XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: false, hasArchivePrompt: false,
             hasOpenedSession: false, hasLinkedSession: true, hasProjectHome: false,
             showLauncher: false, hasEditingProject: false))
         XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: false, hasArchivePrompt: false,
             hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: true,
             showLauncher: false, hasEditingProject: false))
         XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: false, hasArchivePrompt: false,
             hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: false,
             showLauncher: true, hasEditingProject: false))
         XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: false, hasArchivePrompt: false,
             hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: false,
             showLauncher: false, hasEditingProject: true))
         XCTAssertFalse(LAAWorkSessionsSection.shouldPoll(
             scenePhase: .background, isOnScreen: true, desktop: false, tabActive: true,
+            behindSettingsCard: false, hasArchivePrompt: false,
             hasOpenedSession: false, hasLinkedSession: false, hasProjectHome: false,
             showLauncher: false, hasEditingProject: false))
     }

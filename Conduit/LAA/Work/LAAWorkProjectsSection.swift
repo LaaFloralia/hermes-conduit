@@ -11,6 +11,7 @@ struct LAAWorkProjectsSection: View {
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @ObservedObject var drafts: ComposerDraftStore
     let refreshID: Int
     /// The Work hub's search on the phone.
@@ -57,6 +58,8 @@ struct LAAWorkProjectsSection: View {
         isOnScreen: Bool,
         desktop: Bool,
         tabActive: Bool,
+        behindSettingsCard: Bool,
+        hasArchivePrompt: Bool,
         hasOpenedProject: Bool,
         showNew: Bool
     ) -> Bool {
@@ -65,7 +68,7 @@ struct LAAWorkProjectsSection: View {
             isOnScreen: isOnScreen,
             desktop: desktop,
             tabActive: tabActive,
-            covered: hasOpenedProject || showNew
+            covered: behindSettingsCard || hasArchivePrompt || hasOpenedProject || showNew
         )
     }
 
@@ -75,6 +78,8 @@ struct LAAWorkProjectsSection: View {
             isOnScreen: windowOnScreen,
             desktop: laaDesktop,
             tabActive: tabActive,
+            behindSettingsCard: behindSettingsCard,
+            hasArchivePrompt: archivePrompt != nil,
             hasOpenedProject: opened != nil,
             showNew: showNew
         )
