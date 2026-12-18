@@ -832,8 +832,8 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.2-astra"))
         XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.2-sol"))
         XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.1-terra"))
-        XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}deepseek-v4.1-flash"))
-        XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}minimax-m4"))
+        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}deepseek-v4.1-flash"))
+        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}minimax-m4"))
         XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}kimi-k3.1-pro-abliterated"))
 
         // Work Session harness icons stay distinct (Antigravity / Claude Code / Pi / Devin)
