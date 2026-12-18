@@ -23,22 +23,24 @@ import { buildWorkPulse } from '../src/sessions/work-pulse.mjs';
 const ISO = '2026-12-14T07:20:00.000Z';
 
 test('existing wave identity survives an effort change; new legacy starts and relabeling fail closed', () => {
-  const old = { status: 'running', waveId: 'legacy-wave', tier: 'astra-6.3-persistent', subagents: 6, startedAt: ISO };
-  assert.equal(normalizeDotsUsage({ dotsUsage: old }).tier, old.tier);
-  assert.equal(normalizeDotsUsage({ dotsUsage: { waveId: 'unknown' } }).tier, null);
-  const used = parseDotsUsage({ status: 'used', sequence: 57, handoffPath: '/tmp/prev' }, ISO, old);
-  assert.equal(used.tier, old.tier);
-  assert.equal(parseDotsUsage({ status: 'used', tier: old.tier }, ISO, used).tier, old.tier);
-  for (const invalid of [old, { ...old, waveId: 'new' }, { status: 'used', waveId: 'new', tier: old.tier },
-    { ...old, status: 'used', tier: DEFAULT_DOTS_TIER }, { status: 'running', waveId: old.waveId }]) {
-    assert.throws(() => parseDotsUsage(invalid, ISO, used), /no tier downgrade/);
+  for (const legacyTier of ['astra-6.3-persistent', 'astra-6.3-ultra']) {
+    const old = { status: 'running', waveId: 'legacy-wave', tier: legacyTier, subagents: 6, startedAt: ISO };
+    assert.equal(normalizeDotsUsage({ dotsUsage: old }).tier, old.tier);
+    assert.equal(normalizeDotsUsage({ dotsUsage: { waveId: 'unknown' } }).tier, null);
+    const used = parseDotsUsage({ status: 'used', sequence: 57, handoffPath: '/tmp/prev' }, ISO, old);
+    assert.equal(used.tier, old.tier);
+    assert.equal(parseDotsUsage({ status: 'used', tier: old.tier }, ISO, used).tier, old.tier);
+    for (const invalid of [old, { ...old, waveId: 'new' }, { status: 'used', waveId: 'new', tier: old.tier },
+      { ...old, status: 'used', tier: DEFAULT_DOTS_TIER }, { status: 'running', waveId: old.waveId }]) {
+      assert.throws(() => parseDotsUsage(invalid, ISO, used), /no tier downgrade/);
+    }
+    assert.throws(() => parseDotsUsage(old, ISO), /no tier downgrade/);
+    const next = parseDotsUsage({ status: 'running', waveId: 'fresh-wave' }, ISO, used);
+    assert.equal(next.tier, 'astra-6.2-ultra');
+    assert.equal(next.handoffPath, null);
+    assert.equal(next.sequence, null);
+    assert.throws(() => parseDotsUsage({ status: 'used', tier: old.tier }, ISO, next), /no tier downgrade/);
   }
-  assert.throws(() => parseDotsUsage(old, ISO), /no tier downgrade/);
-  const next = parseDotsUsage({ status: 'running', waveId: 'fresh-wave' }, ISO, used);
-  assert.equal(next.tier, 'astra-6.3-ultra');
-  assert.equal(next.handoffPath, null);
-  assert.equal(next.sequence, null);
-  assert.throws(() => parseDotsUsage({ status: 'used', tier: old.tier }, ISO, next), /no tier downgrade/);
 });
 
 test('parseDotsUsage enforces the Ultra plan, subagents=6, and valid status transitions', () => {
@@ -139,7 +141,7 @@ test('laa-bridge dots CLI marks requirement, syncs linked active sessions, and r
     {
       status: 'running',
       'wave-id': 'dots-auto-req_0ee7699ba3d1-a1b2c3d4',
-      tier: 'astra-6.3-ultra',
+      tier: 'astra-6.2-ultra',
       subagents: '6',
       'sync-sessions': true,
       json: true,
@@ -150,7 +152,24 @@ test('laa-bridge dots CLI marks requirement, syncs linked active sessions, and r
   const marked = JSON.parse(lines.at(-1));
   assert.equal(marked.ok, true);
   assert.equal(marked.data.dotsStatus, 'running');
+  assert.equal(marked.data.dotsUsage.tier, 'astra-6.2-ultra');
   assert.deepEqual(marked.data.syncedSessionIds, ['ses_0000000000000001']);
+
+  const rcMarkSes = await dotsCommand(
+    ['mark-session', 'ses_0000000000000001'],
+    {
+      status: 'running',
+      'wave-id': 'dots-auto-req_0ee7699ba3d1-a1b2c3d4',
+      tier: 'astra-6.2-ultra',
+      subagents: '6',
+      json: true,
+    },
+    { stateDir: dir, now: () => nowMs },
+  );
+  assert.equal(rcMarkSes, 0);
+  const markedSes = JSON.parse(lines.at(-1));
+  assert.equal(markedSes.ok, true);
+  assert.equal(markedSes.data.dotsUsage.tier, 'astra-6.2-ultra');
 
   const rcExcl = await dotsCommand(
     ['mark-req', 'prj_e5895b351848', 'req_000000000002'],
@@ -162,7 +181,7 @@ test('laa-bridge dots CLI marks requirement, syncs linked active sessions, and r
   const rcStatus = await dotsCommand(['status'], { json: true }, { stateDir: dir, now: () => nowMs });
   assert.equal(rcStatus, 0);
   const report = JSON.parse(lines.at(-1)).data;
-  assert.equal(report.tier, 'astra-6.3-ultra');
+  assert.equal(report.tier, 'astra-6.2-ultra');
   assert.equal(report.reasoningEffort, 'ultra');
   assert.equal(report.subagents, 6);
   assert.deepEqual(report.requirements.byDotsStatus, {
@@ -392,6 +411,18 @@ test('readDotsLiveStatus and GET /api/dots expose 2-account live status, lease, 
     assert.equal(res.status, 200);
     assert.equal(res.data.pro.activeWaveId, 'wave-pro-1');
     assert.equal(v1Route.handler({ req: { headers: { authorization: `Bearer ${token}` } } }).data.harvest.pendingCount, 3);
+
+    // Pre-submit refusal substrings also keep gazaniaPendingUltra=false.
+    for (const preSubmitErr of [
+      'destination_or_digest_mismatch: preview changed',
+      'Refused: preview digest or destination seat changed',
+      'public context refused before submit',
+      'dots_paused: emergency stop',
+    ]) {
+      writeFileSync(gzFile, JSON.stringify({ unconfirmed_pending: { ultra: { error: preSubmitErr } } }));
+      const nonUncertain = readDotsLiveStatus({ dualStateDir: dualDir, autopilotStateDir: apDir, gazaniaStateFile: gzFile, now: () => nowMs });
+      assert.equal(nonUncertain.plus.gazaniaPendingUltra, false, `expected false for pre-submit error: ${preSubmitErr}`);
+    }
 
     // Real uncertain post-submit error still sets gazaniaPendingUltra=true; expired lease turns inactive.
     writeFileSync(gzFile, JSON.stringify({ unconfirmed_pending: { ultra: { error: 'dot_submit_unconfirmed' } } }));

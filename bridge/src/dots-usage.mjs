@@ -1,6 +1,6 @@
 // Canonical per-requirement and per-session GPT Dots usage tracking.
 //
-// New waves request six simultaneous GPT-6.3 Astra [ultra] workers.
+// New waves request six simultaneous GPT-6.2 Astra [ultra] workers.
 // `tier` identifies the local plan, not a service tier or evidence of execution. Track four mutually
 // exclusive states: `unused`, `running`, `used`, `excluded_confidential`.
 
@@ -10,8 +10,8 @@ import { join } from 'node:path';
 import { badRequest } from './errors.mjs';
 
 export const DOTS_STATUSES = new Set(['unused', 'running', 'used', 'excluded_confidential']);
-export const DEFAULT_DOTS_TIER = 'astra-6.3-ultra';
-const LEGACY_DOTS_TIER = 'astra-6.3-persistent';
+export const DEFAULT_DOTS_TIER = 'astra-6.2-ultra';
+const LEGACY_DOTS_TIERS = new Set(['astra-6.3-persistent', 'astra-6.3-ultra']);
 export const ALLOWED_DOTS_TIERS = new Set([DEFAULT_DOTS_TIER]);
 export const DEFAULT_DOTS_SUBAGENTS = 6;
 export const MAX_DOTS_SUBAGENTS = 6;
@@ -110,7 +110,7 @@ export function parseDotsUsage(raw, iso, existing = null) {
   // A wave can outlive a policy change. Close or annotate an existing legacy
   // wave under its original label, but never admit a new legacy launch.
   const sameWave = Boolean(waveId && existing?.waveId === waveId);
-  const legacyClose = sameWave && existing.tier === LEGACY_DOTS_TIER
+  const legacyClose = sameWave && LEGACY_DOTS_TIERS.has(existing.tier)
     && ['running', 'used'].includes(existing.status) && status === 'used';
   const tier = raw.tier ?? (sameWave ? existing.tier : DEFAULT_DOTS_TIER);
   if ((sameWave && tier !== existing.tier) || (!legacyClose && !ALLOWED_DOTS_TIERS.has(tier))) {
@@ -278,6 +278,15 @@ const PRE_SUBMIT_NON_UNCERTAIN_ERRORS = new Set([
   'lease_busy',
 ]);
 
+const PRE_SUBMIT_NON_UNCERTAIN_SUBSTRINGS = [
+  'destination_or_digest_mismatch',
+  'preview digest or destination seat changed',
+  'preview or seat changed',
+  'public context refused',
+  'dots_paused',
+  'dot is paused',
+];
+
 function readJsonSafe(filePath, missingFiles, label) {
   try {
     const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
@@ -325,6 +334,7 @@ function hasGazaniaPendingUltra(gazaniaState) {
   if (typeof entry === 'object') {
     const err = String(entry.error ?? '').trim().toLowerCase();
     if (PRE_SUBMIT_NON_UNCERTAIN_ERRORS.has(err)) return false;
+    if (PRE_SUBMIT_NON_UNCERTAIN_SUBSTRINGS.some((token) => err.includes(token))) return false;
   }
   return true;
 }

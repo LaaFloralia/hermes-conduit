@@ -21,12 +21,12 @@ export const DOTS_USAGE = `laa-bridge dots — 要件・Session別 GPT Dots 使�
   laa-bridge dots status [--project <name|id>] [--all] [--json]
   laa-bridge dots live [--json]   (2垢 1-interactive/1-prequeued 稼働・リース・回収待ち状態)
   laa-bridge dots mark-req <project name|id> <req_id> --status <status> [--wave-id <id>]
-             [--tier astra-6.3-ultra] [--subagents 6] [--handoff <path>]
+             [--tier astra-6.2-ultra] [--subagents 6] [--handoff <path>]
              [--verified-urls N] [--total-urls N] [--sequence N] [--reason <text>] [--sync-sessions] [--json]
   laa-bridge dots mark-session <ses_id|Work agent UUID> --status <status> [--wave-id <id>]
-             [--tier astra-6.3-ultra] [--subagents 6] [--handoff <path>]
+             [--tier astra-6.2-ultra] [--subagents 6] [--handoff <path>]
              [--verified-urls N] [--total-urls N] [--sequence N] [--reason <text>] [--json]
-  --tier is a local tracking identifier. New waves: six concurrent GPT-6.3 Astra [ultra] workers (reasoning effort: ultra).`;
+  --tier is a local tracking identifier. New waves: six concurrent GPT-6.2 Astra [ultra] workers (reasoning effort: ultra).`;
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 

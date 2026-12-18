@@ -27,7 +27,7 @@ function atomicWriteJson(filePath, value) {
 function makeProState(nowMs, patch = {}) {
   return {
     schema: 'laa.dots-autopilot.v1',
-    tier: 'astra-6.3-ultra',
+    tier: 'astra-6.2-ultra',
     subagents: 6,
     activeWave: null,
     completed: [],
