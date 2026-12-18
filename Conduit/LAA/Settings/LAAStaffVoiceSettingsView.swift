@@ -129,7 +129,7 @@ struct LAAStaffVoiceChannelView: View {
                     choose(.init(revision: settings.revision, tts: synthesis ? option.id : nil, stt: synthesis ? nil : option.id))
                 } label: {
                     HStack(spacing: LAASpacing.x2) {
-                        Text(verbatim: option.id.title).laaTextStyle(.body)
+                        Text(verbatim: option.id.modelName).laaTextStyle(.body)
                         Spacer()
                         if !option.available {
                             Text(verbatim: LAAStaffVoiceSettings.Channel.explanation(option.reason))

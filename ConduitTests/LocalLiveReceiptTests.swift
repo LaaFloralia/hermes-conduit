@@ -23,15 +23,20 @@ final class LocalLiveReceiptTests: XCTestCase {
     }
 
     private func stream(_ runner: LocalLiveTurnRunner, _ event: String, _ value: String) throws {
-        let json = #"{"type":"tool.\#(event)","session_id":"rt","payload":{"name":"laa_all_staff","tool_id":"tool","\#(event == "start" ? "args" : "result")":\#(value)}}"#
+        let json = #"{"type":"tool.\#(event)","session_id":"rt","payload":{"name":"laa_all_staff","tool_id":"tool","context":"display context","args_text":"truncated","output":"summary","\#(event == "start" ? "args" : "result")":\#(value)}}"#
         let raw = try JSONDecoder().decode(AnyCodable.self, from: Data(json.utf8))
-        runner.observe(try XCTUnwrap(StreamEventParser.parse(params: raw)))
+        let parsed = try XCTUnwrap(StreamEventParser.parse(params: raw))
+        if case .toolStart(_, _, let input, _) = parsed {
+            XCTAssertFalse(input?.contains("private fixture") == true)
+            XCTAssertTrue(input?.contains("post") == true)
+        }
+        runner.observe(parsed)
     }
 
     func testReceiptAndReconnectReplayAreBoundToOneTurnAndOneSpeaker() async throws {
         let runner = try await start()
         runner.observe(.messageDelta(sessionId: "rt", text: "already posted"))
-        try stream(runner, "start", #"{"op":"post","key":"speech-lab:17"}"#)
+        try stream(runner, "start", #"{"op":"post","key":"speech-lab:17","text":"private fixture"}"#)
         runner.observe(.toolComplete(sessionId: "other", toolName: "laa_all_staff", toolOutput: post, toolID: "tool"))
         XCTAssertEqual(runner.allStaffOutcome, .checking)
         XCTAssertTrue(spoken.isEmpty)

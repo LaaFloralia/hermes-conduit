@@ -6,7 +6,8 @@ struct LAAStaffVoiceSettings: Decodable, Equatable {
     enum Engine: String, Codable, Identifiable {
         case irodori, qwen3, whisper, haas
         var id: String { rawValue }
-        var title: String {
+        /// Official model names are invariant, including case and version number.
+        var modelName: String {
             switch self {
             case .irodori: "Irodori-TTS"
             case .qwen3: "Qwen3-TTS"
@@ -43,15 +44,15 @@ struct LAAStaffVoiceSettings: Decodable, Equatable {
         }
 
         func summary(ready: Bool, inCall: Bool) -> String {
-            var lines = ["保存：\(saved.title)"]
+            var lines = ["保存：\(saved.modelName)"]
             if let observed, inCall || ready {
-                lines.append("\(inCall ? "通話中" : "稼働")：\(observed.title)")
+                lines.append("\(inCall ? "通話中" : "稼働")：\(observed.modelName)")
             } else {
-                if let effective { lines.append("実効設定：\(effective.title)") }
+                if let effective { lines.append("実効設定：\(effective.modelName)") }
                 lines.append(inCall || ready ? "稼働未確認" : "待機中・稼働未確認")
             }
             if state == .pending || next != effective {
-                lines.append("次回：\(next?.title ?? "利用不可")")
+                lines.append("次回：\(next?.modelName ?? "利用不可")")
             }
             if state == .unavailable || next == nil { lines.append("利用不可") }
             if fallback { lines.append("代替エンジンを使用") }

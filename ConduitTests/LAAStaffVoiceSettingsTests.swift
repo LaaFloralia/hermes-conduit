@@ -42,7 +42,7 @@ final class LAAStaffVoiceSettingsTests: XCTestCase {
                 XCTAssertEqual(value.stt.state == .pending, stt == .haas)
                 XCTAssertTrue(value.canStart(.monet))
                 XCTAssertFalse(value.canStart(.cto))
-                XCTAssertTrue(value.tts.summary(ready: true, inCall: true).contains(tts.title))
+                XCTAssertTrue(value.tts.summary(ready: true, inCall: true).contains(tts.modelName))
                 for change in [LAAStaffVoiceSettings.Change(revision: value.revision, tts: tts, stt: nil),
                                .init(revision: value.revision, tts: nil, stt: stt)] {
                     let data = try JSONEncoder().encode(change)
