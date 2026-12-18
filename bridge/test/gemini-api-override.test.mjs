@@ -29,6 +29,8 @@ test('sessionOptionsFrom selects pi-api-neon-high as defaultProfile during tempo
   const prev = process.env.LAA_GEMINI_API_OVERRIDE;
   try {
     process.env.LAA_GEMINI_API_OVERRIDE = '1';
+    assert.equal(sessionOptionsFrom(table).defaultProfile, 'pi-deepinfra-deepseek-flash-high');
+    table.pools['deepinfra-credit'].privateDataByHarness['pi-deepinfra'] = false;
     const opts = sessionOptionsFrom(table);
     assert.equal(opts.defaultProfile, 'pi-api-neon-high');
     process.env.LAA_GEMINI_API_OVERRIDE = '0';
