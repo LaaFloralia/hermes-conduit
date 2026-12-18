@@ -389,6 +389,9 @@ struct LAATodayGoalsView: View {
         return LAATodaySubtabDesktopSelection.deduplicated(ids)
     }
 
+    /// Menu bar commands for Focus › Goals on Mac: an open editor sheet, an
+    /// in-flight load, or a read-only/unpaired payload must not leave ⌘⇧N or
+    /// ⌘R acting behind it.
     nonisolated static func macCommands(
         paired: Bool,
         canCreate: Bool,
@@ -401,7 +404,7 @@ struct LAATodayGoalsView: View {
             newTitle: LAACopy.Today.addGoal,
             newShortcut: "n",
             newModifiers: [.command, .shift],
-            canCreate: canCreate && !modalPresented,
+            canCreate: paired && canCreate && !loading && !modalPresented,
             create: create,
             canReload: paired && !loading && !modalPresented,
             reload: reload
@@ -470,7 +473,17 @@ struct LAATodayGoalsView: View {
                         .focusable()
                         .focusEffectDisabled()
                         .focused($listFocused)
-                        .onAppear { listFocused = true }
+                        // The list appears with the loading dots before a paired
+                        // load finishes; claim focus only once the payload lands
+                        // so ↑/↓ reach the key handler instead of a stale focus.
+                        .onChange(of: store.phase, initial: true) { _, phase in
+                            guard desktop else { return }
+                            if phase == .loaded {
+                                DispatchQueue.main.async { listFocused = true }
+                            } else {
+                                listFocused = false
+                            }
+                        }
                         .onKeyPress(.upArrow) {
                             stepDesktopSelection(by: -1, navigableIDs: navigableIDs)
                         }

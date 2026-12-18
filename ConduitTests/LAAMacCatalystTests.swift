@@ -1518,8 +1518,13 @@ final class LAAMacCatalystTests: XCTestCase {
         let goalsLoading = LAATodayGoalsView.macCommands(
             paired: true, canCreate: true, loading: true, modalPresented: false, create: {}, reload: {}
         )
-        XCTAssertTrue(goalsLoading.canCreate)
+        XCTAssertFalse(goalsLoading.canCreate)
         XCTAssertFalse(goalsLoading.canReload)
+        let goalsUnpaired = LAATodayGoalsView.macCommands(
+            paired: false, canCreate: true, loading: false, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertFalse(goalsUnpaired.canCreate)
+        XCTAssertFalse(goalsUnpaired.canReload)
 
         let alignReady = LAATodayAlignmentView.macCommands(
             paired: true, canCreate: true, loading: false, modalPresented: false, create: {}, reload: {}
