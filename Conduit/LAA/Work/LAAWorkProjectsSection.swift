@@ -15,7 +15,7 @@ struct LAAWorkProjectsSection: View {
     let refreshID: Int
     /// The Work hub's search on the phone.
     var query = ""
-    @Binding var linkedProject: String?
+    @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
     /// Bumped by the top bar's New button (the hub's `+`), which opens the
     /// project editor here. Zero means no request.
     var createID = 0
@@ -25,11 +25,10 @@ struct LAAWorkProjectsSection: View {
     var scrollsInternally = false
     var onRefresh: (() async -> Void)? = nil
 
-    init(drafts: ComposerDraftStore, refreshID: Int, query: String = "", linkedProject: Binding<String?> = .constant(nil),
+    init(drafts: ComposerDraftStore, refreshID: Int, query: String = "",
          createID: Int = 0, onCreateConsumed: @escaping () -> Void = {},
          scrollsInternally: Bool = false, onRefresh: (() async -> Void)? = nil) {
         self.drafts = drafts; self.refreshID = refreshID; self.query = query
-        _linkedProject = linkedProject
         self.createID = createID; self.onCreateConsumed = onCreateConsumed
         self.scrollsInternally = scrollsInternally; self.onRefresh = onRefresh
     }
@@ -92,23 +91,21 @@ struct LAAWorkProjectsSection: View {
         }
         // The New action lives in the top bar, not as a filled button above the list.
         .onChange(of: createID, initial: true) { _, value in
-            guard value > 0 else { return }; showNew = true; onCreateConsumed()
+            guard value > 0 else { return }
+            linkRequest.dismissPhoneProjectLink()
+            showNew = true
+            onCreateConsumed()
         }
         .sheet(isPresented: $showNew, onDismiss: { editorID += 1 }) {
             LAAWorkProjectEditor(project: nil, canEditInstructions: true, drafts: drafts).environmentObject(bridge)
         }
-        .task(id: "\(bridge.revision)-\(linkedProject ?? "")") {
-            guard let id = linkedProject, bridge.status == .paired else { return }
+        .task(id: "\(bridge.revision)-\(linkRequest.generation)") { [generation = linkRequest.generation] in
             do {
-                let project: LAAWorkProject = try await bridge.read("/v1/projects/\(id)")
-                guard !Task.isCancelled, linkedProject == id else { return }
-                opened = project
-                linkedProject = nil
-            } catch is CancellationError {
-                return
+                let project = try await linkRequest.resolvePhoneProjectLink(generation: generation, bridge: bridge) { id in
+                    try await bridge.read("/v1/projects/\(id)")
+                }
+                if let project { opened = project }
             } catch {
-                guard !Task.isCancelled, linkedProject == id else { return }
-                linkedProject = nil
                 failure = (error as? LAABridgeError)?.japaneseText ?? "プロジェクトを開けませんでした。"
             }
         }
@@ -170,7 +167,10 @@ struct LAAWorkProjectsSection: View {
                                                        tint: LAAColor.attention,
                                                        identifier: "work.project.archive.\(project.id)") { toggleArchive(project) },
                                         rowBackground: LAAColor.background,
-                                        onOpen: { opened = project }) {
+                                        onOpen: {
+                                            linkRequest.dismissPhoneProjectLink()
+                                            opened = project
+                                        }) {
                             LAAWorkProjectRow(project: project,
                                               activity: project.isArchived ? .idle : (activities[project.id] ?? .idle),
                                               arrived: metersArrived)
@@ -187,6 +187,7 @@ struct LAAWorkProjectsSection: View {
                 .onDisappear { metersArrived = false }
             }
             Button {
+                linkRequest.dismissPhoneProjectLink()
                 showArchived.toggle()
             } label: {
                 HStack(spacing: LAASpace.s8) {

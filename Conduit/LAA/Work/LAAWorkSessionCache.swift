@@ -532,6 +532,37 @@ enum LAAConditionalRead<Value> {
         return result
     }
 
+    private static let phoneProjectConsumer = "work.phone.projects"
+
+    /// A manual choice wins immediately, even before SwiftUI cancels the lookup.
+    /// Returning to Projects must not resurrect the superseded link.
+    func dismissPhoneProjectLink() {
+        if projectTarget != nil { _ = claim(Self.phoneProjectConsumer) }
+    }
+
+    func resolvePhoneProjectLink(
+        generation expected: UInt64,
+        bridge: LAABridgeSession,
+        lookup: @MainActor (String) async throws -> LAAWorkProject
+    ) async throws -> LAAWorkProject? {
+        guard !Task.isCancelled, generation == expected, handled[Self.phoneProjectConsumer] != expected,
+              bridge.status == .paired, let target = projectTarget else { return nil }
+        let revision = bridge.revision
+        let result: Result<LAAWorkProject, Error>
+        do {
+            result = .success(try await lookup(target))
+        } catch is CancellationError {
+            return nil
+        } catch {
+            result = .failure(error)
+        }
+        // Claim only a completed lookup. A new tap (even on the same URL) owns
+        // a new generation, and stale failures must not replace the list either.
+        guard !Task.isCancelled, generation == expected, bridge.revision == revision,
+              claim(Self.phoneProjectConsumer) != nil else { return nil }
+        return try result.get()
+    }
+
     var projectTarget: String? {
         guard url?.host == "work", let parts = url?.pathComponents, parts.count == 3,
               parts[1] == "projects", parts[2].range(of: "^prj_[0-9a-f]{12}$", options: .regularExpression) != nil else { return nil }

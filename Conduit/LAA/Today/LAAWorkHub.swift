@@ -147,6 +147,7 @@ struct LAAWorkHub: View {
 
     private func select(_ value: Section) {
         guard value != section else { return }
+        if !laaDesktop && section == .projects { linkRequest.dismissPhoneProjectLink() }
         searchFocused = false
         search = ""
         section = value
@@ -249,8 +250,9 @@ struct LAAWorkHub: View {
             guard let url = linkRequest.url, url.host == "work",
                   LAANotesHandoff.url(for: url) == nil,
                   linkRequest.claim("work.hub") != nil else { return }
-            linkedProject = linkRequest.projectTarget
-            if linkedProject != nil {
+            let project = linkRequest.projectTarget
+            if laaDesktop { linkedProject = project }
+            if project != nil {
                 section = .projects
             } else if linkRequest.proposalsLink {
                 decisionSection = .proposals
@@ -331,7 +333,7 @@ struct LAAWorkHub: View {
                                            createID: createID, onCreateConsumed: { createID = 0 })
             }
             else {
-                LAAWorkProjectsSection(drafts: drafts, refreshID: refreshID, query: search, linkedProject: $linkedProject,
+                LAAWorkProjectsSection(drafts: drafts, refreshID: refreshID, query: search,
                                        createID: createID, onCreateConsumed: { createID = 0 },
                                        scrollsInternally: true)
             }

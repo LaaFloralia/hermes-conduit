@@ -385,6 +385,55 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(replay, .ignored)
     }
 
+    #if DEBUG && !targetEnvironment(macCatalyst)
+    func testPhoneProjectManualChoiceSuppressesLateSuccessAndFailureAcrossReentry() async throws {
+        let route = LAAWorkLinkRequest()
+        let bridge = LAABridgeSession(statusForTesting: .paired)
+        let url = try XCTUnwrap(URL(string: "hortensia://work/projects/prj_0123456789ab"))
+        for fails in [false, true] {
+            XCTAssertTrue(route.open(url))
+            XCTAssertNotNil(route.claim("work.hub"))
+            let stale = try await route.resolvePhoneProjectLink(generation: route.generation, bridge: bridge) { id in
+                route.dismissPhoneProjectLink()
+                if fails { throw URLError(.timedOut) }
+                return LAAWorkProject(id: id, name: "Old link")
+            }
+            XCTAssertNil(stale)
+            let replay = try await route.resolvePhoneProjectLink(generation: route.generation, bridge: bridge) { _ in
+                XCTFail("Back or section re-entry must not retry a dismissed link")
+                throw URLError(.badURL)
+            }
+            XCTAssertNil(replay)
+        }
+    }
+
+    func testPhoneProjectRepeatedTapSurvivesStaleResultAndCancellationThenOpensOnce() async throws {
+        let route = LAAWorkLinkRequest()
+        let bridge = LAABridgeSession(statusForTesting: .paired)
+        let url = try XCTUnwrap(URL(string: "laa://work/projects/prj_0123456789ab"))
+        XCTAssertTrue(route.open(url))
+        let stale = try await route.resolvePhoneProjectLink(generation: route.generation, bridge: bridge) { id in
+            XCTAssertTrue(route.open(url))
+            return LAAWorkProject(id: id, name: "First tap")
+        }
+        XCTAssertNil(stale)
+        let cancelled = try await route.resolvePhoneProjectLink(generation: route.generation, bridge: bridge) { _ in
+            throw CancellationError()
+        }
+        XCTAssertNil(cancelled)
+        var reads = 0
+        for expected in ["Second tap", nil] {
+            let result = try await route.resolvePhoneProjectLink(generation: route.generation, bridge: bridge) { id in
+                reads += 1
+                XCTAssertEqual(id, "prj_0123456789ab")
+                return LAAWorkProject(id: id, name: "Second tap")
+            }
+            XCTAssertEqual(result?.name, expected)
+        }
+        XCTAssertEqual(reads, 1)
+    }
+    #endif
+
     func testNotificationLinksPreserveCalendarIdentityAndValidateSessionRoute() throws {
         let route = LAAWorkLinkRequest()
         XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://today/events/same-id?calendar=team%40example.com"))))
