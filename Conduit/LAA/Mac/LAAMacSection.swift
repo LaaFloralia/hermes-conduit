@@ -6,12 +6,13 @@ import SwiftUI
 
 #if LAA_BUILD && targetEnvironment(macCatalyst)
 
-/// The Mac sidebar's sections, in the order the sidebar and ⌘1–⌘5 show them.
+/// The Mac sidebar's sections, in the order the sidebar and ⌘1–⌘6 show them.
 /// Astrantia contains Drive on both platforms; Doc lives in the standalone Notes app (`laanotes://`).
 enum LAAMacSection: String, CaseIterable, Identifiable {
     case chats
     case work
     case today
+    case focus
     case studio
     case usage
 
@@ -22,6 +23,7 @@ enum LAAMacSection: String, CaseIterable, Identifiable {
         case .chats: return .chats
         case .work: return .work
         case .today: return .today
+        case .focus: return .focus
         case .studio: return .studio
         case .usage: return .usage
         }
@@ -30,13 +32,25 @@ enum LAAMacSection: String, CaseIterable, Identifiable {
     /// The section a widget link or a daily request asks for, or nil for a
     /// host this shell doesn't know (Doc/Brain/Task links forward to `laanotes://`).
     init?(linkHost: String) {
-        switch linkHost {
+        switch linkHost.lowercased() {
         case "work": self = .work
         case "today": self = .today
+        case "focus": self = .focus
         case "assets", "drive", "studio": self = .studio
         case "chat": self = .chats
         default: return nil
         }
+    }
+
+    /// Full-URL resolution preserving legacy `today/goals` and `today/alignment` aliases into Focus.
+    init?(linkURL url: URL) {
+        guard let scheme = url.scheme?.lowercased(), scheme == "laa" || scheme == "hortensia" else { return nil }
+        if let tab = LAAFocusSection.destinationTab(for: url) {
+            self = tab == .focus ? .focus : .today
+            return
+        }
+        guard let host = url.host else { return nil }
+        self.init(linkHost: host)
     }
 
     var title: String { LAACopy.macSectionTitle(self) }

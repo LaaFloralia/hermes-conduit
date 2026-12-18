@@ -35,9 +35,30 @@ struct LAAMacShell: View {
     @State private var chatConversationShown = false
     @State private var spotlightSyncGate = LAAMacSpotlightSyncGate()
     @State private var windowOnScreen = LAAAppActivity.shared.isOnScreen
+    @State private var rememberedPlanSection: LAATodaySection = {
+        #if DEBUG
+        return LAATodaySection.launched ?? .schedule
+        #else
+        return .schedule
+        #endif
+    }()
+    @State private var rememberedFocusSection: LAAFocusSection = {
+        #if DEBUG
+        return LAAFocusSection.launched ?? .goals
+        #else
+        return .goals
+        #endif
+    }()
+    @State private var rememberedAlignmentCategory: LAATodayAlignmentCategory = .plan
     #if DEBUG
     @State private var seededDailyFixture = false
     #endif
+
+    nonisolated static func restoredSection(rawValue: String) -> LAAMacSection {
+        let key = rawValue.lowercased()
+        if key == "drive" || key == "source" { return .studio }
+        return LAAMacSection(rawValue: key) ?? .chats
+    }
 
     private var section: LAAMacSection {
         #if DEBUG
@@ -45,8 +66,7 @@ struct LAAMacShell: View {
         // SwiftUI lays out the restored (often Chat) section on first render.
         if LAALabCaptureFixture.enabled, let launched = LAAMacSection.launched { return launched }
         #endif
-        if storedSection == "drive" { return .studio }
-        return LAAMacSection(rawValue: storedSection) ?? .chats
+        return Self.restoredSection(rawValue: storedSection)
     }
     private var sectionBinding: Binding<LAAMacSection> {
         Binding(get: { section }, set: { storedSection = $0.rawValue })
@@ -154,7 +174,7 @@ struct LAAMacShell: View {
                     }
                     return
                 }
-                if let host = workLinkRequest.url?.host,
+                if let host = workLinkRequest.url?.host?.lowercased(),
                    (host == "brain" || host == "doc" || host == "tasks"),
                    let url = workLinkRequest.claim("mac.shell.notes") {
                     let fallback = host == "tasks" ? LAANotesHandoff.tasksURL : LAANotesHandoff.rootURL
@@ -167,8 +187,8 @@ struct LAAMacShell: View {
                 let target: LAAMacSection?
                 if workLinkRequest.driveLink != nil {
                     target = .studio
-                } else if let host = workLinkRequest.url?.host {
-                    target = LAAMacSection(linkHost: host)
+                } else if let url = workLinkRequest.url {
+                    target = LAAMacSection(linkURL: url)
                 } else {
                     target = nil
                 }
@@ -368,9 +388,22 @@ struct LAAMacShell: View {
             NavigationStack {
                 LAATodayView(openBrain: { LAANotesHandoff.open(LAANotesHandoff.dailyURL) { showNotesUnavailable = true } },
                              onRequestSettings: onRequestSettings,
+                             initialSection: rememberedPlanSection,
+                             onSectionChange: { rememberedPlanSection = $0 },
                              initialEventID: workLinkRequest.calendarEvent?.id,
                              initialCalendarID: workLinkRequest.calendarEvent?.calendarID)
-                    .id(workLinkRequest.generation)
+                    .id(workLinkRequest.planGeneration)
+                    .laaMacClearBar()
+                    .laaInteractivePopEnabled()
+            }
+            .laaCompactColumn()
+        case .focus:
+            NavigationStack {
+                LAAFocusView(onRequestSettings: onRequestSettings,
+                             initialSection: rememberedFocusSection,
+                             initialAlignmentCategory: rememberedAlignmentCategory,
+                             onSectionChange: { rememberedFocusSection = $0 },
+                             onAlignmentCategoryChange: { rememberedAlignmentCategory = $0 })
                     .laaMacClearBar()
                     .laaInteractivePopEnabled()
             }

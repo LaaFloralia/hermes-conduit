@@ -218,7 +218,7 @@ final class LAAStaffCallTests: XCTestCase {
         XCTAssertFalse(calls.startEmployeeConversation(app))
     }
 
-    func testTheUncensoredMonetHasNoInAppCall() {
+    func testTheUncensoredMonetOnlyHasAnIsolatedLocalCall() {
         let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
         addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
             defaults.removePersistentDomain(forName: suite)
@@ -228,8 +228,10 @@ final class LAAStaffCallTests: XCTestCase {
         let calls = LAAEmployeeCallCoordinator(control: FakeControl())
         app.noteBotChatSessionForTesting("uncensored-chat", profile: "laa-monet-uncensored")
         app.activeSessionId = "uncensored-chat"
-        XCTAssertEqual(LAAEmployeeCallAvailability.reason(appState: app, bridge: .paired, calls: calls), "この会話はテキスト専用です")
-        XCTAssertFalse(calls.startEmployeeConversation(app))
+        XCTAssertNil(LAAEmployeeCallAvailability.reason(appState: app, bridge: .paired, calls: calls))
+        XCTAssertTrue(calls.startEmployeeConversation(app))
+        XCTAssertNil(app.laaEmployeeCallPlan(profile: "laa-monet-uncensored", route: .engine(.geminiLive)))
+        XCTAssertTrue(app.laaEmployeeCallPlan(profile: "laa-monet-uncensored", route: .engine(.localLive))?.isIsolatedUncensoredCall == true)
     }
 
     func testBindingVoiceControlRefreshesAvailability() {
@@ -702,7 +704,7 @@ final class LAAStaffCallTests: XCTestCase {
         XCTAssertEqual(LAAAudioRouteLabel.label(type: .bluetoothHFP, name: " Monet’s AirPods "), "Monet’s AirPods")
         XCTAssertEqual(LAAAudioRouteLabel.label(type: .bluetoothA2DP, name: ""), "Bluetooth")
         XCTAssertEqual(LAAAudioRouteLabel.label(type: .headphones, name: "Headphones"), "Headphones")
-        XCTAssertEqual(LAAAudioRouteLabel.labels([(.builtInSpeaker, "Speaker"), (.bluetoothLE, "AirPods")]), "スピーカー, AirPods")
+        XCTAssertEqual(LAAAudioRouteLabel.labels([(.builtInSpeaker, "Speaker"), (.bluetoothLE, "AirPods")]), "Speaker, AirPods")
     }
 
     func testCoordinatorSurvivesProfileSwitchWhileMinimizedAndReturnsOnShowCall() throws {
@@ -794,7 +796,7 @@ final class LAAStaffCallTests: XCTestCase {
         XCTAssertNil(miniCalls.snapshot)
     }
 
-    func testVoiceControlSurfacesActiveCallRouteLabelForLocalLiveAndHaru() throws {
+    func testVoiceControlSurfacesActiveCallRouteLabelForLocalLive() throws {
         let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
         addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
             defaults.removePersistentDomain(forName: suite)
@@ -807,7 +809,7 @@ final class LAAStaffCallTests: XCTestCase {
         app.showLocalLiveSheet = true
         let localCalls = LAAEmployeeCallCoordinator(control: LAAEmployeeVoiceControl())
         localCalls.adoptVoiceIfNeeded(app)
-        XCTAssertEqual(localCalls.snapshot?.routeLabel, LAAHaruCopy.callRouteLocalLive)
+        XCTAssertEqual(localCalls.snapshot?.routeLabel, LAACallRouteCopy.callRouteLocalLive)
         localCalls.end()
 
         // Isolated uncensored Monet Local Live call surfaces isolated Mac mini route.
@@ -815,57 +817,10 @@ final class LAAStaffCallTests: XCTestCase {
         app.showLocalLiveSheet = true
         let isolatedCalls = LAAEmployeeCallCoordinator(control: LAAEmployeeVoiceControl())
         isolatedCalls.adoptVoiceIfNeeded(app)
-        XCTAssertEqual(isolatedCalls.snapshot?.routeLabel, LAAHaruCopy.callRouteLocalLiveIsolated)
+        XCTAssertEqual(isolatedCalls.snapshot?.routeLabel, LAACallRouteCopy.callRouteLocalLiveIsolated)
         isolatedCalls.end()
 
-        // Haru Live call reports the active Haru backend route label.
-        app.laaStaffCallPlan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet", route: .haru(fallback: .localLive), savedVoice: nil))
-        app.laaHaruCallShown = true
-        let haruCalls = LAAEmployeeCallCoordinator(control: LAAEmployeeVoiceControl())
-        haruCalls.adoptVoiceIfNeeded(app)
-        XCTAssertEqual(haruCalls.snapshot?.routeLabel, LAAHaruCopy.callRouteHaru)
-        haruCalls.end()
-    }
-
-    func testVoiceControlHaruRouteLabelTracksModalColabAndFallbackBackends() throws {
-        let savedConfig = LAAStaffCallEngineStore.shared.config
-        let savedPersists = LAAStaffCallEngineStore.shared.persists
-        LAAStaffCallEngineStore.shared.persists = false
-        addTeardownBlock {
-            LAAStaffCallEngineStore.shared.adopt(savedConfig)
-            LAAStaffCallEngineStore.shared.persists = savedPersists
-        }
-
-        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
-        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
-            defaults.removePersistentDomain(forName: suite)
-        }
-        let app = harness.appState
-        app.isConnected = true
-        let haruPlan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet", route: .haru(fallback: .localLive), savedVoice: nil))
-
-        let cases: [(backend: String?, expected: String)] = [
-            ("modal", "Modal HARU"),
-            ("colab", "Colab HARU"),
-            (nil, "Colab HARU"),
-            ("custom", "HARU"),
-        ]
-        for testCase in cases {
-            LAAStaffCallEngineStore.shared.adopt(LAAStaffCallEngineConfig(
-                order: [.haruLive, .localLive],
-                engines: [
-                    "haru_live": .init(enabled: true, backend: testCase.backend, promoted: false, runtimeState: "ready"),
-                    "local_live": .init(enabled: true),
-                ]
-            ))
-            XCTAssertEqual(LAAHaruCopy.callRouteHaru, testCase.expected)
-            app.laaStaffCallPlan = haruPlan
-            app.laaHaruCallShown = true
-            let calls = LAAEmployeeCallCoordinator(control: LAAEmployeeVoiceControl())
-            calls.adoptVoiceIfNeeded(app)
-            XCTAssertEqual(calls.snapshot?.routeLabel, testCase.expected)
-            calls.end()
-        }
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet", route: .haru(fallback: .localLive), savedVoice: nil))
     }
 }
 

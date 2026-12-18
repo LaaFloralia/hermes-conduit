@@ -153,20 +153,15 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
             ["ok": true, "available": true, "model": "fixture"]
         }
 
-        // (a) Even with haru_live (promoted: true, excludedStaff: []) and gemini_live both enabled,
-        // laa-monet-uncensored stays pinned strictly to Mac mini Local Live.
         let allEnabled = LAAStaffCallEngineConfig(
-            order: [.haruLive, .geminiLive, .localLive],
+            order: [.geminiLive, .localLive],
             engines: [
-                LAAStaffCallEngineName.haruLive.rawValue: .init(enabled: true, promoted: true, autoStart: true, excludedStaff: []),
                 LAAStaffCallEngineName.geminiLive.rawValue: .init(enabled: true),
                 LAAStaffCallEngineName.localLive.rawValue: .init(enabled: true),
             ]
         )
         LAAStaffCallEngineStore.shared.read = { allEnabled }
         LAAStaffCallEngineStore.shared.adopt(allEnabled)
-        XCTAssertTrue(allEnabled.isHaruExcluded(profile: "laa-monet-uncensored"))
-        XCTAssertTrue(allEnabled.isHaruExcluded(profile: "monet-uncensored"))
         let route = await app.laaStaffCallRoute(profile: "laa-monet-uncensored", surface: .phone)
         XCTAssertEqual(route, .engine(.localLive), "Uncensored Monet must stay strictly on Mac mini Local Live (18765)")
         let watchRoute = await app.laaStaffCallRoute(profile: "laa-monet-uncensored", surface: .watch)
@@ -179,23 +174,20 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertEqual(defaultPlan.engine, .localLive)
         XCTAssertEqual(defaultPlan.route, .engine(.localLive))
 
-        // (e) All 12 C-Suite staff (monet + 11 employees) keep unchanged routing (Haru promoted + Gemini fallback).
         let normalStaff: [LAAStaff] = [.monet, .cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro]
         XCTAssertEqual(normalStaff.count, 12)
         for staff in normalStaff {
             let profile = "laa-\(staff.rawValue)"
-            XCTAssertFalse(allEnabled.isHaruExcluded(profile: profile), "\(profile) should remain Haru-eligible")
             let staffRoute = await app.laaStaffCallRoute(profile: profile, surface: .phone)
-            XCTAssertEqual(staffRoute, .haru(fallback: .geminiLive), "\(profile) should keep Haru + Gemini fallback")
+            XCTAssertEqual(staffRoute, .engine(.geminiLive))
             let staffEngine = await app.laaStaffCallEngine(profile: profile)
             XCTAssertEqual(staffEngine, .geminiLive, "\(profile) should keep standard Gemini Live routing")
         }
 
-        // (b) When local_live is disabled (even with Haru and Gemini enabled), uncensored Monet fails closed.
+        // (b) When local_live is disabled (even with Gemini enabled), uncensored Monet fails closed.
         let localOff = LAAStaffCallEngineConfig(
-            order: [.haruLive, .geminiLive, .localLive],
+            order: [.geminiLive, .localLive],
             engines: [
-                LAAStaffCallEngineName.haruLive.rawValue: .init(enabled: true, promoted: true, autoStart: true, excludedStaff: []),
                 LAAStaffCallEngineName.geminiLive.rawValue: .init(enabled: true),
                 LAAStaffCallEngineName.localLive.rawValue: .init(enabled: false, code: "switched_off"),
             ]
@@ -441,7 +433,9 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertEqual(config.candidates, [.localLive])
         XCTAssertEqual(config.offReason(.geminiLive), "Google AI Ultraの契約とGemini APIキーを待っています")
         XCTAssertNil(config.offReason(.localLive))
-        XCTAssertEqual(config, .fallback, "The answer before the Mac is reached is the Mac's own default")
+        XCTAssertEqual(config.order, [.geminiLive, .localLive])
+        XCTAssertEqual(config.engines, LAAStaffCallEngineConfig.fallback.engines)
+        XCTAssertEqual(config.candidates, LAAStaffCallEngineConfig.fallback.candidates)
 
         let both = #"{"order":["gemini_live","gpt_live","local_live"],"engines":{"local_live":{"enabled":true},"gemini_live":{"enabled":true},"gpt_live":{"enabled":true}}}"#
         XCTAssertEqual(try JSONDecoder().decode(LAAStaffCallEngineConfig.self, from: Data(both.utf8)).candidates,
@@ -707,7 +701,8 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertFalse(app.localLiveCallUsesAgent, "The employee's own chat answers each turn")
         XCTAssertNil(app.localLiveAgentSetup())
         app.beginVoiceCallRecordingForTesting(engine: plan.engine, turns: [])
-        XCTAssertEqual(app.voiceCallRecorderProfileForTesting, "laa-cfo")
+        XCTAssertEqual(app.activeVoiceCallProfile, "laa-cfo")
+        XCTAssertNil(app.voiceCallRecorderProfileForTesting, "Local staff calls only export on explicit request")
         XCTAssertTrue(app.voiceBackgroundJobSupervisor.asksBeforeSending)
 
         var readProfile: String?
@@ -805,8 +800,9 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertFalse(app.showGPTLiveSheet)
         XCTAssertFalse(app.showVoiceSheet)
         XCTAssertEqual(app.activeProfile, "default")
-        XCTAssertEqual(app.voiceBackgroundJobSupervisor.liveThread?.profile, "laa-cfo")
-        XCTAssertEqual(app.voiceBackgroundJobSupervisor.liveThread?.runtimeSessionID, "staff-chat")
+        XCTAssertNil(app.voiceBackgroundJobSupervisor.liveThread, "Never attach the staff call to a visible transcript")
+        XCTAssertEqual(app.laaStaffCallPlan?.profile, "laa-cfo")
+        XCTAssertEqual(app.activeSessionId, "staff-chat")
         XCTAssertNil(app.voiceModeSwitch(for: .localLive))
         await app.switchVoiceMode(to: .gemini)
         XCTAssertTrue(app.showLocalLiveSheet)
@@ -823,7 +819,7 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         }
         XCTAssertFalse(app.isLocalLiveActive)
         XCTAssertFalse(app.hasScheduledLiveVoiceStart)
-        XCTAssertNotNil(app.voiceCallRecorderProfileForTesting)
+        XCTAssertNil(app.voiceCallRecorderProfileForTesting, "Even failed staff calls must not write into chat")
         calls.end()
         XCTAssertEqual(app.activeSessionId, "staff-chat")
         XCTAssertNil(app.laaStaffCallPlan)
@@ -1202,20 +1198,7 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertNil(app.effectiveCallQueryProfile)
         XCTAssertEqual(app.activeVoiceCallProfile, "laa-cfo")
 
-        // Haru call scope: preserved across `.fallback`, cleared on `.userEnded`.
-        app.setActiveProfileForTesting("laa-researcher")
-        app.laaStaffCallPlan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-researcher", route: .haru(fallback: .localLive)))
-        app.captureVoiceCallScope(engine: nil, isHaru: true)
-        app.laaHaruCallShown = true
-        app.setActiveProfileForTesting("laa-cfo")
-        XCTAssertEqual(app.activeVoiceCallScope?.isHaru, true)
-        XCTAssertEqual(app.activeVoiceCallProfile, "laa-researcher")
-        XCTAssertTrue(app.hasProfileSwitchSurvivingVoiceCall)
-        XCTAssertFalse(app.isVoiceCallBlockingProfileSwitch)
-
-        app.closeLAAHaruCall(reason: .fallback)
-        XCTAssertNotNil(app.activeVoiceCallScope, "Haru fallback handoff must keep call scope alive until fallback engine takes over")
-        app.closeLAAHaruCall(reason: .userEnded)
+        XCTAssertNil(app.laaEmployeeCallPlan(profile: "laa-researcher", route: .haru(fallback: .localLive)))
         XCTAssertNil(app.activeVoiceCallScope)
     }
 

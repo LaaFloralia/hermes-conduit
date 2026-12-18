@@ -53,9 +53,12 @@ enum LAATodayAlignmentCategory: String, CaseIterable, Identifiable, Codable, Sen
         "laa.today.alignment.category." + rawValue
     }
 
-    /// Resolves `laa://today/plan`, `laa://today/mind`, `laa://today/alignment?category=principle`, etc.
+    /// Resolves `laa://focus/plan`, `laa://focus/mind`, `laa://focus/alignment?category=principle`,
+    /// and legacy `laa://today/...` / `hortensia://today/...` aliases.
     static func category(for url: URL?) -> LAATodayAlignmentCategory? {
-        guard let url, url.host == "today" else { return nil }
+        guard let url,
+              let scheme = url.scheme?.lowercased(), scheme == "laa" || scheme == "hortensia",
+              let host = url.host?.lowercased(), host == "today" || host == "focus" else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }
         guard let first = parts.first?.lowercased() else { return nil }
         switch first {

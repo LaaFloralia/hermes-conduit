@@ -46,7 +46,8 @@ import UIKit
 
     @discardableResult
     func handle(url: URL, appState: AppState? = nil, openTab: (LAATab) -> Void) -> Bool {
-        guard url.scheme == "laa", let host = url.host else { return false }
+        guard let scheme = url.scheme?.lowercased(), scheme == "laa" || scheme == "hortensia",
+              let host = url.host?.lowercased() else { return false }
         let parts = url.pathComponents.filter { $0 != "/" }
         switch host {
         case "search":
@@ -120,9 +121,9 @@ import UIKit
                 }
             }
             return true
-        case "today":
+        case "today", "focus":
             guard LAAWorkLinkRequest.shared.open(url) else { return false }
-            openTab(.today)
+            openTab(LAAFocusSection.destinationTab(for: url) ?? .today)
             isPresented = false
             return true
         case "assets":

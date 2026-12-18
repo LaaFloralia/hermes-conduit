@@ -231,7 +231,7 @@ final class LAAEmployeeCallRecoveryTests: XCTestCase {
         XCTAssertEqual(snapshots.last?.phase, .ended)
     }
 
-    func testHaruPlanNotDelayedByLocalReadiness() async throws {
+    func testNonLocalPlanNotDelayedByLocalReadiness() async throws {
         let fake = FakeRecoveryVoiceHost()
         fake.readinessQueue = [.notNeeded]
         fake.voiceStatus = LAAEmployeeVoiceStatus(phase: .connected)
@@ -445,6 +445,19 @@ final class LAAEmployeeCallRecoveryTests: XCTestCase {
         }
         coordinator.end()
     }
+
+    #if DEBUG
+    func testRenderedSpeechSettingsAtPhoneAndDesktopWidths() throws {
+        let dir = ProcessInfo.processInfo.environment["LAA_WRITE_SHOTS_DIR"].map { URL(fileURLWithPath: $0) }
+        for width: CGFloat in [440, 680] {
+            for dark in [false, true] {
+                try renderCallView(LAAStaffVoiceFixture().environment(\.scenePhase, .active),
+                                   width: width, height: 956, dark: dark,
+                                   name: "after-speech-\(Int(width))-\(dark ? "dark" : "light")", shotsDir: dir)
+            }
+        }
+    }
+    #endif
 
     private func renderCallView<V: View>(
         _ view: V,

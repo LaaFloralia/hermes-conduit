@@ -2,7 +2,7 @@
 import XCTest
 
 /// The Mac window on the Catalyst destination: the sidebar lists and switches
-/// every section, ⌘1–⌘7 reach them from the keyboard, and the Chat section
+/// every section, ⌘1–⌘6 reach them from the keyboard, and the Chat section
 /// keeps its list with the detail column explaining itself until a
 /// conversation opens.
 ///
@@ -14,7 +14,7 @@ import XCTest
 final class LAAMacShellUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
-    private static let sections = ["chats", "work", "today", "brain", "studio", "drive", "usage"]
+    private static let sections = ["chats", "work", "today", "focus", "studio", "usage"]
 
     private func launch(_ section: String) -> XCUIApplication {
         let app = XCUIApplication()
@@ -32,6 +32,8 @@ final class LAAMacShellUITests: XCTestCase {
         for section in Self.sections {
             XCTAssertTrue(row(app, section).waitForExistence(timeout: 30), "missing sidebar row \(section)")
         }
+        XCTAssertFalse(row(app, "brain").exists, "Doc/Brain must stay retired from the sidebar")
+        XCTAssertFalse(row(app, "drive").exists, "Drive stays inside Astrantia")
         // The Mac's own connection state sits under the sections.
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "laa.mac.connection").firstMatch.exists)
     }
@@ -45,22 +47,32 @@ final class LAAMacShellUITests: XCTestCase {
         XCTAssertTrue(app.buttons["laa.usage.refresh"].waitForExistence(timeout: 20),
                       "Usage did not open beside the sidebar")
 
-        row(app, "brain").tap()
-        XCTAssertTrue(app.staticTexts["laa.brain.title"].waitForExistence(timeout: 20),
-                      "Brain did not open beside the sidebar")
+        row(app, "focus").tap()
+        XCTAssertTrue(app.staticTexts["laa.focus.title"].waitForExistence(timeout: 20),
+                      "Focus did not open beside the sidebar")
+        XCTAssertTrue(app.buttons["laa.focus.section.goals"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["laa.focus.section.alignment"].exists)
     }
 
     func testCommandNumbersSwitchSections() {
         let app = launch("chats")
         XCTAssertTrue(row(app, "chats").waitForExistence(timeout: 30))
 
-        app.typeKey("6", modifierFlags: .command) // Drive
-        XCTAssertTrue(app.staticTexts["laa.assets.title"].waitForExistence(timeout: 20),
-                      "⌘6 did not open Drive")
+        app.typeKey("4", modifierFlags: .command) // Focus
+        XCTAssertTrue(app.staticTexts["laa.focus.title"].waitForExistence(timeout: 20),
+                      "⌘4 did not open Focus")
 
-        app.typeKey("3", modifierFlags: .command) // Today
+        app.typeKey("5", modifierFlags: .command) // Astrantia
+        XCTAssertTrue(app.staticTexts["laa.assets.title"].waitForExistence(timeout: 20),
+                      "⌘5 did not open Astrantia")
+
+        app.typeKey("6", modifierFlags: .command) // Usage
+        XCTAssertTrue(app.buttons["laa.usage.refresh"].waitForExistence(timeout: 20),
+                      "⌘6 did not open Usage")
+
+        app.typeKey("3", modifierFlags: .command) // Plan
         XCTAssertTrue(app.staticTexts["laa.today.title"].waitForExistence(timeout: 20),
-                      "⌘3 did not open Today")
+                      "⌘3 did not open Plan")
     }
 
     func testQuickSearchOpensMatchedDriveFileInDesktopDetail() {

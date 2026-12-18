@@ -10,7 +10,7 @@ import Foundation
 
 extension AppState {
     /// Whether the chat currently on screen belongs to the active voice call's
-    /// scope. When a live/Haru call is running and the user is browsing another
+    /// scope. When a live call is running and the user is browsing another
     /// profile or another chat, spoken approvals and clarifies must ignore the
     /// browsed chat's cards completely.
     var openChatMatchesActiveVoiceCall: Bool {

@@ -134,7 +134,7 @@ final class LAAChatDigestTests: XCTestCase {
         XCTAssertTrue(model.technicalDetails.contains(where: { $0.value.contains("models.json") }))
     }
 
-    func testAllStaffRepliesWithMarkdownTablesAndLongProseStayPlain() {
+    func testAllStaffRepliesWithMarkdownTablesAndLongProseBecomeExpandableReplyCards() {
         let tableReply = """
         是。**個体名：Colab** の通話利用を即時停止して **ローカルライブ** へ切り替え、ご指示の2件を進める **個体名：Gemini 4 Neon（High / XHigh）＋ 個体名：Muse Ember 1.1（子）** のSessionをそれぞれ起動しました。
 
@@ -152,18 +152,33 @@ final class LAAChatDigestTests: XCTestCase {
         """
         var monetReply = ChatMessage(id: "allstaff-table-1", role: .assistant, content: tableReply, timestamp: "")
         monetReply.laaSpeaker = "laa-monet"
-        XCTAssertEqual(LAAChatDigest.presentation(for: monetReply), .plain)
+        guard case .card(let monetCard) = LAAChatDigest.presentation(for: monetReply) else {
+            return XCTFail("Expected expandable ordinary reply card for structured All Staff reply")
+        }
+        XCTAssertEqual(monetCard.kind, .reply)
+        XCTAssertEqual(monetCard.kind.eyebrow, "SUMMARY")
+        XCTAssertTrue(monetCard.headline?.hasPrefix("是。個体名：Colab") == true,
+                      "Brief acknowledgement opener should stay paired with the first conclusion sentence")
+        XCTAssertEqual(monetCard.items.count, 2)
+        XCTAssertEqual(monetCard.trailMeta, "2 items · Table")
+        XCTAssertEqual(monetCard.rawMarkdown, tableReply, "Full Markdown including table must be preserved verbatim")
         XCTAssertNil(LAAChatDigest.listPreview(for: tableReply))
 
-        // Multi-mention staff coordination messages with technical IDs must also stay plain.
+        // Long multi-sentence coordination messages become expandable reply cards without stripping identifiers.
+        let coordText = "@Ada @Veritas 通話中の社長からの確認指示です。16:15に起動したDots常時稼働の仕組み（ses_0000000000000001）の現状を確認してください。要件が unused=4 / running=1（req_000000000001） / used=4 となっています。"
         var coordination = ChatMessage(
             id: "allstaff-coord-1",
             role: .assistant,
-            content: "@Ada @Veritas 通話中の社長からの確認指示です。16:15に起動したDots常時稼働の仕組み（ses_9205d8a651bc293b）の現状を確認してください。要件が unused=4 / running=1（req_dcdacc5d34ac） / used=4 となっています。",
+            content: coordText,
             timestamp: ""
         )
         coordination.laaSpeaker = "laa-monet"
-        XCTAssertEqual(LAAChatDigest.presentation(for: coordination), .plain)
+        guard case .card(let coordCard) = LAAChatDigest.presentation(for: coordination) else {
+            return XCTFail("Expected expandable reply card for long coordination message")
+        }
+        XCTAssertEqual(coordCard.kind, .reply)
+        XCTAssertEqual(coordCard.headline, "@Ada @Veritas 通話中の社長からの確認指示です。")
+        XCTAssertEqual(coordCard.rawMarkdown, coordText)
 
         // Owner messages must never be cardified even if they contain report phrases.
         let ownerMessage = ChatMessage(
@@ -220,42 +235,55 @@ final class LAAChatDigestTests: XCTestCase {
         XCTAssertEqual(model.items.first?.title, "Gazania（緊急アラート）")
     }
 
-    func testShortConciseRepliesAndSpecialistDiscussionsAndCodeBlocksStayPlain() {
+    func testShortConciseRepliesAndStreamingStayPlainWhileStructuredRepliesCardify() {
         let shortReply = ChatMessage(id: "p1", role: .assistant, content: "是。承知しました。本日中に確認して報告します。", timestamp: "")
         XCTAssertEqual(LAAChatDigest.presentation(for: shortReply), .plain)
 
+        let discussionRaw = """
+        Gazaniaでは単日のデモ成績で優位性を測れないため、**明日の実口座移行は見送るべき**です、社長。未検証のまま実資金を入れれば、滑りや連敗で口座を削るだけです。
+
+        本日は執行の監査に絞り、実口座は次の3条件が揃ってから開けます。
+
+        - **本日の合否**：損益ではなく、単一レーンでの損切り同時装着と約定滑りの確認
+        - **手法の条件**：固定手法で未知期間・費用2倍の期待値プラスと前向き20件以上の一致
+        - **開始の関門**：本番データの利用許諾、残高5%以下の損失上限設定、社長ご本人の有効化操作
+        """
         var specialistDiscussion = ChatMessage(
             id: "p2",
             role: .assistant,
-            content: """
-            Gazaniaでは単日のデモ成績で優位性を測れないため、**明日の実口座移行は見送るべき**です、社長。未検証のまま実資金を入れれば、滑りや連敗で口座を削るだけです。
-
-            本日は執行の監査に絞り、実口座は次の3条件が揃ってから開けます。
-
-            - **本日の合否**：損益ではなく、単一レーンでの損切り同時装着と約定滑りの確認
-            - **手法の条件**：固定手法で未知期間・費用2倍の期待値プラスと前向き20件以上の一致
-            - **開始の関門**：本番データの利用許諾、残高5%以下の損失上限設定、社長ご本人の有効化操作
-            """,
+            content: discussionRaw,
             timestamp: ""
         )
         specialistDiscussion.laaSpeaker = "laa-argus"
-        XCTAssertEqual(LAAChatDigest.presentation(for: specialistDiscussion), .plain)
+        guard case .card(let discussionCard) = LAAChatDigest.presentation(for: specialistDiscussion) else {
+            return XCTFail("Expected expandable reply card for structured specialist discussion")
+        }
+        XCTAssertEqual(discussionCard.kind, .reply)
+        XCTAssertEqual(discussionCard.items.count, 3)
+        XCTAssertEqual(discussionCard.trailMeta, "3 items")
+        XCTAssertEqual(discussionCard.rawMarkdown, discussionRaw)
 
+        let codeRaw = """
+        # 今日の進め方
+
+        優先することを3つにまとめました。
+
+        ```
+        next_step: review
+        ```
+        """
         let richFixtureWithCode = ChatMessage(
             id: "p3",
             role: .assistant,
-            content: """
-            # 今日の進め方
-
-            優先することを3つにまとめました。
-
-            ```
-            next_step: review
-            ```
-            """,
+            content: codeRaw,
             timestamp: ""
         )
-        XCTAssertEqual(LAAChatDigest.presentation(for: richFixtureWithCode), .plain)
+        guard case .card(let codeCard) = LAAChatDigest.presentation(for: richFixtureWithCode) else {
+            return XCTFail("Expected expandable reply card for reply containing prose and fenced code")
+        }
+        XCTAssertEqual(codeCard.kind, .reply)
+        XCTAssertEqual(codeCard.trailMeta, "Code")
+        XCTAssertEqual(codeCard.rawMarkdown, codeRaw)
 
         let streamingPartial = ChatMessage(
             id: "p4",

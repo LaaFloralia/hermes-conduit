@@ -338,11 +338,21 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertTrue(route.open(event))
         XCTAssertNotEqual(route.planGeneration, reopened, "Consecutive taps on the same event must still reopen it")
         let lastEvent = route.planGeneration
-        XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://today/goals"))))
+        let initialFocus = route.focusGeneration
+        XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://today/payments"))))
         XCTAssertNotEqual(route.planGeneration, lastEvent)
-        let goals = route.planGeneration
+        XCTAssertEqual(route.focusGeneration, initialFocus)
+        let payments = route.planGeneration
+        // Legacy and canonical Focus links route to Focus without resetting Plan's root identity.
+        XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://today/goals"))))
+        XCTAssertEqual(route.planGeneration, payments)
+        XCTAssertNotEqual(route.focusGeneration, initialFocus)
+        let legacyFocus = route.focusGeneration
+        XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://focus/goals"))))
+        XCTAssertEqual(route.planGeneration, payments)
+        XCTAssertNotEqual(route.focusGeneration, legacyFocus)
         XCTAssertFalse(route.open(try XCTUnwrap(URL(string: "https://today/events/abc"))))
-        XCTAssertEqual(route.planGeneration, goals)
+        XCTAssertEqual(route.planGeneration, payments)
     }
 
     func testPhoneSessionLinkDoesNotReopenOnBackOrSectionReentry() async throws {

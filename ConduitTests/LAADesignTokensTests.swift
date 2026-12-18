@@ -339,9 +339,12 @@ final class LAATabModelTests: XCTestCase {
     }
 
     func testDisplayOrderNamesSymbolsAndPersistentIdentifiers() {
-        XCTAssertEqual(LAATab.destinations.map(\.rawValue), ["chats", "work", "today", "studio"])
-        XCTAssertEqual(LAATab.destinations.map(\.title), ["Chat", "Work", "Plan", "Astrantia"])
-        XCTAssertEqual(LAATab.destinations.map(\.symbol), ["bubble.left.and.bubble.right", "list.bullet", "calendar", "sparkles.rectangle.stack"])
+        XCTAssertEqual(LAATab.destinations.map(\.rawValue), ["chats", "work", "today", "focus", "studio"])
+        XCTAssertEqual(LAATab.destinations.map(\.title), ["Chat", "Work", "Plan", "Focus", "Astrantia"])
+        XCTAssertEqual(LAATab.destinations.map(\.symbol), ["bubble.left.and.bubble.right", "list.bullet", "calendar", "star", "sparkles.rectangle.stack"])
+        XCTAssertLessThanOrEqual(LAATab.destinations.count, LAATabBarToken.maxTabs)
+        XCTAssertFalse(LAATab.destinations.contains(.brain))
+        XCTAssertEqual(LAATab(rawValue: "focus"), .focus)
         XCTAssertEqual(LAATab(rawValue: "source"), .source)
         XCTAssertEqual(LAATab(rawValue: "brain"), .brain)
         XCTAssertNil(LAATab(rawValue: "assets"))

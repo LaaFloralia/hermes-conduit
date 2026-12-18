@@ -89,7 +89,9 @@ struct LAAStaffCallFixture: View {
     }
 
     var body: some View {
-        if args.contains("-laa-composer-fixture") {
+        if args.contains("-laa-speech-settings") {
+            LAAStaffVoiceFixture()
+        } else if args.contains("-laa-composer-fixture") {
             LAAEmployeeComposerFixture(calls: calls, savedCall: args.contains("-laa-saved-call"))
         } else {
             callFixture

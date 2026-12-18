@@ -112,9 +112,13 @@ final class LAAEmployeeChatPreviewTests: XCTestCase {
         XCTAssertEqual(WidgetLaunchCoordinator.launchTimeout, .seconds(30))
     }
 
-    @MainActor func testEmployeePreviewCacheKeysDistinctSessionsSeparatelyAndPreservesLegacyWorkspaceEntry() {
+    @MainActor func testEmployeePreviewCacheKeysDistinctSessionsSeparatelyAndPreservesLegacyWorkspaceEntry() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LAAEmployeeMultiSessionTests-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        defer {
+            LAAEmployeeChatPreview.forgetWarmed()
+            try? FileManager.default.removeItem(at: dir)
+        }
+        LAAEmployeeChatPreview.forgetWarmed()
         let store = OfflineChatCacheStore(directory: dir)
         let dashboard = UUID()
         let workspace = WidgetWorkspaceID(dashboardID: dashboard, profile: "laa-monet")
@@ -149,11 +153,21 @@ final class LAAEmployeeChatPreviewTests: XCTestCase {
             )
         }
 
+        // Generic Monet fallback excludes the legacy `定期実行` routines container.
+        let genericFallback = LAAEmployeeChatPreview.load(workspace: workspace, directory: dir, preferredSessionID: nil)
+        XCTAssertNotEqual(genericFallback?.composerSessionID, "s-routine")
+
+        let preview = LAAEmployeeChatPreview()
         for item in sessions {
             let loaded = LAAEmployeeChatPreview.load(workspace: workspace, directory: dir, preferredSessionID: item.id)
             XCTAssertEqual(loaded?.composerSessionID, item.id)
             XCTAssertEqual(loaded?.displayedTranscript?.messages.last?.content, item.reply)
+
+            preview.begin(workspace: workspace, directory: dir, preferredSessionID: item.id)
             let key = LAAEmployeeChatPreview.WarmKey(dashboardID: dashboard, profile: "laa-monet", sessionID: item.id)
+            for _ in 0..<200 where LAAEmployeeChatPreview.warmedBySession[key] == nil {
+                try await Task.sleep(for: .milliseconds(10))
+            }
             XCTAssertEqual(LAAEmployeeChatPreview.warmedBySession[key]?.displayedTranscript?.messages.last?.content, item.reply)
         }
         XCTAssertNotNil(LAAEmployeeChatPreview.warmed[workspace])

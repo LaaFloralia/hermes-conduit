@@ -59,16 +59,18 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertGreaterThan(LAAMacWindow.initialHeight, LAAMacWindow.minimumHeight)
     }
 
-    /// The sidebar's order and shortcuts, with Drive inside Astrantia and Doc split to Freesia.
+    /// The sidebar's order and shortcuts, with Focus split out of Plan, Drive inside Astrantia, and Doc split to Freesia.
     func testSidebarSectionsMapToTabs() {
         XCTAssertEqual(LAAMacSection.allCases,
-                       [.chats, .work, .today, .studio, .usage])
-        XCTAssertEqual(LAAMacSection.allCases.map(\.shortcutNumber), [1, 2, 3, 4, 5])
+                       [.chats, .work, .today, .focus, .studio, .usage])
+        XCTAssertEqual(LAAMacSection.allCases.map(\.shortcutNumber), [1, 2, 3, 4, 5, 6])
         XCTAssertEqual(Set(LAAMacSection.allCases.map(\.tab)),
                        Set(LAATab.allCases.filter { $0 != .source && $0 != .brain }))
         XCTAssertEqual(LAAMacSection.allCases.map(\.title),
-                       ["Chat", "Work", "Plan", "Astrantia", "Usage"])
-        // The phone's four destinations are all reachable from the sidebar.
+                       ["Chat", "Work", "Plan", "Focus", "Astrantia", "Usage"])
+        // The phone's five destinations are all reachable from the sidebar in matching order.
+        XCTAssertEqual(Array(LAAMacSection.allCases.prefix(LAATab.destinations.count)).map(\.tab),
+                       LAATab.destinations)
         XCTAssertTrue(Set(LAATab.destinations).isSubset(of: Set(LAAMacSection.allCases.map(\.tab))))
     }
 
@@ -77,10 +79,30 @@ final class LAAMacCatalystTests: XCTestCase {
     func testWidgetLinkHostsResolveToSections() {
         XCTAssertEqual(LAAMacSection(linkHost: "work"), .work)
         XCTAssertEqual(LAAMacSection(linkHost: "today"), .today)
+        XCTAssertEqual(LAAMacSection(linkHost: "focus"), .focus)
         XCTAssertNil(LAAMacSection(linkHost: "brain"))
         XCTAssertEqual(LAAMacSection(linkHost: "assets"), .studio)
         XCTAssertEqual(LAAMacSection(linkHost: "drive"), .studio)
         XCTAssertNil(LAAMacSection(linkHost: "settings"))
+        XCTAssertEqual(LAAMacSection(linkURL: URL(string: "laa://today")!), .today)
+        XCTAssertEqual(LAAMacSection(linkURL: URL(string: "laa://today/events/abc?calendar=primary")!), .today)
+        XCTAssertEqual(LAAMacSection(linkURL: URL(string: "laa://today/payments")!), .today)
+        XCTAssertEqual(LAAMacSection(linkURL: URL(string: "laa://today/routine")!), .today)
+        XCTAssertEqual(LAAMacSection(linkURL: URL(string: "laa://today/goals")!), .focus)
+        XCTAssertEqual(LAAMacSection(linkURL: URL(string: "laa://today/alignment?category=principle")!), .focus)
+        XCTAssertEqual(LAAMacSection(linkURL: URL(string: "hortensia://today/mind")!), .focus)
+        XCTAssertEqual(LAAMacSection(linkURL: URL(string: "laa://focus")!), .focus)
+        XCTAssertEqual(LAAMacSection(linkURL: URL(string: "hortensia://focus/goals")!), .focus)
+        XCTAssertEqual(LAAMacSection(linkURL: URL(string: "laa://focus/alignment/experience")!), .focus)
+        XCTAssertNil(LAAMacSection(linkURL: URL(string: "https://today/goals")!))
+        XCTAssertNil(LAAMacSection(linkURL: URL(string: "https://focus/goals")!))
+        XCTAssertEqual(LAAMacShell.restoredSection(rawValue: "focus"), .focus)
+        XCTAssertEqual(LAAMacShell.restoredSection(rawValue: "today"), .today)
+        XCTAssertEqual(LAAMacShell.restoredSection(rawValue: "drive"), .studio)
+        XCTAssertEqual(LAAMacShell.restoredSection(rawValue: "source"), .studio)
+        XCTAssertEqual(LAAMacShell.restoredSection(rawValue: "brain"), .chats)
+        XCTAssertEqual(LAAMacShell.restoredSection(rawValue: "doc"), .chats)
+        XCTAssertEqual(LAAMacShell.restoredSection(rawValue: "usage"), .usage)
     }
 
     /// The split keeps the list readable and leaves the detail the rest.
@@ -248,7 +270,10 @@ final class LAAMacCatalystTests: XCTestCase {
         }
         XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .chats), "Chat (⌘1)")
         XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .work), "Work (⌘2)")
-        XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .usage), "Usage (⌘5)")
+        XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .today), "Plan (⌘3)")
+        XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .focus), "Focus (⌘4)")
+        XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .studio), "Astrantia (⌘5)")
+        XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .usage), "Usage (⌘6)")
     }
 
     func testSidebarConnectionUsesShapesAndSemanticTones() {

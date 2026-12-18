@@ -52,7 +52,7 @@ enum LAAStaffCallActivityState {
 
     /// Whether a voice call is genuinely active across any engine or surface.
     /// Deliberately excludes lingering failed or dismissed call sheet flags
-    /// (`showVoiceSheet`, `laaHaruCallShown`) so reconciliation never keeps a
+    /// (`showVoiceSheet`, `showLocalLiveSheet`) so reconciliation never keeps a
     /// dead Dynamic Island card alive.
     static func hasActiveCall(
         isLiveVoiceCallActive: Bool,

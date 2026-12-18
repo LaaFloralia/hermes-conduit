@@ -219,7 +219,6 @@ final class LAATodayGoalsTests: XCTestCase {
     }
 
     @MainActor func testGoalsAndProposalsSnapshotsAtOwnerSize() throws {
-        let day = LAATodayCalendar(eventsForTesting: [])
         let goalsStore = LAATodayGoalsStore()
         goalsStore.setForTesting(
             LAATodayGoalsPayload(
@@ -296,7 +295,7 @@ final class LAATodayGoalsTests: XCTestCase {
         let outDir = ProcessInfo.processInfo.environment["LAA_SNAPSHOT_OUT_DIR"]
 
         let views: [(String, LAATab, AnyView)] = [
-            ("today-goals", .today, AnyView(LAATodayView(snapshot: day, section: .goals, goalsSnapshot: goalsStore))),
+            ("focus-goals", .focus, AnyView(LAAFocusView(section: .goals, goalsSnapshot: goalsStore))),
             ("work-proposals", .work, AnyView(LAAToolProposalBoardView(board: proposalBoard))),
         ]
 

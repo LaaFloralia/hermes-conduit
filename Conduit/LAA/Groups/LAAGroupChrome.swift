@@ -239,12 +239,12 @@ struct LAAGroupHeader: View {
     }
 
     private var resolvedTitle: HeaderTitle {
-        Self.headerTitle(isAllStaff: group.isAllStaff, groupName: group.name,
+        Self.headerTitle(isAllStaff: group.isAllStaff, groupName: group.displayName,
                          staff: displayedStaff, profile: displayedProfile)
     }
 
     private var accessibilityText: (label: String, value: String) {
-        Self.accessibilitySummary(isAllStaff: group.isAllStaff, groupName: group.name,
+        Self.accessibilitySummary(isAllStaff: group.isAllStaff, groupName: group.displayName,
                                   staff: displayedStaff, statusLine: line, profile: displayedProfile)
     }
 
@@ -569,7 +569,7 @@ struct LAAGroupEditor: View {
             }
             .scrollContentBackground(.hidden)
             .background(LAAColor.background.ignoresSafeArea())
-            .navigationTitle(Text(verbatim: group?.name ?? LAACopy.Groups.newGroup))
+            .navigationTitle(Text(verbatim: group?.displayName ?? LAACopy.Groups.newGroup))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 LAAChromeToolbarItem(placement: .cancellationAction) {

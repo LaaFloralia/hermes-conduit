@@ -9,8 +9,6 @@ import test from 'node:test';
 import { startBridge } from './helpers.mjs';
 import { resolveCallEngines } from '../src/routes/calls.mjs';
 
-const VALID_TOKEN = `${'b'.repeat(32)}.${'C'.repeat(43)}`;
-const VALID_TOKEN_2 = `${'d'.repeat(32)}.${'E'.repeat(43)}`;
 const APPROVED_REGULAR_STAFF = [
   'monet', 'argus', 'cfo', 'cro', 'cso', 'cto',
   'researcher', 'design', 'reviewer', 'cmo', 'cpo', 'clo',
@@ -22,122 +20,6 @@ function tempCallFiles(t) {
   return {
     file: join(dir, 'staff-call-engine.json'),
     hermesEnvFile: join(dir, 'hermes-personal.env.tpl'),
-  };
-}
-
-function makeStatefulHaruAdapter({ initialAvailable = true } = {}) {
-  let available = initialAvailable;
-  let clientConnected = false;
-  let grantSeq = 0;
-  let activeToken = null;
-  const log = [];
-
-  return {
-    log,
-    setAvailable(next) { available = next; },
-    adapter: {
-      async status() {
-        log.push('status');
-        return {
-          available,
-          state: available ? 'ready' : 'stopped',
-          model: available ? 'haru-122b' : null,
-          gpu: available ? 'A100' : null,
-          voiceLang: available ? 'ja' : null,
-          originConnected: available,
-          clientConnected,
-          relayRegion: available ? 'apac' : null,
-          expiresAt: available ? new Date(Date.now() + 900_000).toISOString() : null,
-          expiresInMs: available ? 900_000 : 0,
-          realtimeBridge: { ready: available, port: 18767 },
-          voiceSlots: [
-            { staff: 'default', mode: 'synthetic', ready: true, durationSec: null, nonConfidentialAck: true, updatedAtUtc: null },
-            ...APPROVED_REGULAR_STAFF.map((staff) => ({
-              staff,
-              mode: 'custom_slot',
-              ready: true,
-              durationSec: 25.0,
-              nonConfidentialAck: true,
-              updatedAtUtc: '2026-12-12T06:58:44Z',
-            })),
-          ],
-          reason: available ? null : 'no_active_session',
-        };
-      },
-      async voiceSlots() {
-        log.push('voiceSlots');
-        return {
-          ok: true,
-          slots: [
-            { staff: 'default', mode: 'synthetic', ready: true, durationSec: null, nonConfidentialAck: true, updatedAtUtc: null },
-            ...APPROVED_REGULAR_STAFF.map((staff) => ({
-              staff,
-              mode: 'custom_slot',
-              ready: true,
-              durationSec: 25.0,
-              nonConfidentialAck: true,
-              updatedAtUtc: '2026-12-12T06:58:44Z',
-            })),
-          ],
-        };
-      },
-      async connectGrant(opts) {
-        log.push(['connectGrant', opts]);
-        if (!available) return { ok: false, reason: 'no_active_session' };
-        if (clientConnected && !opts.kick) return { ok: false, reason: 'busy' };
-        grantSeq += 1;
-        clientConnected = true;
-        activeToken = grantSeq % 2 === 1 ? VALID_TOKEN : VALID_TOKEN_2;
-        return {
-          ok: true,
-          webSocketUrl: 'wss://haru-relay.example.test/v1/client',
-          protocol: 'laa-haru.v1',
-          token: activeToken,
-          rotated: Boolean(opts.rotate),
-          kicked: Boolean(opts.kick),
-          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-          expiresInMs: 3_600_000,
-          connectExpiresAt: new Date(Date.now() + opts.ttlMinutes * 60_000).toISOString(),
-          connectExpiresInMs: opts.ttlMinutes * 60_000,
-          model: 'haru-122b',
-          gpu: 'A100',
-          voiceLang: 'ja',
-          relayRegion: 'apac',
-          originConnected: true,
-          framing: ['opus-binary-v1', 'pcm16-binary-v1'],
-          audioInputRate: 16000,
-          audioOutputRate: 24000,
-          nonConfidentialOnly: true,
-          recordingDisabled: true,
-          voiceSlots: APPROVED_REGULAR_STAFF.map((staff) => ({
-            staff,
-            mode: 'custom_slot',
-            ready: true,
-          })),
-        };
-      },
-      async disconnect(opts) {
-        log.push(['disconnect', opts]);
-        clientConnected = false;
-        activeToken = null;
-        return { ok: true, active: available, rotated: true, kicked: true, originConnected: available };
-      },
-      async stop() {
-        log.push('stop');
-        available = false;
-        clientConnected = false;
-        activeToken = null;
-        return {
-          ok: true,
-          teardown: {
-            vm_stopped: true,
-            remaining_haru_sessions: [],
-            post_stop_client_status_http: 401,
-            client_token_wiped: true,
-          },
-        };
-      },
-    },
   };
 }
 
@@ -312,7 +194,7 @@ async function startLoopbackVoiceFixture(t) {
   };
 }
 
-test('h2: call engine routing, Haru->Local failover, and 12-staff prewarm isolation without LAA_BRIDGE_STATE_DIR', async (t) => {
+test('h2: call engine routing, legacy configuration migration, and 12-staff prewarm isolation without LAA_BRIDGE_STATE_DIR', async (t) => {
   const paths = tempCallFiles(t);
   writeFileSync(paths.file, JSON.stringify({
     order: ['haru_live', 'local_live', 'gemini_live'],
@@ -321,30 +203,25 @@ test('h2: call engine routing, Haru->Local failover, and 12-staff prewarm isolat
     gemini_live: { enabled: false },
   }));
   const voiceFixture = await startLoopbackVoiceFixture(t);
-  const haru = makeStatefulHaruAdapter({ initialAvailable: true });
   const bridge = await startBridge({
     calls: { ...paths, prewarmPort: voiceFixture.port },
-    haruCalls: { adapter: haru.adapter },
   });
   t.after(() => bridge.close());
   const token = await bridge.token(['sessions:read', 'sessions:write']);
 
-  // 1. Haru ready -> engine resolves haru_live with monet-uncensored excluded
   const readyEng = await bridge.request('/v1/calls/engine', { token });
   assert.equal(readyEng.status, 200);
-  assert.equal(readyEng.body.data.engine, 'haru_live');
-  assert.ok(readyEng.body.data.engines.haru_live.excludedStaff.includes('monet-uncensored'));
+  assert.equal(readyEng.body.data.engine, 'local_live');
+  assert.doesNotMatch(JSON.stringify(readyEng.body.data), /haru/i);
   assert.equal(readyEng.body.data.engines.gemini_live.enabled, false);
 
-  // 2. Haru stopped/cu_cap/expired -> fails over cleanly to local_live
   for (const state of ['stopped', 'expired', 'cu_cap', 'unavailable']) {
     const resolved = resolveCallEngines(
       { order: ['haru_live', 'local_live'], haru_live: { enabled: true }, local_live: { enabled: true } },
       { haruReady: false, haruRuntimeState: state },
     );
     assert.equal(resolved.engine, 'local_live');
-    assert.equal(resolved.engines.haru_live.enabled, false);
-    assert.equal(resolved.engines.haru_live.runtimeState, state);
+    assert.equal(resolved.engines.haru_live, undefined);
   }
 
   // 3. All 12 approved regular staff prewarm cleanly; isolated/non-callable profiles fail closed with 400
@@ -365,58 +242,6 @@ test('h2: call engine routing, Haru->Local failover, and 12-staff prewarm isolat
     const res = await bridge.request('/v1/calls/local/prewarm', { method: 'POST', token, body: rejected });
     assert.equal(res.status, 400);
   }
-});
-
-test('h2: Haru connect grant, excluded staff block, busy conflict, takeover reconnect, disconnect and stop teardown', async (t) => {
-  const paths = tempCallFiles(t);
-  writeFileSync(paths.file, JSON.stringify({
-    order: ['haru_live', 'local_live'],
-    haru_live: { enabled: true, promoted: true, requireStaffVoice: true, excludedStaff: ['monet-uncensored', 'cfo'], relayHosts: ['haru-relay.example.test'] },
-  }));
-  const logs = [];
-  const haru = makeStatefulHaruAdapter({ initialAvailable: true });
-  const bridge = await startBridge({ calls: paths, haruCalls: { adapter: haru.adapter }, log: (e) => logs.push(e) });
-  t.after(() => bridge.close());
-  const token = await bridge.token(['sessions:read', 'sessions:write']);
-
-  // Excluded staff (monet-uncensored and configured cfo) must fail closed
-  for (const slot of ['monet-uncensored', 'cfo']) {
-    const denied = await bridge.request('/v1/calls/haru/connect', { method: 'POST', token, body: { voiceSlot: slot } });
-    assert.equal(denied.status, 403);
-    assert.equal(denied.body.error.code, 'haru_staff_excluded');
-  }
-
-  // Initial connect succeeds with no-store & never logs token
-  const g1 = await bridge.request('/v1/calls/haru/connect', { method: 'POST', token, body: { voiceSlot: 'monet', ttlMinutes: 10 } });
-  assert.equal(g1.status, 200);
-  assert.equal(g1.headers.get('cache-control'), 'no-store');
-  assert.equal(g1.body.data.token, VALID_TOKEN);
-  assert.equal(g1.body.data.nonConfidentialOnly, true);
-  assert.equal(g1.body.data.recordingDisabled, true);
-
-  // Second concurrent client without takeover gets 409 busy
-  const busy = await bridge.request('/v1/calls/haru/connect', { method: 'POST', token, body: { voiceSlot: 'monet' } });
-  assert.equal(busy.status, 409);
-
-  // Explicit takeover reconnect rotates token
-  const g2 = await bridge.request('/v1/calls/haru/connect', { method: 'POST', token, body: { voiceSlot: 'monet', takeover: true, rotate: true } });
-  assert.equal(g2.status, 200);
-  assert.equal(g2.body.data.token, VALID_TOKEN_2);
-  assert.equal(g2.body.data.kicked, true);
-
-  // Disconnect releases client cleanly and allows fresh connect without busy conflict
-  const disc = await bridge.request('/v1/calls/haru/disconnect', { method: 'POST', token, body: {} });
-  assert.equal(disc.status, 200);
-  const g3 = await bridge.request('/v1/calls/haru/connect', { method: 'POST', token, body: { voiceSlot: 'cto' } });
-  assert.equal(g3.status, 200);
-
-  // Stop tears down VM and wipes token
-  const stop = await bridge.request('/v1/calls/haru/stop', { method: 'POST', token });
-  assert.equal(stop.status, 200);
-  assert.equal(stop.body.data.vmStopped, true);
-  assert.equal(stop.body.data.clientTokenWiped, true);
-  assert.doesNotMatch(JSON.stringify(logs), new RegExp(VALID_TOKEN.slice(33)));
-  assert.doesNotMatch(JSON.stringify(logs), new RegExp(VALID_TOKEN_2.slice(33)));
 });
 
 test('h2: full bidirectional PCM16 audio roundtrip, barge-in interrupt, mute silence, mic/session release, and reconnect', async (t) => {

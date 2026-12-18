@@ -5,43 +5,46 @@ import SwiftUI
 @testable import Conduit
 
 final class LAATodayCalendarTests: XCTestCase {
-    // MARK: - Today 4-Internal-Tab Shell & Habit Tab Removal
+    // MARK: - Plan 3-Internal-Tab Shell & Habit / Focus Separation
 
-    func testTodayDefinesExactlyFiveInternalSectionsWithoutHabits() {
-        XCTAssertEqual(LAATodaySection.allCases, [.schedule, .payments, .routine, .goals, .alignment])
-        XCTAssertEqual(LAATodaySection.allCases.map(\.title), ["Schedule", "Payments", "Routine", "Goals", "Align"])
+    func testTodayDefinesExactlyThreeInternalSectionsWithoutHabitsOrFocus() {
+        XCTAssertEqual(LAATodaySection.allCases, [.schedule, .payments, .routine])
+        XCTAssertEqual(LAATodaySection.allCases.map(\.title), ["Schedule", "Payments", "Routine"])
         XCTAssertEqual(
             LAATodaySection.allCases.map(\.accessibilityIdentifier),
             [
                 "laa.today.section.schedule",
                 "laa.today.section.payments",
                 "laa.today.section.routine",
-                "laa.today.section.goals",
-                "laa.today.section.alignment",
             ]
         )
         XCTAssertNil(LAATodaySection(rawValue: "habits"))
+        XCTAssertNil(LAATodaySection(rawValue: "goals"))
+        XCTAssertNil(LAATodaySection(rawValue: "alignment"))
         XCTAssertFalse(LAACalendarMode.allCases.map(\.rawValue).contains("habits"))
         XCTAssertFalse(LAATab.destinations.map(\.rawValue).contains("habits"))
         XCTAssertFalse(LAATab.allCases.map(\.rawValue).contains("habits"))
     }
 
-    func testTodayDeepLinkRoutingCoversAllFiveSectionsAndRejectsLegacyHabits() {
+    func testTodayDeepLinkRoutingCoversDailySectionsAndDefersFocusAndHabits() {
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today")), .schedule)
+        XCTAssertEqual(LAATodaySection.section(for: URL(string: "hortensia://today")), .schedule)
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/schedule")), .schedule)
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/events/abc?calendar=primary")), .schedule)
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/payments")), .payments)
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/subscriptions")), .payments)
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/routine")), .routine)
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/routines")), .routine)
-        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/goals")), .goals)
-        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/goal")), .goals)
-        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/alignment")), .alignment)
-        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/plan")), .alignment)
-        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/mind")), .alignment)
-        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/principle")), .alignment)
-        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/experience")), .alignment)
+        XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://today/goals")))
+        XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://today/goal")))
+        XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://today/alignment")))
+        XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://today/plan")))
+        XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://today/mind")))
+        XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://today/principle")))
+        XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://today/experience")))
         XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://today/habits")))
+        XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://focus/goals")))
+        XCTAssertNil(LAATodaySection.section(for: URL(string: "https://today/events/abc")))
         XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://work/sessions")))
     }
 
@@ -79,45 +82,27 @@ final class LAATodayCalendarTests: XCTestCase {
 
     func testTodaySectionSelectorDividerAndTravelingLensIndexInvariants() {
         let items = LAATodaySection.allCases
-        XCTAssertEqual(items.count, 5)
+        XCTAssertEqual(items.count, 3)
 
         // Divider is hidden at index 0, out of bounds, and adjacent to the active segment.
         XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 0, in: items, selection: .schedule))
         XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 1, in: items, selection: .schedule))
         XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 2, in: items, selection: .schedule))
-        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 3, in: items, selection: .schedule))
-        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 4, in: items, selection: .schedule))
-        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 5, in: items, selection: .schedule))
+        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 3, in: items, selection: .schedule))
 
         XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 1, in: items, selection: .payments))
         XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 2, in: items, selection: .payments))
-        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 3, in: items, selection: .payments))
-        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 4, in: items, selection: .payments))
 
         XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 1, in: items, selection: .routine))
         XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 2, in: items, selection: .routine))
-        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 3, in: items, selection: .routine))
-        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 4, in: items, selection: .routine))
 
-        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 1, in: items, selection: .goals))
-        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 2, in: items, selection: .goals))
-        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 3, in: items, selection: .goals))
-        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 4, in: items, selection: .goals))
-
-        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 1, in: items, selection: .alignment))
-        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 2, in: items, selection: .alignment))
-        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 3, in: items, selection: .alignment))
-        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 4, in: items, selection: .alignment))
-
-        // Traveling lens track index mapping across 5 equal segments (408pt width, 4pt inset -> 80pt slots).
-        let width: CGFloat = 408
+        // Traveling lens track index mapping across 3 equal segments (308pt width, 4pt inset -> 100pt slots).
+        let width: CGFloat = 308
         XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: -10, trackWidth: width), 0)
-        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 40, trackWidth: width), 0)
-        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 120, trackWidth: width), 1)
-        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 200, trackWidth: width), 2)
-        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 280, trackWidth: width), 3)
-        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 360, trackWidth: width), 4)
-        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 500, trackWidth: width), 4)
+        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 50, trackWidth: width), 0)
+        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 150, trackWidth: width), 1)
+        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 250, trackWidth: width), 2)
+        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 400, trackWidth: width), 2)
         XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: .nan, trackWidth: width), 0)
         XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 50, trackWidth: 0), 0)
     }

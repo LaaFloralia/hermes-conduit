@@ -348,7 +348,7 @@ struct LAAChatsView: View {
             Button(LAACopy.Groups.delete, role: .destructive) { deleteGroup(group) }
             Button(LAACopy.cancel, role: .cancel) {}
         } message: { group in
-            Text(verbatim: "「\(group.name)」\n\(LAACopy.Groups.deleteNote)")
+            Text(verbatim: "「\(group.displayName)」\n\(LAACopy.Groups.deleteNote)")
         }
         .alert(LAACopy.Groups.delete, isPresented: Binding(
             get: { deletionFailure != nil }, set: { if !$0 { deletionFailure = nil } }
