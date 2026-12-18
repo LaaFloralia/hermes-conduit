@@ -102,9 +102,12 @@ final class LAATodayUITests: XCTestCase {
         defer { app.terminate() }
 
         XCTAssertTrue(app.staticTexts["laa.today.title"].waitForExistence(timeout: 30))
-        for name in ["Chat", "Work", "Plan", "Doc", "Astrantia"] {
+        for name in ["Chat", "Work", "Plan", "Focus", "Astrantia"] {
             XCTAssertTrue(app.buttons[name].exists, "Missing tab \(name)")
         }
+        XCTAssertFalse(app.buttons["Doc"].exists, "Doc must not return to the tab bar")
+        XCTAssertFalse(app.buttons["laa.today.section.goals"].exists, "Goals moved to Focus")
+        XCTAssertFalse(app.buttons["laa.today.section.alignment"].exists, "Align moved to Focus")
 
         // Legacy standalone Habit tab and mode are completely removed.
         XCTAssertFalse(app.buttons["laa.calendar.mode.habits"].exists)

@@ -247,7 +247,8 @@ struct LAATodayAlignmentView: View {
     let createID: Int
     let onCreateConsumed: () -> Void
     let onConnect: () -> Void
-    var onJumpSection: ((LAATodaySection) -> Void)? = nil
+    var onOpenRoutine: (() -> Void)? = nil
+    var onOpenGoals: (() -> Void)? = nil
 
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var desktop
@@ -322,7 +323,8 @@ struct LAATodayAlignmentView: View {
                                 userClearedSelection = false
                                 selectedDesktopItemID = nil
                             },
-                            onJumpSection: onJumpSection,
+                            onOpenRoutine: onOpenRoutine,
+                            onOpenGoals: onOpenGoals,
                             onClose: {
                                 userClearedSelection = true
                                 selectedDesktopItemID = nil
@@ -377,9 +379,17 @@ struct LAATodayAlignmentView: View {
                         editingItem = target
                     },
                     onDeleted: { selectedPhoneItem = nil },
-                    onJumpSection: { dest in
-                        selectedPhoneItem = nil
-                        onJumpSection?(dest)
+                    onOpenRoutine: onOpenRoutine.map { open in
+                        {
+                            selectedPhoneItem = nil
+                            open()
+                        }
+                    },
+                    onOpenGoals: onOpenGoals.map { open in
+                        {
+                            selectedPhoneItem = nil
+                            open()
+                        }
                     },
                     onClose: { selectedPhoneItem = nil }
                 )
@@ -566,9 +576,9 @@ struct LAATodayAlignmentView: View {
                     .foregroundStyle(LAAColor.secondaryText)
             }
             Spacer(minLength: LAASpace.s8)
-            if cat == .routine, let jump = onJumpSection {
+            if cat == .routine, let openRoutine = onOpenRoutine {
                 Button {
-                    jump(.routine)
+                    openRoutine()
                 } label: {
                     Text(verbatim: LAATodayAlignmentCopy.openRoutineTab)
                         .laaTextStyle(.secondary)
@@ -577,9 +587,9 @@ struct LAATodayAlignmentView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("laa.today.alignment.jump.routine")
-            } else if cat == .goal, let jump = onJumpSection {
+            } else if cat == .goal, let openGoals = onOpenGoals {
                 Button {
-                    jump(.goals)
+                    openGoals()
                 } label: {
                     Text(verbatim: LAATodayAlignmentCopy.openGoalsTab)
                         .laaTextStyle(.secondary)
@@ -767,7 +777,8 @@ struct LAATodayAlignmentDetailView: View {
     @ObservedObject var store: LAATodayAlignmentStore
     let onEdit: () -> Void
     let onDeleted: () -> Void
-    var onJumpSection: ((LAATodaySection) -> Void)? = nil
+    var onOpenRoutine: (() -> Void)? = nil
+    var onOpenGoals: (() -> Void)? = nil
     let onClose: () -> Void
 
     @EnvironmentObject private var bridge: LAABridgeSession
@@ -865,7 +876,7 @@ struct LAATodayAlignmentDetailView: View {
             .padding(.vertical, LAASpace.s16)
         }
         .background(LAAColor.background)
-        .navigationTitle(Text(verbatim: item.category?.titleJa ?? LAACopy.Today.sectionAlignment))
+        .navigationTitle(Text(verbatim: desktop ? "" : (item.category?.titleJa ?? LAACopy.Today.sectionAlignment)))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !desktop {
@@ -923,11 +934,11 @@ struct LAATodayAlignmentDetailView: View {
                 Button(role: .destructive) { confirmDelete = true } label: { Text(verbatim: LAACopy.Today.delete) }
                     .laaButton(.secondary)
                     .accessibilityIdentifier("laa.today.alignment.detail.delete")
-            } else if item.origin == .habits, let jump = onJumpSection {
-                Button { jump(.routine) } label: { Text(verbatim: LAATodayAlignmentCopy.openRoutineTab) }
+            } else if item.origin == .habits, let openRoutine = onOpenRoutine {
+                Button { openRoutine() } label: { Text(verbatim: LAATodayAlignmentCopy.openRoutineTab) }
                     .laaButton(.secondary)
-            } else if item.origin == .planYAML, let jump = onJumpSection {
-                Button { jump(.goals) } label: { Text(verbatim: LAATodayAlignmentCopy.openGoalsTab) }
+            } else if item.origin == .planYAML, let openGoals = onOpenGoals {
+                Button { openGoals() } label: { Text(verbatim: LAATodayAlignmentCopy.openGoalsTab) }
                     .laaButton(.secondary)
             }
         }

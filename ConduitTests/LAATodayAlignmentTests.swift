@@ -19,15 +19,29 @@ final class LAATodayAlignmentTests: XCTestCase {
         XCTAssertEqual(LAATodayAlignmentCategory.category(for: URL(string: "laa://today/mind")), .mind)
         XCTAssertEqual(LAATodayAlignmentCategory.category(for: URL(string: "laa://today/principle")), .principle)
         XCTAssertEqual(LAATodayAlignmentCategory.category(for: URL(string: "laa://today/experience")), .experience)
+        XCTAssertEqual(LAATodayAlignmentCategory.category(for: URL(string: "laa://focus/plan")), .plan)
+        XCTAssertEqual(LAATodayAlignmentCategory.category(for: URL(string: "hortensia://focus/mind")), .mind)
+        XCTAssertEqual(LAATodayAlignmentCategory.category(for: URL(string: "laa://focus/principle")), .principle)
+        XCTAssertEqual(LAATodayAlignmentCategory.category(for: URL(string: "laa://focus/experience")), .experience)
         XCTAssertEqual(
             LAATodayAlignmentCategory.category(for: URL(string: "laa://today/alignment?category=principle")),
+            .principle
+        )
+        XCTAssertEqual(
+            LAATodayAlignmentCategory.category(for: URL(string: "laa://focus/alignment?category=principle")),
             .principle
         )
         XCTAssertEqual(
             LAATodayAlignmentCategory.category(for: URL(string: "laa://today/alignment/experience")),
             .experience
         )
+        XCTAssertEqual(
+            LAATodayAlignmentCategory.category(for: URL(string: "hortensia://focus/align/experience")),
+            .experience
+        )
         XCTAssertNil(LAATodayAlignmentCategory.category(for: URL(string: "laa://today/schedule")))
+        XCTAssertNil(LAATodayAlignmentCategory.category(for: URL(string: "laa://focus/goals")))
+        XCTAssertNil(LAATodayAlignmentCategory.category(for: URL(string: "https://focus/mind")))
     }
 
     func testPayloadDecodingAndChronologicalPlanOrdering() throws {

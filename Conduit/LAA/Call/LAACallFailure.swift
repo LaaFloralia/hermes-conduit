@@ -12,6 +12,8 @@ enum LAACallFailureCause: String, CaseIterable, Equatable, Sendable {
     case consentNeeded
     case busy
     case noEngine
+    case missingVoice
+    case speechSettings
     case unknown
 
     var message: String { Self.fixedCopy(for: self) }
@@ -27,13 +29,15 @@ enum LAACallFailureCause: String, CaseIterable, Equatable, Sendable {
         case .consentNeeded: return "音声の送信を許可してください"
         case .busy: return "別の通話を終了してください"
         case .noEngine: return "通話の接続先がありません"
+        case .missingVoice: return "この社員の参照音声を利用できません"
+        case .speechSettings: return "社員電話の音声設定とモデルの導入状況を確認してください"
         case .unknown: return "音声に接続できませんでした"
         }
     }
 
     var retryable: Bool {
         switch self {
-        case .microphoneDenied, .consentNeeded, .noEngine:
+        case .microphoneDenied, .consentNeeded, .noEngine, .missingVoice, .speechSettings:
             return false
         case .serviceStarting, .macUnreachable, .offline, .authRejected, .busy, .unknown:
             return true
@@ -44,7 +48,7 @@ enum LAACallFailureCause: String, CaseIterable, Equatable, Sendable {
         switch self {
         case .serviceStarting, .macUnreachable, .offline, .unknown:
             return true
-        case .authRejected, .microphoneDenied, .consentNeeded, .busy, .noEngine:
+        case .authRejected, .microphoneDenied, .consentNeeded, .busy, .noEngine, .missingVoice, .speechSettings:
             return false
         }
     }
@@ -62,7 +66,6 @@ struct LAACallFailureInput: Equatable, Sendable {
     var httpStatus: Int? = nil
     var errorDomain: String? = nil
     var errorCode: Int? = nil
-    var haruFailureCode: String? = nil
     var detail: String? = nil
     var isTimeout: Bool = false
 
@@ -77,7 +80,6 @@ struct LAACallFailureInput: Equatable, Sendable {
         httpStatus: Int? = nil,
         errorDomain: String? = nil,
         errorCode: Int? = nil,
-        haruFailureCode: String? = nil,
         detail: String? = nil,
         isTimeout: Bool = false
     ) {
@@ -91,7 +93,6 @@ struct LAACallFailureInput: Equatable, Sendable {
         self.httpStatus = httpStatus
         self.errorDomain = errorDomain
         self.errorCode = errorCode
-        self.haruFailureCode = haruFailureCode
         self.detail = detail
         self.isTimeout = isTimeout
     }
@@ -104,18 +105,6 @@ extension LAACallFailureCause {
         if input.consentNeeded { return .consentNeeded }
         if input.microphoneDenied { return .microphoneDenied }
         if input.isBusy { return .busy }
-
-        if let haru = input.haruFailureCode?.trimmingCharacters(in: .whitespacesAndNewlines), !haru.isEmpty {
-            switch haru {
-            case "haru_busy": return .busy
-            case "haru_auth_rejected": return .authRejected
-            case "haru_handshake_timeout", "haru_unavailable": return .serviceStarting
-            case "haru_connection_lost", "haru_session_expired", "haru_bad_grant", "haru_voice_slot_unavailable":
-                return .unknown
-            default:
-                break
-            }
-        }
 
         if let status = input.httpStatus {
             switch status {
@@ -170,8 +159,7 @@ extension LAACallFailureCause {
                 || lowered.contains("http 401") || lowered.contains("http 403") {
                 return .authRejected
             }
-            if lowered.contains("別の通話") || lowered.contains("another voice conversation")
-                || lowered.contains("haru_busy") {
+            if lowered.contains("別の通話") || lowered.contains("another voice conversation") {
                 return .busy
             }
             if lowered.contains("not connected to the internet")

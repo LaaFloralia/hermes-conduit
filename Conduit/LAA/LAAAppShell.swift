@@ -15,10 +15,9 @@ struct LAAAppShell: View {
     @StateObject private var usageState = LAAUsageState()
     @ObservedObject private var dailyRequest = LAABrainDailyRequest.shared
     @ObservedObject var employeeCalls: LAAEmployeeCallCoordinator
-    @State private var selectedTab: LAATab = {
-        let launched = LAATab.launched
-        return launched == .brain ? .chats : (launched ?? .chats)
-    }()
+    @SceneStorage("laa.app.tab") private var storedTab = LAATab.chats.rawValue
+    @State private var selectedTab: LAATab = LAAAppShell.normalizedDestination(LAATab.launched ?? .chats)
+    @State private var appliedStoredTab = false
     @State private var usagePresentation: LAAUsagePresentation?
     @State private var showNotesUnavailable = false
     @State private var settingsCardOpen = false
@@ -29,6 +28,21 @@ struct LAAAppShell: View {
     #if DEBUG
     @State private var seededDailyFixture = false
     #endif
+
+    nonisolated static func normalizedDestination(_ tab: LAATab) -> LAATab {
+        switch tab {
+        case .chats, .work, .today, .focus, .studio: tab
+        case .source: .studio
+        case .brain, .usage: .chats
+        }
+    }
+
+    nonisolated static func restoredTab(rawValue: String) -> LAATab {
+        let key = rawValue.lowercased()
+        if key == "drive" || key == "source" { return .studio }
+        if let tab = LAATab(rawValue: key) { return normalizedDestination(tab) }
+        return .chats
+    }
 
     private var requiresLogin: Bool {
         #if DEBUG
@@ -122,33 +136,36 @@ struct LAAAppShell: View {
                         return
                     }
                 } else {
-                    guard let host = workLinkRequest.url?.host else { return }
-                    switch host {
-                    case "work": selectedTab = .work
-                    case "today": selectedTab = .today
-                    case "brain", "doc", "tasks":
-                        if let url = workLinkRequest.claim("app.shell.notes") {
-                            let fallback = host == "tasks" ? LAANotesHandoff.tasksURL : LAANotesHandoff.rootURL
-                            LAANotesHandoff.open(LAANotesHandoff.url(for: url) ?? fallback) {
-                                showNotesUnavailable = true
+                    guard let url = workLinkRequest.url, let host = url.host?.lowercased() else { return }
+                    if let routedTab = LAAFocusSection.destinationTab(for: url) {
+                        selectedTab = routedTab
+                    } else {
+                        switch host {
+                        case "work": selectedTab = .work
+                        case "brain", "doc", "tasks":
+                            if let claimed = workLinkRequest.claim("app.shell.notes") {
+                                let fallback = host == "tasks" ? LAANotesHandoff.tasksURL : LAANotesHandoff.rootURL
+                                LAANotesHandoff.open(LAANotesHandoff.url(for: claimed) ?? fallback) {
+                                    showNotesUnavailable = true
+                                }
                             }
-                        }
-                    case "assets", "drive": selectedTab = .studio
-                    case "chat":
-                        selectedTab = .chats
-                        if let group = workLinkRequest.chatGroupTarget, workLinkRequest.claim("app.shell.chat") != nil {
-                            appState.laaOpenGroup(id: group)
-                        } else if workLinkRequest.claim("app.shell.chat") != nil,
-                           let profile = workLinkRequest.chatProfileTarget {
-                            let dashboardID = appState.activeDashboardID
-                                ?? appState.savedDashboardRegistry.dashboards.first?.id
-                                ?? LAAEmployeeWidgetLinks.unresolvedDashboard
-                            let workspace = WidgetWorkspaceID(dashboardID: dashboardID, profile: profile)
-                            if let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil) {
-                                _ = appState.routeWidgetLaunchURL(link.url)
+                        case "assets", "drive": selectedTab = .studio
+                        case "chat":
+                            selectedTab = .chats
+                            if let group = workLinkRequest.chatGroupTarget, workLinkRequest.claim("app.shell.chat") != nil {
+                                appState.laaOpenGroup(id: group)
+                            } else if workLinkRequest.claim("app.shell.chat") != nil,
+                               let profile = workLinkRequest.chatProfileTarget {
+                                let dashboardID = appState.activeDashboardID
+                                    ?? appState.savedDashboardRegistry.dashboards.first?.id
+                                    ?? LAAEmployeeWidgetLinks.unresolvedDashboard
+                                let workspace = WidgetWorkspaceID(dashboardID: dashboardID, profile: profile)
+                                if let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil) {
+                                    _ = appState.routeWidgetLaunchURL(link.url)
+                                }
                             }
+                        default: return
                         }
-                    default: return
                     }
                 }
                 appState.requestSettingsDismissal()
@@ -298,6 +315,18 @@ struct LAAAppShell: View {
                 if needsLogin { chatsPath.removeAll() }
             }
             .onAppear {
+                if !appliedStoredTab {
+                    appliedStoredTab = true
+                    let suppressRestore: Bool
+                    #if DEBUG
+                    suppressRestore = ProcessInfo.processInfo.environment["CONDUIT_UITEST"] == "1" || LAATab.launched != nil
+                    #else
+                    suppressRestore = false
+                    #endif
+                    if !suppressRestore && workLinkRequest.generation == 0 && chatsPath.isEmpty && appState.laaOpeningEmployeeChat == nil {
+                        selectedTab = Self.restoredTab(rawValue: storedTab)
+                    }
+                }
                 #if DEBUG
                 LAAPluginUITestFixture.seedStatusIfEnabled(appState)
                 if !seededDailyFixture && ProcessInfo.processInfo.arguments.contains("-laa-brain-daily-fixture") {
@@ -348,14 +377,15 @@ struct LAAAppShell: View {
                 .tag(LAATab.chats)
             ForEach(LAATab.destinations.filter { $0 != .chats }) { tab in
                 LAANonChatTab(tab: tab, isActive: selectedTab == tab,
-                              generation: tab == .today ? workLinkRequest.planGeneration : workLinkRequest.generation,
-                              eventID: workLinkRequest.calendarEvent?.id,
-                              calendarID: workLinkRequest.calendarEvent?.calendarID,
+                              generation: tab == .today ? workLinkRequest.planGeneration
+                                  : (tab == .focus ? workLinkRequest.focusGeneration : workLinkRequest.generation),
+                              eventID: tab == .today ? workLinkRequest.calendarEvent?.id : nil,
+                              calendarID: tab == .today ? workLinkRequest.calendarEvent?.calendarID : nil,
                               usageState: usageState, selectedTab: $selectedTab,
                               onRequestSettings: onRequestSettings)
                     .equatable()
                     .environment(\.laaTabBarScope, tab)
-                    .modifier(LAATabRoot(barVisible: !barHidden && tab != .studio && tab != .today))
+                    .modifier(LAATabRoot(barVisible: !barHidden && tab != .studio && tab != .today && tab != .focus))
                 .tag(tab)
             }
         }
@@ -375,7 +405,10 @@ struct LAAAppShell: View {
             LAASettingsCardDivider()
             LAASettingsCardEntry(action: onRequestSettings)
         }
-        .onChange(of: selectedTab) { _, _ in settingsCardOpen = false }
+        .onChange(of: selectedTab) { _, next in
+            settingsCardOpen = false
+            storedTab = Self.normalizedDestination(next).rawValue
+        }
         .onChange(of: scenePhase) { _, phase in if phase != .active { settingsCardOpen = false } }
         // Hide scrollbar indicators across iPhone tabs so vertical/horizontal scrollbars never clutter phone chrome (fup_d1afac1f5519).
         .scrollIndicators(.hidden)
@@ -466,6 +499,8 @@ private struct LAANonChatTab: View, Equatable {
                                      onRequestSettings: onRequestSettings,
                                      initialEventID: eventID, initialCalendarID: calendarID)
                             .id(generation)
+                    } else if tab == .focus {
+                        LAAFocusView(onRequestSettings: onRequestSettings)
                     } else if tab == .studio {
                         LAAAssetsView(onRequestSettings: onRequestSettings, isActive: isActive)
                     } else if tab == .usage {

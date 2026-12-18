@@ -416,9 +416,11 @@ enum LAAConditionalRead<Value> {
     static let shared = LAAWorkLinkRequest()
     @Published var url: URL?
     @Published private(set) var generation: UInt64 = 0
-    /// Identity of the phone's resident Plan root. Keep the last Plan generation
-    /// even when another tab receives a link; the global generation publishes the change.
+    /// Identity of the resident Plan root. Keep the last Plan generation
+    /// even when another tab (including Focus) receives a link; the global generation publishes the change.
     private(set) var planGeneration: UInt64 = 0
+    /// Generation of the latest Focus link (`focus://` or legacy `today/goals|alignment|...`).
+    private(set) var focusGeneration: UInt64 = 0
 
     var driveLink: LAADriveDeepLink? {
         guard let url else { return nil }
@@ -427,13 +429,18 @@ enum LAAConditionalRead<Value> {
     @discardableResult func open(_ url: URL) -> Bool {
         let scheme = url.scheme?.lowercased() ?? ""
         let isAppScheme = scheme == "laa" || scheme == "hortensia"
-        let rootAlias = isAppScheme && ["assets", "drive"].contains(url.host ?? "") &&
+        let host = url.host?.lowercased() ?? ""
+        let rootAlias = isAppScheme && ["assets", "drive"].contains(host) &&
             (url.path.isEmpty || url.path == "/") && url.query == nil
-        let legacy = isAppScheme && ["work", "today", "brain", "doc", "tasks", "chat"].contains(url.host ?? "")
+        let legacy = isAppScheme && ["work", "today", "focus", "brain", "doc", "tasks", "chat"].contains(host)
         guard rootAlias || legacy || LAADriveDeepLink(url: url) != nil else { return false }
         self.url = rootAlias ? URL(string: "laa://assets") : url
         let next = generation &+ 1
-        if url.host == "today" { planGeneration = next }
+        if LAAFocusSection.section(for: url) != nil {
+            focusGeneration = next
+        } else if LAATodaySection.section(for: url) != nil {
+            planGeneration = next
+        }
         generation = next
         return true
     }
@@ -449,7 +456,7 @@ enum LAAConditionalRead<Value> {
         return url
     }
     var calendarEvent: (id: String, calendarID: String)? {
-        guard url?.host == "today", let url, url.pathComponents.count == 3, url.pathComponents[1] == "events",
+        guard url?.host?.lowercased() == "today", let url, url.pathComponents.count == 3, url.pathComponents[1] == "events",
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let calendar = components.queryItems?.first(where: { $0.name == "calendar" })?.value, !calendar.isEmpty else { return nil }
         let id = url.pathComponents[2]

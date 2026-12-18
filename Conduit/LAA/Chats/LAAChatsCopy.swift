@@ -20,10 +20,19 @@ extension LAACopy {
     static let groupAgenda = "議題"
     static let groupConclusion = "結論"
 
-    /// Chat groups (owner, 2026-11-29): All Staff, 定期実行 and the owner's own.
+    /// Chat groups (owner, 2026-11-29): All Staff, Routines and the owner's own.
+    /// The protocol group ID stays `"routines"` and legacy stored/server titles (`定期実行`)
+    /// remain matched via `isRoutinesTitle(_:)`.
     enum Groups {
         static let allStaff = "All Staff"
-        static let routines = "定期実行"
+        static let routines = "Routines"
+        static let legacyRoutinesTitle = "定期実行"
+
+        static func isRoutinesTitle(_ title: String) -> Bool {
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed == legacyRoutinesTitle || trimmed.caseInsensitiveCompare(routines) == .orderedSame
+        }
+
         static let previous = "Previous Groups"
         static let addressee = "To"
         static func addresseeLabel(_ name: String) -> String { "宛先：\(name)" }
@@ -39,7 +48,7 @@ extension LAACopy {
         static let deleteTitle = "グループを削除しますか？"
         static let deleteNote = "一覧から外れます。会話はアーカイブに残ります。"
         static let call = "Call"
-        static let fixed = "All Staffと定期実行は削除できません。"
+        static let fixed = "All StaffとRoutinesは削除できません。"
         static let invalid = "入力内容を確認してください。"
         static let unavailable = "グループを読み込めません。"
         static let saveFailed = "保存できませんでした。接続を確認して再試行してください。"

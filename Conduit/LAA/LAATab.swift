@@ -10,13 +10,14 @@ import UIKit
 enum LAATab: String, CaseIterable, Identifiable {
     case chats
     case today
+    case focus
     case studio
     case work
     case brain
     case source
     case usage
 
-    static let destinations: [LAATab] = [.chats, .work, .today, .studio]
+    static let destinations: [LAATab] = [.chats, .work, .today, .focus, .studio]
 
     var id: String { rawValue }
 
@@ -27,6 +28,7 @@ enum LAATab: String, CaseIterable, Identifiable {
         switch self {
         case .chats: return "bubble.left.and.bubble.right"
         case .today: return "calendar"
+        case .focus: return "star"
         case .studio: return "sparkles.rectangle.stack"
         case .work: return "list.bullet"
         case .brain: return "brain"
@@ -46,6 +48,9 @@ enum LAATab: String, CaseIterable, Identifiable {
         switch self {
         case .chats: .chat
         case .today: .calendar
+        // Reuse the closest existing Phosphor glyph so the bar stays single-system
+        // until hq/design/icons/map.json defines a dedicated focus/compass/target icon.
+        case .focus: .favorite
         case .studio: .studio
         case .work: .work
         case .brain: .brain

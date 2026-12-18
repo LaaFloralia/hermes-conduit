@@ -62,55 +62,83 @@ struct LAAChatDigestCard: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: LAARadius.card * scale, style: .continuous)
+        let showsExpandedReplyOnly = model.kind == .reply && detailsExpanded
         VStack(alignment: .leading, spacing: 0) {
             headerRow
                 .padding(.horizontal, padH)
                 .padding(.vertical, padV)
 
-            if let headline = model.headline, !headline.isEmpty {
-                ruleLine
-                Text(verbatim: headline)
-                    .laaTextStyle(.body)
-                    .lineSpacing(LAASpace.s4 * scale)
-                    .foregroundStyle(LAAColor.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, padH)
-                    .padding(.vertical, itemPadV)
-                    .accessibilityIdentifier("chat.digest.headline")
-            }
-
-            if !visibleItems.isEmpty {
-                ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, item in
-                    if index == 0 {
-                        ruleLine
-                    } else {
-                        ruleLine
-                            .padding(.horizontal, padH)
-                    }
-                    itemRow(item, isSingle: model.items.count == 1 && model.headline == nil)
-                        .padding(.horizontal, padH)
-                        .padding(.vertical, itemPadV)
-                        .accessibilityIdentifier("chat.digest.item")
-                }
-            }
-
-            if !model.links.isEmpty {
-                ruleLine
-                    .padding(.horizontal, padH)
-                linksRow(model.links)
-                    .padding(.horizontal, padH)
-                    .padding(.vertical, LAASpace.s8 * scale)
-            }
-
-            ruleLine
-            footerBar
-                .padding(.horizontal, padH)
-
-            if detailsExpanded {
+            if showsExpandedReplyOnly {
                 ruleLine
                 expandedDisclosureSection
                     .padding(.horizontal, padH)
+                    .padding(.vertical, itemPadV)
+
+                ruleLine
+                footerBar
+                    .padding(.horizontal, padH)
+            } else {
+                if let headline = model.headline, !headline.isEmpty {
+                    ruleLine
+                    Text(verbatim: headline)
+                        .laaTextStyle(.body)
+                        .lineSpacing(LAASpace.s4 * scale)
+                        .foregroundStyle(LAAColor.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, padH)
+                        .padding(.vertical, itemPadV)
+                        .accessibilityIdentifier("chat.digest.headline")
+                }
+
+                if !visibleItems.isEmpty {
+                    ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, item in
+                        if index == 0 {
+                            ruleLine
+                        } else {
+                            ruleLine
+                                .padding(.horizontal, padH)
+                        }
+                        itemRow(item, isSingle: model.items.count == 1 && model.headline == nil)
+                            .padding(.horizontal, padH)
+                            .padding(.vertical, itemPadV)
+                            .accessibilityIdentifier("chat.digest.item")
+                    }
+                }
+
+                if !model.links.isEmpty {
+                    ruleLine
+                        .padding(.horizontal, padH)
+                    linksRow(model.links)
+                        .padding(.horizontal, padH)
+                        .padding(.vertical, LAASpace.s8 * scale)
+                }
+
+                if !detailsExpanded, let inlineMedia = model.inlineMediaMarkdown, !inlineMedia.isEmpty {
+                    ruleLine
+                        .padding(.horizontal, padH)
+                    MarkdownText(
+                        source: inlineMedia,
+                        gatewayMediaDataURL: gatewayResolver.map { resolver in
+                            { path in await resolver.dataURL(for: path) }
+                        }
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, padH)
                     .padding(.vertical, padV)
+                    .accessibilityIdentifier("chat.digest.media")
+                }
+
+                ruleLine
+                footerBar
+                    .padding(.horizontal, padH)
+
+                if detailsExpanded {
+                    ruleLine
+                    expandedDisclosureSection
+                        .padding(.horizontal, padH)
+                        .padding(.vertical, padV)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -161,6 +189,7 @@ struct LAAChatDigestCard: View {
         switch model.kind {
         case .completionReport, .recoveryAlert: LAAColor.positive
         case .importantAlert: LAAColor.attention
+        case .reply: LAAColor.secondaryText
         }
     }
 
@@ -189,6 +218,7 @@ struct LAAChatDigestCard: View {
                 .foregroundStyle(LAAColor.text)
                 .lineLimit(isSingle ? 5 : 3)
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
 
             if let summary = item.summary, !summary.isEmpty {
                 Text(verbatim: summary)
@@ -197,6 +227,7 @@ struct LAAChatDigestCard: View {
                     .foregroundStyle(LAAColor.secondaryText)
                     .lineLimit(isSingle ? 6 : 3)
                     .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
 
             if !item.metaTags.isEmpty {
@@ -244,7 +275,7 @@ struct LAAChatDigestCard: View {
 
     private var footerBar: some View {
         HStack(spacing: LAASpace.s12 * scale) {
-            if hiddenItemCount > 0 {
+            if hiddenItemCount > 0, !(model.kind == .reply && detailsExpanded) {
                 Button(action: toggleItems) {
                     HStack(spacing: LAASpace.s4 * scale) {
                         Text(verbatim: itemsExpanded ? "Collapse" : "+\(hiddenItemCount) more")
@@ -261,6 +292,7 @@ struct LAAChatDigestCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(itemsExpanded ? LAACopy.groupStaffExpanded : LAACopy.groupStaffCollapsed)
                 .accessibilityIdentifier("chat.digest.more")
             }
 
@@ -281,6 +313,8 @@ struct LAAChatDigestCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(detailsExpanded ? LAACopy.groupStaffExpanded : LAACopy.groupStaffCollapsed)
+            .accessibilityHint(Text(verbatim: detailsExpanded ? "Collapses the full reply" : "Shows the full formatted reply"))
             .accessibilityIdentifier("chat.digest.details")
         }
     }
@@ -315,6 +349,8 @@ struct LAAChatDigestCard: View {
                 }
             )
             .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+            .accessibilityIdentifier("chat.digest.raw")
         }
     }
 
@@ -343,6 +379,73 @@ struct LAAChatDigestCard: View {
         withAnimation(ConduitMotion.ease(reduceMotion: reduceMotion)) {
             localDetailsExpanded = (messageID, next)
         }
+    }
+}
+
+/// Inline, dismissible turn/send failure notice rendered above the composer when
+/// a connected chat's composer stays enabled (`ComposerBar` hides `shownErrorMessage`
+/// while enabled). Styled with LAA DESIGN.md tokens: opaque surface, 1px rule,
+/// 2px leading attention accent bar, no filled plum background or glass.
+struct LAAChatTurnFailureBanner: View {
+    let message: String
+    let onDismiss: () -> Void
+
+    private var scale: CGFloat { LAAType.platformScale }
+    private var dismissTarget: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        LAAControl.Mac.iconButton.visual * scale
+        #else
+        LAASpacing.minimumTouchTarget
+        #endif
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: LAARadius.card * scale, style: .continuous)
+        HStack(alignment: .top, spacing: LAASpace.s8 * scale) {
+            Text(verbatim: "▲")
+                .laaTextStyle(.note)
+                .foregroundStyle(LAAColor.attention)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
+
+            Text(verbatim: message)
+                .laaTextStyle(.secondary)
+                .lineSpacing(LAASpace.s4 * scale)
+                .foregroundStyle(LAAColor.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("chat.turn.failure.message")
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: LAAType.sectionSize, weight: .medium))
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .frame(width: dismissTarget, height: dismissTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: "Dismiss"))
+            .accessibilityIdentifier("chat.turn.failure.dismiss")
+        }
+        .padding(.leading, LAASpace.s16 * scale)
+        .padding(.trailing, LAASpace.s8 * scale)
+        .padding(.vertical, LAASpace.s8 * scale)
+        .background(LAAColor.surface, in: shape)
+        .overlay {
+            shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule * scale)
+                .accessibilityHidden(true)
+        }
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(LAAColor.attention)
+                .frame(width: LAAStroke.ruleStrong * scale)
+                .padding(.vertical, LAASpace.s12 * scale)
+                .accessibilityHidden(true)
+        }
+        .clipShape(shape)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.turn.failure")
     }
 }
 #endif

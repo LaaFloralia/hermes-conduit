@@ -18,19 +18,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { lanePath } from '../lane/guard.mjs';
 import { badRequest } from '../errors.mjs';
-import {
-  enforceHaruExcludedStaff,
-  normalizeHaruBackend,
-  normalizeRelayHosts,
-  normalizeStaffSlot,
-  sanitizeStagedVoiceSlotList,
-} from './calls-haru.mjs';
 
-export const CALL_ENGINES = Object.freeze(['gemini_live', 'local_live', 'haru_live']);
-const SAFE_HARU_RUNTIME_STATES = new Set(['ready', 'starting', 'stopped', 'expired', 'cu_cap', 'unavailable']);
-const SAFE_REASON_RE = /^[a-z][a-z0-9_]{0,47}$/;
-// Gemini first once it is switched on; Local Live is what answers until then.
-// `haru_live` is strictly opt-in and only appears when configured in the engine file.
+export const CALL_ENGINES = Object.freeze(['gemini_live', 'local_live']);
 export const DEFAULT_CALL_ENGINE_ORDER = Object.freeze(['gemini_live', 'local_live']);
 
 const WAITING_FOR_CONTRACT = Object.freeze({
@@ -42,11 +31,6 @@ const KEY_REFERENCE_MISSING = Object.freeze({
   code: 'key_reference_missing',
   reason: 'gemini_live is switched on, but the Hermes host env template has no GEMINI_API_KEY reference',
   reasonJa: 'Gemini Liveは有効ですが、HermesホストにGemini APIキーの参照がありません',
-});
-const HARU_RUNTIME_UNAVAILABLE = Object.freeze({
-  code: 'runtime_unavailable',
-  reason: 'haru_live is switched on, but no live Haru voice runtime is serving',
-  reasonJa: 'Haru音声ランタイムが起動していません',
 });
 const SWITCHED_OFF = Object.freeze({
   code: 'switched_off',
@@ -63,44 +47,19 @@ const MAX_TEMPLATE_BYTES = 64 * 1024;
 const defaultConfigFile = () => join(homedir(), '.config/laa/staff-call-engine.json');
 const defaultHermesEnvFile = () => join(homedir(), '.config/laa/hermes-personal.env.tpl');
 
-function sanitizeHaruTelemetry(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const telemetry = {};
-  if ('coldStartS' in raw) {
-    telemetry.coldStartS = typeof raw.coldStartS === 'number' && Number.isFinite(raw.coldStartS) && raw.coldStartS >= 0
-      ? raw.coldStartS
-      : null;
-  }
-  if ('fallbackUsed' in raw) {
-    telemetry.fallbackUsed = raw.fallbackUsed === true;
-  }
-  if ('allocationErrorCount' in raw) {
-    telemetry.allocationErrorCount = typeof raw.allocationErrorCount === 'number'
-      && Number.isFinite(raw.allocationErrorCount) && raw.allocationErrorCount >= 0
-      ? Math.floor(raw.allocationErrorCount)
-      : 0;
-  }
-  if ('stagedVoiceSlots' in raw) {
-    telemetry.stagedVoiceSlots = sanitizeStagedVoiceSlotList(raw.stagedVoiceSlots);
-  }
-  return Object.keys(telemetry).length > 0 ? telemetry : null;
-}
-
 // A malformed or partial file changes only what it states clearly: an unknown
 // engine name is dropped, a missing one keeps its place in the default order.
 export function resolveCallEngines(
   config,
-  { keyReference = false, haruReady = false, haruRuntimeState = null, missingVoices = [], haruTelemetry = null } = {},
+  { keyReference = false } = {},
 ) {
   const stated = config !== null && typeof config === 'object' && !Array.isArray(config) ? config : {};
   const listed = Array.isArray(stated.order)
     ? stated.order.filter((name, index, all) => CALL_ENGINES.includes(name) && all.indexOf(name) === index)
     : [];
-  const haruConfigured = (stated.haru_live !== null && typeof stated.haru_live === 'object') || listed.includes('haru_live');
   const order = [
     ...listed,
     ...DEFAULT_CALL_ENGINE_ORDER.filter((name) => !listed.includes(name)),
-    ...(haruConfigured && !listed.includes('haru_live') ? ['haru_live'] : []),
   ];
   const flag = (name) => (stated[name] !== null && typeof stated[name] === 'object' ? stated[name].enabled : undefined);
 
@@ -113,42 +72,6 @@ export function resolveCallEngines(
   else if (!keyReference) engines.gemini_live = { enabled: false, ...KEY_REFERENCE_MISSING };
   else engines.gemini_live = { enabled: true };
 
-  if (haruConfigured) {
-    const haruBlock = stated.haru_live !== null && typeof stated.haru_live === 'object' && !Array.isArray(stated.haru_live)
-      ? stated.haru_live
-      : {};
-    const promoted = haruBlock.promoted === true;
-    const autoStart = haruBlock.autoStart === true;
-    const configured = enforceHaruExcludedStaff(haruBlock.excludedStaff);
-    const excludedStaff = enforceHaruExcludedStaff([...configured, ...missingVoices]);
-    // A connected synthetic warm-up is useful in Usage, but cannot answer as
-    // an employee. Keep the app on its normal fallback without another boot.
-    const noStaffVoice = missingVoices.length > 0 && (
-      missingVoices.some((slot) => !excludedStaff.includes(slot))
-      || [...LOCAL_SLOTS].every((slot) => excludedStaff.includes(slot))
-    );
-    const requireStaffVoice = haruBlock.requireStaffVoice === false ? false : true;
-    const relayHosts = normalizeRelayHosts(haruBlock.relayHosts);
-    const sanitizedTelemetry = sanitizeHaruTelemetry(haruTelemetry);
-    const haruMeta = {
-      backend: normalizeHaruBackend(haruBlock.backend),
-      promoted,
-      autoStart,
-      excludedStaff,
-      requireStaffVoice,
-      ...(relayHosts.length > 0 ? { relayHosts } : {}),
-      ...(typeof haruRuntimeState === 'string' && SAFE_HARU_RUNTIME_STATES.has(haruRuntimeState)
-        ? { runtimeState: haruRuntimeState }
-        : {}),
-      ...(sanitizedTelemetry ?? {}),
-    };
-    if (flag('haru_live') !== true) engines.haru_live = { enabled: false, ...haruMeta, ...SWITCHED_OFF };
-    else if (!haruReady) engines.haru_live = { enabled: false, ...haruMeta, ...HARU_RUNTIME_UNAVAILABLE };
-    else if (noStaffVoice) engines.haru_live = { enabled: false, ...haruMeta, autoStart: false,
-      code: 'haru_voice_slot_unavailable', reason: 'No eligible staff voice is staged on this runtime' };
-    else engines.haru_live = { enabled: true, ...haruMeta };
-  }
-
   return { engine: order.find((name) => engines[name]?.enabled) ?? null, order, engines };
 }
 
@@ -159,7 +82,7 @@ async function readBounded(file, limit) {
 }
 
 // Only approved regular staff references (never isolated monet-uncensored or draft/unknown slots).
-const LOCAL_SLOTS = new Set(['monet', 'argus', 'cfo', 'cro', 'cso', 'cto', 'researcher', 'design', 'reviewer', 'cmo', 'cpo', 'clo']);
+export const LOCAL_SLOTS = new Set(['monet', 'argus', 'cfo', 'cro', 'cso', 'cto', 'researcher', 'design', 'reviewer', 'cmo', 'cpo', 'clo']);
 const WARM_FIELDS = new Set(['profile', 'voiceSlot', 'callId']);
 
 export function localPrewarmRoute({ prewarmPort = process.env.LAA_LOCAL_PREWARM_PORT ?? 18765 } = {}) {
@@ -197,13 +120,12 @@ export function localPrewarmRoute({ prewarmPort = process.env.LAA_LOCAL_PREWARM_
 export function callEngineRoutes({
   file = process.env.LAA_STAFF_CALL_ENGINE_FILE,
   hermesEnvFile = process.env.LAA_HERMES_ENV_TEMPLATE,
-  haruStatus = null,
   log,
   lane,
 } = {}) {
   // A lab lane reads only inside its own root, never the owner's live files.
   const inLane = (path, name, edge) => (lane ? lanePath(lane.root, path || join(lane.root, name), edge) : path);
-  async function read(req) {
+  async function read() {
     let config = null;
     let source = 'default';
     try {
@@ -219,73 +141,11 @@ export function callEngineRoutes({
       const path = inLane(hermesEnvFile, 'hermes-personal.env.tpl', 'LAA_HERMES_ENV_TEMPLATE') || defaultHermesEnvFile();
       keyReference = KEY_REFERENCE.test(await readBounded(path, MAX_TEMPLATE_BYTES));
     } catch { /* No template reads as no key reference. */ }
-    let haruReady = false;
-    let haruRuntimeState = null;
-    let missingVoices = [];
-    let haruStatusSnapshot = null;
-    let haruTelemetry = null;
-    if (!lane && haruStatus && config?.haru_live?.enabled === true) {
-      try {
-        const st = await haruStatus();
-        haruStatusSnapshot = st && typeof st === 'object' ? st : null;
-        haruReady = st?.available === true && st.state === 'ready' && Number.isFinite(st.expiresInMs) && st.expiresInMs > 0;
-        if (typeof st?.state === 'string') haruRuntimeState = st.state;
-        haruTelemetry = sanitizeHaruTelemetry(st);
-        if (haruReady && (st.syntheticOnly === true || config.haru_live.requireStaffVoice !== false)) {
-          const slots = !st.syntheticOnly && Array.isArray(st.voiceSlots) ? st.voiceSlots : [];
-          missingVoices = [...LOCAL_SLOTS].filter((staff) => !slots.some((slot) =>
-            slot?.staff === staff && slot.mode === 'custom_slot' && slot.ready === true));
-        }
-      } catch {
-        haruReady = false;
-      }
-    }
-    const resolved = resolveCallEngines(config, {
-      keyReference,
-      haruReady,
-      haruRuntimeState,
-      missingVoices,
-      haruTelemetry,
-    });
-    if (!lane && haruStatus && config?.haru_live?.enabled === true) {
-      const searchParams = req?.url ? new URL(req.url, 'http://127.0.0.1').searchParams : null;
-      const requestedStaff = normalizeStaffSlot(
-        searchParams?.get('staff') ?? searchParams?.get('voiceSlot') ?? null,
-      );
-      const haruEngine = resolved.engines.haru_live;
-      const excludedFallback = Boolean(
-        (requestedStaff && haruEngine?.excludedStaff?.includes(requestedStaff))
-        || haruEngine?.code === 'haru_voice_slot_unavailable',
-      );
-      const haruUnavailable = haruStatusSnapshot?.available === false || !haruStatusSnapshot;
-      if (haruUnavailable || excludedFallback) {
-        const rawReason = haruUnavailable
-          ? (haruStatusSnapshot?.reason ?? haruEngine?.code ?? 'runtime_unavailable')
-          : (haruEngine?.code === 'haru_voice_slot_unavailable' ? 'haru_voice_slot_unavailable' : 'staff_excluded');
-        const reason = typeof rawReason === 'string' && SAFE_REASON_RE.test(rawReason)
-          ? rawReason
-          : 'runtime_unavailable';
-        const state = typeof haruRuntimeState === 'string' && SAFE_HARU_RUNTIME_STATES.has(haruRuntimeState)
-          ? haruRuntimeState
-          : 'unavailable';
-        const stagedCount = Array.isArray(haruTelemetry?.stagedVoiceSlots)
-          ? haruTelemetry.stagedVoiceSlots.length
-          : 0;
-        log?.({
-          level: 'info',
-          event: 'haru_engine_fallback',
-          reason,
-          state,
-          coldStartS: haruTelemetry?.coldStartS ?? null,
-          fallbackUsed: haruTelemetry?.fallbackUsed === true,
-          stagedCount,
-        });
-      }
-    }
+    const resolved = resolveCallEngines(config, { keyReference });
     return { ...resolved, source };
   }
   return [{
     method: 'GET', path: '/v1/calls/engine', auth: true, scope: 'sessions:read',
-    handler: async ({ req } = {}) => ({ status: 200, data: await read(req) }),
+    handler: async () => ({ status: 200, data: await read() }),
   }];
 }

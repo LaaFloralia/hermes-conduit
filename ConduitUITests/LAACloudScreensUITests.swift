@@ -7,7 +7,7 @@ import XCTest
 /// simulator before the 2026-12-09 owner decision removed it. No server, no
 /// real Bridge: the arguments mirror hq/harness/sim-lab/sim-lab.json.
 final class LAACloudScreensUITests: XCTestCase {
-    private static let tabs = ["chats", "today", "studio", "work", "brain", "source", "usage"]
+    private static let tabs = ["chats", "work", "today", "focus", "studio"]
 
     func testDriveSearchOpensMatchedFile() {
         continueAfterFailure = false

@@ -161,6 +161,15 @@ enum StreamEventParser {
             let toolID = ["tool_id", "tool_call_id", "call_id"]
                 .compactMap { payload?[$0]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty }
+            #if LAA_BUILD
+            // The gateway's display context/verbose preview can hide or truncate
+            // the receipt key. Keep only correlation fields, never the post body.
+            if name == "laa_all_staff", let args = payload?["args"]?.objectValue {
+                let fields = args.filter { $0.key == "op" || $0.key == "key" }.compactMapValues(\.stringValue)
+                let input = (try? JSONEncoder().encode(fields)).map { String(decoding: $0, as: UTF8.self) }
+                return .toolStart(sessionId: sessionId, toolName: name, toolInput: input, toolID: toolID)
+            }
+            #endif
             let input = payload?["args_text"]?.descriptiveStringValue
                 ?? payload?["context"]?.descriptiveStringValue
                 ?? payload?["input"]?.descriptiveStringValue
@@ -173,6 +182,11 @@ enum StreamEventParser {
             let toolID = ["tool_id", "tool_call_id", "call_id"]
                 .compactMap { payload?[$0]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty }
+            #if LAA_BUILD
+            if name == "laa_all_staff", let result = payload?["result"]?.descriptiveStringValue {
+                return .toolComplete(sessionId: sessionId, toolName: name, toolOutput: result, toolID: toolID)
+            }
+            #endif
             let output = payload?["output"]?.descriptiveStringValue ?? payload?["result"]?.descriptiveStringValue
             return .toolComplete(sessionId: sessionId, toolName: name, toolOutput: output, toolID: toolID)
 

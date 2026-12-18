@@ -276,7 +276,7 @@ final class LAAEmployeeChatPreview: ObservableObject {
         let chatIDs = Set(chatSessions.map(\.id))
         let nonRoutineChatIDs = Set(
             chatSessions.filter {
-                $0.title.trimmingCharacters(in: .whitespacesAndNewlines) != LAACopy.Groups.routines
+                !LAACopy.Groups.isRoutinesTitle($0.title)
             }.map(\.id)
         )
         let allowedIDs: Set<String> = {

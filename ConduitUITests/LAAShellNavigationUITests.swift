@@ -9,14 +9,17 @@ final class LAAShellNavigationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-laa-tab", "work", "-LAA_UI_TEST_ISOLATED_BRIDGE"]
         app.launchInLab()
-        for name in ["Chat", "Plan", "Doc", "Astrantia", "Work"] {
+        for name in ["Chat", "Work", "Plan", "Focus", "Astrantia"] {
             XCTAssertTrue(app.laaTab(name).waitForExistence(timeout: 30), "Missing tab \(name)")
         }
+        XCTAssertFalse(app.laaTab("Doc").exists, "Doc stays in Freesia and must not reappear")
         XCTAssertTrue(app.buttons["work.section.projects"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["work.section.tasks"].exists)
         XCTAssertTrue(app.buttons["work.section.projects"].isSelected, "Work opens on Projects (owner, 2026-11-23)")
-        app.laaTab("Doc").tap()
-        XCTAssertTrue(app.staticTexts["laa.brain.title"].waitForExistence(timeout: 10))
+        app.laaTab("Focus").tap()
+        XCTAssertTrue(app.staticTexts["laa.focus.title"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["laa.focus.section.goals"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["laa.focus.section.alignment"].exists)
         app.laaTab("Work").tap()
         for name in ["sessions", "decisions"] {
             let segment = app.buttons["work.section.\(name)"]
@@ -90,9 +93,9 @@ final class LAAShellNavigationUITests: XCTestCase {
 
     func testCallPresentationHidesTabBar() {
         let app = XCUIApplication()
-        app.launchArguments += ["-laa-tab", "brain", "-LAA_UI_TEST_CALL_COVERS_TABS"]
+        app.launchArguments += ["-laa-tab", "focus", "-LAA_UI_TEST_ISOLATED_BRIDGE", "-LAA_UI_TEST_CALL_COVERS_TABS"]
         app.launchInLab()
-        XCTAssertTrue(app.staticTexts["laa.brain.title"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["laa.focus.title"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.laaSettingsEntry.waitForNonExistence(timeout: 10))
     }
     /// Opt-in only: the operator places a one-time code on this dedicated

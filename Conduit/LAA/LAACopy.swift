@@ -10,6 +10,7 @@ enum LAACopy {
         switch tab {
         case .chats: return "Chat"
         case .today: return "Plan"
+        case .focus: return "Focus"
         case .studio: return "Astrantia"
         case .work: return "Work"
         case .brain: return "Doc"
@@ -25,12 +26,19 @@ enum LAACopy {
     static let brand = "LAA"
     static let agent = "Monet"
     static let settings = "Settings"
+    enum Focus {
+        static let sectionGoals = "Goals"
+        static let sectionAlignment = "Align"
+        static let addGoal = "Add Goal"
+        static let addAlignment = "Add Item"
+    }
+
     enum Today {
         static let sectionSchedule = "Schedule"
         static let sectionPayments = "Payments"
         static let sectionRoutine = "Routine"
-        static let sectionGoals = "Goals"
-        static let sectionAlignment = "Align"
+        static let sectionGoals = Focus.sectionGoals
+        static let sectionAlignment = Focus.sectionAlignment
         static let todayBadge = "Today"
         static let jumpToToday = "Today"
         static let nowLabel = "Now"
@@ -39,8 +47,8 @@ enum LAACopy {
         static let addEvent = "Add Event"
         static let addPayment = "Add Payment"
         static let addRoutine = "Add Routine"
-        static let addGoal = "Add Goal"
-        static let addAlignment = "Add Item"
+        static let addGoal = Focus.addGoal
+        static let addAlignment = Focus.addAlignment
         static let visibleCalendars = "Visible Calendars"
 
         // Short UI words for Today › Payments (2026-12-05 owner English convention)

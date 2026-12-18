@@ -3,7 +3,7 @@ import XCTest
 
 final class LAAGlassTabBarUITests: XCTestCase {
     private let destinations = [("Chat", "laa.chats.heading"), ("Work", "work.section.projects"),
-                                ("Plan", "laa.today.title"), ("Doc", "laa.brain.title"),
+                                ("Plan", "laa.today.title"), ("Focus", "laa.focus.title"),
                                 ("Astrantia", "laa.assets.title")]
 
     override func setUpWithError() throws { continueAfterFailure = false }
@@ -28,8 +28,10 @@ final class LAAGlassTabBarUITests: XCTestCase {
         let tabs = app.buttons.matching(NSPredicate(format: "label != ''")).allElementsBoundByIndex.filter {
             $0.identifier != "laa.tabbar.app" && abs($0.frame.midY - icon.frame.midY) <= 1 && $0.frame.maxX <= icon.frame.minX
         }
-        XCTAssertEqual(tabs.map(\.label).sorted(), destinations.map { $0.0 }.sorted(),
-                       "Five named tabs on \(selected):\n\(app.debugDescription)", file: file, line: line)
+        let ordered = tabs.sorted { $0.frame.minX < $1.frame.minX }
+        XCTAssertEqual(ordered.map(\.label), destinations.map { $0.0 },
+                       "Five named tabs in exact order on \(selected):\n\(app.debugDescription)", file: file, line: line)
+        XCTAssertFalse(app.laaTab("Doc").exists, "Doc must not return to the tab bar on \(selected)", file: file, line: line)
         XCTAssertEqual(tabs.filter(\.isSelected).map(\.label), [selected], file: file, line: line)
         XCTAssertTrue(tabs.allSatisfy(\.isHittable), selected, file: file, line: line)
     }

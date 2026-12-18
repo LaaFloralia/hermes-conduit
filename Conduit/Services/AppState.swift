@@ -3004,6 +3004,102 @@ final class AppState: ObservableObject {
             if composerNotice != oldValue { composerNoticeSystemImage = Self.composerReturnNoticeSystemImage }
         }
     }
+    #if LAA_BUILD
+    /// A turn or send failure strictly scoped to the workspace and session that
+    /// failed. `ComposerBar` hides `shownErrorMessage` while
+    /// `composerIsEnabled` is true (connected chats after a fast failed turn),
+    /// so `ChatView` renders `laaActiveTurnFailure` inline instead of silently
+    /// swallowing the error — and switching chats never leaks it across employees.
+    struct LAAChatTurnFailure: Equatable {
+        let dashboardID: UUID?
+        let profile: String
+        let sessionIDs: Set<String>
+        let message: String
+    }
+
+    @Published private(set) var laaTurnFailure: LAAChatTurnFailure?
+
+    var laaActiveTurnFailure: String? {
+        guard let failure = laaTurnFailure,
+              composerIsEnabled,
+              offlineChatPresentation == nil,
+              activeRoomSurface == nil,
+              failure.dashboardID == activeDashboardID,
+              Self.profilesMatch(failure.profile, activeProfile) else {
+            return nil
+        }
+        let activeIDs = laaActiveSessionIDs
+        if failure.sessionIDs.isEmpty {
+            return activeIDs.isEmpty ? failure.message : nil
+        }
+        return failure.sessionIDs.isDisjoint(with: activeIDs) ? nil : failure.message
+    }
+
+    func laaRecordTurnFailure(
+        _ message: String,
+        sessionIDs: Set<String> = [],
+        profile: String? = nil,
+        dashboardID: UUID?? = nil
+    ) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if connectionFailureIsSettling, trimmed == retriedFailureMessage { return }
+        let resolvedDashboard = dashboardID ?? activeDashboardID
+        let resolvedProfile = profile ?? activeProfile
+        var ids = Set(sessionIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        if ids.isEmpty, resolvedDashboard == activeDashboardID, Self.profilesMatch(resolvedProfile, activeProfile) {
+            ids = laaActiveSessionIDs
+        }
+        if let attachment = laaEmployeeAttachment,
+           attachment.workspace.dashboardID == resolvedDashboard,
+           Self.profilesMatch(attachment.workspace.profile, resolvedProfile),
+           ids.contains(attachment.runtimeID) || ids.contains(attachment.durableID) {
+            ids.insert(attachment.runtimeID)
+            ids.insert(attachment.durableID)
+        }
+        laaTurnFailure = LAAChatTurnFailure(
+            dashboardID: resolvedDashboard,
+            profile: resolvedProfile,
+            sessionIDs: ids,
+            message: trimmed
+        )
+    }
+
+    func laaClearTurnFailure() {
+        let previous = laaTurnFailure
+        laaTurnFailure = nil
+        if let previous, errorMessage == previous.message {
+            errorMessage = nil
+        }
+    }
+
+    func laaApplyStreamEventForTesting(_ event: StreamEvent) {
+        applyStreamEvent(event)
+    }
+
+    func laaFinalizePendingStreamingCompletionForTesting() {
+        finalizePendingStreamingCompletion()
+    }
+
+    func laaEventBelongsToActiveSessionForTesting(_ sessionId: String) -> Bool {
+        eventBelongsToActiveSession(sessionId)
+    }
+
+    func laaAppendComposerSendCheckForTesting(sessionID: String?) {
+        composerSendChecks.append(
+            ComposerSendCheck(
+                sessionID: sessionID,
+                viewportTransitionGeneration: chatViewportTransitionGeneration,
+                startsChat: false,
+                earlierNewChat: newChatOpenedSessionID
+            )
+        )
+    }
+
+    func laaSetOpeningEmployeeChatForTesting(_ profile: String?) {
+        laaOpeningEmployeeChat = profile
+    }
+    #endif
     /// The symbol beside the notice: a message that came back, or a draft
     /// shared from another app (AppState+ShareDraft.swift).
     @Published var composerNoticeSystemImage = AppState.composerReturnNoticeSystemImage
@@ -16104,6 +16200,9 @@ final class AppState: ObservableObject {
         composerRestoreRequests = []
         composerSendChecks.removeAll()
         composerNotice = nil
+        #if LAA_BUILD
+        laaTurnFailure = nil
+        #endif
         // So do screenshots waiting for a question.
         discardScreenQuestions()
         // A restart already handed to Hermes carries on there; Conduit
@@ -27546,10 +27645,17 @@ final class AppState: ObservableObject {
         if widgetLaunchCoordinator.pendingLink?.action == .employeeChat {
             widgetLaunchCoordinator.supersede()
         }
+        let dismissedWorkspace = laaEmployeeChatPreview.workspace
         laaReleaseEmployeeOpeningSend()
         laaEmployeeTransportLoss = nil
         laaEmployeeChatPreview.clear()
         laaOpeningEmployeeChat = nil
+        if let dismissedWorkspace,
+           let failure = laaTurnFailure,
+           failure.dashboardID == dismissedWorkspace.dashboardID,
+           Self.profilesMatch(failure.profile, dismissedWorkspace.profile) {
+            laaTurnFailure = nil
+        }
         releaseLAAEmployeeOpeningSyncLease()
     }
     #endif
@@ -28228,6 +28334,9 @@ final class AppState: ObservableObject {
     ) async -> Bool {
         noteUserWordsSent()
         errorMessage = nil
+        #if LAA_BUILD
+        laaTurnFailure = nil
+        #endif
         var submissionContext = context ?? composerSubmissionContext()
         // The canvas a closed chat leaves (archive, delete) has no chat
         // behind it: the first message starts one, as New Chat would, and
@@ -28394,6 +28503,14 @@ final class AppState: ObservableObject {
                 return await submitWhileBusy(text, attachments: attachments, mode: busyMode, context: submissionContext)
             case .blocked(let message):
                 errorMessage = message
+                #if LAA_BUILD
+                if isCurrentComposerSubmission(submissionContext) {
+                    laaRecordTurnFailure(
+                        message,
+                        sessionIDs: submissionContext.sessionID.map { [$0] } ?? []
+                    )
+                }
+                #endif
                 return false
             }
         }
@@ -30089,7 +30206,9 @@ final class AppState: ObservableObject {
                 // user switched to while recovery was suspended.
                 if isCurrentComposerSubmission(submissionContext) {
 #if LAA_BUILD
-                    errorMessage = HermesChatFailure.failure(error).localizedDescription
+                    let failureMessage = HermesChatFailure.failure(error).localizedDescription
+                    errorMessage = failureMessage
+                    laaRecordTurnFailure(failureMessage, sessionIDs: submissionSessionIDs)
 #else
                     errorMessage = AppLocalization.string("Failed to send: \(UserFacingError.message(for: error))")
 #endif
@@ -30111,7 +30230,9 @@ final class AppState: ObservableObject {
                     )
                 } else {
 #if LAA_BUILD
-                    errorMessage = HermesChatFailure.failure(error).localizedDescription
+                    let failureMessage = HermesChatFailure.failure(error).localizedDescription
+                    errorMessage = failureMessage
+                    laaRecordTurnFailure(failureMessage, sessionIDs: submissionSessionIDs)
 #else
                     errorMessage = AppLocalization.string("Failed to send: \(UserFacingError.message(for: error))")
 #endif
@@ -37494,9 +37615,17 @@ final class AppState: ObservableObject {
 
         // During resume, the gateway may switch between the requested and
         // runtime IDs before the catalog has caught up. Only accept those
-        // aliases when the active ID is part of the same reconciliation set;
-        // this prevents a prior session's buffered events from leaking into a
-        // newly selected transcript.
+        // aliases when the active ID is part of the same reconciliation set
+        // or the active employee attachment; this prevents a prior session's
+        // buffered events from leaking into a newly selected transcript.
+#if LAA_BUILD
+        if let dashboardID = activeDashboardID,
+           let attachment = laaCurrentEmployeeAttachment(WidgetWorkspaceID(dashboardID: dashboardID, profile: activeProfile)),
+           (attachment.runtimeID == activeSessionId || attachment.durableID == activeSessionId),
+           (attachment.runtimeID == sessionId || attachment.durableID == sessionId) {
+            return true
+        }
+#endif
         guard let reconciliation,
               reconciliation.acceptedSessionIDs.contains(activeSessionId) else {
             return false
@@ -37534,6 +37663,7 @@ final class AppState: ObservableObject {
             settleReasoningSegmentIntoTranscript()
             resetReasoningTurn()
 #if LAA_BUILD
+            laaTurnFailure = nil
             LAAGroupsStore.shared.turnStarted(sessionID: streamSessionId)
 #endif
             setRunning(true)
@@ -37586,6 +37716,9 @@ final class AppState: ObservableObject {
         #endif
 
         case .messageComplete(_, let messageId, let content, let reasoning, let alreadyShown):
+#if LAA_BUILD
+            laaTurnFailure = nil
+#endif
             scheduleStreamingCompletion(
                 sessionId: streamSessionId,
                 messageId: messageId,
@@ -37601,6 +37734,12 @@ final class AppState: ObservableObject {
         case .messageError(_, let message):
 #if LAA_BUILD
             LAAGroupsStore.shared.turnAbandoned()
+            var failureSessionIDs: Set<String> = [streamSessionId]
+            if let activeSessionId { failureSessionIDs.insert(activeSessionId) }
+            laaRecordTurnFailure(message, sessionIDs: failureSessionIDs)
+            composerSendChecks.removeAll { check in
+                check.sessionID.map { failureSessionIDs.contains($0) } ?? false
+            }
 #endif
             settleReasoningSegmentIntoTranscript()
             resetReasoningTurn()

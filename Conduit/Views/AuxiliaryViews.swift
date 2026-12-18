@@ -1427,7 +1427,10 @@ private struct SettingsHome: View {
         VStack(alignment: .leading, spacing: 8) {
             LAASectionHeader("Connection")
             LAAMacSettingsCard()
-            LAAHaruCallSettingsRow()
+        }
+        VStack(alignment: .leading, spacing: LAASpacing.x2) {
+            LAASectionHeader("Employee Calls")
+            LAAStaffVoiceSettingsView()
         }
         VStack(alignment: .leading, spacing: 8) {
             LAASectionHeader("Profile")

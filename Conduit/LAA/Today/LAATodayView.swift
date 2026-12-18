@@ -108,26 +108,24 @@ struct LAATodayView: View {
     @Environment(\.laaTabActive) private var tabActive
     @Environment(\.laaTabBarVisible) private var tabBarVisible
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
+    @Environment(\.laaMacModalPresented) private var parentMacModalPresented
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
 
     @State private var section: LAATodaySection
     @StateObject private var calendar: LAATodayCalendar
     @StateObject private var payments = LAATodayPaymentsStore()
     @StateObject private var routine = LAATodayRoutineStore()
-    @StateObject private var goals = LAATodayGoalsStore()
-    @StateObject private var alignment = LAATodayAlignmentStore()
     @State private var showPairing = false
     @State private var showNewEvent = false
     @State private var paymentsCreateID = 0
     @State private var routineCreateID = 0
-    @State private var goalsCreateID = 0
-    @State private var alignmentCreateID = 0
     @State private var dayBoundaryRevision = 0
     @State private var phoneSelection = LAAPhoneCalendarSelection.pending
     @State private var desktopSelection = LAATodayDesktopSelection.EventSelection()
     @State private var phoneContainerWidth: CGFloat = 440
     private let initialEventID: String?
     private let initialCalendarID: String?
+    private let onSectionChange: ((LAATodaySection) -> Void)?
     @State private var deepLinkError: String?
     private let automaticallyRefresh: Bool
     let openBrain: () -> Void
@@ -166,15 +164,18 @@ struct LAATodayView: View {
     }
 
     init(openBrain: @escaping () -> Void, onRequestSettings: @escaping () -> Void,
+         initialSection: LAATodaySection? = nil,
+         onSectionChange: ((LAATodaySection) -> Void)? = nil,
          initialEventID: String? = nil, initialCalendarID: String? = nil) {
         self.openBrain = openBrain
         self.onRequestSettings = onRequestSettings
+        self.onSectionChange = onSectionChange
         self.initialEventID = initialEventID
         self.initialCalendarID = initialCalendarID
         #if DEBUG
         let useFixture = ProcessInfo.processInfo.arguments.contains("-LAA_UI_TEST_TODAY_FIXTURE")
         self.automaticallyRefresh = !useFixture
-        _section = State(initialValue: LAATodaySection.launched ?? .schedule)
+        _section = State(initialValue: initialSection ?? LAATodaySection.launched ?? .schedule)
         _calendar = StateObject(wrappedValue: useFixture ? LAATodayCalendar.debugFixture() : LAATodayCalendar())
         let args = ProcessInfo.processInfo.arguments
         if let selIdx = args.firstIndex(of: "-laa-today-selected"), args.indices.contains(selIdx + 1) {
@@ -184,7 +185,7 @@ struct LAATodayView: View {
         }
         #else
         self.automaticallyRefresh = true
-        _section = State(initialValue: .schedule)
+        _section = State(initialValue: initialSection ?? .schedule)
         _calendar = StateObject(wrappedValue: LAATodayCalendar())
         #endif
     }
@@ -192,11 +193,10 @@ struct LAATodayView: View {
     #if DEBUG
     init(snapshot: LAATodayCalendar, section: LAATodaySection = .schedule,
          paymentsSnapshot: LAATodayPaymentsStore? = nil,
-         routineSnapshot: LAATodayRoutineStore? = nil,
-         goalsSnapshot: LAATodayGoalsStore? = nil,
-         alignmentSnapshot: LAATodayAlignmentStore? = nil) {
+         routineSnapshot: LAATodayRoutineStore? = nil) {
         openBrain = {}
         onRequestSettings = {}
+        onSectionChange = nil
         automaticallyRefresh = false
         initialEventID = nil
         initialCalendarID = nil
@@ -204,8 +204,6 @@ struct LAATodayView: View {
         _calendar = StateObject(wrappedValue: snapshot)
         _payments = StateObject(wrappedValue: paymentsSnapshot ?? LAATodayPaymentsStore())
         _routine = StateObject(wrappedValue: routineSnapshot ?? LAATodayRoutineStore())
-        _goals = StateObject(wrappedValue: goalsSnapshot ?? LAATodayGoalsStore())
-        _alignment = StateObject(wrappedValue: alignmentSnapshot ?? LAATodayAlignmentStore())
     }
     #endif
 
@@ -213,6 +211,7 @@ struct LAATodayView: View {
         Group {
             if laaDesktop { desktopBody } else { phoneBody }
         }
+        .environment(\.laaMacModalPresented, parentMacModalPresented || showPairing || showNewEvent)
         .laaSubTabEdgeSwipe(
             selection: $section,
             items: LAATodaySection.allCases,
@@ -249,15 +248,16 @@ struct LAATodayView: View {
             .environmentObject(bridge)
             .laaSheetSize(.page)
         }
+        .onChange(of: section) { _, next in
+            onSectionChange?(next)
+        }
         .onChange(of: linkRequest.generation, initial: true) { _, _ in
             // Phone event links select Schedule in openLinkedEvent, once per root.
             // Reappearing after dismissal must not reset a later section choice.
             guard laaDesktop || initialEventID == nil else { return }
-            if let routed = LAATodaySection.section(for: linkRequest.url) {
+            if let routed = LAATodaySection.section(for: linkRequest.url),
+               linkRequest.claim(laaDesktop ? "mac.plan.section" : "phone.plan.section") != nil {
                 section = routed
-                if routed == .alignment, let cat = LAATodayAlignmentCategory.category(for: linkRequest.url) {
-                    alignment.selectedCategory = cat
-                }
             }
         }
         .task(id: "\(initialCalendarID ?? ""):dedupe:\(initialEventID ?? ""):rev:\(bridge.revision)") {
@@ -357,16 +357,6 @@ struct LAATodayView: View {
                 routineCreateID += 1
             }
             .disabled(!routine.canCreate)
-        case .goals:
-            LAAChromeIconButton(icon: .new, label: LAACopy.Today.addGoal, identifier: "laa.today.goals.create") {
-                goalsCreateID += 1
-            }
-            .disabled(!goals.canCreate)
-        case .alignment:
-            LAAChromeIconButton(icon: .new, label: LAACopy.Today.addAlignment, identifier: "laa.today.alignment.create") {
-                alignmentCreateID += 1
-            }
-            .disabled(!alignment.canCreate)
         }
     }
 
@@ -381,7 +371,7 @@ struct LAATodayView: View {
 
     private var phoneBody: some View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
-            // Top bar heading + 4-tab internal switcher (Schedule / Payments / Routine / Goals)
+            // Top bar heading + 3-tab internal switcher (Schedule / Payments / Routine)
             // Single enclosing glass scope collapses LAATabHeaderRow's inner scope so iPhone Today
             // stays within the <=3 Liquid Glass cluster ceiling (top chrome, mode dock, tab bar).
             LAAGlassClusterScope(spacing: LAASpace.s12) {
@@ -450,23 +440,6 @@ struct LAATodayView: View {
                         onConnect: { showPairing = true }
                     )
                     .padding(.horizontal, phoneHorizontalMargin)
-                case .goals:
-                    LAATodayGoalsView(
-                        store: goals,
-                        createID: goalsCreateID,
-                        onCreateConsumed: { goalsCreateID = 0 },
-                        onConnect: { showPairing = true }
-                    )
-                    .padding(.horizontal, LAASpacing.horizontal)
-                case .alignment:
-                    LAATodayAlignmentView(
-                        store: alignment,
-                        createID: alignmentCreateID,
-                        onCreateConsumed: { alignmentCreateID = 0 },
-                        onConnect: { showPairing = true },
-                        onJumpSection: { section = $0 }
-                    )
-                    .padding(.horizontal, LAASpacing.horizontal)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -580,14 +553,10 @@ struct LAATodayView: View {
             calendar: calendar,
             payments: payments,
             routine: routine,
-            goals: goals,
-            alignment: alignment,
             selectedEventID: $desktopSelection.selectedID,
             showNewEvent: $showNewEvent,
             paymentsCreateID: $paymentsCreateID,
             routineCreateID: $routineCreateID,
-            goalsCreateID: $goalsCreateID,
-            alignmentCreateID: $alignmentCreateID,
             onConnect: { showPairing = true },
             openBrain: openBrain,
             linkedEvent: desktopSelection.linkedEvent,
@@ -661,10 +630,6 @@ struct LAATodayView: View {
             await payments.refresh(bridge: bridge, force: forceCalendars || forceEvents)
         case .routine:
             await routine.refresh(bridge: bridge, force: forceCalendars || forceEvents)
-        case .goals:
-            await goals.load(bridge)
-        case .alignment:
-            await alignment.load(bridge)
         }
     }
 

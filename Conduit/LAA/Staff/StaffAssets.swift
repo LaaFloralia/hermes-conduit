@@ -54,7 +54,7 @@ enum LAAStaff: String, CaseIterable {
     /// The people of one group, in the list's order.
     static func members(of placement: Placement) -> [LAAStaff] { allCases.filter { $0.placement == placement } }
 
-    /// In-app calls (Haru Live / Local Live / Gemini Live): supported by all seated staff
+    /// In-app calls (Local Live / Gemini Live): supported by all seated staff
     /// (including Veritas / `laa-reviewer` after J8 `dec_49ef3d65e69531db`) and the isolated
     /// Monet（無検閲） channel.
     var supportsCalls: Bool { true }

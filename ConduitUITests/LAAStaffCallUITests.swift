@@ -3,6 +3,20 @@ import XCTest
 import UIKit
 
 final class LAAStaffCallUITests: XCTestCase {
+    func testStaffVoiceSettings() {
+        let app = launch("-laa-speech-settings")
+        let irodori = app.buttons["laa.staffVoice.tts.irodori"]
+        XCTAssertTrue(irodori.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'haru'")).firstMatch.exists)
+        irodori.tap()
+        let haas = app.buttons["laa.staffVoice.stt.haas"]
+        XCTAssertTrue(haas.waitForExistence(timeout: 3))
+        haas.tap()
+        XCTAssertTrue(haas.isSelected && irodori.isSelected)
+        XCTAssertTrue(app.staticTexts["laa.staffVoice.missing"].exists)
+        attachScreenshot(name: "employee-speech-pending")
+    }
+
     func testCallChatReturnAndEnd() {
         let app = launch()
         XCTAssertTrue(app.buttons["laa.employee.call"].waitForExistence(timeout: 10))

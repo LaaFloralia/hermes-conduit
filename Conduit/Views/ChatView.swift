@@ -9,6 +9,9 @@ import Combine
 import SwiftUI
 import UIKit
 import ImageIO
+#if LAA_BUILD
+import LAAKit
+#endif
 
 private struct OptionalAccessibilityHint: ViewModifier {
     let hint: String?
@@ -417,6 +420,16 @@ struct ChatView: View {
             planDock
             // Predictive guesses (off unless turned on in Settings > Chat).
             PredictiveRow(store: appState.predictive, appState: appState)
+#if LAA_BUILD
+            if let failureMessage = appState.laaActiveTurnFailure {
+                LAAChatTurnFailureBanner(message: failureMessage) {
+                    appState.laaClearTurnFailure()
+                }
+                .padding(.horizontal, LAASpace.s16)
+                .padding(.bottom, LAASpace.s8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+#endif
             // Composer + control bar. Equatable: it redraws for what it
             // shows, not for every redraw of this view.
             ComposerBar(appState: appState).equatable()
@@ -3519,7 +3532,24 @@ struct SystemBubble: View {
     /// Fetches a cron report's pictures and files from Hermes, as a
     /// reply's are; other notices keep their paths as text.
     var gatewayResolver: GatewayMediaDataURLResolver? = nil
-    @State private var isExpandedReport = false
+#if LAA_BUILD
+    @Environment(\.chatRowDisclosure) private var disclosure
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var localExpandedReport: (id: String, value: Bool)?
+
+    private var reportDisclosureKey: String { "cron-report:" + message.id }
+    private var isExpandedReport: Bool {
+        if let local = localExpandedReport, local.id == message.id { return local.value }
+        return disclosure?.isExpanded(reportDisclosureKey, default: false) ?? false
+    }
+    private var reportToggleMinHeight: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        LAAControl.Mac.iconButton.visual * LAAType.platformScale
+        #else
+        LAASpacing.minimumTouchTarget
+        #endif
+    }
+#endif
 
     private var isRuntimeNotice: Bool {
         // Rows Hermes projected onto the timeline via `display_kind` are
@@ -3604,14 +3634,28 @@ struct SystemBubble: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if conciseReport.isTruncated {
                         Button {
-                            isExpandedReport.toggle()
+                            let next = !isExpandedReport
+                            disclosure?.willToggle(reportDisclosureKey, to: next)
+                            withAnimation(ConduitMotion.ease(reduceMotion: reduceMotion)) {
+                                localExpandedReport = (message.id, next)
+                            }
                         } label: {
-                            Text(verbatim: isExpandedReport ? "折りたたむ" : "全文を表示")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(LAAColor.secondaryText)
+                            HStack(spacing: LAASpace.s4) {
+                                Text(verbatim: isExpandedReport ? "Collapse" : "Details")
+                                    .laaTextStyle(.note)
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(LAAColor.secondaryText)
+                                Image(systemName: isExpandedReport ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: LAAType.sectionSize, weight: .regular))
+                                    .foregroundStyle(LAAColor.secondaryText)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: reportToggleMinHeight, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .padding(.top, 2)
+                        .accessibilityValue(Text(verbatim: isExpandedReport ? LAACopy.groupStaffExpanded : LAACopy.groupStaffCollapsed))
+                        .accessibilityIdentifier("chat.cron.details")
                     }
                 } else {
                     noteText(message.content, report: report)

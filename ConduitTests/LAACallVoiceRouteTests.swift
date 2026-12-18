@@ -332,11 +332,9 @@ final class LAACallVoiceRouteTests: XCTestCase {
         }
         XCTAssertEqual(hints.map(\.voiceSlot), ["cmo", "cpo", "clo"])
         hints.removeAll()
-        let haru = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-cto", route: .haru(fallback: .localLive), savedVoice: nil))
-        XCTAssertNil(store.prewarmLocalSpeech(haru))
-        let fallback = try XCTUnwrap(haru.fallingBackFromHaru(savedVoice: nil))
-        await store.prewarmLocalSpeech(fallback)?.value
-        XCTAssertEqual(hints, [.init(profile: "laa-cto", voiceSlot: "cto", callId: haru.id)])
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-cto", route: .haru(fallback: .localLive), savedVoice: nil))
+        await store.prewarmLocalSpeech(local)?.value
+        XCTAssertEqual(hints, [.init(profile: "laa-cto", voiceSlot: "cto", callId: local.id)])
         store.read = { throw URLError(.timedOut) }
         await store.refresh()
         XCTAssertNil(store.prewarmLocalSpeech(local))
@@ -426,7 +424,7 @@ final class LAACallVoiceRouteTests: XCTestCase {
         XCTAssertFalse(noFlagSocket.methods.contains("laa.voice.prepare"))
         noFlagClient.disconnect()
 
-        // 2) Flag present -> excluded for Haru Live, Gemini Live, and Local Live without attached chat
+        // 2) Flag present -> excluded for Gemini Live, and Local Live without attached chat
         let (client, socket) = try await connect(profile: "laa-monet", capabilities: ["laa_voice_prepare": true])
         XCTAssertTrue(client.laaHasVoicePrepare)
         let app = makeAppState(defaults: defaults, client: client, profile: "laa-monet", sessionID: "sess-2")
@@ -437,11 +435,7 @@ final class LAACallVoiceRouteTests: XCTestCase {
         app.voiceBackgroundJobSupervisor.detachLiveThread()
         XCTAssertNil(app.scheduleLAALocalLivePrewarmIfNeeded())
 
-        // Haru Live (even with attached chat)
         app.voiceBackgroundJobSupervisor.attachLiveThread(thread)
-        app.laaStaffCallPlan = LAAEmployeeCallPlan.make(profile: "laa-monet", route: .haru(fallback: .localLive), savedVoice: nil)
-        XCTAssertNil(app.scheduleLAALocalLivePrewarmIfNeeded())
-
         // Gemini Live (even with attached chat)
         app.laaStaffCallPlan = LAAEmployeeCallPlan.make(profile: "laa-monet", engine: .geminiLive, savedVoice: nil)
         XCTAssertNil(app.scheduleLAALocalLivePrewarmIfNeeded())
@@ -514,43 +508,17 @@ final class LAACallVoiceRouteTests: XCTestCase {
         XCTAssertEqual(count, 4)
     }
 
-    func testCallStartTraceMarksForHaruAndLocalLiveContainNoContent() async throws {
+    func testCallStartTraceMarksForLocalLiveContainNoContent() async throws {
         // 1) Pending engine-read mark stays hidden before begin, then attaches cleanly on begin
         let trace = LiveCallTrace()
         let t0 = Date(timeIntervalSince1970: 2_000)
         trace.beginPending(at: t0)
         trace.notePending("Engine read done (48ms, fresh=true)", at: t0 + 0.05)
         XCTAssertNil(trace.report, "Pre-connect pending marks must not publish a report before a call begins")
-        trace.begin("Haru Live", at: t0 + 0.2)
+        trace.begin("Local Live", at: t0 + 0.2)
         XCTAssertEqual(trace.steps.count, 2)
         XCTAssertTrue(trace.steps[0].contains("Engine read done (48ms, fresh=true)"))
         XCTAssertTrue(trace.steps[1].contains("Starting call"))
-
-        // 2) HaruLiveSession emits grant received -> socket open -> setup_ack -> first audio
-        let provider = RouteTestHaruGrantProvider()
-        let haruSocket = RouteTestHaruSocket()
-        let session = HaruLiveSession(
-            grantProvider: provider,
-            allowedRelayHosts: { ["relay.example.test"] },
-            voiceSlot: "laa-monet",
-            makeSocket: { _, _ in haruSocket },
-            uplinkInterval: .milliseconds(10)
-        )
-        var haruMarks: [String] = []
-        session.onTrace = { haruMarks.append($0) }
-        haruSocket.pushIncoming(Data([HaruLiveProtocol.kindSetup])
-            + Data("{\"type\":\"setup_ack\",\"ok\":true,\"requested_slot\":\"monet\",\"voice_slot\":\"monet\",\"mode\":\"custom_slot\"}".utf8))
-        haruSocket.pushIncoming(Data([HaruLiveProtocol.kindPCMOut]) + Data(repeating: 0x05, count: 960))
-        session.start()
-        try await wait { haruMarks.contains("Haru first audio") }
-        XCTAssertEqual(haruMarks, [
-            "Haru grant received",
-            "Haru socket open",
-            "Haru setup_ack",
-            "Haru first audio"
-        ])
-        XCTAssertFalse(haruMarks.joined(separator: "\n").contains(RouteTestHaruGrantProvider.tokenSecret))
-        session.stop()
 
         // 3) Local Live tracing wrappers emit socket open + first audio + first reply audio without content
         var localMarks: [String] = []
@@ -863,78 +831,6 @@ private final class RecordingRPCSocket: HermesWebSocket, @unchecked Sendable {
 
     func reply(_ request: [String: Any], _ result: [String: Any]) throws {
         try deliver(["jsonrpc": "2.0", "id": try XCTUnwrap(request["id"]), "result": result])
-    }
-}
-
-@MainActor
-private final class RouteTestHaruGrantProvider: HaruGrantProviding {
-    static let tokenSecret = String(repeating: "R", count: 43)
-
-    func requestConnectGrant(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?, strict: Bool) async throws -> HaruConnectGrant {
-        HaruConnectGrant(
-            webSocketUrl: "wss://relay.example.test/v1/client",
-            protocol: "laa-haru.v1",
-            token: String(repeating: "a", count: 32) + "." + Self.tokenSecret,
-            rotated: true,
-            kicked: false,
-            expiresAt: "2099-01-01T00:00:00Z",
-            expiresInMs: 3_600_000,
-            connectExpiresAt: "2099-01-01T00:05:00Z",
-            connectExpiresInMs: 300_000,
-            model: "haru-122b",
-            gpu: "A100",
-            voiceLang: "ja",
-            relayRegion: "hnd",
-            framing: [HaruLiveProtocol.pcmFramingCapability],
-            audioInputRate: 16_000,
-            audioOutputRate: 24_000,
-            nonConfidentialOnly: true,
-            recordingDisabled: true,
-            strict: strict,
-            voiceSlot: voiceSlot,
-            voiceSlots: nil
-        )
-    }
-
-    func disconnectClient() async {}
-
-    func requestStart() async throws -> HaruStartResult {
-        HaruStartResult(ok: true, state: "starting", model: "haru-122b", gpu: "A100", voiceLang: "ja", relayRegion: "hnd", startedAtUtc: nil)
-    }
-}
-
-@MainActor
-private final class RouteTestHaruSocket: HaruRelaySocket {
-    var onOpen: (@MainActor () -> Void)?
-    private var incoming: [Data] = []
-    private var waiting: CheckedContinuation<Data, Error>?
-    private var closed = false
-
-    func pushIncoming(_ data: Data) {
-        if let waiting {
-            self.waiting = nil
-            waiting.resume(returning: data)
-        } else {
-            incoming.append(data)
-        }
-    }
-
-    func send(_ data: Data) async throws {
-        if closed { throw CancellationError() }
-        onOpen?()
-    }
-
-    func receive() async throws -> Data {
-        if !incoming.isEmpty { return incoming.removeFirst() }
-        if closed { throw CancellationError() }
-        return try await withCheckedThrowingContinuation { waiting = $0 }
-    }
-
-    func close() {
-        closed = true
-        let w = waiting
-        waiting = nil
-        w?.resume(throwing: CancellationError())
     }
 }
 

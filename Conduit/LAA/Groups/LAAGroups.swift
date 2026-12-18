@@ -46,8 +46,17 @@ struct LAAGroup: Identifiable, Equatable, Hashable, Codable {
 
     /// All Staff and 定期実行 always exist; only the owner's own groups go.
     var deletable: Bool { kind == .custom && id != Self.allStaffID && id != Self.routinesID }
-    /// True only for the All Staff group chat (never 定期実行, custom groups, or 1:1 chats).
+    /// True only for the All Staff group chat (never Routines, custom groups, or 1:1 chats).
     var isAllStaff: Bool { kind == .allStaff || id == Self.allStaffID }
+    /// True only for the fixed Routines group (keeps protocol ID `"routines"` stable).
+    var isRoutines: Bool { kind == .routines || id == Self.routinesID }
+    /// Owner-facing group title: fixed groups use canonical labels (`All Staff`, `Routines`)
+    /// while preserving the raw server/protocol `name` on the model.
+    var displayName: String {
+        if isAllStaff { return LAACopy.Groups.allStaff }
+        if isRoutines { return LAACopy.Groups.routines }
+        return name
+    }
     var mainStaff: LAAStaff { LAAStaff(profile: main) ?? .monet }
     var memberStaff: [LAAStaff] {
         Self.eligible.filter { members.contains(Self.profile($0)) }

@@ -1,17 +1,18 @@
 #if LAA_BUILD
 import Foundation
 
-/// Structured, low-cognitive-load presentation for automated Chat reports
-/// (completion reports and proactive alerts).
+/// Structured, low-cognitive-load presentation for Chat completion reports,
+/// proactive alerts, and expandable ordinary replies.
 ///
-/// Conversational replies (including replies with Markdown tables, headings,
-/// bullets, or technical references) stay native in `MarkdownText` so they are
-/// never compressed or truncated mid-sentence. When an automated completion
-/// report is appended to the tail of a normal reply, the prose renders natively
-/// and only the trailing report is isolated into a digest card.
+/// Short, flat replies stay native in `MarkdownText`. Multi-part, structured,
+/// or long settled assistant replies render as an expandable `SUMMARY` card
+/// (conclusion first, full formatted Markdown behind `Details`) without
+/// fabricating, altering, or truncating the underlying answer. Existing fixed
+/// reports (`DONE`, `IMPORTANT`, `RECOVERY`, and embedded completion reports)
+/// retain their dedicated parsing.
 ///
-/// Underlying message storage, copy/reply/quote, and search keep 100% of the
-/// original raw text.
+/// Underlying message storage, copy/reply/quote, read-aloud, and search keep
+/// 100% of the original raw text.
 enum LAAChatDigestPresentation: Equatable {
     case plain
     case card(LAAChatDigestCardModel)
@@ -23,12 +24,14 @@ struct LAAChatDigestCardModel: Equatable {
         case completionReport
         case importantAlert
         case recoveryAlert
+        case reply
 
         var eyebrow: String {
             switch self {
             case .completionReport: "DONE"
             case .importantAlert: "IMPORTANT"
             case .recoveryAlert: "RECOVERY"
+            case .reply: "SUMMARY"
             }
         }
 
@@ -36,6 +39,7 @@ struct LAAChatDigestCardModel: Equatable {
             switch self {
             case .completionReport, .recoveryAlert: "●"
             case .importantAlert: "▲"
+            case .reply: "○"
             }
         }
 
@@ -47,7 +51,7 @@ struct LAAChatDigestCardModel: Equatable {
     let kind: Kind
     /// Optional concise top lead (single-sentence conclusion or report headline).
     let headline: String?
-    /// Right-aligned compact metadata in the card header (e.g. `5件`, `締切 12/17`).
+    /// Right-aligned compact metadata in the card header (e.g. `5件`, `締切 12/17`, `3 items · Table`).
     let trailMeta: String?
     /// Structured scannable rows separated by 1px rules inside the single card.
     let items: [LAAChatDigestItem]
@@ -59,6 +63,9 @@ struct LAAChatDigestCardModel: Equatable {
     let technicalDetails: [LAAChatTechnicalDetail]
     /// Exact original message content for secondary disclosure.
     let rawMarkdown: String
+    /// Standalone inline media/attachment lines (`@image:`, `@file:`, `MEDIA:`) rendered while
+    /// collapsed so attachments remain immediately visible and are never hidden behind `Details`.
+    var inlineMediaMarkdown: String? = nil
 }
 
 struct LAAChatDigestItem: Equatable, Identifiable {
@@ -190,6 +197,7 @@ enum LAAChatDigest {
         let sourceKind: LAAMessageSourceKind?
         let ownerNote: Bool
         let speaker: String?
+        let displayKind: String?
         let presentation: LAAChatDigestPresentation
 
         init(message: ChatMessage, presentation: LAAChatDigestPresentation) {
@@ -198,6 +206,7 @@ enum LAAChatDigest {
             sourceKind = message.laaSourceKind
             ownerNote = message.laaOwnerNote
             speaker = message.laaSpeaker
+            displayKind = message.displayKind
             self.presentation = presentation
         }
 
@@ -207,6 +216,7 @@ enum LAAChatDigest {
                 && sourceKind == message.laaSourceKind
                 && ownerNote == message.laaOwnerNote
                 && speaker == message.laaSpeaker
+                && displayKind == message.displayKind
         }
     }
 
@@ -274,27 +284,41 @@ enum LAAChatDigest {
                 return headline
             }
             return model.items.first?.title
+        case .reply:
+            return nil
         }
     }
 
     // MARK: Core classification
 
+    private static let rxNumberedItem = try! NSRegularExpression(
+        pattern: #"^(\d{1,2})\.\s+(.+)$"#
+    )
+    private static let rxTableSeparator = try! NSRegularExpression(
+        pattern: #"^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$"#
+    )
+    private static let rxOrdinaryReplyBoldPrefix = try! NSRegularExpression(
+        pattern: #"^\*\*([^*\n]{1,64}?)\*\*\s*[:：]\s*(.+)$"#
+    )
+
     private static func computePresentation(for message: ChatMessage) -> LAAChatDigestPresentation {
         // Only settled assistant replies are cardified; never touch streaming/partial/user/tool turns.
         guard message.role == .assistant else { return .plain }
+        if let kind = message.displayKind?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           kind == "failed_turn" {
+            return .plain
+        }
         let normalized = message.content
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty else { return .plain }
+        guard !normalized.isEmpty, normalized != "[SILENT]" else { return .plain }
 
-        // Keep replies with media attachments or fenced code blocks in MarkdownText so media/code stay native.
-        if containsInlineMediaOrCodeFence(normalized) {
-            return .plain
-        }
+        let hasMediaOrCode = containsInlineMediaOrCodeFence(normalized)
 
         // 1. Explicit completion reports (source_kind == .workReport or canonical header).
-        if message.laaSourceKind == .workReport
+        if !hasMediaOrCode,
+           message.laaSourceKind == .workReport
             || matches(rxBatchReportHeader, in: normalized)
             || matches(rxSingleReportHeader, in: normalized) {
             if let card = parseCompletionReport(normalized) {
@@ -303,7 +327,8 @@ enum LAAChatDigest {
         }
 
         // 2. Proactive alerts & structured system banners (【重要】 / 【復旧｜...】 / 【緊急アラート｜...】 / source_kind == .proactiveAlert).
-        if message.laaSourceKind == .proactiveAlert
+        if !hasMediaOrCode,
+           message.laaSourceKind == .proactiveAlert
             || matches(rxImportantPrefix, in: normalized)
             || matches(rxRecoveryHeader, in: normalized) {
             if let card = parseProactiveAlert(normalized) {
@@ -313,11 +338,339 @@ enum LAAChatDigest {
 
         // 3. Embedded completion report appended to the tail of a normal reply:
         // keep the conversational prose native in MarkdownText and isolate only the trailing report.
-        if let embedded = parseEmbeddedCompletionReportIfPresent(normalized) {
+        if !hasMediaOrCode, let embedded = parseEmbeddedCompletionReportIfPresent(normalized) {
             return embedded
         }
 
+        // 4. Ordinary settled replies (All Staff, Routines, custom groups, direct Chat):
+        // leave dedicated report/alert/system-notice rows untouched so fixed reports stay as designed.
+        if message.laaSourceKind == .workReport
+            || message.laaSourceKind == .proactiveAlert
+            || message.laaSourceKind == .systemNotice {
+            return .plain
+        }
+
+        if let replyCard = parseOrdinaryReply(normalized, sourceRaw: message.content) {
+            return .card(replyCard)
+        }
+
         return .plain
+    }
+
+    // MARK: - 4. Ordinary Reply Card Parser
+
+    private static func isInlineMediaLine(_ trimmed: String) -> Bool {
+        trimmed.hasPrefix("@image:") || trimmed.hasPrefix("@file:") || trimmed.hasPrefix("MEDIA:")
+    }
+
+    private static func isFenceDelimiter(_ trimmed: String) -> Bool {
+        trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~")
+    }
+
+    /// Cleans only Markdown framing/link syntax for collapsed summary display without stripping
+    /// numbers, conditions, or identifiers and without rewriting wording.
+    private static func cleanReplySummaryText(_ raw: String) -> (text: String, links: [LAAChatDigestLink]) {
+        let extracted = extractLinks(from: raw)
+        var text = stripMarkdownEmphasis(extracted.withoutLinks)
+        text = replace(rxWhitespace, in: text, with: " ")
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text, extracted.links)
+    }
+
+    /// Extracts the first meaningful conclusion sentence from prose. Keeps a second sentence when
+    /// the opener is a brief acknowledgement particle (e.g. "是。", "解。", "了解。").
+    private static func firstReplyConclusionSentence(_ text: String) -> String {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return "" }
+
+        func sentenceEnd(from start: String.Index) -> String.Index? {
+            var idx = start
+            while idx < clean.endIndex {
+                let ch = clean[idx]
+                if ch == "。" || ch == "！" || ch == "？" {
+                    return clean.index(after: idx)
+                }
+                if ch == "." || ch == "!" || ch == "?" {
+                    let next = clean.index(after: idx)
+                    if next == clean.endIndex || clean[next].isWhitespace {
+                        // Avoid splitting numbered decimals like "6.3 " or abbreviations.
+                        let prevIsDigit = idx > clean.startIndex && clean[clean.index(before: idx)].isNumber
+                        if !prevIsDigit {
+                            return next
+                        }
+                    }
+                }
+                if ch == "\n" {
+                    return idx
+                }
+                idx = clean.index(after: idx)
+            }
+            return nil
+        }
+
+        guard let firstEnd = sentenceEnd(from: clean.startIndex) else {
+            return clean
+        }
+        let first = String(clean[..<firstEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if first.count < 8 {
+            var afterFirst = firstEnd
+            while afterFirst < clean.endIndex && clean[afterFirst].isWhitespace {
+                afterFirst = clean.index(after: afterFirst)
+            }
+            if afterFirst < clean.endIndex, let secondEnd = sentenceEnd(from: afterFirst) {
+                return String(clean[..<secondEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return first
+    }
+
+    private static func parseOrdinaryReply(_ normalized: String, sourceRaw: String) -> LAAChatDigestCardModel? {
+        let lines = normalized.components(separatedBy: "\n")
+
+        var inFence = false
+        var hasCodeFence = false
+        var hasTable = false
+        var mediaLines: [String] = []
+        var paragraphs: [String] = []
+        var currentParagraph: [String] = []
+        var listItems: [(number: String?, body: String)] = []
+        var headings: [(title: String, firstBodyLine: String?)] = []
+        var pendingHeadingIndex: Int? = nil
+        var allProseLinks: [LAAChatDigestLink] = []
+        var firstBlockWasHeading: String? = nil
+
+        func flushParagraph() {
+            guard !currentParagraph.isEmpty else { return }
+            let joined = currentParagraph.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty {
+                paragraphs.append(joined)
+            }
+            currentParagraph.removeAll()
+        }
+
+        for (index, rawLine) in lines.enumerated() {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if isFenceDelimiter(trimmed) {
+                flushParagraph()
+                pendingHeadingIndex = nil
+                inFence.toggle()
+                hasCodeFence = true
+                continue
+            }
+            if inFence { continue }
+
+            if trimmed.isEmpty {
+                flushParagraph()
+                continue
+            }
+
+            if isInlineMediaLine(trimmed) {
+                flushParagraph()
+                pendingHeadingIndex = nil
+                mediaLines.append(trimmed)
+                continue
+            }
+
+            // Markdown table header / separator / row
+            if matches(rxTableSeparator, in: trimmed) {
+                flushParagraph()
+                pendingHeadingIndex = nil
+                hasTable = true
+                continue
+            }
+            if trimmed.hasPrefix("|") {
+                let nextTrimmed = index + 1 < lines.count ? lines[index + 1].trimmingCharacters(in: .whitespaces) : ""
+                if hasTable || matches(rxTableSeparator, in: nextTrimmed) || trimmed.hasSuffix("|") {
+                    flushParagraph()
+                    pendingHeadingIndex = nil
+                    if matches(rxTableSeparator, in: nextTrimmed) { hasTable = true }
+                    allProseLinks.append(contentsOf: extractLinks(from: trimmed).links)
+                    continue
+                }
+            }
+
+            if let match = firstMatch(rxMarkdownHeading, in: trimmed),
+               let title = capture(1, from: match, in: trimmed) {
+                flushParagraph()
+                let cleaned = cleanReplySummaryText(title)
+                allProseLinks.append(contentsOf: cleaned.links)
+                if !cleaned.text.isEmpty {
+                    if paragraphs.isEmpty && listItems.isEmpty && headings.isEmpty {
+                        firstBlockWasHeading = cleaned.text
+                    }
+                    headings.append((title: cleaned.text, firstBodyLine: nil))
+                    pendingHeadingIndex = headings.count - 1
+                }
+                continue
+            }
+
+            if isBulletLine(trimmed) {
+                flushParagraph()
+                pendingHeadingIndex = nil
+                let body = firstMatch(rxBulletPlainPrefix, in: trimmed)
+                    .flatMap { capture(1, from: $0, in: trimmed) }
+                    ?? trimmed.drop(while: { $0 == "・" || $0 == " " }).description
+                if !body.isEmpty {
+                    listItems.append((number: nil, body: body))
+                }
+                continue
+            }
+
+            if let match = firstMatch(rxNumberedItem, in: trimmed),
+               let num = capture(1, from: match, in: trimmed),
+               let body = capture(2, from: match, in: trimmed) {
+                flushParagraph()
+                pendingHeadingIndex = nil
+                if !body.isEmpty {
+                    listItems.append((number: num, body: body))
+                }
+                continue
+            }
+
+            if let hIdx = pendingHeadingIndex, headings[hIdx].firstBodyLine == nil {
+                let cleaned = cleanReplySummaryText(trimmed)
+                if !cleaned.text.isEmpty {
+                    headings[hIdx].firstBodyLine = firstReplyConclusionSentence(cleaned.text)
+                }
+                pendingHeadingIndex = nil
+            }
+            currentParagraph.append(trimmed)
+        }
+        flushParagraph()
+
+        let hasAnyTextualContent = !paragraphs.isEmpty || !listItems.isEmpty || !headings.isEmpty || hasTable
+        // Leave pure code blocks and pure media/attachment messages directly in MarkdownText.
+        guard hasAnyTextualContent else { return nil }
+        if hasCodeFence && paragraphs.isEmpty && listItems.isEmpty && headings.isEmpty && !hasTable {
+            return nil
+        }
+
+        let cleanedParagraphs = paragraphs.map { cleanReplySummaryText($0) }
+        for entry in cleanedParagraphs {
+            allProseLinks.append(contentsOf: entry.links)
+        }
+        let proseText = cleanedParagraphs.map(\.text).joined(separator: "\n")
+        let nonEmptyLineCount = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+        let isStructured = hasCodeFence || hasTable || !listItems.isEmpty || !headings.isEmpty || !mediaLines.isEmpty
+
+        // Keep short, flat conversational replies in native MarkdownText without card chrome.
+        if !isStructured {
+            if cleanedParagraphs.count <= 1 && proseText.count <= 140 && nonEmptyLineCount <= 3 {
+                return nil
+            }
+            if cleanedParagraphs.count == 2 && proseText.count <= 100 && nonEmptyLineCount <= 4 {
+                return nil
+            }
+        }
+
+        // Build concise conclusion headline (never fabricated).
+        var headline: String? = nil
+        if let firstPara = cleanedParagraphs.first(where: { !$0.text.isEmpty })?.text {
+            let lead = firstReplyConclusionSentence(firstPara)
+            if !lead.isEmpty {
+                headline = truncateClean(lead, maxLength: 180)
+            }
+        } else if let heading = firstBlockWasHeading, !heading.isEmpty {
+            headline = truncateClean(heading, maxLength: 140)
+        }
+
+        // Build structured summary items from list entries (preferred) or multiple headings.
+        var items: [LAAChatDigestItem] = []
+        if !listItems.isEmpty {
+            for (idx, entry) in listItems.enumerated() {
+                let rawBody = entry.body.trimmingCharacters(in: .whitespacesAndNewlines)
+                let prefix = entry.number.map { "\($0). " } ?? ""
+                if let boldMatch = firstMatch(rxOrdinaryReplyBoldPrefix, in: rawBody),
+                   let rawTitle = capture(1, from: boldMatch, in: rawBody),
+                   let rawDetail = capture(2, from: boldMatch, in: rawBody) {
+                    let cleanTitle = cleanReplySummaryText(rawTitle)
+                    let cleanDetail = cleanReplySummaryText(rawDetail)
+                    let itemLinks = dedupeLinks(cleanTitle.links + cleanDetail.links)
+                    let title = prefix + cleanTitle.text
+                    let summary = cleanDetail.text.isEmpty ? nil : truncateClean(cleanDetail.text, maxLength: 140)
+                    guard !title.isEmpty else { continue }
+                    items.append(LAAChatDigestItem(
+                        id: "reply-item-\(idx)",
+                        badge: nil,
+                        title: title,
+                        summary: summary,
+                        metaTags: [],
+                        links: itemLinks
+                    ))
+                } else {
+                    let cleaned = cleanReplySummaryText(rawBody)
+                    guard !cleaned.text.isEmpty else { continue }
+                    let split = splitLeadAndDetail(cleaned.text)
+                    let title = truncateClean(prefix + split.lead, maxLength: 120)
+                    let summary = split.detail.map { truncateClean($0, maxLength: 140) }
+                    items.append(LAAChatDigestItem(
+                        id: "reply-item-\(idx)",
+                        badge: nil,
+                        title: title,
+                        summary: summary,
+                        metaTags: [],
+                        links: cleaned.links
+                    ))
+                }
+            }
+        } else if headings.count >= 2 {
+            for (idx, sec) in headings.enumerated() {
+                if let headline, isEffectivelyDuplicate(headline, sec.title) { continue }
+                let summary: String?
+                if let body = sec.firstBodyLine, !body.isEmpty,
+                   headline.map({ !isEffectivelyDuplicate($0, body) }) ?? true {
+                    summary = truncateClean(body, maxLength: 140)
+                } else {
+                    summary = nil
+                }
+                items.append(LAAChatDigestItem(
+                    id: "reply-sec-\(idx)",
+                    badge: nil,
+                    title: truncateClean(sec.title, maxLength: 120),
+                    summary: summary,
+                    metaTags: [],
+                    links: []
+                ))
+            }
+        }
+
+        // Lift all links not already placed on an initially visible item so every link stays reachable.
+        let visibleItemLinkIDs = Set(items.prefix(defaultInitialItems).flatMap { $0.links.map(\.id) })
+        let hiddenItemLinks = items.dropFirst(defaultInitialItems).flatMap(\.links)
+        let cardLinks = dedupeLinks((allProseLinks + hiddenItemLinks).filter { !visibleItemLinkIDs.contains($0.id) })
+
+        // Avoid showing a Details disclosure when the collapsed view already shows the entire flat sentence.
+        if !isStructured && items.isEmpty && cardLinks.isEmpty && cleanedParagraphs.count <= 1 {
+            if let headline, !headline.hasSuffix("…"), proseText.count <= headline.count + 4 {
+                return nil
+            }
+        }
+        if headline == nil && items.isEmpty && cardLinks.isEmpty && mediaLines.isEmpty {
+            return nil
+        }
+
+        var metaParts: [String] = []
+        if items.count >= 2 {
+            metaParts.append("\(items.count) items")
+        }
+        if hasTable { metaParts.append("Table") }
+        if hasCodeFence { metaParts.append("Code") }
+        if !mediaLines.isEmpty {
+            metaParts.append(mediaLines.count == 1 ? "Attachment" : "\(mediaLines.count) files")
+        }
+        let trailMeta = metaParts.isEmpty ? nil : metaParts.joined(separator: " · ")
+
+        return LAAChatDigestCardModel(
+            kind: .reply,
+            headline: headline,
+            trailMeta: trailMeta,
+            items: items,
+            initialVisibleItemCount: defaultInitialItems,
+            links: cardLinks,
+            technicalDetails: [],
+            rawMarkdown: sourceRaw,
+            inlineMediaMarkdown: mediaLines.isEmpty ? nil : mediaLines.joined(separator: "\n")
+        )
     }
 
     private static func containsInlineMediaOrCodeFence(_ text: String) -> Bool {

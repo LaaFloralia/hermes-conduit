@@ -166,7 +166,7 @@ enum ChatResumeSessionResolver {
             return true
         }
         #if LAA_BUILD
-        if row.title.trimmingCharacters(in: .whitespacesAndNewlines) == LAACopy.Groups.routines {
+        if LAACopy.Groups.isRoutinesTitle(row.title) {
             return true
         }
         #endif
