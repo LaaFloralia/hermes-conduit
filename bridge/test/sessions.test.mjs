@@ -1236,3 +1236,21 @@ test('definite 4xx refusal on /messages releases idempotency key immediately', a
   assert.equal(ok.status, 202);
   assert.ok(ok.body.data.recentSentMessageIds.includes('msg_idem-bad-msg-01'));
 });
+
+test('New Session uses Workspace DS1214 High for automatic and manual requests with exact quota approval', async (t) => {
+  const { sessionOptionsReader } = await import('../src/sessions/options.mjs');
+  const choices = sessionOptionsReader({ file: '/Users/laa/hq/harness/models.json' });
+  const profile = 'pi-deepinfra-deepseek-flash-high';
+  const grants = [];
+  const ctx = await boot(t, { sessions: { choices, quotaGate: async (request) => {
+    grants.push(request);
+    return { decision:'allow', profile, reason:'deepinfra_parent_open' };
+  } } });
+  for (const [i, picked] of [undefined, profile].entries()) {
+    const result = await createSession(ctx, { profile:picked, requestId:'ws-' + i }, 'direct-' + i);
+    assert.equal(result.status, 201, JSON.stringify(result.body.error));
+    assert.equal(ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile, profile);
+    assert.equal(grants.at(-1).profile, profile);
+    assert.equal(grants.at(-1).role, 'parent');
+  }
+});

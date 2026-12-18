@@ -406,8 +406,18 @@ export function createSessionService({
     if (automatic) {
       const grade = await raiseGrade(floor, { decider: flowGrader });
       const plan = planRoute(grade, { isChild: parent !== null, parentProvider, role, claudeMax, registry });
-      admission = await admitRoute(plan, { check, offered: standingOffered, quotaError: quotaBlockedError });
-      profile = plan.profile;
+      if (role === 'parent' && !parent && registry?.pools?.['deepinfra-credit']?.privateDataByHarness?.['pi-deepinfra'] === true) {
+        profile = 'pi-deepinfra-deepseek-flash-high';
+        const target = lookup(profile);
+        if (target?.provider !== 'pi-deepinfra' || target.model !== 'deepseek-ai/DeepSeek-V4.1-Flash-1214' || target.effort !== 'high')
+          throw conflict('project_default_unavailable', 'Workspace DS1214 High unavailable');
+        const grant = await check(profile);
+        if (grant?.decision !== 'allow' || grant.reason !== 'deepinfra_parent_open') throw quotaBlockedError(grant ?? {});
+        admission = { offered: target, substitution: null };
+      } else {
+        admission = await admitRoute(plan, { check, offered: standingOffered, quotaError: quotaBlockedError });
+        profile = plan.profile;
+      }
       autoRoute = { ...grade, policy: ROUTE_POLICY, worker: plan.worker, advisor: plan.advisor };
     }
     const matchesProfile = (item) => item.id === profile;
@@ -457,8 +467,8 @@ export function createSessionService({
     if (isManualGoSessionModel && (flow || parentId !== null || !owner || confidential)) {
       throw badRequest('model_choice_invalid', 'DS1214 Fast and Ember 1.1 on pi-opencode-go require an explicit non-confidential owner Session');
     }
-    if (isManualDeepInfraSessionModel && (flow || confidential || (parentId === null && !owner))) {
-      throw badRequest('model_choice_invalid', 'DeepInfra DS1214 requires a non-confidential subagent child or explicit owner-manual Session (Main auto parents remain Neon/Astra)');
+    if (isManualDeepInfraSessionModel && ((parentId !== null && (flow || confidential)) || (!isOwnerManualPick && offered.effort !== 'high'))) {
+      throw badRequest('model_choice_invalid', 'DeepInfra requires a High parent, manual pick or an attached public worker');
     }
 
     let effectiveProfile = automatic ? offered.id : profile;
@@ -541,7 +551,7 @@ export function createSessionService({
           && verdict.reason === 'parent_astra_redirect_neon'
           && !parent && role === 'parent'
           && /^(?:pi-)?neon-/u.test(verdict.profile ?? '');
-        const subOffered = verdict?.decision === 'substitute'
+        const subOffered = !isManualDeepInfraSessionModel && verdict?.decision === 'substitute'
           && (parentAstraToNeon || (!isFixedWorkProfile(profile) && (piRouteSub || piGoogleToAgy || (!pinned && !parent))))
           && verdict.profile !== profile
           ? standingOffered(verdict.profile) : null;
@@ -1744,8 +1754,8 @@ export function createSessionService({
       }
       if (requestedTarget.provider === 'pi-deepinfra'
         && requestedTarget.model === 'deepseek-ai/DeepSeek-V4.1-Flash-1214'
-        && (existingConfidential || (!existing.parentId && !owner))) {
-        throw badRequest('model_choice_invalid', 'DeepInfra DS1214 requires a non-confidential subagent child or explicit owner-manual Session');
+        && ((existing.parentId && existingConfidential) || (!owner && requestedTarget.effort !== 'high'))) {
+        throw badRequest('model_choice_invalid', 'DeepInfra requires a High parent, manual pick or an attached public worker');
       }
       let target = requestedTarget;
       const currentProvider = existing.observed?.provider ?? existing.requested?.provider;
@@ -1777,7 +1787,7 @@ export function createSessionService({
               const catalog = choices();
               const allCandidates = [...(catalog.switchProfiles ?? []), ...(catalog.profiles ?? [])];
               const lookupTarget = (pid) => allCandidates.find((item) => item.id === pid && item.available !== false) ?? null;
-              const allowedSub = verdict?.decision === 'substitute'
+              const allowedSub = target.provider !== 'pi-deepinfra' && verdict?.decision === 'substitute'
                 && (
                   (!owner && !existing.parentId && verdict.reason === 'parent_astra_redirect_neon' && /^(?:pi-)?neon-/u.test(verdict.profile ?? ''))
                   || (!owner && verdict.reason === 'chatgpt_sub_exhausted' && /^(?:pi-)?neon-/u.test(verdict.profile ?? ''))

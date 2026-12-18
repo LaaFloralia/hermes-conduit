@@ -251,7 +251,6 @@ function restrictionSummaryForPickerRow(row, { chatProvider, supersededBy, isOrc
   const hasSession = surfaces.includes('session');
   const hasChat = surfaces.includes('chat');
   const ownerManualNonConf = provider === 'pi-refuseless'
-    || provider === 'pi-deepinfra'
     || (provider === 'pi-opencode-go' && OWNER_MANUAL_GO_SESSION_MODELS.has(model));
 
   let workParent = 'allowed';
@@ -269,14 +268,15 @@ function restrictionSummaryForPickerRow(row, { chatProvider, supersededBy, isOrc
     } else {
       reason = 'Chat専用です（Work Sessionでは使用不可）';
     }
+  } else if (provider === 'pi-deepinfra') {
+    workChild = 'manual_nonconfidential';
+    reason = 'Workspace直結 ZDR。社員Chat・親SessionはHighが標準、子は公開情報専用';
   } else if (ownerManualNonConf) {
     workParent = 'manual_owner_nonconfidential';
-    workChild = provider === 'pi-deepinfra' ? 'manual_nonconfidential' : 'forbidden';
+    workChild = 'forbidden';
     reason = provider === 'pi-refuseless'
       ? 'オーナー手動の非機密親Session・Monet（無検閲）Chat専用（子・自動・機密禁止）'
-      : provider === 'pi-deepinfra'
-        ? 'オーナー手動の非機密親Session・非機密子・社員Chat専用（自動親・機密禁止）'
-        : 'オーナー手動の非機密親Session専用（子・自動・機密禁止）';
+      : 'オーナー手動の非機密親Session専用（子・自動・機密禁止）';
   } else if (provider === 'pi-colab-llm') {
     workParent = 'manual_owner_nonconfidential';
     workChild = 'forbidden';

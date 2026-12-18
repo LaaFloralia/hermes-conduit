@@ -81,12 +81,12 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.ok(deepinfra);
   assert.equal(deepinfra.metered, true);
   assert.equal(deepinfra.manual, true);
-  assert.equal(deepinfra.nonConfidential, true);
+  assert.equal(Boolean(deepinfra.nonConfidential), false);
   assert.equal(deepinfra.onHold, false);
   assert.equal(deepinfra.chatProvider, 'laa-pi');
   assert.ok(rec.entrances.sessionNew.eligibleIds.includes(deepinfra.id));
   assert.ok(rec.entrances.chatRegular.eligibleIds.includes(deepinfra.id));
-  assert.ok(!rec.entrances.sessionConfidential.eligibleIds.includes(deepinfra.id));
+  assert.ok(rec.entrances.sessionConfidential.eligibleIds.includes(deepinfra.id));
 
   // DS1214 Free and OpenRouter standby are worker-only (separate from Go, never in Session/Chat eligible lists).
   assert.ok(rec.workerOnly.some((w) => w.id === 'opencode-free:opencode/deepseek-v4.1-flash-free'));

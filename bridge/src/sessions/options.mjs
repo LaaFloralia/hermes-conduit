@@ -100,7 +100,7 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
 const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api']);
 const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'pi-colab-llm', 'pi-refuseless', 'pi-google', 'pi-deepinfra']);
 const UNCENSORED_ROUTES = new Set();
-const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'opencode-go', 'pi-colab-llm', 'pi-refuseless', 'pi-google', 'pi-deepinfra']);
+const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'opencode-go', 'pi-colab-llm', 'pi-refuseless', 'pi-google']);
 const NON_DEFAULT_PROVIDERS = new Set([...RETIRED_PROVIDERS, ...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'dsh']);
 const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
@@ -122,7 +122,7 @@ function billingLabel(provider, model, { mandatoryPiGoogle = false } = {}) {
     case 'pi-claude-api': return 'Claude APIクレジット（12-13期限）';
     case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
     case 'pi-opencode-go': return 'OpenCode Go 定額 · Pi（手動・非機密専用）';
-    case 'pi-deepinfra': return 'DeepInfra 前払いクレジット（直結 ZDR · 非機密専用）';
+    case 'pi-deepinfra': return 'DeepInfra 前払いクレジット（Workspace直結 ZDR）';
     // OpenCode Free ($0 official CLI/ACP, DS1214 Free, 2026-12-16).
     case 'opencode-free': return 'OpenCode Free $0 · 公式CLI（非機密専用）';
     // Retired Muse Ember 1.1 Free on Pi (ended 2026-12-15 UTC).
@@ -342,7 +342,11 @@ function pickerOptions(table, availability) {
   const published = validDefault ? [...profiles.values()] : [];
   const usedHarnesses = new Set(models.flatMap((row) => [row.harnessId, row.fastHarness]));
   const apiOverride = geminiApiOverrideActive();
-  const effectiveDefault = validDefault
+  const workspace = profiles.get('pi-deepinfra-deepseek-flash-high');
+  const workspaceDefault = table.pools?.['deepinfra-credit']?.privateDataByHarness?.['pi-deepinfra'] === true
+    && workspace?.provider === 'pi-deepinfra' && workspace.model === 'deepseek-ai/DeepSeek-V4.1-Flash-1214'
+    && workspace.effort === 'high';
+  const effectiveDefault = validDefault && workspaceDefault ? workspace.id : validDefault
     ? (apiOverride && profiles.has('pi-api-neon-high') && profiles.get('pi-api-neon-high')?.available !== false
       ? 'pi-api-neon-high'
       : (mandatoryPiGoogle && profiles.has('pi-neon-high') && profiles.get('pi-neon-high')?.available !== false

@@ -150,7 +150,7 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
   assert.equal(claudeMaxEnabled(liveTable), false);
   const opts = sessionOptionsFrom(liveTable);
-  assert.equal(opts.defaultProfile, 'pi-neon-high');
+  assert.equal(opts.defaultProfile, 'pi-deepinfra-deepseek-flash-high');
   assertIndependentPickerRoutes(opts);
   assert.ok(!opts.harnesses.some((h) => h.id === 'devin'));
   assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
@@ -171,14 +171,12 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
-  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-high');
-  assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-high' }), 'neon-xhigh');
-  assert.deepEqual(cfg.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
-  ]);
-  // Independent Work review is not the reviewer's employee Chat default.
-  assert.equal(cfg.verifier.route, liveTable.dispatch.roles.review.profile);
-  // Owner 2026-12-18 (req_3f9fd31a722d): OpenCode Go DS1214 Fast / Ember 1.1 moved to On Hold;
+  const direct = 'pi-deepinfra-deepseek-flash-high';
+  assert.equal(pickAdvisor(cfg), direct);
+  assert.equal(pickAdvisor(cfg, { after: direct }), null);
+  assert.deepEqual(cfg.implementation.allowedProfiles, [direct]);
+  assert.equal(cfg.verifier.route, direct);
+  assert.equal(routePackageProfile({ profile: 'neon-high' }, cfg.implementation).profile, direct);
   // DeepInfra DS1214 (pi-deepinfra) added as active manual non-confidential Session/Chat pick;
   // Refuseless DS1214 Abliterated stays uncensored manual pick; standard DS1214 / Free / retired Ember Free stay excluded.
   const allowedManualGoSession = new Set([
@@ -211,9 +209,9 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
       assert.ok(hit, `expected owner-manual DeepInfra Session profile ${pid}`);
       assert.equal(hit.provider, 'pi-deepinfra');
       assert.equal(hit.manual, true);
-      assert.equal(hit.nonConfidential, true);
+      assert.equal(Boolean(hit.nonConfidential), false);
       assert.equal(Boolean(hit.onHold), false);
-      assert.notEqual(hit.id, opts.defaultProfile);
+      assert.equal(opts.defaultProfile, 'pi-deepinfra-deepseek-flash-high');
     }
     const refHit = profiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');
     assert.ok(refHit, 'expected sole uncensored Refuseless Session profile');
@@ -231,8 +229,7 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
       'zero local or Colab LLM entries may appear in Session profiles',
     );
   }
-  assert.equal(cfg.verifier.route, 'pi-gpt-6.3-astra-high');
-  assert.equal(cfg.verifier.fallbackRoute, 'neon-xhigh');
+  assert.notEqual(cfg.verifier.fallbackRoute, 'neon-xhigh');
 
   const flow = { id: 'flw_snap', size: 'M', risk: [], request: { title: 'テスト要件', details: '詳細', repo: null }, staff: [] };
   const adv = advisorTask({ flow, config: cfg });
@@ -258,7 +255,7 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   for (const [domain, tier, effort] of [['architecture', 'S', 'high'], ['security', 'S', 'high'], ['implementation', 'Hard', 'max']]) {
     assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google' }), { profile: `pi-gpt-6.3-astra-${effort}`, fallback: null, worker: null, advisor: null });
   }
-  assert.deepEqual(routePackageProfile({ title: 'Bridge｜テスト', profile: 'neon-xhigh' }, { allowedProfiles: cfg.implementation.allowedProfiles, claudeMax: true }), { profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh' });
+  assert.deepEqual(routePackageProfile({ title: 'Bridge｜テスト', profile: 'neon-xhigh' }, { allowedProfiles: ['neon-high','neon-xhigh'], claudeMax: true }), { profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh' });
 });
 
 test('claudeMax=off: sessionOptionsFrom and retainedProfile exclude all Claude-subscription profiles even if picker rows remain', async (t) => {
@@ -419,7 +416,12 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   const flowOverride = join(dir, 'requirement-flow.json');
 
   writeFileSync(modelsFile, JSON.stringify(makeRegistry({ claudeMax: false })));
-  writeFileSync(flowOverride, readFileSync('/Users/laa/hq/harness/requirement-flow.json', 'utf8'));
+  // Exercise the legacy mixed-seat policy independently of the live Workspace-only policy.
+  const legacy = JSON.parse(readFileSync('/Users/laa/hq/harness/requirement-flow.json', 'utf8'));
+  legacy.advisorProfiles = ['pi-gpt-6.3-astra-high', 'neon-xhigh'];
+  legacy.implementation = { defaultProfile:'neon-high', allowedProfiles:['neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium'] };
+  legacy.verifier = {profile:'laa-reviewer',route:'pi-gpt-6.3-astra-high',fallbackRoute:'neon-xhigh'};
+  writeFileSync(flowOverride, JSON.stringify(legacy));
 
   const cfgOff = loadFlowConfig({ file: flowOverride, modelsFile, apiOverride: false });
   assert.equal(cfgOff.claudeMax, false);
@@ -520,10 +522,10 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
   writeFileSync(modelsFile, JSON.stringify(off));
 
   const opts = sessionOptionsFrom(off);
-  assert.equal(opts.defaultProfile, 'pi-neon-high');
+  assert.equal(opts.defaultProfile, 'pi-deepinfra-deepseek-flash-high');
   const offNoPiMandatory = structuredClone(off);
   offNoPiMandatory.dispatch.googleRoute.mandatoryAllRoutes = false;
-  assert.equal(sessionOptionsFrom(offNoPiMandatory).defaultProfile, 'neon-high');
+  assert.equal(sessionOptionsFrom(offNoPiMandatory).defaultProfile, 'pi-deepinfra-deepseek-flash-high');
   assert.ok(!opts.profiles.some((p) => p.provider === 'claude' || isClaudeSubscriptionProfile(p.id, off)));
   assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
   assert.ok(!opts.chat.models.some((m) => m.provider === 'claude'));
@@ -532,7 +534,7 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', modelsFile, apiOverride: false });
   assert.equal(cfg.claudeMax, false);
-  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-high');
+  assert.equal(pickAdvisor(cfg), 'pi-deepinfra-deepseek-flash-high');
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(cfg)), false);
   const adv = advisorTask({
     flow: { id: 'flw_live_clone', size: 'M', risk: [], request: { title: 'テスト', details: '詳細', repo: null }, staff: [] },
