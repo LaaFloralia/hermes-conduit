@@ -244,6 +244,35 @@ final class LAAReplyCardTests: XCTestCase {
         }
     }
 
+    func testReplyCardsAlwaysShowDetailsExpandedWithoutCollapseFooter() {
+        let raw = """
+        結論として、返信は最初から全文を表示します。
+
+        - 要約カードではなく詳細を開いた状態
+        - 社長の依頼文カードは従来どおり
+        """
+        guard case .card(let reply) = LAAChatDigest.presentation(
+            for: ChatMessage(id: "reply-open", role: .assistant, content: raw, timestamp: "")
+        ) else {
+            return XCTFail("Expected reply card")
+        }
+        XCTAssertEqual(reply.kind, .reply)
+        XCTAssertTrue(LAAChatDigestCard.forcesDetailsExpanded(reply))
+        XCTAssertFalse(LAAChatDigestCard.showsFooter(reply))
+
+        let owner = ChatMessage(id: "owner-card", role: .user, content: "依頼文", timestamp: "")
+        XCTAssertEqual(LAAChatDigest.presentation(for: owner), .plain,
+                       "Owner request stays in the existing user message card, not the reply digest card")
+
+        var report = ChatMessage(id: "report-card", role: .assistant, content: "検証済みの完了報告をお届けします：\n- 完了", timestamp: "")
+        report.laaSourceKind = .workReport
+        report.laaOwnerNote = true
+        if case .card(let reportCard) = LAAChatDigest.presentation(for: report) {
+            XCTAssertFalse(LAAChatDigestCard.forcesDetailsExpanded(reportCard))
+            XCTAssertTrue(LAAChatDigestCard.showsFooter(reportCard))
+        }
+    }
+
     // MARK: - Disclosure persistence & conversation reset
 
     @MainActor

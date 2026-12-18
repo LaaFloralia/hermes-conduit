@@ -17,7 +17,7 @@ import { startBridge } from './helpers.mjs';
 import { revokeDevice } from '../src/pairing.mjs';
 import { VoiceWorkerError, createLineFramer, createVoiceWorker } from '../src/voice/worker.mjs';
 import { errorForLog } from '../src/http.mjs';
-import { voiceRoutes } from '../src/routes/voice.mjs';
+import { correctWithVoiceDictionary, voiceRoutes } from '../src/routes/voice.mjs';
 import {
   ALL_SCOPES, DEFAULT_SCOPES, VOICE_TRANSCRIBE_GEMINI_MAX_BYTES, VOICE_TRANSCRIBE_MAX_BYTES,
 } from '../src/config.mjs';
@@ -1445,6 +1445,26 @@ function keyboardRow(id, updatedAt, surface = `word-${id}`) {
 async function syncDictionary(api, token, body) {
   return api.request('/v1/voice/dictionary/sync', { method: 'POST', token, body });
 }
+
+test('hiragana staff names and DeepInfra are corrected from the voice dictionary', (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'laa-voice-dict-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const terms = [
+    ['Monet', ['もねっと']], ['Ada', ['えいだ']], ['Morgan', ['もーがん']], ['Talos', ['たろす']],
+    ['Fermi', ['ふぇるみ']], ['Iris', ['あいりす']], ['Veritas', ['うぇりたす']], ['Argus', ['あーがす']],
+    ['Shannon', ['しゃのん']], ['Flora', ['ふろーら']], ['Kepler', ['けぷらー']], ['Solon', ['そろん']],
+    ['DeepInfra', ['でぃーぷいんふら']],
+  ].map(([text, misheard], index) => ({
+    id: `99999999-9999-4999-8999-${String(index + 1).padStart(12, '0')}`,
+    text, misheard, origin: 'manual',
+    added: '2026-12-18T00:00:00.000Z', updatedAt: '2026-12-18T00:00:00.000Z',
+  }));
+  writeFileSync(join(dataDir, 'dictionary.json'), JSON.stringify({ terms, tombstones: [], syncVersion: 1 }), { mode: 0o600 });
+  assert.equal(
+    correctWithVoiceDictionary('もねっと、えいだ、もーがん、たろす、ふぇるみ、あいりす、うぇりたす、あーがす、しゃのん、ふろーら、けぷらー、そろん、でぃーぷいんふら', dataDir),
+    'Monet、Ada、Morgan、Talos、Fermi、Iris、Veritas、Argus、Shannon、Flora、Kepler、Solon、DeepInfra',
+  );
+});
 
 test('dictionary routes use only the voice polish scope and return empty state', async (t) => {
   const dataDir = markerDir(t);

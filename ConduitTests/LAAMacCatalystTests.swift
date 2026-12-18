@@ -1539,8 +1539,13 @@ final class LAAMacCatalystTests: XCTestCase {
         let alignLoading = LAATodayAlignmentView.macCommands(
             paired: true, canCreate: true, loading: true, modalPresented: false, create: {}, reload: {}
         )
-        XCTAssertTrue(alignLoading.canCreate)
+        XCTAssertFalse(alignLoading.canCreate)
         XCTAssertFalse(alignLoading.canReload)
+        let alignReadOnly = LAATodayAlignmentView.macCommands(
+            paired: true, canCreate: false, loading: false, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertFalse(alignReadOnly.canCreate)
+        XCTAssertTrue(alignReadOnly.canReload)
     }
 
     func testFocusAlignmentMacScrollAnchorsAreUniqueAndDeterministic() {

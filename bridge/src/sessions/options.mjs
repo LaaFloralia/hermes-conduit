@@ -122,7 +122,7 @@ function billingLabel(provider, model, { mandatoryPiGoogle = false } = {}) {
     case 'pi-claude-api': return 'Claude APIクレジット（12-13期限）';
     case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
     case 'pi-opencode-go': return 'OpenCode Go 定額 · Pi（手動・非機密専用）';
-    case 'pi-deepinfra': return 'DeepInfra 前払いクレジット（Workspace直結 ZDR）';
+    case 'pi-deepinfra': return '前払いクレジット（Workspace直結 ZDR）';
     // OpenCode Free ($0 official CLI/ACP, DS1214 Free, 2026-12-16).
     case 'opencode-free': return 'OpenCode Free $0 · 公式CLI（非機密専用）';
     // Retired Muse Ember 1.1 Free on Pi (ended 2026-12-15 UTC).
