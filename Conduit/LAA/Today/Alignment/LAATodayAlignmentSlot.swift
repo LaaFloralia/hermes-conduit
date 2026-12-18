@@ -262,6 +262,35 @@ struct LAATodayAlignmentView: View {
     @State private var showCreateSheet = false
     @State private var editingItem: LAATodayAlignmentItem?
 
+    nonisolated static func rowScrollID(_ itemID: String) -> String {
+        "laa.today.alignment.row.\(itemID)"
+    }
+
+    nonisolated static func topAnchorID() -> String {
+        "laa.today.alignment.top"
+    }
+
+    /// Menu bar commands for Focus › Align on Mac: an open editor sheet or a
+    /// read-only/unpaired payload must not leave ⌘⇧N or ⌘R acting behind it.
+    nonisolated static func macCommands(
+        paired: Bool,
+        canCreate: Bool,
+        loading: Bool,
+        modalPresented: Bool = false,
+        create: @escaping () -> Void,
+        reload: @escaping () -> Void
+    ) -> LAAMacSectionCommands {
+        LAAMacSectionCommands(
+            newTitle: LAACopy.Today.addAlignment,
+            newShortcut: "n",
+            newModifiers: [.command, .shift],
+            canCreate: paired && canCreate && !modalPresented,
+            create: create,
+            canReload: paired && !loading && !modalPresented,
+            reload: reload
+        )
+    }
+
     private var scale: CGFloat {
         desktop ? LAAType.platformScale : 1
     }
@@ -304,13 +333,12 @@ struct LAATodayAlignmentView: View {
                             selectedDesktopItemID = next
                             return .handled
                         }
-                        .laaMacSectionCommands(LAAMacSectionCommands(
-                            newTitle: LAACopy.Today.addAlignment,
-                            newShortcut: "n",
-                            newModifiers: [.command, .shift],
-                            canCreate: store.canCreate && !showCreateSheet && editingItem == nil,
+                        .laaMacSectionCommands(Self.macCommands(
+                            paired: bridge.status == .paired,
+                            canCreate: store.canCreate,
+                            loading: store.loading,
+                            modalPresented: showCreateSheet || editingItem != nil,
                             create: { showCreateSheet = true },
-                            canReload: bridge.status == .paired && !store.loading,
                             reload: { Task { await store.load(bridge) } }
                         ))
                 } detail: {
@@ -464,32 +492,49 @@ struct LAATodayAlignmentView: View {
     }
 
     private func loadedContent(_ items: [LAATodayAlignmentItem]) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if let failure = store.failure {
-                    Text(verbatim: failure)
-                        .laaTextStyle(.secondary)
-                        .foregroundStyle(LAAColor.attention)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        ScrollViewReader { scrollProxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let failure = store.failure {
+                        Text(verbatim: failure)
+                            .laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.attention)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, LAASpace.s12)
+                            .accessibilityIdentifier("laa.today.alignment.failure")
+                    }
+
+                    categoryGrid
+                        .id(Self.topAnchorID())
+                        .padding(.bottom, LAASpace.s16)
+
+                    categoryHeaderBand
                         .padding(.bottom, LAASpace.s12)
-                        .accessibilityIdentifier("laa.today.alignment.failure")
+
+                    if items.isEmpty {
+                        emptyState
+                    } else {
+                        itemsList(items)
+                            .padding(.bottom, LAASpace.s32)
+                    }
                 }
-
-                categoryGrid
-                    .padding(.bottom, LAASpace.s16)
-
-                categoryHeaderBand
-                    .padding(.bottom, LAASpace.s12)
-
-                if items.isEmpty {
-                    emptyState
-                } else {
-                    itemsList(items)
-                        .padding(.bottom, LAASpace.s32)
+            }
+            .refreshable { await store.load(bridge) }
+            // Mac ↑/↓ moves the selection off-screen without this; the phone
+            // pushes a detail sheet instead of scrolling a split list.
+            .onChange(of: selectedDesktopItemID) { _, id in
+                guard desktop, let id else { return }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                    scrollProxy.scrollTo(Self.rowScrollID(id))
+                }
+            }
+            .onChange(of: store.selectedCategory) { _, _ in
+                guard desktop else { return }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                    scrollProxy.scrollTo(Self.topAnchorID(), anchor: .top)
                 }
             }
         }
-        .refreshable { await store.load(bridge) }
     }
 
     // MARK: - 6-Category Japanese Switcher (2 rows × 3 columns, zero horizontal scroll)
@@ -618,6 +663,7 @@ struct LAATodayAlignmentView: View {
                         .accessibilityHidden(true)
                 }
                 alignmentRow(item)
+                    .id(Self.rowScrollID(item.id))
             }
         }
     }

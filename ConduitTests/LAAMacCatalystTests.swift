@@ -1520,6 +1520,33 @@ final class LAAMacCatalystTests: XCTestCase {
         )
         XCTAssertTrue(goalsLoading.canCreate)
         XCTAssertFalse(goalsLoading.canReload)
+
+        let alignReady = LAATodayAlignmentView.macCommands(
+            paired: true, canCreate: true, loading: false, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertTrue(alignReady.canCreate)
+        XCTAssertTrue(alignReady.canReload)
+        let alignModal = LAATodayAlignmentView.macCommands(
+            paired: true, canCreate: true, loading: false, modalPresented: true, create: {}, reload: {}
+        )
+        XCTAssertFalse(alignModal.canCreate)
+        XCTAssertFalse(alignModal.canReload)
+        let alignUnpaired = LAATodayAlignmentView.macCommands(
+            paired: false, canCreate: true, loading: false, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertFalse(alignUnpaired.canCreate)
+        XCTAssertFalse(alignUnpaired.canReload)
+        let alignLoading = LAATodayAlignmentView.macCommands(
+            paired: true, canCreate: true, loading: true, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertTrue(alignLoading.canCreate)
+        XCTAssertFalse(alignLoading.canReload)
+    }
+
+    func testFocusAlignmentMacScrollAnchorsAreUniqueAndDeterministic() {
+        XCTAssertEqual(LAATodayAlignmentView.rowScrollID("aln_1"), "laa.today.alignment.row.aln_1")
+        XCTAssertNotEqual(LAATodayAlignmentView.rowScrollID("aln_1"), LAATodayAlignmentView.topAnchorID())
+        XCTAssertEqual(LAATodayAlignmentView.topAnchorID(), "laa.today.alignment.top")
     }
 
     func testPlanRoutineTimelineTicksOnlyWhenOnScreenAndGuardsStaleLoads() {
