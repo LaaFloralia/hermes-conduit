@@ -50,12 +50,12 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(rec.valid, true);
   assert.equal(rec.sessionNewEqualsSwitch, true);
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 14);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 14);
-  assert.equal(rec.entrances.chatRegular.eligibleCount, 11);
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 15);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 15);
+  assert.equal(rec.entrances.chatRegular.eligibleCount, 12);
   assert.equal(rec.entrances.chatUncensored.eligibleCount, 3);
-  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 11);
-  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 11);
+  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 12);
+  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 12);
   assert.equal(rec.summary.supersededChatEntries, 2);
   assert.ok(rec.summary.localSpeechRetained.includes('haas-ja-v1.0'));
   assert.equal(table.pools.local.status, 'active');
@@ -76,13 +76,25 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(ref.chatProvider, 'laa-monet-uncensored');
   assert.equal(ref.restrictions.workParent, 'manual_owner_nonconfidential');
 
-  // DS1214 Free and DeepInfra ZDR are worker-only (separate from Go, never in Session/Chat eligible lists).
+  // DeepInfra direct ZDR DS1214 (req_4b588f9a4183) is active manual/metered/non-confidential on Session + laa-pi Chat.
+  const deepinfra = opts.catalog.entries.find((e) => e.id === 'pi-deepinfra:deepseek-ai/DeepSeek-V4.1-Flash-1214');
+  assert.ok(deepinfra);
+  assert.equal(deepinfra.metered, true);
+  assert.equal(deepinfra.manual, true);
+  assert.equal(deepinfra.nonConfidential, true);
+  assert.equal(deepinfra.onHold, false);
+  assert.equal(deepinfra.chatProvider, 'laa-pi');
+  assert.ok(rec.entrances.sessionNew.eligibleIds.includes(deepinfra.id));
+  assert.ok(rec.entrances.chatRegular.eligibleIds.includes(deepinfra.id));
+  assert.ok(!rec.entrances.sessionConfidential.eligibleIds.includes(deepinfra.id));
+
+  // DS1214 Free and OpenRouter standby are worker-only (separate from Go, never in Session/Chat eligible lists).
   assert.ok(rec.workerOnly.some((w) => w.id === 'opencode-free:opencode/deepseek-v4.1-flash-free'));
-  assert.ok(rec.workerOnly.some((w) => w.id === 'pi-deepinfra:deepseek-ai/DeepSeek-V4.1-Flash-1214'));
+  assert.ok(rec.workerOnly.some((w) => w.id === 'pi-openrouter:deepseek/deepseek-v4.1-flash-1214'));
   assert.ok(!rec.entrances.sessionNew.eligibleIds.includes('opencode-free:opencode/deepseek-v4.1-flash-free'));
   assert.ok(!rec.entrances.chatRegular.eligibleIds.includes('opencode-free:opencode/deepseek-v4.1-flash-free'));
-  assert.ok(!rec.entrances.sessionNew.eligibleIds.includes('pi-deepinfra:deepseek-ai/DeepSeek-V4.1-Flash-1214'));
-  assert.ok(!rec.entrances.chatRegular.eligibleIds.includes('pi-deepinfra:deepseek-ai/DeepSeek-V4.1-Flash-1214'));
+  assert.ok(!rec.entrances.sessionNew.eligibleIds.includes('pi-openrouter:deepseek/deepseek-v4.1-flash-1214'));
+  assert.ok(!rec.entrances.chatRegular.eligibleIds.includes('pi-openrouter:deepseek/deepseek-v4.1-flash-1214'));
 
   // Zero local LLMs and zero retired Ember 1.1 Free anywhere in catalog entries or picker outputs.
   for (const id of rec.entrances.sessionNew.eligibleIds) {

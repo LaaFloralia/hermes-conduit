@@ -98,9 +98,9 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
 const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api']);
-const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'pi-colab-llm', 'pi-refuseless', 'pi-google']);
+const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'pi-colab-llm', 'pi-refuseless', 'pi-google', 'pi-deepinfra']);
 const UNCENSORED_ROUTES = new Set();
-const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'opencode-go', 'pi-colab-llm', 'pi-refuseless', 'pi-google']);
+const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'opencode-go', 'pi-colab-llm', 'pi-refuseless', 'pi-google', 'pi-deepinfra']);
 const NON_DEFAULT_PROVIDERS = new Set([...RETIRED_PROVIDERS, ...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'dsh']);
 const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
@@ -122,6 +122,7 @@ function billingLabel(provider, model, { mandatoryPiGoogle = false } = {}) {
     case 'pi-claude-api': return 'Claude APIクレジット（12-13期限）';
     case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
     case 'pi-opencode-go': return 'OpenCode Go 定額 · Pi（手動・非機密専用）';
+    case 'pi-deepinfra': return 'DeepInfra 前払いクレジット（直結 ZDR · 非機密専用）';
     // OpenCode Free ($0 official CLI/ACP, DS1214 Free, 2026-12-16).
     case 'opencode-free': return 'OpenCode Free $0 · 公式CLI（非機密専用）';
     // Retired Muse Ember 1.1 Free on Pi (ended 2026-12-15 UTC).
@@ -189,7 +190,7 @@ function entranceExists(table, profile, statuses = ['manual']) {
   return typeof modelId === 'string' && (table.entrances ?? []).some((entry) => {
     const route = workRoute(entry);
     return statuses.includes(entry.status) && route?.provider === profile.harness && expandModelId(table, route.model) === wire &&
-      (route.thinking === profile.effort || (['dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'pi-colab-llm', 'pi-google', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
+      (route.thinking === profile.effort || (['dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'pi-colab-llm', 'pi-google', 'pi-gemini-api', 'pi-claude-api', 'pi-deepinfra', 'antigravity'].includes(profile.harness) && route.thinking == null));
   });
 }
 
@@ -245,7 +246,7 @@ function pickerOptions(table, availability) {
       if (typeof provider !== 'string' || (first && first.provider !== provider) || efforts.has(effort)) continue;
       const wire = wireModel(provider, modelId);
       // Paid/API and Colab routes remain manual opt-in; Antigravity 3p seats require a matching active or manual HQ entrance.
-      const metered = MANUAL_API_ROUTES.has(provider);
+      const metered = MANUAL_API_ROUTES.has(provider) || provider === 'pi-deepinfra';
       const manualOptIn = MANUAL_OPT_IN_ROUTES.has(provider);
       const uncensored = declaredUncensored !== null
         ? declaredUncensored

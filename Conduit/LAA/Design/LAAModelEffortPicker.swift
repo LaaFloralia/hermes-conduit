@@ -433,6 +433,9 @@ struct LAAModelCapsule: View {
         if let parsed = parseSWEWireID(lower) {
             return parsed
         }
+        if lower == "deepseek-ai/deepseek-v4.1-flash-1214" {
+            return "DeepSeek V4.1 Flash (DeepInfra)"
+        }
         if lower.hasPrefix("deepseek") {
             // "deepseek-v4.1-flash" → "DeepSeek V4.1 Flash", "deepseek-v4.1-flash-abliterated-fast" → "DeepSeek V4.1 Flash Abliterated".
             var parts = raw.dropFirst("deepseek".count).split(separator: "-")
