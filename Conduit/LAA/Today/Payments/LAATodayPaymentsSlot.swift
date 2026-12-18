@@ -417,6 +417,9 @@ struct LAATodayPaymentsView: View {
         "laa.today.payments.row.\(occurrenceID)"
     }
 
+    /// Menu bar commands for Plan › Payments on Mac: an open editor sheet, an
+    /// in-flight load, or a read-only/unpaired payload must not leave ⌘⇧N or
+    /// ⌘R acting behind it.
     nonisolated static func macCommands(
         paired: Bool,
         canCreate: Bool,
@@ -429,7 +432,7 @@ struct LAATodayPaymentsView: View {
             newTitle: LAACopy.Today.addPayment,
             newShortcut: "n",
             newModifiers: [.command, .shift],
-            canCreate: paired && canCreate && !modalPresented,
+            canCreate: paired && canCreate && !loading && !modalPresented,
             create: create,
             canReload: paired && !loading && !modalPresented,
             reload: reload

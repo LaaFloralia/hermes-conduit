@@ -917,7 +917,7 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(reloadedPayments, 1)
 
         let paymentsLoading = LAATodayPaymentsView.macCommands(paired: true, canCreate: true, loading: true, create: {}, reload: {})
-        XCTAssertTrue(paymentsLoading.canCreate)
+        XCTAssertFalse(paymentsLoading.canCreate)
         XCTAssertFalse(paymentsLoading.canReload)
 
         let paymentsOffline = LAATodayPaymentsView.macCommands(paired: false, canCreate: true, loading: false, create: {}, reload: {})
@@ -945,7 +945,7 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(reloadedRoutine, 1)
 
         let routineLoading = LAATodayRoutineView.macCommands(paired: true, canCreate: true, loading: true, create: {}, reload: {})
-        XCTAssertTrue(routineLoading.canCreate)
+        XCTAssertFalse(routineLoading.canCreate)
         XCTAssertFalse(routineLoading.canReload)
 
         let routineOffline = LAATodayRoutineView.macCommands(paired: false, canCreate: true, loading: false, create: {}, reload: {})
@@ -1488,6 +1488,16 @@ final class LAAMacCatalystTests: XCTestCase {
         )
         XCTAssertFalse(paymentsModal.canCreate)
         XCTAssertFalse(paymentsModal.canReload)
+        let paymentsLoading = LAATodayPaymentsView.macCommands(
+            paired: true, canCreate: true, loading: true, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertFalse(paymentsLoading.canCreate)
+        XCTAssertFalse(paymentsLoading.canReload)
+        let paymentsUnpaired = LAATodayPaymentsView.macCommands(
+            paired: false, canCreate: true, loading: false, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertFalse(paymentsUnpaired.canCreate)
+        XCTAssertFalse(paymentsUnpaired.canReload)
 
         let routineReady = LAATodayRoutineView.macCommands(
             paired: true, canCreate: true, loading: false, modalPresented: false, create: {}, reload: {}
@@ -1499,6 +1509,16 @@ final class LAAMacCatalystTests: XCTestCase {
         )
         XCTAssertFalse(routineModal.canCreate)
         XCTAssertFalse(routineModal.canReload)
+        let routineLoading = LAATodayRoutineView.macCommands(
+            paired: true, canCreate: true, loading: true, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertFalse(routineLoading.canCreate)
+        XCTAssertFalse(routineLoading.canReload)
+        let routineUnpaired = LAATodayRoutineView.macCommands(
+            paired: false, canCreate: true, loading: false, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertFalse(routineUnpaired.canCreate)
+        XCTAssertFalse(routineUnpaired.canReload)
 
         let goalsReady = LAATodayGoalsView.macCommands(
             paired: true, canCreate: true, loading: false, modalPresented: false, create: {}, reload: {}
