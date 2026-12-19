@@ -93,8 +93,8 @@ const designExample = (profiles) => JSON.stringify({
 }, null, 1);
 
 function buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }) {
-  if (profiles.length === 1 && defaultProfile === 'pi-deepinfra-deepseek-flash-high' && profiles[0] === defaultProfile)
-    return `- "profile" is one of: ${defaultProfile}. Default ${defaultProfile}. Use only Workspace direct DS1214 High. Leave delegation entirely to each parent. Verify results with deterministic commands.`;
+  if (profiles.length === 1 && defaultProfile === 'pi-gpt-6.3-astra-high' && profiles[0] === defaultProfile)
+    return `- "profile" is one of: ${defaultProfile}. Default ${defaultProfile}. Use an Astra High parent. DS1214 is for attached public workers only. Require evidence of the actual outcome, not just file presence.`;
   const simpleSeat = profiles.includes('hydrogen-high') ? 'hydrogen-high' : (profiles.includes('hydrogen-medium') ? 'hydrogen-medium' : defaultProfile);
   if (profiles.includes('pi-gpt-6.3-astra-high')) {
     const studio = profiles.includes('pi-gpt-6.3-astra-max')
@@ -251,9 +251,7 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
     '',
     'SEAT & DISPATCH POLICY (enforced by laa-quota-gate)',
     '- Work directly when you can; spawn subagents only when independent context, capability, or selective review justifies the split.',
-    pkg.profile === 'pi-deepinfra-deepseek-flash-high'
-      ? '- Stay on Workspace direct DS1214 High. Use only attached public text workers on the same route. No raw secrets. Verify results with deterministic commands.'
-      : claudeMaxActive
+    claudeMaxActive
       ? '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (enforce Rule G and active concurrency caps; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.'
       : '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (standing Antigravity / allowed pool seats only; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.',
     claudeMaxActive && typeof pkg.profile === 'string' && pkg.profile.startsWith('mythos-') ? '- CVP boundary (manual advisory seat): content is retained and monitored (no secrets, personal/private data or out-of-scope Brain); quota closed = stop and report without switching model; pixels come from Studio/Astrantia routes and the real export is inspected.' : null,

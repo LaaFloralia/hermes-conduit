@@ -174,12 +174,17 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
   const direct = 'pi-deepinfra-deepseek-flash-high';
-  // req_521cef655654: Astra High advises; DS1214 remains the flow package worker/verifier route.
+  const parent = 'pi-gpt-6.3-astra-high';
+  // Automatic implementation packages are parents, not attached workers.
   assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-high');
   assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-high' }), null);
-  assert.deepEqual(cfg.implementation.allowedProfiles, [direct]);
+  assert.deepEqual(cfg.problems, []);
+  assert.deepEqual(cfg.implementation.allowedProfiles, [parent]);
+  assert.equal(cfg.implementation.defaultProfile, parent);
   assert.equal(cfg.verifier.route, direct);
-  assert.equal(routePackageProfile({ profile: 'neon-high' }, cfg.implementation).profile, direct);
+  for (const profile of ['neon-high', direct, parent]) {
+    assert.equal(routePackageProfile({ profile }, cfg.implementation).profile, parent);
+  }
   // DeepInfra DS1214 (pi-deepinfra) added as active manual non-confidential Session/Chat pick;
   // Refuseless DS1214 Abliterated stays uncensored manual pick; standard DS1214 / Free / retired Ember Free stay excluded.
   const allowedManualGoSession = new Set([
@@ -241,6 +246,8 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   const adv = advisorTask({ flow, config: cfg });
   const ruleLine = adv.prompt.split('\n').find((line) => line.startsWith('- "profile" is one of:'));
   assert.ok(ruleLine.includes(cfg.implementation.allowedProfiles.join(', ')));
+  assert.match(ruleLine, /Astra High parent/);
+  assert.doesNotMatch(ruleLine, /default to Neon/i);
   assert.ok(!/\b(?:agy-)?opus-(?:low|medium|high|xhigh|max)\b/.test(ruleLine));
   assert.ok(!ruleLine.includes('mythos-high'));
 

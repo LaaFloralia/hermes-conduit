@@ -118,6 +118,9 @@ test('config: retired/R1/R2 routes and unexplained switches are refused; a broke
     assert.throws(() => validateFlowConfig(raw({ implementation: { defaultProfile: profile, allowedProfiles: [profile] } }), { apiOverride: false }), /allowedProfiles_invalid/);
     assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile, enabled: true }] }), { apiOverride: false }), /advisorProfile_invalid/);
   }
+  for (const profile of ['pi-deepinfra-deepseek-flash-high', 'pi-deepseek-flash-high', 'pi-muse-ember-1.1-free-high']) {
+    assert.throws(() => validateFlowConfig(raw({ implementation: { defaultProfile: 'pi-gpt-6.3-astra-high', allowedProfiles: ['pi-gpt-6.3-astra-high', profile] } }), { apiOverride: false }), /allowedProfiles_invalid/);
+  }
   assert.throws(() => validateFlowConfig(raw({ verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'deepseek-flash-high' } }), { apiOverride: false }), /verifier_fallbackRoute_invalid/);
   assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'neon-high', enabled: false }] }), { apiOverride: false }), /neon-high_reason_required/);
   assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile: 'neon-high', enabled: false, reason: 'x' }] }), { apiOverride: false }), /none_enabled/);

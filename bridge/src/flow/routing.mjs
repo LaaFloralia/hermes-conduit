@@ -57,8 +57,8 @@ export function isLightPackage(pkg) {
 export function routePackageProfile(pkg, { request = {}, size = null, allowedProfiles = null, apiOverride = false, synthesized = false, claudeMax, modelsFile } = {}) {
   const from = pkg?.profile;
   const keep = { profile: from, rule: null, from };
-  if (allowedProfiles?.length === 1 && allowedProfiles[0] === 'pi-deepinfra-deepseek-flash-high')
-    return from === allowedProfiles[0] ? keep : { profile: allowedProfiles[0], rule: 'workspace_ds1214', from };
+  if (allowedProfiles?.length === 1 && allowedProfiles[0] === 'pi-gpt-6.3-astra-high')
+    return from === allowedProfiles[0] ? keep : { profile: allowedProfiles[0], rule: 'astra_parent', from };
   if (typeof from !== 'string' || !from) return keep;
   const claudeMaxActive = typeof claudeMax === 'boolean'
     ? claudeMax

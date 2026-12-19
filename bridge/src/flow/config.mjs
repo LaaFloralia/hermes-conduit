@@ -97,7 +97,10 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
   const impl = raw.implementation ?? {};
   if (Object.keys(impl).some((key) => !['allowedProfiles', 'defaultProfile', 'comment'].includes(key))) throw new Error('unknown_implementation_key');
   const rawAllowed = Array.isArray(impl.allowedProfiles) ? impl.allowedProfiles : [];
-  if (!rawAllowed.length || !rawAllowed.every(usable)) throw new Error('implementation_allowedProfiles_invalid');
+  // Implementation packages create Work parents, not attached text workers.
+  if (!rawAllowed.length || !rawAllowed.every(p => usable(p) && !/deepinfra|deepseek|ember/i.test(p))) {
+    throw new Error('implementation_allowedProfiles_invalid');
+  }
   if (!rawAllowed.includes(impl.defaultProfile)) throw new Error('implementation_defaultProfile_invalid');
   const filteredAllowed = claudeMaxActive ? rawAllowed : rawAllowed.filter((p) => !isClaudeSubscriptionProfile(p));
   if (!filteredAllowed.length) throw new Error('implementation_allowedProfiles_invalid');
