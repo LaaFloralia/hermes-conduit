@@ -194,3 +194,21 @@ test('evaluateVerificationStages scopes stage2 Surface-Truth to the package whil
   assert.equal(releaseStages.stages.stage2.ok, false);
   assert.equal(releaseStages.stages.stage2.reason, 'surface_truth_ios_unverified');
 });
+
+
+test('package-label governance references do not demand sibling iOS/Mac delivery proof while direct delivery still does', () => {
+  const governanceDetails = 'flw_5826f624ba5cの停止中wp2（ses_9a858d3c4e27b92a）を承認・前進させ、wp3（a3–a5 UI/Bridge）とwp8（a12 iOS TestFlight・Mac配信）を開始可能にする。bridge/src/flow/surface-truth.mjsのパッケージ単位スコープ判定を修正し、models.json employees.voice（pi-muse-ember-1.1-go-high）のtool strippingとvoice_bench.py:137のdriftを解消する。検証条件: フロー状態wp2=done/wp3=ready、surface-truth単体テスト通過、音声設定でtool利用可能な通話モデル確認。';
+  assert.deepEqual(extractRequiredSurfaces({ originalTexts: [governanceDetails] }), []);
+  const governanceEval = evaluateSurfaceTruth({
+    originalTexts: [governanceDetails],
+    evidenceTexts: ['commits pushed to origin/master; 118 flow/surface tests passed; voice_chat uses DeepSeek-V4.1-Flash-1214 medium with tools'],
+  });
+  assert.equal(governanceEval.ok, true);
+  assert.deepEqual(governanceEval.required, []);
+
+  const direct = extractRequiredSurfaces({ originalTexts: ['iPhone TestFlightへ配信してMac版も導入して'] });
+  assert.deepEqual(direct.map((s) => s.surface).sort(), ['ios_testflight', 'mac_app']);
+
+  const mixed = extractRequiredSurfaces({ originalTexts: ['wp8（a12 iOS TestFlight・Mac配信）を開始可能にし、iPhone TestFlightへ配信して'] });
+  assert.deepEqual(mixed.map((s) => s.surface), ['ios_testflight']);
+});

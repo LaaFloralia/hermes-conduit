@@ -234,6 +234,12 @@ function stripFilesystemPaths(text) {
 const SURFACE_TRUTH_META_ID_RE = /\b(?:surface-truth(?:\.mjs)?|surface_truth_[a-z_]+|(?:HP_SITE|HP_ROOT_INTENT|EXPLICIT_SUBROUTE|WEB_VISUAL|IOS_TESTFLIGHT|MAC_APP|DRIVE_VIDEO|VIDEO_REFERENCE_ONLY)_RE|extractRequestedSurfaces|evaluateSurfaceTruth)\b/i;
 const SURFACE_TRUTH_META_VERB_RE = /誤判定|誤検知|誤付与|誤ブロック|厳格化|捕捉|一致|要求しない|回帰テスト|単体テスト|既存テスト|テストケース|false[- ]?positive|regression\s+test|unit\s+test|matcher|regex|\bmatch(?:es|ing)?\b|\btighten(?:ed|ing)?\b/iu;
 const SURFACE_TRUTH_FOLLOWUP_TEST_SPEC_RE = /(?:捕捉(?:維持)?|誤検知|誤判定|誤付与|誤ブロック).{0,24}(?:回帰テスト|単体テスト|テスト|確認|維持|する|しない)|(?:回帰テスト|単体テスト|テストケース)を(?:追加|実装|作成)/iu;
+// Package-label and flow-governance references (e.g. "wp8（a12 iOS TestFlight・Mac配信）を開始可能にする")
+// describe sibling package scope/startability rather than requesting this session to deliver that surface.
+// Direct delivery imperatives in the same sentence are always preserved.
+const PACKAGE_REFERENCE_LABEL_RE = /\bwp\d+\s*[（(][^）)\n]{0,160}[）)]/giu;
+const PACKAGE_GOVERNANCE_VERB_RE = /開始可能|着手可能|着手できる|開始できる|前進|承認|\b(?:ready|startable|unblock)\b/iu;
+const PACKAGE_SURFACE_GOVERNANCE_CLAUSE_RE = /\bwp\d+[^\n。]{0,120}?(?:iOS|iPhone|TestFlight|テストフライト|Mac配信|Mac版|Mac\s*mini)[^\n。]{0,60}?(?:開始可能|着手可能|着手できる|開始できる|前進|承認|\b(?:ready|startable|unblock)\b)/giu;
 const DIRECT_SURFACE_DELIVERY_IMPERATIVE_RE = /(?:配信|リリース|導入|配置|アップロード|納品|公開|デプロイ|差し替え|刷新)(?:して|する|を行う|まで完了|まで検証|まで完結)|\b(?:deliver|release|deploy|ship|publish|upload)\s+(?:(?:the|new|latest)\s+)?(?:app|build|hortensia|campanula|triteleia|gazania|astrantia|console|hp|video|mp4)\b|\b(?:deliver|release|deploy|ship|publish|upload)\s+(?:to|on)\s+(?:testflight|mac|production|drive)\b/iu;
 
 // Package-scoped responsibility patterns: a multi-package flow/requirement can request
@@ -268,7 +274,7 @@ function packageScopeTexts(pkg) {
 }
 
 function combinedScopeText(texts) {
-  return stripFilesystemPaths(stripSurfaceTruthMetaSpecSentences(uniqueStrings(texts.map(stripQuotedReplyBlock)).join('\n')));
+  return stripFilesystemPaths(stripPackageReferenceSurfaceMentions(stripSurfaceTruthMetaSpecSentences(uniqueStrings(texts.map(stripQuotedReplyBlock)).join('\n'))));
 }
 
 function packageOwnsSurface(surface, combined) {
@@ -309,6 +315,21 @@ export function extractRequiredSurfaces({ originalTexts = [], requirement = null
   return full.filter((surface) => packageOwnsSurface(surface, combined));
 }
 
+function stripPackageReferenceSurfaceMentions(text) {
+  const raw = String(text ?? '');
+  if (!/\bwp\d+/i.test(raw)) return raw;
+  return raw
+    .split(/(?<=[。！？\n])|(?<=\.)(?=\s+[A-Z(（\d])/)
+    .map((seg) => {
+      if (!/\bwp\d+/i.test(seg)) return seg;
+      let out = seg.replace(PACKAGE_REFERENCE_LABEL_RE, ' ');
+      if (DIRECT_SURFACE_DELIVERY_IMPERATIVE_RE.test(seg)) return out;
+      if (PACKAGE_GOVERNANCE_VERB_RE.test(seg)) out = out.replace(PACKAGE_SURFACE_GOVERNANCE_CLAUSE_RE, ' ');
+      return out;
+    })
+    .join('');
+}
+
 function stripSurfaceTruthMetaSpecSentences(text) {
   const raw = String(text ?? '');
   const hasMetaId = SURFACE_TRUTH_META_ID_RE.test(raw);
@@ -326,7 +347,7 @@ function stripSurfaceTruthMetaSpecSentences(text) {
 
 export function extractRequestedSurfaces(originalTexts = []) {
   const cleaned = uniqueStrings((Array.isArray(originalTexts) ? originalTexts : [originalTexts]).map(stripQuotedReplyBlock));
-  const combined = stripFilesystemPaths(stripSurfaceTruthMetaSpecSentences(cleaned.join('\n')));
+  const combined = stripFilesystemPaths(stripPackageReferenceSurfaceMentions(stripSurfaceTruthMetaSpecSentences(cleaned.join('\n'))));
   if (!combined) return [];
 
   const surfaces = [];
