@@ -459,6 +459,16 @@ struct LAAWorkSessionsSection: View {
     }
 
     @MainActor private func openLinkedSession(generation: UInt64) async {
+        if linkRequest.sessionsListLink {
+            // Pop an existing detail only for this tap, never on a later tab restore.
+            guard !Task.isCancelled, generation == linkRequest.generation,
+                  linkRequest.claim("work.phone.sessions") != nil else { return }
+            opened = nil
+            linkedSessionID = nil
+            projectHome = nil
+            showArchived = false
+            return
+        }
         let result = await linkRequest.resolvePhoneSessionLink(generation: generation) { target in
             if let known = sessions.first(where: { $0.delegateSessionId == target }) { return known.id }
             let rows: [LAAWorkSession] = try await LAAWorkPaging.all(bridge, "/v1/sessions", query: [URLQueryItem(name: "scope", value: "all")])

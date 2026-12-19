@@ -213,6 +213,10 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         XCTAssertNil(route.sessionTarget)
         XCTAssertEqual(route.claim("work.hub"), LAAEmployeeWidgetEntry.sessionsURL)
         XCTAssertNil(route.claim("work.hub"))
+        XCTAssertNotNil(route.claim("work.phone.sessions"))
+        XCTAssertNil(route.claim("work.phone.sessions"))
+        XCTAssertTrue(route.open(LAAEmployeeWidgetEntry.sessionsURL))
+        XCTAssertNotNil(route.claim("work.phone.sessions"))
         let alternate = LAAEmployeeWidgetEntry.make(employee: .cro, snapshot: snapshot, date: entry.date)
         for (size, type, style) in [(Self.proMaxMedium, DynamicTypeSize.large, UIUserInterfaceStyle.light),
                                     (Self.compactMedium, .accessibility3, .dark)] {
