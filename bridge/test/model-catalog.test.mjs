@@ -52,20 +52,36 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
   assert.equal(rec.entrances.sessionNew.eligibleCount, 15);
   assert.equal(rec.entrances.sessionSwitch.eligibleCount, 15);
-  assert.equal(rec.entrances.chatRegular.eligibleCount, 12);
+  assert.equal(rec.entrances.chatRegular.eligibleCount, 13);
   assert.equal(rec.entrances.chatUncensored.eligibleCount, 3);
-  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 12);
-  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 12);
-  assert.equal(rec.summary.supersededChatEntries, 2);
+  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 13);
+  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 13);
+  assert.equal(rec.summary.supersededChatEntries, 1);
   assert.ok(rec.summary.localSpeechRetained.includes('haas-ja-v1.0'));
   assert.equal(table.pools.local.status, 'active');
 
   // Every pi-gemini-api row is superseded in Chat by pi-google (non-metered route priority).
   const supersededIds = opts.catalog.entries.filter((e) => e.supersededBy).map((e) => [e.id, e.supersededBy]);
   assert.deepEqual(supersededIds.sort(), [
-    ['pi-gemini-api:gemini-4-hydrogen', 'pi-google:gemini-4-hydrogen'],
     ['pi-gemini-api:gemini-4-neon', 'pi-google:gemini-4-neon'],
   ]);
+
+  // 2026-12-19 owner directive: GPT-6.2 Astra API (explicit manual, metered) and Gemini Helium on
+  // Antigravity (wire id gemini-helium, verified with `agy models`) are selectable in Session and Chat.
+  const astraApi = opts.catalog.entries.find((e) => e.id === 'pi-openai-api:gpt-6.2-astra');
+  assert.ok(astraApi);
+  assert.deepEqual([astraApi.manual, astraApi.metered, astraApi.chatProvider, astraApi.restrictions.workParent],
+    [true, true, 'openai-api', 'manual']);
+  assert.ok(astraApi.profiles.includes('gpt-6.2-astra-api-high'));
+  const helium = opts.catalog.entries.find((e) => e.id === 'antigravity:gemini-helium');
+  assert.ok(helium);
+  assert.equal(helium.chatProvider, 'laa-agy');
+  assert.ok(helium.profiles.includes('helium-high'));
+  assert.ok(!opts.catalog.entries.some((e) => e.modelId === 'gemini-4-helium'));
+  for (const id of [astraApi.id, helium.id]) {
+    assert.ok(rec.entrances.sessionNew.eligibleIds.includes(id), id);
+    assert.ok(rec.entrances.chatRegular.eligibleIds.includes(id), id);
+  }
 
   // Refuseless DS1214 Abliterated is marked metered in catalog and isolated in Chat to laa-monet-uncensored.
   const ref = opts.catalog.entries.find((e) => e.id === 'pi-refuseless:deepseek-v4.1-flash-abliterated');
