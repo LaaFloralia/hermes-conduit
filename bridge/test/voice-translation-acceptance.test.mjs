@@ -82,13 +82,13 @@ test('transcribe accepts Gemini Transcribe 1 and Live 1 while /v1/voice/translat
   assert.equal(translateRes.status, 404);
 
   const nonSilentPcm = Buffer.alloc(640, 0x2a).toString('base64');
-  for (const model of ['gemini-transcribe-1', 'gemini-transcribe-live-1', 'haas-ja-v1.0-q8_0']) {
+  for (const model of ['gemini-transcribe-1', 'gemini-transcribe-live-1', 'haas-ja-v1.0-q8_0', 'haas-ja-v1.5-q8_0']) {
     const res = await api.request('/v1/voice/transcribe', {
       method: 'POST',
       token,
       body: { pcm16: nonSilentPcm, sampleRate: 16000, language: 'ja', model },
     });
     assert.equal(res.status, 200, `transcribe should accept ${model}`);
-    assert.equal(res.body.data.model, model);
+    assert.equal(res.body.data.model, model === 'haas-ja-v1.0-q8_0' ? 'haas-ja-v1.5-q8_0' : model);
   }
 });

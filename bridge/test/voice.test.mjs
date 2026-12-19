@@ -224,7 +224,7 @@ test('text routes preserve legacy model labels for missing or malformed reply mo
   const eachRoute = [
     ['polish', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'cf-gemma-4-26b-a4b'],
     ['summarize', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'cf-gemma-4-26b-a4b'],
-    ['transcribe', { pcm16: pcm(), sampleRate: 16000 }, 'haas-ja-v1.0-q8_0'],
+    ['transcribe', { pcm16: pcm(), sampleRate: 16000 }, 'haas-ja-v1.5-q8_0'],
   ];
   for (const [kind, body, fallback] of eachRoute) {
     const path = `/v1/voice/${kind}`;
@@ -875,7 +875,7 @@ test('a transcribe request returns the recognised text and the ASR model name', 
     body: { pcm16: audio, sampleRate: 16000 },
   });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body.data, { text: 'transcribed 3200 bytes at 16000', model: 'haas-ja-v1.0-q8_0' });
+  assert.deepEqual(res.body.data, { text: 'transcribed 3200 bytes at 16000', model: 'haas-ja-v1.5-q8_0' });
   assert.deepEqual(api.store.read().idempotency, {}, 'the audio never reaches the ledger');
 });
 
@@ -887,7 +887,7 @@ test('silence is a successful result with empty text', async (t) => {
     body: { pcm16: pcm(3200, 0), sampleRate: 16000, language: 'ja' },
   });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body.data, { text: '', model: 'haas-ja-v1.0-q8_0' });
+  assert.deepEqual(res.body.data, { text: '', model: 'haas-ja-v1.5-q8_0' });
 });
 
 test('the two voice scopes do not imply each other', async (t) => {
@@ -1361,8 +1361,8 @@ test('transcribe migrates retired LFM3 and Whisper ids to Haas while rejecting u
       method: 'POST', token, body: { pcm16: pcm(), sampleRate: 16000, model: retired },
     });
     assert.equal(res.status, 200, retired);
-    assert.equal(seen.model, 'haas-ja-v1.0-q8_0');
-    assert.equal(res.body.data.model, 'haas-ja-v1.0-q8_0');
+    assert.equal(seen.model, 'haas-ja-v1.5-q8_0');
+    assert.equal(res.body.data.model, 'haas-ja-v1.5-q8_0');
   }
   for (const unknown of ['whisper', 'deepseek-v4.1-flash', 'gemini-transcribe-live-1-preview']) {
     const res = await api.request('/v1/voice/transcribe', {

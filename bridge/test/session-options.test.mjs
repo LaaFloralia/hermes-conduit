@@ -522,9 +522,9 @@ test('only GPT-6.3 Astra via Pi is active for Session and Chat', async () => {
   );
   // GPT-6.2 Astra is offered only on the explicit manual OpenAI API route (2026-12-19 owner directive).
   assert.ok(!options.models.some((m) => m.provider === 'codex' || m.model === 'gpt-6-luna'
-    || (m.model === 'gpt-6.2-astra' && m.provider !== 'pi-openai-api')));
-  const astraApi = options.models.find((m) => m.provider === 'pi-openai-api' && m.model === 'gpt-6.2-astra');
-  assert.deepEqual([astraApi?.manual, astraApi?.metered, astraApi?.profiles], [true, true, ['gpt-6.2-astra-api-high']]);
+    || m.model === 'gpt-6.2-astra'));
+  const astraApi = options.models.find((m) => m.provider === 'pi-openai-api' && m.model === 'gpt-6.3-astra');
+  assert.deepEqual([astraApi?.manual, astraApi?.metered, astraApi?.profiles], [true, true, ['gpt-6.3-astra-api-high']]);
   const chatPiGpt = options.chat.models.filter((m) => m.provider === 'pi');
   const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
   for (const row of [piGptModels[0], chatPiGpt[0]]) {

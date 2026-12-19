@@ -29,7 +29,7 @@ const STANDARD_TIDY_MODEL = 'gemini-3.5-flash-lite';
 const ZDR_TIDY_MODEL = 'cf-gemma-4-26b-a4b';
 const TIDY_MODELS = new Set([STANDARD_TIDY_MODEL, ZDR_TIDY_MODEL]);
 const SUMMARY_MAX_CHARS = 2000;
-const TRANSCRIBE_MODEL = 'haas-ja-v1.0-q8_0';
+const TRANSCRIBE_MODEL = 'haas-ja-v1.5-q8_0';
 const COLAB_SUMMARY_MODEL = 'colab-gemma-4-26b-a4b';
 const RETIRED_POLISH_MODELS = new Set([
   'gemini-4-hydrogen',
@@ -59,7 +59,7 @@ const LONG_AUDIO_TRANSCRIBE_MODELS = new Set([
   CLOUDFLARE_WHISPER_MODEL,
 ]);
 const TRANSCRIBE_MODELS = new Set([
-  'haas-ja-v1.0-q8_0', 'gemini-4-hydrogen',
+  TRANSCRIBE_MODEL, 'haas-ja-v1.0-q8_0', 'gemini-4-hydrogen',
   ...LONG_AUDIO_TRANSCRIBE_MODELS,
   'mac-haas-local', 'mac-haas',
 ]);
@@ -159,7 +159,7 @@ function validateTranscribe(payload) {
   if (bytes.length % 2 !== 0) {
     throw badRequest('audio_invalid', 'pcm16 must be a whole number of 16-bit samples');
   }
-  const model = RETIRED_TRANSCRIBE_MODELS.has(payload.model) ? 'haas-ja-v1.0-q8_0' : payload.model;
+  const model = RETIRED_TRANSCRIBE_MODELS.has(payload.model) ? TRANSCRIBE_MODEL : payload.model;
   if (model !== undefined && (typeof model !== 'string' || !TRANSCRIBE_MODELS.has(model))) {
     throw badRequest('payload_invalid', 'model is not supported');
   }
