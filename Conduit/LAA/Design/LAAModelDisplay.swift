@@ -3,7 +3,11 @@ import Foundation
 
 /// Rendering only: the actual model/provider identifiers stay unchanged.
 enum LAAModelDisplay {
+    // The owner's Session catalog label. AGY exposes only the Neon orchestrator wire ID.
+    static let neonOrchestrator = "Orchestrator（Neon＋Helium）"
+
     static func name(_ identifier: String, label: String? = nil) -> String {
+        if identifier.lowercased() == "gemini-pro-orchestrator-neon" { return neonOrchestrator }
         if let label, !label.isEmpty, label != identifier, isDisplayLabel(label),
            !["gpt-", "deepseek-", "minimax-", "claude-", "opus-", "sonnet-", "haiku-", "fable-", "mythos-", "gemini-"].contains(where: { label.lowercased().hasPrefix($0) }) { return label }
         var model = identifier
@@ -17,7 +21,7 @@ enum LAAModelDisplay {
         }
         let lower = model.lowercased()
         if lower == "gemini-pro-orchestrator-neon" {
-            return "Orchestrator（Neon＋Hydrogen）"
+            return neonOrchestrator
         }
         if lower == "qwen3.5-abliterated:9b" || lower == "local-qwen3.5-9b-abliterated" {
             return "Qwen 3.5 9B Abliterated"

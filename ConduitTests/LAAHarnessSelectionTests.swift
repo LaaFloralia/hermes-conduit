@@ -119,8 +119,14 @@ final class LAAHarnessSelectionTests: XCTestCase {
         XCTAssertEqual(LAAModelFace.face(model: #"["refuseless","deepseek-v4.1-flash-abliterated-fast"]"#, provider: "dsh-refuseless"), .deepSeek)
         XCTAssertEqual(LAAModelCapsule.readableName("swe-2-1-medium"), "SWE-2.1")
         XCTAssertEqual(LAAModelCapsule.readableName("swe-2"), "SWE-2")
-        XCTAssertEqual(LAAModelCapsule.readableName("gemini-pro-orchestrator-neon"), "Orchestrator（Neon＋Hydrogen）")
-        XCTAssertEqual(LAAModelDisplay.name("gemini-pro-orchestrator-neon"), "Orchestrator（Neon＋Hydrogen）")
+        XCTAssertEqual(LAAModelCapsule.readableName("gemini-pro-orchestrator-neon"), "Orchestrator（Neon＋Helium）")
+        XCTAssertEqual(LAAModelDisplay.name("gemini-pro-orchestrator-neon", label: "Old label"), "Orchestrator（Neon＋Helium）")
+        for provider in ["openai-api", "pi-openai-api"] {
+            XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(model: "gpt-6.2-astra", provider: provider))
+            XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: "gpt-6.3-astra", provider: provider))
+        }
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("gemini-4-hydrogen"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("gemini-helium"))
         XCTAssertEqual(LAAModelCapsule.readableName("deepseek-v4.1-flash-abliterated-fast"), "DeepSeek V4.1 Flash Abliterated")
         XCTAssertEqual(LAAModelDisplay.name("swe-2-1-medium"), "SWE-2.1")
         XCTAssertTrue(LAAHarness.metered(workProvider: "claude-api"))
@@ -261,7 +267,7 @@ final class LAAHarnessSelectionTests: XCTestCase {
           {"id":"opus-medium","label":"Claude Opus 5.5","provider":"claude","model":"claude-opus-5-5","effort":"medium","fast":true,"billing":"Claude 定額"},
           {"id":"sonnet-medium","label":"Claude Sonnet 5.5","provider":"claude","model":"claude-sonnet-5-5","effort":"medium","fast":false,"billing":"Claude 定額"},
           {"id":"neon-high","label":"Gemini 4 Neon","provider":"antigravity","model":"gemini-4-neon","effort":"high","fast":false,"billing":"Pro優先 → Ultra · 開始時固定"},
-          {"id":"neon-orchestrator","label":"Orchestrator（Neon＋Hydrogen）","provider":"antigravity","model":"gemini-pro-orchestrator-neon","effort":"high","fast":false,"billing":"Pro優先 → Ultra · 開始時固定"},
+          {"id":"neon-orchestrator","label":"Orchestrator（Neon＋Helium）","provider":"antigravity","model":"gemini-pro-orchestrator-neon","effort":"high","fast":false,"billing":"Pro優先 → Ultra · 開始時固定"},
           {"id":"pi-api-neon-high","label":"Gemini 4 Neon","provider":"pi-gemini-api","model":"gemini-4-neon","effort":"high","fast":false,"metered":true,"manual":true,"billing":"Gemini API（月上限¥15,000）"},
           {"id":"pi-api-opus-medium","label":"Claude Opus 5.5","provider":"pi-claude-api","model":"claude-opus-5-5","effort":"medium","fast":false,"metered":true,"manual":true,"billing":"Claude APIクレジット（12-13期限）"},
           {"id":"deepseek-flash-high","label":"DeepSeek V4.1 Flash","provider":"dsh","model":"[\"opencode-go\",\"deepseek-v4.1-flash\"]","effort":"high","fast":false,"metered":false,"manual":true,"billing":"OpenCode Go 定額 · DSH Worker"},

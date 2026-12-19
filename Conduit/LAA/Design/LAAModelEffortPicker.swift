@@ -423,7 +423,7 @@ struct LAAModelCapsule: View {
             return parsed
         }
         if lower == "gemini-pro-orchestrator-neon" {
-            return "Orchestrator（Neon＋Hydrogen）"
+            return LAAModelDisplay.neonOrchestrator
         }
         // "gemini-4-neon" → "Gemini 4 Neon"; an effort suffix ("-high") is the effort's, not the name's.
         if let parsed = parseGeminiWireID(lower) {
@@ -815,6 +815,10 @@ enum LAAModelFilter {
             || (key == "4b" && lower.contains("qwen3")) {
             return true
         }
+        // Stale options and cached provider inventories are not grants to select retired routes.
+        if key == "gpt-6-2-astra" && (["pi-openai-api", "openai-api", "hermes-openai-api", "gpt-api"].contains(cleanProvider)
+            || lower.hasPrefix("openai-api:")) { return true }
+        if key == "gemini-4-hydrogen" || key.hasPrefix("gemini-4-hydrogen-") { return true }
         // All Kimi cloud models stay hidden by policy.
         if key.contains("kimi") { return true }
         // 2026-12-15: DS1214 Abliterated restored on Refuseless API (`pi-refuseless`).
@@ -832,8 +836,10 @@ enum LAAModelFilter {
         return false
     }
 
-    /// Normalized keys of the retired Colab Open-LLM rows (2026-12-07).
+    /// History retains its labels and restrictions, even for retired models.
     static let retiredColabModelKeys: Set<String> = [
+        "laa-colab-open-llm-qwen4", "laa-colab-open-llm-qwen4-huihui", "laa-colab-open-llm-qwen4-ja",
+        "colab-qwen4-35b-a3b", "colab-qwen4-35b-a3b-abliterated", "colab-qwen4-35b-a3b-ja-fixed",
         "laa-colab-open-llm-qwen36", "colab-qwen3-6-35b-a3b", "colab-qwen3.6-35b-a3b",
         "laa-colab-open-llm-heavy", "colab-qwen3-5-122b-a10b", "colab-qwen3.5-122b-a10b",
     ]

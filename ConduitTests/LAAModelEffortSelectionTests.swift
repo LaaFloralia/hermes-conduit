@@ -163,11 +163,11 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         let catalog = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-mythos-5-2",
                        "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-astra",
                        #"["opencode-go","deepseek-v4.1-flash"]"#, #"["laa-dsh","deepseek-v4-1-flash-1017-uncensored"]"#,
-                       "anthropic:claude-opus-5-5", "openai-api:gpt-6.2-sol", "gemini-4-neon", "gemini-4-hydrogen", "dots"]
+                       "anthropic:claude-opus-5-5", "openai-api:gpt-6.2-sol", "gemini-4-neon", "gemini-helium", "dots"]
         let lineup = LAAChatModelAllowList(keys: Set(catalog.map(LAAChatModelAllowList.key)))
         let rows: [(String, [String])] = [
             ("openai-codex", ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6.1-sol-900k", "gpt-6-astra", "gpt-6-astra-900k", "gpt-6-sol", "gpt-6-sol-900k", "gpt-6-luna", "gpt-6-luna-900k", "gpt-5.6-sol", "gpt-5.6-sol-900k", "gpt-5.6-terra", "gpt-5.6-terra-900k", "gpt-5.6-luna", "gpt-5.6-luna-900k"]),
-            ("laa-agy", ["gemini-4-neon", "gemini-4-hydrogen"]),
+            ("laa-agy", ["gemini-4-neon", "gemini-helium"]),
             ("laa-dsh", ["deepseek-v4.1-flash", "deepseek-v4-1-flash-1017-uncensored"]),
             ("claude-subscription-directsdk-experimental", ["claude-sonnet-5-5[1m]", "claude-sonnet-5[1m]", "claude-haiku-5-5[1m]", "claude-haiku-4-5-20251001", "claude-opus-5-5[1m]", "claude-opus-5[1m]", "claude-opus-4-8[1m]", "claude-fable-5-1[1m]", "claude-fable-5-2"]),
             ("gpt-api", ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-astra"]),
@@ -182,9 +182,10 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(byProvider["openai-codex"], ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"])
         XCTAssertEqual(byProvider["claude-subscription-directsdk-experimental"],
                        ["claude-mythos-5-2", "claude-sonnet-5-5[1m]", "claude-haiku-5-5[1m]", "claude-opus-5-5[1m]"])
-        XCTAssertEqual(byProvider["gpt-api"]?.count, 4)
+        XCTAssertEqual(byProvider["gpt-api"]?.count, 3)
+        XCTAssertFalse(byProvider["gpt-api"]?.contains("gpt-6.2-astra") == true)
         XCTAssertEqual(byProvider["claude-api"]?.count, 4)
-        XCTAssertEqual(byProvider["laa-agy"], ["gemini-4-neon", "gemini-4-hydrogen"])
+        XCTAssertEqual(byProvider["laa-agy"], ["gemini-4-neon", "gemini-helium"])
         XCTAssertFalse(shown.contains { $0.model.contains("fable") || $0.model.contains("900k") || $0.model.hasPrefix("gpt-5") })
     }
 
@@ -358,18 +359,18 @@ final class LAAModelEffortSelectionTests: XCTestCase {
     }
 
     /// Gemini (Google AI Pro via Antigravity) and the GPT API in Work's menu
-    /// (2026-11-23), under their own headings, Neon and Hydrogen by name.
+    /// (2026-11-23), under their own headings, Neon and Helium by name.
     func testWorkOffersGeminiAndTheGPTAPIUnderTheirRoutes() {
         let options = LAAWorkSessionOptions(profiles: [
             profile("opus-high", "claude", "claude-opus-5-5", "Claude Opus 5.5", "high"),
             profile("neon-high", "antigravity", "gemini-4-neon", "Gemini 4 Neon", "high"),
             profile("neon-low", "antigravity", "gemini-4-neon", "Gemini 4 Neon", "low"),
-            profile("hydrogen-xhigh", "antigravity", "gemini-4-hydrogen", "Gemini 4 Hydrogen", "xhigh"),
+            profile("helium-xhigh", "antigravity", "gemini-helium", "Gemini Helium", "xhigh"),
             profile("gpt-api-high", "hermes-openai-api", "openai-api:gpt-5.5", "GPT-5.5（API）", "high"),
             profile("opus-api-high", "hermes-claude-api", "anthropic:claude-opus-5-5", "Claude Opus 5.5（API）", "high"),
         ], defaultProfile: "opus-high", defaultMode: "bypass")
         let models = LAAWorkModelSelection.models(options)
-        XCTAssertEqual(models.map(\.label), ["Opus 5.5", "Gemini 4 Neon", "Gemini 4 Hydrogen", "GPT-5.5（API）", "Opus 5.5（API）"])
+        XCTAssertEqual(models.map(\.label), ["Opus 5.5", "Gemini 4 Neon", "Gemini Helium", "GPT-5.5（API）", "Opus 5.5（API）"])
         XCTAssertEqual(models[1].efforts, ["low", "high"])
         XCTAssertEqual(LAAWorkModelSelection.providers(models).map(\.name), ["Claude", "Gemini", "GPT API", "Claude API"])
         XCTAssertEqual(LAAModelFace.face(model: "gemini-4-hydrogen", provider: "antigravity"), .gemini)
@@ -388,7 +389,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         let providers = [
             ProviderInfo(name: "laa-agy", models: [
                 ModelInfo(id: "gemini-4-neon", label: nil, reasoningCapable: true),
-                ModelInfo(id: "gemini-4-hydrogen", label: nil, reasoningCapable: true)], displayName: "laa-agy"),
+                ModelInfo(id: "gemini-helium", label: nil, reasoningCapable: true)], displayName: "laa-agy"),
             ProviderInfo(name: "gpt-api", models: [ModelInfo(id: "gpt-5.5", label: nil, reasoningCapable: true),
                                                    ModelInfo(id: "o3", label: nil, reasoningCapable: true)], displayName: "GPT API"),
             ProviderInfo(name: "claude-api", models: [ModelInfo(id: "claude-opus-5-5", label: nil, reasoningCapable: true)],
@@ -397,7 +398,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             ProviderInfo(name: "custom:laa-muse", models: [ModelInfo(id: "muse", label: "Muse", reasoningCapable: false)]),
         ]
         let choices = LAAChatModelCatalog.choices(providers, visibility: ModelVisibility(), runningModel: nil, runningProvider: nil)
-        XCTAssertEqual(choices.map(\.label), ["Gemini 4 Neon", "Gemini 4 Hydrogen", "GPT 5.5", "o3", "Opus 5.5"])
+        XCTAssertEqual(choices.map(\.label), ["Gemini 4 Neon", "Gemini Helium", "GPT 5.5", "o3", "Opus 5.5"])
         XCTAssertEqual(LAAChatModelCatalog.sections(choices).map(\.name), ["Gemini", "GPT API", "Claude API"])
         // The dedicated employee still sees its own model.
         let dots = LAAChatModelCatalog.choices(providers, visibility: ModelVisibility(), runningModel: "dots", runningProvider: "custom:laa-dots")
@@ -712,7 +713,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
            {"chatProvider":"laa-pi","chatModel":"claude-opus-5-5","efforts":["medium"],"billing":"Claude APIクレジット（12-13期限）","metered":true,"manual":true},
            {"chatProvider":"laa-pi","chatModel":"claude-mythos-5-2","efforts":["high","xhigh","max"],"billing":"Claude APIクレジット（12-13期限）","metered":true,"manual":true},
            {"chatProvider":"laa-pi","chatModel":"gemini-4-neon","efforts":["high"],"billing":"Gemini API（月上限解除・自動チャージOFF）","metered":true,"manual":true},
-           {"chatProvider":"laa-pi","chatModel":"gemini-4-hydrogen","efforts":["high"],"billing":"Gemini API（月上限解除・自動チャージOFF）","metered":true,"manual":true},
+           {"chatProvider":"laa-pi","chatModel":"gemini-helium","efforts":["high"],"billing":"Gemini API（月上限解除・自動チャージOFF）","metered":true,"manual":true},
            {"chatProvider":"laa-pi","chatModel":"deepseek-v4.1-flash","efforts":["high","max"],"billing":"OpenCode Go 定額 · Pi（手動・非機密専用）","manual":true,"nonConfidential":true},
            {"chatProvider":"laa-pi","chatModel":"minimax-m4","efforts":["high","xhigh","max"],"billing":"OpenCode Go 定額 · Pi（手動・非機密専用）","manual":true,"nonConfidential":true},
            {"chatProvider":"laa-pi","chatModel":"kimi-k3.1-pro-abliterated","efforts":["high"],"billing":"Refuseless 従量 · Pi（Abliterated）","metered":true,"manual":true,"uncensored":true},
@@ -720,7 +721,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
            {"chatProvider":"laa-devin","chatModel":"swe-2-1-medium","efforts":["high","xhigh","max"],"billing":"Devin Pro（12-08まで無料）","manual":true},
            {"chatProvider":"laa-agy","chatModel":"gemini-4-neon","efforts":["high","xhigh"],"billing":"Pro優先 → Ultra · 開始時固定"},
            {"chatProvider":"laa-agy","chatModel":"gemini-4-carbon","efforts":["low","medium","high"],"billing":"Pro優先 → Ultra · 開始時固定"},
-           {"chatProvider":"laa-agy","chatModel":"gemini-4-hydrogen","efforts":["low","medium","high","xhigh"],"billing":"Pro優先 → Ultra · 開始時固定"},
+           {"chatProvider":"laa-agy","chatModel":"gemini-helium","efforts":["low","medium","high","xhigh"],"billing":"Pro優先 → Ultra · 開始時固定"},
            {"chatProvider":"laa-agy","chatModel":"claude-opus-5-5","efforts":["low","medium","high"],"billing":"Pro優先 → Ultra · Claude & GPT別枠"}
          ]}}
         """#
@@ -746,12 +747,12 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         func info(_ id: String) -> ModelInfo { ModelInfo(id: id, label: nil, reasoningCapable: true) }
         let providers = [
             ProviderInfo(name: "openai-codex", models: ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"].map(info)),
-            ProviderInfo(name: "laa-agy", models: ["gemini-4-neon", "gemini-4-hydrogen", "claude-opus-5-5"].map(info)),
+            ProviderInfo(name: "laa-agy", models: ["gemini-4-neon", "gemini-helium", "claude-opus-5-5"].map(info)),
             ProviderInfo(name: "laa-devin", models: ["swe-2-1-medium"].map(info)),
             ProviderInfo(name: "laa-dsh", models: ["deepseek-v4.1-flash", "deepseek-v4-1-flash-1017-uncensored"].map(info)),
             ProviderInfo(name: "laa-pi", models: [
                 "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "kimi-k3.1-pro-abliterated",
-                "deepseek-v4.1-flash", "minimax-m4", "gemini-4-neon", "gemini-4-hydrogen",
+                "deepseek-v4.1-flash", "minimax-m4", "gemini-4-neon", "gemini-helium",
                 "claude-opus-5-5", "claude-mythos-5-2", "laa-colab-open-llm",
             ].map(info)),
             ProviderInfo(name: "claude-subscription-directsdk-experimental", models: ["claude-sonnet-5-5[1m]", "claude-opus-5-5[1m]"].map(info)),
@@ -883,7 +884,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(retired), retired)
         }
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("laa-colab-open-llm-qwen4-std"))
-        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("laa-colab-open-llm-qwen4"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("laa-colab-open-llm-qwen4"))
 
         let json = #"""
         {"profiles":[
@@ -933,17 +934,16 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             .first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?
             .items ?? []
         let sessionLocalModels = Set(sessionLocalItems.map(\.model))
-        // Mac mini Local LLM (`qwen3.5:4b` / `pi-local`) is hidden; Colab Open-LLM models stay active.
+        // Retired Qwen cannot return through legacy Work profiles.
         XCTAssertEqual(sessionLocalModels, [
             "laa-colab-open-llm",
-            "laa-colab-open-llm-qwen4",
             "laa-colab-open-llm-qwen4-std",
         ])
         let sessionLocalByModel = Dictionary(uniqueKeysWithValues: sessionLocalItems.compactMap { item in
             item.model.map { ($0, item) }
         })
         XCTAssertEqual(sessionLocalByModel["laa-colab-open-llm"]?.uncensored, true)
-        XCTAssertEqual(sessionLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored, true)
+        XCTAssertNil(sessionLocalByModel["laa-colab-open-llm-qwen4"])
         XCTAssertEqual(sessionLocalByModel["laa-colab-open-llm-qwen4-std"]?.uncensored, false)
         XCTAssertNil(sessionLocalByModel["qwen3.5:4b"])
         XCTAssertFalse(LAAModelFilter.isUncensored(
@@ -953,10 +953,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             explicit: sessionLocalByModel["laa-colab-open-llm-qwen4-std"]?.uncensored
         ))
         XCTAssertTrue(LAAModelFilter.isUncensored(
-            model: sessionLocalByModel["laa-colab-open-llm-qwen4"]?.model,
-            provider: sessionLocalByModel["laa-colab-open-llm-qwen4"]?.provider,
-            harness: sessionLocalByModel["laa-colab-open-llm-qwen4"]?.harness,
-            explicit: sessionLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored
+            model: "laa-colab-open-llm-qwen4", provider: "pi-colab-llm"
         ))
         // Pi overrides stale onHold flags on gpt-6.2-sol; OpenCode Go (minimax-m4) stays On Hold per 2026-12-18 req_3f9fd31a722d.
         XCTAssertEqual(sessionSnapshot.onHoldItems.compactMap(\.model), ["minimax-m4"])
@@ -1042,7 +1039,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             item.model.map { ($0, item) }
         })
         XCTAssertEqual(uncChatLocalByModel["laa-colab-open-llm"]?.uncensored, true)
-        XCTAssertEqual(uncChatLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored, true)
+        XCTAssertNil(uncChatLocalByModel["laa-colab-open-llm-qwen4"])
         XCTAssertEqual(uncChatLocalByModel["laa-colab-open-llm-qwen4-std"]?.uncensored, false)
         // Staff Chat's laa-pi is distinct from Work's pi; both Sol (explicit hold) and OpenCode Go MiniMax M4 fold into On Hold (2026-12-18 req_3f9fd31a722d).
         XCTAssertEqual(chatSnapshot.onHoldItems.map(\.model), ["gpt-6.2-sol", "minimax-m4"])
@@ -1087,7 +1084,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(Set(monetUncLocal.map(\.model)), ["laa-colab-open-llm"])
     }
 
-    func testQwen4JaFixedNonCommercialAndMonetUncensoredColabSelection() throws {
+    func testRetiredUncensoredQwenHistoryDoesNotRestoreSelection() throws {
         XCTAssertEqual(
             LAAModelCapsule.readableName("laa-colab-open-llm-qwen4-ja"),
             "Qwen 4 35B-A3B Uncensored ja-fixed"
@@ -1115,12 +1112,9 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         """#
         let decoded = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(json.utf8))
         let workModels = LAAWorkModelSelection.models(decoded)
-        let jaWork = try XCTUnwrap(workModels.first { $0.model == "laa-colab-open-llm-qwen4-ja" })
-        let apacheWork = try XCTUnwrap(workModels.first { $0.model == "laa-colab-open-llm-qwen4" })
-        XCTAssertTrue(jaWork.nonCommercial)
-        XCTAssertTrue(jaWork.nonConfidential)
-        XCTAssertEqual(jaWork.uncensored, true)
-        XCTAssertFalse(apacheWork.nonCommercial)
+        XCTAssertFalse(workModels.contains { $0.model.hasPrefix("laa-colab-open-llm-qwen4") })
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("laa-colab-open-llm-qwen4-std"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("colab-qwen4-35b-a3b-ja-fixed"))
 
         let allow = try XCTUnwrap(LAAChatModelAllowList(options: decoded))
         let info: (String) -> ModelInfo = { ModelInfo(id: $0, label: nil, reasoningCapable: true) }
@@ -1135,13 +1129,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             allowed: allow,
             profile: "laa-monet-uncensored"
         )
-        XCTAssertEqual(choices.map(\.model), ["laa-colab-open-llm-qwen4-ja", "laa-colab-open-llm-qwen4"])
-        XCTAssertEqual(choices[0].label, "Qwen 4 35B-A3B Uncensored ja-fixed")
-        XCTAssertTrue(choices[0].nonCommercial)
-        XCTAssertTrue(choices[0].nonConfidential)
-        XCTAssertEqual(choices[0].uncensored, true)
-        XCTAssertFalse(choices[1].nonCommercial)
-        XCTAssertTrue(choices[1].nonConfidential)
+        XCTAssertTrue(choices.isEmpty, "A running historical route is not an active choice")
 
         let snap = LAAChatModelCatalog.pickerSnapshot(
             choices: choices,
@@ -1150,12 +1138,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             identifier: "test.monetUncColab"
         ) { _ in }
         let items = snap.categories.first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?.items ?? []
-        let jaItem = try XCTUnwrap(items.first { $0.model == "laa-colab-open-llm-qwen4-ja" })
-        let apacheItem = try XCTUnwrap(items.first { $0.model == "laa-colab-open-llm-qwen4" })
-        XCTAssertTrue(jaItem.nonCommercial)
-        XCTAssertTrue(jaItem.nonConfidential)
-        XCTAssertFalse(apacheItem.nonCommercial)
-        XCTAssertTrue(apacheItem.nonConfidential)
+        XCTAssertTrue(items.isEmpty)
         XCTAssertNil(items.first { $0.model == "qwen3.5-abliterated:9b" })
     }
 

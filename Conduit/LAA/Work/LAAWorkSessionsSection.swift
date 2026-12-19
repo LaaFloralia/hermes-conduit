@@ -1062,7 +1062,7 @@ enum LAAWorkSessionStyle {
             return (lower.contains("abliterated") || lower.contains("uncensored"))
                 ? "DeepSeek V4.1 Flash Abliterated" : "DeepSeek V4.1 Flash"
         }
-        if lower == "gemini-pro-orchestrator-neon" { return "Orchestrator（Neon＋Hydrogen）" }
+        if lower == "gemini-pro-orchestrator-neon" { return LAAModelDisplay.neonOrchestrator }
         if lower.hasPrefix("minimax-") {
             return LAAModelCapsule.readableName(raw) ?? shortLabel(raw)
         }
