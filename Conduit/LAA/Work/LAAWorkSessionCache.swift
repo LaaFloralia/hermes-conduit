@@ -432,7 +432,7 @@ enum LAAConditionalRead<Value> {
         let host = url.host?.lowercased() ?? ""
         let rootAlias = isAppScheme && ["assets", "drive"].contains(host) &&
             (url.path.isEmpty || url.path == "/") && url.query == nil
-        let legacy = isAppScheme && ["work", "today", "focus", "brain", "doc", "tasks", "chat"].contains(host)
+        let legacy = isAppScheme && ["work", "today", "focus", "brain", "doc", "tasks", "chat", "weather"].contains(host)
         guard rootAlias || legacy || LAADriveDeepLink(url: url) != nil else { return false }
         self.url = rootAlias ? URL(string: "laa://assets") : url
         let next = generation &+ 1
@@ -463,6 +463,7 @@ enum LAAConditionalRead<Value> {
         return id.isEmpty ? nil : (id, calendar)
     }
     var sessionsListLink: Bool { url?.host == "work" && url?.path == "/sessions" }
+    var isWeatherLink: Bool { url?.host?.lowercased() == "weather" }
     var sessionTarget: String? {
         guard url?.host == "work", let parts = url?.pathComponents, parts.count == 3, parts[1] == "sessions" else { return nil }
         let id = parts[2]

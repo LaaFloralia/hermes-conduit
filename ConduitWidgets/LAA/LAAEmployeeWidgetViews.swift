@@ -26,6 +26,23 @@ struct LAAEmployeeWidgetIntent: WidgetConfigurationIntent {
 }
 
 /// Read the App Group once per medium timeline, not once per future entry.
+struct LAAEmployeeWidgetWeather: Sendable {
+    let reading: LAAFukuokaWeather.Reading
+    let legalURL: URL
+    let lightMark: Data?
+    let darkMark: Data?
+
+    init?(reading: LAAFukuokaWeather.Reading?, store: LAAFukuokaWeatherStore = .production) {
+        guard let reading else { return nil }
+        self.reading = reading
+        legalURL = store.attributionLegalURL()
+        lightMark = store.readAttributionMark(dark: false)
+        darkMark = store.readAttributionMark(dark: true)
+    }
+
+    static let preview = LAAEmployeeWidgetWeather(reading: .placeholder, store: .init(directory: nil))
+}
+
 struct LAAEmployeeWidgetEntry: TimelineEntry {
     let date: Date
     let freshnessAnchor: Date
@@ -34,9 +51,12 @@ struct LAAEmployeeWidgetEntry: TimelineEntry {
     let call: WidgetLaunchLink
     let usageLink: WidgetLaunchLink
     let usage: WidgetUsageSnapshot?
+    let weather: LAAEmployeeWidgetWeather?
     static let sessionsURL = URL(string: "hortensia://work/sessions")!
+    static let weatherURL = URL(string: "hortensia://weather")!
 
-    static func make(employee: LAAWidgetEmployee, snapshot: WidgetSnapshot?, date: Date = Date(), freshnessAnchor: Date? = nil) -> Self {
+    static func make(employee: LAAWidgetEmployee, snapshot: WidgetSnapshot?, date: Date = Date(), freshnessAnchor: Date? = nil,
+                     weather: LAAEmployeeWidgetWeather? = nil) -> Self {
         // Only the fixed rows render; a snapshot an older build saved is
         // reprojected onto them (its AI Ultra rows keep their ids), and
         // anything without a place there (Codex since 2026-11-28, Claude
@@ -51,7 +71,7 @@ struct LAAEmployeeWidgetEntry: TimelineEntry {
              chat: LAAEmployeeWidgetLinks.chat(snapshot: snapshot),
              call: LAAEmployeeWidgetLinks.call(snapshot: snapshot),
              usageLink: WidgetLaunchLink(action: .usage, workspace: nil, reference: nil)!,
-             usage: usage)
+             usage: usage, weather: weather)
     }
 
     func defaultLink(for family: WidgetFamily) -> WidgetLaunchLink {
@@ -64,17 +84,27 @@ struct LAAEmployeeWidgetEntry: TimelineEntry {
 
 struct LAAEmployeeTimelineProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> LAAEmployeeWidgetEntry {
-        .make(employee: .defaultEmployee, snapshot: nil)
+        .make(employee: .defaultEmployee, snapshot: nil, weather: context.family == .systemMedium ? .preview : nil)
     }
     func snapshot(for configuration: LAAEmployeeWidgetIntent, in context: Context) async -> LAAEmployeeWidgetEntry {
-        .make(employee: configuration.employee, snapshot: WidgetSnapshotStore.production?.read())
+        var weather: LAAEmployeeWidgetWeather?
+        if context.family == .systemMedium {
+            weather = context.isPreview ? .preview : LAAEmployeeWidgetWeather(reading: LAAFukuokaWeatherStore.production.read())
+        }
+        return .make(employee: configuration.employee, snapshot: WidgetSnapshotStore.production?.read(), weather: weather)
     }
     func timeline(for configuration: LAAEmployeeWidgetIntent, in context: Context) async -> Timeline<LAAEmployeeWidgetEntry> {
-        Self.makeTimeline(configuration: configuration, snapshot: await LAAWidgetUsageRefresh.refresh())
+        async let snapshot = LAAWidgetUsageRefresh.refresh()
+        var weather: LAAEmployeeWidgetWeather?
+        if context.family == .systemMedium {
+            weather = LAAEmployeeWidgetWeather(reading: await LAAFukuokaWeatherRefreshCoordinator.shared.refresh())
+        }
+        return await Self.makeTimeline(configuration: configuration, snapshot: snapshot, weather: weather)
     }
 
-    static func makeTimeline(configuration: LAAEmployeeWidgetIntent, snapshot: WidgetSnapshot?) -> Timeline<LAAEmployeeWidgetEntry> {
-        let entry = LAAEmployeeWidgetEntry.make(employee: configuration.employee, snapshot: snapshot)
+    static func makeTimeline(configuration: LAAEmployeeWidgetIntent, snapshot: WidgetSnapshot?,
+                             weather: LAAEmployeeWidgetWeather? = nil) -> Timeline<LAAEmployeeWidgetEntry> {
+        let entry = LAAEmployeeWidgetEntry.make(employee: configuration.employee, snapshot: snapshot, weather: weather)
         // Future entries update elapsed labels even if iOS delays the next
         // network reload. Refresh policy is independent of the last entry.
         let ageDates = stride(from: 300, through: 3600, by: 300).map { entry.date.addingTimeInterval(Double($0)) }
@@ -86,7 +116,7 @@ struct LAAEmployeeTimelineProvider: AppIntentTimelineProvider {
             .filter { $0 > entry.date }).sorted()
         let future = futureDates.map {
             LAAEmployeeWidgetEntry.make(employee: configuration.employee, snapshot: snapshot, date: $0,
-                                        freshnessAnchor: entry.freshnessAnchor)
+                                        freshnessAnchor: entry.freshnessAnchor, weather: weather)
         }
         return Timeline(entries: [entry] + future, policy: .after(entry.date.addingTimeInterval(15 * 60)))
     }
@@ -108,7 +138,7 @@ struct LAAEmployeeWidget: Widget {
 
 private extension LAACopy {
     static let widgetDisplayName = "LAA Employee"
-    static let widgetDescription = "Show an employee, open All Staff, call Monet and check AI usage. Medium also opens Sessions."
+    static let widgetDescription = "Show an employee, open All Staff, call Monet, check AI usage and view Fukuoka weather. Medium also opens Sessions."
     static let widgetCall = "Call"
     static let widgetChat = "Chat"
     static let widgetBrand = "LAA"
@@ -184,11 +214,13 @@ struct LAAEmployeeWidgetView: View {
                 peekingHero(height: heroHeight, centreX: ruleX / 2, eyeLine: eyeLine)
                     .frame(width: ruleX, height: frame.size.height, alignment: .topLeading)
                     .clipped()
-                HStack(spacing: LAASpacing.x1) {
-                    iconAction(entry.call.url, icon: .call, label: LAACopy.widgetCall, target: LAAEmployeeWidgetLinks.callTargetName)
-                    iconAction(entry.chat.url, icon: .chat, label: LAACopy.widgetChat, target: LAAEmployeeWidgetLinks.chatTargetName)
-                    iconAction(LAAEmployeeWidgetEntry.sessionsURL, icon: .session, label: "Sessions", target: "Work")
+                HStack(spacing: 0) {
+                    mediumIconAction(entry.call.url, icon: .call, label: LAACopy.widgetCall, target: LAAEmployeeWidgetLinks.callTargetName)
+                    mediumIconAction(entry.chat.url, icon: .chat, label: LAACopy.widgetChat, target: LAAEmployeeWidgetLinks.chatTargetName)
+                    mediumIconAction(LAAEmployeeWidgetEntry.sessionsURL, icon: .session, label: "Sessions", target: "Work")
+                    mediumWeatherAction
                 }
+                .padding(.horizontal, LAASpacing.x1)
                 .frame(width: ruleX)
                 .padding(.top, LAASpacing.x2)
                 HStack(spacing: LAASpacing.x3) {
@@ -286,6 +318,37 @@ struct LAAEmployeeWidgetView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(target), \(label)")
+    }
+
+    /// Evenly distributed top-row icon slot for the medium widget's 4-action bar
+    /// (Call, Chat, Sessions, Weather), keeping 20 pt line icons centered in
+    /// full-height 44 pt hit targets without crowding compact 329 pt widgets.
+    private func mediumIconAction(_ url: URL, icon: LAAIcon, label: String, target: String) -> some View {
+        Link(destination: url) {
+            LAAIconImage(icon, size: LAAWidgetPeek.iconSize)
+                .foregroundStyle(LAAColor.link)
+                .frame(maxWidth: .infinity, minHeight: LAAWidgetPeek.target, maxHeight: LAAWidgetPeek.target)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(target), \(label)")
+    }
+
+    private var mediumWeatherAction: some View {
+        let symbol = entry.weather?.reading.symbolName ?? LAAFukuokaWeather.fallbackSymbolName
+        let accessibility = entry.weather.map { "\($0.reading.accessibilityLabel)、Apple Weatherの出典" }
+            ?? "\(LAAFukuokaWeather.cityName)の天気、Apple Weatherの出典"
+        return Link(destination: LAAEmployeeWidgetEntry.weatherURL) {
+            Image(systemName: symbol)
+                .resizable().scaledToFit()
+                .symbolRenderingMode(.monochrome)
+                .frame(width: LAAWidgetPeek.iconSize, height: LAAWidgetPeek.iconSize)
+                .foregroundStyle(entry.weather != nil ? LAAColor.link : LAAColor.secondaryText.opacity(0.45))
+                .frame(maxWidth: .infinity, minHeight: LAAWidgetPeek.target, maxHeight: LAAWidgetPeek.target)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: accessibility))
     }
 
     /// The selected employee's hero, fitted into a `height` square whose

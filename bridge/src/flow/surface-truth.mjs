@@ -227,9 +227,9 @@ function stripFilesystemPaths(text) {
 
 // Strip self-referential sentences that specify Surface-Truth or project_delivery
 // native-gate matcher regexes / regression-test assertions (e.g. "MAC_APP_RE を .app・Mac版
-// アプリ配信...に厳格化し...", "project_delivery.py の review_gap() が ... NATIVE 正規表現で
+// アプリ配信...に厳格化し...", "project_delivery module's review_gap() が ... NATIVE 正規表現で
 // 誤反応し...", "surface-truth の回帰テストを追加...") so fixing surface-truth.mjs or
-// project_delivery.py itself does not self-deadlock on the example keywords it describes.
+// the project_delivery module itself does not self-deadlock on the example keywords it describes.
 // Any sentence containing a direct surface delivery/deploy imperative (e.g. "配信して",
 // "deliver ... to Mac mini") is always preserved so mixed requests keep full Surface-Truth
 // enforcement.

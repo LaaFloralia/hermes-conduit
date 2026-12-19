@@ -19,6 +19,7 @@ struct LAAAppShell: View {
     @State private var selectedTab: LAATab = LAAAppShell.normalizedDestination(LAATab.launched ?? .chats)
     @State private var appliedStoredTab = false
     @State private var usagePresentation: LAAUsagePresentation?
+    @State private var showWeatherSheet = false
     @State private var showNotesUnavailable = false
     @State private var settingsCardOpen = false
     @ObservedObject private var tabBarVisibility = LAATabBarVisibility.shared
@@ -95,7 +96,7 @@ struct LAAAppShell: View {
             .background(LAAColor.background.ignoresSafeArea())
             .overlay {
                 LAAStaffRise(interrupted: employeeCalls.snapshot != nil || workLinkRequest.generation != 0
-                             || appState.laaOpeningEmployeeChat != nil || usagePresentation != nil)
+                             || appState.laaOpeningEmployeeChat != nil || usagePresentation != nil || showWeatherSheet)
             }
             .laaSettingsAction(onRequestSettings)
             .laaChromeMeasureReadout()
@@ -127,6 +128,12 @@ struct LAAAppShell: View {
             .sheet(item: $usagePresentation) { presentation in
                 LAAUsageSheet(state: usageState, source: presentation.source).environmentObject(bridge)
             }
+            .sheet(isPresented: $showWeatherSheet) {
+                LAAFukuokaWeatherSheet(
+                    reading: LAAWeatherDebugFixture.reading ?? LAAFukuokaWeatherStore.production.read(),
+                    store: .production
+                )
+            }
             .onChange(of: workLinkRequest.generation, initial: true) { _, _ in
                 if workLinkRequest.driveLink != nil {
                     selectedTab = .studio
@@ -146,6 +153,10 @@ struct LAAAppShell: View {
                     } else {
                         switch host {
                         case "work": selectedTab = .work
+                        case "weather":
+                            if workLinkRequest.claim("app.shell.weather") != nil {
+                                showWeatherSheet = true
+                            }
                         case "brain", "doc", "tasks":
                             if let claimed = workLinkRequest.claim("app.shell.notes") {
                                 let fallback = host == "tasks" ? LAANotesHandoff.tasksURL : LAANotesHandoff.rootURL

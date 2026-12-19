@@ -190,7 +190,7 @@ campaign-hunt が自分で決められなかった物を、Workの区分 `Campai
 
 ホームは `systemSmall` の正方形。Monetを初期値とし、上段に名前・静止3D、下段に `Call` と `Chat` の2操作を並べる。見本は170×170pt、各ボタンの当たり領域は44pt以上。実寸はWidgetKitが決めるため、縮小時は画像と余白を調整し、文字と2操作を残す。ウィジェット全体の既定遷移はChat、Callは対象社員の通話、Chatはその社員の会話。iOS 17以降の `Link` と1つの `widgetURL` で行き先を区別する（[Appleの遷移仕様](https://developer.apple.com/documentation/widgetkit/linking-to-specific-app-scenes-from-your-widget-or-live-activity)）。ロック解除・権限・既存の通話同意が必要な場合はアプリ側で正規の流れを示す。
 
-横長 `systemMedium` は、左の上端に電話（Monet）・Chat（All Staff）・Session（Workの一覧）の順で線アイコンを並べる。各20pt、タップ領域44pt、VoiceOver名付き。下には選択した社員像だけを残し、会社名・社員名・天気・出典ロゴは置かない。右は既存のAI Usageメーターとタップ先を保つ。天気は専用ウィジェットとChat側で扱う。
+横長 `systemMedium` は、左の上端に電話（Monet）・Chat（All Staff）・Session（Workの一覧）・天気（福岡市、タップで詳細とApple Weather出典シート）の順で4つの20ptアイコンを並べる。タップ領域は44pt高・均等幅、VoiceOver名付き。下には選択した社員像だけを残し、会社名・社員名・出典ロゴは置かない。右は既存のAI Usageメーターとタップ先を保つ。
 
 ロック画面は `accessoryRectangular`、単色の電話アイコンと `Monet / Call`。1つの遷移先としてアプリの通話画面を開く。実際の色や形はOSのレンダリングに従うため、Studioの色付き見本と完全一致を要求しない。ロック画面に会話内容や接続状況を表示しない。
 

@@ -122,18 +122,26 @@ struct LAAFukuokaWeatherSheet: View {
     let reading: LAAFukuokaWeather.Reading?
     let store: LAAFukuokaWeatherStore
     @Environment(\.colorScheme) private var colorScheme
+    @State private var currentReading: LAAFukuokaWeather.Reading?
     @State private var attribution: LAAFukuokaWeather.Attribution?
     @State private var lightMark: Data?
     @State private var darkMark: Data?
+
+    init(reading: LAAFukuokaWeather.Reading?, store: LAAFukuokaWeatherStore) {
+        self.reading = reading
+        self.store = store
+        _currentReading = State(initialValue: reading ?? LAAWeatherDebugFixture.reading ?? store.read())
+    }
 
     private var selectedMark: Data? {
         colorScheme == .dark ? (darkMark ?? lightMark) : (lightMark ?? darkMark)
     }
 
     var body: some View {
+        let displayReading = currentReading ?? reading
         LAAChatHeaderSheet(closeIdentifier: "laa.weather.close") {
             VStack(spacing: LAASpace.s12) {
-                Image(systemName: reading?.symbolName ?? LAAFukuokaWeather.fallbackSymbolName)
+                Image(systemName: displayReading?.symbolName ?? LAAFukuokaWeather.fallbackSymbolName)
                     .font(.system(size: 64, weight: .light))
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(LAAColor.link)
@@ -141,11 +149,11 @@ struct LAAFukuokaWeatherSheet: View {
                 Text(verbatim: LAAFukuokaWeather.cityName)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(LAAColor.text)
-                if let reading {
+                if let displayReading {
                     HStack(spacing: LAASpace.s8) {
-                        Text(verbatim: reading.conditionLabel)
+                        Text(verbatim: displayReading.conditionLabel)
                             .foregroundStyle(LAAColor.text)
-                        if let temperature = reading.temperatureCelsius {
+                        if let temperature = displayReading.temperatureCelsius {
                             Text(verbatim: "\(Int(temperature.rounded()))°")
                                 .monospacedDigit()
                                 .foregroundStyle(LAAColor.secondaryText)
@@ -184,6 +192,14 @@ struct LAAFukuokaWeatherSheet: View {
     }
 
     @MainActor private func loadAttribution() async {
+        if LAAWeatherDebugFixture.reading == nil {
+            if let refreshed = await LAAFukuokaWeatherRefreshCoordinator.shared.refresh(force: false) {
+                currentReading = refreshed
+                LAAWeatherDebugFixture.reloadWidget()
+            } else if currentReading == nil {
+                currentReading = store.read()
+            }
+        }
         attribution = store.readAttribution()
         reloadMarks()
         if LAAWeatherDebugFixture.reading == nil && (attribution == nil || selectedMark == nil) {

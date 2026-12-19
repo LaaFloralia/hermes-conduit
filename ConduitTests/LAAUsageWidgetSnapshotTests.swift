@@ -196,6 +196,36 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
     static let proMaxMedium = CGSize(width: 364, height: 170)
     static let compactMedium = CGSize(width: 329, height: 155)
 
+    func testMediumWeatherPreservesUsageAndTimelineLinks() throws {
+        let usage = LAAWidgetUsageBuilder.make(items: try Self.liveItems(), receivedAt: Self.liveNow)
+        let snapshot = WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage)
+        let timeline = LAAEmployeeTimelineProvider.makeTimeline(configuration: .init(), snapshot: snapshot, weather: .preview)
+        let entry = try XCTUnwrap(timeline.entries.first)
+        XCTAssertGreaterThan(timeline.entries.count, 1)
+        for tick in timeline.entries {
+            XCTAssertEqual(tick.weather?.reading.symbolName, LAAFukuokaWeather.Reading.placeholder.symbolName)
+            XCTAssertEqual(tick.weather?.legalURL, LAAFukuokaWeather.attributionFallbackURL)
+            XCTAssertEqual(tick.defaultLink(for: .systemMedium).action, .usage)
+            XCTAssertEqual(tick.chat.url, entry.chat.url)
+            XCTAssertEqual(tick.call.url, entry.call.url)
+        }
+        let route = LAAWorkLinkRequest()
+        XCTAssertTrue(route.open(LAAEmployeeWidgetEntry.weatherURL))
+        XCTAssertTrue(route.isWeatherLink)
+        XCTAssertEqual(route.claim("app.shell.weather"), LAAEmployeeWidgetEntry.weatherURL)
+        XCTAssertNil(route.claim("app.shell.weather"))
+        let offline = LAAEmployeeWidgetEntry.make(employee: .monet, snapshot: snapshot, date: entry.date)
+        XCTAssertNil(offline.weather)
+        for (size, type, style) in [(Self.proMaxMedium, DynamicTypeSize.large, UIUserInterfaceStyle.light),
+                                    (Self.compactMedium, .accessibility3, .dark)] {
+            let name = "medium-weather-\(Int(size.width))"
+            let before = try render(offline, size: size, style: style, dynamicTypeSize: type, name: name + "-missing")
+            let after = try render(entry, size: size, style: style, dynamicTypeSize: type, name: name)
+            XCTAssertEqual(try XCTUnwrap(after.rows), try XCTUnwrap(before.rows))
+            XCTAssertNotEqual(after.png, before.png)
+        }
+    }
+
     func testMediumShortcutsPreserveUsageAndOpenSessionsListOnce() throws {
         let usage = LAAWidgetUsageBuilder.make(items: try Self.liveItems(), receivedAt: Self.liveNow)
         let snapshot = WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage)
@@ -464,11 +494,13 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         let widget = LAAEmployeeWidgetView(entry: entry, familyOverride: family, renderingModeOverride: mode,
                                            renderedAtOverride: now, showsBackgroundOverride: showsBackground)
             .frame(width: size.width, height: size.height)
+            // laa-design:allow hard-colour Synthetic StandBy/accessory widget test backing.
             .background { if showsBackground && !accessory { LAAColor.surface } else { Color.black } }
             .clipShape(family == .accessoryCircular ? AnyShape(Circle())
                        : AnyShape(RoundedRectangle(cornerRadius: accessory ? 12 : LAARadius.photo, style: .continuous)))
             .environment(\.dynamicTypeSize, dynamicTypeSize)
             .preferredColorScheme(style == .dark || accessory ? .dark : .light)
+        // laa-design:allow hard-colour Synthetic snapshot test canvas backdrop.
         let screen = widget.frame(width: size.width, height: size.height).background(Color.black).ignoresSafeArea()
         let host = UIHostingController(rootView: screen)
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -511,6 +543,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
             .environment(\.dynamicTypeSize, dynamicTypeSize)
             .onPreferenceChange(LAAWidgetUsageRowsKey.self) { box.value = $0 }
         let screen = widget
+            // laa-design:allow hard-colour Synthetic widget snapshot surface backdrop.
             .background(style == .dark ? Color.black.opacity(0.88) : Color.white.opacity(0.88))
             .clipShape(RoundedRectangle(cornerRadius: LAARadius.photo))
             .preferredColorScheme(style == .dark ? .dark : .light)
@@ -578,10 +611,14 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
             .ignoresSafeArea()
         let screen = ZStack {
             if wallpaper {
+                // laa-design:allow gradient Synthetic iOS Home Screen wallpaper fixture for widget contrast snapshots.
                 LinearGradient(colors: [.indigo, .teal, .orange.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                // laa-design:allow hard-colour Synthetic wallpaper bokeh circle fixture.
                 Circle().fill(.white.opacity(0.18)).frame(width: 280).offset(x: -140, y: 100)
-                Capsule().fill(.black.opacity(0.2)).rotationEffect(.degrees(-35)).offset(x: 180)
+                // laa-design:allow pill Synthetic wallpaper bokeh pill fixture.
+                Capsule().fill(.black.opacity(0.2)).rotationEffect(.degrees(-35)).offset(x: 180) // laa-design:allow hard-colour Synthetic wallpaper bokeh pill fixture.
             }
+            // laa-design:allow hard-colour Synthetic widget snapshot surface backdrop.
             widget.background(style == .dark ? Color.black.opacity(0.88) : Color.white.opacity(0.88))
                 .clipShape(RoundedRectangle(cornerRadius: LAARadius.photo))
         }.frame(width: wallpaper ? 440 : 360, height: wallpaper ? 956 : 169)

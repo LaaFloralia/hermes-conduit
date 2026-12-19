@@ -29,6 +29,7 @@ struct LAAMacShell: View {
     @SceneStorage("laa.mac.section") private var storedSection = LAAMacSection.chats.rawValue
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var showUsage = false
+    @State private var showWeatherSheet = false
     @State private var showNotesUnavailable = false
     /// The chat section's detail column holds a conversation, so the in-call
     /// bar can step aside the way it does on the phone.
@@ -163,7 +164,20 @@ struct LAAMacShell: View {
                     .laaSheetSize(.page)
                     .presentationDragIndicator(.visible)
             }
+            .sheet(isPresented: $showWeatherSheet) {
+                LAAFukuokaWeatherSheet(
+                    reading: LAAWeatherDebugFixture.reading ?? LAAFukuokaWeatherStore.production.read(),
+                    store: .production
+                )
+            }
             .onChange(of: workLinkRequest.generation, initial: true) { _, _ in
+                if workLinkRequest.isWeatherLink {
+                    if workLinkRequest.claim("mac.shell.weather") != nil {
+                        showWeatherSheet = true
+                        appState.requestSettingsDismissal()
+                    }
+                    return
+                }
                 if let candidate = workLinkRequest.url,
                    let handoff = LAANotesHandoff.url(for: candidate) {
                     if workLinkRequest.claim("mac.shell.notes") != nil {
