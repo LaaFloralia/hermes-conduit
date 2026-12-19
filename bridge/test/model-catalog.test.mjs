@@ -52,10 +52,14 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
   assert.equal(rec.entrances.sessionNew.eligibleCount, 15);
   assert.equal(rec.entrances.sessionSwitch.eligibleCount, 15);
-  assert.equal(rec.entrances.chatRegular.eligibleCount, 12);
-  assert.equal(rec.entrances.chatUncensored.eligibleCount, 3);
-  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 12);
-  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 12);
+  // 2026-12-19 owner directive: Colab Open-LLM entries are gone from every entrance (Chat included).
+  assert.equal(rec.entrances.chatRegular.eligibleCount, 11);
+  assert.equal(rec.entrances.chatUncensored.eligibleCount, 2);
+  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 11);
+  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 11);
+  for (const entrance of ['chatRegular', 'chatUncensored', 'staffBulkChat', 'staffBulkVoice']) {
+    assert.ok(!rec.entrances[entrance].eligibleIds.some((id) => /colab/i.test(id)), `${entrance} must not offer Colab Open-LLM`);
+  }
   assert.equal(rec.summary.supersededChatEntries, 1);
   assert.ok(rec.summary.localSpeechRetained.includes('haas-ja-v1.5'));
   assert.equal(table.pools.local.status, 'active');
