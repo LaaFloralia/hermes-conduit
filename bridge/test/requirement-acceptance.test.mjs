@@ -9,6 +9,24 @@ const project = () => ({ id: 'prj_aaaaaaaaaaaa', requirements: [] });
 const change = (record, action, body, author, id) => changeRequirement(record, { action, id, body, iso, author, belongs: () => true });
 const thrown = (fn) => { try { fn(); } catch (error) { return error; } return null; };
 
+test('a false completion requires fresh evidence and cannot lose its review guard', () => {
+  const record = project();
+  const defectLoop = { isOwnerCorrection: true, rootCauseClass: 'unverified_completion', antiRecurrenceRule: 'Check outcome, not file presence.' };
+  change(record, 'add', { title: 'Verify child execution', source: 'owner', status: 'in_progress', evidence: 'ls', defectLoop }, 'monet');
+  const { id } = projectRequirements(record)[0];
+  const update = body => change(record, 'update', body, 'monet', id);
+  const completion = { status: 'completed', verifiedBy: 'reviewer', note: 'Worker result checked' };
+  assert.equal(thrown(() => update({ defectLoop: null }))?.code, 'recheck_required');
+  for (const evidence of [undefined, '  ls  ']) {
+    assert.equal(thrown(() => update({ ...completion, evidence }))?.code, 'fresh_evidence_required');
+  }
+  const proof = { ...completion, evidence: 'Attached child responded and parent collected the result' };
+  assert.equal(thrown(() => update({ ...proof, verifiedBy: 'monet' }))?.code, 'defect_loop_independent_verify_required');
+  update(proof);
+  assert.equal(projectRequirements(record)[0].status, 'completed');
+  assert.equal(update(proof), false);
+});
+
 test('the flow authors write acceptance, design and flowId; old records stay valid', () => {
   const record = project();
   change(record, 'add', { title: '件数を出す', source: 'owner' }, 'owner');

@@ -778,6 +778,17 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     if (body.status !== undefined) next.status = status(body.status);
     if (body.sessionIds !== undefined) next.sessionIds = sessionIds(body.sessionIds, belongs);
     const merged = { ...item, ...next };
+    // A reopened false positive cannot be re-certified by replaying the old
+    // file inventory or by removing the correction flag in a separate patch.
+    if (author !== 'owner' && item.defectLoop?.rootCauseClass === 'unverified_completion') {
+      if (merged.defectLoop?.rootCauseClass !== 'unverified_completion' || !merged.defectLoop.isOwnerCorrection) {
+        throw new BridgeError(422, 'recheck_required', 'keep the independent recheck on the corrected requirement');
+      }
+      if (next.status === 'completed' && item.status !== 'completed'
+          && (!next.evidence?.trim() || next.evidence.trim() === item.evidence?.trim())) {
+        throw new BridgeError(422, 'fresh_evidence_required', 'submit new outcome evidence with the independent recheck');
+      }
+    }
     assertSurfaceAndDefectClosure(merged, next.status ?? item.status, author);
     if (author !== 'owner' && isOwnerApprovalBlocked(merged)) {
       if (next.status === 'in_progress' || next.status === 'completed' || next.acceptance !== undefined) assertOwnerApprovalUnlocked(merged);
