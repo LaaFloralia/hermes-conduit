@@ -1811,6 +1811,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         selection: selectVerifierRoute({ implementingProfile, verifierConfig: cfg.verifier }),
         originalItems: extractOriginalItems({ flow, requirement, event, followups: linkedFollowups, session }),
         gate: event.packet?.verification ?? null,
+        pkg,
+        packageCount: flow?.packages?.length ?? null,
       };
       built.multiStageVerify = multiStage;
     }
@@ -1943,7 +1945,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     let cachedLastText = null;
     if (isSession && effective === 'verified') {
       const originalTexts = extractOriginalItems({ flow, requirement, event, followups: linkedFollowups, session });
-      const surfaceEval = evaluateSurfaceTruth({ originalTexts, verdict, requirement });
+      const surfaceEval = evaluateSurfaceTruth({ originalTexts, verdict, requirement, pkg, packageCount: flow?.packages?.length ?? null });
       if (!surfaceEval.ok) {
         const failureSig = surfaceEval.failures.map((f) => `${f.surface}:${f.code}`).sort().join(',');
         const codeSig = surfaceEval.failures.map((f) => f.code).sort().join(',');

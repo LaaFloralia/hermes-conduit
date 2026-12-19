@@ -236,6 +236,79 @@ const SURFACE_TRUTH_META_VERB_RE = /誤判定|誤検知|誤付与|誤ブロッ�
 const SURFACE_TRUTH_FOLLOWUP_TEST_SPEC_RE = /(?:捕捉(?:維持)?|誤検知|誤判定|誤付与|誤ブロック).{0,24}(?:回帰テスト|単体テスト|テスト|確認|維持|する|しない)|(?:回帰テスト|単体テスト|テストケース)を(?:追加|実装|作成)/iu;
 const DIRECT_SURFACE_DELIVERY_IMPERATIVE_RE = /(?:配信|リリース|導入|配置|アップロード|納品|公開|デプロイ|差し替え|刷新)(?:して|する|を行う|まで完了|まで検証|まで完結)|\b(?:deliver|release|deploy|ship|publish|upload)\s+(?:(?:the|new|latest)\s+)?(?:app|build|hortensia|campanula|triteleia|gazania|astrantia|console|hp|video|mp4)\b|\b(?:deliver|release|deploy|ship|publish|upload)\s+(?:to|on)\s+(?:testflight|mac|production|drive)\b/iu;
 
+// Package-scoped responsibility patterns: a multi-package flow/requirement can request
+// several surfaces (e.g. host voice runtime plus iPhone TestFlight and Mac release) that
+// different packages deliver. A package is held only for surfaces its own scope names as
+// its delivery responsibility, not for sibling surfaces mentioned in the parent requirement.
+const PACKAGE_IOS_DELIVERY_RE = new RegExp([
+  '(?:TestFlight|テストフライト|iPhone|iOS|ASC|App\\s*Store\\s*Connect)[^\\n]{0,80}?(?:配信|リリース|アップロード|提出|ビルド|上げ|\\b(?:deliver|release|ship|upload|push|submit)\\b)',
+  '(?:配信|リリース|アップロード|提出|\\b(?:deliver|release|ship|upload|push|submit)\\b)[^\\n]{0,80}?(?:TestFlight|テストフライト|iPhone|iOS|ASC|App\\s*Store\\s*Connect)',
+].join('|'), 'iu');
+const PACKAGE_MAC_DELIVERY_RE = new RegExp([
+  '(?:Mac(?:版|\\s*mini|\\s*Book|\\s*Catalyst)?|macOS|Developer\\s*ID|公証|notariz\\w*|laa-mac-place|mac-release\\.sh|verify_mac_release)[^\\n]{0,80}?(?:配信|リリース|導入|配置|署名|公証|ビルド|notariz\\w*|\\b(?:deliver|release|ship|install|deploy|upload|build)\\b)',
+  '(?:配信|リリース|導入|配置|署名|公証|ビルド|\\b(?:deliver|release|ship|install|deploy|upload|build)\\b)[^\\n]{0,80}?(?:Mac(?:版|\\s*mini|\\s*Book|\\s*Catalyst)?|macOS|Developer\\s*ID|公証|notariz\\w*|laa-mac-place|mac-release\\.sh|verify_mac_release)',
+].join('|'), 'iu');
+const PACKAGE_WEB_DELIVERY_RE = new RegExp([
+  '(?:(?<![\\w/.-])HP(?!\\w)|HP本番|ホームページ|トップページ|自社サイト|公式サイト|laa-inc\\.com|homepage|landing\\s*page|website)[^\\n]{0,80}?(?:更新|刷新|差し替え|公開|反映|デプロイ|リリース|\\b(?:deploy|publish|update|refresh|ship|release|replace)\\b)',
+  '(?:更新|刷新|差し替え|公開|反映|デプロイ|リリース|\\b(?:deploy|publish|update|refresh|ship|release|replace)\\b)[^\\n]{0,80}?(?:(?<![\\w/.-])HP(?!\\w)|HP本番|ホームページ|トップページ|自社サイト|公式サイト|laa-inc\\.com|homepage|landing\\s*page|website)',
+].join('|'), 'iu');
+
+function packageScopeTexts(pkg) {
+  if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) return null;
+  const hasScopeMetadata = ['purpose', 'completion', 'scope', 'verification', 'prompt']
+    .some((key) => typeof pkg[key] === 'string' && pkg[key].trim())
+    || (Array.isArray(pkg.owns) && pkg.owns.some((item) => typeof item === 'string' && item.trim()));
+  if (!hasScopeMetadata) return null;
+  const texts = [];
+  for (const value of [pkg.title, pkg.purpose, pkg.completion, pkg.scope, pkg.verification, pkg.prompt]) {
+    if (typeof value === 'string' && value.trim()) texts.push(value);
+  }
+  if (Array.isArray(pkg.owns)) texts.push(pkg.owns.filter((item) => typeof item === 'string').join(' '));
+  return texts;
+}
+
+function combinedScopeText(texts) {
+  return stripFilesystemPaths(stripSurfaceTruthMetaSpecSentences(uniqueStrings(texts.map(stripQuotedReplyBlock)).join('\n')));
+}
+
+function packageOwnsSurface(surface, combined) {
+  if (!combined) return false;
+  if (surface.surface === 'ios_testflight') {
+    const iosText = combined.replace(IOS_TESTFLIGHT_NON_DELIVERY_RE, ' ');
+    return IOS_TESTFLIGHT_RE.test(iosText) && PACKAGE_IOS_DELIVERY_RE.test(iosText);
+  }
+  if (surface.surface === 'mac_app') {
+    return MAC_APP_RE.test(combined) && PACKAGE_MAC_DELIVERY_RE.test(combined);
+  }
+  if (surface.surface === 'web_top_route') {
+    return PACKAGE_WEB_DELIVERY_RE.test(combined) && (HP_ROOT_INTENT_RE.test(combined) || HP_SITE_RE.test(combined));
+  }
+  if (surface.surface === 'web_explicit_route') {
+    return combined.toLowerCase().includes(String(surface.expectedRoute).toLowerCase()) && PACKAGE_WEB_DELIVERY_RE.test(combined);
+  }
+  if (surface.surface === 'web_visual_asset') {
+    return PACKAGE_WEB_DELIVERY_RE.test(combined) && WEB_VISUAL_RE.test(combined);
+  }
+  if (surface.surface === 'drive_video') {
+    return DRIVE_VIDEO_RE.test(combined.replace(VIDEO_REFERENCE_ONLY_RE, ' '));
+  }
+  return false;
+}
+
+export function extractRequiredSurfaces({ originalTexts = [], requirement = null, pkg = null, packageCount = null } = {}) {
+  const full = extractRequestedSurfaces([
+    ...(Array.isArray(originalTexts) ? originalTexts : [originalTexts]),
+    requirement?.title,
+    requirement?.details,
+    ...(Array.isArray(requirement?.acceptance) ? requirement.acceptance.map((a) => a?.text) : []),
+  ]);
+  const scopeTexts = packageScopeTexts(pkg);
+  if (!scopeTexts) return full;
+  if (Number.isFinite(packageCount) && packageCount <= 1) return full;
+  const combined = combinedScopeText(scopeTexts);
+  return full.filter((surface) => packageOwnsSurface(surface, combined));
+}
+
 function stripSurfaceTruthMetaSpecSentences(text) {
   const raw = String(text ?? '');
   const hasMetaId = SURFACE_TRUTH_META_ID_RE.test(raw);
@@ -409,6 +482,8 @@ export function evaluateSurfaceTruth({
   surfaceProof = [],
   verdict = null,
   requirement = null,
+  pkg = null,
+  packageCount = null,
 } = {}) {
   const reqOriginals = [
     ...(Array.isArray(originalTexts) ? originalTexts : [originalTexts]),
@@ -416,7 +491,7 @@ export function evaluateSurfaceTruth({
     requirement?.details,
     ...(Array.isArray(requirement?.acceptance) ? requirement.acceptance.map((a) => a?.text) : []),
   ];
-  const required = extractRequestedSurfaces(reqOriginals);
+  const required = extractRequiredSurfaces({ originalTexts: reqOriginals, pkg, packageCount });
   if (required.length === 0) {
     return {
       ok: true,

@@ -27,7 +27,7 @@ function makeTmp(t) {
   return dir;
 }
 
-function buildFlowHarness(t, { projectId = 'prj_111111111111', reqTitle, reqDetails, ownerText }) {
+function buildFlowHarness(t, { projectId = 'prj_111111111111', reqTitle, reqDetails, ownerText, packages = null, packageId = 'p1' }) {
   const dir = makeTmp(t);
   let clock = Date.parse('2026-12-13T00:00:00.000Z');
   const now = () => clock;
@@ -122,7 +122,7 @@ function buildFlowHarness(t, { projectId = 'prj_111111111111', reqTitle, reqDeta
   flows.update(flow.id, (draft) => {
     draft.state = 'verifying';
     draft.requirementIds = ['req_aaaaaaaaaaaa'];
-    draft.packages = [
+    const basePackages = packages ?? [
       {
         id: 'p1',
         requirementId: 'req_aaaaaaaaaaaa',
@@ -135,6 +135,11 @@ function buildFlowHarness(t, { projectId = 'prj_111111111111', reqTitle, reqDeta
         returnedAt: iso(),
       },
     ];
+    draft.packages = basePackages.map((pkg) => ({
+      requirementId: 'req_aaaaaaaaaaaa',
+      returnedAt: iso(),
+      ...pkg,
+    }));
   });
 
   const pipeline = createFlowPipeline({
@@ -164,7 +169,7 @@ function buildFlowHarness(t, { projectId = 'prj_111111111111', reqTitle, reqDeta
     handler: 'monet',
     flowId: flow.id,
     projectId,
-    packageId: 'p1',
+    packageId,
     requirementId: 'req_aaaaaaaaaaaa',
     sessionId: 'ses_00000000000000aa',
     packet: { session: { id: 'ses_00000000000000aa', name: reqTitle } },
@@ -1550,4 +1555,62 @@ test('pipeline deduplicates identical surface_truth_rejected_to_rework dispatche
   );
   assert.equal(sent.length, 1, 'identical repeat surface-truth rework must NOT be dispatched again');
   assert.ok(reports.some((r) => r.event === 'surface_truth_rework_deduped'));
+});
+
+
+test('package-scoped Surface-Truth lets a host-only wp2 package verify without sibling iPhone/Mac release proof while the release package still requires it', async (t) => {
+  const reqTitle = 'Hortensia｜5タブ追加・社員電話TTS/STT設定とHaru撤去・Dots稼働表示・保留6件完遂';
+  const reqDetails = '社員電話の音声実行基盤を修復する。Xcode CloudからiPhone内部TestFlightへ配信し、同一製品コードの署名・公証済みMac版をMac miniに導入する。';
+  const ownerText = '電話の設定とTTS/STTを直して、最後にTestFlightとMac版を配信して';
+  const hostPackage = {
+    id: 'wp2',
+    title: '社員電話｜音声実行基盤と通話ツール経路の修復',
+    profile: 'pi-gpt-6.3-astra-max',
+    effectiveProfile: 'pi-gpt-6.3-astra-max',
+    state: 'returned',
+    rework: 0,
+    sessionId: 'ses_00000000000000aa',
+    purpose: 'Hard voice-runtime architecture: make local speech selections effective and distinguish real tool failures.',
+    completion: 'Host evidence supports a4–a5; restricted routes stay isolated.',
+    scope: 'Only the named HQ speech and phone-tool integration sources and tests; keep model registry untouched.',
+    verification: 'Run targeted HQ tests with /opt/homebrew/bin/python3 and isolated runtime fixtures.',
+    prompt: 'Own the host side of a4–a5. Diagnose VOICE_RETRY and on_pre_tool_call from evidence.',
+    owns: ['/Users/laa/hq/harness/staff_voice_settings.py', '/Users/laa/hq/harness/hermes-laa-context/__init__.py'],
+  };
+  const releasePackage = {
+    id: 'wp8',
+    title: 'Hortensia｜6要件検収・統合試験・Xcode CloudとMac配信',
+    profile: 'pi-gpt-6.3-astra-max',
+    effectiveProfile: 'pi-gpt-6.3-astra-max',
+    state: 'blocked',
+    after: ['wp2'],
+    rework: 0,
+    sessionId: 'ses_00000000000000bb',
+    purpose: 'Deliver one traceable product revision to both platforms.',
+    completion: 'a12 and integrated a1–a10 pass.',
+    scope: 'Own integration evidence, release execution and handoff documents.',
+    verification: 'Verify Xcode Cloud source SHA, ASC build/version and Mac Developer ID signature, notarization and installed fingerprint.',
+    prompt: 'Deliver iPhone internal TestFlight first and the corresponding signed, notarized Mac mini build.',
+    owns: ['/Users/laa/hq/logs/release-evidence.md'],
+  };
+  const h = buildFlowHarness(t, {
+    reqTitle, reqDetails, ownerText,
+    packageId: 'wp2',
+    packages: [hostPackage, releasePackage],
+  });
+
+  const verified = await h.pipeline.applyVerdict(h.eventId, {
+    verdict: 'verified',
+    by: 'reviewer',
+    note: 'ホスト側の音声設定・通話経路テスト247件とloopbackを確認',
+    acceptance: [{ id: 'a1', status: 'passed', note: 'host tests 247 OK' }],
+    stages: {
+      stage1: { status: 'passed', evidence: 'unittest passed' },
+      stage2: { status: 'passed', evidence: 'hq host tests 247 OK and loopback verified', checkedItems: ['a4', 'a5'] },
+      stage3: { status: 'passed', verifierRoute: 'neon-high', deterministicCheck: false },
+    },
+  });
+  assert.equal(verified.applied, 'verified');
+  assert.notEqual(verified.rejectedVerified, true);
+  assert.equal(verified.reason, undefined);
 });

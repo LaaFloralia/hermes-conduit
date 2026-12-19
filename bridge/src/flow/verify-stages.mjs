@@ -5,7 +5,7 @@
 //          (selecting between verifier.route and verifier.fallbackRoute; if neither
 //          differs, requiring a deterministic command check stated in the note).
 
-import { evaluateSurfaceTruth, extractRequestedSurfaces } from './surface-truth.mjs';
+import { evaluateSurfaceTruth, extractRequiredSurfaces } from './surface-truth.mjs';
 
 const clip = (value, max) => {
   const chars = [...String(value ?? '')];
@@ -181,7 +181,7 @@ export function candidateHash(evidence) {
     ?? tokens.find((t) => /[a-f]/.test(t) && /\d/.test(t)) ?? null;
 }
 
-function evaluateStage2({ verdict, flow = null, requirement = null, event = null, followups = null, session = null }) {
+function evaluateStage2({ verdict, flow = null, pkg = null, requirement = null, event = null, followups = null, session = null }) {
   const observed = checkObservedItems(verdict);
   if (!observed.ok) return observed;
   const originalItems = extractOriginalItems({ flow, requirement, event, followups, session });
@@ -189,6 +189,8 @@ function evaluateStage2({ verdict, flow = null, requirement = null, event = null
     originalTexts: originalItems,
     verdict,
     requirement,
+    pkg,
+    packageCount: flow?.packages?.length ?? null,
   });
   if (!surfaceTruth.ok) {
     return {
@@ -275,7 +277,7 @@ export function evaluateVerificationStages({
   const implementingProfile = pkg?.effectiveProfile ?? pkg?.profile ?? session?.profile ?? null;
   const selection = selectVerifierRoute({ implementingProfile, verifierConfig });
   const stage1 = evaluateStage1({ verdict, event });
-  const stage2 = evaluateStage2({ verdict, flow, requirement, event, followups, session });
+  const stage2 = evaluateStage2({ verdict, flow, pkg, requirement, event, followups, session });
   const stage3 = evaluateStage3({ verdict, selection, stage1 });
 
   const missing = [];
@@ -304,7 +306,7 @@ export function missingStagesMessage(evaluation) {
   return `Multi-stage verification incomplete — cannot accept verified. Missing stage(s): ${list.join(', ')}.${routeHint} Complete all 3 stages and resubmit the same event with stages; if stage1 is laa_verify_failed choose rework with a concrete followup or needs_owner.`;
 }
 
-export function formatMultiStageGuidance({ selection, originalItems = [], gate = null } = {}) {
+export function formatMultiStageGuidance({ selection, originalItems = [], gate = null, pkg = null, packageCount = null } = {}) {
   let stage1Line;
   if (gate && NON_BINDING_GATE_STATES.has(gate.state)) {
     const passedIds = Array.isArray(gate.passed) && gate.passed.length ? gate.passed.join(', ') : 'none';
@@ -319,7 +321,7 @@ export function formatMultiStageGuidance({ selection, originalItems = [], gate =
   } else {
     stage1Line = '- Stage 1 (laa-verify / automated checks): Record stage1.status="passed" with concrete automated check command/evidence.';
   }
-  const requiredSurfaces = extractRequestedSurfaces(originalItems);
+  const requiredSurfaces = extractRequiredSurfaces({ originalTexts: originalItems, pkg, packageCount });
   const surfaceLines = requiredSurfaces.length
     ? [
         `- Surface-Truth Gate (mandatory on requested user-visible surfaces — backend/code/curl-200 or wrong-subpage proof is auto-rejected): ${requiredSurfaces.map((s) => s.label).join('; ')}.`,
