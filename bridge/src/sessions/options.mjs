@@ -342,11 +342,8 @@ function pickerOptions(table, availability) {
   const published = validDefault ? [...profiles.values()] : [];
   const usedHarnesses = new Set(models.flatMap((row) => [row.harnessId, row.fastHarness]));
   const apiOverride = geminiApiOverrideActive();
-  const workspace = profiles.get('pi-deepinfra-deepseek-flash-high');
-  const workspaceDefault = table.pools?.['deepinfra-credit']?.privateDataByHarness?.['pi-deepinfra'] === true
-    && workspace?.provider === 'pi-deepinfra' && workspace.model === 'deepseek-ai/DeepSeek-V4.1-Flash-1214'
-    && workspace.effort === 'high';
-  const effectiveDefault = validDefault && workspaceDefault ? workspace.id : validDefault
+  // Owner correction 2026-12-19 (req_521cef655654): DS1214 is never the default Session parent.
+  const effectiveDefault = validDefault
     ? (apiOverride && profiles.has('pi-api-neon-high') && profiles.get('pi-api-neon-high')?.available !== false
       ? 'pi-api-neon-high'
       : (mandatoryPiGoogle && profiles.has('pi-neon-high') && profiles.get('pi-neon-high')?.available !== false

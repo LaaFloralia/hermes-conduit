@@ -406,18 +406,10 @@ export function createSessionService({
     if (automatic) {
       const grade = await raiseGrade(floor, { decider: flowGrader });
       const plan = planRoute(grade, { isChild: parent !== null, parentProvider, role, claudeMax, registry });
-      if (role === 'parent' && !parent && registry?.pools?.['deepinfra-credit']?.privateDataByHarness?.['pi-deepinfra'] === true) {
-        profile = 'pi-deepinfra-deepseek-flash-high';
-        const target = lookup(profile);
-        if (target?.provider !== 'pi-deepinfra' || target.model !== 'deepseek-ai/DeepSeek-V4.1-Flash-1214' || target.effort !== 'high')
-          throw conflict('project_default_unavailable', 'Workspace DS1214 High unavailable');
-        const grant = await check(profile);
-        if (grant?.decision !== 'allow' || grant.reason !== 'deepinfra_parent_open') throw quotaBlockedError(grant ?? {});
-        admission = { offered: target, substitution: null };
-      } else {
-        admission = await admitRoute(plan, { check, offered: standingOffered, quotaError: quotaBlockedError });
-        profile = plan.profile;
-      }
+      // Owner correction 2026-12-19 (req_521cef655654): automatic Work parents follow the Astra/Helium plan;
+      // Workspace DeepInfra DS1214 is an attached subagent or an explicit owner pick only, never the automatic parent.
+      admission = await admitRoute(plan, { check, offered: standingOffered, quotaError: quotaBlockedError });
+      profile = plan.profile;
       autoRoute = { ...grade, policy: ROUTE_POLICY, worker: plan.worker, advisor: plan.advisor };
     }
     const matchesProfile = (item) => item.id === profile;
@@ -467,8 +459,13 @@ export function createSessionService({
     if (isManualGoSessionModel && (flow || parentId !== null || !owner || confidential)) {
       throw badRequest('model_choice_invalid', 'DS1214 Fast and Ember 1.1 on pi-opencode-go require an explicit non-confidential owner Session');
     }
-    if (isManualDeepInfraSessionModel && ((parentId !== null && (flow || confidential)) || (!isOwnerManualPick && offered.effort !== 'high'))) {
-      throw badRequest('model_choice_invalid', 'DeepInfra requires a High parent, manual pick or an attached public worker');
+    const isDeepInfraAdvisor = launchRole === 'advisor' && offered.effort === 'high';
+    if (isManualDeepInfraSessionModel && (
+      parentId !== null
+        ? (flow || confidential)
+        : (!isOwnerManualPick && !isDeepInfraAdvisor)
+    )) {
+      throw badRequest('model_choice_invalid', 'DeepInfra requires an explicit owner manual pick, a High advisor, or an attached public worker');
     }
 
     let effectiveProfile = automatic ? offered.id : profile;

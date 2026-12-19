@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {
   claudeMaxEnabled,
   isClaudeSubscriptionProfile,
+  piGoogleMandatory,
   sessionOptionsFrom,
   sessionOptionsReader,
 } from '../src/sessions/options.mjs';
@@ -150,7 +151,8 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
   assert.equal(claudeMaxEnabled(liveTable), false);
   const opts = sessionOptionsFrom(liveTable);
-  assert.equal(opts.defaultProfile, 'pi-deepinfra-deepseek-flash-high');
+  // req_521cef655654: DeepSeek/DS1214 is subagent-only and never the default Session parent.
+  assert.equal(opts.defaultProfile, piGoogleMandatory(liveTable) ? 'pi-neon-high' : liveTable.picker.defaultProfile);
   assertIndependentPickerRoutes(opts);
   assert.ok(!opts.harnesses.some((h) => h.id === 'devin'));
   assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
@@ -172,8 +174,9 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
   const direct = 'pi-deepinfra-deepseek-flash-high';
-  assert.equal(pickAdvisor(cfg), direct);
-  assert.equal(pickAdvisor(cfg, { after: direct }), null);
+  // req_521cef655654: Astra High advises; DS1214 remains the flow package worker/verifier route.
+  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-high');
+  assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-high' }), null);
   assert.deepEqual(cfg.implementation.allowedProfiles, [direct]);
   assert.equal(cfg.verifier.route, direct);
   assert.equal(routePackageProfile({ profile: 'neon-high' }, cfg.implementation).profile, direct);
@@ -186,6 +189,7 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
     'pi-muse-ember-1.1-go-xhigh',
   ]);
   const allowedManualDeepInfraSession = new Set([
+    'pi-deepinfra-deepseek-flash-medium',
     'pi-deepinfra-deepseek-flash-high',
     'pi-deepinfra-deepseek-flash-max',
   ]);
@@ -213,7 +217,7 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
       assert.equal(Boolean(hit.onHold), false);
       assert.ok(!/DeepInfra/.test(hit.label), 'Session picker model label must not expose DeepInfra');
       assert.ok(!/DeepInfra/.test(hit.billing ?? ''), 'Session picker billing label must not expose DeepInfra');
-      assert.equal(opts.defaultProfile, 'pi-deepinfra-deepseek-flash-high');
+      assert.notEqual(hit.id, opts.defaultProfile, 'DS1214 is an owner pick, never the default parent (req_521cef655654)');
     }
     const refHit = profiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');
     assert.ok(refHit, 'expected sole uncensored Refuseless Session profile');
@@ -524,10 +528,11 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
   writeFileSync(modelsFile, JSON.stringify(off));
 
   const opts = sessionOptionsFrom(off);
-  assert.equal(opts.defaultProfile, 'pi-deepinfra-deepseek-flash-high');
+  assert.equal(opts.defaultProfile, 'pi-neon-high');
   const offNoPiMandatory = structuredClone(off);
   offNoPiMandatory.dispatch.googleRoute.mandatoryAllRoutes = false;
-  assert.equal(sessionOptionsFrom(offNoPiMandatory).defaultProfile, 'pi-deepinfra-deepseek-flash-high');
+  assert.equal(sessionOptionsFrom(offNoPiMandatory).defaultProfile, off.picker.defaultProfile);
+  assert.doesNotMatch(sessionOptionsFrom(offNoPiMandatory).defaultProfile, /deepseek|deepinfra/);
   assert.ok(!opts.profiles.some((p) => p.provider === 'claude' || isClaudeSubscriptionProfile(p.id, off)));
   assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
   assert.ok(!opts.chat.models.some((m) => m.provider === 'claude'));
@@ -536,7 +541,8 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', modelsFile, apiOverride: false });
   assert.equal(cfg.claudeMax, false);
-  assert.equal(pickAdvisor(cfg), 'pi-deepinfra-deepseek-flash-high');
+  // req_521cef655654: the flow design adviser is Astra High; DeepSeek stays subagent-only.
+  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-high');
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(cfg)), false);
   const adv = advisorTask({
     flow: { id: 'flw_live_clone', size: 'M', risk: [], request: { title: 'テスト', details: '詳細', repo: null }, staff: [] },

@@ -1237,20 +1237,60 @@ test('definite 4xx refusal on /messages releases idempotency key immediately', a
   assert.ok(ok.body.data.recentSentMessageIds.includes('msg_idem-bad-msg-01'));
 });
 
-test('New Session uses Workspace DS1214 High for automatic and manual requests with exact quota approval', async (t) => {
+test('New Session keeps DS1214 as an explicit owner pick only; automatic parents never resolve to DeepSeek (req_521cef655654)', async (t) => {
   const { sessionOptionsReader } = await import('../src/sessions/options.mjs');
   const choices = sessionOptionsReader({ file: '/Users/laa/hq/harness/models.json' });
-  const profile = 'pi-deepinfra-deepseek-flash-high';
   const grants = [];
   const ctx = await boot(t, { sessions: { choices, quotaGate: async (request) => {
     grants.push(request);
-    return { decision:'allow', profile, reason:'deepinfra_parent_open' };
+    return { decision:'allow', profile: request.profile, reason: 'test_open' };
   } } });
-  for (const [i, picked] of [undefined, profile].entries()) {
-    const result = await createSession(ctx, { profile:picked, requestId:'ws-' + i }, 'direct-' + i);
-    assert.equal(result.status, 201, JSON.stringify(result.body.error));
-    assert.equal(ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile, profile);
-    assert.equal(grants.at(-1).profile, profile);
-    assert.equal(grants.at(-1).role, 'parent');
+  const auto = await createSession(ctx, { profile: undefined, requestId: 'ws-auto' }, 'direct-auto');
+  assert.equal(auto.status, 201, JSON.stringify(auto.body.error));
+  const autoProfile = ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile;
+  assert.doesNotMatch(autoProfile, /deepseek|deepinfra|ember/i);
+  assert.equal(grants.at(-1).role, 'parent');
+  // req_5699478d3e9c: the owner's manual New Session picks of Workspace DS1214 work at every offered effort,
+  // in confidential and non-confidential Sessions (DeepInfra direct is ZDR / private-data approved).
+  for (const [i, profile] of ['pi-deepinfra-deepseek-flash-medium', 'pi-deepinfra-deepseek-flash-high', 'pi-deepinfra-deepseek-flash-max'].entries()) {
+    for (const confidential of [false, true]) {
+      const key = `ds-${i}-${confidential}`;
+      const result = await createSession(ctx, { profile, requestId: key, confidential }, key);
+      assert.equal(result.status, 201, JSON.stringify(result.body.error));
+      assert.equal(ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile, profile);
+    }
   }
+  // Ember 1.1 on the On Hold OpenCode Go route stays a non-confidential owner pick with an explicit reason.
+  const ember = await createSession(ctx, { profile: 'pi-muse-ember-1.1-go-high', requestId: 'ember-open' }, 'ember-open');
+  assert.equal(ember.status, 201, JSON.stringify(ember.body.error));
+  const emberConfidential = await createSession(ctx, { profile: 'pi-muse-ember-1.1-go-high', requestId: 'ember-conf', confidential: true }, 'ember-conf');
+  assert.equal(emberConfidential.status, 400);
+  assert.match(emberConfidential.body.error.message, /non-confidential/);
+  // Non-owner automated parent calls must not explicitly select DeepInfra DS1214 (req_521cef655654);
+  // read-only High advisors remain allowed.
+  const { createSessionService } = await import('../src/sessions/service.mjs');
+  const { createSessionStore } = await import('../src/sessions/store.mjs');
+  const svc = createSessionService({
+    sessionStore: createSessionStore({ file: join(ctx.root, 'non-owner-sessions.json') }),
+    adapter: ctx.adapter,
+    findWorkspace: async () => ({ id: ctx.workspaceId, path: ctx.repo }),
+    choices,
+    quotaGate: async (request) => ({ decision: 'allow', profile: request.profile, reason: 'test_open' }),
+  });
+  await assert.rejects(
+    () => svc.createSession({
+      deviceId: 'agent-dispatch',
+      owner: false,
+      body: createBody(ctx, { profile: 'pi-deepinfra-deepseek-flash-high', requestId: 'ds-non-owner-parent' }),
+    }),
+    (err) => err?.code === 'model_choice_invalid' && /owner manual pick/.test(err.message),
+  );
+  const advisorRes = await svc.createSession({
+    deviceId: 'requirement-flow',
+    owner: false,
+    flow: true,
+    launchRole: 'advisor',
+    body: createBody(ctx, { profile: 'pi-deepinfra-deepseek-flash-high', requestId: 'ds-advisor-high' }),
+  });
+  assert.equal(advisorRes.session.profile, 'pi-deepinfra-deepseek-flash-high');
 });
