@@ -22,9 +22,7 @@ final class LAAChatsUITests: XCTestCase {
     /// has no Recent section.
     func testEmployeeGroupAndNewChatRoutes() {
         let app = launch()
-        let host = app.images["laa.chats.host.monet"]
-        XCTAssertTrue(host.waitForExistence(timeout: 5))
-        XCTAssertEqual(host.label, "Hortensia · Monet")
+        XCTAssertFalse(app.images["laa.chats.host.monet"].exists)
         app.buttons["laa.chats.person.laa-monet"].tap()
         closeSelection(app, expected: "person:laa-monet")
         XCTAssertFalse(app.buttons["laa.chats.seeAll.employees"].exists)
@@ -41,6 +39,35 @@ final class LAAChatsUITests: XCTestCase {
         closeSelection(app, expected: "group:team")
         app.buttons["laa.chats.new"].tap()
         XCTAssertTrue(app.textFields["laa.group.editor.name"].waitForExistence(timeout: 10))
+    }
+
+    func testHeaderOpensControlsWithoutChangingAutoRecommend() {
+        let app = launch(extra: ["-LAA_UI_TEST_WEATHER"])
+        let weather = app.buttons["laa.chats.weather"]
+        let recommend = app.buttons["laa.chats.autoRecommend"]
+        let toggle = app.descendants(matching: .any)["laa.chats.autoRecommend.toggle"].firstMatch
+        XCTAssertTrue(weather.waitForExistence(timeout: 5))
+        XCTAssertTrue(recommend.isHittable)
+        XCTAssertEqual(weather.frame.size, recommend.frame.size)
+        XCTAssertEqual(weather.frame.midY, recommend.frame.midY, accuracy: 1)
+        XCTAssertLessThanOrEqual(weather.frame.maxX, recommend.frame.minX)
+        XCTAssertFalse(toggle.exists)
+        XCTAssertEqual(recommend.value as? String, "オフ")
+        recommend.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        app.buttons["laa.chats.autoRecommend.close"].tap()
+        XCTAssertTrue(toggle.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(recommend.value as? String, "オフ")
+        recommend.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        app.buttons["laa.chats.autoRecommend.close"].tap()
+        XCTAssertTrue(toggle.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(recommend.value as? String, "オン")
+        weather.tap()
+        XCTAssertTrue(app.links["laa.weather.attribution"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["laa.weather.assetpack.proof"].exists)
+        app.buttons["laa.weather.close"].tap()
     }
 
     func testListScreenshots() {

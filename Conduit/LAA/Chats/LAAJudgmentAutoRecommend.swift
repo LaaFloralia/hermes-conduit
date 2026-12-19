@@ -94,6 +94,30 @@ final class LAAJudgmentAutoRecommendStore: ObservableObject {
     }
 }
 
+struct LAAJudgmentAutoRecommendButton: View {
+    let enabled: Bool
+    let saving: Bool
+    let errorMessage: String?
+    let onChange: (Bool) -> Void
+    @State private var showingControl = false
+
+    var body: some View {
+        LAAChromeIconButton(icon: enabled ? .requirementDone : .decision,
+                            label: LAAJudgmentAutoRecommendCopy.title,
+                            identifier: LAAJudgmentAutoRecommendCopy.accessibilityIdentifier,
+                            tint: errorMessage == nil ? LAAColor.link : LAAColor.attention) {
+            showingControl = true
+        }
+        .accessibilityValue(Text(verbatim: saving ? "保存中" : (enabled ? "オン" : "オフ")))
+        .accessibilityHint(Text(verbatim: errorMessage ?? "自動回答の設定を開きます"))
+        .sheet(isPresented: $showingControl) {
+            LAAChatHeaderSheet(closeIdentifier: "laa.chats.autoRecommend.close") {
+                LAAJudgmentAutoRecommendRow(enabled: enabled, saving: saving, errorMessage: errorMessage, onChange: onChange)
+            }
+        }
+    }
+}
+
 struct LAAJudgmentAutoRecommendRow: View {
     let enabled: Bool
     let saving: Bool
@@ -106,17 +130,22 @@ struct LAAJudgmentAutoRecommendRow: View {
                 Text(verbatim: LAAJudgmentAutoRecommendCopy.title)
                     .laaTextStyle(.body)
                     .foregroundStyle(LAAColor.text)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .toggleStyle(.laaLiquidGlass)
             .disabled(saving)
             .accessibilityIdentifier(LAAJudgmentAutoRecommendCopy.toggleIdentifier)
-            Text(verbatim: errorMessage ?? LAAJudgmentAutoRecommendCopy.footer)
+            if let errorMessage {
+                Text(verbatim: errorMessage)
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.attention)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(verbatim: LAAJudgmentAutoRecommendCopy.footer)
                 .laaTextStyle(.note)
-                .foregroundStyle(errorMessage == nil ? LAAColor.secondaryText : LAAColor.attention)
+                .foregroundStyle(LAAColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(LAAJudgmentAutoRecommendCopy.accessibilityIdentifier)
     }
 }
 #endif

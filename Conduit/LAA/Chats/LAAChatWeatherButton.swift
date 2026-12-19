@@ -25,7 +25,7 @@ struct LAAChatWeatherButton: View {
     init(identifier: String = "laa.chats.weather", store: LAAFukuokaWeatherStore = .production) {
         self.identifier = identifier
         self.store = store
-        let cached = store.read() ?? LAAWeatherDebugFixture.reading
+        let cached = LAAWeatherDebugFixture.reading ?? store.read()
         _reading = State(initialValue: cached)
         _didFinishInitialLoad = State(initialValue: cached != nil)
     }
@@ -71,6 +71,7 @@ struct LAAChatWeatherButton: View {
     }
 
     @MainActor private func refresh() async {
+        guard LAAWeatherDebugFixture.reading == nil else { return }
         let previous = reading
         let next = await LAAFukuokaWeatherRefreshCoordinator.shared.refresh(force: false)
         if let next {
@@ -109,6 +110,7 @@ enum LAAWeatherDebugFixture {
     static func reloadWidget() {
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: ConduitWidgetKind.fukuokaWeather)
+        WidgetCenter.shared.reloadTimelines(ofKind: ConduitWidgetKind.employee)
         #endif
     }
 }
@@ -119,7 +121,6 @@ enum LAAWeatherDebugFixture {
 struct LAAFukuokaWeatherSheet: View {
     let reading: LAAFukuokaWeather.Reading?
     let store: LAAFukuokaWeatherStore
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var attribution: LAAFukuokaWeather.Attribution?
     @State private var lightMark: Data?
@@ -129,21 +130,8 @@ struct LAAFukuokaWeatherSheet: View {
         colorScheme == .dark ? (darkMark ?? lightMark) : (lightMark ?? darkMark)
     }
 
-    private var assetPackProof: String? {
-        if #available(iOS 26.4, macOS 26.4, *) {
-            return LAAAssetPackDiagnostics.lastProofText
-        }
-        return nil
-    }
-
     var body: some View {
-        VStack(spacing: LAASpace.s24) {
-            HStack {
-                Spacer(minLength: 0)
-                LAAChromeIconButton(systemName: "xmark", label: "Close", identifier: "laa.weather.close") {
-                    dismiss()
-                }
-            }
+        LAAChatHeaderSheet(closeIdentifier: "laa.weather.close") {
             VStack(spacing: LAASpace.s12) {
                 Image(systemName: reading?.symbolName ?? LAAFukuokaWeather.fallbackSymbolName)
                     .font(.system(size: 64, weight: .light))
@@ -167,50 +155,38 @@ struct LAAFukuokaWeatherSheet: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(Text(verbatim: reading?.accessibilityLabel ?? "\(LAAFukuokaWeather.cityName)の天気"))
             .accessibilityIdentifier("laa.weather.detail")
 
             Divider().overlay(LAAColor.separator)
 
             VStack(spacing: LAASpace.s8) {
-                if let mark = selectedMark, let image = UIImage(data: mark) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxHeight: 18)
-                        .accessibilityLabel(Text(verbatim: "Apple Weather"))
-                }
                 Link(destination: attribution?.legalPageURL ?? store.attributionLegalURL()) {
-                    Text(verbatim: attribution?.serviceName ?? "Apple Weather")
-                        .underline()
-                        .foregroundStyle(LAAColor.link)
+                    Group {
+                        if let mark = selectedMark, let image = UIImage(data: mark) {
+                            Image(uiImage: image).resizable().scaledToFit().frame(height: 18)
+                        } else {
+                            Text(verbatim: attribution?.serviceName ?? "Apple Weather")
+                                .font(.footnote).underline().foregroundStyle(LAAColor.link)
+                        }
+                    }
+                    .frame(minHeight: LAAButtonMetrics.chromeSurfaceHit)
+                    .contentShape(Rectangle())
                 }
-                .font(.footnote)
+                .accessibilityLabel(Text(verbatim: "\(attribution?.serviceName ?? "Apple Weather")の出典"))
+                .accessibilityIdentifier("laa.weather.attribution")
                 Text(verbatim: attribution?.legalAttributionText ?? "Weather data provided by Apple Weather.")
                     .laaTextStyle(.note)
                     .foregroundStyle(LAAColor.secondaryText)
                     .multilineTextAlignment(.center)
-                if let proof = assetPackProof {
-                    Text(verbatim: proof)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .multilineTextAlignment(.leading)
-                        .accessibilityIdentifier("laa.weather.assetpack.proof")
-                }
             }
-            .accessibilityIdentifier("laa.weather.attribution")
         }
-        .padding(LAASpace.s24)
-        .frame(maxWidth: 420)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(LAAColor.background.ignoresSafeArea())
         .task { await loadAttribution() }
     }
 
     @MainActor private func loadAttribution() async {
         attribution = store.readAttribution()
         reloadMarks()
-        if attribution == nil || selectedMark == nil {
+        if LAAWeatherDebugFixture.reading == nil && (attribution == nil || selectedMark == nil) {
             attribution = await LAAFukuokaWeatherRefresher.refreshAttribution(store: store)
             reloadMarks()
         }

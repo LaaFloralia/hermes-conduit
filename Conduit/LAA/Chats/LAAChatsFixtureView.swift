@@ -11,6 +11,8 @@ struct LAAChatsFixtureView: View {
     @State private var selection: Selection?
     @State private var showingGroupEditor = false
     @State private var showingStaffModels = false
+    @State private var autoRecommendEnabled = false
+    @StateObject private var usageState = LAAUsageState(widgetStore: nil)
     @EnvironmentObject private var appState: AppState
     @Environment(\.laaSettingsAction) private var settings
     @Environment(\.laaDesktop) private var laaDesktop
@@ -81,6 +83,8 @@ struct LAAChatsFixtureView: View {
 
     var body: some View {
         LAAChatsContent(snapshot: snapshot, settingsAvailable: true,
+                        usageState: usageState, openUsage: { _ in open("usage") },
+                        openUnifiedSearch: { open("search") },
                         openStaffModels: { showingStaffModels = true },
                         openPerson: { open("person:\($0.profile)") },
                         callPerson: { open("call:\($0.profile)") },
@@ -89,7 +93,9 @@ struct LAAChatsFixtureView: View {
                         newGroup: { showingGroupEditor = true },
                         openSettings: {
                             if let settings { settings() } else { open("settings") }
-                        }, retry: {}, searchChanged: {}, publishesMacCommands: false)
+                        }, retry: {}, searchChanged: {}, publishesMacCommands: false,
+                        autoRecommendEnabled: autoRecommendEnabled,
+                        changeAutoRecommend: { autoRecommendEnabled = $0 })
         .laaPhoneDetail(desktop: laaDesktop, item: $selection) { value in
             NavigationStack {
                 Text(verbatim: value.label).accessibilityIdentifier("laa.chats.fixture.selection")

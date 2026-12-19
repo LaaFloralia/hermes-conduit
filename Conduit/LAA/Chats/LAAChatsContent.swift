@@ -3,6 +3,32 @@ import LAAKit
 import SwiftUI
 import UIKit
 
+/// Keep the close button reachable even when the sheet copy needs to scroll.
+struct LAAChatHeaderSheet<Content: View>: View {
+    let closeIdentifier: String
+    @ViewBuilder let content: () -> Content
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: LAASpace.s12) {
+            LAAChromeIconButton(systemName: "xmark", label: "閉じる", identifier: closeIdentifier) {
+                dismiss()
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            ScrollView {
+                VStack(spacing: LAASpace.s24) { content() }
+                    .frame(maxWidth: .infinity)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .padding(LAASpace.s24)
+        .frame(maxWidth: 420)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(LAAColor.background.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+    }
+}
+
 /// The Chat tab (owner, 2026-11-29): the groups on top (All Staff, 定期実行,
 /// the owner's own), then one staff list (Monet, the roster staff, the
 /// uncensored Monet last).
@@ -114,47 +140,36 @@ struct LAAChatsContent: View, Equatable {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpace.s32) {
                 // Unified tab header row: exact same starting Y as Work, Plan, Doc, Astrantia.
-                // Button order (owner, 2026-12-07): Usage -> Search -> + (Search directly left of +).
-                VStack(alignment: .leading, spacing: LAASpace.s8) {
-                    LAATabHeaderRow(title: LAACopy.chatsTitle, identifier: "laa.chats.heading") {
-                        if !behindSettingsCard {
-                            HStack(spacing: LAAButtonMetrics.clusterSpacing) {
-                                // App host, independent of the selected conversation and its speaker.
-                                if let portrait = LAAChatsAvatarCache.image(profile: "laa-\(LAAStaff.monet.rawValue)") {
-                                    Image(uiImage: portrait)
-                                        .resizable().scaledToFit()
-                                        .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
-                                        .accessibilityLabel(Text(verbatim: "Hortensia · \(LAAStaff.monet.name)"))
-                                        .accessibilityIdentifier("laa.chats.host.monet")
-                                }
-                                LAAChatWeatherButton()
-                                if let usageState, let openUsage {
-                                    LAAUsageGaugeButton(usageState: usageState, identifier: "laa.chats.usage", action: openUsage)
-                                }
-                                if let openUnifiedSearch {
-                                    LAAChromeIconButton(icon: .search, label: LAASearchCopy.title,
-                                                        identifier: "laa.chats.unifiedSearch", action: openUnifiedSearch)
-                                } else if laaDesktop {
-                                    LAAChromeIconButton(icon: .search, label: LAASearchCopy.title,
-                                                        identifier: "laa.chats.unifiedSearch") {
-                                        let next = LAAChatsListNavigation.toggledSearch(showSearch: showSearch, query: query)
-                                        showSearch = next.showSearch
-                                        query = next.query
-                                        searchFocused = next.showSearch
-                                        if !next.showSearch { listFocused = true }
-                                    }
-                                }
-                                newChatButton
+                LAATabHeaderRow(title: LAACopy.chatsTitle, identifier: "laa.chats.heading") {
+                    if !behindSettingsCard {
+                        HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                            LAAChatWeatherButton()
+                            if let autoRecommendEnabled, let changeAutoRecommend {
+                                LAAJudgmentAutoRecommendButton(enabled: autoRecommendEnabled, saving: autoRecommendSaving,
+                                                               errorMessage: autoRecommendError, onChange: changeAutoRecommend)
                             }
-                            .fixedSize()
+                            if let usageState, let openUsage {
+                                LAAUsageGaugeButton(usageState: usageState, identifier: "laa.chats.usage", action: openUsage)
+                            }
+                            if let openUnifiedSearch {
+                                LAAChromeIconButton(icon: .search, label: LAASearchCopy.title,
+                                                    identifier: "laa.chats.unifiedSearch", action: openUnifiedSearch)
+                            } else if laaDesktop {
+                                LAAChromeIconButton(icon: .search, label: LAASearchCopy.title,
+                                                    identifier: "laa.chats.unifiedSearch") {
+                                    let next = LAAChatsListNavigation.toggledSearch(showSearch: showSearch, query: query)
+                                    showSearch = next.showSearch
+                                    query = next.query
+                                    searchFocused = next.showSearch
+                                    if !next.showSearch { listFocused = true }
+                                }
+                            }
+                            newChatButton
                         }
-                    }
-                    .padding(.trailing, trailingInset - columnInset)
-                    if let autoRecommendEnabled, let changeAutoRecommend {
-                        LAAJudgmentAutoRecommendRow(enabled: autoRecommendEnabled, saving: autoRecommendSaving,
-                                                    errorMessage: autoRecommendError, onChange: changeAutoRecommend)
+                        .fixedSize()
                     }
                 }
+                .padding(.trailing, trailingInset - columnInset)
                 if showSearch { search }
                 if snapshot.groupsState == .offline {
                     HStack(spacing: 8) {
