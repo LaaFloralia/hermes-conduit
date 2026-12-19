@@ -50,10 +50,10 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(rec.valid, true);
   assert.equal(rec.sessionNewEqualsSwitch, true);
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 14);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 14);
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 15);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 15);
   assert.equal(rec.entrances.chatRegular.eligibleCount, 12);
-  assert.equal(rec.entrances.chatUncensored.eligibleCount, 2);
+  assert.equal(rec.entrances.chatUncensored.eligibleCount, 3);
   assert.equal(rec.entrances.staffBulkChat.eligibleCount, 12);
   assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 12);
   assert.equal(rec.summary.supersededChatEntries, 1);

@@ -437,11 +437,9 @@ struct LAAModelCapsule: View {
             return "DeepSeek V4.1 Flash"
         }
         if lower.hasPrefix("deepseek") {
-            // "deepseek-v4.1-flash" → "DeepSeek V4.1 Flash", "deepseek-v4.1-flash-abliterated-fast" → "DeepSeek V4.1 Flash Abliterated".
-            var parts = raw.dropFirst("deepseek".count).split(separator: "-")
-            if parts.contains(where: { $0.lowercased() == "abliterated" }), parts.last?.lowercased() == "fast" {
-                parts.removeLast()
-            }
+            // "deepseek-v4.1-flash" → "DeepSeek V4.1 Flash", "deepseek-v4.1-flash-abliterated-fast" → "DeepSeek V4.1 Flash Abliterated Fast".
+            // Refuseless serves the Abliterated and Abliterated Fast twins side by side (2026-12-19), so Fast stays in the name.
+            let parts = raw.dropFirst("deepseek".count).split(separator: "-")
             let words = parts.map { $0.prefix(1).uppercased() + $0.dropFirst() }
             return (["DeepSeek"] + words).joined(separator: " ")
         }

@@ -169,6 +169,7 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   const uncensoredSession = opts.profiles.filter((p) => p.uncensored === true);
   assert.deepEqual(uncensoredSession.map((p) => [p.id, p.provider, p.model, p.manual, p.nonConfidential]), [
     ['pi-deepseek-1214-abliterated-high', 'pi-refuseless', 'deepseek-v4.1-flash-abliterated', true, true],
+    ['pi-deepseek-1214-abliterated-fast-high', 'pi-refuseless', 'deepseek-v4.1-flash-abliterated-fast', true, true],
   ]);
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
@@ -202,6 +203,7 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
     ...allowedManualGoSession,
     ...allowedManualDeepInfraSession,
     'pi-deepseek-1214-abliterated-high',
+    'pi-deepseek-1214-abliterated-fast-high',
   ]);
   for (const profiles of [opts.profiles, opts.switchProfiles]) {
     for (const pid of allowedManualGoSession) {

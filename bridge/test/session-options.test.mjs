@@ -980,7 +980,10 @@ test('live /v1/session-options route includes DS1214 Fast & Ember 1.1 on session
   const uncensoredSessionModels = sessionModels.filter((m) => m.uncensored === true);
   assert.deepEqual(
     uncensoredSessionModels.map((m) => [m.provider, m.model, m.manual, m.nonConfidential, m.efforts]),
-    [['pi-refuseless', 'deepseek-v4.1-flash-abliterated', true, true, ['high']]],
+    [
+      ['pi-refuseless', 'deepseek-v4.1-flash-abliterated', true, true, ['high']],
+      ['pi-refuseless', 'deepseek-v4.1-flash-abliterated-fast', true, true, ['high']],
+    ],
   );
   const refProfile = data.profiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');
   assert.ok(refProfile && refProfile.provider === 'pi-refuseless' && refProfile.uncensored === true && refProfile.manual === true && refProfile.nonConfidential === true);

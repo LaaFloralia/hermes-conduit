@@ -127,7 +127,8 @@ final class LAAHarnessSelectionTests: XCTestCase {
         }
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("gemini-4-hydrogen"))
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("gemini-helium"))
-        XCTAssertEqual(LAAModelCapsule.readableName("deepseek-v4.1-flash-abliterated-fast"), "DeepSeek V4.1 Flash Abliterated")
+        XCTAssertEqual(LAAModelCapsule.readableName("deepseek-v4.1-flash-abliterated-fast"), "DeepSeek V4.1 Flash Abliterated Fast")
+        XCTAssertEqual(LAAModelCapsule.readableName("deepseek-v4.1-flash-abliterated"), "DeepSeek V4.1 Flash Abliterated")
         XCTAssertEqual(LAAModelDisplay.name("swe-2-1-medium"), "SWE-2.1")
         XCTAssertTrue(LAAHarness.metered(workProvider: "claude-api"))
         XCTAssertTrue(LAAHarness.metered(workProvider: "pi-gemini-api"))
