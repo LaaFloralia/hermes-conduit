@@ -16,6 +16,10 @@ export function createDecisionRoutes({ service }) {
       const { fetchedAt: _fetchedAt, ...stable } = data;
       return conditionalJson(req, data, { etag: etagForJson({ audience, ...stable }) });
     } },
+    { method: 'GET', path: '/v1/decisions/auto-recommend', auth: true, scope: 'sessions:read',
+      handler: () => ({ status: 200, data: service.autoRecommendState() }) },
+    { method: 'PUT', path: '/v1/decisions/auto-recommend', auth: true, scope: 'sessions:write', idempotent: true,
+      handler: async ({ rawBody }) => ({ status: 200, data: await service.setAutoRecommend(parseObjectBody(rawBody).enabled) }) },
     { method: 'GET', pattern: /^\/v1\/decisions\/(dec_[0-9a-f]{16})$/, auth: true, scope: 'sessions:read', handler: ({ params }) => ({ status: 200, data: service.get(params[0]) }) },
     { method: 'GET', pattern: /^\/v1\/decisions\/(dec_[0-9a-f]{16})\/images\/(img_[0-9a-f]{12})$/, auth: true, scope: 'sessions:read',
       handler: ({ req, params: [id, imgId] }) => {

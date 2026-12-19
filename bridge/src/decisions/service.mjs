@@ -3,7 +3,7 @@ import { notifyOwner } from '../notify/index.mjs';
 import { classifyAudience } from '../notify/audience.mjs';
 import { BridgeError, badRequest } from '../errors.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
-import { decisionCategory } from './store.mjs';
+import { AUTO_RECOMMEND_REASON, autoRecommendEligible, decisionCategory } from './store.mjs';
 import { assertValidDecisionMediaLinks } from './links.mjs';
 import { dirname, join } from 'node:path';
 import { createJsonFile } from '../routes/state-file.mjs';
@@ -143,9 +143,16 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
   // (records) → Map(id → cause) of open flow-raised items whose work has settled
   // (settled.mjs); the requirement flow supplies it. Null: nothing is withdrawn.
   settledDecisions = null,
+  autoRecommendFile = typeof store?.file === 'string' ? join(dirname(store.file), 'decision-auto-recommend.json') : null,
   followupsFile = typeof store?.file === 'string' ? join(dirname(store.file), 'all-staff-followups.json') : null }) {
   const sessionRef = (id) => refs?.('session', id) ?? null;
   const followupsState = followupsFile ? createJsonFile({ file: followupsFile, initial: () => ({ items: [] }) }) : null;
+  const autoRecommendState = autoRecommendFile ? createJsonFile({ file: autoRecommendFile, schema: 1, initial: () => ({ enabled: false, updatedAt: null }) }) : null;
+  let applyingAutoRecommend = null;
+  const autoRecommendView = (s) => ({ enabled: s?.enabled === true, updatedAt: typeof s?.updatedAt === 'string' ? s.updatedAt : null });
+  const autoRecommendEnabled = () => {
+    try { return autoRecommendState?.readView()?.enabled === true; } catch { return false; }
+  };
   let cachedFollowups = { view: null, index: null };
   // One read of each store per call, indexed in memory (PROJECT-RULES).
   function relatedContext(allSessions = null) {
@@ -540,8 +547,46 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     })().finally(() => { delivering = null; });
     return delivering;
   }
+  // The owner's auto-recommend toggle (2026-12-19): answer open owner-board items that
+  // carry a single recommended option and are not strict owner-only or guard/high-risk
+  // classes. The store re-checks eligibility; anything refused stays on the board.
+  async function applyAutoRecommend() {
+    if (!autoRecommendState) return { enabled: false, answered: [] };
+    if (!autoRecommendEnabled()) return { enabled: false, answered: [] };
+    if (applyingAutoRecommend) return applyingAutoRecommend;
+    applyingAutoRecommend = (async () => {
+      const answered = [];
+      for (const r of recordsView()) {
+        if (!autoRecommendEligible(r)) continue;
+        let result;
+        try { result = store.autoRecommend(r.id, AUTO_RECOMMEND_REASON); }
+        catch (e) {
+          if (e instanceof BridgeError && ['decision_closed', 'decision_expired', 'decision_auto_recommend_ineligible'].includes(e.code)) continue;
+          throw e;
+        }
+        if (result.replayed) continue;
+        const updated = await deliver(result.decision);
+        emitDecisionEvent('decision.answered', updated);
+        answered.push(r.id);
+      }
+      if (answered.length) { await refreshBadge?.(); sessions?.invalidateSync?.(); }
+      return { enabled: true, answered };
+    })().finally(() => { applyingAutoRecommend = null; });
+    return applyingAutoRecommend;
+  }
   return {
-    view, hasOpen, hasOpenBlocking, sync, list, deliverWaiting,
+    view, hasOpen, hasOpenBlocking, sync, list, deliverWaiting, applyAutoRecommend,
+    autoRecommendState: () => (autoRecommendState ? autoRecommendView(autoRecommendState.readView()) : { enabled: false, updatedAt: null }),
+    setAutoRecommend: async (enabled) => {
+      if (typeof enabled !== 'boolean') throw badRequest('decision_auto_recommend_invalid', 'enabled must be true or false');
+      if (!autoRecommendState) return { enabled: false, updatedAt: null, answered: [] };
+      const state = autoRecommendState.mutate((s) => {
+        if (s.enabled !== enabled) { s.enabled = enabled; s.updatedAt = new Date(now()).toISOString(); }
+        return autoRecommendView(s);
+      });
+      const applied = enabled ? await applyAutoRecommend() : { answered: [] };
+      return { ...state, answered: applied.answered };
+    },
     get: (id) => {
       const record = store.get(id);
       return withRelated(view(record), relatedContext(), record.source ?? {});

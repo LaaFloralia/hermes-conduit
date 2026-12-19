@@ -295,10 +295,14 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     timer.unref();
     sessionOptions.registerCleanup?.(() => clearInterval(timer));
     sessionService.syncDaemon().catch(() => {});
-    const decisionSync = setInterval(() => { decisions.sync().catch(() => {}); }, 5_000);
+    const decisionSync = setInterval(() => {
+      decisions.sync().catch(() => {});
+      decisions.applyAutoRecommend?.().catch(() => {});
+    }, 5_000);
     decisionSync.unref();
     sessionOptions.registerCleanup?.(() => clearInterval(decisionSync));
     decisions.sync().catch(() => {});
+    decisions.applyAutoRecommend?.().catch(() => {});
     // Fixed 5-category notification allowlist (owner 2026-12-07): 1:1 staff message polling
     // stays disabled in production (explicit options.staffMessages remains available for tests).
     if (!lane && options.staffMessages) {

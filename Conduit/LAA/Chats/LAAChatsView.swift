@@ -40,6 +40,7 @@ struct LAAChatsView: View {
     @State private var cachedPreviews: [String: OfflineCachedMessage] = [:]
     @State private var previewDashboard: UUID?
     @State private var snapshotHold = LAAChatsSnapshotHold()
+    @StateObject private var autoRecommend = LAAJudgmentAutoRecommendStore()
 
     private struct PreviewRequest: Hashable {
         let dashboard: UUID?
@@ -338,9 +339,18 @@ struct LAAChatsView: View {
             Task { await refresh() }
         }, searchChanged: {
             if listActive { appState.noteChatListInteraction() }
+        }, autoRecommendEnabled: autoRecommend.enabled,
+           autoRecommendSaving: autoRecommend.saving,
+           autoRecommendError: autoRecommend.errorMessage,
+           changeAutoRecommend: { next in
+            Task { await autoRecommend.setEnabled(next, bridge: bridge) }
         })
         .equatable()
         .laaTabBarClearance(showsGlassTabBar)
+        .task(id: "\(bridge.revision)|\(listActive)|\(appState.isConnected)") {
+            guard listActive, appState.isConnected else { return }
+            await autoRecommend.load(bridge: bridge)
+        }
         .onChange(of: appState.activeDashboardID) { _, _ in deletion = nil }
         .confirmationDialog(LAACopy.Groups.deleteTitle, isPresented: Binding(
             get: { deletion != nil }, set: { if !$0 { deletion = nil } }

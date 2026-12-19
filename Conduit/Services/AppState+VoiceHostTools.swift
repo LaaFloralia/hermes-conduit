@@ -76,7 +76,12 @@ extension AppState {
         // Maps run on this iPhone's MapKit for every live mode; "me" and
         // saved places check the mode's location consent at each call.
         // Confirmations Hermes put on screen, answered out loud.
-        let local = phoneTools + [MapsVoiceTool.tool] + presentVoiceTools
+        var local = phoneTools + [MapsVoiceTool.tool] + presentVoiceTools
+#if LAA_BUILD
+        if LAAIPhoneOperatorSettings.isEnabled(), LAAIPhoneOperatorTool.isDeviceSupported {
+            local.append(LAAIPhoneOperatorTool.tool)
+        }
+#endif
         guard !keys.isEmpty || phoneAllowed else { return ([], local) }
         // The connection or the plugin's report isn't back yet (a gateway
         // restart): can't ask now, which isn't "nothing offered".
@@ -129,6 +134,12 @@ extension AppState {
 
     /// One call for the running call. What the model hears back.
     func callVoiceHostTool(_ tool: VoiceHostTool, arguments: [String: Any], mode: LiveVoiceModeName?, scope: VoiceHostToolScope? = nil) async -> [String: String] {
+#if LAA_BUILD
+        // On-device iPhone operation needs no Hermes pairing and never leaves the phone.
+        if tool.name == LAAIPhoneOperatorTool.name {
+            return await LAAIPhoneOperatorTool.run(arguments) { [weak self] in self?.liveCallLastUserTurn() ?? (nil, "") }
+        }
+#endif
         let scope = scope ?? currentVoiceHostToolScope
         guard scope.dashboardID == activeDashboardID else { return ["error": "That isn't available on this call."] }
         switch tool.key {

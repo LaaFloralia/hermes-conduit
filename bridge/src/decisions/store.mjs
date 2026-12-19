@@ -84,6 +84,18 @@ const normalizeKind = (kind) => String(kind).normalize('NFKC').replace(/[\s・�
 const matchesKind = (group, kind) => group.some((pattern) => pattern.test(normalizeKind(kind)));
 export const ownerOnlyKind = (kind) => matchesKind(POLICY.owner, kind);
 export const monetReviewHighRiskKind = (kind) => matchesKind(POLICY.review, kind);
+export const AUTO_RECOMMEND_REASON = 'おまかせ自動回答（推奨）';
+// Owner-authorized auto-recommend (2026-12-19): only open owner-board items that carry a
+// single recommended option and are not an owner-only class, a guard kind, a review
+// high-risk kind, or an escalation. Fail-closed on anything unrecognized.
+export function autoRecommendEligible(r) {
+  if (!r || r.status !== 'open' || r.category !== 'owner') return false;
+  if (r.escalation || r.highRisk === true) return false;
+  const kind = r.ownerKind;
+  if (typeof kind !== 'string' || !kind.trim()) return false;
+  if (matchesKind(POLICY.owner, kind) || matchesKind(POLICY.guard, kind) || matchesKind(POLICY.review, kind)) return false;
+  return Array.isArray(r.options) && r.options.filter((o) => o.recommended === true).length === 1;
+}
 export function parseOwnerImpact(impact) {
   if (typeof impact !== 'string') return null;
   const match = OWNER_IMPACT_RE.exec(impact);
@@ -353,11 +365,11 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
     if (!r) throw notFound('decision not found');
     return r;
   }
-  function reserve(s, id, deviceId, body, retry, monetReason = null) {
+  function reserve(s, id, deviceId, body, retry, monetReason = null, { autoRecommend = false } = {}) {
     if (body.quick !== undefined && typeof body.quick !== 'boolean') throw badRequest('decision_invalid', 'quick must be boolean');
     const r = find(s, id);
-    if (monetReason && (r.category === 'owner' || r.escalation)) throw conflict('decision_owner_only', 'この判断は社長だけが回答できます。');
-    const key = monetReason ? JSON.stringify(['monet', r.id, 'proxy']) : JSON.stringify([deviceId, requestKey(body.requestId)]);
+    if (monetReason && (r.category === 'owner' || r.escalation) && !(autoRecommend && autoRecommendEligible(r))) throw conflict('decision_owner_only', 'この判断は社長だけが回答できます。');
+    const key = monetReason ? JSON.stringify([autoRecommend ? 'auto' : 'monet', r.id, 'proxy']) : JSON.stringify([deviceId, requestKey(body.requestId)]);
     const note = retry ? null : answerNote(body.note);
     const optionIndex = body.optionIndex ?? null;
     const digest = createHash('sha256').update(JSON.stringify([r.id, retry, optionIndex, note, ...(monetReason ? [monetReason] : [])])).digest('hex');
@@ -537,6 +549,16 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
     }),
     reserveMonet: (id, body, reason) => mutate((s, { markDirty }) => {
       const res = reserve(s, id, 'monet', body, false, proxyReason(reason));
+      if (!res.replayed) markDirty();
+      return res;
+    }),
+    // Owner-authorized toggle: answers a safe owner-board item with its recommended option,
+    // recorded as a Monet proxy answer the owner can still overturn.
+    autoRecommend: (id, reason = AUTO_RECOMMEND_REASON) => mutate((s, { markDirty }) => {
+      const r = find(s, id);
+      if (!autoRecommendEligible(r)) throw conflict('decision_auto_recommend_ineligible', 'この判断は自動回答できません。');
+      const optionIndex = r.options.findIndex((o) => o.recommended === true);
+      const res = reserve(s, id, 'monet', { optionIndex, note: null }, false, proxyReason(reason), { autoRecommend: true });
       if (!res.replayed) markDirty();
       return res;
     }),

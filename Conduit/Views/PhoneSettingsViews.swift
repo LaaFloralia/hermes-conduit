@@ -29,6 +29,11 @@ struct PhoneSettingsPage: View {
     @State private var askingVoiceMode: LiveVoiceModeName?
     /// Loaded on appear (loading prunes and saves).
     @State private var voiceUses = HealthVoiceReadLog()
+    #if LAA_BUILD
+    @State private var iphoneOperatorEnabled = LAAIPhoneOperatorSettings.isEnabled()
+    @State private var iphoneOperatorReport: LAAIPhoneOperatorAccessReport?
+    @State private var iphoneOperatorChecking = false
+    #endif
 
     private var preferences: PhoneSyncPreferences { engine.preferences }
     private var pluginServes: Bool { appState.notifierPlugin.reports(AppState.phoneSyncCapability) }
@@ -71,6 +76,9 @@ struct PhoneSettingsPage: View {
                 if preferences.isOn { voiceSection }
                 actionSection
             }
+            #if LAA_BUILD
+            if LAAIPhoneOperatorTool.isDeviceSupported { iphoneOperatorSection }
+            #endif
         }
         .navigationTitle("Calendar & phone")
         // Sharing turns on after its consent sheet, so the rows it reveals
@@ -371,6 +379,49 @@ struct PhoneSettingsPage: View {
             }
         }
     }
+
+    #if LAA_BUILD
+    /// Voice-only iPhone operation (PoKI-style look/do loop on this phone).
+    /// Off by default; the connection check probes the loopback runner only.
+    private var iphoneOperatorSection: some View {
+        ConduitSettingsSection(title: "iPhoneの音声操作", symbol: "iphone", tint: .conduitAccent) {
+            Toggle(isOn: Binding(get: { iphoneOperatorEnabled }, set: { on in
+                Haptics.selection()
+                iphoneOperatorEnabled = on
+                LAAIPhoneOperatorSettings.setEnabled(on)
+                if !on { iphoneOperatorReport = nil }
+            })) {
+                Text(verbatim: "通話中にMonetがこのiPhoneを操作する")
+            }
+            .accessibilityIdentifier("settings.phone.iphone-operator")
+            Text(verbatim: "PoKIと同じ構成の操作ランナーをこのiPhone内で起動している時だけ使えます。画面を見る・タップ・入力・スワイプ・アプリ起動・ホームに戻るに対応し、パスワード・認証・支払・削除・公開・法務は拒否します。外部のMacやサーバーは経由しません。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button {
+                Haptics.selection()
+                iphoneOperatorChecking = true
+                Task {
+                    let report = await LAAIPhoneOperatorClient.shared.probe()
+                    iphoneOperatorChecking = false
+                    iphoneOperatorReport = report
+                }
+            } label: {
+                Label(iphoneOperatorChecking ? "接続を確認中…" : "接続確認", systemImage: "dot.radiowaves.left.and.right")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6).frame(minHeight: 48)
+            }
+            .disabled(iphoneOperatorChecking)
+            .conduitGlassControl(cornerRadius: 17, tint: .conduitAccent.opacity(0.18))
+            .accessibilityIdentifier("settings.phone.iphone-operator.probe")
+            if let report = iphoneOperatorReport {
+                Text(verbatim: report.message)
+                    .font(.caption)
+                    .foregroundStyle(report.ready ? Color.secondary : Color.orange)
+                    .accessibilityIdentifier("settings.phone.iphone-operator.status")
+            }
+        }
+    }
+    #endif
 
     private func voiceBinding(_ mode: LiveVoiceModeName) -> Binding<Bool> {
         Binding(
