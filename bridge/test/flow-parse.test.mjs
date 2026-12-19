@@ -429,6 +429,28 @@ test('opinion synthesis gate: conflicting staff, duplicates, hollow rationales, 
 });
 
 
+test('oversized Japanese contributions retain every returned role in the digest, schema and repair', () => {
+  const roles = ['cto', 'argus', 'cpo', 'cro'];
+  const long = '長い説明'.repeat(1000);
+  const staff = roles.map(role => ({ role, state: 'done', position: role + long, evidence: long, risk: long }));
+  staff.push({ role: 'cfo', state: 'failed' });
+  const flow = { request: { title: '調査', details: long, ownerText: long + '。' }, size: 'L', risk: [], staff };
+  const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false });
+  const { prompt } = advisorTask({ flow, config });
+  assert.ok(Buffer.byteLength(prompt) <= 15500);
+  const example = JSON.parse(prompt.split('```json\n').at(-1).split('\n```')[0]);
+  assert.deepEqual(example.staffSynthesis.map(row => row.role), roles);
+  for (const role of roles) assert.ok(prompt.includes(`- ${role}: ${role}`));
+  assert.ok(advisorRepair('requirements_count_invalid', roles).includes(roles.join(', ')));
+});
+
+test('flat acceptance overflow is never silently clipped', () => {
+  for (const value of ['項目', { text: '項目' }]) {
+    const text = JSON.stringify({ schema: 'laa.design.v1', requirements: Array(13).fill(value) });
+    assert.equal(parseDesign(text).error, 'requirement_0_acceptance_count_invalid');
+  }
+});
+
 test('design repair: a single requirement written as a flat acceptance list is accepted', () => {
   const raw = {
     schema: 'laa.design.v1', summary: 'APIルート復活',

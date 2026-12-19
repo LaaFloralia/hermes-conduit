@@ -52,7 +52,7 @@ export function staffPrompt({ member, flow }) {
   ].filter((line) => line !== null).join('\n');
 }
 
-function staffDigest(flow) {
+function staffDigest(flow, maxBytes = 3200) {
   const rows = (flow.staff ?? []).filter((row) => row.state === 'done');
   if (!rows.length) return '(no staff contribution was returned)';
   const conflicts = detectStaffConflicts(rows);
@@ -62,13 +62,17 @@ function staffDigest(flow) {
       conflicts.disagreePairs.length ? `disagree=${conflicts.disagreePairs.map((p) => `${p.from}->${p.with ?? 'peer'}`).join(',')}` : null,
     ].filter(Boolean).join('; ')} — resolve the trade-off explicitly; do not adopt all conflicting sides verbatim]`
     : null;
+  // Every returned role must be visible: the parser requires a decision for each
+  // one. Never spend the whole digest on the first long reply.
+  const prefix = header ? `${header}\n` : '';
+  const perRole = Math.floor((maxBytes - Buffer.byteLength(prefix) - rows.length + 1) / rows.length);
   const body = rows.map((row) => {
     const ev = String(row.evidence ?? '').trim();
     const ungrounded = isUngroundedEvidence(ev);
     const evLine = ev
       ? `  evidence${ungrounded ? ' [UNGROUNDED]' : ''}: ${ev}`
       : '  evidence: (not provided — verify before adopting)';
-    return [
+    const detail = [
       `- ${row.role}: ${block(row.position)}`,
       evLine,
       row.scope ? `  scope: ${row.scope}` : null,
@@ -77,13 +81,17 @@ function staffDigest(flow) {
       row.ask && !/^none$/i.test(row.ask) ? `  ask: ${row.ask}` : null,
       ...(row.acceptance ?? []).map((line) => `  acceptance: ${line}`),
     ].filter(Boolean).join('\n');
+    if (Buffer.byteLength(detail) <= perRole) return detail;
+    const share = Math.floor(perRole / 3);
+    return clipBytes([`- ${row.role}: ${clipBytes(block(row.position), share)}`,
+      clipBytes(evLine, share), `  risk: ${row.risk || '—'}`].join('\n'), perRole);
   }).join('\n');
-  return header ? `${header}\n${body}` : body;
+  return prefix + body;
 }
 
-const designExample = (profiles) => JSON.stringify({
+const designExample = (profiles, roles) => JSON.stringify({
   schema: DESIGN_SCHEMA, summary: '≤600 chars, Japanese',
-  staffSynthesis: [{ role: 'cto', decision: 'adopted | modified | rejected', rationale: 'trade-off rationale & scope dedupe' }],
+  staffSynthesis: roles.map(role => ({ role, decision: 'adopted | modified | rejected', rationale: 'trade-off rationale & scope dedupe' })),
   requirements: [{ title: 'the owner\'s words for requirement 0; a new Japanese title for any added one', details: 'what will be true when done (Japanese)',
     acceptance: [{ id: 'a1', text: 'observable result (Japanese, ≤300 bytes)', check: 'one shell command that exits 0 when met (abs paths or cd /abs/dir && ...; no prose/arrows), or "LOOK: <what to inspect>" (≤600 bytes)' }] }],
   packages: [{ id: 'wp1', requirement: 0, title: '対象｜作業', profile: profiles.join(' | '), xhighReason: `only with neon-xhigh: ${XHIGH_REASONS.join(' | ')}`, repo: '/Users/laa/dev/<repo> or null', owns: ['path/**'], after: [],
@@ -167,10 +175,10 @@ export function advisorTask({ flow, config }) {
     '',
     `End your reply with exactly one fenced json block of schema ${DESIGN_SCHEMA}, shaped like this:`,
     '```json',
-    designExample(profiles),
+    designExample(profiles, (flow.staff ?? []).filter(row => row.state === 'done').map(row => row.role)),
     '```',
   ].filter((line) => line !== null).join('\n');
-  let parts = { details: clipBytes(request.details, 4500), ownerText: withOwnerText ? clipBytes(request.ownerText, 2000) : '', staff: clipBytes(staffDigest(flow), 3200) };
+  let parts = { details: clipBytes(request.details, 4500), ownerText: withOwnerText ? clipBytes(request.ownerText, 2000) : '', staff: staffDigest(flow) };
   let prompt = build(parts);
   // The rules and the schema example are the contract: when the request, the owner's text and the
   // staff digest together overflow the budget, shrink those three proportionally instead of
@@ -180,7 +188,10 @@ export function advisorTask({ flow, config }) {
     const sizes = Object.fromEntries(Object.entries(parts).map(([key, value]) => [key, Buffer.byteLength(value)]));
     const total = sizes.details + sizes.ownerText + sizes.staff;
     const keep = Math.max(0, total - over - 64) / Math.max(1, total);
-    parts = Object.fromEntries(Object.entries(parts).map(([key, value]) => [key, clipBytes(value, Math.floor(sizes[key] * keep))]));
+    parts = Object.fromEntries(Object.entries(parts).map(([key, value]) => {
+      const budget = Math.floor(sizes[key] * keep);
+      return [key, key === 'staff' ? staffDigest(flow, budget) : clipBytes(value, budget)];
+    }));
     prompt = build(parts);
   }
   return {
@@ -193,7 +204,7 @@ export function advisorTask({ flow, config }) {
 }
 
 // Sent once when the adviser's reply could not be parsed.
-export function advisorRepair(error) {
+export function advisorRepair(error, staffRoles = []) {
   const code = String(error ?? '');
   let hint = '';
   if (code === 'staff_synthesis_required' || code.startsWith('staff_synthesis_missing_roles:') || code.startsWith('staff_synthesis_duplicate_role:')) {
@@ -213,7 +224,8 @@ export function advisorRepair(error) {
   } else if (code.startsWith('package_') || code === 'packages_count_invalid') {
     hint = ' Each packages[] item needs id, requirement (integer index into requirements), title, profile, repo, owns (array of paths), after, purpose, completion, scope, and prompt.';
   }
-  return `Your reply could not be used: ${error}.${hint} Reply again with exactly one fenced json block of schema ${DESIGN_SCHEMA} as specified in the task, and nothing after it.`;
+  const required = staffRoles.length ? ` Required staffSynthesis roles (one each): ${staffRoles.join(', ')}.` : '';
+  return `Your reply could not be used: ${error}.${hint}${required} Reply again with exactly one fenced json block of schema ${DESIGN_SCHEMA} as specified in the task, and nothing after it.`;
 }
 
 // The brief of one implementation session: task, inputs, owned files, done

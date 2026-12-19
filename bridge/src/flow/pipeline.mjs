@@ -532,7 +532,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (!parsed.fatal && advisor.repairs < 1) {
       // One repair: tell the adviser what was unusable and wait for its next return.
       const beganAt = stamp();
-      await runners.send({ sessionId: advisor.sessionId, messageId: `${flow.id}:advise:repair`, text: advisorRepair(parsed.error) });
+      await runners.send({ sessionId: advisor.sessionId, messageId: `${flow.id}:advise:repair`, text: advisorRepair(parsed.error, staffRoles) });
       flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, repairs: advisor.repairs + 1, reason: parsed.error, resumedAt: beganAt } });
       return 'repair';
     }

@@ -232,7 +232,8 @@ export function parseDesign(text, { allowedProfiles = null, defaultProfile = nul
     if (rawRequirements && typeof rawRequirements === 'object' && !Array.isArray(rawRequirements)) rawRequirements = [rawRequirements];
     if (Array.isArray(rawRequirements) && rawRequirements.length > 0
       && rawRequirements.every((item) => item && typeof item === 'object' && !Array.isArray(item) && !('acceptance' in item) && typeof item.text === 'string')) {
-      const acceptance = rawRequirements.slice(0, MAX_ACCEPTANCE).map((entry, at) => ({
+      if (rawRequirements.length > MAX_ACCEPTANCE) throw new Error('requirement_0_acceptance_count_invalid');
+      const acceptance = rawRequirements.map((entry, at) => ({
         id: typeof entry.id === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(entry.id) ? entry.id : `a${at + 1}`,
         text: entry.text, check: entry.check ?? null,
       }));
@@ -242,7 +243,7 @@ export function parseDesign(text, { allowedProfiles = null, defaultProfile = nul
     if (Array.isArray(rawRequirements) && rawRequirements.length > 0
       && rawRequirements.every((item) => typeof item === 'string' && item.trim())) {
       rawRequirements = [{ title: requestTitle || 'Owner requirement', details: requestDetails || null,
-        acceptance: rawRequirements.slice(0, MAX_ACCEPTANCE).map((text, at) => ({ id: `a${at + 1}`, text, check: null })) }];
+        acceptance: rawRequirements.map((text, at) => ({ id: `a${at + 1}`, text, check: null })) }];
       coercedSingle = true;
     }
     if (!Array.isArray(rawRequirements) || rawRequirements.length < 1 || rawRequirements.length > MAX_REQUIREMENTS) throw new Error('requirements_count_invalid');
