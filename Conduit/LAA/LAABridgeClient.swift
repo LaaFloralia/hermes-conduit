@@ -159,6 +159,17 @@ enum LAABridgeJSONValue: Decodable, Equatable {
         guard Decimal(intVal) == value else { return nil }
         return intVal
     }
+
+    var foundationObject: Any {
+        switch self {
+        case .null: return NSNull()
+        case .bool(let v): return v
+        case .number(let v): return NSDecimalNumber(decimal: v)
+        case .string(let v): return v
+        case .array(let items): return items.map(\.foundationObject)
+        case .object(let dict): return dict.mapValues(\.foundationObject)
+        }
+    }
 }
 
 /// HTTP failures retain the server's code and details for safe reconciliation.

@@ -66,6 +66,37 @@ final class LAAStaffVoiceSettingsTests: XCTestCase {
         XCTAssertTrue(summary.contains("代替"))
         XCTAssertFalse(summary.contains("稼働："))
     }
+
+    func testEngineStoreSetModeUpdatesModeAndPersistsConfig() async throws {
+        let store = LAAStaffCallEngineStore(defaults: UserDefaults(suiteName: "test.staffCallMode.\(UUID().uuidString)")!)
+        store.persists = false
+        let initial = LAAStaffCallEngineConfig(
+            order: [.localLive],
+            engines: [
+                LAAStaffCallEngineName.localLive.rawValue: .init(enabled: true),
+                LAAStaffCallEngineName.gptLiveAPI.rawValue: .init(enabled: true, model: "gpt-live-1.2", voice: "marin", dailyCalls: 20),
+            ],
+            mode: .localLive
+        )
+        store.adopt(initial)
+        XCTAssertEqual(store.config.mode, .localLive)
+        XCTAssertEqual(store.engine, .localLive)
+
+        var recorded: [LAAStaffCallEngineName] = []
+        store.writeMode = { nextMode in
+            recorded.append(nextMode)
+            var updated = initial
+            updated.mode = nextMode
+            return updated
+        }
+        let switched = try await store.setMode(.gptLiveAPI)
+        XCTAssertEqual(switched.mode, .gptLiveAPI)
+        XCTAssertEqual(store.engine, .gptLive)
+        let back = try await store.setMode(.localLive)
+        XCTAssertEqual(back.mode, .localLive)
+        XCTAssertEqual(store.engine, .localLive)
+        XCTAssertEqual(recorded, [.gptLiveAPI, .localLive])
+    }
 }
 
 private final class SpeechResponse: URLProtocol, @unchecked Sendable {

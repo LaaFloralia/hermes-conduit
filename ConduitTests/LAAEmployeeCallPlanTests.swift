@@ -110,13 +110,44 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertEqual(LAAEmployeeCallPlan.make(profile: "laa-monet", engine: .geminiLive, savedVoice: "Kore")?.voice, "Kore")
     }
 
-    func testNoPlanCanNameGPTLiveOrAnotherEngine() {
-        for engine in [VoiceCallEngine.gptLive, .grokLive, .qwenLive] {
+    func testGptLiveAPIAllowedForRegularStaffOnlyAndUncensoredPinnedToLocalLive() throws {
+        // Regular callable staff can build a GPT Live 1.2 (API) plan when selected in Settings;
+        // uncensored Monet stays strictly pinned to Local Live; grok/qwen remain disallowed.
+        let monetGPT = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet", engine: .gptLive, savedVoice: nil))
+        XCTAssertEqual(monetGPT.engine, .gptLive)
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: .gptLive, savedVoice: nil))
+        for engine in [VoiceCallEngine.grokLive, .qwenLive] {
             XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet", engine: engine, savedVoice: nil), "\(engine)")
             XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: engine, savedVoice: nil), "\(engine)")
         }
-        XCTAssertEqual(LAAEmployeeCallPlan.engines, [.geminiLive, .localLive])
-        XCTAssertFalse(VoiceModeChoice.offered.contains(.gpt), "LAA builds don't offer GPT-Live")
+        XCTAssertEqual(LAAEmployeeCallPlan.engines, [.geminiLive, .localLive, .gptLive])
+        XCTAssertFalse(VoiceModeChoice.offered.contains(.gpt), "Generic VoiceModeChoice stays unchanged; staff calls switch via /v1/calls/engine")
+    }
+
+    func testStaffCallEngineModeSwitchSelectsLocalLiveOrGptLiveAPIWithoutFallback() throws {
+        let localJSON = """
+        {"mode":"local_live","order":["local_live","gemini_live"],"engines":{"local_live":{"enabled":true},"gemini_live":{"enabled":false},"gpt_live_api":{"enabled":true,"model":"gpt-live-1.2","voice":"marin","dailyCalls":20}}}
+        """
+        let localCfg = try JSONDecoder().decode(LAAStaffCallEngineConfig.self, from: Data(localJSON.utf8))
+        XCTAssertEqual(localCfg.mode, .localLive)
+        XCTAssertEqual(localCfg.candidates, [.localLive])
+        XCTAssertEqual(localCfg.gptLiveAPIModel, "gpt-live-1.2")
+
+        let gptJSON = """
+        {"mode":"gpt_live_api","order":["local_live","gemini_live"],"engines":{"local_live":{"enabled":true},"gemini_live":{"enabled":false},"gpt_live_api":{"enabled":true,"model":"gpt-live-1.2","voice":"marin","dailyCalls":20}}}
+        """
+        let gptCfg = try JSONDecoder().decode(LAAStaffCallEngineConfig.self, from: Data(gptJSON.utf8))
+        XCTAssertEqual(gptCfg.mode, .gptLiveAPI)
+        XCTAssertEqual(gptCfg.candidates, [.gptLive])
+
+        // If gpt_live_api is selected but disabled on Mac, candidates is empty (no silent fallback to Local Live).
+        let gptOffJSON = """
+        {"mode":"gpt_live_api","order":["local_live"],"engines":{"local_live":{"enabled":true},"gpt_live_api":{"enabled":false,"code":"switched_off","reasonJa":"無効"}}}
+        """
+        let gptOffCfg = try JSONDecoder().decode(LAAStaffCallEngineConfig.self, from: Data(gptOffJSON.utf8))
+        XCTAssertEqual(gptOffCfg.mode, .gptLiveAPI)
+        XCTAssertEqual(gptOffCfg.candidates, [])
+        XCTAssertEqual(gptOffCfg.offReason(.gptLiveAPI), "無効")
     }
 
     func testCallIdentityNamesNoModelOrProduct() {

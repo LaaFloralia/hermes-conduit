@@ -10,11 +10,15 @@ enum LAAStaffCallEngineName: String, Codable, CaseIterable {
     /// The host's speech server hears and speaks; the turn runs in the
     /// employee's own Hermes chat. No external voice model.
     case localLive = "local_live"
+    /// GPT Live 1.2 over WebRTC, exchanged by the Mac Bridge on the OpenAI API
+    /// key only (never the ChatGPT subscription, never falls back to another path).
+    case gptLiveAPI = "gpt_live_api"
 
     var voiceCallEngine: VoiceCallEngine? {
         switch self {
         case .geminiLive: return .geminiLive
         case .localLive: return .localLive
+        case .gptLiveAPI: return .gptLive
         }
     }
 }
@@ -24,8 +28,8 @@ enum LAAStaffCallSurface: Equatable {
     case watch
 }
 
-/// The Mac's choice of engine for employee calls. The app holds no choice of
-/// its own: switching engines is a change on the Mac, not an app release.
+/// The Mac's choice of engine for employee calls. Switching engines updates
+/// the Mac's `staff-call-engine.json` through `PUT /v1/calls/engine`.
 struct LAAStaffCallEngineConfig: Codable, Equatable {
     struct Switch: Codable, Equatable {
         var enabled: Bool
@@ -34,12 +38,19 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
         var code: String?
         var reason: String?
         var reasonJa: String?
+        var model: String?
+        var voice: String?
+        var dailyCalls: Int?
 
-        init(enabled: Bool, code: String? = nil, reason: String? = nil, reasonJa: String? = nil) {
+        init(enabled: Bool, code: String? = nil, reason: String? = nil, reasonJa: String? = nil,
+             model: String? = nil, voice: String? = nil, dailyCalls: Int? = nil) {
             self.enabled = enabled
             self.code = code
             self.reason = reason
             self.reasonJa = reasonJa
+            self.model = model
+            self.voice = voice
+            self.dailyCalls = dailyCalls
         }
 
         init(from decoder: Decoder) throws {
@@ -49,14 +60,20 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
             code = (try? container.decodeIfPresent(String.self, forKey: .code)) ?? nil
             reason = (try? container.decodeIfPresent(String.self, forKey: .reason)) ?? nil
             reasonJa = (try? container.decodeIfPresent(String.self, forKey: .reasonJa)) ?? nil
+            model = (try? container.decodeIfPresent(String.self, forKey: .model)) ?? nil
+            voice = (try? container.decodeIfPresent(String.self, forKey: .voice)) ?? nil
+            dailyCalls = (try? container.decodeIfPresent(Int.self, forKey: .dailyCalls)) ?? nil
         }
     }
 
-    /// The engines in the order a call tries them.
+    /// Selected staff phone mode (`local_live` default ASR+TTS, or `gpt_live_api`).
+    var mode: LAAStaffCallEngineName
+    /// The engines in the order a call tries them when in `local_live` mode.
     var order: [LAAStaffCallEngineName]
     var engines: [String: Switch]
 
-    init(order: [LAAStaffCallEngineName], engines: [String: Switch]) {
+    init(order: [LAAStaffCallEngineName], engines: [String: Switch], mode: LAAStaffCallEngineName = .localLive) {
+        self.mode = mode == .gptLiveAPI ? .gptLiveAPI : .localLive
         self.order = order
         self.engines = engines.filter { LAAStaffCallEngineName(rawValue: $0.key) != nil }
     }
@@ -65,6 +82,8 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
     /// malformed switch reads as off.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawMode = (try? container.decodeIfPresent(String.self, forKey: .mode)) ?? nil
+        let decodedMode: LAAStaffCallEngineName = rawMode == LAAStaffCallEngineName.gptLiveAPI.rawValue ? .gptLiveAPI : .localLive
         let names = (try? container.decodeIfPresent([String].self, forKey: .order)) ?? nil
         let switches = try? container.nestedContainer(keyedBy: EngineKey.self, forKey: .engines)
         let decoded = LAAStaffCallEngineName.allCases.compactMap { name -> (String, Switch)? in
@@ -74,7 +93,7 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
         }
         var order = (names ?? []).compactMap(LAAStaffCallEngineName.init(rawValue:))
         if order.isEmpty && names?.contains("haru_live") == true { order = [.localLive, .geminiLive] }
-        self.init(order: order, engines: Dictionary(uniqueKeysWithValues: decoded))
+        self.init(order: order, engines: Dictionary(uniqueKeysWithValues: decoded), mode: decodedMode)
     }
 
     private struct EngineKey: CodingKey {
@@ -99,7 +118,18 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
     func isEnabled(_ name: LAAStaffCallEngineName) -> Bool { engines[name.rawValue]?.enabled == true }
 
     /// Standard voice engines switched on, in the order a call tries them.
-    var candidates: [VoiceCallEngine] { order.filter(isEnabled).compactMap(\.voiceCallEngine) }
+    /// Selecting `gpt_live_api` routes strictly to GPT Live (API) with no fallback.
+    var candidates: [VoiceCallEngine] {
+        if mode == .gptLiveAPI {
+            return isEnabled(.gptLiveAPI) ? [.gptLive] : []
+        }
+        return order.filter { $0 != .gptLiveAPI && isEnabled($0) }.compactMap(\.voiceCallEngine)
+    }
+
+    /// Configured GPT Live API model name reported by the Mac (defaults to `gpt-live-1.2`).
+    var gptLiveAPIModel: String {
+        engines[LAAStaffCallEngineName.gptLiveAPI.rawValue]?.model ?? "gpt-live-1.2"
+    }
 
     /// Why an engine is off, in the owner's words; nil while it is on.
     func offReason(_ name: LAAStaffCallEngineName) -> String? {
@@ -133,6 +163,23 @@ final class LAAStaffCallEngineStore {
         didSet {
             lastRefreshedAt = nil
         }
+    }
+    /// One mode update on the Bridge (`PUT /v1/calls/engine`). Replaced in tests.
+    var writeMode: @MainActor (LAAStaffCallEngineName) async throws -> LAAStaffCallEngineConfig = { mode in
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { throw CancellationError() }
+        let body = try JSONEncoder().encode(["mode": mode.rawValue])
+        let response: LAABridgeResponse<LAAStaffCallEngineConfig> = try await LAABridgeSession().request(
+            method: "PUT", path: LAAStaffCallEngineStore.path, jsonBody: body, timeout: 7)
+        return response.data
+    }
+
+    @discardableResult
+    func setMode(_ mode: LAAStaffCallEngineName) async throws -> LAAStaffCallEngineConfig {
+        let updated = try await writeMode(mode)
+        lastRefreshSucceeded = true
+        lastRefreshedAt = now()
+        adopt(updated)
+        return config
     }
     struct Prewarm: Encodable, Equatable {
         let profile: String
@@ -250,6 +297,38 @@ final class LAAStaffCallEngineStore {
 
 @MainActor
 extension AppState {
+    /// Bridge-backed GPT Live client for LAA staff calls (`billing == .api` only).
+    /// Exchanges WebRTC offers through `GET /v1/calls/gpt-live/status` and
+    /// `POST /v1/calls/gpt-live/session` on the paired Mac Bridge.
+    func laaBridgeGPTLiveClient(profile: String, session: LAABridgeSession? = nil) -> GPTLiveClient {
+        GPTLiveClient(
+            profile: { profile },
+            billing: { .api },
+            statusPath: "/v1/calls/gpt-live/status",
+            sessionPath: "/v1/calls/gpt-live/session",
+            request: { path, method, body, timeoutMilliseconds in
+                guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+                    throw DashboardTicketBridgeError.notReady
+                }
+                let bridge = session ?? LAABridgeSession()
+                let encodedBody: Data? = try body.map {
+                    try JSONSerialization.data(withJSONObject: $0, options: [])
+                }
+                let timeout = max(5.0, TimeInterval(timeoutMilliseconds) / 1000.0)
+                do {
+                    let response: LAABridgeResponse<LAABridgeJSONValue> = try await bridge.requestDetailed(
+                        method: method, path: path, jsonBody: encodedBody, timeout: timeout)
+                    return (response.data.foundationObject as? [String: Any]) ?? [:]
+                } catch let error as LAABridgeHTTPError {
+                    throw DashboardTicketBridgeError.http(
+                        status: error.status,
+                        detail: error.message ?? error.code ?? "HTTP \(error.status)"
+                    )
+                }
+            }
+        )
+    }
+
     func laaStaffCallEngine(profile: String) async -> VoiceCallEngine? {
         let config = await LAAStaffCallEngineStore.shared.refresh(force: true)
         return await resolveStandardLAAStaffCallEngine(config: config, profile: profile)
@@ -268,7 +347,12 @@ extension AppState {
                 if let status = try? await host.availability(), status.isAvailable { return .geminiLive }
             case .localLive:
                 return .localLive
-            case .qwenLive, .gptLive, .grokLive:
+            case .gptLive:
+                let client = laaBridgeGPTLiveClient(profile: profile)
+                if let status = try? await client.availability(billing: .api), status.isAvailable {
+                    return .gptLive
+                }
+            case .qwenLive, .grokLive:
                 continue
             }
         }

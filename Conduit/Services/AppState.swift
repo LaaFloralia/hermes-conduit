@@ -4722,8 +4722,18 @@ final class AppState: ObservableObject {
         let hostContext = geminiLiveTokenClient
         let controller = GPTLiveConversationController(
             makeSession: { [weak self] in
-                GPTLiveSession(
-                    client: client,
+                #if LAA_BUILD
+                let activeClient: GPTLiveSessionProviding = {
+                    if let self, let plan = self.laaStaffCallPlan, plan.engine == .gptLive {
+                        return self.laaBridgeGPTLiveClient(profile: plan.profile)
+                    }
+                    return client
+                }()
+                #else
+                let activeClient: GPTLiveSessionProviding = client
+                #endif
+                return GPTLiveSession(
+                    client: activeClient,
                     history: self?.liveVoiceResumeContext?.gptLiveHistory ?? [],
                     voice: self?.gptLiveCallVoice,
                     briefing: self?.gptLiveBriefing() ?? GPTLiveConversationController.briefing(),
@@ -4734,7 +4744,17 @@ final class AppState: ObservableObject {
                 )
             },
             availability: { [weak self] in
-                let status = try await client.availability()
+                #if LAA_BUILD
+                let activeClient: GPTLiveSessionProviding = {
+                    if let self, let plan = self.laaStaffCallPlan, plan.engine == .gptLive {
+                        return self.laaBridgeGPTLiveClient(profile: plan.profile)
+                    }
+                    return client
+                }()
+                #else
+                let activeClient: GPTLiveSessionProviding = client
+                #endif
+                let status = try await activeClient.availability()
                 if status.isAvailable, let self {
                     // Off only when the user turned web lookups off.
                     let wantsLookUps = self.geminiLiveSearchMode != .off
@@ -11565,10 +11585,9 @@ final class AppState: ObservableObject {
         case .geminiLive: started = openGeminiLiveConversation(attachingTo: thread)
         case .grokLive: started = openGrokLiveConversation(attachingTo: thread)
         #if LAA_BUILD
-        // LAA has no GPT contract (D-42): an employee's Local Live call
-        // resumes on Local Live, and nothing resumes on GPT-Live.
         case .localLive: started = openLocalLiveConversation(attachingTo: thread)
-        case .gptLive, nil: started = false
+        case .gptLive: started = laaStaffCallPlan?.engine == .gptLive ? openGPTLiveConversation(attachingTo: thread) : false
+        case nil: started = false
         #else
         case .gptLive, .localLive, nil: started = openGPTLiveConversation(attachingTo: thread)
         #endif

@@ -39,9 +39,9 @@ struct LAAEmployeeCallPlan: Equatable {
         }
     }
 
-    /// The engines an employee call may run on. GPT-Live is not one: LAA has
-    /// no GPT contract (D-42), so no plan can name it.
-    static let engines: [VoiceCallEngine] = [.geminiLive, .localLive]
+    /// The engines an employee call may run on: Local Live (default ASR+TTS),
+    /// Gemini Live, or GPT Live 1.2 (API key via Bridge, opt-in in Settings).
+    static let engines: [VoiceCallEngine] = [.geminiLive, .localLive, .gptLive]
 
     static func make(profile: String, engine: VoiceCallEngine, savedVoice: String?, dashboardID: UUID? = nil) -> Self? {
         guard let staff = LAAStaff(profile: profile), staff.supportsCalls, engines.contains(engine) else { return nil }

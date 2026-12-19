@@ -20,6 +20,7 @@ enum LAACallRouteCopy {
     static let callRouteLocalLive = "Local Live（Mac mini）"
     static let callRouteLocalLiveIsolated = "Local Live（Mac mini・ローカル固定）"
     static let callRouteGeminiLive = "Gemini Live"
+    static let callRouteGPTLiveAPI = "GPT Live 1.2（API）"
     static let callRouteClassic = "標準音声"
 }
 #endif

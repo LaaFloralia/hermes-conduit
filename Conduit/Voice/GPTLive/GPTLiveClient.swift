@@ -144,15 +144,25 @@ final class GPTLiveClient: GPTLiveSessionProviding {
     typealias Request = @MainActor (_ path: String, _ method: String, _ body: [String: Any]?, _ timeoutMilliseconds: Int) async throws -> [String: Any]
 
     private let request: Request
+    private let statusEndpoint: String
+    private let sessionEndpoint: String
     /// The Hermes profile whose sign-in and settings the host uses.
     private let profile: @MainActor () -> String
     /// The path the next check and call are billed on, read each time so a
     /// change in Settings applies to the next call.
     private let billing: @MainActor () -> GPTLiveBilling
 
-    init(profile: @escaping @MainActor () -> String = { "default" }, billing: @escaping @MainActor () -> GPTLiveBilling = { .subscription }, request: @escaping Request) {
+    init(
+        profile: @escaping @MainActor () -> String = { "default" },
+        billing: @escaping @MainActor () -> GPTLiveBilling = { .subscription },
+        statusPath: String = GPTLiveClient.statusPath,
+        sessionPath: String = GPTLiveClient.sessionPath,
+        request: @escaping Request
+    ) {
         self.profile = profile
         self.billing = billing
+        self.statusEndpoint = statusPath
+        self.sessionEndpoint = sessionPath
         self.request = request
     }
 
@@ -161,7 +171,9 @@ final class GPTLiveClient: GPTLiveSessionProviding {
     func captured(profile: String, billing: GPTLiveBilling,
                   isCurrent: @escaping @MainActor () -> Bool = { true }) -> GPTLiveClient {
         let request = self.request
-        return GPTLiveClient(profile: { profile }, billing: { billing }, request: { path, method, body, timeout in
+        let statusPath = self.statusEndpoint
+        let sessionPath = self.sessionEndpoint
+        return GPTLiveClient(profile: { profile }, billing: { billing }, statusPath: statusPath, sessionPath: sessionPath, request: { path, method, body, timeout in
             guard isCurrent() else { throw CancellationError() }
             let response = try await request(path, method, body, timeout)
             guard isCurrent() else { throw CancellationError() }
@@ -183,7 +195,7 @@ final class GPTLiveClient: GPTLiveSessionProviding {
     func availability(billing: GPTLiveBilling) async throws -> GPTLiveAvailability {
         let response: [String: Any]
         do {
-            response = try await request(scoped(Self.statusPath), "GET", nil, 12_000)
+            response = try await request(scoped(statusEndpoint), "GET", nil, 12_000)
         } catch let error as DashboardTicketBridgeError {
             if GeminiLiveTokenClient.isMissingRoute(error) { return .pluginMissing }
             throw error
@@ -205,7 +217,7 @@ final class GPTLiveClient: GPTLiveSessionProviding {
         if let voice, !voice.isEmpty { body["voice"] = voice }
         let response: [String: Any]
         do {
-            response = try await request(scoped(Self.sessionPath), "POST", body, Self.sessionTimeoutMilliseconds)
+            response = try await request(scoped(sessionEndpoint), "POST", body, Self.sessionTimeoutMilliseconds)
         } catch let error as DashboardTicketBridgeError {
             if GeminiLiveTokenClient.isMissingRoute(error) { throw GPTLiveClientError.unavailable(.pluginMissing) }
             // The host's `detail` already names the problem and says no API

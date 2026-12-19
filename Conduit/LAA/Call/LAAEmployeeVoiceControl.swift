@@ -970,6 +970,7 @@ private extension LAAEmployeeVoiceHost {
             speaking = app.gptLiveController.phase == .speaking
             activity = app.gptLiveController.callActivity
             if voiceNote == nil { voiceNote = app.gptLiveController.voiceNote }
+            routeLabel = LAACallRouteCopy.callRouteGPTLiveAPI
         } else if app.showGrokLiveSheet || app.minimisedLiveVoice == .grokLive {
             let mapped = livePhase(
                 app.grokLiveController.phase,
@@ -1030,7 +1031,9 @@ private extension LAAEmployeeVoiceHost {
                 : LAACallRouteCopy.callRouteLocalLive
         case .geminiLive:
             return LAACallRouteCopy.callRouteGeminiLive
-        case .qwenLive, .gptLive, .grokLive, .none:
+        case .gptLive:
+            return LAACallRouteCopy.callRouteGPTLiveAPI
+        case .qwenLive, .grokLive, .none:
             return nil
         }
     }
