@@ -191,7 +191,14 @@ test('staff phone mode: local_live default, gpt_live_api selectable only when sw
   writeFileSync(paths.file, JSON.stringify({ gpt_live_api: { enabled: true } }));
   refused = await bridge.request(endpoint, { method: 'PUT', token: write, body: { mode: 'gpt_live_api' } });
   assert.equal(refused.status, 409);
-  writeFileSync(paths.openaiEnvFile, 'OPENAI_API_KEY=op://Agents/OpenAI API LAA/credential\n');
+  for (const ref of ['"op://Agents/Example/field', '"opaque"', 'op://Other/Item/field']) {
+    writeFileSync(paths.openaiEnvFile, `OPENAI_API_KEY=${ref}\n`);
+    assert.equal((await bridge.request(endpoint, { token: read })).body.data.engines.gpt_live_api.enabled, false);
+  }
+  for (const quote of ['', "'", '"']) {
+    writeFileSync(paths.openaiEnvFile, `OPENAI_API_KEY=${quote}op://Agents/OpenAI API LAA/credential${quote}\n`);
+    assert.equal((await bridge.request(endpoint, { token: read })).body.data.engines.gpt_live_api.enabled, true);
+  }
   // Both modes selectable and read back.
   let put = await bridge.request(endpoint, { method: 'PUT', token: write, body: { mode: 'gpt_live_api' } });
   assert.equal(put.status, 200);

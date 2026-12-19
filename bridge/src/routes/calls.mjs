@@ -67,7 +67,8 @@ const SWITCHED_OFF = Object.freeze({
 // Only the key's name and that something follows it. The value is an `op://`
 // reference in this template, and it is never returned or logged either way.
 const KEY_REFERENCE = /^[ \t]*(?:export[ \t]+)?(?:GEMINI_API_KEY|GOOGLE_API_KEY)[ \t]*=[ \t]*\S/m;
-const OPENAI_KEY_REFERENCE = /^[ \t]*(?:export[ \t]+)?OPENAI_API_KEY[ \t]*=[ \t]*op:\/\/\S/m;
+// The deployed dotenv template quotes Agents references containing spaces.
+const OPENAI_KEY_REFERENCE = /^[ \t]*(?:export[ \t]+)?OPENAI_API_KEY[ \t]*=[ \t]*(["']?)op:\/\/Agents\/[^/"'\r\n]+\/[^"'\r\n]+\1[ \t]*$/m;
 const MAX_CONFIG_BYTES = 16 * 1024;
 const MAX_TEMPLATE_BYTES = 64 * 1024;
 
