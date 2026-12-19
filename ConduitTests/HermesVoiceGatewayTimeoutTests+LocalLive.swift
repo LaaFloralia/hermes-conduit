@@ -1046,6 +1046,42 @@ extension VoiceConversationControllerTests {
         XCTAssertFalse(runner.isFollowingReply)
     }
 
+    #if LAA_BUILD
+    func testLocalLiveUnconfirmedToolReplyIsNotRetriedOrSpokenAsSuccess() async {
+        let script = LocalLiveTurnScript()
+        let runner = script.makeRunner()
+        runner.start(turnID: "a", text: "Lookup sample")
+        await localLiveSettle(until: { script.submitted.count == 1 })
+        runner.observe(.toolStart(sessionId: "rt-1", toolName: "lookup", toolInput: nil))
+        runner.observe(.toolComplete(sessionId: "rt-1", toolName: "lookup", toolOutput: nil))
+        runner.observe(.messageError(sessionId: "rt-1", message: "sensitive detail"))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: nil, content: "Late success", reasoning: nil))
+        let afterTool = LocalLiveTurnRunner.unconfirmedLine(afterTool: true)
+        XCTAssertNotEqual(afterTool, LocalLiveTurnRunner.errorLine)
+        XCTAssertFalse(afterTool.contains("もう一度"))
+        XCTAssertEqual(script.spoken, ["a:\(afterTool)"])
+        XCTAssertEqual(script.done, ["a"])
+        XCTAssertEqual(script.submitted, ["Lookup sample"])
+        XCTAssertFalse(runner.isFollowingReply)
+
+        runner.start(turnID: "b", text: "Hello")
+        await localLiveSettle(until: { script.submitted.count == 2 })
+        runner.observe(.toolStart(sessionId: "other", toolName: "lookup", toolInput: nil))
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "  "))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: nil, content: "\n", reasoning: "hidden"))
+        XCTAssertEqual(script.spoken, ["a:\(afterTool)", "b:\(LocalLiveTurnRunner.errorLine)"])
+        XCTAssertEqual(script.done, ["a", "b"])
+        XCTAssertEqual(script.submitted.count, 2)
+        XCTAssertTrue(script.redirected.isEmpty)
+
+        runner.start(turnID: "c", text: "Preview")
+        await localLiveSettle(until: { script.submitted.count == 3 })
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: nil, content: nil, reasoning: nil, alreadyShown: true))
+        XCTAssertEqual(script.done, ["a", "b", "c"])
+        XCTAssertEqual(script.spoken.count, 2, "a previewed response is not a missing answer")
+    }
+    #endif
+
     func testLocalLiveTurnSaysWhenHermesRanIntoAnError() async {
         let script = LocalLiveTurnScript()
         let runner = script.makeRunner()

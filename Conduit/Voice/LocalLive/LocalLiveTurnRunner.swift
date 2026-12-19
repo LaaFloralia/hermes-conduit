@@ -148,6 +148,8 @@ final class LocalLiveTurnRunner {
         /// step (a tool call, interim words): Hermes restarts the step for
         /// each and ends the turn past its limit.
         var correctionsThisStep = 0
+        /// A tool event isn't evidence the requested action succeeded or failed.
+        var sawToolActivity = false
         /// Its words wait to run as the chat's next turn: until that turn
         /// starts, the turn running there isn't this reply, and its end
         /// isn't this reply's.
@@ -630,6 +632,7 @@ final class LocalLiveTurnRunner {
                 current.waitsForStart = false
                 current.speaksRunning = false
                 current.awaitsFollowUp = false
+                current.sawToolActivity = false
                 current.skipsInterruption = false
                 current.skipsCompletions = 0
                 reply = current
@@ -686,6 +689,12 @@ final class LocalLiveTurnRunner {
             // Writing again: whatever it waited on was answered.
             reply?.waitingApproval = nil
             reply?.waitingQuestion = nil
+            if !current.correcting, current.skipsCompletions == 0 {
+                switch event {
+                case .toolStart, .toolComplete: reply?.sawToolActivity = true
+                default: break
+                }
+            }
             switch event {
             case .messageStart, .messageInterim, .toolStart, .toolComplete:
                 // A new turn, or the model finished a step: Hermes counts
@@ -704,7 +713,7 @@ final class LocalLiveTurnRunner {
             if let outcome = receipt.outcome, outcome != .read { return }
             #endif
             speak(text)
-        case .messageComplete(let id, _, let content, _, _):
+        case .messageComplete(let id, _, let content, _, let alreadyShown):
             guard id == current.runtimeID else { return }
             // The notice for a reply a correction cut off is never its answer.
             if VoiceBackgroundJobSupervisor.isInterruptionNotice(content) { return }
@@ -732,6 +741,11 @@ final class LocalLiveTurnRunner {
             reply = nil
             #if LAA_BUILD
             if finishReceipt() { return }
+            if let turn, !turn.spoke, !showedCard, !alreadyShown,
+               (content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                say(Self.unconfirmedLine(afterTool: current.sawToolActivity), to: turn.id, generation: generation)
+                return
+            }
             #endif
             if let turn, !turn.spoke, let content { speak(content) }
             finishTurn()
@@ -765,7 +779,9 @@ final class LocalLiveTurnRunner {
             #if LAA_BUILD
             if finishReceipt() { return }
             #endif
-            if let turn { say(Self.errorLine, to: turn.id, generation: generation) }
+            if let turn {
+                say(Self.unconfirmedLine(afterTool: current.sawToolActivity), to: turn.id, generation: generation)
+            }
         case .approval(let id, let activity):
             guard id == current.runtimeID else { return }
             reply?.waitingApproval = activity
@@ -811,7 +827,9 @@ final class LocalLiveTurnRunner {
                   current.token == token, current.waitsForStart else { return }
             self.graceTask = nil
             self.reply = nil
-            if let turn = self.turn { self.say(Self.errorLine, to: turn.id, generation: self.generation) }
+            if let turn = self.turn {
+                self.say(Self.unconfirmedLine(afterTool: current.sawToolActivity), to: turn.id, generation: self.generation)
+            }
         }
     }
 
@@ -821,6 +839,9 @@ final class LocalLiveTurnRunner {
     /// silence marker is held until it can't, and a marker is never said.
     private func speak(_ text: String) {
         guard turn != nil, !text.isEmpty else { return }
+        #if LAA_BUILD
+        if turn?.spoke == false, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+        #endif
         cancelProgress()
         turn?.spoke = true
         guard !suppressingNotice else { return }
@@ -1050,7 +1071,7 @@ final class LocalLiveTurnRunner {
 
     static var failureLine: String {
         #if LAA_BUILD
-        return "今はうまく受け取れませんでした。もう一度お話しください。"
+        return "お話が届いたか確認できませんでした。"
         #else
         return AppLocalization.string("Hermes couldn't take that just now.")
         #endif
@@ -1066,9 +1087,17 @@ final class LocalLiveTurnRunner {
         #endif
     }
 
+    /// Never read out a raw gateway error or invite a replay of a possible side effect.
+    static func unconfirmedLine(afterTool: Bool) -> String {
+        #if LAA_BUILD
+        if afterTool { return "作業の途中で返答が途切れました。どこまで進んだかは確認できていません。" }
+        #endif
+        return errorLine
+    }
+
     static var errorLine: String {
         #if LAA_BUILD
-        return "うまく処理できませんでした。もう一度お話しください。"
+        return "返答を最後まで受け取れませんでした。"
         #else
         return AppLocalization.string("Hermes ran into a problem with that.")
         #endif
