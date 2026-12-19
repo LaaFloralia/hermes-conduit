@@ -23,6 +23,12 @@ enum LAAWorkDesktopList {
     /// render pass, avoiding repeated O(N) ancestor scans during project
     /// sorting and row layout.
     struct SessionIndex {
+        struct Reveal: Equatable {
+            let id: String
+            let ancestors: Set<String>
+        }
+
+        let reveal: Reveal?
         let ordered: [LAAWorkSession]
         let childrenByID: [String: [LAAWorkSession]]
         let depthsByID: [String: Int]
@@ -35,7 +41,8 @@ enum LAAWorkDesktopList {
             projects: [LAAWorkProject],
             search: String,
             projectOrder: Bool,
-            expanded: Set<String>
+            expanded: Set<String>,
+            revealID: String? = nil
         ) -> SessionIndex {
             let searching = !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let filtered = sessions.filter {
@@ -84,7 +91,21 @@ enum LAAWorkDesktopList {
                 rows = grouped
             }
 
-            let ordered = searching ? rows : LAAWorkSessionOrder.visible(rows, expanded: expanded)
+            // A link can open the pane before its list page arrives. Only issue
+            // a scroll when this render actually includes the destination.
+            let reveal = revealID.flatMap { id -> Reveal? in
+                guard let target = byID[id] else { return nil }
+                var ancestors = Set<String>()
+                if !searching {
+                    var parent = target.parentId
+                    while let key = parent, key != id, let row = byID[key], ancestors.insert(key).inserted {
+                        parent = row.parentId
+                    }
+                }
+                return Reveal(id: id, ancestors: ancestors)
+            }
+            let visibleExpansion = reveal.map { expanded.union($0.ancestors) } ?? expanded
+            let ordered = searching ? rows : LAAWorkSessionOrder.visible(rows, expanded: visibleExpansion)
             let orderedByID = Dictionary(ordered.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             var depthsByID: [String: Int] = [:]
             depthsByID.reserveCapacity(ordered.count)
@@ -104,6 +125,7 @@ enum LAAWorkDesktopList {
             }
 
             return SessionIndex(
+                reveal: reveal,
                 ordered: ordered,
                 childrenByID: LAAWorkSessionOrder.descendants(filtered),
                 depthsByID: depthsByID,
@@ -396,7 +418,8 @@ struct LAAWorkDesktopSessionsView: View {
             projects: projects,
             search: search,
             projectOrder: projectOrder,
-            expanded: expanded
+            expanded: expanded,
+            revealID: scrollTargetID == selectedID ? scrollTargetID : nil
         )
     }
 
@@ -411,6 +434,7 @@ struct LAAWorkDesktopSessionsView: View {
     /// Opens a session where the list's selection goes: the focused pane on
     /// the Mac, the one detail column otherwise. Nil empties it.
     private func select(_ id: String?) {
+        if scrollTargetID != nil { scrollTargetID = nil }
         userClearedSelection = (id == nil)
         #if targetEnvironment(macCatalyst)
         if let id { panes.open(id) } else { panes.clear() }
@@ -438,7 +462,7 @@ struct LAAWorkDesktopSessionsView: View {
                         LAAChromeIconMenu(icon: .more, label: "List View", identifier: "work.sessions.menu") {
                             Button { projectOrder = false } label: { Text(verbatim: "Recent First") }
                             Button { projectOrder = true } label: { Text(verbatim: "By Project") }
-                            Button { showArchived.toggle() } label: {
+                            Button { scrollTargetID = nil; showArchived.toggle() } label: {
                                 Text(verbatim: showArchived ? "Recent" : LAACopy.WorkTab.archivedMenuLabel(archivedTotalCount))
                             }
                         }
@@ -529,10 +553,14 @@ struct LAAWorkDesktopSessionsView: View {
                             }
                         }
                     }
-                    .onChange(of: scrollTargetID) { _, id in
-                        guard let id else { return }
-                        scrollProxy.scrollTo(id)
+                    .onChange(of: index.reveal, initial: true) { _, reveal in
+                        guard let reveal else { return }
+                        if !reveal.ancestors.isSubset(of: expanded) { expanded.formUnion(reveal.ancestors) }
+                        scrollProxy.scrollTo(reveal.id)
                         scrollTargetID = nil
+                    }
+                    .onChange(of: search) { _, query in
+                        if !query.isEmpty && scrollTargetID != nil { scrollTargetID = nil }
                     }
                 }
             }
@@ -592,6 +620,7 @@ struct LAAWorkDesktopSessionsView: View {
         .onAppear { ensurePanesRestored() }
         .onChange(of: panes) { oldValue, value in
             storedPanes = value.encoded
+            if let scrollTargetID, value.focused?.sessionID != scrollTargetID { self.scrollTargetID = nil }
             let hadSession = oldValue.panes.contains { $0.sessionID != nil }
             let allEmpty = value.panes.allSatisfy { $0.sessionID == nil }
             if !allEmpty {
@@ -864,8 +893,10 @@ struct LAAWorkDesktopSessionsView: View {
                   let row: LAAWorkSession = try? await bridge.read("/v1/sessions/\(id)"),
                   !Task.isCancelled, linkRequest.generation == generation,
                   selectedID == id, row.id == id, showArchived == initialFilter else { return }
-            if row.isArchived != showArchived { showArchived = row.isArchived }
-            scrollTargetID = row.id
+            if row.isArchived != showArchived {
+                showArchived = row.isArchived
+                scrollTargetID = row.id
+            }
         }
     }
 
