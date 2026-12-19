@@ -1059,8 +1059,10 @@ enum LAAWorkSessionStyle {
     static func displayModel(_ raw: String) -> String {
         let lower = raw.lowercased()
         if lower.contains("deepseek") {
-            return (lower.contains("abliterated") || lower.contains("uncensored"))
+            let name = (lower.contains("abliterated") || lower.contains("uncensored"))
                 ? "DeepSeek V4.1 Flash Abliterated" : "DeepSeek V4.1 Flash"
+            // Refuseless serves Abliterated and Abliterated Fast side by side (2026-12-19): keep Fast visible.
+            return lower.contains("fast") ? name + " Fast" : name
         }
         if lower == "gemini-pro-orchestrator-neon" { return LAAModelDisplay.neonOrchestrator }
         if lower.hasPrefix("minimax-") {
