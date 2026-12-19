@@ -505,7 +505,8 @@ private extension LAAEmployeeVoiceHost {
                 // The engine the Mac chose last. Local Live sends nothing to a
                 // third party, so it asks nothing.
                 if LAAStaff(profile: context.profile) != nil {
-                    return mode(for: LAAStaffCallEngineStore.shared.engine).flatMap { LiveVoiceProviderConsent.missing($0) }
+                    let engine = ownedPlan?.engine ?? LAAStaffCallEngineStore.shared.engine
+                    return mode(for: engine).flatMap { LiveVoiceProviderConsent.missing($0) }
                 }
                 guard let app, let engine = app.configuredLiveVoiceEngine(profile: app.activeProfile),
                       let mode = mode(for: engine) else { return nil }
@@ -532,6 +533,9 @@ private extension LAAEmployeeVoiceHost {
                               app.activeSessionId == context.conversationID else { return .failedCause(.unknown) }
                         guard let plan = app.laaEmployeeCallPlan(profile: context.profile, route: route) else {
                             return .failedCause(.noEngine)
+                        }
+                        if let provider = mode(for: plan.engine), LiveVoiceProviderConsent.missing(provider) != nil {
+                            return .failedCause(.consentNeeded)
                         }
                         employeePlan = plan
                     }
@@ -669,6 +673,9 @@ private extension LAAEmployeeVoiceHost {
                           app.activeSessionId == context.conversationID else { return .failedCause(.unknown) }
                     guard let plan = app.laaEmployeeCallPlan(profile: context.profile, route: route) else {
                         return .failedCause(.noEngine)
+                    }
+                    if let provider = mode(for: plan.engine), LiveVoiceProviderConsent.missing(provider) != nil {
+                        return .failedCause(.consentNeeded)
                     }
                     employeePlan = plan
                 }

@@ -21,7 +21,12 @@ struct LAAEmployeeCallView: View {
         ZStack {
             LAAColor.background
                 .ignoresSafeArea()
-            if let snapshot = calls.snapshot {
+            if let snapshot = calls.snapshot, let mode = calls.missingConsent(for: snapshot) {
+                LiveVoiceConsentPanel(mode: mode, onAllow: {
+                    calls.allowAndReconnect(mode, for: snapshot)
+                }, onNotNow: calls.end)
+                .accessibilityIdentifier("laa.call.consent")
+            } else if let snapshot = calls.snapshot {
                 GeometryReader { geometry in
                     ScrollView {
                         VStack(spacing: 0) {

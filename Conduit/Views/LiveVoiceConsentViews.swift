@@ -24,6 +24,20 @@ struct LiveVoiceConsentPanel: View {
                     .font(.largeTitle)
                     .foregroundStyle(Color.conduitAccent)
                     .accessibilityHidden(true)
+                #if LAA_BUILD
+                Text(verbatim: "\(mode.company)への音声送信を許可しますか？")
+                    .font(.title3.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                Text(verbatim: "\(mode.displayName)の通話中は、音声・文字起こし・会話の背景情報・ツールの実行結果を\(mode.company)に送信します。送信先の規約とプライバシーポリシーが適用されます。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if mode == .gptLive {
+                    Text(verbatim: "社員電話は対応するサブスクの残量を確認できない場合、従量課金のAPIを使います。許可は電話設定から取り消せます。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                #else
                 Text(AppLocalization.string("Send your voice to \(mode.company)?"))
                     .font(.title3.weight(.semibold))
                     .multilineTextAlignment(.center)
@@ -36,15 +50,24 @@ struct LiveVoiceConsentPanel: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+                #endif
                 VStack(spacing: 4) {
                     Button(action: onAllow) {
+                        #if LAA_BUILD
+                        Text(verbatim: "許可する").frame(maxWidth: .infinity)
+                        #else
                         Text(AppLocalization.string("Allow"))
                             .frame(maxWidth: .infinity)
+                        #endif
                     }
                     .buttonStyle(.settingsPrimary)
                     Button(action: onNotNow) {
+                        #if LAA_BUILD
+                        Text(verbatim: "今は許可しない").frame(maxWidth: .infinity)
+                        #else
                         Text(AppLocalization.string("Not Now"))
                             .frame(maxWidth: .infinity)
+                        #endif
                     }
                     .buttonStyle(.settings)
                 }

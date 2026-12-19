@@ -40,6 +40,8 @@ struct LAAStaffVoiceSettingsView: View {
     @State private var snapshot: Settings?
     @State private var engineConfig: LAAStaffCallEngineConfig = LAAStaffCallEngineStore.shared.config
     @State private var modeIssue: String?
+    @State private var askOpenAI = false
+    @State private var openAIAllowed = LiveVoiceProviderConsent.isGranted(.gptLive)
     @State private var issue: String?
     @State private var saving = false
     @State private var requestID = UUID()
@@ -59,6 +61,17 @@ struct LAAStaffVoiceSettingsView: View {
                 .accessibilityIdentifier("laa.staffVoice.refresh")
             }
             LAAStaffCallModeView(config: engineConfig, choose: saveMode)
+            if engineConfig.mode == .gptLiveAPI {
+                if openAIAllowed {
+                    LiveVoiceConsentRow(mode: .gptLive)
+                } else {
+                    Button { askOpenAI = true } label: {
+                        Text(verbatim: "OpenAIへの音声送信を確認")
+                    }
+                    .laaButton(.primary)
+                    .accessibilityIdentifier("laa.staffCall.gpt.consent")
+                }
+            }
             if let modeIssue {
                 Text(verbatim: modeIssue).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
                     .accessibilityIdentifier("laa.staffCall.mode.issue")
@@ -85,7 +98,7 @@ struct LAAStaffVoiceSettingsView: View {
                 }
             }
             Text(verbatim: engineConfig.mode == .gptLiveAPI
-                 ? "GPT Live（API）は次の通話から反映されます（非公開固定チャンネルはLocal Liveのまま）。"
+                 ? "ChatGPTの残量と1.2対応を確認できる場合はサブスク、それ以外は従量課金のAPIを使います。非公開固定チャンネルはLocal Liveのままです。"
                  : "Mac miniで認識・合成します。通話中の変更は次の通話から反映されます。")
                 .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
         }
@@ -109,6 +122,17 @@ struct LAAStaffVoiceSettingsView: View {
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
             } while !Task.isCancelled
         }
+        .sheet(isPresented: $askOpenAI) {
+            LiveVoiceConsentSheet(mode: .gptLive) { allowed in
+                if allowed, engineConfig.mode == .gptLiveAPI {
+                    LiveVoiceProviderConsent.setGranted(true, for: .gptLive)
+                }
+                askOpenAI = false
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: LiveVoiceProviderConsent.didChange)) { _ in
+            openAIAllowed = LiveVoiceProviderConsent.isGranted(.gptLive)
+        }
         .onDisappear { requestID = UUID() }
     }
 
@@ -124,6 +148,10 @@ struct LAAStaffVoiceSettingsView: View {
                 let updated = try await writeEngineMode(bridge, target)
                 guard !Task.isCancelled, id == requestID, bridge.revision == revision else { return }
                 engineConfig = updated
+                LAAStaffCallEngineStore.shared.adopt(updated)
+                if updated.mode == .gptLiveAPI, LiveVoiceProviderConsent.missing(.gptLive) != nil {
+                    askOpenAI = true
+                }
                 modeIssue = nil
             } catch {
                 guard !Task.isCancelled, id == requestID, bridge.revision == revision else { return }
@@ -228,7 +256,7 @@ struct LAAStaffCallModeView: View {
             )
             modeRow(
                 mode: .gptLiveAPI,
-                title: "GPT Live 1.2（API）",
+                title: "GPT Live 1.2（サブスク優先・API従量課金）",
                 detail: gptLiveAvailable ? config.gptLiveAPIModel : (config.offReason(.gptLiveAPI) ?? "利用不可"),
                 available: gptLiveAvailable
             )

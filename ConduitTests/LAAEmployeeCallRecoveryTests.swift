@@ -121,7 +121,9 @@ private final class FakeRetryControl: LAAEmployeeCallControlling {
         return consentMode
     }
 
-    func grantConsent(_ mode: LiveVoiceModeName) {}
+    func grantConsent(_ mode: LiveVoiceModeName) {
+        if mode == consentMode { consentMode = nil }
+    }
 
     func start(_ context: LAAEmployeeCallContext) {
         activeContext = context
@@ -353,6 +355,35 @@ final class LAAEmployeeCallRecoveryTests: XCTestCase {
     }
 
     // MARK: - E. Coordinator One-Tap Retry
+
+    func testLateGPTConsentRequiresExplicitMatchingAnswerAndRestartsOnce() throws {
+        let control = FakeRetryControl()
+        let calls = LAAEmployeeCallCoordinator(control: control)
+        calls.start(profile: "laa-monet", name: "Monet", conversationID: "origin")
+        let context = try XCTUnwrap(control.startedContexts.first)
+        control.consentMode = .gptLive
+        let failed = LAAEmployeeCallSnapshot(context: context, phase: .failed("Consent"), failure: .consentNeeded)
+        control.publish(failed)
+        XCTAssertEqual(calls.missingConsent(for: failed), .gptLive)
+        calls.retry()
+        calls.allowAndReconnect(.geminiLive, for: failed)
+        XCTAssertEqual(control.startedContexts.count, 1)
+        calls.allowAndReconnect(.gptLive, for: failed)
+        calls.allowAndReconnect(.gptLive, for: failed)
+        XCTAssertEqual(control.startedContexts.count, 2)
+        XCTAssertEqual(control.startedContexts.last?.conversationID, "origin")
+        XCTAssertNotEqual(control.startedContexts.last?.id, context.id)
+    }
+
+    func testGPTPhoneBillingRejectsAnOlderCodexVoiceAndMissingMeter() throws {
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([]))
+        XCTAssertFalse(LAAStaffGPTQuota.supportsRequestedModel(.available(model: "gpt-live-1-codex", voice: nil)))
+        XCTAssertTrue(LAAStaffGPTQuota.supportsRequestedModel(.available(model: "gpt-live-1.2", voice: nil)))
+        let plan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet", route: .gptSubscription, savedVoice: nil))
+        XCTAssertTrue(plan.usesGPTSubscription)
+        XCTAssertEqual(plan.route, .gptSubscription)
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", route: .gptSubscription, savedVoice: nil))
+    }
 
     func testCoordinatorRetryWaitsForAvailabilityIgnoresOldEndedAndSkipsSecondConsent() async throws {
         let control = FakeRetryControl()

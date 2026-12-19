@@ -10,8 +10,8 @@ enum LAAStaffCallEngineName: String, Codable, CaseIterable {
     /// The host's speech server hears and speaks; the turn runs in the
     /// employee's own Hermes chat. No external voice model.
     case localLive = "local_live"
-    /// GPT Live 1.2 over WebRTC, exchanged by the Mac Bridge on the OpenAI API
-    /// key only (never the ChatGPT subscription, never falls back to another path).
+    /// GPT Live 1.2 over WebRTC. Keep the existing API-enabled wire setting.
+    /// Select a compatible subscription only before dialing; never rebill a failed exchange.
     case gptLiveAPI = "gpt_live_api"
 
     var voiceCallEngine: VoiceCallEngine? {
@@ -329,6 +329,15 @@ extension AppState {
         )
     }
 
+    // Freeze the profile and billing before signaling. A failed exchange or
+    // reconnect must never reselect a different billing path.
+    func laaStaffGPTLiveClient(for plan: LAAEmployeeCallPlan) -> GPTLiveClient {
+        guard plan.usesGPTSubscription else { return laaBridgeGPTLiveClient(profile: plan.profile) }
+        return gptLiveClient.captured(profile: plan.profile, billing: .subscription) { [weak self] in
+            self?.laaStaffCallPlan?.id == plan.id
+        }
+    }
+
     func laaStaffCallEngine(profile: String) async -> VoiceCallEngine? {
         let config = await LAAStaffCallEngineStore.shared.refresh(force: true)
         return await resolveStandardLAAStaffCallEngine(config: config, profile: profile)
@@ -368,8 +377,41 @@ extension AppState {
         let elapsedMs = max(0, Int(elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
         let fresh = LAAStaffCallEngineStore.shared.lastRefreshSucceeded
         LiveCallTrace.shared.notePending("Engine read done (\(elapsedMs)ms, fresh=\(fresh))")
+        // Only an explicit GPT phone selection can use this preflight. The
+        // dashboard status is not a meter, and older Codex voice is not 1.2.
+        if fresh, config.mode == .gptLiveAPI, config.isEnabled(.gptLiveAPI),
+           config.gptLiveAPIModel == "gpt-live-1.2",
+           let staff = LAAStaff(profile: profile), staff.supportsCalls, staff != .monetUncensored,
+           let usage: LAAUsagePage = try? await LAABridgeSession().read("/v1/usage"),
+           LAAStaffGPTQuota.hasRoom(usage.items), !Task.isCancelled,
+           let status = try? await gptLiveClient.captured(profile: profile, billing: .subscription).availability(),
+           LAAStaffGPTQuota.supportsRequestedModel(status) {
+            return .gptSubscription
+        }
+        guard !Task.isCancelled else { return nil }
         let engine = await resolveStandardLAAStaffCallEngine(config: config, profile: profile)
         return engine.map(LAAEmployeeCallPlan.Route.engine)
+    }
+}
+
+enum LAAStaffGPTQuota {
+    static func supportsRequestedModel(_ status: GPTLiveAvailability) -> Bool {
+        guard case .available(let model, _) = status else { return false }
+        return model == "gpt-live-1.2" || model == "gpt-live-1.2-codex"
+    }
+
+    static func hasRoom(_ items: [LAAUsageItem], at now: Date = Date()) -> Bool {
+        let meters = items.filter { $0.id == "provider.codex.quota" }
+        guard meters.count == 1, let meter = meters.first, meter.kind == "quota",
+              meter.source == "codexbar-usage-proxy", meter.availability == "available",
+              meter.active != false, !meter.estimated, !meter.isExpired(now: now),
+              !LAAUsageFreshness.isStale(meter, at: now),
+              meter.ordinaryWindow(minutes: 300) != nil, meter.weeklyWindow != nil else { return false }
+        return meter.ordinaryWindows.allSatisfy { window in
+            guard let left = window.remainingPercent, left > 0, left <= 100,
+                  let reset = LAAUsageItem.date(window.resetsAt) else { return false }
+            return reset > now
+        }
     }
 }
 #endif

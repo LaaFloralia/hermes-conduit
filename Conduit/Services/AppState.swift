@@ -4310,6 +4310,8 @@ final class AppState: ObservableObject {
         switch route {
         case .engine(let engine):
             savedVoice = LAAEmployeeCallVoice.saved(in: loadVoiceProfilePreferences(profile: profile), engine: engine)
+        case .gptSubscription:
+            savedVoice = LAAEmployeeCallVoice.saved(in: loadVoiceProfilePreferences(profile: profile), engine: .gptLive)
         case .haru(let fallback):
             savedVoice = fallback.flatMap { LAAEmployeeCallVoice.saved(in: loadVoiceProfilePreferences(profile: profile), engine: $0) }
         }
@@ -4570,6 +4572,9 @@ final class AppState: ObservableObject {
     /// without having said so.
     var gptLiveCallBilling: GPTLiveBilling {
         #if LAA_BUILD
+        if let plan = laaStaffCallPlan, plan.engine == .gptLive {
+            return plan.usesGPTSubscription ? .subscription : .api
+        }
         // Saved preferences from another build must never put an LAA call on
         // the API key, including a call initiated by Hermes.
         return .subscription
@@ -4725,7 +4730,7 @@ final class AppState: ObservableObject {
                 #if LAA_BUILD
                 let activeClient: GPTLiveSessionProviding = {
                     if let self, let plan = self.laaStaffCallPlan, plan.engine == .gptLive {
-                        return self.laaBridgeGPTLiveClient(profile: plan.profile)
+                        return self.laaStaffGPTLiveClient(for: plan)
                     }
                     return client
                 }()
@@ -4747,7 +4752,7 @@ final class AppState: ObservableObject {
                 #if LAA_BUILD
                 let activeClient: GPTLiveSessionProviding = {
                     if let self, let plan = self.laaStaffCallPlan, plan.engine == .gptLive {
-                        return self.laaBridgeGPTLiveClient(profile: plan.profile)
+                        return self.laaStaffGPTLiveClient(for: plan)
                     }
                     return client
                 }()

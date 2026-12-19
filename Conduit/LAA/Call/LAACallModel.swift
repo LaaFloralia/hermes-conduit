@@ -241,9 +241,28 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
     /// tears down the previous attempt, waits up to 3 s for availability, and starts directly
     /// without prompting for consent a second time.
     func retry() {
+        guard snapshot?.failure?.retryable == true else { return }
+        restartFailedCall()
+    }
+
+    // The Mac may resolve a different engine after the cached preflight.
+    // Answer on the active call surface, never behind its full-screen cover.
+    func missingConsent(for call: LAAEmployeeCallSnapshot) -> LiveVoiceModeName? {
+        guard case .failed = call.phase, call.failure == .consentNeeded,
+              snapshot?.context.id == call.context.id else { return nil }
+        return control.requiredConsent(for: call.context)
+    }
+
+    func allowAndReconnect(_ mode: LiveVoiceModeName, for call: LAAEmployeeCallSnapshot) {
+        guard missingConsent(for: call) == mode else { return }
+        control.grantConsent(mode)
+        guard control.requiredConsent(for: call.context) == nil else { return }
+        restartFailedCall()
+    }
+
+    private func restartFailedCall() {
         guard let current = snapshot,
               case .failed = current.phase,
-              current.failure?.retryable == true,
               consentRequest == nil,
               pendingContext == nil else { return }
         let next = LAAEmployeeCallContext(

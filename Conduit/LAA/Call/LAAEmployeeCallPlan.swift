@@ -6,6 +6,7 @@ import Foundation
 struct LAAEmployeeCallPlan: Equatable {
     enum Route: Equatable {
         case engine(VoiceCallEngine)
+        case gptSubscription
         case haru(fallback: VoiceCallEngine?)
     }
 
@@ -16,7 +17,8 @@ struct LAAEmployeeCallPlan: Equatable {
     let voice: String?
     let dashboardID: UUID?
     let engine: VoiceCallEngine
-    var route: Route { .engine(engine) }
+    private(set) var usesGPTSubscription = false
+    var route: Route { usesGPTSubscription ? .gptSubscription : .engine(engine) }
     // Compatibility for the older AppState launch switch. No plan can select this route.
     var isHaru: Bool { false }
 
@@ -56,6 +58,11 @@ struct LAAEmployeeCallPlan: Equatable {
     }
 
     static func make(profile: String, route: Route, savedVoice: String?, dashboardID: UUID? = nil) -> Self? {
+        if route == .gptSubscription {
+            guard var plan = make(profile: profile, engine: .gptLive, savedVoice: savedVoice, dashboardID: dashboardID) else { return nil }
+            plan.usesGPTSubscription = true
+            return plan
+        }
         guard case .engine(let engine) = route else { return nil }
         return make(profile: profile, engine: engine, savedVoice: savedVoice, dashboardID: dashboardID)
     }
