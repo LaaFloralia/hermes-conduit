@@ -200,6 +200,50 @@ final class LAAWorkDesktopTests: XCTestCase {
         XCTAssertEqual(headers, ["Alpha First", "Beta Second", "No Project"])
     }
 
+    func testSessionRevealWaitsForRowsAndOpensOnlyTheLinkedBranchOnce() throws {
+        let root = try decodeSession("root", projectId: "prj_z")
+        let branch = try decodeSession("branch", parentId: root.id)
+        let leaf = try decodeSession("leaf", parentId: branch.id)
+        let sibling = try decodeSession("sibling", parentId: root.id)
+        let hidden = try decodeSession("hidden", parentId: sibling.id)
+        let other = try decodeSession("other")
+        let visible = try decodeSession("visible", parentId: other.id)
+        let rows = [root, branch, leaf, sibling, hidden, other, visible]
+        var expanded: Set<String> = [other.id]
+        func index(_ sessions: [LAAWorkSession], target: String?) -> LAAWorkDesktopList.SessionIndex {
+            .build(sessions: sessions, projects: [LAAWorkProject(id: "prj_z", name: "Z")],
+                   search: "", projectOrder: true, expanded: expanded, revealID: target)
+        }
+        XCTAssertNil(index([other], target: leaf.id).reveal)
+        XCTAssertFalse(index(rows, target: nil).ordered.contains { $0.id == leaf.id })
+        let loaded = index(rows, target: leaf.id)
+        let reveal = try XCTUnwrap(loaded.reveal)
+        XCTAssertEqual(reveal.id, leaf.id)
+        XCTAssertEqual(reveal.ancestors, [root.id, branch.id])
+        XCTAssertEqual(loaded.depthsByID[leaf.id], 2)
+        XCTAssertNotNil(loaded.depthsByID[visible.id])
+        XCTAssertNil(loaded.depthsByID[hidden.id])
+        expanded.formUnion(reveal.ancestors)
+        let nextPoll = index(rows, target: nil)
+        XCTAssertNil(nextPoll.reveal)
+        XCTAssertEqual(nextPoll.ordered.map(\.id), loaded.ordered.map(\.id))
+        expanded.remove(root.id)
+        XCTAssertNil(index(rows, target: nil).depthsByID[leaf.id])
+    }
+
+    func testSessionRevealRespectsSearchAndStopsAtMissingOrCyclicParents() throws {
+        let a = try decodeSession("a", name: "First", parentId: "b")
+        let b = try decodeSession("b", name: "Second", parentId: "a")
+        func index(_ rows: [LAAWorkSession], search: String = "") -> LAAWorkDesktopList.SessionIndex {
+            .build(sessions: rows, projects: [], search: search, projectOrder: false, expanded: [], revealID: a.id)
+        }
+        XCTAssertEqual(index([a, b]).reveal?.ancestors, [b.id])
+        XCTAssertEqual(index([a, b]).ordered.map(\.id), [a.id])
+        XCTAssertEqual(index([a]).reveal?.ancestors, [])
+        XCTAssertNil(index([a, b], search: "Second").reveal)
+        XCTAssertEqual(index([a, b], search: "First").reveal?.ancestors, [])
+    }
+
     func testSessionIndexCapsNestedDepthAndBreaksCycles() throws {
         let sessions = try [
             decodeSession("a", parentId: "b", updatedAt: "2026-11-29T02:00:00Z"),
