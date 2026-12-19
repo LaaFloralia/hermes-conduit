@@ -424,3 +424,36 @@ test('opinion synthesis gate: conflicting staff, duplicates, hollow rationales, 
   assert.ok(synth.risks.some((r) => r.includes('stop concern')));
   assert.ok(synth.risks.some((r) => r.includes('unverified evidence')));
 });
+
+
+test('design repair: a single requirement written as a flat acceptance list is accepted', () => {
+  const raw = {
+    schema: 'laa.design.v1', summary: 'APIルート復活',
+    // Observed failure shape: requirements holds acceptance items, 7 entries (> MAX_REQUIREMENTS).
+    requirements: [
+      { id: 'a1', text: 'モデル一覧にGPT-6 Astra APIが表示される', check: '画面で確認' },
+      { id: 'a2', text: '手動選択だけで選べる', check: 'picker' },
+      { id: 'a3', text: '既定経路には出ない', check: 'test' },
+      { id: 'a4', text: '1往復の応答が返る', check: 'readback' },
+      { id: 'a5', text: '旧経路が復活する', check: 'cli' },
+      { id: 'a6', text: '課金上限が守られる', check: 'test' },
+      { id: 'a7', text: 'ZDRが維持される', check: 'config' },
+    ],
+    packages: [
+      { id: 'p1', requirement: null, title: 'hq', profile: 'opus-medium', repo: '/Users/laa/hq', owns: ['harness/models.json'], after: [], purpose: 'p', completion: 'c', scope: 's', prompt: 'x' },
+      { id: 'p2', requirement: null, title: 'bridge', profile: 'opus-medium', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p', completion: 'c', scope: 's', prompt: 'x' },
+    ],
+    risks: ['cost'], ownerDecisions: ['API課金を許可するか'],
+  };
+  // Also exercise a fence tag named after the schema instead of `json`.
+  const text = `設計です。\n\n\`\`\`laa.design.v1\n${JSON.stringify(raw)}\n\`\`\`\n`;
+  const parsed = parseDesign(text, { ...profiles, requestTitle: 'GPT-6 Astra APIルート復活', requestDetails: '手動でのみ使えるようにする' });
+  assert.equal(parsed.ok, true, JSON.stringify(parsed));
+  assert.equal(parsed.design.requirements.length, 1);
+  assert.equal(parsed.design.requirements[0].title, 'GPT-6 Astra APIルート復活');
+  assert.equal(parsed.design.requirements[0].acceptance.length, 7);
+  assert.equal(parsed.design.packages.length, 2);
+  assert.equal(parsed.design.packages[0].requirement, 0);
+  assert.equal(parsed.design.ownerDecisions.length, 1);
+  assert.equal(parsed.design.ownerDecisions[0].title, 'API課金を許可するか');
+});

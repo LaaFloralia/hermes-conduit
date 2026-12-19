@@ -208,6 +208,10 @@ export function advisorRepair(error) {
     hint = ' Replace vague acceptance text (e.g. "問題なく動作する"/"適切に対応する") with a concrete, observable, testable result and shell check or LOOK: instruction.';
   } else if (code.includes('_acceptance_duplicate:')) {
     hint = ' Deduplicate overlapping acceptance items within the same requirement instead of concatenating staff bullets.';
+  } else if (code === 'requirements_count_invalid' || code === 'design_block_missing') {
+    hint = ` Use a \`\`\`json fence containing schema ${DESIGN_SCHEMA} with requirements: [{title, details, acceptance:[{id, text, check}]}] (1–6 requirement objects). Do not put acceptance items directly under requirements; when there is one requirement, wrap its acceptance list in that single object.`;
+  } else if (code.startsWith('package_') || code === 'packages_count_invalid') {
+    hint = ' Each packages[] item needs id, requirement (integer index into requirements), title, profile, repo, owns (array of paths), after, purpose, completion, scope, and prompt.';
   }
   return `Your reply could not be used: ${error}.${hint} Reply again with exactly one fenced json block of schema ${DESIGN_SCHEMA} as specified in the task, and nothing after it.`;
 }

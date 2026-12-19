@@ -84,7 +84,8 @@ test('staff one-shot, session start with the brief, reply read-back, rework mess
 
   // Staff: one hermes one-shot per chosen role, on that role's own profile.
   assert.deepEqual(oneshots.map((call) => call.profile), ['laa-cto', 'laa-cpo']);
-  assert.ok(oneshots[0].prompt.includes('Work一覧に件数を出す') && oneshots[0].timeoutMs > 0);
+  // timeoutMs 0 = no wall-clock cap on staff one-shots (owner directive 2026-12-19: no investigation caps).
+  assert.ok(oneshots[0].prompt.includes('Work一覧に件数を出す') && oneshots[0].timeoutMs >= 0);
   let current = flow.flows.get(started.flow.id);
   assert.deepEqual(current.staff.map((row) => [row.state, row.scope]), [['done', '一覧の見出しだけ'], ['done', '一覧の見出しだけ']]);
   assert.equal(current.state, 'verifying', JSON.stringify(current.failure));

@@ -187,7 +187,9 @@ export function parseMeetingReply(text) {
 
 function lastFencedJson(text, marker) {
   if (typeof text !== 'string') return null;
-  const blocks = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)\n\s*```/g)].map((match) => match[1]);
+  // Accept any fence language tag (`json`, `laa.design.v1`, empty): models sometimes
+  // label the block with the schema name itself. The marker check below is the gate.
+  const blocks = [...text.matchAll(/```[^\n]*\n([\s\S]*?)\n\s*```/g)].map((match) => match[1]);
   // A reply that is nothing but the object is accepted too.
   if (!blocks.length && text.trim().startsWith('{')) blocks.push(text.trim());
   for (const block of blocks.reverse()) {
@@ -200,6 +202,11 @@ function lastFencedJson(text, marker) {
   return null;
 }
 
+const clipBytes = (value, maxBytes) => {
+  let text = String(value ?? '');
+  while (bytes(text) > maxBytes && text.length > 0) text = text.slice(0, Math.max(0, text.length - Math.max(1, Math.ceil((bytes(text) - maxBytes) / 4))));
+  return text;
+};
 const str = (value, field, maxBytes, { optional = false } = {}) => {
   if (value == null || value === '') {
     if (optional) return '';
@@ -211,12 +218,35 @@ const str = (value, field, maxBytes, { optional = false } = {}) => {
 
 // The adviser's `laa.design.v1` block. Returns { ok, design } or { ok:false, error }
 // with a short machine code the pipeline can send back once for a repair.
-export function parseDesign(text, { allowedProfiles = null, defaultProfile = null, root = '/Users/laa', staffRoles = null, staff = null, requireStaffSynthesis = false } = {}) {
+export function parseDesign(text, { allowedProfiles = null, defaultProfile = null, root = '/Users/laa', staffRoles = null, staff = null, requireStaffSynthesis = false, requestTitle = null, requestDetails = null } = {}) {
   const raw = lastFencedJson(text, DESIGN_SCHEMA);
   if (!raw || raw.schema !== DESIGN_SCHEMA) return { ok: false, error: 'design_block_missing' };
   try {
-    if (!Array.isArray(raw.requirements) || raw.requirements.length < 1 || raw.requirements.length > MAX_REQUIREMENTS) throw new Error('requirements_count_invalid');
-    const requirements = raw.requirements.map((item, index) => {
+    // Repair the common single-requirement slip: the adviser puts the acceptance list
+    // directly under `requirements` (items with text/check, no acceptance array).
+    // That is one requirement whose acceptance items were flattened; wrap it instead
+    // of failing the flow with requirements_count_invalid.
+    let rawRequirements = raw.requirements;
+    let coercedSingle = false;
+    if (rawRequirements == null && Array.isArray(raw.acceptance)) rawRequirements = raw.acceptance;
+    if (rawRequirements && typeof rawRequirements === 'object' && !Array.isArray(rawRequirements)) rawRequirements = [rawRequirements];
+    if (Array.isArray(rawRequirements) && rawRequirements.length > 0
+      && rawRequirements.every((item) => item && typeof item === 'object' && !Array.isArray(item) && !('acceptance' in item) && typeof item.text === 'string')) {
+      const acceptance = rawRequirements.slice(0, MAX_ACCEPTANCE).map((entry, at) => ({
+        id: typeof entry.id === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(entry.id) ? entry.id : `a${at + 1}`,
+        text: entry.text, check: entry.check ?? null,
+      }));
+      rawRequirements = [{ title: requestTitle || 'Owner requirement', details: requestDetails || null, acceptance }];
+      coercedSingle = true;
+    }
+    if (Array.isArray(rawRequirements) && rawRequirements.length > 0
+      && rawRequirements.every((item) => typeof item === 'string' && item.trim())) {
+      rawRequirements = [{ title: requestTitle || 'Owner requirement', details: requestDetails || null,
+        acceptance: rawRequirements.slice(0, MAX_ACCEPTANCE).map((text, at) => ({ id: `a${at + 1}`, text, check: null })) }];
+      coercedSingle = true;
+    }
+    if (!Array.isArray(rawRequirements) || rawRequirements.length < 1 || rawRequirements.length > MAX_REQUIREMENTS) throw new Error('requirements_count_invalid');
+    const requirements = rawRequirements.map((item, index) => {
       if (!item || typeof item !== 'object') throw new Error('requirement_invalid');
       if (!Array.isArray(item.acceptance) || item.acceptance.length < 1 || item.acceptance.length > MAX_ACCEPTANCE) throw new Error(`requirement_${index}_acceptance_count_invalid`);
       const acceptance = item.acceptance.map((entry, at) => ({
@@ -229,7 +259,7 @@ export function parseDesign(text, { allowedProfiles = null, defaultProfile = nul
     if (!Array.isArray(raw.packages) || raw.packages.length < 1 || raw.packages.length > MAX_PACKAGES) throw new Error('packages_count_invalid');
     const packages = raw.packages.map((item) => {
       if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !PACKAGE_ID.test(item.id)) throw new Error('package_id_invalid');
-      const requirement = item.requirement ?? 0;
+      const requirement = coercedSingle ? 0 : (item.requirement ?? 0);
       if (!Number.isInteger(requirement) || requirement < 0 || requirement >= requirements.length) throw new Error(`package_${item.id}_requirement_invalid`);
       // A model may not pick a route the registry does not offer to this flow:
       // an unknown or retired profile falls back to the configured default.
@@ -237,15 +267,26 @@ export function parseDesign(text, { allowedProfiles = null, defaultProfile = nul
       const repo = item.repo == null || item.repo === '' ? null : str(item.repo, 'package_repo', 400);
       if (repo !== null && !(repo === root || repo.startsWith(`${root}/`)) ) throw new Error(`package_${item.id}_repo_outside_root`);
       if (repo !== null && repo.split('/').includes('..')) throw new Error(`package_${item.id}_repo_invalid`);
-      const owns = item.owns ?? [];
+      const owns = item.owns ?? item.paths ?? [];
       if (!Array.isArray(owns) || owns.length > 30 || !owns.every((entry) => typeof entry === 'string' && entry && bytes(entry) <= 300)) throw new Error(`package_${item.id}_owns_invalid`);
       const after = item.after ?? [];
       if (!Array.isArray(after) || !after.every((entry) => typeof entry === 'string')) throw new Error(`package_${item.id}_after_invalid`);
-      return { id: item.id, requirement, title: str(item.title, 'package_title', 200), profile, requestedProfile: item.profile ?? null,
+      const req = requirements[requirement];
+      const acceptanceText = (req?.acceptance || []).map((entry) => entry.text).filter(Boolean).join(' / ');
+      // Minimal package shapes from an otherwise valid design are repaired instead of failing:
+      // derive purpose/completion/scope from the requirement, paths and prompt when omitted.
+      const prompt = str(item.prompt, 'package_prompt', 12000);
+      const purposeRaw = item.purpose ?? item.goal ?? item.objective
+        ?? (req?.details || req?.title || prompt.slice(0, 1500) || `Package ${item.id}`);
+      const completionRaw = item.completion
+        ?? ((Array.isArray(item.acceptance) ? item.acceptance.join(' / ') : '') || acceptanceText || '要求の受入条件を満たし、検証結果を返す');
+      const scopeRaw = item.scope ?? (owns.length ? `変更範囲: ${owns.join(', ')}` : 'owns に列挙した範囲のみ');
+      const verificationRaw = item.verification ?? '関連テストとlaa-reviewerの検証を通す';
+      return { id: item.id, requirement, title: str(item.title ?? item.id, 'package_title', 200), profile, requestedProfile: item.profile ?? null,
         ...(XHIGH_REASONS.includes(item.xhighReason) ? { xhighReason: item.xhighReason } : {}), repo, owns, after: [...new Set(after)],
-        purpose: str(item.purpose, 'package_purpose', 1500), completion: str(item.completion, 'package_completion', 1500),
-        scope: str(item.scope, 'package_scope', 1500), prompt: str(item.prompt, 'package_prompt', 12000),
-        verification: str(item.verification, 'package_verification', 1500, { optional: true }) };
+        purpose: str(clipBytes(purposeRaw, 1500), 'package_purpose', 1500), completion: str(clipBytes(completionRaw, 1500), 'package_completion', 1500),
+        scope: str(clipBytes(scopeRaw, 1500), 'package_scope', 1500), prompt,
+        verification: str(clipBytes(verificationRaw, 1500), 'package_verification', 1500, { optional: true }) };
     });
     const ids = new Set(packages.map((item) => item.id));
     if (ids.size !== packages.length) throw new Error('package_ids_not_distinct');
@@ -253,10 +294,11 @@ export function parseDesign(text, { allowedProfiles = null, defaultProfile = nul
     if (hasCycle(packages)) throw new Error('package_order_cycle');
     for (const [index] of requirements.entries()) if (!packages.some((item) => item.requirement === index)) throw new Error(`requirement_${index}_has_no_package`);
     const ownerDecisions = (raw.ownerDecisions ?? []).slice(0, 4).map((item) => {
+      if (typeof item === 'string') item = { title: clipBytes(item, 180), options: ['承認する', '保留する'], recommended: 0 };
       const options = Array.isArray(item?.options) ? item.options.map((option) => str(option, 'decision_option', 240)) : [];
       if (options.length < 2 || options.length > 6) throw new Error('decision_options_invalid');
       const recommended = Number.isInteger(item.recommended) && item.recommended >= 0 && item.recommended < options.length ? item.recommended : 0;
-      return { title: str(item.title, 'decision_title', 180), summary: str(item.summary, 'decision_summary', 1800, { optional: true }), options, recommended,
+      return { title: str(clipBytes(item.title, 180), 'decision_title', 180), summary: str(item.summary, 'decision_summary', 1800, { optional: true }), options, recommended,
         impact: str(item.impact, 'decision_impact', 600, { optional: true }) };
     });
     const risks = (Array.isArray(raw.risks) ? raw.risks : []).filter((item) => typeof item === 'string' && item.trim()).slice(0, 8).map((item) => clip(item.trim(), 300));
@@ -283,7 +325,7 @@ export function parseDesign(text, { allowedProfiles = null, defaultProfile = nul
         seenRoles.add(role);
         const decision = typeof entry.decision === 'string' ? entry.decision.trim().toLowerCase() : '';
         if (!STAFF_DECISIONS.has(decision)) throw new Error('staff_synthesis_decision_invalid');
-        const rationale = str(entry.rationale, 'staff_synthesis_rationale', 400);
+        const rationale = str(clipBytes(entry.rationale, 400), 'staff_synthesis_rationale', 400);
         return { role, decision, rationale };
       });
     }

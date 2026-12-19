@@ -42,7 +42,7 @@
   "staff": {
     "max": 4,
     "min": 2,
-    "timeoutMs": 180000,
+    "timeoutMs": 0,
     "outputLimitBytes": 65536,
     "hermesBin": "/Users/laa/.local/share/hermes-agent/.hermes/bin/hermes",
     "toolsets": null,

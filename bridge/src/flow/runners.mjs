@@ -23,7 +23,7 @@ export function runHermesOneshot({ bin, profile, prompt, timeoutMs, outputLimitB
     } catch { done('absent', '', 'spawn_failed'); return; }
     let out = '', size = 0, settled = false;
     const finish = (state, reason) => { if (settled) return; settled = true; clearTimeout(timer); done(state, out, reason); };
-    const timer = setTimeout(() => { child.kill('SIGKILL'); finish('timeout', 'timeout'); }, timeoutMs);
+    const timer = timeoutMs > 0 ? setTimeout(() => { child.kill('SIGKILL'); finish('timeout', 'timeout'); }, timeoutMs) : null;
     child.stdout.on('data', (chunk) => {
       size += chunk.length;
       if (size <= outputLimitBytes) out += chunk;

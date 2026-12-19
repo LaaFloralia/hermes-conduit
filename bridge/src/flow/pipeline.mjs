@@ -518,6 +518,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
           staffRoles,
           staff: doneStaff,
           requireStaffSynthesis: advisor.requireStaffSynthesis === true && staffRoles.length > 0,
+          requestTitle: flow.request?.title ?? null,
+          requestDetails: flow.request?.details ?? null,
         });
         if (parsed.ok) { const problem = ownerTextProblem(parsed.design); if (problem) parsed = { ok: false, error: problem }; }
       }

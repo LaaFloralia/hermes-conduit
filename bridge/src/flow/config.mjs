@@ -190,7 +190,7 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
     session: { mode: raw.session?.mode === 'default' ? 'default' : 'bypass' },
     staff: {
       max: int(staff.max ?? 4, 'staff_max', 1, 4), min: int(staff.min ?? 2, 'staff_min', 1, 4),
-      timeoutMs: int(staff.timeoutMs ?? 180_000, 'staff_timeoutMs', 1000, 900_000),
+      timeoutMs: int(staff.timeoutMs ?? 0, 'staff_timeoutMs', 0, 900_000),
       outputLimitBytes: int(staff.outputLimitBytes ?? 65_536, 'staff_outputLimitBytes', 1024, 1_048_576),
       hermesBin: typeof staff.hermesBin === 'string' && staff.hermesBin.startsWith('/') ? staff.hermesBin : null,
       toolsets: typeof staff.toolsets === 'string' && staff.toolsets ? staff.toolsets : null,
