@@ -1213,6 +1213,60 @@ test('Surface-Truth meta-specification sentences about surface-truth.mjs regexes
     details: '独立検収（Session 01a27e0a-8cca-815b-849d-8818b537ef1a / req_650a05246f9a）で実物再現した誤判定の修正。surface-truth.mjs の HP_SITE_RE（L49）および HP_ROOT_INTENT_RE（L50）にドメイン前後の境界制約がないため、console.laa-inc.com 等の非HPサブドメインやメールアドレス表記に (?:www\\.)?laa-inc\\.com が誤一致し、ROOT_ROUTE_PROOF_RE（L90）との非対称性により退役・404戻し案件で web_top_route を誤判定する。surface-truth.mjs の HP_SITE_RE・HP_ROOT_INTENT_RE を厳格化して非HPサブドメインやメール表記・後方拡張ドメインを誤判定しないようにし、laa-inc.com・www.laa-inc.com・明示的なHP表現の捕捉は維持する。完了条件：dev/hermes-conduit/bridge/src/flow/surface-truth.mjs を修正し、console.laa-inc.com 等の非HPサブドメイン文面と user@laa-inc.com で extractRequestedSurfaces が web_top_route を要求しないこと、および laa-inc.com・www.laa-inc.com は引き続き捕捉することの回帰テストを surface-truth-self-improvement.test.mjs に追加してテスト合格すること。',
   };
   assert.deepEqual(extractRequestedSurfaces([reqHpMeta.title, reqHpMeta.details]), []);
+
+  // Exact req_66494ca2e744 (project_delivery.py / review_gap / native_delivery_evidence_missing meta-spec)
+  // must NOT self-trigger ios_testflight or mac_app.
+  const reqProjectDeliveryMeta = {
+    title: 'project_delivery.pyのNATIVE判定で読み取り専用の現状確認や他アプリ言及を誤爆しないよう修正',
+    details: 'hq/harness/orch/project_delivery.py の review_gap() が、Hortensiaプロジェクト（prj_d82f97da13e4）上の読み取り専用ステータス確認要件 req_de8209380ac6（Session 01a28afc-35e6-8632-8e43-92a13053cbbc / fup_e68f3476a214、完了・検収済み）内の他アプリ言及（Campanula TestFlight未配信の確認・どうなっていますか）に NATIVE 正規表現で誤反応し、native_delivery_evidence_missing で検収アーカイブを3回連続阻害している。検証条件: 1) 配信命令を含まない読み取り専用確認・質問要件や他アプリ（Campanula等）への言及で review_gap() が None を返すよう修正し回帰テストを追加、2) 真の自アプリiOS/TestFlight/Mac配信要件では引き続き native_delivery_evidence_missing を検出、3) python3 -m unittest test_project_delivery 通過と 01a28afc-35e6-8632-8e43-92a13053cbbc の review_gap が None になることを確認。',
+  };
+  assert.deepEqual(extractRequestedSurfaces([reqProjectDeliveryMeta.title, reqProjectDeliveryMeta.details]), []);
+  const projectDeliveryEval = evaluateSurfaceTruth({
+    requirement: reqProjectDeliveryMeta,
+    evidenceTexts: ['hq d6033a17 committed and pushed; python3 -m unittest test_project_delivery PASS; review_gap(01a28afc-35e6-8632-8e43-92a13053cbbc) == None'],
+  });
+  assert.equal(projectDeliveryEval.ok, true);
+  assert.deepEqual(projectDeliveryEval.required, []);
+
+  // Split-sentence Japanese and English project_delivery.py / review_gap meta-specs also return [].
+  assert.deepEqual(extractRequestedSurfaces([
+    'project_delivery.py の _requires_native_delivery が Campanula TestFlight の現状確認に誤反応する。真の自アプリ iOS/TestFlight/Mac配信要件では引き続き native_delivery_evidence_missing を検出。python3 -m unittest test_project_delivery の通過を確認する。',
+  ]), []);
+  assert.deepEqual(extractRequestedSurfaces([
+    'Fix project_delivery.py review_gap() false positive on read-only status checks and Campanula TestFlight mentions. Keep native_delivery_evidence_missing detection for genuine self-app iOS/TestFlight/Mac delivery requirements and verify unittest test_project_delivery returns None.',
+  ]), []);
+
+  // Anti-bypass: genuine delivery requests, mixed project_delivery + delivery imperatives,
+  // and real failure reports mentioning native_delivery_evidence_missing MUST keep full enforcement.
+  const mixedProjDeliverySingleJp = extractRequestedSurfaces([
+    'project_delivery.py の review_gap() 誤反応を修正して、Hortensia を iPhone TestFlight と Mac mini へ配信して',
+  ]);
+  assert.ok(mixedProjDeliverySingleJp.some((s) => s.surface === 'ios_testflight'), `mixed JP single-sentence must require ios_testflight: ${JSON.stringify(mixedProjDeliverySingleJp)}`);
+  assert.ok(mixedProjDeliverySingleJp.some((s) => s.surface === 'mac_app'), `mixed JP single-sentence must require mac_app: ${JSON.stringify(mixedProjDeliverySingleJp)}`);
+
+  const mixedProjDeliveryMultiJp = extractRequestedSurfaces([
+    'project_delivery.py の review_gap() の誤爆を修正して回帰テストを追加する。あわせて Hortensia を iPhone TestFlight と Mac mini へ配信する。',
+  ]);
+  assert.ok(mixedProjDeliveryMultiJp.some((s) => s.surface === 'ios_testflight'));
+  assert.ok(mixedProjDeliveryMultiJp.some((s) => s.surface === 'mac_app'));
+
+  const mixedProjDeliveryEn = extractRequestedSurfaces([
+    'Fix project_delivery.py review_gap() false positive and deliver Hortensia build to TestFlight and Mac mini.',
+  ]);
+  assert.ok(mixedProjDeliveryEn.some((s) => s.surface === 'ios_testflight'), `mixed EN single-sentence must require ios_testflight: ${JSON.stringify(mixedProjDeliveryEn)}`);
+  assert.ok(mixedProjDeliveryEn.some((s) => s.surface === 'mac_app'), `mixed EN single-sentence must require mac_app: ${JSON.stringify(mixedProjDeliveryEn)}`);
+
+  const realFailureMention = extractRequestedSurfaces([
+    'Hortensia のリリースが native_delivery_evidence_missing で停止しているため、iPhone TestFlight と Mac版の配信証跡を確認して完了する',
+  ]);
+  assert.ok(realFailureMention.some((s) => s.surface === 'ios_testflight'), `real failure report must keep ios_testflight: ${JSON.stringify(realFailureMention)}`);
+  assert.ok(realFailureMention.some((s) => s.surface === 'mac_app'), `real failure report must keep mac_app: ${JSON.stringify(realFailureMention)}`);
+
+  const genuineSelfApp = extractRequestedSurfaces([
+    'Hortensia｜自アプリ iOS・TestFlight・Mac配信要件を完了して導入版照合する',
+  ]);
+  assert.ok(genuineSelfApp.some((s) => s.surface === 'ios_testflight'));
+  assert.ok(genuineSelfApp.some((s) => s.surface === 'mac_app'));
 });
 
 test('IOS_TESTFLIGHT_RE and stripFilesystemPaths ignore ios substrings in filenames/tokens/English words while enforcing real iOS/iPhone/TestFlight requests (req_c91ca960858c)', () => {
