@@ -263,7 +263,7 @@ struct LAAWorkHub: View {
                 decisionSection = .decisions
                 decisions.linkedID = linkRequest.decisionTarget
                 select(.decisions)
-            } else if linkRequest.sessionTarget != nil {
+            } else if linkRequest.sessionsListLink || linkRequest.sessionTarget != nil {
                 select(.sessions)
             } else {
                 select(.projects)

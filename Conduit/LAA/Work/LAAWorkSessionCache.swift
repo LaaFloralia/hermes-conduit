@@ -462,6 +462,7 @@ enum LAAConditionalRead<Value> {
         let id = url.pathComponents[2]
         return id.isEmpty ? nil : (id, calendar)
     }
+    var sessionsListLink: Bool { url?.host == "work" && url?.path == "/sessions" }
     var sessionTarget: String? {
         guard url?.host == "work", let parts = url?.pathComponents, parts.count == 3, parts[1] == "sessions" else { return nil }
         let id = parts[2]

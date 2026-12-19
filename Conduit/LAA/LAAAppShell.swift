@@ -93,6 +93,10 @@ struct LAAAppShell: View {
             }
             .tint(LAAColor.link)
             .background(LAAColor.background.ignoresSafeArea())
+            .overlay {
+                LAAStaffRise(interrupted: employeeCalls.snapshot != nil || workLinkRequest.generation != 0
+                             || appState.laaOpeningEmployeeChat != nil || usagePresentation != nil)
+            }
             .laaSettingsAction(onRequestSettings)
             .laaChromeMeasureReadout()
             .laaOwnerAvatarSync(bridge, active: scenePhase == .active)

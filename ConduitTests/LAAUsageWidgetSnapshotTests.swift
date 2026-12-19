@@ -196,25 +196,28 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
     static let proMaxMedium = CGSize(width: 364, height: 170)
     static let compactMedium = CGSize(width: 329, height: 155)
 
-    func testMediumWeatherPreservesUsageAndTimelineLinks() throws {
+    func testMediumShortcutsPreserveUsageAndOpenSessionsListOnce() throws {
         let usage = LAAWidgetUsageBuilder.make(items: try Self.liveItems(), receivedAt: Self.liveNow)
         let snapshot = WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage)
-        let timeline = LAAEmployeeTimelineProvider.makeTimeline(configuration: .init(), snapshot: snapshot, weather: .preview)
+        let timeline = LAAEmployeeTimelineProvider.makeTimeline(configuration: .init(), snapshot: snapshot)
         let entry = try XCTUnwrap(timeline.entries.first)
         XCTAssertGreaterThan(timeline.entries.count, 1)
         for tick in timeline.entries {
-            XCTAssertEqual(tick.weather?.reading.symbolName, LAAFukuokaWeather.Reading.placeholder.symbolName)
-            XCTAssertEqual(tick.weather?.legalURL, LAAFukuokaWeather.attributionFallbackURL)
             XCTAssertEqual(tick.defaultLink(for: .systemMedium).action, .usage)
             XCTAssertEqual(tick.chat.url, entry.chat.url)
             XCTAssertEqual(tick.call.url, entry.call.url)
         }
-        let offline = LAAEmployeeWidgetEntry.make(employee: .monet, snapshot: snapshot, date: entry.date)
-        XCTAssertNil(offline.weather)
+        let route = LAAWorkLinkRequest()
+        XCTAssertTrue(route.open(LAAEmployeeWidgetEntry.sessionsURL))
+        XCTAssertTrue(route.sessionsListLink)
+        XCTAssertNil(route.sessionTarget)
+        XCTAssertEqual(route.claim("work.hub"), LAAEmployeeWidgetEntry.sessionsURL)
+        XCTAssertNil(route.claim("work.hub"))
+        let alternate = LAAEmployeeWidgetEntry.make(employee: .cro, snapshot: snapshot, date: entry.date)
         for (size, type, style) in [(Self.proMaxMedium, DynamicTypeSize.large, UIUserInterfaceStyle.light),
                                     (Self.compactMedium, .accessibility3, .dark)] {
-            let name = "medium-weather-\(Int(size.width))"
-            let before = try render(offline, size: size, style: style, dynamicTypeSize: type, name: name + "-missing")
+            let name = "medium-shortcuts-\(Int(size.width))"
+            let before = try render(alternate, size: size, style: style, dynamicTypeSize: type, name: name + "-alternate")
             let after = try render(entry, size: size, style: style, dynamicTypeSize: type, name: name)
             XCTAssertEqual(try XCTUnwrap(after.rows), try XCTUnwrap(before.rows))
             XCTAssertNotEqual(after.png, before.png)
