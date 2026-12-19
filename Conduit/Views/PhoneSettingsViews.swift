@@ -384,7 +384,7 @@ struct PhoneSettingsPage: View {
     /// Voice-only iPhone operation (PoKI-style look/do loop on this phone).
     /// Off by default; the connection check probes the loopback runner only.
     private var iphoneOperatorSection: some View {
-        ConduitSettingsSection(title: "iPhoneの音声操作", symbol: "iphone", tint: .conduitAccent) {
+        ConduitSettingsSection(title: AppLocalization.string("iPhone voice control"), symbol: "iphone", tint: .conduitAccent) {
             Toggle(isOn: Binding(get: { iphoneOperatorEnabled }, set: { on in
                 Haptics.selection()
                 iphoneOperatorEnabled = on
@@ -406,7 +406,7 @@ struct PhoneSettingsPage: View {
                     iphoneOperatorReport = report
                 }
             } label: {
-                Label(iphoneOperatorChecking ? "接続を確認中…" : "接続確認", systemImage: "dot.radiowaves.left.and.right")
+                Label(iphoneOperatorChecking ? AppLocalization.string("Checking connection…") : AppLocalization.string("Check connection"), systemImage: "dot.radiowaves.left.and.right")
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6).frame(minHeight: 48)
             }

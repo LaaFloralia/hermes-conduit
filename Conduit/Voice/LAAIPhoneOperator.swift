@@ -72,11 +72,11 @@ enum LAAIPhoneOperatorError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .disabled: return "iPhoneの音声操作が設定でオフです。"
+        case .disabled: return AppLocalization.string("iPhone voice control is off in Settings.")
         case .refused(let message): return message
-        case .notReachable: return "iPhone内の操作ランナーに接続できません。設定の接続確認を実行してください。"
-        case .runner(let message): return "iPhoneの操作に失敗しました: \(message)"
-        case .invalidArguments: return "操作の指定が足りません。"
+        case .notReachable: return AppLocalization.string("Cannot reach the iPhone's on-device runner. Run the connection check in Settings.")
+        case .runner(let message): return AppLocalization.string("iPhone operation failed: \(message)")
+        case .invalidArguments: return AppLocalization.string("The operation is missing its parameters.")
         }
     }
 }
