@@ -91,7 +91,10 @@ struct LAAStaffModelSetting: Decodable, Identifiable, Equatable, Sendable {
                 }
             }
             guard !efforts.isEmpty else { return nil }
-            return Choice(model: choice.model, provider: choice.provider, efforts: efforts, supportsFast: false)
+            let supportsFast = rows.allSatisfy { row in
+                row.choices.contains { $0.model == choice.model && $0.provider == choice.provider && $0.supportsFast }
+            }
+            return Choice(model: choice.model, provider: choice.provider, efforts: efforts, supportsFast: supportsFast)
         }
     }
 

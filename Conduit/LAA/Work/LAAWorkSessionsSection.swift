@@ -1038,9 +1038,6 @@ enum LAAWorkSessionStyle {
                 return "Ultra \(number)"
             }
         }
-        if raw.hasPrefix("sub"), raw.count > 3, raw.dropFirst(3).allSatisfy({ $0.isASCII && $0.isNumber }) {
-            return "Pro (Sub\(raw.dropFirst(3)))"
-        }
         return raw
     }
 

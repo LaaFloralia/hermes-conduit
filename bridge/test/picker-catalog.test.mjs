@@ -373,13 +373,13 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
   assert.equal(options.defaultProfile, 'opus-medium');
   assert.deepEqual(options.harnesses.map((h) => h.id), ['claude', 'antigravity', 'pi', 'deepseek']);
   assert.ok(!options.models.some((m) => m.provider === 'devin'), 'retired Devin excluded');
-  assert.ok(options.models.every((m) => typeof m.billing === 'string' && m.billing.length > 0));
+  assert.ok(options.models.every((m) => m.billing === undefined), 'explanatory billing subtitles removed (2026-12-20)');
   const dsRows = options.models.filter((m) => m.harnessId === 'deepseek');
   assert.equal(dsRows.length, 1);
   assert.equal(dsRows[0].label, 'DeepSeek V4.1 Flash');
   assert.equal(dsRows[0].metered, undefined);
   assert.equal(dsRows[0].manual, true);
-  assert.match(dsRows[0].billing, /OpenCode Go 定額/);
+  assert.equal(dsRows[0].billing, undefined);
   assert.ok(!options.models.some((m) => m.provider === 'dsh-refuseless'), 'retired Refuseless excluded');
   const piRows = options.models.filter((m) => m.harnessId === 'pi');
   assert.deepEqual(piRows.map((m) => `${m.provider}:${m.model}`), [
@@ -389,12 +389,12 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
     'pi-claude-api:claude-mythos-5-2',
     'pi-claude-api:claude-sonnet-5-5',
   ]);
-  assert.ok(piRows.every((m) => m.metered === true && m.manual === true));
+  assert.ok(piRows.every((m) => m.metered === true && m.manual === true && m.label.endsWith(' (API)')));
   const agy3p = options.models.filter((m) => m.harnessId === 'antigravity' && !m.model.startsWith('gemini-'));
   assert.deepEqual(agy3p.map((m) => [m.model, m.efforts, m.manual, m.metered, m.surfaces, m.billing]), [
-    ['claude-opus-5-5', ['medium', 'high'], undefined, undefined, ['session'], 'Pro優先 → Ultra · Claude & GPT別枠'],
-    ['claude-sonnet-5-5', ['medium'], true, undefined, ['session'], 'Pro優先 → Ultra · Claude & GPT別枠'],
-    ['gpt-oss-120b-medium', ['medium'], true, undefined, ['session'], 'Pro優先 → Ultra · Claude & GPT別枠'],
+    ['claude-opus-5-5', ['medium', 'high'], undefined, undefined, ['session'], undefined],
+    ['claude-sonnet-5-5', ['medium'], true, undefined, ['session'], undefined],
+    ['gpt-oss-120b-medium', ['medium'], true, undefined, ['session'], undefined],
   ]);
   assert.ok(!options.chat.models.some((m) => m.provider === 'antigravity' && m.model !== 'gemini-4-neon' && m.model !== 'gemini-4-hydrogen'));
   assert.equal(options.switchProfiles.length, options.profiles.length);
@@ -501,7 +501,7 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
 
   const sessionRef = opt.models.find((m) => m.provider === 'pi-refuseless' && m.model === 'deepseek-v4.1-flash-abliterated');
   assert.deepEqual([sessionRef.uncensored, sessionRef.nonConfidential, sessionRef.manual, sessionRef.billing],
-    [true, true, true, 'Refuseless API 従量 · Pi（無検閲・非機密専用）']);
+    [true, true, true, undefined]);
   assert.equal(opt.chat.models.find((m) => m.provider === 'pi-refuseless' && m.chatProvider === 'laa-pi'), undefined,
     'Refuseless DS1214 must never leak onto laa-pi ordinary staff chat');
   const chatRef = monetUncChatModels.find((m) => m.provider === 'pi-refuseless' && m.chatModel === 'deepseek-v4.1-flash-abliterated');
@@ -509,7 +509,7 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
     ['laa-monet-uncensored', true, true, true]);
   const sessionColab = opt.models.find((m) => m.provider === 'pi-colab-llm' && m.model === 'laa-colab-open-llm');
   assert.deepEqual([sessionColab.uncensored, sessionColab.nonConfidential, sessionColab.manual, sessionColab.billing],
-    [true, true, true, 'Colab L4 · Pi（Apache-2.0・公開データ専用・無検閲）']);
+    [true, true, true, undefined]);
   assert.equal(staffChatModels.find((m) => m.provider === 'pi-colab-llm' && m.chatModel === 'laa-colab-open-llm'), undefined,
     'uncensored Colab model must not leak onto laa-pi ordinary staff chat');
   const chatColab = monetUncChatModels.find((m) => m.provider === 'pi-colab-llm' && m.chatModel === 'laa-colab-open-llm');
@@ -517,7 +517,7 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
     ['laa-monet-uncensored', 'laa-colab-open-llm', true, true, true]);
   const sessionColabStd = opt.models.find((m) => m.provider === 'pi-colab-llm' && m.model === 'laa-colab-open-llm-qwen4-std');
   assert.deepEqual([sessionColabStd.uncensored, sessionColabStd.nonConfidential, sessionColabStd.manual, sessionColabStd.billing],
-    [false, true, true, 'Colab A100/L4 · Pi（Apache-2.0・公開データ専用・通常）']);
+    [false, true, true, undefined]);
   const chatColabStd = staffChatModels.find((m) => m.provider === 'pi-colab-llm' && m.chatModel === 'laa-colab-open-llm-qwen4-std');
   assert.deepEqual([chatColabStd.chatProvider, chatColabStd.chatModel, chatColabStd.uncensored, chatColabStd.nonConfidential, chatColabStd.manual],
     ['laa-pi', 'laa-colab-open-llm-qwen4-std', false, true, true]);
@@ -638,7 +638,7 @@ test('Antigravity Orchestrator (Neon) is exposed as a distinct manual-only Sessi
   assert.equal(orch.provider, 'antigravity');
   assert.equal(orch.manual, true);
   assert.equal(orch.metered, undefined);
-  assert.match(orch.billing, /手動専用（内蔵Orchestrator）/);
+  assert.equal(orch.billing, undefined);
   const orchProfile = opt.profiles.find((p) => p.id === 'neon-orchestrator');
   assert.equal(orchProfile.manual, true);
   assert.equal(orchProfile.metered, false);

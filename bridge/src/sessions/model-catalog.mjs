@@ -355,7 +355,10 @@ export function buildCanonicalCatalog(table, optionsResult, { now = new Date(), 
           chatProvider = table?.employees?.providers?.[row.provider] ?? (row.provider === 'dsh' ? 'laa-dsh' : null);
         }
         if (chatProvider) {
-          const winner = chatWinnerByKey.get(`${chatProvider}\0${modelId}`);
+          const chatModelKey = chatProvider === 'laa-pi' && (row.provider === 'pi-openai-api' || row.provider === 'pi-gemini-api')
+            ? `${row.provider}/${modelId}`
+            : modelId;
+          const winner = chatWinnerByKey.get(`${chatProvider}\0${chatModelKey}`);
           if (winner && winner.provider === row.provider) {
             chatEfforts = dedupeEfforts(winner.efforts);
           } else if (winner) {

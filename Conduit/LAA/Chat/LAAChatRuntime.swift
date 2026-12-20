@@ -518,32 +518,27 @@ enum LAAChatModelCatalog {
         var categorized: [(kind: LAAModelPickerCategory.Kind, item: LAAModelPickerCategory.Item)] = []
         for group in groups {
             let groupSections = sections(group.choices)
-            let other = runningHarness != nil && group.harness.id != runningHarness?.id
             for section in groupSections {
                 let isSectionMetered = meteredSection(section.choices)
-                let namedRoute = section.name != group.harness.name
-                let fallbackRoute = groupSections.count > 1 || isSectionMetered || namedRoute
-                    ? (isSectionMetered ? section.name + " · Metered" : section.name)
-                    : group.harness.name
                 for choice in section.choices {
                     let isCurrent = choice.id == currentChoiceID
                     if LAAModelFilter.isHiddenByPolicy(model: choice.model, provider: choice.provider, harness: group.harness) && !isCurrent { continue }
+                    if LAAOnHoldPolicy.isHeldModel(explicitFlag: choice.onHold, provider: choice.provider, model: choice.model, harness: group.harness) && !isCurrent {
+                        continue
+                    }
                     let isMetered = choice.metered || isSectionMetered
-                    let routeLabel = choice.billing ?? fallbackRoute
                     let rowDisabledReason = isCurrent ? nil : choice.disabledReason
-                    let notes = [routeLabel, other ? "Hands over" : nil, rowDisabledReason].compactMap { $0 }
                     let kind = LAAModelPickerCategorizer.category(
                         harness: group.harness,
                         model: choice.model,
                         provider: choice.provider,
                         metered: isMetered,
-                        billing: choice.billing,
-                        onHold: choice.onHold
+                        billing: choice.billing
                     )
                     let item = LAAModelPickerCategory.Item(
                         id: "\(group.harness.id)|\(choice.id)",
                         title: choice.label,
-                        subtitle: notes.isEmpty ? nil : notes.joined(separator: " · "),
+                        subtitle: nil,
                         harness: group.harness,
                         model: choice.model,
                         provider: choice.provider,
@@ -560,13 +555,11 @@ enum LAAChatModelCatalog {
                 }
             }
         }
-        let partitioned = LAAModelPickerCategorizer.partition(categorized)
         return LAAModelPickerSnapshot(
             title: title,
             notices: allNotices,
             topActions: topActions,
-            categories: partitioned.categories,
-            onHoldItems: partitioned.onHoldItems
+            categories: LAAModelPickerCategorizer.group(categorized)
         )
     }
 
@@ -770,9 +763,17 @@ struct LAAChatModelAllowList: Equatable, Codable {
             .replacingOccurrences(of: "custom:", with: "")
     }
 
-    /// One model's id in a form every route shares.
+    /// One model's id in a form every route shares. Explicit Pi metered API
+    /// prefixes (`pi-openai-api/`, `pi-gemini-api/`, `pi-claude-api/`) are
+    /// preserved so subscription and API twins stay distinct on `laa-pi`.
     static func key(_ id: String) -> String {
         var raw = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var preservedPrefix = ""
+        for apiPrefix in ["pi-openai-api/", "pi-gemini-api/", "pi-claude-api/"] where raw.hasPrefix(apiPrefix) {
+            preservedPrefix = apiPrefix
+            raw = String(raw.dropFirst(apiPrefix.count))
+            break
+        }
         if raw.hasPrefix("["), let data = raw.data(using: .utf8),
            let route = try? JSONDecoder().decode([String].self, from: data), let last = route.last {
             raw = last.lowercased()
@@ -789,7 +790,7 @@ struct LAAChatModelAllowList: Equatable, Codable {
                 raw.removeLast(9)
             }
         }
-        return raw
+        return preservedPrefix + raw
     }
 
     static func withoutEffort(_ key: String) -> String {

@@ -535,7 +535,7 @@ test('Refuseless USD keeps its unit and priority, without Antigravity, nanoGPT, 
   assert.equal(refuseless.detail.components[0].amount, 2);
 });
 
-test('Google AI Ultra keeps its windows and active mark; Pro Sub2-4 ride along as optional rows in its group', () => {
+test('Google AI Ultra keeps its windows and active mark; legacy Pro Sub2-4 rows are completely omitted', () => {
   const now = Date.parse('2026-11-23T05:00:00Z');
   const row = (account, extra) => ({ id: `google-ai-pro-${account}`, name: `Google ${account}`, group: 'google-ai-pro',
     groupName: 'Google AI Ultra', kind: 'quota', source: 'agy-usage', updatedAt: '2026-11-23T04:58:00Z',
@@ -551,21 +551,15 @@ test('Google AI Ultra keeps its windows and active mark; Pro Sub2-4 ride along a
   assert.equal(ultra.availability, 'available');
   assert.equal(ultra.label, 'Google AI Ultra');
   assert.equal(ultra.group, 'google-ai-pro');
-  // The group holds Ultra and the optional Pro Sub2-4 accounts, so its name is the
-  // product family; the account stays on the row's own label.
   assert.equal(ultra.groupName, 'Google AI');
   assert.equal(ultra.active, true);
   // 0% is a real reading here, the binding window.
   assert.equal(ultra.value, 0);
   assert.deepEqual(ultra.detail.windows.map(w => [w.label, w.remainingPercent, w.windowMinutes]), [['5時間', 0, 300], ['週間', 64.5, 10080]]);
   assert.equal(ultra.detail.freshUntil, '2026-11-23T05:03:00.000Z');
-  // Pro Sub2-4 are optional rows (2026-11-28 22:15 owner): listed beside Ultra while the
-  // feed carries the account, gone once its plan ends, so an ended plan never shows.
+  // Owner 2026-12-20: Google AI Pro accounts (sub2-4) are removed completely; Ultra only.
   assert.deepEqual(items.filter(item => item.group === 'google-ai-pro').map(item => item.id),
-    ['provider.google-ai-pro-ultra.quota', 'provider.google-ai-pro-sub2.quota']);
-  assert.equal(byId(items, 'provider.google-ai-pro-sub2.quota').label, 'Google Sub2');
-  const withoutPro = usageItemsFromFeed({ ...feed, providers: [feed.providers[0]] }, { now, receivedAt: now });
-  assert.deepEqual(withoutPro.filter(item => item.group === 'google-ai-pro').map(item => item.id), ['provider.google-ai-pro-ultra.quota']);
+    ['provider.google-ai-pro-ultra.quota']);
   // A free-text reason never reaches the app.
   const reason = usageItemsFromFeed({ ...feed, providers: [row('ultra', { available: false, active: false, reason: 'サインインが切れています /Users/x' })] }, { now, receivedAt: now });
   assert.equal(byId(reason, 'provider.google-ai-pro-ultra.quota').nullReason, 'fetch_failed');
@@ -589,7 +583,7 @@ test('multi-Ultra peers project in numeric order with independent active, 3p, fr
   });
   const baseFeed = (providers) => ({ version: 1, fetchedAt: '2026-12-09T04:59:00Z', providers });
 
-  // Numeric ordering: ultra -> ultra2 -> ultra3 -> ultra10 -> optional sub2 -> muse
+  // Numeric ordering: ultra -> ultra2 -> ultra3 -> ultra10 (legacy sub2 omitted) -> muse
   const items = usageItemsFromFeed(baseFeed([
     row('google-ai-pro-ultra10', { available: true, active: false, windows: [{ label: '週間', remaining: 30, resetsAt: '2026-12-15T00:00:00Z', windowMinutes: 10080 }] }),
     row('google-ai-pro-ultra3', { available: true, active: false, windows: [{ label: '週間', remaining: 60, resetsAt: '2026-12-15T00:00:00Z', windowMinutes: 10080 }] }),
@@ -628,7 +622,6 @@ test('multi-Ultra peers project in numeric order with independent active, 3p, fr
     ['provider.google-ai-pro-ultra2.quota', 'Google AI Ultra 2', 'Google AI', 85, true],
     ['provider.google-ai-pro-ultra3.quota', 'Google AI Ultra 3', 'Google AI', 60, false],
     ['provider.google-ai-pro-ultra10.quota', 'Google AI Ultra 10', 'Google AI', 30, false],
-    ['provider.google-ai-pro-sub2.quota', 'Google Sub2', 'Google AI', 10, false],
   ]);
   assert.equal(google[0].detail.active3p, false);
   assert.equal(google[0].detail.thirdPartyWindows.length, 1);
