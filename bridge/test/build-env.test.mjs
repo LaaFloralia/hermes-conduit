@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
@@ -322,4 +323,53 @@ test('reports capped when Xcode Cloud monthly free tier is exhausted', async (t)
   assert.equal(res.body.data.xcodeCloud.state, 'capped');
   assert.equal(res.body.data.xcodeCloud.releaseAvailable, false);
   assert.equal(res.body.data.xcodeCloud.budget.remainingFreeMinutes, 0);
+});
+
+test('reads Grok VM GitHub App authorization dynamically from xcode-cloud.json (J37)', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-build-env-cfg-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const xccDir = join(dir, 'xcc');
+  const slotDir = join(dir, 'slot');
+  mkdirSync(xccDir, { recursive: true });
+  mkdirSync(slotDir, { recursive: true });
+  writeFileSync(join(xccDir, 'ledger.json'), JSON.stringify(makeXccLedger({})));
+  writeFileSync(join(xccDir, 'grok-vm-ledger.json'), JSON.stringify(makeGrokLedger([])));
+  const cfgPath = join(dir, 'xcode-cloud.json');
+  writeFileSync(cfgPath, JSON.stringify({
+    schema: 'laa.xcode-cloud-config.v2',
+    grokMacVm: {
+      githubApp: {
+        authorized: true,
+        selectedRepositories: ['LaaFloralia/dev', 'LaaFloralia/journal'],
+      },
+    },
+  }));
+
+  const read = createBuildEnvReader({
+    xccStateDir: xccDir,
+    buildSlotDir: slotDir,
+    xccConfigFile: cfgPath,
+    now: () => BASE_MS,
+  });
+
+  const s1 = await read();
+  assert.equal(s1.grokMacVm.githubAppAuthorized, true);
+  assert.equal(s1.grokMacVm.publicReposOnly, false);
+  assert.equal(s1.parallelPolicy.privateDevLane, 'grok_mac_vm');
+
+  // Empty selectedRepositories or authorized=false fails closed to mac_mini.
+  writeFileSync(cfgPath, JSON.stringify({
+    schema: 'laa.xcode-cloud-config.v2',
+    grokMacVm: {
+      githubApp: {
+        authorized: true,
+        selectedRepositories: [],
+      },
+    },
+  }));
+  const s2 = await read();
+  assert.equal(s2.grokMacVm.githubAppAuthorized, false);
+  assert.equal(s2.grokMacVm.publicReposOnly, true);
+  assert.equal(s2.parallelPolicy.privateDevLane, 'mac_mini');
+  assert.notEqual(buildEnvEtag(s1), buildEnvEtag(s2));
 });

@@ -16,6 +16,7 @@
 
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { etagForJson } from '../routes/etag.mjs';
 
@@ -29,11 +30,13 @@ export const DEFAULT_ESTIMATE_MINUTES = 60;
 export const DEFAULT_WATCHDOG_QUEUED_MINUTES = 60;
 export const DEFAULT_WATCHDOG_RUNNING_MINUTES = 150;
 export const DEFAULT_BUILD_SLOT_DIR = '/tmp/laa-xcodebuild-slots';
+export const DEFAULT_XCC_CONFIG_FILE = '/Users/laa/hq/harness/xcode-cloud/xcode-cloud.json';
 
 export const MAX_XCC_LEDGER_BYTES = 4 * 1024 * 1024;
 export const MAX_GROK_LEDGER_BYTES = 2 * 1024 * 1024;
 export const MAX_GROK_ACTIVE_BYTES = 256 * 1024;
 export const MAX_SLOT_HOLDER_BYTES = 64 * 1024;
+export const MAX_XCC_CONFIG_BYTES = 512 * 1024;
 
 const MAX_ACTIVE_ITEMS = 6;
 const ISO_TIMESTAMP_RE = /^((?!0000)\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -308,6 +311,23 @@ function projectSlotHolder(raw) {
   };
 }
 
+function projectXccConfig(raw) {
+  if (!isPlainObject(raw) || raw.schema !== 'laa.xcode-cloud-config.v2') {
+    return { status: 'corrupt', code: 'invalid_schema' };
+  }
+  const gh = isPlainObject(raw.grokMacVm) && isPlainObject(raw.grokMacVm.githubApp)
+    ? raw.grokMacVm.githubApp
+    : {};
+  const selectedCount = Array.isArray(gh.selectedRepositories)
+    ? gh.selectedRepositories.filter((r) => typeof r === 'string' && r.trim().length > 0).length
+    : 0;
+  const githubAppAuthorized = gh.authorized === true && selectedCount > 0;
+  return {
+    status: 'ok',
+    data: { githubAppAuthorized, selectedCount },
+  };
+}
+
 const RELEASE_USAGE_KINDS = new Set(['testflight', 'archive-ios', 'archive-catalyst']);
 
 function evaluateXcodeCloud({
@@ -460,15 +480,20 @@ function evaluateXcodeCloud({
   };
 }
 
-function evaluateGrokVm({ ledgerRes, activeRes, nowMs }) {
+function evaluateGrokVm({ ledgerRes, activeRes, configRes, nowMs }) {
+  const githubAppAuthorized = configRes?.status === 'ok'
+    ? configRes.data.githubAppAuthorized === true
+    : false;
+  const publicReposOnly = !githubAppAuthorized;
+
   if (ledgerRes.status !== 'ok') {
     return {
       state: 'unavailable',
       reason: ledgerRes.code,
       sourceStatus: ledgerRes.status,
       parallelSupported: true,
-      publicReposOnly: true,
-      githubAppAuthorized: false,
+      publicReposOnly,
+      githubAppAuthorized,
       activeCount: 0,
       activeJobs: [],
       totalReceipts: 0,
@@ -483,8 +508,8 @@ function evaluateGrokVm({ ledgerRes, activeRes, nowMs }) {
       reason: activeRes.code,
       sourceStatus: activeRes.status,
       parallelSupported: true,
-      publicReposOnly: true,
-      githubAppAuthorized: false,
+      publicReposOnly,
+      githubAppAuthorized,
       activeCount: 0,
       activeJobs: [],
       totalReceipts: ledgerRes.data.totalReceipts,
@@ -526,8 +551,8 @@ function evaluateGrokVm({ ledgerRes, activeRes, nowMs }) {
     reason: null,
     sourceStatus: 'ok',
     parallelSupported: true,
-    publicReposOnly: true,
-    githubAppAuthorized: false,
+    publicReposOnly,
+    githubAppAuthorized,
     activeCount: liveLeases.length,
     activeJobs,
     totalReceipts: ledgerRes.data.totalReceipts,
@@ -564,6 +589,7 @@ export function resolveBuildEnvDirs({
   stateRoot = null,
   xccStateDir = null,
   buildSlotDir = null,
+  xccConfigFile = null,
 } = {}) {
   let root = typeof stateRoot === 'string' && stateRoot.trim() ? stateRoot.trim() : null;
   let productionSupervisor = false;
@@ -581,9 +607,15 @@ export function resolveBuildEnvDirs({
   const resolvedSlot = (typeof buildSlotDir === 'string' && buildSlotDir.trim())
     ? buildSlotDir.trim()
     : (productionSupervisor ? DEFAULT_BUILD_SLOT_DIR : null);
+  const isHomeProductionState = productionSupervisor && root === join(homedir(), '.local', 'state');
+  const resolvedConfigFile = (typeof xccConfigFile === 'string' && xccConfigFile.trim())
+    ? xccConfigFile.trim()
+    : (isHomeProductionState ? DEFAULT_XCC_CONFIG_FILE : null);
   return {
     xccStateDir: resolvedXcc,
     buildSlotDir: resolvedSlot,
+    xccConfigDir: resolvedConfigFile ? dirname(resolvedConfigFile) : null,
+    xccConfigName: resolvedConfigFile ? basename(resolvedConfigFile) : null,
   };
 }
 
@@ -600,6 +632,7 @@ export function createBuildEnvReader({
   stateRoot = null,
   xccStateDir = null,
   buildSlotDir = null,
+  xccConfigFile = null,
   isPidAlive = defaultIsPidAlive,
   now = () => Date.now(),
   freeMinutes = DEFAULT_FREE_MINUTES,
@@ -611,17 +644,20 @@ export function createBuildEnvReader({
   maxQueuedMinutes = DEFAULT_WATCHDOG_QUEUED_MINUTES,
   maxRunningMinutes = DEFAULT_WATCHDOG_RUNNING_MINUTES,
 } = {}) {
-  const dirs = resolveBuildEnvDirs({ supervisorFile, stateRoot, xccStateDir, buildSlotDir });
+  const dirs = resolveBuildEnvDirs({ supervisorFile, stateRoot, xccStateDir, buildSlotDir, xccConfigFile });
   const reader = createMemoizedFileReader();
   let inflight = null;
 
   async function computeSnapshot() {
     const nowMs = now();
-    const [xccLedgerRes, grokLedgerRes, grokActiveRes, slotHolderRes] = await Promise.all([
+    const [xccLedgerRes, grokLedgerRes, grokActiveRes, slotHolderRes, xccConfigRes] = await Promise.all([
       reader.readProjected(dirs.xccStateDir, 'ledger.json', MAX_XCC_LEDGER_BYTES, projectXccLedger),
       reader.readProjected(dirs.xccStateDir, 'grok-vm-ledger.json', MAX_GROK_LEDGER_BYTES, projectGrokLedger),
       reader.readProjected(dirs.xccStateDir, 'grok-vm-active.json', MAX_GROK_ACTIVE_BYTES, projectGrokActive),
       reader.readProjected(dirs.buildSlotDir, 'holder.json', MAX_SLOT_HOLDER_BYTES, projectSlotHolder),
+      dirs.xccConfigDir && dirs.xccConfigName
+        ? reader.readProjected(dirs.xccConfigDir, dirs.xccConfigName, MAX_XCC_CONFIG_BYTES, projectXccConfig)
+        : Promise.resolve({ status: 'unconfigured', code: 'source_unconfigured' }),
     ]);
 
     const xcodeCloud = evaluateXcodeCloud({
@@ -639,6 +675,7 @@ export function createBuildEnvReader({
     const grokMacVm = evaluateGrokVm({
       ledgerRes: grokLedgerRes,
       activeRes: grokActiveRes,
+      configRes: xccConfigRes,
       nowMs,
     });
     const macMini = evaluateMacMiniSlot({
@@ -652,7 +689,7 @@ export function createBuildEnvReader({
       parallelPolicy: {
         releaseLane: 'xcode_cloud',
         simAndPublicDevLane: 'grok_mac_vm',
-        privateDevLane: 'mac_mini',
+        privateDevLane: grokMacVm.githubAppAuthorized ? 'grok_mac_vm' : 'mac_mini',
         xcodeCloudReleaseOnlyDefault: releaseOnlyDefault,
       },
       xcodeCloud,
