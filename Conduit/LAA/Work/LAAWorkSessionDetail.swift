@@ -189,6 +189,7 @@ struct LAAWorkPaneHeadings {
         let id: String
         let session: LAAWorkSession?
         let paused: Bool
+        var working: LAAWorkingStatus? = nil
     }
 
     private var levels: [Int: Entry] = [:]
@@ -200,6 +201,63 @@ struct LAAWorkPaneHeadings {
         } else if levels[entry.depth]?.id == entry.id {
             levels[entry.depth] = nil
         }
+    }
+}
+
+/// One projection for both edges of a Work Session detail, mirroring `LAAChatTurn`:
+/// the running turn's thinking/phase indicator lives inside the top header label,
+/// while active/relevant subagents remain in the bottom-center overlay.
+struct LAAWorkTurn: Equatable {
+    let header: LAAWorkingStatus?
+    let composer: LAAWorkingStatus?
+
+    init(
+        session: LAAWorkSession,
+        canStop: Bool,
+        compacting: Bool,
+        messages: [LAAWorkConversationMessage],
+        workChildren: [LAAWorkSession],
+        options: LAAWorkSessionOptions?
+    ) {
+        let start = LAAWorkChildren.turnStart(messages)
+        let children = workChildren.filter { child in
+            ["running", "created", "awaiting_decision", "stop_unconfirmed", "error"].contains(child.phase)
+                || (start.map { start in (LAAWorkChildren.date(child.updatedAt)?.timeIntervalSince(start) ?? 0) > 0 } ?? false)
+        }
+        let mapped = children.map { LAAWorkChildren.child($0, options: options) }
+        let word = compacting ? LAAWorkPresentation.compacting : LAAWorkPresentation.phase(session.phase)
+
+        if canStop {
+            // A turn has exactly one clock. When subagents are active, it sits
+            // beside the agent count in the bottom-center subagent pill.
+            header = LAAWorkingStatus(
+                word: word,
+                startedAt: mapped.isEmpty ? start : nil,
+                orb: .thinking,
+                children: mapped
+            )
+            composer = mapped.isEmpty ? nil : LAAWorkingStatus(
+                word: word,
+                startedAt: start,
+                orb: .thinking,
+                children: mapped,
+                agentsOnly: true
+            )
+        } else {
+            header = nil
+            composer = mapped.isEmpty ? nil : LAAWorkingStatus(
+                word: LAAWorkPresentation.phase(session.phase),
+                startedAt: nil,
+                orb: .idle,
+                children: mapped,
+                agentsOnly: true
+            )
+        }
+    }
+
+    func bottomRoom(typeSize: DynamicTypeSize) -> CGFloat {
+        guard let composer else { return 1 }
+        return LAAWorkingControlMetrics.coverage(children: composer.children.count, typeSize: typeSize)
     }
 }
 
@@ -346,7 +404,13 @@ struct LAAWorkSessionDetail: View {
     private var avatarPaused: Bool { !canObserve || pendingStop != nil || stopping }
     private var paneEntry: LAAWorkPaneHeadings.Entry? {
         guard onSession != nil else { return nil }
-        return .init(depth: paneDepth, id: id, session: session, paused: avatarPaused)
+        return .init(
+            depth: paneDepth,
+            id: id,
+            session: session,
+            paused: avatarPaused,
+            working: session.map(workTurn)?.header
+        )
     }
 
     private var stopKey: ComposerDraftKey? {
@@ -395,9 +459,9 @@ struct LAAWorkSessionDetail: View {
         })
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let session {
-                // The working pill and the jump button float above the field,
-                // in its glass group (LAAWorkingCluster).
-                LAAWorkingCluster(status: workingStatus(session), showsJump: showsJump,
+                // Only active/relevant subagents float at bottom-center above the
+                // composer; the running turn's thinking indicator sits in the top header.
+                LAAWorkingCluster(status: workTurn(session).composer, showsJump: showsJump,
                                   jump: returnToEnd, openChildren: openChildren, identifier: "work.working") {
                     followUp(session)
                 }
@@ -442,26 +506,31 @@ struct LAAWorkSessionDetail: View {
             let compact = typeSize.isAccessibilitySize
             let layout = LAAConversationHeaderLayout.self
             let size = compact ? layout.compactMascotSize : layout.mascotSize
+            let overlap = placement == .inline ? 0 : layout.nameOverlap(compact: compact)
             let arrangement = placement == .inline ? AnyLayout(HStackLayout(spacing: LAASpace.s4))
-                : AnyLayout(VStackLayout(spacing: -layout.nameOverlap(compact: compact)))
-            let phase = session.needsDecision ? "awaiting_decision" : session.phase
-            Button { showingInitialInstruction = true } label: {
-                arrangement {
+                : AnyLayout(VStackLayout(spacing: -overlap))
+            let turn = workTurn(session)
+            arrangement {
+                Button { showingInitialInstruction = true } label: {
                     LAAWorkHeaderAvatar(session: session, size: placement == .inline ? 44 : size, obscured: avatarPaused)
-                        .allowsHitTesting(false)
-                        .zIndex(1)
-                    LAAWorkSessionHeaderPill(session: session)
-                        .frame(maxWidth: compact ? nil : layout.nameWidth(screenWidth: screenWidth))
-                        .zIndex(0)
+                        .contentShape(LAAHeaderMascotHitShape(bottomInset: overlap))
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(minHeight: LAAButtonMetrics.chromeSurfaceHit)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .contentShape(LAAHeaderMascotHitShape(bottomInset: overlap))
+                .zIndex(1)
+                .accessibilityHidden(true)
+
+                LAAWorkSessionHeaderPill(
+                    session: session,
+                    working: turn.header,
+                    obscured: avatarPaused,
+                    action: { showingInitialInstruction = true }
+                )
+                .frame(maxWidth: compact ? nil : layout.nameWidth(screenWidth: screenWidth))
+                .zIndex(0)
             }
-            .buttonStyle(LAATactilePressButtonStyle())
-            .accessibilityLabel(Text(verbatim: LAAWorkSessionHeaderPill.accessibilityLabel(session: session, phase: phase)))
-            .accessibilityHint(Text(verbatim: "Show First Prompt"))
-            .accessibilityIdentifier("work.session.detail.title")
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: LAAButtonMetrics.chromeSurfaceHit)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, LAASpacing.horizontal)
             .padding(.top, placement == .inline ? LAASpace.s4 : -LAAWorkHeaderAvatar.topOverlap(compact: compact))
@@ -746,12 +815,10 @@ struct LAAWorkSessionDetail: View {
             }
             .accessibilityIdentifier(historyReady ? "work.session.history.ready" : "work.session.history.loading")
             .environment(\.chatRowDisclosure, rowDisclosure)
-            // The end of the page, outside the lazy transcript. Keeps the working
-            // pill's room and bottom margin flush with `bottom-end` so scrolling
-            // to `bottom-end` lands cleanly clear of the floating working cluster.
-            Color.clear.frame(height: (session.flatMap(workingStatus).map {
-                LAAWorkingControlMetrics.coverage(children: $0.children.count, typeSize: typeSize)
-            } ?? 1) + LAASpacing.x4).id("bottom-end")
+            // The end of the page, outside the lazy transcript. Keeps the bottom
+            // subagent pill's room and margin flush with `bottom-end` without
+            // leaving phantom room while only the top header thinking row runs.
+            Color.clear.frame(height: (session.map(workTurn)?.bottomRoom(typeSize: typeSize) ?? 1) + LAASpacing.x4).id("bottom-end")
                 .onAppear {
                     if #unavailable(iOS 18.0) {
                         scrollController.state.legacySentinelChanged(visible: true)
@@ -784,8 +851,26 @@ struct LAAWorkSessionDetail: View {
         workChildren.map { LAAWorkChildren.child($0, options: options) }
     }
 
-    /// The pill while the turn runs or while subagents remain active/relevant:
-    /// the phase, the time since the owner's last message, and the children.
+    /// Top header thinking indicator and bottom-center subagent pill projection.
+    static func workingTurn(
+        session: LAAWorkSession,
+        canStop: Bool,
+        compacting: Bool,
+        messages: [LAAWorkConversationMessage],
+        workChildren: [LAAWorkSession],
+        options: LAAWorkSessionOptions?
+    ) -> LAAWorkTurn {
+        LAAWorkTurn(
+            session: session,
+            canStop: canStop,
+            compacting: compacting,
+            messages: messages,
+            workChildren: workChildren,
+            options: options
+        )
+    }
+
+    /// Bottom-center subagent pill status (nil when no subagents are active/relevant).
     static func workingStatus(
         session: LAAWorkSession,
         canStop: Bool,
@@ -794,32 +879,18 @@ struct LAAWorkSessionDetail: View {
         workChildren: [LAAWorkSession],
         options: LAAWorkSessionOptions?
     ) -> LAAWorkingStatus? {
-        let start = LAAWorkChildren.turnStart(messages)
-        let children = workChildren.filter { child in
-            ["running", "created", "awaiting_decision", "stop_unconfirmed", "error"].contains(child.phase)
-                || (start.map { start in (LAAWorkChildren.date(child.updatedAt)?.timeIntervalSince(start) ?? 0) > 0 } ?? false)
-        }
-        let mapped = children.map { LAAWorkChildren.child($0, options: options) }
-        if canStop {
-            return LAAWorkingStatus(
-                word: compacting ? LAAWorkPresentation.compacting : LAAWorkPresentation.phase(session.phase),
-                startedAt: start,
-                orb: .thinking,
-                children: mapped
-            )
-        }
-        guard !mapped.isEmpty else { return nil }
-        return LAAWorkingStatus(
-            word: LAAWorkPresentation.phase(session.phase),
-            startedAt: nil,
-            orb: .idle,
-            children: mapped,
-            agentsOnly: true
-        )
+        workingTurn(
+            session: session,
+            canStop: canStop,
+            compacting: compacting,
+            messages: messages,
+            workChildren: workChildren,
+            options: options
+        ).composer
     }
 
-    private func workingStatus(_ session: LAAWorkSession) -> LAAWorkingStatus? {
-        Self.workingStatus(
+    private func workTurn(_ session: LAAWorkSession) -> LAAWorkTurn {
+        Self.workingTurn(
             session: session,
             canStop: canStop(session),
             compacting: compacting,
@@ -839,7 +910,7 @@ struct LAAWorkSessionDetail: View {
 
     /// One child opens itself; two or more open the list.
     private func openChildren() {
-        guard let session, let children = workingStatus(session)?.children, !children.isEmpty else { return }
+        guard let session, let children = workTurn(session).composer?.children, !children.isEmpty else { return }
         if children.count == 1 { openedChildID = children[0].id } else { showingChildren = true }
     }
 
@@ -1659,11 +1730,15 @@ struct LAAWorkColabInlineBadge: View {
     }
 }
 
-/// The title button still announces the phase (and active Colab allocation);
-/// the glass stays a single compact row with zero extra sub-row.
+/// Session header pill backed by the shared `LAAConversationHeaderPill`:
+/// compact identity row (harness, title, optional inline Colab status) when idle,
+/// expanding downward for the running turn's thinking orb, status word, and clock.
 struct LAAWorkSessionHeaderPill: View {
     let session: LAAWorkSession
+    var working: LAAWorkingStatus? = nil
+    var obscured: Bool = false
     var now: Date = Date()
+    var action: () -> Void = {}
 
     static func accessibilityLabel(
         session: LAAWorkSession,
@@ -1677,42 +1752,32 @@ struct LAAWorkSessionHeaderPill: View {
         return base
     }
 
-    var body: some View {
-        HStack(spacing: LAASpace.s8) {
-            LAAHarnessMark(harness: LAAHarness.sessionHarness(for: session), size: 26)
-            Text(verbatim: session.name)
-                .laaTextStyle(.body).fontWeight(.semibold)
-                .foregroundStyle(LAAColor.text)
-                .multilineTextAlignment(.center)
-                .lineLimit(2).allowsTightening(true).truncationMode(.middle)
-                .fixedSize(horizontal: false, vertical: true)
-                .layoutPriority(1)
-            LAAWorkColabInlineBadge(colab: session.colab, now: now)
-        }
-        .modifier(LAAWorkSessionHeaderGlass())
-        .accessibilityElement(children: .combine)
+    private var phase: String {
+        session.needsDecision ? "awaiting_decision" : session.phase
     }
-}
 
-private struct LAAWorkSessionHeaderGlass: ViewModifier {
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    @ViewBuilder func body(content: Content) -> some View {
-        let title = content
-            .padding(.horizontal, LAASpace.s12)
-            .padding(.vertical, LAASpace.s4)
-            .frame(minHeight: LAAButtonMetrics.chromeIcon.visual)
-        // Apply native Apple Liquid Glass directly without a single-child
-        // GlassEffectContainer, glassEffectID, or pre-glass clipShape so the
-        // pill matches adjacent toolbar circular glass controls.
-        if typeSize.isAccessibilitySize {
-            // A tall capsule would cut the first and last glyphs off a two-line title.
-            let shape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
-            title.laaInteractiveGlass(in: shape)
-        } else {
-            title
-                // laa-design:allow pill Session header pill uses OS Liquid Glass capsule geometry.
-                .laaInteractiveGlass(in: Capsule())
+    var body: some View {
+        LAAConversationHeaderPill(
+            working: working,
+            obscured: obscured,
+            label: Self.accessibilityLabel(session: session, phase: phase, now: now),
+            value: "",
+            hint: "Show First Prompt",
+            identifier: "work.session.detail.title",
+            activityIdentifier: "work.working",
+            action: action
+        ) {
+            HStack(spacing: LAASpace.s8) {
+                LAAHarnessMark(harness: LAAHarness.sessionHarness(for: session), size: 26)
+                Text(verbatim: session.name)
+                    .laaTextStyle(.body).fontWeight(.semibold)
+                    .foregroundStyle(LAAColor.text)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2).allowsTightening(true).truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                LAAWorkColabInlineBadge(colab: session.colab, now: now)
+            }
         }
     }
 }

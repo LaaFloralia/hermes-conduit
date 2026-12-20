@@ -568,7 +568,9 @@ struct LAAConversationHeaderPill<Title: View>: View {
     let obscured: Bool
     let label: String
     let value: String
+    var hint: String? = nil
     let identifier: String
+    var activityIdentifier: String = "chat.working"
     let action: () -> Void
     @ViewBuilder let title: Title
 
@@ -598,6 +600,7 @@ struct LAAConversationHeaderPill<Title: View>: View {
             .buttonStyle(LAATactilePressButtonStyle())
             .accessibilityLabel(Text(verbatim: label))
             .accessibilityValue(Text(verbatim: value))
+            .modifier(LAAOptionalHint(hint: hint))
             .accessibilityIdentifier(identifier)
 
             // The title button alone owns taps. Keep a stable second
@@ -647,10 +650,10 @@ struct LAAConversationHeaderPill<Title: View>: View {
                 .contentTransition(still ? .identity : .opacity)
                 .modifier(LAAShimmerTextModifier(active: !still && contrast != .increased, baseOpacity: 0.85))
                 .accessibilityLabel(Text(verbatim: status.spokenWord))
-                .accessibilityIdentifier("chat.working.word")
+                .accessibilityIdentifier(activityIdentifier + ".word")
             if let start = status.startedAt {
                 LAAWorkingElapsed(startedAt: start, obscured: obscured)
-                    .accessibilityIdentifier("chat.working.elapsed")
+                    .accessibilityIdentifier(activityIdentifier + ".elapsed")
             }
         }
         .font(.system(size: LAAHeaderActivityLayout.textSize(typeSize), weight: .medium))
@@ -660,7 +663,18 @@ struct LAAConversationHeaderPill<Title: View>: View {
         .frame(maxWidth: .infinity, minHeight: LAAHeaderActivityLayout.height(typeSize))
         .padding(.horizontal, LAASpace.s16)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(status.children.isEmpty ? "chat.working" : "chat.working.activity")
+        .accessibilityIdentifier(status.children.isEmpty ? activityIdentifier : activityIdentifier + ".activity")
+    }
+}
+
+private struct LAAOptionalHint: ViewModifier {
+    let hint: String?
+    @ViewBuilder func body(content: Content) -> some View {
+        if let hint, !hint.isEmpty {
+            content.accessibilityHint(Text(verbatim: hint))
+        } else {
+            content
+        }
     }
 }
 

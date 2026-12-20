@@ -137,32 +137,90 @@ final class LAAChatWorkingTests: XCTestCase {
 
     func testWorkSessionWorkingStatusKeepsBottomCenterSubagentControlWhenParentIdle() throws {
         let parent = try session("parent", created: "2026-11-25T01:00:00Z", phase: "idle")
+        let running = try session("parent", created: "2026-11-25T01:00:00Z", phase: "running")
+        let deciding = try session("parent", created: "2026-11-25T01:00:00Z", phase: "awaiting_decision")
         let runningChild = try session("child-running", created: "2026-11-25T01:00:10Z", phase: "running")
         let doneChild = try session("child-done", created: "2026-11-25T00:50:00Z", phase: "closed")
         let messages = [
             LAAWorkConversationMessage(id: "m1", role: "user", text: "Check", timestamp: "2026-11-25T01:00:00Z"),
         ]
+        let expectedStart = try XCTUnwrap(LAAWorkChildren.turnStart(messages))
 
-        let idleNoActive = LAAWorkSessionDetail.workingStatus(
+        // Idle without active subagents: both top header activity and bottom-center are absent.
+        let idleTurn = LAAWorkSessionDetail.workingTurn(
             session: parent, canStop: false, compacting: false, messages: messages,
             workChildren: [doneChild], options: nil
         )
-        XCTAssertNil(idleNoActive)
+        XCTAssertNil(idleTurn.header)
+        XCTAssertNil(idleTurn.composer)
+        XCTAssertEqual(idleTurn.bottomRoom(typeSize: .large), 1)
+        XCTAssertNil(LAAWorkSessionDetail.workingStatus(
+            session: parent, canStop: false, compacting: false, messages: messages,
+            workChildren: [doneChild], options: nil
+        ))
 
-        let idleWithActive = try XCTUnwrap(LAAWorkSessionDetail.workingStatus(
+        // Idle parent with active subagent: top header stays compact; subagent pill remains at bottom-center.
+        let idleWithActiveTurn = LAAWorkSessionDetail.workingTurn(
             session: parent, canStop: false, compacting: false, messages: messages,
             workChildren: [doneChild, runningChild], options: nil
-        ))
+        )
+        XCTAssertNil(idleWithActiveTurn.header)
+        let idleWithActive = try XCTUnwrap(idleWithActiveTurn.composer)
         XCTAssertTrue(idleWithActive.agentsOnly)
         XCTAssertNil(idleWithActive.startedAt)
         XCTAssertEqual(idleWithActive.children.map(\.id), ["child-running"])
+        XCTAssertEqual(idleWithActiveTurn.bottomRoom(typeSize: .large),
+                       LAAWorkingControlMetrics.coverage(children: 1, typeSize: .large))
 
-        let runningParent = try XCTUnwrap(LAAWorkSessionDetail.workingStatus(
-            session: parent, canStop: true, compacting: false, messages: messages,
+        // Running parent without subagents: thinking indicator lives in top header only; bottom-center is empty.
+        let runningSolo = LAAWorkSessionDetail.workingTurn(
+            session: running, canStop: true, compacting: false, messages: messages,
+            workChildren: [doneChild], options: nil
+        )
+        let soloHeader = try XCTUnwrap(runningSolo.header)
+        XCTAssertEqual(soloHeader.word, "Running")
+        XCTAssertEqual(soloHeader.orb, .thinking)
+        XCTAssertEqual(soloHeader.startedAt, expectedStart)
+        XCTAssertTrue(soloHeader.children.isEmpty)
+        XCTAssertNil(runningSolo.composer)
+        XCTAssertEqual(runningSolo.bottomRoom(typeSize: .accessibility5), 1)
+
+        // Compacting and awaiting_decision surface in top header without bottom-center thinking pill.
+        let compactingTurn = LAAWorkSessionDetail.workingTurn(
+            session: running, canStop: true, compacting: true, messages: messages,
+            workChildren: [], options: nil
+        )
+        XCTAssertEqual(compactingTurn.header?.word, "Compacting")
+        XCTAssertEqual(compactingTurn.header?.orb, .thinking)
+        XCTAssertEqual(compactingTurn.header?.startedAt, expectedStart)
+        XCTAssertNil(compactingTurn.composer)
+
+        let decisionTurn = LAAWorkSessionDetail.workingTurn(
+            session: deciding, canStop: true, compacting: false, messages: messages,
+            workChildren: [], options: nil
+        )
+        XCTAssertEqual(decisionTurn.header?.word, "Decision")
+        XCTAssertEqual(decisionTurn.header?.orb, .thinking)
+        XCTAssertNil(decisionTurn.composer)
+
+        // Running parent with active subagents: thinking in top header (no duplicate clock),
+        // subagents-only pill at bottom-center with the single turn clock.
+        let runningWithSubagents = LAAWorkSessionDetail.workingTurn(
+            session: running, canStop: true, compacting: false, messages: messages,
             workChildren: [runningChild], options: nil
-        ))
-        XCTAssertFalse(runningParent.agentsOnly)
-        XCTAssertEqual(runningParent.children.map(\.id), ["child-running"])
+        )
+        let fanoutHeader = try XCTUnwrap(runningWithSubagents.header)
+        XCTAssertEqual(fanoutHeader.word, "Running")
+        XCTAssertEqual(fanoutHeader.orb, .thinking)
+        XCTAssertNil(fanoutHeader.startedAt, "Single clock belongs beside the subagent count at bottom-center")
+        XCTAssertEqual(fanoutHeader.children.map(\.id), ["child-running"])
+
+        let runningComposer = try XCTUnwrap(runningWithSubagents.composer)
+        XCTAssertTrue(runningComposer.agentsOnly)
+        XCTAssertEqual(runningComposer.startedAt, expectedStart)
+        XCTAssertEqual(runningComposer.children.map(\.id), ["child-running"])
+        XCTAssertEqual(runningWithSubagents.bottomRoom(typeSize: .accessibility3),
+                       LAAWorkingControlMetrics.coverage(children: 1, typeSize: .accessibility3))
     }
 
     func testAutonomousGroupClockAndSettledAgentCutoffNeverRewindWhenBusyArrives() {

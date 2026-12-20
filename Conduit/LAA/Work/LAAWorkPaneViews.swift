@@ -266,6 +266,7 @@ private struct LAAWorkPaneView: View {
             LAAWorkPaneHeader(
                 session: session, sessionID: headings.top?.id ?? pane.sessionID, number: number, options: options,
                 avatarPaused: headings.top?.paused ?? true,
+                working: headings.top?.working,
                 focused: focused, many: many, zoomed: zoomed,
                 canSplitRight: canSplitRight, canSplitDown: canSplitDown,
                 onSplit: onSplit, onClose: onClose, onZoom: onZoom,
@@ -372,6 +373,7 @@ private struct LAAWorkPaneHeader: View {
     let number: Int
     let options: LAAWorkSessionOptions?
     let avatarPaused: Bool
+    var working: LAAWorkingStatus? = nil
     let focused: Bool
     let many: Bool
     let zoomed: Bool
@@ -381,6 +383,17 @@ private struct LAAWorkPaneHeader: View {
     let onClose: () -> Void
     let onZoom: () -> Void
     let onShowInitialInstruction: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceStill
+    @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaVisibleActive) private var visibleActive
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+    private var activityObscured: Bool { !focused || avatarPaused }
+    private var still: Bool { reduceMotion || forceStill || lowPower || activityObscured || !tabActive || !visibleActive }
 
     var body: some View {
         HStack(spacing: LAASpacing.x2) {
@@ -402,6 +415,9 @@ private struct LAAWorkPaneHeader: View {
             if focused && many { Rectangle().fill(LAAColor.link).frame(height: 2).accessibilityHidden(true) }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: 1).accessibilityHidden(true) }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.pane.\(number).header")
     }
@@ -439,11 +455,36 @@ private struct LAAWorkPaneHeader: View {
                         LAAWorkColabInlineBadge(colab: session.colab)
                     }
                     HStack(spacing: 0) {
-                        Text(verbatim: LAAWorkPresentation.phaseSymbol(session.needsDecision ? "awaiting_decision" : session.phase))
-                            .foregroundStyle(LAAWorkSessionStyle.statusColor(session.needsDecision ? "awaiting_decision" : session.phase))
-                        Text(verbatim: " " + status(session))
-                            .foregroundStyle(LAAColor.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if let working {
+                            HStack(spacing: LAASpace.s4) {
+                                LAAOrbView(state: working.orb, diameter: LAAHeaderActivityLayout.orbSize(typeSize), isOnScreen: !still)
+                                    .layoutPriority(2)
+                                    .accessibilityHidden(true)
+                                Text(verbatim: working.word)
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(LAAColor.text)
+                                    .lineLimit(1)
+                                    .contentTransition(still ? .identity : .opacity)
+                                    .modifier(LAAShimmerTextModifier(active: !still && contrast != .increased, baseOpacity: 0.85))
+                                    .accessibilityLabel(Text(verbatim: working.spokenWord))
+                                if let start = working.startedAt {
+                                    LAAWorkingElapsed(startedAt: start, obscured: activityObscured)
+                                }
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                            let meta = modelStatus(session)
+                            if !meta.isEmpty {
+                                Text(verbatim: " · " + meta)
+                                    .foregroundStyle(LAAColor.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        } else {
+                            Text(verbatim: LAAWorkPresentation.phaseSymbol(session.needsDecision ? "awaiting_decision" : session.phase))
+                                .foregroundStyle(LAAWorkSessionStyle.statusColor(session.needsDecision ? "awaiting_decision" : session.phase))
+                            Text(verbatim: " " + status(session))
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         // The effort is always beside the model, whole.
                         if let effort = session.observed?.effort, LAAWorkSessionStyle.appliedModel(session, options: options) != nil {
                             Text(verbatim: "  ")
@@ -463,6 +504,8 @@ private struct LAAWorkPaneHeader: View {
                         }
                     }
                     .laaTextStyle(.note)
+                    .animation(LAAGlassMotion.spring(.snappy, reduceMotion: still), value: working?.word)
+                    .animation(LAAGlassMotion.spring(.snappy, reduceMotion: still), value: working?.startedAt == nil)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("work.pane.\(number).status")
                 }
@@ -477,10 +520,8 @@ private struct LAAWorkPaneHeader: View {
         .help(session?.name ?? LAACopy.paneEmptyHeading)
     }
 
-    /// Phase first, then the model the pane is on: the two things the owner
-    /// scans across panes. The effort follows as its own mark.
-    private func status(_ session: LAAWorkSession) -> String {
-        let phase = LAAWorkPresentation.phase(session.needsDecision ? "awaiting_decision" : session.phase)
+    /// Model and account suffix for a pane's status line.
+    private func modelStatus(_ session: LAAWorkSession) -> String {
         let model: String?
         if LAAWorkSessionStyle.appliedModel(session, options: options) != nil, let observed = session.observed {
             model = LAAWorkSessionStyle.modelName(observed.model, provider: observed.provider, options: options)
@@ -488,7 +529,15 @@ private struct LAAWorkPaneHeader: View {
         } else {
             model = LAAWorkSessionStyle.model(session, options: options)
         }
-        return [phase, model, LAAWorkSessionStyle.accountLabel(session.account)].compactMap { $0 }.joined(separator: " · ")
+        return [model, LAAWorkSessionStyle.accountLabel(session.account)].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Phase first, then the model the pane is on: the two things the owner
+    /// scans across panes. The effort follows as its own mark.
+    private func status(_ session: LAAWorkSession) -> String {
+        let phase = LAAWorkPresentation.phase(session.needsDecision ? "awaiting_decision" : session.phase)
+        let meta = modelStatus(session)
+        return meta.isEmpty ? phase : phase + " · " + meta
     }
 
     private var controls: some View {
