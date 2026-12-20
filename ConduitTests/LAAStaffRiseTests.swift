@@ -98,6 +98,18 @@ final class LAAStaffRiseTests: XCTestCase {
         XCTAssertTrue(continuous.entered)
         XCTAssertEqual(continuous.progress, 1)
         XCTAssertFalse(continuous.needsFrames)
+
+        // Fractional wheel goals between veilClear (0.984) and 1 must also commit immediately.
+        var fractional = Scrub()
+        fractional.wheel(up: 432.0 / 440.0)
+        for frame in 0..<40 {
+            fractional.advance(seconds: 1 / 60)
+            if fractional.entered { break }
+            if frame % 6 == 5 { fractional.wheel(up: 1.0 / 440.0) }
+        }
+        XCTAssertTrue(fractional.entered)
+        XCTAssertEqual(fractional.progress, 1)
+        XCTAssertFalse(fractional.needsFrames)
     }
 
     func testSkipConditionsAndDirectAccessibleEntry() {
