@@ -2,26 +2,104 @@
 # Developer ID distribution: signed archive, Developer ID export, notarized app and DMG.
 # Run with: /Users/laa/.config/laa/op-run-batch.sh /Users/laa/.config/laa/mac-release.env.tpl scripts/laa/mac-release.sh
 # --archive-only creates an unsigned archive for build verification only.
+# --from-archive <path> skips local xcodegen/xcodebuild archive and exports,
+#   notarizes, and packages an existing .xcarchive (or .xcarchive.zip).
+# --arm64-only (default) / --universal / LAA_MAC_ARCHS="arm64"|"arm64 x86_64"
 # Catalyst tests: xcodebuild test -scheme Conduit -destination 'platform=macOS,variant=Mac Catalyst'
 # The template supplies ASC_KEY, ASC_KEY_ID, ASC_ISSUER_ID and the Developer ID
 # PKCS#12 as LAA_DEVID_P12_B64 with LAA_DEVID_P12_PASSWORD, plus the private
 # LAA_BRIDGE_URL and LAA_RELAY_PUBLIC_URL embedded into the app.
 set -euo pipefail
 set +x
+orig_pwd="$PWD"
 cd "$(dirname "$0")/../.."
 repo="$PWD"
 archive_only=0
 clean_dd="${LAA_RELEASE_CLEAN:-0}"
-for arg in "$@"; do
-    case "$arg" in
+from_archive=""
+arch_flag_arm64=0
+arch_flag_universal=0
+usage() {
+    printf 'usage: %s [--archive-only] [--clean] [--from-archive <path>] [--arm64-only | --universal]\n' "$0" >&2
+    exit 2
+}
+while [ "$#" -gt 0 ]; do
+    case "$1" in
         --archive-only) archive_only=1 ;;
         --clean) clean_dd=1 ;;
+        --arm64-only) arch_flag_arm64=1 ;;
+        --universal) arch_flag_universal=1 ;;
+        --from-archive)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || usage
+            from_archive="$2"
+            shift
+            ;;
+        --from-archive=*)
+            from_archive="${1#--from-archive=}"
+            [ -n "$from_archive" ] || usage
+            ;;
         *)
-            printf 'usage: %s [--archive-only] [--clean]\n' "$0" >&2
+            usage
+            ;;
+    esac
+    shift
+done
+if [ "$archive_only" -eq 1 ] && [ -n "$from_archive" ]; then
+    printf 'error: --archive-only cannot be combined with --from-archive\n' >&2
+    exit 2
+fi
+if [ "$arch_flag_arm64" -eq 1 ] && [ "$arch_flag_universal" -eq 1 ]; then
+    printf 'error: --arm64-only cannot be combined with --universal\n' >&2
+    exit 2
+fi
+if [ "$arch_flag_arm64" -eq 1 ]; then
+    mac_archs="arm64"
+elif [ "$arch_flag_universal" -eq 1 ]; then
+    mac_archs="arm64 x86_64"
+else
+    mac_archs="${LAA_MAC_ARCHS:-arm64}"
+fi
+normalized_archs=""
+for arch in $mac_archs; do
+    case "$arch" in
+        arm64|x86_64)
+            case " $normalized_archs " in
+                *" $arch "*) ;;
+                *) normalized_archs="${normalized_archs:+$normalized_archs }$arch" ;;
+            esac
+            ;;
+        *)
+            printf 'error: unsupported architecture in LAA_MAC_ARCHS: %s\n' "$arch" >&2
             exit 2
             ;;
     esac
 done
+[ -n "$normalized_archs" ] || { printf 'error: LAA_MAC_ARCHS must not be empty\n' >&2; exit 2; }
+mac_archs="$normalized_archs"
+export LAA_MAC_ARCHS="$mac_archs"
+if [ -n "${LAA_MAC_FROM_ARCHIVE:-}" ] && { [ "${LAA_MAC_KEYCHAIN_ACTIVE:-}" = 1 ] || [ "${LAA_MAC_BUILD_PHASE:-}" = 1 ]; }; then
+    from_archive="$LAA_MAC_FROM_ARCHIVE"
+elif [ -n "$from_archive" ]; then
+    case "$from_archive" in
+        /*) ;;
+        *)
+            if [ -e "$orig_pwd/$from_archive" ]; then
+                from_archive="$orig_pwd/$from_archive"
+            else
+                from_archive="$repo/$from_archive"
+            fi
+            ;;
+    esac
+    if [ -d "$from_archive" ]; then
+        from_archive="$(cd "$from_archive" && pwd)"
+    elif [ -f "$from_archive" ]; then
+        from_archive="$(cd "$(dirname "$from_archive")" && pwd)/$(basename "$from_archive")"
+    else
+        printf 'error: --from-archive path does not exist: %s\n' "$from_archive" >&2
+        exit 2
+    fi
+    export LAA_MAC_FROM_ARCHIVE="$from_archive"
+fi
 if [ "$archive_only" -eq 0 ]; then
     : "${LAA_BRIDGE_URL:?LAA_BRIDGE_URL must be set in the private release environment}"
     : "${LAA_RELAY_PUBLIC_URL:?LAA_RELAY_PUBLIC_URL must be set in the private release environment}"
@@ -56,7 +134,7 @@ for key in ("ASC_KEY_ID", "ASC_ISSUER_ID"):
         data = data.replace(value, "<redacted-id>")
 sys.stdout.write(data)' | redact_signing_names
 }
-command -v xcodegen >/dev/null || fail 'xcodegen is required'
+command -v xcodegen >/dev/null || [ -n "$from_archive" ] || fail 'xcodegen is required'
 command -v python3 >/dev/null || fail 'python3 is required'
 team="${LAA_TEAM_ID:-PAW258GB42}"
 [ "$team" = PAW258GB42 ] || fail 'LAA_TEAM_ID must be PAW258GB42'
@@ -99,77 +177,106 @@ if [ "${LAA_MAC_BUILD_PHASE:-}" = 1 ]; then
         auth=(-allowProvisioningUpdates -allowProvisioningDeviceRegistration -authenticationKeyPath "$key_path" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
     fi
 
-    # Auto-use cached WebRTC XCFramework on /Volumes/LAA-Build when present (B7).
-    if [ -z "${LAA_WEBRTC_XCFRAMEWORK:-}" ] && [ "${LAA_WEBRTC_AUTO_CACHE:-1}" != 0 ]; then
-        _default_webrtc="/Volumes/LAA-Build/Caches/hortensia-packages/artifacts/webrtc/WebRTC/WebRTC.xcframework"
-        if [ -f "$_default_webrtc/Info.plist" ]; then
-            LAA_WEBRTC_XCFRAMEWORK="$_default_webrtc"
+    if [ -n "$from_archive" ]; then
+        if [ -f "$from_archive" ]; then
+            /usr/bin/python3 - "$from_archive" <<'PY' || fail 'invalid --from-archive zip'
+import pathlib, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    names = zf.namelist()
+    for name in names:
+        p = pathlib.PurePosixPath(name)
+        if p.is_absolute() or ".." in p.parts:
+            raise SystemExit(f"unsafe path in archive zip: {name}")
+    if not any(part.endswith(".xcarchive") for name in names for part in pathlib.PurePosixPath(name).parts):
+        raise SystemExit("zip does not contain an .xcarchive directory")
+PY
+            rm -rf "$work/remote-archive"
+            mkdir -p "$work/remote-archive"
+            /usr/bin/ditto -xk "$from_archive" "$work/remote-archive" || fail "could not extract $from_archive"
+            archive=""
+            while IFS= read -r candidate; do
+                [ -z "$archive" ] || fail "multiple .xcarchive directories found in $from_archive"
+                archive="$candidate"
+            done < <(find "$work/remote-archive" -maxdepth 3 -type d -name '*.xcarchive' | sort)
+            [ -n "$archive" ] && [ -d "$archive" ] || fail "no .xcarchive found inside $from_archive"
+        else
+            archive="$from_archive"
         fi
-    fi
+        [ -d "$archive" ] || fail "archive not found: $archive"
+        printf 'Using prebuilt archive (%s): %s\n' "$mac_archs" "$archive"
+    else
+        # Auto-use cached WebRTC XCFramework on /Volumes/LAA-Build when present (B7).
+        if [ -z "${LAA_WEBRTC_XCFRAMEWORK:-}" ] && [ "${LAA_WEBRTC_AUTO_CACHE:-1}" != 0 ]; then
+            _default_webrtc="/Volumes/LAA-Build/Caches/hortensia-packages/artifacts/webrtc/WebRTC/WebRTC.xcframework"
+            if [ -f "$_default_webrtc/Info.plist" ]; then
+                LAA_WEBRTC_XCFRAMEWORK="$_default_webrtc"
+            fi
+        fi
 
-    # xcodegen resolves a spec's `type: folder` resources against the spec's own
-    # directory (not the include), so the WebRTC overlay stays at the repo root and
-    # names project-laa.yml without a path. Under build/ the resource paths shift.
-    spec=project-laa.yml
-    if [ -n "${LAA_WEBRTC_XCFRAMEWORK:-}" ]; then
-        [ -f "$LAA_WEBRTC_XCFRAMEWORK/Info.plist" ] || fail 'LAA_WEBRTC_XCFRAMEWORK must name the pinned xcframework'
-        package="$work/WebRTC-local"
-        mkdir -p "$package"
-        ln -s "$(cd "$LAA_WEBRTC_XCFRAMEWORK" && pwd)" "$package/WebRTC.xcframework"
-        cat > "$package/Package.swift" <<'SWIFT'
+        # xcodegen resolves a spec's `type: folder` resources against the spec's own
+        # directory (not the include), so the WebRTC overlay stays at the repo root and
+        # names project-laa.yml without a path. Under build/ the resource paths shift.
+        spec=project-laa.yml
+        if [ -n "${LAA_WEBRTC_XCFRAMEWORK:-}" ]; then
+            [ -f "$LAA_WEBRTC_XCFRAMEWORK/Info.plist" ] || fail 'LAA_WEBRTC_XCFRAMEWORK must name the pinned xcframework'
+            package="$work/WebRTC-local"
+            mkdir -p "$package"
+            ln -s "$(cd "$LAA_WEBRTC_XCFRAMEWORK" && pwd)" "$package/WebRTC.xcframework"
+            cat > "$package/Package.swift" <<'SWIFT'
 // swift-tools-version:5.9
 import PackageDescription
 let package = Package(name: "WebRTC", platforms: [.iOS(.v17)], products: [.library(name: "WebRTC", targets: ["WebRTC"])], targets: [.binaryTarget(name: "WebRTC", path: "WebRTC.xcframework")])
 SWIFT
-        spec_candidate="$repo/project-laa-local-$build_number-$$.yml"
-        [ ! -e "$spec_candidate" ] && [ ! -L "$spec_candidate" ] || fail 'temporary project spec already exists'
-        local_spec="$spec_candidate"
-        spec="$local_spec"
-        cat > "$local_spec" <<YAML
+            spec_candidate="$repo/project-laa-local-$build_number-$$.yml"
+            [ ! -e "$spec_candidate" ] && [ ! -L "$spec_candidate" ] || fail 'temporary project spec already exists'
+            local_spec="$spec_candidate"
+            spec="$local_spec"
+            cat > "$local_spec" <<YAML
 include:
   - path: project-laa.yml
 packages:
   WebRTC:REPLACE:
     path: $package
 YAML
-    fi
-    xcodegen generate --spec "$spec" --project "$repo" >/dev/null
-    if [ -n "$local_spec" ]; then
-        rm -f "$local_spec"
-        local_spec=""
-    fi
+        fi
+        xcodegen generate --spec "$spec" --project "$repo" >/dev/null
+        if [ -n "$local_spec" ]; then
+            rm -f "$local_spec"
+            local_spec=""
+        fi
 
-    # Persistent release DerivedData (B7) — wipe only on --clean / LAA_RELEASE_CLEAN=1.
-    if [ "$clean_dd" = 1 ]; then
-        rm -rf "$derived_data"
-    fi
-    mkdir -p "$derived_data"
+        # Persistent release DerivedData (B7) — wipe only on --clean / LAA_RELEASE_CLEAN=1.
+        if [ "$clean_dd" = 1 ]; then
+            rm -rf "$derived_data"
+        fi
+        mkdir -p "$derived_data"
 
-    # Release archives + exports need ~4 GiB headroom above the 84 GiB safety line.
-    export LAA_BUILD_MIN_START_GIB="${LAA_BUILD_MIN_START_GIB:-88}"
-    external_run="$(/usr/bin/python3 "$storage" create laa-mac)"
-    printf '%s\n' "$external_run" > "$work/external-run.path"
-    archive="$external_run/LAA.xcarchive"
-    printf 'External archive: %s\n' "$archive"
-    signing=()
-    [ "$archive_only" -eq 1 ] && signing=(CODE_SIGNING_ALLOWED=NO)
-    printf 'Archiving universal Mac Catalyst build %s...\n' "$build_number"
-    if ! /usr/bin/python3 "$storage" guard xcodebuild archive -hideShellScriptEnvironment -project Conduit.xcodeproj -scheme Conduit -configuration Release \
-        -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath "$archive" -derivedDataPath "$derived_data" \
-        -jobs "$jobs" -packageAuthorizationProvider netrc ${auth[@]+"${auth[@]}"} DEVELOPMENT_TEAM="$team" \
-        CURRENT_PROJECT_VERSION="$build_number" 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
-        ${signing[@]+"${signing[@]}"} 2>&1 | redact_signing_names > "$work/archive.log"; then
-        fail "archive failed; see $work/archive.log"
-    fi
-    [ -d "$archive" ] || fail 'archive did not produce an xcarchive'
-    : > "$work/.archive-complete"
-    # Emit B1 commit build receipt for signed release archives only (never unsigned --archive-only).
-    if [ "$archive_only" -eq 0 ] && [ -f /Users/laa/hq/harness/app_gate.py ] && [ "$commit" != unknown ]; then
-        dirty_flag=()
-        [ "$tree_status" = clean ] || dirty_flag=(--dirty)
-        /usr/bin/python3 /Users/laa/hq/harness/app_gate.py receipt hortensia \
-            --commit "$commit" --platform macos --scheme Conduit --archive "$archive" \
-            ${dirty_flag[@]+"${dirty_flag[@]}"} >/dev/null 2>&1 || true
+        # Release archives + exports need ~4 GiB headroom above the 84 GiB safety line.
+        export LAA_BUILD_MIN_START_GIB="${LAA_BUILD_MIN_START_GIB:-88}"
+        external_run="$(/usr/bin/python3 "$storage" create laa-mac)"
+        printf '%s\n' "$external_run" > "$work/external-run.path"
+        archive="$external_run/LAA.xcarchive"
+        printf 'External archive: %s\n' "$archive"
+        signing=()
+        [ "$archive_only" -eq 1 ] && signing=(CODE_SIGNING_ALLOWED=NO)
+        printf 'Archiving Mac Catalyst build %s (%s)...\n' "$build_number" "$mac_archs"
+        if ! /usr/bin/python3 "$storage" guard xcodebuild archive -hideShellScriptEnvironment -project Conduit.xcodeproj -scheme Conduit -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath "$archive" -derivedDataPath "$derived_data" \
+            -jobs "$jobs" -packageAuthorizationProvider netrc ${auth[@]+"${auth[@]}"} DEVELOPMENT_TEAM="$team" \
+            CURRENT_PROJECT_VERSION="$build_number" "ARCHS=$mac_archs" ONLY_ACTIVE_ARCH=NO \
+            ${signing[@]+"${signing[@]}"} 2>&1 | redact_signing_names > "$work/archive.log"; then
+            fail "archive failed; see $work/archive.log"
+        fi
+        [ -d "$archive" ] || fail 'archive did not produce an xcarchive'
+        : > "$work/.archive-complete"
+        # Emit B1 commit build receipt for signed release archives only (never unsigned --archive-only).
+        if [ "$archive_only" -eq 0 ] && [ -f /Users/laa/hq/harness/app_gate.py ] && [ "$commit" != unknown ]; then
+            dirty_flag=()
+            [ "$tree_status" = clean ] || dirty_flag=(--dirty)
+            /usr/bin/python3 /Users/laa/hq/harness/app_gate.py receipt hortensia \
+                --commit "$commit" --platform macos --scheme Conduit --archive "$archive" \
+                ${dirty_flag[@]+"${dirty_flag[@]}"} >/dev/null 2>&1 || true
+        fi
     fi
     # Keep this build's dSYMs in $work: the diagnostics the app sends carry a binary
     # UUID and an offset into __TEXT only, and the archive's workspace is temporary.
@@ -188,8 +295,8 @@ YAML
     "$repo/scripts/laa/check-weak-date-ops.sh" "${date_bundles[@]}" || fail 'weak Date comparison check failed'
     if [ "$archive_only" -eq 1 ]; then
         executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
-        for architecture in arm64 x86_64; do
-            /usr/bin/lipo -verify_arch "$architecture" "$app/Contents/MacOS/$executable" || fail 'application is not universal'
+        for architecture in $mac_archs; do
+            /usr/bin/lipo -verify_arch "$architecture" "$app/Contents/MacOS/$executable" || fail "application is missing required architecture $architecture (expected: $mac_archs)"
         done
         printf 'Unsigned archive (build verification only, not for distribution): %s\n' "$archive"
         exit 0
@@ -236,12 +343,55 @@ PY
     [ -d "$app" ] || app="$work/export/Hortensia.app"
     [ -d "$app" ] || fail 'export did not produce LAA.app or Hortensia.app'
     executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
-    for architecture in arm64 x86_64; do
-        /usr/bin/lipo -verify_arch "$architecture" "$app/Contents/MacOS/$executable" || fail 'application is not universal'
+    for architecture in $mac_archs; do
+        /usr/bin/lipo -verify_arch "$architecture" "$app/Contents/MacOS/$executable" || fail "application is missing required architecture $architecture (expected: $mac_archs)"
     done
     exit 0
 fi
-build_number="${CURRENT_PROJECT_VERSION:-$(date -u +%y%m%d%H%M)}"
+archive_bundle_version() {
+    /usr/bin/python3 - "$1" <<'PY'
+import pathlib, plistlib, sys, zipfile
+src = pathlib.Path(sys.argv[1])
+def extract_version(data):
+    plist = plistlib.loads(data)
+    props = plist.get("ApplicationProperties") or {}
+    ver = props.get("CFBundleVersion") or plist.get("CFBundleVersion") or ""
+    ver = str(ver).strip()
+    return ver if ver.isdigit() else ""
+if src.is_dir():
+    ip = src / "Info.plist"
+    if ip.is_file():
+        v = extract_version(ip.read_bytes())
+        if v:
+            print(v)
+            raise SystemExit(0)
+    for ap in sorted((src / "Products" / "Applications").glob("*.app/Contents/Info.plist")):
+        v = extract_version(ap.read_bytes())
+        if v:
+            print(v)
+            raise SystemExit(0)
+elif src.is_file():
+    with zipfile.ZipFile(src) as zf:
+        for name in sorted(n for n in zf.namelist() if n.endswith(".xcarchive/Info.plist") and len(pathlib.PurePosixPath(n).parts) <= 3):
+            v = extract_version(zf.read(name))
+            if v:
+                print(v)
+                raise SystemExit(0)
+        for name in sorted(n for n in zf.namelist() if n.endswith(".app/Contents/Info.plist") and ".xcarchive/Products/Applications/" in n):
+            v = extract_version(zf.read(name))
+            if v:
+                print(v)
+                raise SystemExit(0)
+PY
+}
+if [ -n "${CURRENT_PROJECT_VERSION:-}" ]; then
+    build_number="$CURRENT_PROJECT_VERSION"
+elif [ -n "$from_archive" ]; then
+    build_number="$(archive_bundle_version "$from_archive" 2>/dev/null || true)"
+    [ -n "$build_number" ] || build_number="$(date -u +%y%m%d%H%M)"
+else
+    build_number="$(date -u +%y%m%d%H%M)"
+fi
 case "$build_number" in ''|*[!0-9]*) fail 'CURRENT_PROJECT_VERSION must contain digits only';; esac
 mkdir -p "$repo/build/laa/mac"
 lock="$repo/build/laa/mac/.lock"
@@ -263,17 +413,19 @@ cleanup() {
     local result=$? cleanup_failed=0 redaction_failed=0 identity_redacted=no
     trap - EXIT INT TERM
     if [ "$work_created" -eq 1 ]; then
-        if [ -z "$external_run" ] && [ -f "$work/external-run.path" ]; then
-            external_run="$(cat "$work/external-run.path" 2>/dev/null || true)"
-            [ -z "$external_run" ] || archive="$external_run/LAA.xcarchive"
-        fi
-        if [ "$archive_complete" -eq 0 ] && [ -f "$work/.archive-complete" ]; then
-            archive_complete=1
+        if [ -z "$from_archive" ]; then
+            if [ -z "$external_run" ] && [ -f "$work/external-run.path" ]; then
+                external_run="$(cat "$work/external-run.path" 2>/dev/null || true)"
+                [ -z "$external_run" ] || archive="$external_run/LAA.xcarchive"
+            fi
+            if [ "$archive_complete" -eq 0 ] && [ -f "$work/.archive-complete" ]; then
+                archive_complete=1
+            fi
         fi
         [ -z "$key_root" ] || rm -rf "$key_root" || cleanup_failed=1
         [ -z "$local_spec" ] || rm -f "$local_spec" || cleanup_failed=1
         # Embedded profiles and certificates necessarily retain the identity.
-        if [ "$archive_complete" -eq 1 ]; then
+        if [ -z "$from_archive" ] && [ "$archive_complete" -eq 1 ]; then
             if /usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:SigningIdentity' "$archive/Info.plist" >/dev/null 2>&1; then
                 if /usr/libexec/PlistBuddy -c 'Set :ApplicationProperties:SigningIdentity <redacted>' "$archive/Info.plist" >/dev/null 2>&1; then
                     identity_redacted=yes
@@ -286,10 +438,12 @@ cleanup() {
         fi
         printf 'signing-identity-redacted=%s\n' "$identity_redacted" >> "$work/build-info.log" || cleanup_failed=1
         [ -z "$external_run" ] || rm -rf "$external_run/DerivedData" || cleanup_failed=1
-        rm -rf "$work/WebRTC-local" "$work/dmg-root" "$work/export" "$work/app-certs" || cleanup_failed=1
+        rm -rf "$work/WebRTC-local" "$work/remote-archive" "$work/dmg-root" "$work/export" "$work/app-certs" || cleanup_failed=1
         rm -f "$work/LAA.zip" "$work/profiles.json" "$work/ExportOptions.plist" "$work/notary-stderr.tmp" \
             "$work/external-run.path" "$work/.archive-complete" || cleanup_failed=1
-        [ -z "$archive" ] || [ "$archive_complete" -eq 1 ] || rm -rf "$archive" || cleanup_failed=1
+        if [ -z "$from_archive" ]; then
+            [ -z "$archive" ] || [ "$archive_complete" -eq 1 ] || rm -rf "$archive" || cleanup_failed=1
+        fi
         [ -z "$external_run" ] || rmdir "$external_run" 2>/dev/null || true
         [ "$dmg_complete" -eq 1 ] || rm -f "$dmg" || cleanup_failed=1
         [ "$sha_complete" -eq 1 ] || rm -f "$sha_file" || cleanup_failed=1
@@ -359,7 +513,7 @@ if [ "$archive_only" -eq 0 ]; then
       raise_floor "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$placed/Contents/Info.plist" 2>/dev/null)"
     done
     if [ -n "$previous" ] && [ "$previous" -ge "$build_number" ]; then
-      [ -z "${CURRENT_PROJECT_VERSION:-}" ] || fail 'CURRENT_PROJECT_VERSION must exceed the last Mac build number reserved on this Mac'
+      [ -z "${CURRENT_PROJECT_VERSION:-}" ] && [ -z "$from_archive" ] || fail 'CURRENT_PROJECT_VERSION / archive build number must exceed the last Mac build number reserved on this Mac'
       build_number=$((10#$previous + 1))
     fi
     mkdir -p "$(dirname "$last_number_file")"
@@ -415,13 +569,17 @@ LAA_BUILD_PRIORITY="$slot_priority" LAA_BUILD_LABEL="$slot_label" \
         LAA_RELEASE_CLEAN="$clean_dd" \
         LAA_RELEASE_DERIVED_DATA="$derived_data" \
         LAA_XCODE_JOBS="$jobs" \
+        LAA_MAC_ARCHS="$mac_archs" \
+        LAA_MAC_FROM_ARCHIVE="$from_archive" \
         /bin/bash "$repo/scripts/laa/mac-release.sh" "$@"
 
-if [ -f "$work/external-run.path" ]; then
-    external_run="$(cat "$work/external-run.path")"
-    archive="$external_run/LAA.xcarchive"
+if [ -z "$from_archive" ]; then
+    if [ -f "$work/external-run.path" ]; then
+        external_run="$(cat "$work/external-run.path")"
+        archive="$external_run/LAA.xcarchive"
+    fi
+    [ -f "$work/.archive-complete" ] && archive_complete=1
 fi
-[ -f "$work/.archive-complete" ] && archive_complete=1
 if [ "$archive_only" -eq 1 ]; then
     exit 0
 fi
