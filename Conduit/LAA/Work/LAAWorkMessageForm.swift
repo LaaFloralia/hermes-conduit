@@ -132,7 +132,7 @@ struct LAAWorkMessageForm: View {
             // The model's whole name never folds inside its capsule: when the
             // row is too narrow, the capsules and Fast take their own line
             // above the picture, stop and Send, as in Chat's composer.
-            LAAComposerControlsRow(spacing: LAASpacing.x2) {
+            LAAComposerControlsRow(spacing: LAASpacing.x2, lineSpacing: LAAWrapRow.capsuleLineSpacing) {
                 photoButton
                 settingsRow
                 HStack(spacing: LAAButtonMetrics.clusterSpacing) {

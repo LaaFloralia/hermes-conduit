@@ -86,6 +86,18 @@ final class LAAStaffRiseTests: XCTestCase {
         for _ in 0..<60 { scrub.advance(seconds: 1 / 60) }
         XCTAssertTrue(scrub.entered)
         XCTAssertFalse(scrub.needsFrames)
+
+        // Repeated wheel impulses past veilClear must commit immediately rather than swallowing taps while transparent.
+        var continuous = Scrub()
+        continuous.wheel(up: 1.5)
+        for _ in 0..<10 {
+            continuous.advance(seconds: 1 / 60)
+            if continuous.entered { break }
+            continuous.wheel(up: 0.05)
+        }
+        XCTAssertTrue(continuous.entered)
+        XCTAssertEqual(continuous.progress, 1)
+        XCTAssertFalse(continuous.needsFrames)
     }
 
     func testSkipConditionsAndDirectAccessibleEntry() {

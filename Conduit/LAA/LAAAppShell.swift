@@ -14,6 +14,8 @@ struct LAAAppShell: View {
     @ObservedObject private var searchRouter = LAASearchRouter.shared
     @StateObject private var usageState = LAAUsageState()
     @ObservedObject private var dailyRequest = LAABrainDailyRequest.shared
+    @ObservedObject private var pushNotifications = PushNotificationService.shared
+    @ObservedObject private var pendingVoiceIntents = PendingVoiceIntentStore.shared
     @ObservedObject var employeeCalls: LAAEmployeeCallCoordinator
     @SceneStorage("laa.app.tab") private var storedTab = LAATab.chats.rawValue
     @State private var selectedTab: LAATab = LAAAppShell.normalizedDestination(LAATab.launched ?? .chats)
@@ -75,7 +77,9 @@ struct LAAAppShell: View {
         #endif
         if requiresLogin || employeeCalls.snapshot != nil || employeeCalls.isShowingCall || appState.waitingCall != nil
             || appState.isVoiceCallInProgress || appState.isVoiceCallScreenPresented { return true }
-        if workLinkRequest.generation != 0 || dailyRequest.id != nil || appState.widgetLaunchCoordinator.hasPendingRequest
+        if workLinkRequest.generation != 0 || dailyRequest.id != nil
+            || pushNotifications.pendingTarget != nil || pendingVoiceIntents.hasPendingIntent
+            || appState.hasPendingExplicitNavigation
             || appState.laaWidgetUsagePending || appState.pendingConnectLink != nil { return true }
         if searchRouter.pendingTab != nil || searchRouter.pendingChatReveal != 0 || searchRouter.pendingStudioID != nil
             || searchRouter.pendingDocTarget != nil || searchRouter.pendingNotesHandoffURL != nil

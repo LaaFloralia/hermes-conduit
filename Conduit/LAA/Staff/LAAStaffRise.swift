@@ -107,8 +107,12 @@ enum LAAStaffRiseModel {
             let decay = exp(-frequency * seconds)
             position = goal + (error + slope * seconds) * decay
             velocity = (velocity - frequency * slope * seconds) * decay
-            if case .wheel(_, let quiet) = mode {
-                if quiet > 0.16 { settle(to: Self.destination(at: goal, velocity: velocity), velocity: velocity) }
+            if case .wheel(let goal, let quiet) = mode {
+                if goal >= 1, position >= veilClear {
+                    enter()
+                } else if quiet > 0.16 {
+                    settle(to: Self.destination(at: goal, velocity: velocity), velocity: velocity)
+                }
             } else if goal == 1, position >= veilClear {
                 enter()
             } else if abs(position) < 0.0005 && abs(velocity) < 0.01 {
