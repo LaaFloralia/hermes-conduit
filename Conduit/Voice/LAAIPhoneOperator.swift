@@ -327,7 +327,7 @@ enum LAAIPhoneOperatorTool {
     static let name = "operate_iphone"
     nonisolated static let key = "local"
 
-    nonisolated static var isDeviceSupported: Bool {
+    static var isDeviceSupported: Bool {
 #if targetEnvironment(macCatalyst)
         false
 #else
@@ -404,11 +404,13 @@ enum LAAIPhoneOperatorTool {
         mutatingActionsInTurn += 1
     }
 
-    static func run(_ arguments: [String: Any], client: LAAIPhoneOperatorClient = .shared,
+    static func run(_ arguments: [String: Any], client: LAAIPhoneOperatorClient? = nil,
                     enabled: Bool = LAAIPhoneOperatorSettings.isEnabled(),
-                    isSupported: Bool = isDeviceSupported,
+                    isSupported: Bool? = nil,
                     now: ContinuousClock.Instant = .now,
                     lastUserTurn: () -> (id: UUID?, text: String)) async -> [String: String] {
+        let client = client ?? .shared
+        let isSupported = isSupported ?? isDeviceSupported
         guard enabled else { return ["error": LAAIPhoneOperatorError.disabled.localizedDescription] }
         guard isSupported else { return ["error": "この端末ではiPhoneの音声操作を使えません。"] }
         guard let action = arguments["action"] as? String, !action.isEmpty else {
