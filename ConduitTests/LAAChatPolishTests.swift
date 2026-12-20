@@ -65,48 +65,73 @@ final class LAAChatPolishTests: XCTestCase {
         let running = try session()
         let waiting = try session(phase: "awaiting_review")
         for size in [DynamicTypeSize.large, .accessibility3] {
-            @MainActor func rendered(_ session: LAAWorkSession) throws -> Data {
+            @MainActor func rendered(_ session: LAAWorkSession) throws -> (Int, Int, [UInt8]) {
                 let pill = LAAWorkSessionHeaderPill(session: session)
                     .frame(width: 196)
                     .environment(\.dynamicTypeSize, size)
                     .environment(\.laaForceReduceTransparency, true)
-                let image = try XCTUnwrap(ImageRenderer(content: pill).uiImage)
-                return try XCTUnwrap(image.pngData())
+                let image = try XCTUnwrap(ImageRenderer(content: pill).cgImage)
+                var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+                let ctx = try XCTUnwrap(CGContext(
+                    data: &pixels, width: image.width, height: image.height,
+                    bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ))
+                ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                return (image.width, image.height, pixels)
             }
-            XCTAssertEqual(try rendered(running), try rendered(waiting))
+            let a = try rendered(running)
+            let b = try rendered(waiting)
+            XCTAssertEqual(a.0, b.0)
+            XCTAssertEqual(a.1, b.1)
+            XCTAssertEqual(a.2, b.2)
         }
     }
 
     func testFirstPromptPeelsCompleteDeliveryBlocksAtEitherEdgeOnly() {
         for tag in ["project_instructions", "project_files", "orchestrator_preset", "initial_instruction",
-                    "paseo-system", "session_interaction"] {
+                    "paseo-system", "session_interaction", "Session Interaction"] {
             let block = "<\(tag.uppercased()) source=\"work\">\nsetup\n</\(tag)>"
             let request = "Keep this example:\n\(block)\n\n  Preserve my indentation."
-            XCTAssertEqual(LAAWorkInitialInstruction.cleanText("\(block)\n\n\(request)\n\(block)"), request)
+            XCTAssertEqual(LAAWorkInitialInstruction.cleanText("\(block)\n\n\(request)\n\n\(block)"), request)
             XCTAssertEqual(LAAWorkInitialInstruction.cleanText(request), request)
         }
         let nested = "<project_files>a<project_files>b</project_files>c</project_files>"
-        XCTAssertEqual(LAAWorkInitialInstruction.cleanText("\(nested)\nPrompt\n\(nested)"), "Prompt")
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText("\(nested)\nPrompt\n\n\(nested)"), "Prompt")
+        let inlineEnd = "Here is an example: <paseo-system>foo</paseo-system>"
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText(inlineEnd), inlineEnd)
+        let inlineStart = "<orchestrator_preset>x</orchestrator_preset> is an XML tag."
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText(inlineStart), inlineStart)
+        let wrappedInteraction = "<Session Interaction>\nbody inside\n</Session Interaction>"
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText(wrappedInteraction), "body inside")
+        let wrappedLowerInteraction = "<session_interaction>hello world</session_interaction>"
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText(wrappedLowerInteraction), "hello world")
     }
 
     func testFirstPromptUnwrapsBridgePreamblesAndUserRequestOnceForDisplayAndCopy() throws {
-        let request = "Review café\r\n\r\n  Working directory: keep this example."
-        let raw = "Origin / owner: laa-bridge\r\nClient request ID: laa-bridge-demo\r\nWorking directory: /tmp\r\n"
-            + "<project_files>setup</project_files><USER_REQUEST>\r\n\(request)\r\n</user_request>\n"
-            + "<session_interaction>routing</session_interaction>"
+        let request = "Review café\n\n  Working directory: keep this example."
+        let raw = "Origin / owner: laa-bridge\r\nClient request ID: laa-bridge-demo\r\n\r\n"
+            + "Working directory: /tmp — use this absolute path for files and commands.\r\n\r\n"
+            + "<project_files>setup</project_files>\r\n<USER_REQUEST>\r\n\(request)\r\n</USER_REQUEST>\r\n"
+            + "<Session Interaction>routing</Session Interaction>"
         let data = try JSONEncoder().encode(["text": raw, "source": "Bridge", "createdAt": "now"])
         let instruction = try JSONDecoder().decode(LAAWorkInitialInstruction.Instruction.self, from: data)
         XCTAssertEqual(instruction.prompt, request)
-        XCTAssertEqual(LAAWorkInitialInstruction.cleanText("Working directory: /tmp\n\n\(request)"), request)
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText(
+            "Working directory: /tmp — use this absolute path for files and commands.\n\n\(request)"), request)
         XCTAssertEqual(LAAWorkInitialInstruction.cleanText("<user_request>\(request)</user_request>"), request)
     }
 
     func testFirstPromptPreservesRawTextWhenUnwrappedIncompleteOrEmptyAfterCleaning() {
         for raw in ["", "  \n\t", "  Keep\tthis\n\n  indentation.\r\n", "<project_files>unclosed",
                     "<user_request>one</user_request> and <user_request>two</user_request>",
+                    "<user_request>\nA\n</USER_REQUEST>",
                     "Quote <USER_REQUEST>literally</USER_REQUEST>", "Origin / owner: laa-bridge-example\n  details",
+                    "<paseo-system>\nonly wrapper\n</paseo-system>",
                     "<project_instructions>only setup</project_instructions>\n<user_request>  </user_request>\n",
-                    "Working directory: /tmp\n"] {
+                    "<Session Interaction>\n   \n</Session Interaction>",
+                    "Working directory: /tmp\nExplain this"] {
             XCTAssertEqual(LAAWorkInitialInstruction.cleanText(raw), raw)
         }
     }

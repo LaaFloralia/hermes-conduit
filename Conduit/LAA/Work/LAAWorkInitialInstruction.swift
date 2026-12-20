@@ -37,48 +37,115 @@ struct LAAWorkInitialInstruction: View {
     @State private var copied: Copied? = nil
     private enum Copied { case name, instruction }
 
-    /// Peel complete delivery blocks only at the edges. Pair tags rather than
-    /// matching across the body: a quoted block in the prompt is user content.
+    /// Mirror Bridge `ownerText(_:)`: peel only known delivery preambles and
+    /// line-bounded wrapper blocks at the edges, unwrap enclosing `<user_request>`
+    /// or `<session_interaction>` / `<Session Interaction>` envelopes, and keep
+    /// raw text verbatim when unwrapped or when stripping would leave nothing.
     nonisolated static func cleanText(_ raw: String) -> String {
-        let tag = #/(?i)<(?<close>/?)(?<name>project_instructions|project_files|orchestrator_preset|initial_instruction|paseo-system|session_interaction|user_request)(?:\s[^<>]*)?>/#
-        let preamble = #/(?i)(?:origin\h*/\h*owner:\h*laa-bridge(?=\s|$)|client request id:\h*laa-bridge-|working directory:).*/#
-        typealias Span = Range<String.Index>
-        var openings: [String: [Span]] = [:]
-        var prefixes: [String.Index: String.Index] = [:]
-        var suffixes: [String.Index: String.Index] = [:]
-        var requests: [Span: Span] = [:]
-        for match in raw.matches(of: tag) {
-            let name = match.name.lowercased()
-            if match.close.isEmpty {
-                openings[name, default: []].append(match.range)
-            } else if let start = openings[name]?.popLast() {
-                if name == "user_request" {
-                    requests[start.lowerBound..<match.range.upperBound] = start.upperBound..<match.range.lowerBound
-                } else {
-                    prefixes[start.lowerBound] = match.range.upperBound
-                    suffixes[match.range.upperBound] = start.lowerBound
-                }
-            }
-        }
-
-        var text = raw[...]
-        var stripped = false
+        let normalized = raw.contains("\r\n") ? raw.replacingOccurrences(of: "\r\n", with: "\n") : raw
+        var current = normalized[...]
         while true {
-            text = text.drop(while: \.isWhitespace)
-            while text.last?.isWhitespace == true { text.removeLast() }
-            if let request = requests[text.startIndex..<text.endIndex] {
-                text = text[request]
-            } else if let end = prefixes[text.startIndex], end <= text.endIndex {
-                text = text[end...]
-            } else if let start = suffixes[text.endIndex], start >= text.startIndex {
-                text = text[..<start]
-            } else if let line = text.prefixMatch(of: preamble) {
-                text = text[line.range.upperBound...]
-            } else {
-                return stripped && !text.isEmpty ? String(text) : raw
-            }
-            stripped = true
+            var next = stripDeliveryPreamble(current)
+            next = stripLeadingWrapper(next)
+            next = stripTrailingWrapper(next)
+            next = unwrapEnvelope(next)
+            if next == current { break }
+            current = next
         }
+        guard current != normalized[...], !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return raw
+        }
+        return String(current)
+    }
+
+    private nonisolated static let wrapperTag =
+        #/(?i)<(?<close>/?)(?<name>orchestrator_preset|project_instructions|project_files|initial_instruction|paseo-system|session[_ ]interaction)(?:\s[^>]*)?>/#
+    private nonisolated static let envelopeTag =
+        #/(?i)<(?<close>/?)(?<name>user_request|session[_ ]interaction)(?:\s[^<>]*)?>/#
+    private nonisolated static let deliveryPreamble =
+        #/(?s)^(?:Origin \/ owner: laa-bridge\n.*?\n\n|Working directory: [^\n]* — use this absolute path[^\n]*\n\n)\n*/#
+
+    private nonisolated static func isSessionEnvelope(_ lowerName: String) -> Bool {
+        lowerName == "session_interaction" || lowerName == "session interaction"
+    }
+
+    private nonisolated static func stripDeliveryPreamble(_ text: Substring) -> Substring {
+        guard let match = text.prefixMatch(of: deliveryPreamble) else { return text }
+        return text[match.range.upperBound...]
+    }
+
+    private nonisolated static func stripLeadingWrapper(_ text: Substring) -> Substring {
+        guard let open = text.prefixMatch(of: wrapperTag), open.close.isEmpty else { return text }
+        let tagName = open.name.lowercased()
+        let sessionEnvelope = isSessionEnvelope(tagName)
+        var depth = 1
+        var cursor = open.range.upperBound
+        while cursor < text.endIndex, let match = text[cursor...].firstMatch(of: wrapperTag) {
+            cursor = match.range.upperBound
+            guard match.name.lowercased() == tagName else { continue }
+            depth += match.close.isEmpty ? 1 : -1
+            if depth == 0 {
+                let tail = text[match.range.upperBound...]
+                if sessionEnvelope && tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return text
+                }
+                if let boundary = tail.prefixMatch(of: #/^[ \t]*(?:\n+|$)/#) {
+                    return tail[boundary.range.upperBound...]
+                }
+                return text
+            }
+        }
+        return text
+    }
+
+    private nonisolated static func stripTrailingWrapper(_ text: Substring) -> Substring {
+        let trailingClose = #/(?i)<\/(?<name>orchestrator_preset|project_instructions|project_files|initial_instruction|paseo-system|session[_ ]interaction)>[ \t\n]*$/#
+        guard let closeMatch = text.firstMatch(of: trailingClose) else { return text }
+        let targetTag = closeMatch.name.lowercased()
+        let sessionEnvelope = isSessionEnvelope(targetTag)
+        let prefix = text[..<closeMatch.range.lowerBound]
+        var stack: [String.Index] = []
+        for match in prefix.matches(of: wrapperTag) {
+            guard match.name.lowercased() == targetTag else { continue }
+            if match.close.isEmpty { stack.append(match.range.lowerBound) }
+            else if !stack.isEmpty { _ = stack.popLast() }
+        }
+        guard let openStart = stack.popLast() else { return text }
+        let before = text[..<openStart]
+        if sessionEnvelope && before.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return text
+        }
+        if before.isEmpty { return text[text.endIndex...] }
+        guard let endBoundary = before.firstMatch(of: #/\n+[ \t]*$/#) else { return text }
+        return before[..<endBoundary.range.lowerBound]
+    }
+
+    private nonisolated static func unwrapEnvelope(_ text: Substring) -> Substring {
+        let outer = text.drop(while: \.isWhitespace)
+        var trimmed = outer
+        while trimmed.last?.isWhitespace == true { trimmed.removeLast() }
+        guard let open = trimmed.prefixMatch(of: envelopeTag), open.close.isEmpty else { return text }
+        let openName = String(open.name)
+        let tagName = openName.lowercased()
+        let isUserRequest = tagName == "user_request"
+        let allMatches = trimmed.matches(of: envelopeTag)
+        var depth = 0
+        var closingRange: Range<String.Index>?
+        for match in allMatches {
+            let same = isUserRequest ? String(match.name) == openName : match.name.lowercased() == tagName
+            guard same else { continue }
+            depth += match.close.isEmpty ? 1 : -1
+            if depth == 0 {
+                if match.range.upperBound != trimmed.endIndex { return text }
+                closingRange = match.range
+                break
+            }
+        }
+        guard depth == 0, let closeRange = closingRange else { return text }
+        var inner = trimmed[open.range.upperBound..<closeRange.lowerBound]
+        if inner.first == "\n" { inner = inner.dropFirst() }
+        if inner.last == "\n" { inner = inner.dropLast() }
+        return inner
     }
 
     /// The project the Session is in, and 「プロジェクトを変更」.

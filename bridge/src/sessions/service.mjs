@@ -1119,8 +1119,7 @@ export function createSessionService({
       try {
         const directory = process.env.LAA_SESSION_NAMING_STATE ?? join(homedir(), '.local/state/laa-session-naming');
         const receipt = JSON.parse(await readFile(join(directory, 'instructions', `${agentId}.json`), 'utf8'));
-        const text = typeof receipt.text === 'string' ? ownerText(receipt.text) : null;
-        if (text?.trim()) initial = { text, createdAt: record.createdAt, source: 'Work' };
+        if (typeof receipt.text === 'string' && receipt.text.trim()) initial = { text: receipt.text, createdAt: record.createdAt, source: 'Work' };
       } catch { /* history remains available for other providers */ }
       if (!initial) {
         try {

@@ -6,13 +6,22 @@ const DELIVERY_PREAMBLE = /^(?:Origin \/ owner: laa-bridge\n[\s\S]*?\n\n|Working
 const WRAPPER_TAG_SOURCE = '(?:orchestrator_preset|project_instructions|project_files|initial_instruction|paseo-system|session[_ ]interaction)';
 const WRAPPER_TAG_PATTERN = new RegExp(`<(\\/?)(${WRAPPER_TAG_SOURCE})(?:\\s[^>]*)?>`, 'gi');
 const TRAILING_WRAPPER_CLOSE = new RegExp(`<\\/(${WRAPPER_TAG_SOURCE})>[ \\t\\n]*$`, 'i');
-const USER_REQUEST_TAG = /<(\/?)(user_request|USER_REQUEST)>/g;
+const ENVELOPE_TAG_SOURCE = '(?:user_request|session[_ ]interaction)';
+const ENVELOPE_OPEN = new RegExp(`^<(${ENVELOPE_TAG_SOURCE})(?:\\s[^<>]*)?>`, 'i');
+const ENVELOPE_TAG_PATTERN = new RegExp(`<(\\/?)(${ENVELOPE_TAG_SOURCE})(?:\\s[^<>]*)?>`, 'gi');
+
+function normalizeNewlines(text) {
+  return text.includes('\r\n') ? text.replace(/\r\n/g, '\n') : text;
+}
 
 function stripLeadingWrapper(text) {
   WRAPPER_TAG_PATTERN.lastIndex = 0;
   const open = WRAPPER_TAG_PATTERN.exec(text);
   if (!open || open.index !== 0 || open[1] !== '') return text;
   const tagName = open[2].toLowerCase();
+  // An enclosing <session_interaction>...</session_interaction> envelope is
+  // unwrapped rather than discarded when it wraps the whole remaining prompt.
+  const isSessionEnvelope = tagName === 'session_interaction' || tagName === 'session interaction';
   let depth = 1;
   let match;
   while ((match = WRAPPER_TAG_PATTERN.exec(text)) !== null) {
@@ -20,7 +29,9 @@ function stripLeadingWrapper(text) {
     depth += match[1] === '' ? 1 : -1;
     if (depth === 0) {
       const end = match.index + match[0].length;
-      const boundary = text.slice(end).match(/^[ \t]*(?:\n+|$)/);
+      const tail = text.slice(end);
+      if (isSessionEnvelope && tail.trim() === '') return text;
+      const boundary = tail.match(/^[ \t]*(?:\n+|$)/);
       return boundary ? text.slice(end + boundary[0].length) : text;
     }
   }
@@ -31,6 +42,7 @@ function stripTrailingWrapper(text) {
   const closeMatch = text.match(TRAILING_WRAPPER_CLOSE);
   if (!closeMatch) return text;
   const targetTag = closeMatch[1].toLowerCase();
+  const isSessionEnvelope = targetTag === 'session_interaction' || targetTag === 'session interaction';
   const closeStart = text.length - closeMatch[0].length;
   const stack = [];
   WRAPPER_TAG_PATTERN.lastIndex = 0;
@@ -43,28 +55,33 @@ function stripTrailingWrapper(text) {
   if (stack.length === 0) return text;
   const openStart = stack.pop();
   const before = text.slice(0, openStart);
+  if (isSessionEnvelope && before.trim() === '') return text;
   if (before === '') return '';
   if (!/\n+[ \t]*$/.test(before)) return text;
   return before.replace(/\n+[ \t]*$/, '');
 }
 
-function unwrapUserRequest(text) {
+function unwrapEnvelope(text) {
   const outer = text.trim();
-  const open = outer.match(/^<(user_request|USER_REQUEST)>/);
+  const open = outer.match(ENVELOPE_OPEN);
   if (!open) return text;
-  const tag = open[1];
-  const close = `</${tag}>`;
-  if (!outer.endsWith(close)) return text;
-  USER_REQUEST_TAG.lastIndex = 0;
+  const openName = open[1];
+  const tagName = openName.toLowerCase();
+  const isUserRequest = tagName === 'user_request';
+  const closePattern = new RegExp(`</(${ENVELOPE_TAG_SOURCE})>$`, 'i');
+  const closeMatch = outer.match(closePattern);
+  if (!closeMatch) return text;
+  if (isUserRequest ? closeMatch[1] !== openName : closeMatch[1].toLowerCase() !== tagName) return text;
+  ENVELOPE_TAG_PATTERN.lastIndex = 0;
   let depth = 0;
   let match;
-  while ((match = USER_REQUEST_TAG.exec(outer)) !== null) {
-    if (match[2] !== tag) continue;
+  while ((match = ENVELOPE_TAG_PATTERN.exec(outer)) !== null) {
+    if (isUserRequest ? match[2] !== openName : match[2].toLowerCase() !== tagName) continue;
     depth += match[1] === '' ? 1 : -1;
     if (depth === 0 && match.index + match[0].length !== outer.length) return text;
   }
   if (depth !== 0) return text;
-  let inner = outer.slice(open[0].length, outer.length - close.length);
+  let inner = outer.slice(open[0].length, outer.length - closeMatch[0].length);
   if (inner.startsWith('\n')) inner = inner.slice(1);
   if (inner.endsWith('\n')) inner = inner.slice(0, -1);
   return inner;
@@ -74,15 +91,17 @@ function unwrapUserRequest(text) {
 // Only the first message can carry that context, so later ones are shown verbatim.
 export function ownerText(text) {
   if (typeof text !== 'string') return text;
-  let current = text;
+  const normalized = normalizeNewlines(text);
+  let current = normalized;
   for (;;) {
     let next = current.replace(DELIVERY_PREAMBLE, '');
     next = stripLeadingWrapper(next);
     next = stripTrailingWrapper(next);
-    next = unwrapUserRequest(next);
+    next = unwrapEnvelope(next);
     if (next === current) break;
     current = next;
   }
+  if (current === normalized) return text;
   return current.trim() ? current : text;
 }
 

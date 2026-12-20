@@ -544,11 +544,17 @@ struct LAABridgeKeychain {
     private var allowsIsolatedSimInMemoryFallback: Bool {
         ProcessInfo.processInfo.arguments.contains("-LAA_UI_TEST_ISOLATED_BRIDGE")
             && LAALabNetworkPolicy.current.isActive
-            && service != Self.currentService
+            && Self.isLabKeychainService(service)
+    }
+
+    static func isLabKeychainService(_ service: String) -> Bool {
+        service != currentService
+            && service != legacyService
+            && service.hasPrefix("com.laa.hortensia.bridge.lab.")
     }
 
     static func shouldFallbackToInMemoryForSimulator(status: OSStatus, allowsFallback: Bool, service: String) -> Bool {
-        allowsFallback && status == errSecMissingEntitlement && service != currentService
+        allowsFallback && status == errSecMissingEntitlement && isLabKeychainService(service)
     }
 
     private static func isolatedSimCredential(for service: String) -> LAABridgeCredentials? {

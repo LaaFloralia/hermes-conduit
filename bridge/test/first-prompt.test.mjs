@@ -192,12 +192,20 @@ test('ownerText preserves original text when stripping would yield empty output'
   const onlyPreset = '<orchestrator_preset id="x">\nrules\n</orchestrator_preset>';
   const blankRequest = '<user_request>\n   \n</user_request>';
   const emptyRequest = '<USER_REQUEST></USER_REQUEST>';
-  const onlyInteraction = '<Session Interaction>\nmeta\n</Session Interaction>';
+  const onlyInteraction = '<Session Interaction>\nbody inside\n</Session Interaction>';
+  const blankInteraction = '<Session Interaction>\n   \n</Session Interaction>';
+  const crlfWrapped = 'Origin / owner: laa-bridge\r\nClient request ID: req_9\r\n\r\n'
+    + 'Working directory: /Users/laa — use this absolute path for files and commands.\r\n\r\n'
+    + '<USER_REQUEST>\r\nCRLF body\r\n</USER_REQUEST>';
+  const plainWorkDir = 'Working directory: /tmp\nExplain this';
   assert.equal(ownerText(onlySystem), onlySystem);
   assert.equal(ownerText(onlyPreset), onlyPreset);
   assert.equal(ownerText(blankRequest), blankRequest);
   assert.equal(ownerText(emptyRequest), emptyRequest);
-  assert.equal(ownerText(onlyInteraction), onlyInteraction);
+  assert.equal(ownerText(onlyInteraction), 'body inside');
+  assert.equal(ownerText(blankInteraction), blankInteraction);
+  assert.equal(ownerText(crlfWrapped), 'CRLF body');
+  assert.equal(ownerText(plainWorkDir), plainWorkDir);
 });
 
 test('initialInstruction cleans pre-stored wrapped records across sources without rewriting store', async (t) => {
@@ -257,4 +265,5 @@ test('initialInstruction cleans pre-stored wrapped records across sources withou
 
   const fromReceipt = await service.initialInstruction(receiptRow.id);
   assert.deepEqual(fromReceipt, { text: FIRST, createdAt: base.createdAt, source: 'Work' });
+  assert.equal(store.get(receiptRow.id).initialInstruction.text, wrapped);
 });
