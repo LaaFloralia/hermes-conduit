@@ -17,7 +17,8 @@
 # The private release environment also supplies LAA_BRIDGE_URL and
 # LAA_RELAY_PUBLIC_URL for the generated app Info.plist.
 # Other environment variables (optional):
-#   CURRENT_PROJECT_VERSION  build number; default is the UTC time (YYMMDDHHMM)
+#   CURRENT_PROJECT_VERSION  build number; must exceed both ASC max and local last;
+#                            default reconciles max(UTC YYMMDDHHMM, ASC max + 1, local last + 1)
 #   MARKETING_VERSION        the TestFlight version; default from project.yml
 #   CONDUIT_DISPLAY_NAME     home screen name; default Hortensia
 #   LAA_TEAM_ID              default PAW258GB42
@@ -153,19 +154,33 @@ export GIT_CONFIG_GLOBAL=/dev/null
 work="$(/usr/bin/python3 "$storage" create laa-ios)"
 archive="$work/LAA.xcarchive"
 echo "External build run: $work"
-last_number_file="$HOME/.local/state/laa-release-locks/laa-ios-last-number"
-build_number="${CURRENT_PROJECT_VERSION:-$(date -u +%y%m%d%H%M)}"
-case "$build_number" in
-  ''|*[!0-9]*) fail "CURRENT_PROJECT_VERSION must be digits, not '$build_number'" ;;
-esac
+lock_dir="${LAA_RELEASE_LOCK_DIR:-$HOME/.local/state/laa-release-locks}"
+mkdir -p "$lock_dir"
+last_number_file="$lock_dir/laa-ios-last-number"
+local_previous=""
 if [ -f "$last_number_file" ]; then
-  previous="$(cat "$last_number_file")"
-  case "$previous" in ''|*[!0-9]*) fail 'last build number is invalid';; esac
-  if [ "$previous" -ge "$build_number" ]; then
-    [ -z "${CURRENT_PROJECT_VERSION:-}" ] || fail 'build number must exceed the last number reserved on this Mac'
-    build_number=$((10#$previous + 1))
-  fi
+  local_previous="$(tr -d '[:space:]' < "$last_number_file")"
+  case "$local_previous" in ''|*[!0-9]*) fail 'last build number is invalid';; esac
 fi
+resolve_args=(resolve-build-number "$app_id")
+if [ -n "${CURRENT_PROJECT_VERSION:-}" ]; then
+  case "$CURRENT_PROJECT_VERSION" in
+    ''|*[!0-9]*) fail "CURRENT_PROJECT_VERSION must be digits, not '$CURRENT_PROJECT_VERSION'" ;;
+  esac
+  resolve_args+=(--explicit "$CURRENT_PROJECT_VERSION")
+else
+  candidate_number="${LAA_TF_CANDIDATE_NUMBER:-$(date -u +%y%m%d%H%M)}"
+  case "$candidate_number" in
+    ''|*[!0-9]*) fail "candidate build number must be digits, not '$candidate_number'" ;;
+  esac
+  resolve_args+=(--candidate "$candidate_number")
+fi
+[ -z "$local_previous" ] || resolve_args+=(--local-last "$local_previous")
+build_number="$(node "$repo/scripts/laa/asc.mjs" "${resolve_args[@]}")" \
+  || fail "failed to reconcile build number against App Store Connect"
+case "$build_number" in
+  ''|*[!0-9]*) fail "reconciled build number is invalid: '$build_number'" ;;
+esac
 printf '%s\n' "$build_number" > "$last_number_file"
 [ -n "${LAA_TF_RESULT_FILE:-}" ] || fail 'release result file is missing'
 printf '%s\n' "$build_number" > "$LAA_TF_RESULT_FILE"
