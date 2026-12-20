@@ -1573,6 +1573,212 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertTrue(alignReadOnly.canReload)
     }
 
+    func testPlanScheduleMacCommandsAndPostLoadListFocus() {
+        var created = 0
+        var reloaded = 0
+        let ready = LAATodayDesktopView.macCommands(
+            paired: true, canCreate: true, loading: false, modalPresented: false,
+            create: { created += 1 }, reload: { reloaded += 1 }
+        )
+        XCTAssertTrue(ready.canCreate)
+        XCTAssertTrue(ready.canReload)
+        XCTAssertEqual(ready.newTitle, LAACopy.Today.addEvent)
+        XCTAssertEqual(ready.newShortcut, "n")
+        XCTAssertEqual(ready.newModifiers, [.command, .shift])
+        ready.create()
+        ready.reload()
+        XCTAssertEqual(created, 1)
+        XCTAssertEqual(reloaded, 1)
+
+        let readOnly = LAATodayDesktopView.macCommands(
+            paired: true, canCreate: false, loading: false, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertFalse(readOnly.canCreate)
+        XCTAssertTrue(readOnly.canReload)
+
+        let loading = LAATodayDesktopView.macCommands(
+            paired: true, canCreate: true, loading: true, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertFalse(loading.canCreate)
+        XCTAssertFalse(loading.canReload)
+
+        let unpaired = LAATodayDesktopView.macCommands(
+            paired: false, canCreate: true, loading: false, modalPresented: false, create: {}, reload: {}
+        )
+        XCTAssertFalse(unpaired.canCreate)
+        XCTAssertFalse(unpaired.canReload)
+
+        let modal = LAATodayDesktopView.macCommands(
+            paired: true, canCreate: true, loading: false, modalPresented: true, create: {}, reload: {}
+        )
+        XCTAssertFalse(modal.canCreate)
+        XCTAssertFalse(modal.canReload)
+
+        // B1: cancellable, generation-guarded deferred focus state machine.
+        var focus = LAATodayDesktopView.ScheduleFocusState()
+        XCTAssertNil(focus.transition(loaded: false, loading: true, modalPresented: false))
+        XCTAssertTrue(focus.needsFocusClaim)
+
+        // Cached-loaded refresh must wait until loading completes before claiming.
+        XCTAssertNil(focus.transition(loaded: true, loading: true, modalPresented: false))
+        let initialToken = focus.transition(loaded: true, loading: false, modalPresented: false)
+        XCTAssertNotNil(initialToken)
+        if let initialToken {
+            XCTAssertTrue(focus.applyQueuedClaim(token: initialToken, loaded: true, loading: false, modalPresented: false))
+        }
+
+        // Silent background refresh after focus was claimed must not reclaim focus.
+        XCTAssertNil(focus.transition(loaded: true, loading: true, modalPresented: false))
+        XCTAssertNil(focus.transition(loaded: true, loading: false, modalPresented: false))
+
+        // Queued claim invalidated when modal opens before async tick executes.
+        focus.requestClaim()
+        let queuedBeforeModal = focus.transition(loaded: true, loading: false, modalPresented: false)
+        XCTAssertNotNil(queuedBeforeModal)
+        XCTAssertNil(focus.transition(loaded: true, loading: false, modalPresented: true))
+        if let queuedBeforeModal {
+            XCTAssertFalse(focus.applyQueuedClaim(token: queuedBeforeModal, loaded: true, loading: false, modalPresented: false))
+        }
+
+        // Dismissing the modal restores focus once.
+        let restoreToken = focus.transition(loaded: true, loading: false, modalPresented: false)
+        XCTAssertNotNil(restoreToken)
+        if let restoreToken {
+            XCTAssertTrue(focus.applyQueuedClaim(token: restoreToken, loaded: true, loading: false, modalPresented: false))
+        }
+        XCTAssertNil(focus.transition(loaded: true, loading: false, modalPresented: false))
+
+        // B3: cancelled claim before execution does NOT consume pending intent.
+        focus.requestClaim()
+        let interruptedToken = focus.transition(loaded: true, loading: false, modalPresented: false)
+        XCTAssertNotNil(interruptedToken)
+        // Refresh starts before the queued task runs, cancelling it.
+        XCTAssertNil(focus.transition(loaded: true, loading: true, modalPresented: false))
+        XCTAssertTrue(focus.needsFocusClaim)
+        // Refresh finishes -> claim is re-issued because intent was preserved.
+        let afterRefreshToken = focus.transition(loaded: true, loading: false, modalPresented: false)
+        XCTAssertNotNil(afterRefreshToken)
+        if let interruptedToken, let afterRefreshToken {
+            XCTAssertFalse(focus.applyQueuedClaim(token: interruptedToken, loaded: true, loading: false, modalPresented: false))
+            XCTAssertTrue(focus.applyQueuedClaim(token: afterRefreshToken, loaded: true, loading: false, modalPresented: false))
+        }
+
+        // Duplicate eligible updates before first claim executes: second supersedes first and succeeds.
+        focus.requestClaim()
+        let firstDup = focus.transition(loaded: true, loading: false, modalPresented: false)
+        let secondDup = focus.transition(loaded: true, loading: false, modalPresented: false)
+        XCTAssertNotNil(firstDup)
+        XCTAssertNotNil(secondDup)
+        if let firstDup, let secondDup {
+            XCTAssertFalse(focus.applyQueuedClaim(token: firstDup, loaded: true, loading: false, modalPresented: false))
+            XCTAssertTrue(focus.applyQueuedClaim(token: secondDup, loaded: true, loading: false, modalPresented: false))
+        }
+
+        // Cancel invalidates a queued token (e.g., leaving Schedule or view disappeared).
+        focus.requestClaim()
+        let cancelledToken = focus.transition(loaded: true, loading: false, modalPresented: false)
+        XCTAssertNotNil(cancelledToken)
+        focus.cancel()
+        if let cancelledToken {
+            XCTAssertFalse(focus.applyQueuedClaim(token: cancelledToken, loaded: true, loading: false, modalPresented: false))
+        }
+        // B4: re-entering Schedule rearms claim even with unchanged cached payload.
+        focus.requestClaim()
+        let reentryToken = focus.transition(loaded: true, loading: false, modalPresented: false)
+        XCTAssertNotNil(reentryToken)
+        if let reentryToken {
+            XCTAssertTrue(focus.applyQueuedClaim(token: reentryToken, loaded: true, loading: false, modalPresented: false))
+        }
+
+        // B2: detail modal tracking resists delayed disappear races across event switches.
+        XCTAssertFalse(LAATodayDesktopView.effectiveModalPresented(parentModal: false, detailModalEventID: nil, selectedEventID: "ev-a"))
+        XCTAssertTrue(LAATodayDesktopView.effectiveModalPresented(parentModal: true, detailModalEventID: nil, selectedEventID: "ev-a"))
+        let modalA = LAATodayDesktopView.setDetailModal(current: nil, eventID: "ev-a", presented: true)
+        XCTAssertEqual(modalA, "ev-a")
+        XCTAssertTrue(LAATodayDesktopView.effectiveModalPresented(parentModal: false, detailModalEventID: modalA, selectedEventID: "ev-a"))
+        XCTAssertFalse(LAATodayDesktopView.effectiveModalPresented(parentModal: false, detailModalEventID: modalA, selectedEventID: "ev-b"))
+        let modalB = LAATodayDesktopView.setDetailModal(current: modalA, eventID: "ev-b", presented: true)
+        let afterDelayedADisappear = LAATodayDesktopView.setDetailModal(current: modalB, eventID: "ev-a", presented: false)
+        XCTAssertEqual(afterDelayedADisappear, "ev-b")
+        XCTAssertNil(LAATodayDesktopView.setDetailModal(current: afterDelayedADisappear, eventID: "ev-b", presented: false))
+
+        // 8 distinct keys across (loaded, loading, modalPresented).
+        let keys = [false, true].flatMap { isLoaded in
+            [false, true].flatMap { isLoading in
+                [false, true].map { isModal in
+                    LAATodayDesktopView.focusStateKey(loaded: isLoaded, loading: isLoading, modalPresented: isModal)
+                }
+            }
+        }
+        XCTAssertEqual(Set(keys).count, 8)
+    }
+
+    func testPlanScheduleFocusControllerCancelsQueuedClaimWhenModalOpens() async {
+        let controller = LAATodayDesktopView.ScheduleFocusController()
+        var claimed = 0
+        var cleared = 0
+
+        // Schedule claim when loaded and unobstructed, then open modal before it executes.
+        let cancelledByModal = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
+        let modalTask = controller.update(loaded: true, loading: false, modalPresented: true, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
+        await cancelledByModal?.value
+        await modalTask?.value
+        XCTAssertEqual(claimed, 0)
+        XCTAssertEqual(cleared, 0)
+
+        // Closing the modal restores focus once.
+        let restored = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
+        await restored?.value
+        XCTAssertEqual(claimed, 1)
+
+        // B3: queued claim interrupted by refresh still fires when refresh completes.
+        controller.requestClaim()
+        let interrupted = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
+        let refreshing = controller.update(loaded: true, loading: true, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
+        await interrupted?.value
+        await refreshing?.value
+        XCTAssertEqual(claimed, 1)
+        let afterRefresh = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
+        await afterRefresh?.value
+        XCTAssertEqual(claimed, 2)
+
+        // B3: duplicate eligible updates before execution fire exactly once.
+        controller.requestClaim()
+        let dup1 = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
+        let dup2 = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
+        await dup1?.value
+        await dup2?.value
+        XCTAssertEqual(claimed, 3)
+
+        // B4: leaving Schedule cancels pending claim; re-entering with same cached payload re-claims once.
+        controller.cancel()
+        controller.requestClaim()
+        let reentry = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
+        await reentry?.value
+        XCTAssertEqual(claimed, 4)
+
+        // Unloading clears focus and suppresses stale claims.
+        let unloaded = controller.update(loaded: false, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
+        await unloaded?.value
+        XCTAssertEqual(cleared, 1)
+        XCTAssertEqual(claimed, 4)
+
+        // Both Day/Week callback orderings succeed without dropping the claim.
+        controller.requestClaim() // mode change first
+        let orderA1 = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
+        let orderA2 = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 }) // initial: true second
+        await orderA1?.value
+        await orderA2?.value
+        XCTAssertEqual(claimed, 5)
+
+        let orderB1 = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 }) // initial: true first
+        controller.requestClaim() // mode change second
+        let orderB2 = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
+        await orderB1?.value
+        await orderB2?.value
+        XCTAssertEqual(claimed, 6)
+    }
+
     func testFocusAlignmentMacScrollAnchorsAreUniqueAndDeterministic() {
         XCTAssertEqual(LAATodayAlignmentView.rowScrollID("aln_1"), "laa.today.alignment.row.aln_1")
         XCTAssertNotEqual(LAATodayAlignmentView.rowScrollID("aln_1"), LAATodayAlignmentView.topAnchorID())

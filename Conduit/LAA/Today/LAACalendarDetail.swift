@@ -8,11 +8,13 @@ struct LAACalendarDetail: View {
     let calendars: [LAAGoogleCalendar]
     let changed: () -> Void
     var onClose: (() -> Void)? = nil
+    var onModalChange: ((Bool) -> Void)? = nil
     @State private var editing = false
     @State private var confirmDelete = false
     @State private var busy = false
     @State private var message: String?
     @State private var series: LAACalendarEvent?
+    private var hasModal: Bool { editing || confirmDelete || series != nil }
     private var writable: Bool { calendars.first(where: { $0.id == event.calendarId })?.writable == true && event.etag != nil && event.googleID != nil }
     var body: some View {
         NavigationStack {
@@ -71,6 +73,12 @@ struct LAACalendarDetail: View {
             .confirmationDialog(Text(verbatim: event.recurrence?.isEmpty == false ? "繰り返し全体を削除しますか？" : "この予定を削除しますか？"), isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button(role: .destructive) { Task { await remove() } } label: { Text(verbatim: "Delete") }
             } message: { Text(verbatim: "参加者にはGoogleから取消通知が届きます。") }
+        }
+        .onChange(of: hasModal, initial: true) { _, presented in
+            onModalChange?(presented)
+        }
+        .onDisappear {
+            onModalChange?(false)
         }
     }
     /// A timed event that ends on its start day names the day once.
