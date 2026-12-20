@@ -136,12 +136,27 @@ const LIVE_MAC_DEPLOY_RE = new RegExp([
   'verify_mac_release',
   '\\b(?:deliver|release|ship|install|deploy|notarize)\\s+(?:(?:the|new|latest)\\s+)?(?:mac|macos|app|build)\\b',
 ].join('|'), 'iu');
-// Non-delivery references to TestFlight/iOS inside hq harness contract, workflow-config,
-// CLI-flag, or explicitly deferred/negated clauses. Stripped before IOS_TESTFLIGHT_RE so
+// Match the record being inspected, not the whole sentence: a second TestFlight
+// mention in the same request may still be an upload target. Keep a single target
+// too when the number check is a step in delivery (e.g. 番号を照合後に配信して).
+const TESTFLIGHT_RECORD = String.raw`(?<![\w/.-])(?:(?:iPhone|iOS)[ \t]*(?:の)?(?:最新)?)?(?:TestFlight|テストフライト)[ \t]*(?:の)?(?:最新の?)?(?:(?:ビルド|配信)?(?:番号|履歴)|(?:build +)?numbers?\b|(?:(?:build|delivery|release) +)?history\b)`;
+const TESTFLIGHT_RECORD_CHECK = [
+  String.raw`${TESTFLIGHT_RECORD}(?=[^\n。！？、,;；.]{0,64}(?:確認|照合|検証|チェック|参照|閲覧|\b(?:check|verification|comparison)\b))`,
+  String.raw`\b(?:check|verify|compare|inspect|review|read[- ]only) +(?:the +)?(?:(?:latest|current) +)?${TESTFLIGHT_RECORD}`,
+].join('|');
+// A following imperative may inherit the target without repeating TestFlight.
+// Stop at a different named destination, and don't treat 配信がない as an action.
+const FOLLOWING_BUILD_DELIVERY = [
+  String.raw`(?:(?!Mac|Drive|HP|Web)[^！？]){0,64}(?:配信|アップロード|リリース|提出)(?:して(?!い?ない|は(?:いけない|ならない))|する(?!な|ことは禁止)|し[、。]|を行う|まで)`,
+  String.raw`[\s,;.]+(?:(?:and|then)\s+)*(?:ship|deliver|upload|release|push)\s+(?:(?:the|a|new|latest)\s+){0,3}(?:build|app)\b`,
+].join('|');
+// Non-delivery references to TestFlight/iOS in record checks, harness contracts, workflow
+// config, CLI flags, or deferred/negated clauses. Stripped before IOS_TESTFLIGHT_RE so
 // hq-only requirements without app delivery do not falsely trigger `ios_testflight`, while
 // active delivery requests (e.g. `TestFlightへ配信して`, `laa-xcc start <app> --kind testflight`)
 // remain strictly enforced.
 const IOS_TESTFLIGHT_NON_DELIVERY_RE = new RegExp([
+  `(?:${TESTFLIGHT_RECORD_CHECK})(?!${FOLLOWING_BUILD_DELIVERY})`,
   '\\blaa-xcc\\s+(?:workflow\\s+(?:apply|show)(?:\\s+[\\w.-]+){0,2}\\s+)?--kind(?:=|\\s+)testflight\\b',
   '(?:次回(?:の)?|次の|今後(?:の)?)(?:実リリース時?|リリース時?|ビルド時?)?\\s*(?:laa-xcc(?:\\s+[\\w.-]+){0,3}\\s+--kind(?:=|\\s+)testflight|(?:TestFlight|テストフライト)(?:配信|リリース|ビルド)?(?:の)?(?:前|時|向け|で|に))',
   '\\b(?:before|prior\\s+to)\\s+(?:the\\s+)?next\\s+(?:`?laa-xcc(?:\\s+[\\w.-]+){0,3}\\s+--kind(?:=|\\s+)testflight`?|TestFlight(?:\\s+(?:release|build|delivery|upload))?)\\b',

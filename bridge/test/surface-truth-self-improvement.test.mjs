@@ -1502,6 +1502,41 @@ test('IOS_TESTFLIGHT_RE ignores hq contract/config/deferred TestFlight clauses w
   }
 });
 
+test('TestFlight number and history checks do not require a delivery receipt', () => {
+  for (const text of [
+    'TestFlight番号の照合。ビルド起動は禁止',
+    '最新TestFlight番号超過と作業起因のビルド・配信がないことを履歴で確認する',
+    'iPhone TestFlightの最新ビルド番号をASCで照合する。新規ビルドは禁止。',
+    'TestFlightの配信履歴を読み取り専用で確認する',
+    'TestFlight番号と新たに配信していないことを履歴で確認する',
+    'Verify the latest TestFlight build number from history. Do not start a build.',
+  ]) {
+    assert.deepEqual(extractRequestedSurfaces([text]), [], text);
+    assert.equal(evaluateSurfaceTruth({ originalTexts: [text] }).ok, true, text);
+  }
+  const macOnly = extractRequestedSurfaces(['TestFlight番号を確認してからMac版を配信して']);
+  assert.deepEqual(macOnly.map((s) => s.surface), ['mac_app']);
+});
+
+test('TestFlight delivery still requires proof alone or alongside a read-only check', () => {
+  for (const originalTexts of [
+    ['TestFlightへ配信して'],
+    ['TestFlight番号を上げて配信してから確認する'],
+    ['TestFlight番号を照合後に配信して'],
+    ['TestFlight番号を照合し、新しいビルドを配信して'],
+    ['TestFlight番号の照合。既存ビルドを配信して'],
+    ['Check the TestFlight build number and upload the new build.'],
+    ['TestFlight番号を照合し、HortensiaをTestFlightへ配信して'],
+    ['TestFlightへアップロードして。TestFlightのビルド履歴を確認する'],
+    ['TestFlight番号の照合。ビルド起動は禁止', '既存ビルドをTestFlightに配信する'],
+    ['Check the TestFlight build number and upload the new build to TestFlight.'],
+  ]) {
+    assert.deepEqual(extractRequestedSurfaces(originalTexts).map((s) => s.surface), ['ios_testflight'], originalTexts.join('\n'));
+    const verdict = evaluateSurfaceTruth({ originalTexts, evidenceTexts: ['unit tests passed'] });
+    assert.equal(verdict.failures[0]?.code, 'surface_truth_ios_unverified', originalTexts.join('\n'));
+  }
+});
+
 test('evaluateSurfaceTruth rawEvidence reads top-level verdict.evidence and verdict.checkedItems while ignoring failed/unmet items (req_124d573a77ab)', () => {
   const iosReq = ['Hortensia を iPhone TestFlight へ配信して'];
 
