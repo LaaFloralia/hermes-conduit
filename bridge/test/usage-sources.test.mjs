@@ -38,7 +38,7 @@ function byId(items, id) {
 
 test('the quota value is the window with the least remaining, extras included', () => {
   const items = projection([{
-    id: 'opencode-go',
+    id: 'claude',
     kind: 'quota',
     available: true,
     updatedAt: '2026-10-29T04:58:00Z',
@@ -49,10 +49,10 @@ test('the quota value is the window with the least remaining, extras included', 
     ],
     extraWindows: [{ label: 'Monthly', remaining: 41, resetsAt: '2026-11-25T08:42:44Z' }],
   }]);
-  const item = byId(items, 'provider.opencode-go.quota');
+  const item = byId(items, 'provider.claude.quota');
   assert.equal(item.value, 41);
   assert.equal(item.unit, 'percent');
-  assert.equal(item.detail.windows.length, 3);
+  assert.equal(item.detail.windows.length, 2);
   assert.equal(item.expired, false);
 });
 
@@ -127,9 +127,9 @@ test('expired and manually verified balances do not return numeric details', () 
 test('verified and ten-minute-old live readings are unavailable', () => {
   const items = projection([
     { id: 'refuseless', source: 'verified', available: true, updatedAt: '2026-10-29T04:58:00Z', currency: 'USD', amount: 1 },
-    { id: 'opencode-go', available: true, updatedAt: '2026-10-29T04:50:00Z', windows: [{ label: 'Weekly', remaining: 48 }] },
+    { id: 'codex', available: true, updatedAt: '2026-10-29T04:50:00Z', windows: [{ label: 'Weekly', remaining: 48 }] },
   ]);
-  for (const id of ['provider.refuseless.balance', 'provider.opencode-go.quota']) {
+  for (const id of ['provider.refuseless.balance', 'provider.codex.quota']) {
     const item = byId(items, id);
     assert.equal(item.availability, 'unavailable');
     assert.equal(item.value, null);
@@ -160,14 +160,14 @@ test('projection respects provider deadlines and separately ages quota extras', 
   for (const changes of [{ updatedAt: null }, { updatedAt: '2026-10-29T05:02:01Z' },
                          { source: 'unknown' }, { freshUntil: '2026-10-29T05:00:00Z' },
                          { freshUntil: 'bad' }, { available: undefined }]) {
-    const invalid = byId(projection([{ id: 'opencode-go', source: 'live', available: true, updatedAt: '2026-10-29T04:59:00Z',
-      windows: [{ label: 'Weekly', remaining: 24, resetsAt: null }], ...changes }]), 'provider.opencode-go.quota');
+    const invalid = byId(projection([{ id: 'codex', source: 'live', available: true, updatedAt: '2026-10-29T04:59:00Z',
+      windows: [{ label: 'Weekly', remaining: 24, resetsAt: null }], ...changes }]), 'provider.codex.quota');
     assert.equal(invalid.availability, 'unavailable');
     assert.equal(invalid.value, null);
     assert.equal(invalid.detail, undefined);
   }
-  const oldCredits = byId(projection([{ id: 'opencode-go', source: 'live', available: true, updatedAt: '2026-10-29T04:59:00Z',
-    windows: [{ label: 'Weekly', remaining: 24 }], credits: { remaining: 8, updatedAt: '2026-10-29T04:50:00Z' } }]), 'provider.opencode-go.quota');
+  const oldCredits = byId(projection([{ id: 'codex', source: 'live', available: true, updatedAt: '2026-10-29T04:59:00Z',
+    windows: [{ label: 'Weekly', remaining: 24 }], credits: { remaining: 8, updatedAt: '2026-10-29T04:50:00Z' } }]), 'provider.codex.quota');
   assert.equal(oldCredits.value, 24);
   assert.equal(oldCredits.detail.credits, undefined);
 });
@@ -520,9 +520,10 @@ test('Refuseless USD keeps its unit and priority, without Antigravity, nanoGPT, 
     { id: 'antigravity', available: true, updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 90 }] },
   ]);
-  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 9),
-    ['opencode-go', 'claude', 'codex', 'google-ai-pro-ultra',
+  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 8),
+    ['claude', 'codex', 'google-ai-pro-ultra',
       'muse', 'claude-api', 'grok-bot', 'deepinfra', 'refuseless']);
+  assert.equal(items.some(item => item.id.startsWith('provider.opencode-go.')), false);
   // ChatGPT Pro (`codex`) is active again (2026-12-12) and always keeps its slot in the feed.
   assert.equal(items.some(item => item.id === 'provider.codex.quota'), true);
   assert.equal(items.some(item => item.id.startsWith('provider.retired-provider.')), false);
@@ -762,9 +763,9 @@ test('A Muse reading taken around a job keeps its number for 24 hours while usag
   // Without the producer's freshUntil the ordinary 10-minute rule holds.
   assert.equal(item(feed(muse({ freshUntil: undefined }))).value, null);
   // Only Muse's source gets the longer reading: a CodexBar row of the same age has no number.
-  const quota = { id: 'opencode-go', available: true, updatedAt: observed, freshUntil: '2026-11-26T18:07:38Z',
+  const quota = { id: 'codex', available: true, updatedAt: observed, freshUntil: '2026-11-26T18:07:38Z',
     windows: [{ label: 'Weekly', remaining: 50, resetsAt: null, windowMinutes: 10080 }] };
-  assert.equal(byId(usageItemsFromFeed(feed(quota), { now, receivedAt: now }), 'provider.opencode-go.quota').value, null);
+  assert.equal(byId(usageItemsFromFeed(feed(quota), { now, receivedAt: now }), 'provider.codex.quota').value, null);
 });
 
 test('an unread benefit meter carries only a code-owned reason code, never a number or free text', () => {

@@ -18,7 +18,6 @@ enum LAAOnHoldPolicy {
     static let heldUsageProviders: Set<String> = [
         "claude",
         "claude-api",
-        "opencode-go",
     ]
 
     static func isHeldUsageProvider(_ provider: String) -> Bool {

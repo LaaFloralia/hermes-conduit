@@ -60,8 +60,6 @@ enum LAAWidgetUsageBuilder {
         Slot(provider: "claude", name: claudeName, reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
         // Claude API moved to On Hold (owner, 2026-12-07).
         Slot(provider: "claude-api", name: "Claude API", reading: .balance, showsInWidget: false, isOnHold: true),
-        // OpenCode Go (owner, 2026-12-18): moved to On Hold in Model Selection and Usage.
-        Slot(provider: "opencode-go", name: "OpenCode", reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
     ]
 
     /// The subscription meters' names (owner, 2026-11-29): no account name

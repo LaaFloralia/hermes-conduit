@@ -203,7 +203,7 @@ test('the HTTP response contains fresh readings only, with reasons for other sou
   const items = res.body.data.items;
   const byId = new Map(items.map(item => [item.id, item]));
   assert.equal(byId.get('provider.claude.quota').value, 71);
-  assert.equal(byId.get('provider.opencode-go.quota').value, 48);
+  assert.equal(byId.has('provider.opencode-go.quota'), false, 'OpenCode Go removed from Usage On Hold on 2026-12-20');
   assert.equal(byId.has('provider.liquid.usage'), false, 'Liquid AI left Usage on 2026-11-29');
   assert.equal(byId.has('provider.magnific.credits'), false, 'Magnific removed from Usage on 2026-12-05');
   assert.equal(byId.get('provider.refuseless.balance').value, null);
