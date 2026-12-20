@@ -636,7 +636,8 @@ struct LAAConversationHeaderPill<Title: View>: View {
 
     private func activityLine(_ status: LAAWorkingStatus) -> some View {
         HStack(spacing: LAASpace.s8) {
-            Circle().fill(LAAColor.link).frame(width: 6, height: 6).accessibilityHidden(true)
+            LAAOrbView(state: status.orb, diameter: LAAHeaderActivityLayout.orbSize(typeSize), isOnScreen: !still)
+                .accessibilityHidden(true)
             Text(verbatim: status.word)
                 .foregroundStyle(LAAColor.text)
                 .lineLimit(1).minimumScaleFactor(0.85)
@@ -708,6 +709,11 @@ struct LAAHeaderActivityLayout: Layout {
 
     static func textSize(_ size: DynamicTypeSize) -> CGFloat {
         LAAWorkingLayout.scaled(LAAWorkingControlMetrics.labelSize, size)
+    }
+
+    static func orbSize(_ size: DynamicTypeSize) -> CGFloat {
+        min(height(size) - LAASpace.s8,
+            LAAWorkingLayout.scaled(CGFloat(LAAComponentToken.WorkingStrip.iphone.orb), size) * LAAType.platformScale)
     }
 
     static func height(_ size: DynamicTypeSize) -> CGFloat {
