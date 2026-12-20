@@ -259,10 +259,12 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  // Parent sessions default to Neon (pi-neon-* via Pi Google primary); Astra High/Max is reserved for subagents.
-  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: null, advisor: null });
-  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: null, advisor: null });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: liveTable }), { profile: 'neon-xhigh', fallback: null, worker: null, advisor: 'pi-gpt-6.3-astra-max' });
+  // Owner 2026-12-20 difficulty-tiered parent routing: S -> Helium High, M/L & security -> Neon High,
+  // Hard -> Neon XHigh + Astra Max adviser; default subagent worker is DeepInfra DS1214 High.
+  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'M' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null });
+  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: liveTable }), { profile: 'neon-xhigh', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: 'pi-gpt-6.3-astra-max' });
   for (const [domain, tier, effort] of [['architecture', 'S', 'high'], ['security', 'S', 'high'], ['implementation', 'Hard', 'max']]) {
     assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google' }), { profile: `pi-gpt-6.3-astra-${effort}`, fallback: null, worker: null, advisor: null });
   }
