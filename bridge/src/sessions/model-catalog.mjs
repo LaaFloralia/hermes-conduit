@@ -44,6 +44,7 @@ const METERED_PROVIDERS = new Set([
   'pi-refuseless',
   'pi-openrouter',
   'pi-deepinfra',
+  'pi-fireworks',
 ]);
 
 // Mirrors Swift LAAModelFilter normalization (route/prefix/bracket/slash/date stripped, lowercase).
@@ -271,6 +272,9 @@ function restrictionSummaryForPickerRow(row, { chatProvider, supersededBy, isOrc
   } else if (provider === 'pi-deepinfra') {
     workChild = 'manual_nonconfidential';
     reason = 'Workspace直結 ZDR。社員Chat・親SessionはHighが標準、子は公開情報専用';
+  } else if (provider === 'pi-fireworks') {
+    workChild = 'manual_nonconfidential';
+    reason = 'Fireworks Nexus Pro（ZDR・DS1214 UltraFast/Standard・12/27まで無料）。手動Session・社員Chat・サブエージェント子向け';
   } else if (ownerManualNonConf) {
     workParent = 'manual_owner_nonconfidential';
     workChild = 'forbidden';

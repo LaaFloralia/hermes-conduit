@@ -50,16 +50,16 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(rec.valid, true);
   assert.equal(rec.sessionNewEqualsSwitch, true);
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
-  // Owner 2026-12-20: On Hold removed from Model Selection, Gemini Helium (API) + 9 Orchestrator+Swarm presets added,
-  // Chat = non-preset Session minus Orchestrator (22 Session = 10 regular + 1 Orchestrator + 2 uncensored + 9 presets).
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 22);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 22);
+  // Owner 2026-12-20: On Hold removed from Model Selection, Gemini Helium (API) + Fireworks Nexus DS1214 UltraFast/Standard
+  // + 9 Orchestrator+Swarm presets added (24 Session = 12 regular + 1 Orchestrator + 2 uncensored + 9 presets).
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 24);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 24);
   assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => id.includes(':preset:')).length, 9);
-  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 13);
-  assert.equal(rec.entrances.chatRegular.eligibleCount, 10);
+  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 15);
+  assert.equal(rec.entrances.chatRegular.eligibleCount, 12);
   assert.equal(rec.entrances.chatUncensored.eligibleCount, 2);
-  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 10);
-  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 10);
+  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 12);
+  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 12);
   for (const entrance of ['chatRegular', 'chatUncensored', 'staffBulkChat', 'staffBulkVoice']) {
     assert.ok(!rec.entrances[entrance].eligibleIds.some((id) => /colab|opencode-go/i.test(id)), `${entrance} must not offer Colab or On Hold`);
   }
@@ -113,6 +113,21 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.ok(rec.entrances.sessionNew.eligibleIds.includes(deepinfra.id));
   assert.ok(rec.entrances.chatRegular.eligibleIds.includes(deepinfra.id));
   assert.ok(rec.entrances.sessionConfidential.eligibleIds.includes(deepinfra.id));
+
+  // Fireworks Nexus ZDR DS1214 UltraFast & Standard (2026-12-20 free week primary) are active manual/metered on Session + laa-pi Chat.
+  for (const fwId of [
+    'pi-fireworks:accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast',
+    'pi-fireworks:accounts/fireworks/models/deepseek-v4p1-flash-1214',
+  ]) {
+    const fw = opts.catalog.entries.find((e) => e.id === fwId);
+    assert.ok(fw, fwId);
+    assert.equal(fw.metered, true);
+    assert.equal(fw.manual, true);
+    assert.equal(fw.onHold, false);
+    assert.equal(fw.chatProvider, 'laa-pi');
+    assert.ok(rec.entrances.sessionNew.eligibleIds.includes(fw.id));
+    assert.ok(rec.entrances.chatRegular.eligibleIds.includes(fw.id));
+  }
 
   // DS1214 Free and OpenRouter standby are worker-only (separate from Go, never in Session/Chat eligible lists).
   assert.ok(rec.workerOnly.some((w) => w.id === 'opencode-free:opencode/deepseek-v4.1-flash-free'));

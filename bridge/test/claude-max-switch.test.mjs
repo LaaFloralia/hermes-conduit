@@ -210,9 +210,18 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
     'pi-deepinfra-deepseek-flash-high',
     'pi-deepinfra-deepseek-flash-max',
   ]);
+  const allowedManualFireworksSession = new Set([
+    'pi-fireworks-deepseek-flash-ultrafast-medium',
+    'pi-fireworks-deepseek-flash-ultrafast-high',
+    'pi-fireworks-deepseek-flash-ultrafast-max',
+    'pi-fireworks-deepseek-flash-medium',
+    'pi-fireworks-deepseek-flash-high',
+    'pi-fireworks-deepseek-flash-max',
+  ]);
   const allowedManualSessionDeepSeekEmber = new Set([
     ...allowedManualGoSession,
     ...allowedManualDeepInfraSession,
+    ...allowedManualFireworksSession,
     'pi-deepseek-1214-abliterated-high',
     'pi-deepseek-1214-abliterated-fast-high',
   ]);
@@ -230,6 +239,15 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
       assert.ok(!/DeepInfra/.test(hit.label), 'Session picker model label must not expose DeepInfra');
       assert.ok(!/DeepInfra/.test(hit.billing ?? ''), 'Session picker billing label must not expose DeepInfra');
       assert.notEqual(hit.id, opts.defaultProfile, 'DS1214 is an owner pick, never the default parent (req_521cef655654)');
+    }
+    for (const pid of allowedManualFireworksSession) {
+      const hit = profiles.find((p) => p.id === pid);
+      assert.ok(hit, `expected owner-manual Fireworks Session profile ${pid}`);
+      assert.equal(hit.provider, 'pi-fireworks');
+      assert.equal(hit.manual, true);
+      assert.equal(Boolean(hit.nonConfidential), false);
+      assert.equal(Boolean(hit.onHold), false);
+      assert.notEqual(hit.id, opts.defaultProfile, 'Fireworks DS1214 is an owner pick, never the default parent');
     }
     const refHit = profiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');
     assert.ok(refHit, 'expected sole uncensored Refuseless Session profile');
@@ -268,15 +286,18 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  // Owner 2026-12-20 Orchestrator+Swarm 5-standard-preset routing: S/M -> preset-helium-ds1214 (Helium High + DS1214 Medium),
-  // Design/UI (S/M/L) -> preset-helium-astra (Helium High + Astra High/Max, saves Neon XHigh),
-  // L & security -> preset-neon-ds1214 (Neon High + DS1214 High), Hard/Critical -> preset-neon-astra-helium (Neon XHigh + Astra + Helium, NO DS1214).
-  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-medium', advisor: null, preset: 'preset-helium-ds1214' });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'M' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-medium', advisor: null, preset: 'preset-helium-ds1214' });
+  // Owner 2026-12-20 Helium-first Orchestrator+Swarm routing + switchable DS1214 (Fireworks UltraFast primary):
+  // Almost all S, M, and routine L -> preset-helium-ds1214 (Helium High + Fireworks DS1214 UltraFast Medium),
+  // Design/UI (S/M/L) -> preset-helium-astra (Helium High + Astra High/Max, NO DS1214),
+  // Hard architecture L & security -> preset-neon-ds1214 (Neon High + Fireworks DS1214 UltraFast High),
+  // Hard/Critical / trading -> preset-neon-astra-helium (Neon XHigh + Astra + Helium, NO DS1214).
+  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-medium', advisor: null, preset: 'preset-helium-ds1214' });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'M' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-medium', advisor: null, preset: 'preset-helium-ds1214' });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'L' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-medium', advisor: null, preset: 'preset-helium-ds1214' });
   assert.deepEqual(planRoute({ domain: 'design', tier: 'M' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: null, preset: 'preset-helium-astra' });
   assert.deepEqual(planRoute({ domain: 'design', tier: 'L' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: null, preset: 'preset-helium-astra' });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'L' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null, preset: 'preset-neon-ds1214' });
-  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null, preset: 'preset-neon-ds1214' });
+  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'L' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-high', advisor: null, preset: 'preset-neon-ds1214' });
+  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-high', advisor: null, preset: 'preset-neon-ds1214' });
   assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: liveTable }), { profile: 'neon-xhigh', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: 'pi-gpt-6.3-astra-max', preset: 'preset-neon-astra-helium' });
   for (const [domain, tier, effort] of [['architecture', 'S', 'high'], ['security', 'S', 'high'], ['implementation', 'Hard', 'max']]) {
     assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google' }), { profile: `pi-gpt-6.3-astra-${effort}`, fallback: null, worker: null, advisor: null });

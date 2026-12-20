@@ -959,10 +959,10 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(data.chat.models.some((m) => m.provider === 'pi-opencode-go' || m.onHold === true), false, 'On Hold models must be absent from Chat picker');
   assert.equal(data.models.every((m) => m.billing === undefined), true, 'Session models carry no billing subtitle');
   assert.equal(data.chat.models.every((m) => m.billing === undefined), true, 'Chat models carry no billing subtitle');
-  assert.equal(data.models.length, 22);
+  assert.equal(data.models.length, 24);
   assert.equal(data.models.filter((m) => String(m.model).startsWith('preset:')).length, 9);
-  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 13);
-  assert.equal(data.chat.models.length, 12);
+  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 15);
+  assert.equal(data.chat.models.length, 14);
   assert.equal(data.chat.models.some((m) => m.chatModel === 'gemini-pro-orchestrator-neon'), false);
   for (const apiProvider of ['pi-openai-api', 'pi-gemini-api']) {
     const apiRows = data.models.filter((m) => m.provider === apiProvider);

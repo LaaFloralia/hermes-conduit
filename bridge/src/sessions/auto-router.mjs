@@ -174,29 +174,38 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
       if (selected) return { profile: selected, fallback: null, worker: null, advisor: null };
     }
   } else if (astraActive && domain !== 'routine') {
-    // Owner 2026-12-20 final Orchestrator+Swarm 5-standard-preset routing:
-    // - Design / ordinary Studio (S/M/L, not Hard/Critical/majorDesign) -> preset-helium-astra (Helium High + Astra High/Max, saves Neon XHigh, NO DS1214)
-    // - S/M (non-trading, non-security, non-studio, non-design) -> preset-helium-ds1214 (Helium High + DS1214 Medium)
-    // - L / security S-M -> preset-neon-ds1214 (Neon High + DS1214 High)
+    // Owner 2026-12-20 Helium-first Orchestrator+Swarm 5-standard-preset routing + switchable DS1214 API:
+    // - Almost all ordinary S, M, and routine L tasks -> preset-helium-ds1214 (Helium High + primary DS1214 Medium, Fireworks UltraFast primary / DeepInfra switchable)
+    // - Design / ordinary Studio (S/M/L, not Hard/Critical/majorDesign) -> preset-helium-astra (Helium High + Astra High/Max, NO DS1214)
+    // - Hard architecture L / security S-M-L -> preset-neon-ds1214 (Neon High + primary DS1214 High)
     // - Hard/Critical / trading / major studio -> preset-neon-astra-helium (Neon XHigh + Astra High/Max + Helium High, NO DS1214)
     const lightSeat = resolved.registry?.profiles?.['helium-high'] ? 'helium-high' : 'hydrogen-high';
+    const dsRoute = resolved.registry?.dispatch?.deepseekRoute ?? {};
+    const dsPrimary = dsRoute.primary === 'pi-fireworks' ? 'pi-fireworks' : 'pi-deepinfra';
+    const dsPrimaryProfiles = dsRoute.profiles?.[dsPrimary] ?? {};
+    const pickDs = (effort) => {
+      const preferred = dsPrimaryProfiles?.[effort];
+      if (preferred && resolved.registry?.profiles?.[preferred]) return preferred;
+      const fw = `pi-fireworks-deepseek-flash-ultrafast-${effort}`;
+      const di = `pi-deepinfra-deepseek-flash-${effort}`;
+      if (dsPrimary === 'pi-fireworks' && resolved.registry?.profiles?.[fw]) return fw;
+      if (resolved.registry?.profiles?.[di]) return di;
+      return resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high'] ? 'pi-deepinfra-deepseek-flash-high' : null;
+    };
     const isCriticalTier = hardTask || domain === 'trading' || (studio && hardTask);
     const isDesignAstra = !isCriticalTier && (domain === 'design' || studio);
-    const isStandardSM = !isCriticalTier && !isDesignAstra && ['S', 'M'].includes(tier) && domain !== 'security';
-    const parentProfile = (isStandardSM || isDesignAstra)
+    const isHardNeon = !isCriticalTier && !isDesignAstra && (domain === 'security' || (tier === 'L' && domain === 'architecture'));
+    const isStandardHelium = !isCriticalTier && !isDesignAstra && !isHardNeon;
+    const parentProfile = (isStandardHelium || isDesignAstra)
       ? lightSeat
       : isCriticalTier
         ? 'neon-xhigh'
         : 'neon-high';
     const worker = (isCriticalTier || isDesignAstra)
       ? ASTRA
-      : isStandardSM
-        ? (resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-medium']
-          ? 'pi-deepinfra-deepseek-flash-medium'
-          : (resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high'] ? 'pi-deepinfra-deepseek-flash-high' : null))
-        : (resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high']
-          ? 'pi-deepinfra-deepseek-flash-high'
-          : null);
+      : isStandardHelium
+        ? pickDs('medium')
+        : pickDs('high');
     const advisor = isCriticalTier && hasAstra(resolved.registry, ASTRA_MAX)
       ? ASTRA_MAX
       : null;
@@ -204,7 +213,7 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
       ? 'preset-neon-astra-helium'
       : isDesignAstra
         ? 'preset-helium-astra'
-        : isStandardSM
+        : isStandardHelium
           ? 'preset-helium-ds1214'
           : 'preset-neon-ds1214';
     return { profile: parentProfile, fallback: null, worker, advisor, preset };

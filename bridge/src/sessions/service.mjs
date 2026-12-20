@@ -456,6 +456,8 @@ export function createSessionService({
       && ['deepseek-v4.1-flash-fast', 'muse-ember-1.1'].includes(offered.model);
     const isManualDeepInfraSessionModel = offered.provider === 'pi-deepinfra'
       && offered.model === 'deepseek-ai/DeepSeek-V4.1-Flash-1214';
+    const isManualFireworksSessionModel = offered.provider === 'pi-fireworks'
+      && ['accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast', 'accounts/fireworks/models/deepseek-v4p1-flash-1214'].includes(offered.model);
     if (['pi-local', 'local', 'ollama-local', 'ollama', 'lmstudio'].includes(offered.provider)) {
       throw badRequest('model_choice_invalid', 'Mac mini local LLM routes are retired');
     }
@@ -475,12 +477,12 @@ export function createSessionService({
       throw badRequest('model_choice_invalid', 'DS1214 Fast and Ember 1.1 on pi-opencode-go require an explicit non-confidential owner Session');
     }
     const isDeepInfraAdvisor = launchRole === 'advisor' && offered.effort === 'high';
-    if (isManualDeepInfraSessionModel && (
+    if ((isManualDeepInfraSessionModel || isManualFireworksSessionModel) && (
       parentId !== null
         ? (flow || confidential)
         : (!isOwnerManualPick && !isDeepInfraAdvisor)
     )) {
-      throw badRequest('model_choice_invalid', 'DeepInfra requires an explicit owner manual pick, a High advisor, or an attached public worker');
+      throw badRequest('model_choice_invalid', 'DeepInfra/Fireworks DS1214 requires an explicit owner manual pick, a High advisor, or an attached public worker');
     }
 
     let effectiveProfile = automatic ? offered.id : profile;
@@ -1786,10 +1788,10 @@ export function createSessionService({
         && (existing.parentId || !owner || existingConfidential)) {
         throw badRequest('model_choice_invalid', 'DS1214 Fast and Ember 1.1 on pi-opencode-go require an explicit non-confidential owner Session');
       }
-      if (requestedTarget.provider === 'pi-deepinfra'
-        && requestedTarget.model === 'deepseek-ai/DeepSeek-V4.1-Flash-1214'
+      if (((requestedTarget.provider === 'pi-deepinfra' && requestedTarget.model === 'deepseek-ai/DeepSeek-V4.1-Flash-1214')
+        || (requestedTarget.provider === 'pi-fireworks' && ['accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast', 'accounts/fireworks/models/deepseek-v4p1-flash-1214'].includes(requestedTarget.model)))
         && ((existing.parentId && existingConfidential) || (!owner && requestedTarget.effort !== 'high'))) {
-        throw badRequest('model_choice_invalid', 'DeepInfra requires a High parent, manual pick or an attached public worker');
+        throw badRequest('model_choice_invalid', 'DeepInfra/Fireworks requires a High parent, manual pick or an attached public worker');
       }
       let target = requestedTarget;
       const currentProvider = existing.observed?.provider ?? existing.requested?.provider;
@@ -1821,7 +1823,7 @@ export function createSessionService({
               const catalog = choices();
               const allCandidates = [...(catalog.switchProfiles ?? []), ...(catalog.profiles ?? [])];
               const lookupTarget = (pid) => allCandidates.find((item) => item.id === pid && item.available !== false) ?? null;
-              const allowedSub = target.provider !== 'pi-deepinfra' && verdict?.decision === 'substitute'
+              const allowedSub = target.provider !== 'pi-deepinfra' && target.provider !== 'pi-fireworks' && verdict?.decision === 'substitute'
                 && (
                   (!owner && !existing.parentId && verdict.reason === 'parent_astra_redirect_neon' && /^(?:pi-)?neon-/u.test(verdict.profile ?? ''))
                   || (!owner && verdict.reason === 'chatgpt_sub_exhausted' && /^(?:pi-)?neon-/u.test(verdict.profile ?? ''))
