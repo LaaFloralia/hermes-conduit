@@ -382,6 +382,242 @@ sys.exit(2)
                     if scenario in ("invalid", "invalid-zero"):
                         self.assertEqual(json.loads((work / "app-notary-log.json").read_text())["issues"][0]["message"], "bad signature")
 
+    def test_cli_flag_validation_for_from_archive_and_archs(self):
+        script = Path(__file__).with_name("mac-release.sh")
+        cases = [
+            (["--from-archive", "/nonexistent/LAA.xcarchive"], {}),
+            (["--archive-only", "--from-archive", str(Path(__file__).parent)], {}),
+            (["--arm64-only", "--universal"], {}),
+            (["--archive-only"], {"LAA_MAC_ARCHS": "ppc"}),
+            (["--archive-only"], {"LAA_MAC_ARCHS": "   "}),
+        ]
+        for argv, extra_env in cases:
+            with self.subTest(argv=argv, extra_env=extra_env):
+                env = dict(os.environ, **extra_env)
+                res = subprocess.run(
+                    ["/bin/bash", str(script), *argv],
+                    env=env,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 2, res.stderr)
+
+    def test_from_archive_and_configurable_archs_flow(self):
+        import zipfile
+        source = Path(__file__).with_name("mac-release.sh").read_text()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            repo = root / "repo"
+            scripts_dir = repo / "scripts/laa"
+            scripts_dir.mkdir(parents=True)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+
+            fake_storage = root / "fake_storage.py"
+            fake_storage.write_text(
+                "import pathlib, sys\n"
+                "if sys.argv[1] == 'create':\n"
+                "    p = pathlib.Path(sys.argv[0]).parent / 'ext-run'\n"
+                "    p.mkdir(parents=True, exist_ok=True)\n"
+                "    print(p)\n"
+                "elif sys.argv[1] == 'guard':\n"
+                "    import subprocess\n"
+                "    raise SystemExit(subprocess.run(sys.argv[2:]).returncode)\n"
+            )
+            fake_slot = root / "fake_slot.sh"
+            fake_slot.write_text("#!/bin/bash\nexec \"$@\"\n")
+            fake_slot.chmod(0o755)
+
+            patched_script = (
+                source.replace("/Users/laa/hq/harness/build_storage.py", str(fake_storage))
+                .replace("/Users/laa/hq/harness/build-slot.sh", str(fake_slot))
+                .replace("/usr/bin/security", str(bin_dir / "security"))
+                .replace("/usr/bin/lipo", str(bin_dir / "lipo"))
+                .replace("/usr/bin/openssl", str(bin_dir / "openssl"))
+            )
+            script = scripts_dir / "mac-release.sh"
+            script.write_text(patched_script)
+            script.chmod(0o755)
+
+            for name in ("keep-dsym.py", "check-brand-bundle.py", "mac-profiles.py"):
+                (scripts_dir / name).write_text("import json, sys\nif sys.argv[1].endswith('.json'): json.dump({'com.laa-inc.laa': {'uuid': 'u1'}}, open(sys.argv[1], 'w'))\n")
+            (scripts_dir / "check-weak-date-ops.sh").write_text("#!/bin/sh\nexit 0\n")
+            (scripts_dir / "check-weak-date-ops.sh").chmod(0o755)
+
+            xcodegen = bin_dir / "xcodegen"
+            xcodegen.write_text(f"#!/bin/sh\necho xcodegen >> {shlex.quote(str(root / 'calls.log'))}\n")
+            xcodegen.chmod(0o755)
+
+            xcodebuild = bin_dir / "xcodebuild"
+            xcodebuild.write_text(
+                "#!/usr/bin/env python3\n"
+                "import pathlib, plistlib, sys\n"
+                f"log = pathlib.Path({str(root / 'calls.log')!r})\n"
+                "with log.open('a') as f:\n"
+                "    f.write('xcodebuild ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                "if 'archive' in sys.argv:\n"
+                "    arc = pathlib.Path(sys.argv[sys.argv.index('-archivePath') + 1])\n"
+                "    app = arc / 'Products/Applications/Hortensia.app'\n"
+                "    (app / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)\n"
+                "    (app / 'Contents/MacOS/Hortensia').write_bytes(b'bin')\n"
+                "    plistlib.dump({'CFBundleExecutable': 'Hortensia', 'CFBundleVersion': '999', 'CFBundleIdentifier': 'com.laa-inc.laa'}, open(app / 'Contents/Info.plist', 'wb'))\n"
+                "    plistlib.dump({'ApplicationProperties': {'CFBundleVersion': '999', 'SigningIdentity': 'Apple Dev'}}, open(arc / 'Info.plist', 'wb'))\n"
+                "elif '-exportArchive' in sys.argv:\n"
+                "    exp = pathlib.Path(sys.argv[sys.argv.index('-exportPath') + 1])\n"
+                "    app = exp / 'Hortensia.app'\n"
+                "    (app / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)\n"
+                "    (app / 'Contents/MacOS/Hortensia').write_bytes(b'bin')\n"
+                "    plistlib.dump({'CFBundleExecutable': 'Hortensia', 'CFBundleVersion': '999', 'CFBundleIdentifier': 'com.laa-inc.laa'}, open(app / 'Contents/Info.plist', 'wb'))\n"
+            )
+            xcodebuild.chmod(0o755)
+
+            lipo = bin_dir / "lipo"
+            lipo.write_text(
+                "#!/usr/bin/env python3\n"
+                "import pathlib, sys\n"
+                f"log = pathlib.Path({str(root / 'lipo.log')!r})\n"
+                "with log.open('a') as f:\n"
+                "    f.write(' '.join(sys.argv[1:]) + '\\n')\n"
+            )
+            lipo.chmod(0o755)
+
+            security = bin_dir / "security"
+            security.write_text(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = list-keychains ]; then echo '    \"/tmp/fake.keychain-db\"'; fi\n"
+                "if [ \"$1\" = find-certificate ]; then echo 'CERT'; fi\n"
+            )
+            security.chmod(0o755)
+
+            openssl = bin_dir / "openssl"
+            openssl.write_text("#!/bin/sh\necho 'serial=1234ABCD'\n")
+            openssl.chmod(0o755)
+
+            # Build a prebuilt .xcarchive directory.
+            prebuilt = root / "Remote.xcarchive"
+            app = prebuilt / "Products/Applications/Hortensia.app"
+            (app / "Contents/MacOS").mkdir(parents=True)
+            (app / "Contents/MacOS/Hortensia").write_bytes(b"bin")
+            with open(app / "Contents/Info.plist", "wb") as fh:
+                plistlib.dump(
+                    {"CFBundleExecutable": "Hortensia", "CFBundleVersion": "2612201105", "CFBundleIdentifier": "com.laa-inc.laa"},
+                    fh,
+                )
+            with open(prebuilt / "Info.plist", "wb") as fh:
+                plistlib.dump(
+                    {"ApplicationProperties": {"CFBundleVersion": "2612201105", "SigningIdentity": "Remote Dev"}},
+                    fh,
+                )
+
+            # 1) --from-archive skips xcodegen and xcodebuild archive, defaults to arm64, leaves input untouched.
+            work1 = repo / "build/laa/mac/2612201105"
+            work1.mkdir(parents=True)
+            env1 = dict(
+                os.environ,
+                PATH=f"{bin_dir}:/usr/bin:/bin:/usr/sbin:/sbin",
+                LAA_MAC_BUILD_PHASE="1",
+                LAA_MAC_BUILD_NUMBER="2612201105",
+                LAA_MAC_WORK=str(work1),
+                LAA_MAC_KEY_PATH=str(fake_slot),
+                ASC_KEY_ID="KID",
+                ASC_ISSUER_ID="ISS",
+                LAA_BRIDGE_URL="https://bridge.invalid",
+                LAA_RELAY_PUBLIC_URL="https://relay.invalid",
+            )
+            res1 = subprocess.run(
+                ["/bin/bash", str(script), "--from-archive", str(prebuilt)],
+                env=env1,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            self.assertEqual(res1.returncode, 0, res1.stderr)
+            calls1 = (root / "calls.log").read_text()
+            self.assertNotIn("xcodegen", calls1)
+            self.assertNotIn(" archive ", calls1)
+            self.assertIn("-exportArchive", calls1)
+            lipo1 = (root / "lipo.log").read_text().splitlines()
+            self.assertEqual(lipo1, [f"-verify_arch arm64 {work1}/export/Hortensia.app/Contents/MacOS/Hortensia"])
+            self.assertEqual(
+                plistlib.loads((prebuilt / "Info.plist").read_bytes())["ApplicationProperties"]["SigningIdentity"],
+                "Remote Dev",
+            )
+
+            # 2) --from-archive with a zip + --universal verifies both arm64 and x86_64.
+            (root / "calls.log").unlink()
+            (root / "lipo.log").unlink()
+            arc_zip = root / "Remote.xcarchive.zip"
+            with zipfile.ZipFile(arc_zip, "w") as zf:
+                for p in prebuilt.rglob("*"):
+                    if p.is_file():
+                        zf.write(p, str(Path("Remote.xcarchive") / p.relative_to(prebuilt)))
+            work2 = repo / "build/laa/mac/2612201106"
+            work2.mkdir(parents=True)
+            env2 = dict(env1, LAA_MAC_BUILD_NUMBER="2612201106", LAA_MAC_WORK=str(work2))
+            res2 = subprocess.run(
+                ["/bin/bash", str(script), "--from-archive", str(arc_zip), "--universal"],
+                env=env2,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            lipo2 = (root / "lipo.log").read_text().splitlines()
+            self.assertEqual(
+                lipo2,
+                [
+                    f"-verify_arch arm64 {work2}/export/Hortensia.app/Contents/MacOS/Hortensia",
+                    f"-verify_arch x86_64 {work2}/export/Hortensia.app/Contents/MacOS/Hortensia",
+                ],
+            )
+
+            # 3) --archive-only passes ARCHS=arm64 by default (no x86_64).
+            (root / "calls.log").unlink()
+            (root / "lipo.log").unlink()
+            work3 = repo / "build/laa/mac/2612201107"
+            work3.mkdir(parents=True)
+            env3 = dict(
+                os.environ,
+                PATH=f"{bin_dir}:/usr/bin:/bin:/usr/sbin:/sbin",
+                LAA_MAC_BUILD_PHASE="1",
+                LAA_MAC_BUILD_NUMBER="2612201107",
+                LAA_MAC_WORK=str(work3),
+            )
+            res3 = subprocess.run(
+                ["/bin/bash", str(script), "--archive-only"],
+                env=env3,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            self.assertEqual(res3.returncode, 0, res3.stderr)
+            calls3 = (root / "calls.log").read_text()
+            self.assertIn("ARCHS=arm64", calls3)
+            self.assertNotIn("ARCHS=arm64 x86_64", calls3)
+            lipo3 = (root / "lipo.log").read_text().splitlines()
+            self.assertEqual(lipo3, [f"-verify_arch arm64 {root}/ext-run/LAA.xcarchive/Products/Applications/Hortensia.app/Contents/MacOS/Hortensia"])
+
+            # 4) Zip traversal in --from-archive is rejected.
+            evil_zip = root / "Evil.xcarchive.zip"
+            with zipfile.ZipFile(evil_zip, "w") as zf:
+                zf.writestr("Remote.xcarchive/Info.plist", "x")
+                zf.writestr("../escape.txt", "bad")
+            res4 = subprocess.run(
+                ["/bin/bash", str(script), "--from-archive", str(evil_zip)],
+                env=env2,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            self.assertNotEqual(res4.returncode, 0)
+            self.assertIn("invalid --from-archive zip", res4.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
