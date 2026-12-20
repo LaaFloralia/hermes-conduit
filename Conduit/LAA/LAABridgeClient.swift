@@ -533,6 +533,33 @@ struct LAABridgeKeychain {
     nonisolated(unsafe) private static var labCredentials: LAABridgeCredentials?
     #endif
 
+    #if DEBUG && targetEnvironment(simulator)
+    /// Unsigned iOS Simulator runs (`CODE_SIGNING_ALLOWED=NO`, e.g. Grok Build Mac VM)
+    /// lack a Keychain entitlement and return `errSecMissingEntitlement` (-34018).
+    /// Under `-LAA_UI_TEST_ISOLATED_BRIDGE` on a non-production lab service, keep
+    /// credentials in process memory only when the Keychain reports missing entitlement.
+    /// Signed simulators and non-entitlement errors keep real Keychain behavior untouched.
+    private static let isolatedSimCredentialsLock = NSLock()
+    nonisolated(unsafe) private static var isolatedSimCredentialsByService: [String: LAABridgeCredentials] = [:]
+    private var allowsIsolatedSimInMemoryFallback: Bool {
+        ProcessInfo.processInfo.arguments.contains("-LAA_UI_TEST_ISOLATED_BRIDGE")
+            && LAALabNetworkPolicy.current.isActive
+            && service != Self.currentService
+    }
+
+    static func shouldFallbackToInMemoryForSimulator(status: OSStatus, allowsFallback: Bool, service: String) -> Bool {
+        allowsFallback && status == errSecMissingEntitlement && service != currentService
+    }
+
+    private static func isolatedSimCredential(for service: String) -> LAABridgeCredentials? {
+        isolatedSimCredentialsLock.withLock { isolatedSimCredentialsByService[service] }
+    }
+
+    private static func setIsolatedSimCredential(_ credentials: LAABridgeCredentials, for service: String) {
+        isolatedSimCredentialsLock.withLock { isolatedSimCredentialsByService[service] = credentials }
+    }
+    #endif
+
     #if LAA_BUILD && DEBUG && targetEnvironment(simulator)
     /// Called only by the isolated app launch. Both namespaces must match;
     /// never touch the normal service, an unnamespaced lab service, or a lane.
@@ -560,6 +587,17 @@ struct LAABridgeKeychain {
         #endif
         #if DEBUG && targetEnvironment(macCatalyst)
         if keepsIsolatedMacPairingInMemory { return Self.isolatedMacCredentials }
+        #endif
+        #if DEBUG && targetEnvironment(simulator)
+        if allowsIsolatedSimInMemoryFallback {
+            let result = Self.itemStatus(query)
+            if Self.shouldFallbackToInMemoryForSimulator(status: result.status, allowsFallback: true, service: service) {
+                return Self.isolatedSimCredential(for: service)
+            }
+            if result.status == errSecItemNotFound { return nil }
+            guard result.status == errSecSuccess, let found = result.item else { throw LAABridgeError.keychain }
+            return try decode(found.data)
+        }
         #endif
         let current = try Self.item(query)
         // Only the regular service has a predecessor; lab services never fall back.
@@ -598,16 +636,24 @@ struct LAABridgeKeychain {
     /// The stored bytes and when they last changed. Only "not found" is nil;
     /// every other status, a locked device included, throws.
     static func item(_ query: [String: Any]) throws -> (data: Data, modified: Date?)? {
+        let result = itemStatus(query)
+        if result.status == errSecItemNotFound { return nil }
+        guard result.status == errSecSuccess, let found = result.item else { throw LAABridgeError.keychain }
+        return found
+    }
+
+    private static func itemStatus(_ query: [String: Any]) -> (status: OSStatus, item: (data: Data, modified: Date?)?) {
         var search = query
         search[kSecReturnData as String] = true
         search[kSecReturnAttributes as String] = true
         search[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(search as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let found = result as? [String: Any],
-              let data = found[kSecValueData as String] as? Data else { throw LAABridgeError.keychain }
-        return (data, found[kSecAttrModificationDate as String] as? Date)
+              let data = found[kSecValueData as String] as? Data else {
+            return (status, nil)
+        }
+        return (status, (data, found[kSecAttrModificationDate as String] as? Date))
     }
 
     /// Adds the item only when none exists; returns the status for the caller to judge.
@@ -620,6 +666,10 @@ struct LAABridgeKeychain {
 
     /// Same protection as the item always had; no access group, so the app's own.
     static func store(_ data: Data, _ query: [String: Any]) throws {
+        guard storeStatus(data, query) == errSecSuccess else { throw LAABridgeError.keychain }
+    }
+
+    private static func storeStatus(_ data: Data, _ query: [String: Any]) -> OSStatus {
         let attrs: [String: Any] = [kSecValueData as String: data,
                                     kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
         var status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
@@ -630,7 +680,7 @@ struct LAABridgeKeychain {
             // Another read copied it forward at the same moment.
             if status == errSecDuplicateItem { status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary) }
         }
-        guard status == errSecSuccess else { throw LAABridgeError.keychain }
+        return status
     }
 
     #if DEBUG && targetEnvironment(macCatalyst)
@@ -650,6 +700,17 @@ struct LAABridgeKeychain {
         if keepsIsolatedMacPairingInMemory { Self.isolatedMacCredentials = credentials; return }
         #endif
         let data = try JSONEncoder().encode(credentials)
+        #if DEBUG && targetEnvironment(simulator)
+        if allowsIsolatedSimInMemoryFallback {
+            let status = Self.storeStatus(data, query)
+            if Self.shouldFallbackToInMemoryForSimulator(status: status, allowsFallback: true, service: service) {
+                Self.setIsolatedSimCredential(credentials, for: service)
+                return
+            }
+            guard status == errSecSuccess else { throw LAABridgeError.keychain }
+            return
+        }
+        #endif
         try Self.store(data, query)
         if let legacy { try? Self.store(data, query(service: legacy)) }
     }
