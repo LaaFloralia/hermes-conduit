@@ -48,6 +48,7 @@ struct V2ConversationScreen: View {
     @EnvironmentObject private var appState: AppState
     #if LAA_BUILD
     @EnvironmentObject private var employeeCalls: LAAEmployeeCallCoordinator
+    @ObservedObject private var laaGroups = LAAGroupsStore.shared
     @EnvironmentObject private var laaBridge: LAABridgeSession
     @Environment(\.dismiss) private var dismiss
     @Environment(\.laaDesktop) private var laaDesktop
@@ -109,6 +110,9 @@ struct V2ConversationScreen: View {
     var body: some View {
         HStack(spacing: 0) {
             chatColumn
+                #if LAA_BUILD
+                .environment(\.laaChatTurn, LAAChatWorking.turn(in: appState, groups: laaGroups, headerCalls: employeeCalls))
+                #endif
             if showsSidePanel {
                 Rectangle()
                     .fill(Color.primary.opacity(0.08))
@@ -186,7 +190,9 @@ struct V2ConversationScreen: View {
     }
 
 #if LAA_BUILD
-    private var separatesEmployeeHeader: Bool { laaDesktop || dynamicTypeSize.isAccessibilitySize }
+    private var separatesEmployeeHeader: Bool {
+        LAAConversationHeaderLayout.separateRow(compact: dynamicTypeSize.isAccessibilitySize, desktop: laaDesktop)
+    }
 
     private var employeeHeader: some View {
         LAAEmployeeConversationHeader(screenWidth: screenWidth, menu: AnyView(conversationMenu))

@@ -85,6 +85,9 @@ struct LAAWorkPaneArea: View {
                         },
                         onDrop: { payload, edge in drop(payload, on: pane.id, edge: edge, layoutFrames: layoutFrames) }
                     )
+                    // A replacement gets a fresh navigation stack and heading
+                    // registry. Resizing or moving the same pane keeps both.
+                    .id(pane.sessionID)
                     .frame(width: max(0, frame.width), height: max(0, frame.height))
                     .offset(x: frame.minX, y: frame.minY)
                 }
@@ -250,26 +253,24 @@ private struct LAAWorkPaneView: View {
     let onShowInitialInstruction: (String, String) -> Void
     let onDrop: (LAAWorkPaneDrag.Payload, LAAWorkPaneLayout.Edge?) -> Void
 
-    @State private var live: LAAWorkSession?
+    @State private var headings = LAAWorkPaneHeadings()
     @State private var dropTarget: LAAWorkPaneDropTarget?
 
     private var session: LAAWorkSession? {
-        guard let id = pane.sessionID else { return nil }
-        if let live, live.id == id { return live }
+        if let top = headings.top { return top.session }
         return listed
     }
 
     var body: some View {
         VStack(spacing: 0) {
             LAAWorkPaneHeader(
-                session: session, sessionID: pane.sessionID, number: number, options: options,
+                session: session, sessionID: headings.top?.id ?? pane.sessionID, number: number, options: options,
+                avatarPaused: headings.top?.paused ?? true,
                 focused: focused, many: many, zoomed: zoomed,
                 canSplitRight: canSplitRight, canSplitDown: canSplitDown,
                 onSplit: onSplit, onClose: onClose, onZoom: onZoom,
                 onShowInitialInstruction: {
-                    if let sessionID = pane.sessionID {
-                        onShowInitialInstruction(sessionID, session?.name ?? "")
-                    }
+                    if let session { onShowInitialInstruction(session.id, session.name) }
                 }
             )
             .onDrag { LAAWorkPaneDrag.provider(.pane(pane.id)) } preview: {
@@ -300,18 +301,18 @@ private struct LAAWorkPaneView: View {
         .accessibilityIdentifier("work.pane.\(number)")
         .accessibilityValue(Text(verbatim: focused ? LAACopy.paneFocusedValue : ""))
         .accessibilityAddTraits(focused ? .isSelected : [])
-        .onChange(of: pane.sessionID) { _, _ in live = nil }
     }
 
     @ViewBuilder private var content: some View {
         if let id = pane.sessionID {
             NavigationStack {
-                LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts, seed: listed) { live = $0 }
+                LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts, seed: listed) { entry, visible in
+                    headings.update(entry, visible: visible)
+                }
                     // The pane's heading names the session; the bar would
                     // repeat it in every pane.
                     .toolbar(.hidden, for: .navigationBar)
             }
-            .id(id)
         } else {
             VStack(spacing: LAASpacing.x3) {
                 Image(systemName: "rectangle.dashed")
@@ -370,6 +371,7 @@ private struct LAAWorkPaneHeader: View {
     let sessionID: String?
     let number: Int
     let options: LAAWorkSessionOptions?
+    let avatarPaused: Bool
     let focused: Bool
     let many: Bool
     let zoomed: Bool
@@ -410,8 +412,14 @@ private struct LAAWorkPaneHeader: View {
         HStack(spacing: LAASpacing.x2) {
             if many { LAAWorkPaneBadge(value: .init(number: number, focused: focused)) }
             if let session {
-                LAAHarnessMark(harness: LAAHarness.sessionHarness(for: session), size: 24)
-                    .accessibilityHidden(true)
+                // Reuse the mark column, not a second title or toolbar. Only
+                // the focused pane runs a loop, even with six splits open.
+                VStack(spacing: -6) {
+                    LAAWorkHeaderAvatar(session: session, size: 36, obscured: !focused || avatarPaused)
+                    LAAHarnessMark(harness: LAAHarness.sessionHarness(for: session), size: 24)
+                }
+                .padding(.bottom, LAASpace.s4)
+                .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: LAASpacing.x1) {
                         Text(verbatim: session.name)

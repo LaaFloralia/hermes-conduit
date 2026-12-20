@@ -200,6 +200,38 @@ struct LAAWorkingStatus: Equatable {
     var startedAt: Date?
     var orb: LAAOrbState = .thinking
     var children: [LAAWorkingChild] = []
+    /// The heading already describes this turn. Keep only the agent controls here.
+    var agentsOnly = false
+}
+
+/// Only the digits tick, never the heading, player or transcript.
+struct LAAWorkingElapsed: View {
+    let startedAt: Date
+    var obscured = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaVisibleActive) private var visibleActive
+    @Environment(\.laaTabActive) private var tabActive
+
+    var body: some View {
+        Group {
+            if !obscured && scenePhase == .active && visibleActive && tabActive {
+                TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                    digits(at: context.date)
+                }
+            } else {
+                digits(at: Date())
+            }
+        }
+        .monospacedDigit()
+        .foregroundStyle(LAAColor.secondaryText)
+        .fixedSize()
+        .layoutPriority(2)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private func digits(at date: Date) -> Text {
+        Text(verbatim: LAAWorkingCopy.elapsed(date.timeIntervalSince(startedAt)))
+    }
 }
 
 /// A child of the turn: a Work child session or a Hermes delegate agent.
@@ -401,28 +433,22 @@ struct LAAWorkingPill: View {
 
     private func topLine(_ layout: LAAWorkingLayout) -> some View {
         HStack(spacing: Metrics.itemGap) {
-            LAAOrbView(state: status.orb, diameter: Metrics.orb)
-            Text(verbatim: status.word)
-                .font(.system(size: textSize, weight: .medium))
-                .foregroundStyle(LAAColor.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .modifier(LAAShimmerTextModifier())
-                // An employee's emoji and kaomoji are for the eye only.
-                .accessibilityLabel(Text(verbatim: status.spokenWord))
-                .accessibilityIdentifier(identifier + ".word")
+            if !status.agentsOnly {
+                LAAOrbView(state: status.orb, diameter: Metrics.orb)
+                Text(verbatim: status.word)
+                    .font(.system(size: textSize, weight: .medium))
+                    .foregroundStyle(LAAColor.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .modifier(LAAShimmerTextModifier())
+                    // An employee's emoji and kaomoji are for the eye only.
+                    .accessibilityLabel(Text(verbatim: status.spokenWord))
+                    .accessibilityIdentifier(identifier + ".word")
+            }
             if let startedAt = status.startedAt {
-                // Only the digits redraw, once a second.
-                TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                    Text(verbatim: LAAWorkingCopy.elapsed(context.date.timeIntervalSince(startedAt)))
-                        .font(.system(size: textSize, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
-                }
-                .fixedSize()
-                .layoutPriority(2)
-                .accessibilityIdentifier(identifier + ".elapsed")
+                LAAWorkingElapsed(startedAt: startedAt)
+                    .font(.system(size: textSize, weight: .medium))
+                    .accessibilityIdentifier(identifier + ".elapsed")
             }
             if let count = layout.countText {
                 Spacer(minLength: Metrics.rowGap)
@@ -502,6 +528,7 @@ struct LAAWorkingJumpButton: View {
 /// Static full-contrast readable text under Reduce Motion.
 struct LAAShimmerTextModifier: ViewModifier {
     var active: Bool = true
+    var baseOpacity: Double = 0.40
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -556,7 +583,7 @@ struct LAAShimmerTextModifier: ViewModifier {
                 let center: CGFloat = -0.22 + 1.44 * progress
 
                 content
-                    .opacity(0.40)
+                    .opacity(baseOpacity)
                     .overlay {
                         if sweeping {
                             content

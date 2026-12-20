@@ -1,4 +1,5 @@
 #if LAA_BUILD && DEBUG
+import LAAKit
 import SwiftUI
 import UIKit
 import XCTest
@@ -6,6 +7,51 @@ import XCTest
 
 @MainActor
 final class LAAConversationHeaderSnapshotTests: XCTestCase {
+    func testActivityMorphIsBoundedAndReversibleAtPhoneAndPaneWidths() {
+        for typeSize in [DynamicTypeSize.large, .accessibility3, .accessibility5] {
+            var layout = LAAHeaderActivityLayout(typeSize: typeSize, progress: 0)
+            let slot = LAAHeaderActivityLayout.height(typeSize)
+            XCTAssertGreaterThan(slot, LAAHeaderActivityLayout.textSize(typeSize))
+            for width: CGFloat in [168, 223, 288, 408, 720] {
+                let open = min(width, LAAHeaderActivityLayout.width(typeSize))
+                for progress: CGFloat in [0, 0.5, 1, 0.75, 0.25, 0.6, 1, 0, -0.01, 1.01] {
+                    layout.animatableData = progress
+                    let fraction = min(1, max(0, progress))
+                    XCTAssertEqual(layout.revealHeight, fraction * slot, accuracy: 0.01)
+                    XCTAssertEqual(layout.width(title: 120, available: width), 120 + (open - 120) * fraction, accuracy: 0.01)
+                    XCTAssertEqual(layout.width(title: 800, available: width), width, "Long names stay in their column")
+                }
+            }
+        }
+    }
+
+    func testHeaderGlassFitsOneExtraLineWithoutMovingTheTitleForTools() {
+        let start = Date().addingTimeInterval(-42)
+        let cases: [(CGFloat, DynamicTypeSize)] = [(223, .large), (288, .large), (408, .accessibility5)]
+        for (width, type) in cases {
+            for fallback in [false, true] {
+                @MainActor func measure(_ word: String?) -> CGSize {
+                    let status = word.map { LAAWorkingStatus(word: $0, startedAt: start) }
+                    let view = LAAConversationHeaderPill(working: status, obscured: false, label: "Ada", value: "",
+                                                         identifier: "test.header", action: {}) {
+                        Text(verbatim: "Ada").font(.body)
+                    }
+                    .environment(\.dynamicTypeSize, type)
+                    .environment(\.laaForceReduceTransparency, fallback)
+                    .environment(\.laaForceReduceMotion, fallback)
+                    return UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 300))
+                }
+                let idle = measure(nil)
+                let thinking = measure("Thinking")
+                let tool = measure("Running a command")
+                XCTAssertLessThanOrEqual(thinking.width, width + 0.5)
+                XCTAssertEqual(thinking.width, tool.width, accuracy: 0.5)
+                XCTAssertEqual(thinking.height, tool.height, accuracy: 0.5)
+                XCTAssertEqual(thinking.height - idle.height, LAAHeaderActivityLayout.height(type), accuracy: 1)
+            }
+        }
+    }
+
     func testConnectingLabelRequiresTheCurrentWaitToHaveElapsed() {
         let waiting = LAAConnectionWait.connecting
         let fired = LAAConnectionWait.Key(scope: "first", target: waiting)
@@ -155,6 +201,31 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
             }
             XCTAssertEqual(seen, Set(roster))
             XCTAssertEqual(profile, LAAGroupHeader.defaultAllStaffShowcaseProfile)
+        }
+    }
+
+    func testSeparateRowsKeepBothCarouselButtonsOutOfTheNavigationBarAndPill() {
+        let layout = LAAConversationHeaderLayout.self
+        for desktop in [false, true] {
+            for compact in [false, true] {
+                let padding = layout.topPadding(compact: compact, desktop: desktop)
+                let separate = layout.separateRow(compact: compact, desktop: desktop)
+                if !desktop && !compact {
+                    XCTAssertFalse(separate)
+                    XCTAssertEqual(padding, -layout.topOverlap)
+                    continue
+                }
+                XCTAssertTrue(separate)
+                XCTAssertEqual(padding, 0)
+                let size = compact ? layout.compactMascotSize : layout.mascotSize
+                let stage = LAAGroupHeader.Stage(size: size, separate: separate)
+                XCTAssertEqual(stage.side, 44)
+                XCTAssertGreaterThan(padding + (size - stage.side) / 2, 0)
+                XCTAssertLessThan((size + stage.side) / 2, size - layout.nameOverlap(compact: compact))
+                XCTAssertEqual(stage.offset - stage.side / 2, size / 2)
+                XCTAssertEqual(stage.offset + stage.side / 2, stage.width / 2)
+                XCTAssertLessThan(stage.width, 320 - 2 * LAASpace.s16)
+            }
         }
     }
 
@@ -309,8 +380,8 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         XCTAssertEqual(onCallA11y.value, "On Call")
     }
 
-    /// The All Staff heading as Chat lays it out on iPhone: a bar over the
-    /// content, pulled up over the Back and Call row by `topOverlap`, idle
+    /// The All Staff heading as Chat lays it out on iPhone: pulled over Back
+    /// and Call only at regular size; below them for accessibility. Both idle
     /// (one-line pill) and on a call (status kept), at 375 and 440 pt,
     /// default and accessibility text, light and dark. Pre-seeds the legacy
     /// `laa.allStaff.headerShowcaseProfile = "laa-monet"` key to verify
@@ -347,9 +418,10 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                                 .safeAreaInset(edge: .top, spacing: 0) {
                                     LAAGroupHeader(group: allStaff, status: status, isObscured: true,
                                                    compact: size.isAccessibilitySize)
-                                        .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: width))
+                                        .frame(maxWidth: size.isAccessibilitySize ? nil : LAAConversationHeaderLayout.nameWidth(screenWidth: width))
+                                        .padding(.horizontal, size.isAccessibilitySize ? LAASpace.s16 : 0)
                                         .frame(maxWidth: .infinity)
-                                        .padding(.top, -LAAConversationHeaderLayout.topOverlap)
+                                        .padding(.top, LAAConversationHeaderLayout.topPadding(compact: size.isAccessibilitySize, desktop: false))
                                 }
                         }
                         .defaultAppStorage(defaults)
@@ -377,6 +449,7 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                     }
                     .safeAreaInset(edge: .top, spacing: 0) {
                         LAAGroupHeader(group: allStaff, status: "", activity: .lively, motionState: .thinking,
+                                       working: LAAWorkingStatus(word: "Thinking", startedAt: Date().addingTimeInterval(-42)),
                                        isObscured: true, compact: false)
                             .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: 440))
                             .frame(maxWidth: .infinity)

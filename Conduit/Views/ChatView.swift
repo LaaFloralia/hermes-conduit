@@ -36,7 +36,7 @@ struct ChatView: View {
 #if LAA_BUILD
     /// The working capsule's height follows the text size (laaBottomRoom).
     @Environment(\.dynamicTypeSize) private var laaTypeSize
-    /// Group live turn speaker so All Staff shows mentioned staff thinking motion.
+    @Environment(\.laaChatTurn) private var laaHeaderTurn
     @ObservedObject private var laaGroups = LAAGroupsStore.shared
 #endif
     /// V2: the composer floats over the transcript, which scrolls on under
@@ -364,7 +364,7 @@ struct ChatView: View {
 #if LAA_BUILD
         // The working pill and the jump button float above the composer, in
         // its glass group (LAAWorkingCluster).
-        LAAChatWorkingBar(chrome: scrollEngine.chrome, status: laaWorkingStatus,
+        LAAChatWorkingBar(chrome: scrollEngine.chrome, status: laaTurn.composer,
                           jump: { requestLatest(animated: true) }, open: openLAAWorkingChild) {
             bottomBarStack
         }
@@ -377,29 +377,8 @@ struct ChatView: View {
     }
 
 #if LAA_BUILD
-    private var laaEffectiveGroupSpeaker: String? {
-        guard appState.laaActiveGroup != nil, appState.isConnected else { return nil }
-        return laaGroups.liveSpeaker(forSessionIDs: appState.laaActiveSessionIDs)
-    }
-
-    private var laaEffectiveIsBusy: Bool {
-        appState.isBusy || laaEffectiveGroupSpeaker != nil
-    }
-
-    private var laaEffectiveTurnStartedAt: Date? {
-        turnStartedAt ?? (laaEffectiveGroupSpeaker != nil ? laaGroups.liveTurnStartedAt : nil)
-    }
-
-    private var laaEffectiveProfile: String {
-        laaEffectiveGroupSpeaker ?? appState.laaActiveGroup?.main ?? appState.conversationIdentityProfile
-    }
-
-    /// The pill while a turn runs: its word, the turn's stable start, and
-    /// the delegate agents Hermes reports for this conversation.
-    private var laaWorkingStatus: LAAWorkingStatus? {
-        LAAChatWorking.status(isBusy: laaEffectiveIsBusy, startedAt: laaEffectiveTurnStartedAt,
-                              toolRunning: runningToolName != nil || runningToolTitle != nil,
-                              agents: appState.delegateAgents, profile: laaEffectiveProfile)
+    private var laaTurn: LAAChatTurn {
+        laaHeaderTurn ?? LAAChatWorking.turn(in: appState, groups: laaGroups)
     }
 
     /// A child opens its live output in the app.
@@ -444,10 +423,7 @@ struct ChatView: View {
     /// free while a turn runs, so the pill never covers the latest line.
     private var laaBottomRoom: CGFloat {
 #if LAA_BUILD
-        laaEffectiveIsBusy
-            ? LAAWorkingControlMetrics.coverage(children: LAAChatWorking.children(appState.delegateAgents, since: laaEffectiveTurnStartedAt).count,
-                                                typeSize: laaTypeSize)
-            : 1
+        laaTurn.bottomRoom(typeSize: laaTypeSize)
 #else
         1
 #endif
@@ -750,12 +726,12 @@ struct ChatView: View {
 #if LAA_BUILD
                 ChatLiveTurnRows(
                     projection: appState.liveTurn,
-                    isBusy: laaEffectiveIsBusy,
+                    isBusy: laaTurn.status != nil,
                     author: appState.activeProfile,
                     currentToolName: runningToolName,
                     currentToolInput: runningToolInput,
                     currentToolTitle: runningToolTitle,
-                    turnStartedAt: laaEffectiveTurnStartedAt,
+                    turnStartedAt: laaTurn.status?.startedAt,
                     repliesElsewhere: appState.activeChatRepliesElsewhere
                 )
 #else
@@ -774,7 +750,7 @@ struct ChatView: View {
 #if LAA_BUILD
                 // The turn's delegate agents as one card in the transcript
                 // (LAASubagentGroup); a row opens the agent's live output.
-                if let children = laaWorkingStatus?.children, !children.isEmpty {
+                if let children = laaTurn.status?.children, !children.isEmpty {
                     LAASubagentGroup(children: children, open: openLAAWorkingChild, identifier: "chat.subagents")
                         .padding(.top, LAATranscriptMetrics.turnGap - LAATranscriptMetrics.rowGap)
                         .laaChatColumn(.leading)

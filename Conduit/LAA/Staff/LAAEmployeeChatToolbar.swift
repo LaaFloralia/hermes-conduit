@@ -76,8 +76,8 @@ struct LAAEmployeeConversationHeader: View {
     var menu: AnyView? = nil
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var calls: LAAEmployeeCallCoordinator
-    /// The open conversation may be a group: its heading follows the group.
-    @ObservedObject private var groups = LAAGroupsStore.shared
+    @Environment(\.laaChatTurn) private var turn
+    @Environment(\.laaDesktop) private var desktop
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var profile: String { appState.conversationIdentityProfile }
     private var name: String {
@@ -119,22 +119,9 @@ struct LAAEmployeeConversationHeader: View {
     /// A Retry starts the clock over.
     private var connectingScope: String { "\(profile)|\(appState.activeSessionId ?? "")|\(retries)" }
 
-    private var activeGroupSpeaker: String? {
-        guard appState.laaActiveGroup != nil, appState.isConnected else { return nil }
-        return groups.liveSpeaker(forSessionIDs: appState.laaActiveSessionIDs)
-    }
-
-    private var effectiveBusy: Bool {
-        appState.isBusy || activeGroupSpeaker != nil
-    }
-
     private var motionState: LAAStaffMotionState {
         if sameCall, case .failed = calls.snapshot?.phase { return .error }
-        let runningChatTool = ChatView.runningTool(in: appState.messages)?.name
-        let activeDelegate = appState.delegateAgents.first(where: { $0.status.isActive })
-        let toolName = runningChatTool ?? activeDelegate?.currentTool
-        let toolActive = runningChatTool != nil || activeDelegate != nil
-        return LAAChatWorking.motionState(isBusy: effectiveBusy, toolRunning: toolActive, runningToolName: toolName)
+        return turn?.motion ?? .idle
     }
 
     private var headerGroup: LAAGroup? { LAAGroup.allStaffChromeFixture ?? appState.laaActiveGroup }
@@ -142,15 +129,15 @@ struct LAAEmployeeConversationHeader: View {
     @ViewBuilder private var header: some View {
         if let group = headerGroup {
             LAAGroupHeader(group: group, avatarURL: appState.profileAvatarURL(for: group.main),
-                           status: status, activity: effectiveBusy ? .lively : .resting,
-                           motionState: motionState, activeSpeaker: activeGroupSpeaker,
+                           status: status, activity: .from(motionState), motionState: motionState,
+                           activeSpeaker: turn?.speaker, working: turn?.header,
                            isObscured: calls.isShowingCall, compact: dynamicTypeSize.isAccessibilitySize,
                            information: menu)
                 .laaPhotoGlassScope()
         } else {
             LAAEmployeeHeader(profile: profile, name: name, avatarURL: appState.profileAvatarURL(for: profile),
-                              status: status, activity: effectiveBusy ? .lively : .resting,
-                              motionState: motionState,
+                              status: status, activity: .from(motionState), motionState: motionState,
+                              working: turn?.header,
                               isObscured: calls.isShowingCall,
                               voiceSetting: appState.laaEmployeeVoiceBinding(profile: profile), voiceSettingEnabled: appState.isConnected,
                               compact: dynamicTypeSize.isAccessibilitySize, information: menu)
@@ -170,11 +157,11 @@ struct LAAEmployeeConversationHeader: View {
                 .accessibilityIdentifier("laa.employee.header.retry")
             }
         }
-            .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth))
+            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? nil : LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth))
+            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? LAASpace.s16 : 0)
             .frame(maxWidth: .infinity)
-            // The mascot starts above the navigation controls' top by
-            // `topLift`; only what hangs below that row insets the transcript.
-            .padding(.top, -LAAConversationHeaderLayout.topOverlap)
+            .padding(.top, LAAConversationHeaderLayout.topPadding(compact: dynamicTypeSize.isAccessibilitySize,
+                                                                 desktop: desktop))
             .laaConnectionWait(connectingTarget, scope: connectingScope, fired: $connectingFired,
                                stalled: $connectingStalled)
             #if DEBUG
@@ -410,9 +397,8 @@ enum LAAConversationHeaderLayout {
     /// while staying strictly below the navigation control row. Scaled with the
     /// 3D (16 at 90 pt -> 15 at 82 pt) so the pill covers the same share of art.
     static let nameOverlap: CGFloat = 15
-    /// Pull-up for `compactMascotSize` (accessibility Dynamic Type): 12 at 70
-    /// (owner, req_23be15b3c9e3). The pill's top (70 - lift 14 - 12 = 44) meets
-    /// the 44 pt control row's bottom on iPhone without entering it (Mac: 50).
+    /// At accessibility sizes the pill overlaps only its own 70 pt mascot,
+    /// not the navigation row.
     static let compactNameOverlap: CGFloat = 12
 
     static func nameOverlap(compact: Bool) -> CGFloat {
@@ -428,8 +414,15 @@ enum LAAConversationHeaderLayout {
     #else
     static let topLift: CGFloat = 14
     #endif
-    /// The heading's negative top inset: the control row plus the lift.
+    /// Only the regular iPhone overlay has proxy tap targets in the toolbar.
+    /// A dedicated row must keep the entire carousel below the bar instead.
     static var topOverlap: CGFloat { controlHeight + topLift }
+
+    static func separateRow(compact: Bool, desktop: Bool) -> Bool { compact || desktop }
+
+    static func topPadding(compact: Bool, desktop: Bool) -> CGFloat {
+        separateRow(compact: compact, desktop: desktop) ? 0 : -topOverlap
+    }
     /// What the call/menu capsule and its margin take on the trailing side.
     /// A name no wider than the screen less this on both sides fits between
     /// equal margins, so the bar keeps it on the screen's center.
@@ -496,12 +489,12 @@ struct LAAEmployeeHeader: View {
     let status: String
     var activity: StaffAvatarActivity = .resting
     var motionState: LAAStaffMotionState? = nil
+    var working: LAAWorkingStatus? = nil
     var isObscured = false
     var voiceSetting: Binding<String>? = nil
     var voiceSettingEnabled = true
     var compact = false
     var information: AnyView? = nil
-    @Environment(\.laaClearGlassControls) private var clearGlass
     @State private var showDetails = false
     /// The mascot sits on the bar's own row, a little taller than the
     /// controls beside it, with the name pill gently overlapping its lower
@@ -512,17 +505,20 @@ struct LAAEmployeeHeader: View {
     var body: some View {
         VStack(spacing: -nameOverlap) {
             Button { showDetails = true } label: {
-                StaffAvatarView(profile: profile, name: name, fallbackURL: avatarURL, size: mascotSize,
-                                scrolling: showDetails || isObscured, activity: activity,
-                                motionState: motionState, surface: .chat)
+                LAAHeaderAvatar(profile: profile, name: name, fallbackURL: avatarURL, size: mascotSize,
+                                motion: motionState ?? activity.motionState, obscured: showDetails || isObscured)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .zIndex(0)
             .accessibilityHidden(true)
 
-            namePillButton
-                .zIndex(1)
+            LAAConversationHeaderPill(working: working, obscured: showDetails || isObscured,
+                                      label: LAACopy.staffIntroHeaderLabel(name), value: status,
+                                      identifier: "laa.employee.header", action: { showDetails = true }) {
+                namePillLabel
+            }
+            .zIndex(1)
         }
         .fixedSize(horizontal: false, vertical: true)
             // The mascot opens the employee's introduction, as it did before
@@ -535,54 +531,174 @@ struct LAAEmployeeHeader: View {
             }
     }
 
-    private var namePillButton: some View {
-        Button { showDetails = true } label: {
-            namePillLabel
-        }
-        .buttonStyle(LAATactilePressButtonStyle())
-        .accessibilityLabel(Text(verbatim: LAACopy.staffIntroHeaderLabel(name)))
-        .accessibilityIdentifier("laa.employee.header")
-    }
-
     private var namePillLabel: some View {
         VStack(spacing: 3) {
-            HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(verbatim: LAAChatPerson.name(name)).laaTextStyle(.body)
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                if let role = LAAChatPerson.role(profile: profile) { LAATranscriptRoleLabel(role: role) }
+                    .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
+                if let role = LAAChatPerson.role(profile: profile) {
+                    LAATranscriptRoleLabel(role: role).lineLimit(1).minimumScaleFactor(0.75)
+                }
             }
             if !status.isEmpty {
                 Text(verbatim: status).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
             }
         }
-        .fixedSize(horizontal: true, vertical: true)
-        .modifier(LAAEmployeeHeaderGlass(clear: clearGlass))
-        .contentShape(RoundedRectangle(cornerRadius: clearGlass ? LAARadius.card : LAARadius.control, style: .continuous))
+        .fixedSize(horizontal: false, vertical: true)
     }
-
 }
 
-/// The heading pill's glass, shared with a group's heading (LAAGroupHeader).
-struct LAAEmployeeHeaderGlass: ViewModifier {
-    let clear: Bool
+/// One top-anchored surface. The title and mascot never change identity;
+/// only the lower edge opens. Tool changes and clock ticks keep the same slot.
+struct LAAConversationHeaderPill<Title: View>: View {
+    let working: LAAWorkingStatus?
+    let obscured: Bool
+    let label: String
+    let value: String
+    let identifier: String
+    let action: () -> Void
+    @ViewBuilder let title: Title
 
-    @ViewBuilder func body(content: Content) -> some View {
-        // The pill holds only the name: Back, the pill and the call capsule
-        // share a center line.
-        if clear {
-            content
-                .padding(.horizontal, LAASpacing.x2)
-                .padding(.vertical, LAASpacing.x1)
-                .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card))
-        } else {
-            content
-                .padding(.horizontal, LAASpacing.x2)
-                .padding(.vertical, 5)
-                .laaInteractiveGlass(
-                    in: RoundedRectangle(cornerRadius: LAARadius.control, style: .continuous),
-                    interactive: false
-                )
+    @Namespace private var glass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.laaClearGlassControls) private var clear
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceStill
+    @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaVisibleActive) private var visibleActive
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+    private var still: Bool { reduceMotion || forceStill || lowPower || obscured || !tabActive || !visibleActive }
+
+    var body: some View {
+        let expanded = working != nil
+        let shape = RoundedRectangle(cornerRadius: clear ? LAARadius.card : LAARadius.control, style: .continuous)
+        LAAGlassClusterScope {
+            LAAHeaderActivityLayout(typeSize: typeSize, progress: expanded ? 1 : 0) {
+                Button(action: action) {
+                    title
+                        .foregroundStyle(LAAColor.text)
+                        .padding(.horizontal, LAASpace.s12)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .contentShape(.interaction, shape)
+                }
+                .buttonStyle(LAATactilePressButtonStyle())
+                .accessibilityLabel(Text(verbatim: label))
+                .accessibilityValue(Text(verbatim: value))
+                .accessibilityIdentifier(identifier)
+
+                // The title button alone owns taps. Keep a stable second
+                // layout slot so reversals never depend on a departing row.
+                ZStack {
+                    if let working {
+                        activityLine(working)
+                            .transition(still ? .identity : .opacity.combined(with: .offset(y: -LAASpace.s4)))
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(!expanded)
+            }
+            .clipShape(shape)
+            .contentShape(.interaction, shape)
+            .background { if clear { shape.fill(LAAColor.surface) } }
+            .laaInteractiveGlass(in: shape, glassID: "conversation.title", namespace: glass)
+            .animation(LAAGlassMotion.spring(expanded ? .soft : .snappy, reduceMotion: still), value: expanded)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+    }
+
+    private func activityLine(_ status: LAAWorkingStatus) -> some View {
+        HStack(spacing: LAASpace.s8) {
+            Circle().fill(LAAColor.link).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(verbatim: status.word)
+                .foregroundStyle(LAAColor.text)
+                .lineLimit(1).minimumScaleFactor(0.85)
+                .contentTransition(still ? .identity : .opacity)
+                .modifier(LAAShimmerTextModifier(active: !still && contrast != .increased, baseOpacity: 0.80))
+                .animation(LAAGlassMotion.spring(.snappy, reduceMotion: still), value: status.word)
+                .accessibilityLabel(Text(verbatim: status.spokenWord))
+                .accessibilityIdentifier("chat.working.word")
+            if let start = status.startedAt {
+                LAAWorkingElapsed(startedAt: start, obscured: obscured)
+                    .accessibilityIdentifier("chat.working.elapsed")
+            }
+        }
+        .font(.system(size: LAAHeaderActivityLayout.textSize(typeSize), weight: .medium))
+        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: still), value: status.startedAt == nil)
+        .padding(.bottom, LAASpace.s4)
+        .frame(maxWidth: .infinity, minHeight: LAAHeaderActivityLayout.height(typeSize))
+        .overlay(alignment: .top) {
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
+        }
+        .padding(.horizontal, LAASpace.s16)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(status.children.isEmpty ? "chat.working" : "chat.working.activity")
+    }
+}
+
+/// Drive the actual edge inset with the spring, not just a scaled drawing
+/// over the transcript. The title stays on the top anchor through reversals.
+struct LAAHeaderActivityLayout: Layout {
+    private let openHeight: CGFloat
+    private let preferredWidth: CGFloat
+    private var progress: CGFloat
+
+    init(typeSize: DynamicTypeSize, progress: CGFloat) {
+        openHeight = Self.height(typeSize)
+        preferredWidth = Self.width(typeSize)
+        self.progress = progress
+    }
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private var fraction: CGFloat { min(1, max(0, progress)) }
+    var revealHeight: CGFloat { openHeight * fraction }
+
+    func width(title: CGFloat, available: CGFloat?) -> CGFloat {
+        let limit = available ?? .infinity
+        let idle = min(title, limit)
+        let open = min(max(title, preferredWidth), limit)
+        return idle + (open - idle) * fraction
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let title = subviews.first else { return .zero }
+        let width = self.width(title: title.sizeThatFits(.unspecified).width, available: proposal.width)
+        let label = title.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return CGSize(width: width, height: label.height + revealHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let offer = ProposedViewSize(width: bounds.width, height: nil)
+        // Proposal follows the current spring sample, never the full activity
+        // height. A collapsing row cannot intercept touches on the transcript.
+        subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top,
+                              proposal: ProposedViewSize(bounds.size))
+        if subviews.count > 1 {
+            subviews[1].place(at: CGPoint(x: bounds.midX, y: bounds.maxY - revealHeight), anchor: .top, proposal: offer)
+        }
+    }
+
+    static func textSize(_ size: DynamicTypeSize) -> CGFloat {
+        LAAWorkingLayout.scaled(LAAWorkingControlMetrics.labelSize, size)
+    }
+
+    static func height(_ size: DynamicTypeSize) -> CGFloat {
+        LAAWorkingLayout.lineHeight(textSize(size)) + LAASpace.s12
+    }
+
+    static func width(_ size: DynamicTypeSize) -> CGFloat {
+        // Preferred, not fixed: narrower columns compress; a long title never shrinks on expansion.
+        (size.isAccessibilitySize ? 352 : 224) * LAAType.platformScale
     }
 }
 

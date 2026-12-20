@@ -181,6 +181,28 @@ private struct LAAWorkLegacyScrollDragObserver: UIViewRepresentable {
     }
 }
 
+/// During a push or an interactive pop two details can be on screen. The
+/// deepest visible route owns the pane, even before its first record lands.
+struct LAAWorkPaneHeadings {
+    struct Entry: Equatable {
+        let depth: Int
+        let id: String
+        let session: LAAWorkSession?
+        let paused: Bool
+    }
+
+    private var levels: [Int: Entry] = [:]
+    var top: Entry? { levels.values.max { $0.depth < $1.depth } }
+
+    mutating func update(_ entry: Entry, visible: Bool) {
+        if visible {
+            levels[entry.depth] = entry
+        } else if levels[entry.depth]?.id == entry.id {
+            levels[entry.depth] = nil
+        }
+    }
+}
+
 struct LAAWorkSessionDetail: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var laaDesktop
@@ -292,19 +314,39 @@ struct LAAWorkSessionDetail: View {
     /// (BUS-575). Never cached: the first read replaces it.
     let seed: LAAWorkSession?
 
-    /// Told each time the session's own record changes, so a Mac pane's
-    /// heading shows the live phase and model rather than the list's copy.
-    var onSession: ((LAAWorkSession) -> Void)?
+    let paneDepth: Int
+    let onSession: ((LAAWorkPaneHeadings.Entry, Bool) -> Void)?
 
     init(id: String, projects: [LAAWorkProject], workspaces: [LAAWorkWorkspace], drafts: ComposerDraftStore,
-         seed: LAAWorkSession? = nil, onSession: ((LAAWorkSession) -> Void)? = nil) {
+         seed: LAAWorkSession? = nil, paneDepth: Int = 0,
+         onSession: ((LAAWorkPaneHeadings.Entry, Bool) -> Void)? = nil) {
         self.id = id; self.projects = projects; self.workspaces = workspaces; self.drafts = drafts
         let validSeed = seed?.id == id ? seed : nil
         self.seed = validSeed
         // The seed is state from the first frame: navigation title, phase and
         // model never wait for the session request (BUS-575/FMP).
         _session = State(initialValue: validSeed)
+        self.paneDepth = paneDepth
         self.onSession = onSession
+    }
+
+    /// Child, newly launched session and successor share the same pane, not
+    /// its root session. The parent publishes its current record again on pop.
+    func pushedSession(_ nextID: String) -> LAAWorkSessionDetail {
+        LAAWorkSessionDetail(id: nextID, projects: projects, workspaces: workspaces, drafts: drafts,
+                             paneDepth: paneDepth + 1, onSession: onSession)
+    }
+
+    enum Heading: Equatable { case pane, inline, stacked }
+    func heading(desktop: Bool) -> Heading {
+        if onSession != nil { return .pane }
+        return desktop ? .inline : .stacked
+    }
+
+    private var avatarPaused: Bool { !canObserve || pendingStop != nil || stopping }
+    private var paneEntry: LAAWorkPaneHeadings.Entry? {
+        guard onSession != nil else { return nil }
+        return .init(depth: paneDepth, id: id, session: session, paused: avatarPaused)
     }
 
     private var stopKey: ComposerDraftKey? {
@@ -368,7 +410,8 @@ struct LAAWorkSessionDetail: View {
                     .background(LAAColor.background)
             }
         }
-        .navigationTitle(Text(verbatim: session?.name ?? LAACopy.WorkTab.sessions))
+        .v2EdgeBar(.top) { sessionHeading }
+        .navigationTitle(Text(verbatim: session == nil && onSession == nil ? LAACopy.WorkTab.sessions : ""))
         .tint(LAAColor.link)
         .navigationBarTitleDisplayMode(.inline)
         .laaHidesTabBar()
@@ -379,23 +422,6 @@ struct LAAWorkSessionDetail: View {
         // here flattened it under the session pill.
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
-            // The heading is the bar's own: the transcript has no second one.
-            // The Mac window already carries the name in its title bar, so the
-            // pill would read twice there.
-            if let session, !laaDesktop {
-                ToolbarItem(placement: .principal) {
-                    Button { showingInitialInstruction = true } label: {
-                        LAAWorkSessionHeaderPill(session: session)
-                            .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth))
-                            .frame(minHeight: LAAConversationHeaderLayout.controlHeight)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(LAATactilePressButtonStyle())
-                    .accessibilityLabel(Text(verbatim: session.name + "、" + LAAWorkPresentation.phase(session.phase)))
-                    .accessibilityHint(Text(verbatim: "Show First Prompt"))
-                    .accessibilityIdentifier("work.session.detail.title")
-                }
-            }
             if !laaDesktop {
                 LAAChromeToolbarItem {
                     LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New"), identifier: "work.session.detail.new") {
@@ -404,6 +430,38 @@ struct LAAWorkSessionDetail: View {
                     .disabled(bridge.status != .paired)
                 }
             }
+        }
+    }
+
+    /// A principal toolbar item clips tall content. On iPhone only Ada's
+    /// transparent frame overlaps the controls. Standalone desktop details
+    /// share a compact inline row; a pane already has its own heading.
+    @ViewBuilder private var sessionHeading: some View {
+        let placement = heading(desktop: laaDesktop)
+        if let session, placement != .pane {
+            let compact = typeSize.isAccessibilitySize
+            let layout = LAAConversationHeaderLayout.self
+            let size = compact ? layout.compactMascotSize : layout.mascotSize
+            let arrangement = placement == .inline ? AnyLayout(HStackLayout(spacing: LAASpace.s4))
+                : AnyLayout(VStackLayout(spacing: -layout.nameOverlap(compact: compact)))
+            let phase = session.needsDecision ? "awaiting_decision" : session.phase
+            Button { showingInitialInstruction = true } label: {
+                arrangement {
+                    LAAWorkHeaderAvatar(session: session, size: placement == .inline ? 44 : size, obscured: avatarPaused)
+                    LAAWorkSessionHeaderPill(session: session)
+                        .frame(maxWidth: compact ? nil : layout.nameWidth(screenWidth: screenWidth))
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(LAATactilePressButtonStyle())
+            .accessibilityLabel(Text(verbatim: session.name + "、" + LAAWorkPresentation.phase(phase)))
+            .accessibilityHint(Text(verbatim: "Show First Prompt"))
+            .accessibilityIdentifier("work.session.detail.title")
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, LAASpacing.horizontal)
+            .padding(.top, placement == .inline ? LAASpace.s4 : -LAAWorkHeaderAvatar.topOverlap(compact: compact))
+            .padding(.bottom, LAASpace.s4)
         }
     }
 
@@ -445,8 +503,8 @@ struct LAAWorkSessionDetail: View {
                     }
                 }
             }
-            .onChange(of: lastDetailData, initial: true) { _, _ in
-                if let session { onSession?(session) }
+            .onChange(of: paneEntry) { _, entry in
+                if transcriptVisible, let entry { onSession?(entry, true) }
             }
             .onChange(of: openingReady) { _, ready in
                 guard ready else { return }
@@ -470,8 +528,12 @@ struct LAAWorkSessionDetail: View {
             .onAppear {
                 transcriptVisible = true
                 if cacheIdentity == nil { restoreTranscriptCache() }
+                if let paneEntry { onSession?(paneEntry, true) }
             }
-            .onDisappear { transcriptVisible = false }
+            .onDisappear {
+                transcriptVisible = false
+                if let paneEntry { onSession?(paneEntry, false) }
+            }
             .task(id: observationKey) {
                 guard canObserve else { return }
                 await observe()
@@ -495,7 +557,7 @@ struct LAAWorkSessionDetail: View {
             .laaSheetSize(.form)
         }
         .navigationDestination(item: $openedChildID) { childID in
-            LAAWorkSessionDetail(id: childID, projects: projects, workspaces: workspaces, drafts: drafts)
+            pushedSession(childID)
         }
         .sheet(isPresented: $showingChildren) {
             LAASubagentSheet(children: childRows, open: { child in
@@ -799,7 +861,7 @@ struct LAAWorkSessionDetail: View {
 
     private func successorLink(_ id: String) -> some View {
         NavigationLink(LAACopy.WorkTab.openSuccessor) {
-            LAAWorkSessionDetail(id: id, projects: projects, workspaces: workspaces, drafts: drafts)
+            pushedSession(id)
         }
         .accessibilityIdentifier("work.session.successor")
     }
@@ -1492,8 +1554,37 @@ struct LAAWorkSessionDetail: View {
     }
 }
 
-/// The conversation's fixed heading: the name, and under it the short number
-/// and phase, on the same small glass the employee chat uses in its bar.
+/// Ada is Work's host, not the session's harness or its selected model.
+struct LAAWorkHeaderAvatar: View {
+    static let staff = LAAStaff.cto
+    let session: LAAWorkSession
+    let size: CGFloat
+    let obscured: Bool
+
+    static func motion(phase: String, needsDecision: Bool) -> LAAStaffMotionState {
+        if needsDecision { return .idle }
+        switch LAAWorkStatus.session(phase) {
+        case .running: return .thinking
+        case .error: return .error
+        case .done, .stopped: return .done
+        case .waiting, .pending, .decision: return .idle
+        }
+    }
+
+    static func topOverlap(compact: Bool) -> CGFloat {
+        // Ada's first opaque pixel is 16% down, a little higher than Chat's
+        // typical art. Leave three points for the goggles during the lean.
+        LAAConversationHeaderLayout.controlHeight + (compact ? 8 : 10)
+    }
+
+    var body: some View {
+        LAAHeaderAvatar(profile: LAAGroup.profile(Self.staff), name: Self.staff.name, size: size,
+                        motion: Self.motion(phase: session.phase, needsDecision: session.needsDecision),
+                        surface: .work, obscured: obscured || session.isArchived)
+    }
+}
+
+/// The fixed harness, title and phase remain a standalone pill.
 struct LAAWorkSessionHeaderPill: View {
     let session: LAAWorkSession
     @Environment(\.laaClearGlassControls) private var clearGlass
@@ -1507,10 +1598,10 @@ struct LAAWorkSessionHeaderPill: View {
                     .laaTextStyle(.body).fontWeight(.semibold)
                     .foregroundStyle(LAAColor.text)
                     .lineLimit(2).allowsTightening(true).truncationMode(.middle)
-                    .accessibilityIdentifier("work.session.detail.title")
-                let status = LAAWorkStatus.session(session.phase)
+                let phase = session.needsDecision ? "awaiting_decision" : session.phase
+                let status = LAAWorkStatus.session(phase)
                 HStack(spacing: LAASpace.s4) {
-                    Text(verbatim: LAAWorkPresentation.phaseSymbol(session.phase))
+                    Text(verbatim: LAAWorkPresentation.phaseSymbol(phase))
                         .foregroundStyle(status.color).accessibilityHidden(true)
                     Text(verbatim: status.displayLabel).foregroundStyle(LAAColor.secondaryText)
                 }
@@ -1519,26 +1610,32 @@ struct LAAWorkSessionHeaderPill: View {
         }
         .modifier(LAAWorkSessionHeaderGlass(clear: clearGlass))
         .accessibilityElement(children: .combine)
-        // The combined element is what VoiceOver and the UI tests see, so the
-        // name's own identifier is repeated here.
-        .accessibilityIdentifier("work.session.detail.title")
     }
 }
 
 private struct LAAWorkSessionHeaderGlass: ViewModifier {
     let clear: Bool
+    @Namespace private var glass
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     func body(content: Content) -> some View {
-        content
+        let title = content
             .padding(.horizontal, LAASpace.s8)
             .padding(.vertical, LAASpace.s4)
-            .background {
-                if clear { LAAColor.surface }
+            .background { if clear { LAAColor.surface } }
+        LAAGlassClusterScope {
+            if typeSize.isAccessibilitySize {
+                // A tall capsule would cut the first and last glyphs off a two-line title.
+                let shape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+                title.clipShape(shape).laaInteractiveGlass(in: shape, glassID: "work.title", namespace: glass)
+            } else {
+                title
+                    // laa-design:allow pill Session header pill clips photo backing to match its OS glass capsule.
+                    .clipShape(Capsule())
+                    // laa-design:allow pill Session header pill uses OS Liquid Glass capsule geometry.
+                    .laaInteractiveGlass(in: Capsule(), glassID: "work.title", namespace: glass)
             }
-            // laa-design:allow pill Session header pill clips photo backing to match its OS glass capsule.
-            .clipShape(Capsule())
-            // laa-design:allow pill Session header pill uses OS Liquid Glass capsule geometry.
-            .laaInteractiveGlass(in: Capsule(), interactive: false)
+        }
     }
 }
 #endif

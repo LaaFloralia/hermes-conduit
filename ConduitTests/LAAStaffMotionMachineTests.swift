@@ -70,6 +70,95 @@ final class LAAStaffMotionMachineTests: XCTestCase {
         )
     }
 
+    func testWorkAdaLoopsOnlyDuringAnActiveUnobscuredTurn() {
+        let profile = LAAGroup.profile(LAAWorkHeaderAvatar.staff)
+        XCTAssertEqual(profile, "laa-cto")
+        let art = StaffAssetResolver.bundled.resolve(profile: profile)
+        XCTAssertNotNil(art.avatar)
+        XCTAssertNotNil(art.thinkingLoop)
+        let phases: [(String, Bool, LAAStaffMotionState)] = [
+            ("created", false, .thinking), ("running", false, .thinking), ("running", true, .idle),
+            ("idle", false, .idle), ("awaiting_review", false, .idle), ("awaiting_decision", false, .idle),
+            ("error", false, .error), ("stop_unconfirmed", false, .error), ("stopped", false, .done),
+            ("closed", false, .done), ("unknown", false, .idle)
+        ]
+        for (phase, pending, expected) in phases {
+            let motion = LAAWorkHeaderAvatar.motion(phase: phase, needsDecision: pending)
+            XCTAssertEqual(motion, expected, phase)
+            let header = LAAHeaderMotion(motion, surface: .work, visible: true, active: true, reduceMotion: false, lowPower: false)
+            let player = resolve(motion, surface: .work, size: 82, scrolling: !header.allowsClip, assets: art)
+            XCTAssertEqual(header.leans, expected == .thinking, phase)
+            XCTAssertEqual(player.shouldPlayVideo, expected == .thinking, phase)
+            XCTAssertEqual(player.clip, expected == .thinking ? .thinking : .still, phase)
+        }
+        for (visible, active, reduce, lowPower) in [(false, true, false, false), (true, false, false, false),
+                                                  (true, true, true, false), (true, true, false, true)] {
+            let header = LAAHeaderMotion(.thinking, surface: .work, visible: visible, active: active,
+                                         reduceMotion: reduce, lowPower: lowPower)
+            XCTAssertFalse(header.allowsClip)
+            XCTAssertFalse(header.leans)
+        }
+    }
+
+    func testPaneHeadingFollowsChildAndSuccessorThenRestoresTheParentOnPop() throws {
+        func session(_ id: String, _ phase: String) throws -> LAAWorkSession {
+            let data = Data("""
+            {"id":"\(id)","name":"\(id)","requestId":"fixture","workspaceId":"workspace","profile":"test",
+             "phase":"\(phase)","createdAt":"2026-12-20T00:00:00Z","updatedAt":"2026-12-20T00:00:00Z"}
+            """.utf8)
+            return try JSONDecoder().decode(LAAWorkSession.self, from: data)
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let drafts = LAAWorkDrafts.makeStore(fileURL: url)
+        let standalone = LAAWorkSessionDetail(id: "project", projects: [], workspaces: [], drafts: drafts)
+        XCTAssertEqual(standalone.heading(desktop: false), .stacked)
+        XCTAssertEqual(standalone.heading(desktop: true), .inline)
+        XCTAssertEqual(standalone.pushedSession("project-child").heading(desktop: true), .inline)
+
+        var pane = LAAWorkPaneHeadings()
+        let root = LAAWorkSessionDetail(id: "root", projects: [], workspaces: [], drafts: drafts) { entry, visible in
+            pane.update(entry, visible: visible)
+        }
+        let child = root.pushedSession("child")
+        let successor = child.pushedSession("successor")
+        @MainActor func publish(_ detail: LAAWorkSessionDetail, _ phase: String?, visible: Bool = true) throws {
+            XCTAssertEqual(detail.heading(desktop: true), .pane)
+            let record = try phase.map { try session(detail.id, $0) }
+            detail.onSession?(.init(depth: detail.paneDepth, id: detail.id, session: record, paused: false), visible)
+        }
+        try publish(root, "running")
+        try publish(child, nil)
+        try publish(root, "running") // A late parent refresh cannot reclaim the pane.
+        XCTAssertEqual(pane.top?.id, "child")
+        XCTAssertNil(pane.top?.session, "No parent avatar while a child is loading")
+        try publish(child, "idle")
+        try publish(root, "running", visible: false)
+        XCTAssertEqual(pane.top?.session?.phase, "idle")
+        try publish(successor, "running")
+        try publish(child, "idle", visible: false)
+        try publish(child, "idle") // Both may be on screen during interactive pop.
+        XCTAssertEqual(pane.top?.session?.id, "successor")
+        try publish(successor, nil, visible: false)
+        XCTAssertEqual(pane.top?.session?.id, "child")
+        try publish(root, "running")
+        try publish(child, nil, visible: false)
+        XCTAssertEqual(pane.top?.session?.id, "root")
+        XCTAssertEqual(pane.top?.session?.phase, "running")
+    }
+
+    func testWorkHeadingClearsTheStatusBarAndBothToolbarControls() throws {
+        let art = try XCTUnwrap(LAAStaffArtMetrics.metrics(for: LAAStaff.cto.rawValue))
+        for compact in [false, true] {
+            let size = compact ? LAAConversationHeaderLayout.compactMascotSize : LAAConversationHeaderLayout.mascotSize
+            let overlap = LAAWorkHeaderAvatar.topOverlap(compact: compact)
+            let lift = overlap - LAAConversationHeaderLayout.controlHeight
+            XCTAssertLessThan(lift, size * CGFloat(art.still.bottom - art.still.height))
+            XCTAssertGreaterThan(size - LAAConversationHeaderLayout.nameOverlap(compact: compact), overlap)
+        }
+        XCTAssertEqual(LAAConversationHeaderLayout.nameWidth(screenWidth: 440), 288)
+    }
+
     func testAllEightStatesResolveToThinkingAtRateOneWhenAllowed() {
         XCTAssertEqual(LAAStaffMotionState.allCases.count, 8)
         let baseline = resolve(.idle)

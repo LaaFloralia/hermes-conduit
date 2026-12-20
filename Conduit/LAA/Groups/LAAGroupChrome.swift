@@ -70,6 +70,7 @@ struct LAAGroupHeader: View {
     var activity: StaffAvatarActivity = .resting
     var motionState: LAAStaffMotionState? = nil
     var activeSpeaker: String? = nil
+    var working: LAAWorkingStatus? = nil
     var isObscured = false
     var compact = false
     /// The conversation's information page, a row in the member sheet.
@@ -77,7 +78,7 @@ struct LAAGroupHeader: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var groups = LAAGroupsStore.shared
     @ObservedObject private var dragState = LAAGroupHeaderDragState.shared
-    @Environment(\.laaClearGlassControls) private var clearGlass
+    @Environment(\.laaDesktop) private var desktop
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
@@ -187,8 +188,25 @@ struct LAAGroupHeader: View {
     private var nameOverlap: CGFloat {
         LAAConversationHeaderLayout.nameOverlap(compact: compact)
     }
-    private var sideSize: CGFloat { mascotSize * 0.56 }
-    private var peekOffset: CGFloat { mascotSize * 0.52 }
+    /// In its own row the side buttons, not toolbar proxies, are the hit
+    /// targets. Keep the small art but give each its own unscaled 44 pt slot.
+    struct Stage {
+        let size: CGFloat
+        let separate: Bool
+        var side: CGFloat { separate ? LAAConversationHeaderLayout.controlHeight : size * 0.56 }
+        var offset: CGFloat { separate ? (size + side) / 2 : size * 0.52 }
+        var width: CGFloat { separate ? size + 2 * side : size * 1.75 }
+    }
+    private var stage: Stage {
+        Stage(size: mascotSize, separate: LAAConversationHeaderLayout.separateRow(compact: compact, desktop: desktop))
+    }
+
+    private func sideArt(_ staff: LAAStaff) -> some View {
+        LAAStaffStill(staff: staff, size: mascotSize * 0.56)
+            .scaleEffect(0.75)
+            .frame(width: stage.side, height: stage.side)
+            .contentShape(Rectangle())
+    }
     private var current: String { groups.addressee(in: group) }
     private var currentStaff: LAAStaff { LAAStaff(profile: current) ?? group.mainStaff }
     private var currentName: String { LAAChatPerson.name(currentStaff.name) }
@@ -253,12 +271,12 @@ struct LAAGroupHeader: View {
             carouselStage
                 .zIndex(0)
 
-            Button { showEditor = true } label: { namePill }
-                .buttonStyle(.plain)
-                .zIndex(1)
-                .accessibilityLabel(Text(verbatim: accessibilityText.label))
-                .accessibilityValue(Text(verbatim: accessibilityText.value))
-                .accessibilityIdentifier("laa.group.header")
+            LAAConversationHeaderPill(working: working, obscured: showEditor || isObscured,
+                                      label: accessibilityText.label, value: accessibilityText.value,
+                                      identifier: "laa.group.header", action: { showEditor = true }) {
+                namePill
+            }
+            .zIndex(1)
         }
         .fixedSize(horizontal: false, vertical: true)
         .contentShape(Rectangle())
@@ -295,12 +313,11 @@ struct LAAGroupHeader: View {
         ZStack {
             if let prevProfile, let prevStaff = LAAStaff(profile: prevProfile) {
                 Button { selectHeaderProfile(prevProfile) } label: {
-                    LAAStaffStill(staff: prevStaff, size: sideSize)
+                    sideArt(prevStaff)
                 }
                 .buttonStyle(.plain)
                 .opacity(0.32)
-                .scaleEffect(0.75)
-                .offset(x: -peekOffset + dragOffset * 0.35)
+                .offset(x: -stage.offset + dragOffset * 0.35)
                 .zIndex(1)
                 .accessibilityLabel(Text(verbatim: "\(LAAChatPerson.name(prevStaff.name)) に切り替え"))
                 .accessibilityIdentifier("laa.group.header.prev")
@@ -308,12 +325,11 @@ struct LAAGroupHeader: View {
 
             if let nextProfile, let nextStaff = LAAStaff(profile: nextProfile) {
                 Button { selectHeaderProfile(nextProfile) } label: {
-                    LAAStaffStill(staff: nextStaff, size: sideSize)
+                    sideArt(nextStaff)
                 }
                 .buttonStyle(.plain)
                 .opacity(0.32)
-                .scaleEffect(0.75)
-                .offset(x: peekOffset + dragOffset * 0.35)
+                .offset(x: stage.offset + dragOffset * 0.35)
                 .zIndex(1)
                 .accessibilityLabel(Text(verbatim: "\(LAAChatPerson.name(nextStaff.name)) に切り替え"))
                 .accessibilityIdentifier("laa.group.header.next")
@@ -328,14 +344,10 @@ struct LAAGroupHeader: View {
             } label: {
                 // Single center slot without `.id(displayedProfile)` so switching
                 // among staff reuses the existing player/view.
-                StaffAvatarView(profile: displayedProfile,
-                                name: displayedStaff.name,
+                LAAHeaderAvatar(profile: displayedProfile, name: displayedStaff.name,
                                 fallbackURL: appState.profileAvatarURL(for: displayedProfile) ?? avatarURL,
-                                size: mascotSize,
-                                scrolling: showEditor || isObscured,
-                                activity: activity,
-                                motionState: resolvedMotionState,
-                                surface: .chat)
+                                size: mascotSize, motion: resolvedMotionState ?? activity.motionState,
+                                obscured: showEditor || isObscured)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -343,7 +355,7 @@ struct LAAGroupHeader: View {
             .zIndex(2)
             .accessibilityHidden(true)
         }
-        .frame(minWidth: mascotSize * 1.75, minHeight: mascotSize)
+        .frame(minWidth: stage.width, minHeight: mascotSize)
         .contentShape(Rectangle())
         // DEBUG UI-test fixture only: which view a touch on the stage reaches.
         .laaFixtureHitProbe()
@@ -403,8 +415,6 @@ struct LAAGroupHeader: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .modifier(LAAEmployeeHeaderGlass(clear: clearGlass))
-        .contentShape(RoundedRectangle(cornerRadius: clearGlass ? LAARadius.card : LAARadius.control, style: .continuous))
     }
 }
 
@@ -443,7 +453,7 @@ struct LAAGroupHeaderSwitchTargets: View {
     var body: some View {
         // Where the heading has its own row (Mac, accessibility text) the
         // stage is not under the bar.
-        if !laaDesktop, !dynamicTypeSize.isAccessibilitySize {
+        if !LAAConversationHeaderLayout.separateRow(compact: dynamicTypeSize.isAccessibilitySize, desktop: laaDesktop) {
             HStack(spacing: 0) {
                 target(offset: hasPrevious ? -1 : nil).frame(width: Metrics.sideTapWidth)
                 target(offset: group.isAllStaff ? 1 : nil).frame(width: Metrics.centerTapWidth)

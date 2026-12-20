@@ -19,6 +19,132 @@ final class LAAChatWorkingTests: XCTestCase {
                               hasGatewayID: gateway, sessionId: gateway ? "s1" : "", updatedAt: updated ?? start)
     }
 
+    // MARK: Production projection
+
+    @MainActor private final class CallControl: LAAEmployeeCallControlling {
+        var unavailableReason: String? { nil }
+        var onUpdate: ((LAAEmployeeCallSnapshot) -> Void)?
+        func start(_ context: LAAEmployeeCallContext) {
+            onUpdate?(.init(context: context, phase: .connected))
+        }
+        func setMuted(_ muted: Bool) {}
+        func setSpeaker(_ speaker: Bool) {}
+        func end() {}
+    }
+
+    private let dashboardID = UUID()
+
+    private func fixture() -> (AppState, LAAGroupsStore, LAAEmployeeCallCoordinator) {
+        let defaults = makeScratchDefaults("HeaderTurn")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let app = AppState(defaults: defaults, loadSavedConnection: false, clearSessionPresentationCache: {},
+                           sessionPresentationCache: SessionPresentationCache(defaults: defaults),
+                           offlineChatCache: OfflineChatCacheStore(directory: directory))
+        let groups = LAAGroupsStore(defaults: defaults)
+        let all = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff", members: ["laa-monet", "laa-cto"],
+                           main: LAAGroup.monet, context: "", sessionID: "s1")
+        let custom = LAAGroup(id: "custom", kind: .custom, name: "Design", members: all.members,
+                              main: "laa-cto", context: "", sessionID: "s2")
+        groups.adopt(.init(groups: [all, custom]), dashboardID: dashboardID)
+        app.setActiveProfileForTesting(LAAGroup.monet)
+        app.activeSessionId = all.sessionID
+        app.isConnected = true
+        groups.noteSpeaker("laa-cto", sessionID: all.sessionID)
+        groups.turnStarted(sessionID: all.sessionID, at: start)
+        return (app, groups, LAAEmployeeCallCoordinator(control: CallControl()))
+    }
+
+    func testProductionTurnSuppressesStaleActivityAcrossConnectionAndPresentationChanges() throws {
+        let (app, groups, calls) = fixture()
+        @MainActor func check(_ motion: LAAStaffMotionState, line: UInt = #line) {
+            let turn = LAAChatWorking.turn(in: app, groups: groups, headerCalls: calls)
+            XCTAssertNil(turn.header, line: line)
+            XCTAssertNil(turn.composer, line: line)
+            XCTAssertEqual(turn.motion, motion, line: line)
+        }
+        // Keep a live group speaker throughout: none of these should pass by
+        // accident simply because the platform's isBusy flag is false.
+        XCTAssertNotNil(LAAChatWorking.turn(in: app, groups: groups, headerCalls: calls).header)
+        app.isConnected = false
+        check(.idle)
+        app.isConnected = true
+        app.setTurnStateForTesting(.reconnecting)
+        check(.idle)
+        app.setTurnStateForTesting(.running)
+        defer { app.setTurnStateForTesting(.idle) }
+        app.laaRecordTurnFailure("Turn failed", sessionIDs: ["s1"])
+        XCTAssertNotNil(app.laaActiveTurnFailure)
+        check(.error)
+        app.laaClearTurnFailure()
+
+        let saved = ChatMessage(id: "q", role: .user, content: "Hello", timestamp: "1")
+        app.offlineChatCacheForTesting.record(dashboardID: dashboardID, profile: app.activeProfile, sessionID: "s1",
+                                              title: "Saved", messages: [saved], sessions: [])
+        app.presentOfflineChatIfAvailable(dashboardID: dashboardID)
+        XCTAssertTrue(app.showsOfflineChatCopy)
+        check(.idle)
+        app.dismissOfflineChatPresentation()
+        let workspace = WidgetWorkspaceID(dashboardID: dashboardID, profile: app.activeProfile)
+        app.widgetLaunchPendingLinkChanged(try XCTUnwrap(WidgetLaunchLink(action: .newChat, workspace: workspace, reference: nil)))
+        XCTAssertTrue(app.showsPendingNewChat)
+        check(.idle)
+        app.widgetLaunchPendingLinkChanged(nil)
+        XCTAssertNotNil(LAAChatWorking.turn(in: app, groups: groups, headerCalls: calls).header)
+    }
+
+    func testProductionTurnRoutesDirectAllStaffCustomAndActiveCall() throws {
+        let (app, groups, calls) = fixture()
+        @MainActor func turn() -> LAAChatTurn { LAAChatWorking.turn(in: app, groups: groups, headerCalls: calls) }
+        XCTAssertEqual(turn().speaker, "laa-cto")
+        XCTAssertNotNil(turn().header)
+        XCTAssertNil(turn().composer)
+        app.setTurnStateForTesting(.running)
+        defer { app.setTurnStateForTesting(.idle) }
+        app.activeSessionId = "s2"
+        XCTAssertNil(turn().speaker)
+        XCTAssertNil(turn().header)
+        XCTAssertNotNil(turn().composer)
+        app.activeSessionId = "direct"
+        app.setActiveProfileForTesting("laa-cto")
+        XCTAssertNil(turn().speaker)
+        XCTAssertNotNil(turn().header)
+        XCTAssertNil(turn().composer)
+        calls.start(profile: app.conversationIdentityProfile, name: "Ada", conversationID: app.activeSessionId)
+        let snapshot = try XCTUnwrap(calls.snapshot)
+        XCTAssertEqual(snapshot.phase, .connected)
+        XCTAssertNil(turn().header)
+        XCTAssertNotNil(turn().composer)
+        calls.receive(.init(context: snapshot.context, phase: .ended))
+        XCTAssertNotNil(turn().header)
+    }
+
+    func testAutonomousGroupClockAndSettledAgentCutoffNeverRewindWhenBusyArrives() {
+        let (app, groups, calls) = fixture()
+        @MainActor func turn() -> LAAChatTurn { LAAChatWorking.turn(in: app, groups: groups, headerCalls: calls) }
+        func question(at date: Date) -> ChatMessage {
+            ChatMessage(id: "q", role: .user, content: "Hello", timestamp: String(date.timeIntervalSince1970))
+        }
+        let old = start.addingTimeInterval(-600)
+        app.messages = [question(at: old)]
+        XCTAssertEqual(ChatView.turnStart(in: app.messages), old)
+        XCTAssertEqual(turn().header?.startedAt, start)
+        app.setTurnStateForTesting(.running)
+        XCTAssertEqual(turn().header?.startedAt, start)
+        defer { app.setTurnStateForTesting(.idle) }
+        for child in [agent("old", .completed, updated: old.addingTimeInterval(10)),
+                      agent("new", .completed, updated: start.addingTimeInterval(10))] {
+            app.laaApplyStreamEventForTesting(.delegateAgent(sessionId: "s1", activity: child))
+        }
+        XCTAssertEqual(app.delegateAgents.count, 2)
+        XCTAssertEqual(turn().composer?.startedAt, start)
+        XCTAssertEqual(turn().composer?.children.map(\.id), ["new"])
+        let newer = start.addingTimeInterval(20)
+        app.messages = [question(at: newer)]
+        XCTAssertEqual(turn().header?.startedAt, newer)
+        XCTAssertNil(turn().composer)
+    }
+
     // MARK: States
 
     func testStatusFollowsTheTurn() {
@@ -27,6 +153,57 @@ final class LAAChatWorkingTests: XCTestCase {
         XCTAssertEqual(running?.word, "Thinking")
         XCTAssertEqual(running?.startedAt, start, "The timer runs from the turn's stable start")
         XCTAssertEqual(LAAChatWorking.status(isBusy: true, startedAt: start, toolRunning: true, agents: [])?.word, "Working")
+    }
+
+    func testChatAndAllStaffHaveOneReadoutAndNoPhantomComposerRoom() {
+        for speaker: String? in [nil, "laa-cto"] {
+            let idle = LAAChatTurn(status: nil, speaker: speaker, motion: .idle, hasHeader: true)
+            XCTAssertNil(idle.header)
+            XCTAssertNil(idle.composer)
+            let status = LAAWorkingStatus(word: "Thinking", startedAt: start)
+            let waiting = LAAChatTurn(status: status, speaker: speaker, motion: .thinking, hasHeader: true)
+            XCTAssertEqual(waiting.header, status)
+            XCTAssertEqual(waiting.speaker, speaker)
+            XCTAssertNil(waiting.composer)
+            XCTAssertEqual(waiting.bottomRoom(typeSize: .accessibility5), 1)
+            XCTAssertEqual(LAAWorkingControlMetrics.floatingRowHeight(children: 0, showsPill: waiting.composer != nil,
+                                                                     showsJump: true), LAAWorkingControlMetrics.hitHeight)
+            for (tool, expected) in [("terminal", "Running a command"), ("web_search", "Searching the web"),
+                                     ("unknown_tool", "Using a tool")] {
+                let active = LAAChatTurn(status: status, speaker: speaker, motion: LAAChatWorking.classifyTool(tool),
+                                         hasHeader: true, toolName: tool)
+                XCTAssertEqual(active.header?.word, expected)
+                XCTAssertEqual(active.header?.startedAt, start, "Tool changes don't restart the turn")
+                XCTAssertNil(active.composer)
+            }
+            for fallback in [LAAChatTurn(status: status, motion: .thinking, hasHeader: false),
+                             LAAChatTurn(status: status, motion: .thinking, hasHeader: true, onCall: true)] {
+                XCTAssertNil(fallback.header)
+                XCTAssertEqual(fallback.composer, status)
+                XCTAssertEqual(fallback.bottomRoom(typeSize: .large), LAAWorkingControlMetrics.coverage(children: 0))
+            }
+        }
+    }
+
+    func testDelegatesKeepOneClockAndTheirOpenTargetsWithoutASecondWord() throws {
+        let agents = [agent("a", .running), agent("b", .queued), agent("c", .running), agent("d", .running)]
+        for count in [1, 4] {
+            let status = try XCTUnwrap(LAAChatWorking.status(isBusy: true, startedAt: start, toolRunning: false,
+                                                             agents: Array(agents.prefix(count))))
+            let turn = LAAChatTurn(status: status, speaker: "laa-cto", motion: .researching,
+                                   hasHeader: true, toolName: "read_file")
+            XCTAssertEqual(turn.header?.word, "Working with files")
+            XCTAssertNil(turn.header?.startedAt)
+            let controls = try XCTUnwrap(turn.composer)
+            XCTAssertTrue(controls.agentsOnly)
+            XCTAssertEqual(controls.startedAt, start)
+            XCTAssertEqual(controls.children, status.children)
+            XCTAssertTrue(controls.children.allSatisfy(\.resolvable))
+            XCTAssertEqual(turn.bottomRoom(typeSize: .accessibility3),
+                           LAAWorkingControlMetrics.coverage(children: count, typeSize: .accessibility3))
+            let delegated = LAAChatTurn(status: status, motion: .tool, hasHeader: true)
+            XCTAssertEqual(delegated.header?.word, "Working with subagents")
+        }
     }
 
     func testChildrenOfTheTurn() {
