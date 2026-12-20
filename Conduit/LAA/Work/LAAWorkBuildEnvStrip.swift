@@ -129,6 +129,7 @@ struct LAAWorkBuildEnvStrip: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(Text(verbatim: item.accessibilityLabel))
         .accessibilityValue(Text(verbatim: item.accessibilityValue))
         .accessibilityHint(Text(verbatim: "ビルド環境の詳細を表示"))
