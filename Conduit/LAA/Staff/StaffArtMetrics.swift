@@ -59,24 +59,24 @@ struct LAAStaffArtMetrics: Equatable, Sendable {
             thinking: LAAStaffArtBox(height: 0.705078, centerX: 0.500000, bottom: 0.869141)
         ),
         "cmo": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.597656, centerX: 0.499023, bottom: 0.785156),
-            thinking: LAAStaffArtBox(height: 0.600586, centerX: 0.500000, bottom: 0.773438)
+            still: LAAStaffArtBox(height: 0.730469, centerX: 0.500000, bottom: 0.890625),
+            thinking: LAAStaffArtBox(height: 0.631836, centerX: 0.479004, bottom: 0.830078)
         ),
         "cfo": LAAStaffArtMetrics(
             still: LAAStaffArtBox(height: 0.683594, centerX: 0.499023, bottom: 0.841797),
             thinking: LAAStaffArtBox(height: 0.681641, centerX: 0.500000, bottom: 0.831055)
         ),
         "cpo": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.777344, centerX: 0.500000, bottom: 0.839844),
-            thinking: LAAStaffArtBox(height: 0.779297, centerX: 0.500977, bottom: 0.824219)
+            still: LAAStaffArtBox(height: 0.882813, centerX: 0.500000, bottom: 0.941406),
+            thinking: LAAStaffArtBox(height: 0.719726, centerX: 0.491211, bottom: 0.884766)
         ),
         "cto": LAAStaffArtMetrics(
             still: LAAStaffArtBox(height: 0.705078, centerX: 0.500000, bottom: 0.869141),
             thinking: LAAStaffArtBox(height: 0.707031, centerX: 0.499023, bottom: 0.873047)
         ),
         "clo": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.697266, centerX: 0.500000, bottom: 0.863281),
-            thinking: LAAStaffArtBox(height: 0.700196, centerX: 0.500977, bottom: 0.849609)
+            still: LAAStaffArtBox(height: 0.882813, centerX: 0.500000, bottom: 0.941406),
+            thinking: LAAStaffArtBox(height: 0.662109, centerX: 0.499023, bottom: 0.851563)
         ),
         "cso": LAAStaffArtMetrics(
             still: LAAStaffArtBox(height: 0.734375, centerX: 0.500000, bottom: 0.882813),
@@ -95,8 +95,8 @@ struct LAAStaffArtMetrics: Equatable, Sendable {
             thinking: LAAStaffArtBox(height: 0.706055, centerX: 0.500489, bottom: 0.859375)
         ),
         "argus": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.773438, centerX: 0.500000, bottom: 0.898438),
-            thinking: LAAStaffArtBox(height: 0.787109, centerX: 0.500977, bottom: 0.898438)
+            still: LAAStaffArtBox(height: 0.789063, centerX: 0.500000, bottom: 0.894531),
+            thinking: LAAStaffArtBox(height: 0.638672, centerX: 0.491211, bottom: 0.847656)
         ),
         "cro": LAAStaffArtMetrics(
             still: LAAStaffArtBox(height: 0.806641, centerX: 0.500977, bottom: 0.917969),
