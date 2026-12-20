@@ -24,8 +24,19 @@ struct LAATodayDesktopView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Environment(\.laaMacModalPresented) private var modalPresented
     @State private var scrollTargetID: String?
+    @State private var detailModalEventID: String?
+    @State private var focusController = ScheduleFocusController()
     @FocusState private var listFocused: Bool
+
+    private var effectiveModalPresented: Bool {
+        Self.effectiveModalPresented(
+            parentModal: modalPresented,
+            detailModalEventID: detailModalEventID,
+            selectedEventID: selectedEvent?.id
+        )
+    }
 
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
@@ -102,6 +113,21 @@ struct LAATodayDesktopView: View {
         }
         .background(LAAColor.background)
         .accessibilityIdentifier("laa.today.desktop")
+        .onChange(of: section) { _, next in
+            if next == .schedule {
+                focusController.requestClaim()
+                updateListFocus()
+            } else {
+                focusController.cancel()
+            }
+        }
+        .onChange(of: calendar.mode) { _, _ in
+            focusController.requestClaim()
+            updateListFocus()
+        }
+        .onDisappear {
+            focusController.cancel()
+        }
     }
 
     /// Computes primary timeline column width on Mac so 3 columns (>= 150 Mac pt each) fit cleanly
@@ -112,6 +138,156 @@ struct LAATodayDesktopView: View {
         let idealTimeline: CGFloat = 648 * scale
         let desired = min(idealTimeline, max(420 * scale, (available * 0.62).rounded(.down)))
         return min(desired, max(340 * scale, available - minDetail))
+    }
+
+    /// Menu bar commands for Plan › Schedule on Mac: an open editor sheet, an
+    /// in-flight load, or a read-only/unpaired payload must not leave ⌘⇧N or
+    /// ⌘R acting behind it.
+    nonisolated static func macCommands(
+        paired: Bool,
+        canCreate: Bool,
+        loading: Bool,
+        modalPresented: Bool = false,
+        create: @escaping () -> Void,
+        reload: @escaping () -> Void
+    ) -> LAAMacSectionCommands {
+        LAAMacSectionCommands(
+            newTitle: LAACopy.Today.addEvent,
+            newShortcut: "n",
+            newModifiers: [.command, .shift],
+            canCreate: paired && canCreate && !loading && !modalPresented,
+            create: create,
+            canReload: paired && !loading && !modalPresented,
+            reload: reload
+        )
+    }
+
+    /// Cancellable, generation-guarded state machine for Plan › Schedule Mac
+    /// list focus. Claims focus once when the initial/cached payload finishes
+    /// loading, restores it after a modal closes, and ignores steady-state
+    /// background refreshes so keyboard focus is never stolen mid-interaction.
+    struct ScheduleFocusState: Equatable {
+        private(set) var generation: UInt64 = 0
+        private(set) var needsFocusClaim = true
+        private(set) var wasModalPresented = false
+
+        mutating func transition(loaded: Bool, loading: Bool, modalPresented: Bool) -> UInt64? {
+            generation &+= 1
+            if !loaded {
+                needsFocusClaim = true
+                return nil
+            }
+            if modalPresented {
+                wasModalPresented = true
+                return nil
+            }
+            if loading {
+                return nil
+            }
+            if needsFocusClaim || wasModalPresented {
+                return generation
+            }
+            return nil
+        }
+
+        mutating func applyQueuedClaim(token: UInt64, loaded: Bool, loading: Bool, modalPresented: Bool) -> Bool {
+            guard token == generation, loaded, !loading, !modalPresented else { return false }
+            needsFocusClaim = false
+            wasModalPresented = false
+            return true
+        }
+
+        mutating func requestClaim() {
+            generation &+= 1
+            needsFocusClaim = true
+        }
+
+        mutating func cancel() {
+            generation &+= 1
+        }
+    }
+
+    @MainActor
+    final class ScheduleFocusController {
+        private(set) var state = ScheduleFocusState()
+        private var claimTask: Task<Void, Never>?
+        private var latestLoaded = false
+        private var latestLoading = false
+        private var latestModal = false
+
+        @discardableResult
+        func update(
+            loaded: Bool,
+            loading: Bool,
+            modalPresented: Bool,
+            onClear: () -> Void,
+            onClaim: @escaping @MainActor () -> Void
+        ) -> Task<Void, Never>? {
+            claimTask?.cancel()
+            claimTask = nil
+            latestLoaded = loaded
+            latestLoading = loading
+            latestModal = modalPresented
+            guard let token = state.transition(loaded: loaded, loading: loading, modalPresented: modalPresented) else {
+                if !loaded { onClear() }
+                return nil
+            }
+            let task = Task { @MainActor [weak self] in
+                await Task.yield()
+                guard let self, !Task.isCancelled else { return }
+                guard self.state.applyQueuedClaim(
+                    token: token,
+                    loaded: self.latestLoaded,
+                    loading: self.latestLoading,
+                    modalPresented: self.latestModal
+                ) else { return }
+                onClaim()
+            }
+            claimTask = task
+            return task
+        }
+
+        func requestClaim() {
+            claimTask?.cancel()
+            claimTask = nil
+            state.requestClaim()
+        }
+
+        func cancel() {
+            claimTask?.cancel()
+            claimTask = nil
+            state.cancel()
+        }
+    }
+
+    nonisolated static func effectiveModalPresented(
+        parentModal: Bool,
+        detailModalEventID: String?,
+        selectedEventID: String?
+    ) -> Bool {
+        parentModal || (detailModalEventID != nil && detailModalEventID == selectedEventID)
+    }
+
+    nonisolated static func setDetailModal(
+        current: String?,
+        eventID: String,
+        presented: Bool
+    ) -> String? {
+        presented ? eventID : (current == eventID ? nil : current)
+    }
+
+    nonisolated static func focusStateKey(loaded: Bool, loading: Bool, modalPresented: Bool) -> String {
+        "\(loaded)|\(loading)|\(modalPresented)"
+    }
+
+    private func updateListFocus() {
+        focusController.update(
+            loaded: calendar.loaded,
+            loading: calendar.isLoading,
+            modalPresented: effectiveModalPresented,
+            onClear: { listFocused = false },
+            onClaim: { listFocused = true }
+        )
     }
 
     private var scheduleDaySplit: some View {
@@ -167,18 +343,22 @@ struct LAATodayDesktopView: View {
                 .focusable()
                 .focusEffectDisabled()
                 .focused($listFocused)
-                .onAppear { listFocused = true }
+                .onAppear {
+                    focusController.requestClaim()
+                    updateListFocus()
+                }
+                .onChange(of: Self.focusStateKey(loaded: calendar.loaded, loading: calendar.isLoading, modalPresented: effectiveModalPresented), initial: true) { _, _ in updateListFocus() }
                 .onKeyPress(.upArrow) { move(-1); return .handled }
                 .onKeyPress(.downArrow) { move(1); return .handled }
-                .laaMacSectionCommands(LAAMacSectionCommands(
-                    newTitle: LAACopy.Today.addEvent,
-                    newShortcut: "n",
-                    newModifiers: [.command, .shift],
+                .laaMacSectionCommands(Self.macCommands(
+                    paired: bridge.status == .paired,
                     canCreate: calendar.calendars.contains(where: \.writable),
+                    loading: calendar.isLoading,
+                    modalPresented: effectiveModalPresented,
                     create: { showNewEvent = true },
-                    canReload: true,
                     reload: { Task { await calendar.refresh(bridge: bridge, forceCalendars: true, forceEvents: true) } }
                 ))
+                .environment(\.laaMacModalPresented, effectiveModalPresented)
 
                 Rectangle()
                     .fill(LAAColor.separator)
@@ -187,9 +367,13 @@ struct LAATodayDesktopView: View {
 
                 Group {
                     if let selectedEvent {
+                        let eventID = selectedEvent.id
                         LAACalendarDetail(event: selectedEvent, calendars: calendar.calendars, changed: {
                             Task { await calendar.refresh(bridge: bridge, forceEvents: true) }
-                        }, onClose: { selectedEventID = nil })
+                        }, onClose: { selectedEventID = nil }, onModalChange: { presented in
+                            detailModalEventID = Self.setDetailModal(current: detailModalEventID, eventID: eventID, presented: presented)
+                        })
+                        .id(eventID)
                     } else {
                         LAAMacEmptyDetail(symbol: "calendar", title: LAACopy.macNoEventTitle)
                             .background(LAAColor.background)
@@ -326,21 +510,25 @@ struct LAATodayDesktopView: View {
             .focusable()
             .focusEffectDisabled()
             .focused($listFocused)
-            .onAppear { listFocused = true }
+            .onAppear {
+                focusController.requestClaim()
+                updateListFocus()
+            }
+            .onChange(of: Self.focusStateKey(loaded: calendar.loaded, loading: calendar.isLoading, modalPresented: effectiveModalPresented), initial: true) { _, _ in updateListFocus() }
             .onKeyPress(.upArrow) { move(-1); return .handled }
             .onKeyPress(.downArrow) { move(1); return .handled }
             // An event is not the window's one new thing — ⇧⌘N keeps ⌘N free
             // for the menu's per-section new item, and ⌘R reloads from the
             // menu like every other section.
-            .laaMacSectionCommands(LAAMacSectionCommands(
-                newTitle: LAACopy.Today.addEvent,
-                newShortcut: "n",
-                newModifiers: [.command, .shift],
+            .laaMacSectionCommands(Self.macCommands(
+                paired: bridge.status == .paired,
                 canCreate: calendar.calendars.contains(where: \.writable),
+                loading: calendar.isLoading,
+                modalPresented: effectiveModalPresented,
                 create: { showNewEvent = true },
-                canReload: true,
                 reload: { Task { await calendar.refresh(bridge: bridge, forceCalendars: true, forceEvents: true) } }
             ))
+            .environment(\.laaMacModalPresented, effectiveModalPresented)
         } detail: {
             detail
         }
@@ -447,9 +635,13 @@ struct LAATodayDesktopView: View {
 
     @ViewBuilder private var detail: some View {
         if let selectedEvent {
+            let eventID = selectedEvent.id
             LAACalendarDetail(event: selectedEvent, calendars: calendar.calendars, changed: {
                 Task { await calendar.refresh(bridge: bridge, forceEvents: true) }
-            }, onClose: { selectedEventID = nil })
+            }, onClose: { selectedEventID = nil }, onModalChange: { presented in
+                detailModalEventID = Self.setDetailModal(current: detailModalEventID, eventID: eventID, presented: presented)
+            })
+            .id(eventID)
         } else {
             switch calendar.mode {
             case .day:
