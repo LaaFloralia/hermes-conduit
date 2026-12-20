@@ -1121,6 +1121,23 @@ test('DRIVE_VIDEO_RE ignores technical/non-video hortensia://drive URI reference
     });
     assert.equal(accepted.ok, true, `video delivery with valid proof must pass: ${text}`);
   }
+
+  // Exact req_0376b7591386 self-referential meta-spec (follow-up sentence uses 証明必須を維持 / 回帰試験)
+  // must not self-deadlock on drive_video, while mixed delivery imperatives remain enforced.
+  const reqSelfMeta = {
+    title: 'Surface Truth｜技術文中のDrive URIを動画納品と誤判定しない',
+    details: 'hermes-conduitのsurface-truth.mjsで、memory_hygiene.pyのhortensia://drive URI処理試験がdrive_videoに分類される事象を修正。技術参照のみのケースは動画証明不要、実際の紹介動画のDrive納品は証明必須を維持し、両経路を回帰試験する。修正後にreq_9f9b90483195の受入を再検証する。',
+  };
+  assert.deepEqual(extractRequestedSurfaces([reqSelfMeta.title, reqSelfMeta.details]), []);
+  assert.equal(evaluateSurfaceTruth({
+    requirement: reqSelfMeta,
+    evidenceTexts: ['master pushed; 124/124 pass; smoke:stability 8/8 PASS'],
+  }).ok, true);
+
+  const mixedMetaWithDelivery = extractRequestedSurfaces([
+    'surface-truth.mjsの誤判定を修正する。証明必須を維持し、実際の紹介動画をDriveへ納品する。',
+  ]);
+  assert.ok(mixedMetaWithDelivery.some((s) => s.surface === 'drive_video'), `mixed delivery imperative must keep drive_video: ${JSON.stringify(mixedMetaWithDelivery)}`);
 });
 
 test('MAC_APP_RE ignores bare Mac mini execution-host/non-app references while enforcing real Mac app delivery requirements', () => {
