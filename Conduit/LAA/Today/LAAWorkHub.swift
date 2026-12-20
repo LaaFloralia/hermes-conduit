@@ -149,6 +149,7 @@ struct LAAWorkHub: View {
     private func select(_ value: Section) {
         guard value != section else { return }
         if !laaDesktop && section == .projects { linkRequest.dismissPhoneProjectLink() }
+        if !laaDesktop && section == .sessions { linkRequest.dismissPhoneSessionLink() }
         searchFocused = false
         search = ""
         section = value
@@ -321,8 +322,11 @@ struct LAAWorkHub: View {
             LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Project"), identifier: "work.projects.new") { createID += 1 }
                 .disabled(bridge.status != .paired)
         } else if section == .sessions {
-            LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Session"), identifier: "work.sessions.new") { createID += 1 }
-                .disabled(bridge.status != .paired)
+            LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Session"), identifier: "work.sessions.new") {
+                linkRequest.dismissPhoneSessionLink()
+                createID += 1
+            }
+            .disabled(bridge.status != .paired)
         }
     }
 

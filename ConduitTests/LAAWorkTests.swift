@@ -371,6 +371,43 @@ final class LAAWorkTests: XCTestCase {
         }
     }
 
+    func testPhoneSessionManualChoiceSupersedesDelegateLookupUntilNextTap() async throws {
+        let route = LAAWorkLinkRequest()
+        let url = try XCTUnwrap(URL(string: "hortensia://work/sessions/slow-agent"))
+        for outcome in ["success", "missing", "failure"] {
+            XCTAssertTrue(route.open(url))
+            XCTAssertNotNil(route.claim("work.hub"))
+            let result = await route.resolvePhoneSessionLink(generation: route.generation) { _ in
+                route.dismissPhoneSessionLink()
+                if outcome == "failure" { throw URLError(.timedOut) }
+                return outcome == "missing" ? nil : "obsolete"
+            }
+            XCTAssertEqual(result, .ignored, outcome)
+            let replay = await route.resolvePhoneSessionLink(generation: route.generation) { _ in
+                XCTFail("Back must not retry a manually superseded link")
+                return nil
+            }
+            XCTAssertEqual(replay, .ignored)
+        }
+        XCTAssertTrue(route.open(url))
+        let fresh = await route.resolvePhoneSessionLink(generation: route.generation) { _ in "fresh" }
+        XCTAssertEqual(fresh, .open("fresh"))
+    }
+
+    func testPhoneSessionManualChoiceDoesNotConsumeAnotherWidgetTapOrConsumer() throws {
+        let route = LAAWorkLinkRequest()
+        let url = try XCTUnwrap(URL(string: "laa://work/sessions"))
+        XCTAssertTrue(route.open(url))
+        let original = route.generation
+        route.dismissPhoneSessionLink()
+        XCTAssertFalse(route.claimPhoneSessionsList(generation: original))
+        XCTAssertEqual(route.claim("work.hub"), url)
+        XCTAssertTrue(route.open(url))
+        XCTAssertFalse(route.claimPhoneSessionsList(generation: original))
+        XCTAssertTrue(route.claimPhoneSessionsList(generation: route.generation))
+        XCTAssertFalse(route.claimPhoneSessionsList(generation: route.generation))
+    }
+
     func testPhoneSessionLinkRejectsStaleDelegateResultsAndResumesCancellation() async throws {
         let route = LAAWorkLinkRequest()
         let url = try XCTUnwrap(URL(string: "laa://work/sessions/agent-from-paseo"))

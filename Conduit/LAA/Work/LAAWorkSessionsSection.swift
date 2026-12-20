@@ -211,9 +211,16 @@ struct LAAWorkSessionsSection: View {
                         Text(verbatim: project.name).laaTextStyle(.section)
                             .foregroundStyle(LAAColor.text).frame(minHeight: 32, alignment: .bottom)
                             .contextMenu {
-                                Button(String("Open")) { projectHome = project }
-                                Button(String("Edit")) { editingProject = project }
+                                Button(String("Open")) {
+                                    linkRequest.dismissPhoneSessionLink()
+                                    projectHome = project
+                                }
+                                Button(String("Edit")) {
+                                    linkRequest.dismissPhoneSessionLink()
+                                    editingProject = project
+                                }
                                 Button(String("Archive")) {
+                                    linkRequest.dismissPhoneSessionLink()
                                     archivePrompt = .project(project) { Task { await archiveProject(project) } }
                                 }
                             }
@@ -268,6 +275,7 @@ struct LAAWorkSessionsSection: View {
                 refreshToken: refreshID &+ dotsRefreshID,
                 showTopRule: true
             ) { sessionID in
+                linkRequest.dismissPhoneSessionLink()
                 linkedSessionID = sessionID
             }
             Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
@@ -279,17 +287,20 @@ struct LAAWorkSessionsSection: View {
         // choice, the same control the Tasks list starts with.
         LAAWorkListPicker(title: viewTitle, identifier: "work.sessions.menu", compact: true) {
             LAAWorkPickerItem(title: LAACopy.WorkTab.newest, selected: !projectOrder && !showArchived) {
+                linkRequest.dismissPhoneSessionLink()
                 projectOrder = false
                 if showArchived { showArchived = false }
             }
             LAAWorkPickerItem(title: LAACopy.WorkTab.byProject, selected: projectOrder && !showArchived,
                               identifier: "work.sessions.byProject") {
+                linkRequest.dismissPhoneSessionLink()
                 projectOrder = true
                 if showArchived { showArchived = false }
             }
             Divider()
             LAAWorkPickerItem(title: LAACopy.WorkTab.archivedMenuLabel(archivedTotalCount), selected: showArchived,
                               identifier: "work.sessions.archiveToggle") {
+                linkRequest.dismissPhoneSessionLink()
                 showArchived.toggle()
             }
         }
@@ -403,7 +414,10 @@ struct LAAWorkSessionsSection: View {
                                         trailing: .init(title: session.isFavorite ? LAACopy.WorkTab.unpin : LAACopy.WorkTab.pin,
                                                         systemImage: session.isFavorite ? "pin.slash" : "pin",
                                                         tint: LAAColor.link) { Task { await update(session, favorite: !session.isFavorite) } },
-                                        onOpen: { opened = session }) {
+                                        onOpen: {
+                                            linkRequest.dismissPhoneSessionLink()
+                                            opened = session
+                                        }) {
                             LAAWorkSessionRow(session: session,
                                               projectName: session.projectId.flatMap { projectNamesByID[$0] },
                                               options: options,
@@ -461,8 +475,7 @@ struct LAAWorkSessionsSection: View {
     @MainActor private func openLinkedSession(generation: UInt64) async {
         if linkRequest.sessionsListLink {
             // Pop an existing detail only for this tap, never on a later tab restore.
-            guard !Task.isCancelled, generation == linkRequest.generation,
-                  linkRequest.claim("work.phone.sessions") != nil else { return }
+            guard linkRequest.claimPhoneSessionsList(generation: generation) else { return }
             opened = nil
             linkedSessionID = nil
             projectHome = nil
@@ -616,6 +629,7 @@ struct LAAWorkSessionsSection: View {
     private func toggleArchive(_ session: LAAWorkSession) {
         if session.isArchived { Task { await update(session, archived: false) }; return }
         let pinnedInTree = LAAWorkArchivePrompt.hasPinnedInTree(session, in: sessions)
+        linkRequest.dismissPhoneSessionLink()
         archivePrompt = .session(session, pinnedInTree: pinnedInTree) {
             Task { await update(session, archived: true, unpinForArchive: pinnedInTree ? true : nil) }
         }
