@@ -1071,6 +1071,58 @@ test('Surface extraction ignores reference-only PR video mentions but still requ
   assert.ok(deliverable.some((s) => s.surface === 'drive_video'));
 });
 
+test('DRIVE_VIDEO_RE ignores technical/non-video hortensia://drive URI references while enforcing genuine video deliveries (req_0376b7591386, req_9f9b90483195)', () => {
+  // Exact production false positive from req_9f9b90483195 (memory_hygiene.py URI handling & near_duplicate guard).
+  const reqMemoryHygiene = {
+    title: 'memory_hygiene.py｜hortensia://リンク誤検知（missing_link）と別作品定型文のnear_duplicate誤検知修正',
+    details: 'laa-console integrity selfAudit P2（memory-hygiene 6件：Brain/Memory/decisions-tools.md:119,121,122 の missing_link×3 および near_duplicate×3）の未担当残件引継ぎ。\n1) missing_link誤検知（3件）：decisions-tools.md:119,121,122 のリンクはいずれも hq/AGENTS.md 所定の有効な hortensia://drive?account=ultra&id=...&kind=file URI だが、hq/harness/memory_hygiene.py:_target_exists()（133行目）が http:// / https:// / mailto: / # のみスキップしており、dev/inventory/collector/integrity.ts と違ってカスタムURIスキームをローカル欠損ファイル扱いしている。\n2) near_duplicate誤検知（3組）：119行目（J67『Astrantia Launch』30秒）・121行目（J18『LAA Brand Film』28秒）・122行目（J17『The Escape Artist』24秒）は3作品それぞれの別決定・別Drive ID。\n3) hq/harness/test_memory_hygiene.py に回帰テストを追加し通過させ、laa-harness-audit 再実行後に上記6件のP2警告が解消されること。',
+  };
+  assert.deepEqual(extractRequestedSurfaces([reqMemoryHygiene.title, reqMemoryHygiene.details]), []);
+  const hygieneEval = evaluateSurfaceTruth({
+    requirement: reqMemoryHygiene,
+    evidenceTexts: ['hq master 56e0c068; test_memory_hygiene 7/7 PASS; test_harness_audit 2/2 PASS; laa-harness-audit --probe memory_hygiene --no-write --json -> ok:true, totalProposals:0'],
+  });
+  assert.equal(hygieneEval.ok, true);
+  assert.deepEqual(hygieneEval.required, []);
+
+  // Other technical/spec/non-video hortensia://drive URI references do not require video proof.
+  const nonVideoCases = [
+    'HortensiaのChat・All Staffでhortensia://drive直リンクがリンク化されない不具合の修正',
+    'Verify memory_hygiene.py accepts hortensia://drive?account=ultra&id=abc123456&kind=file URIs in unit tests.',
+    '仕様書 hortensia://drive?account=workspace&id=abc123456&kind=file の整合性を確認する。',
+    'Check Drive folder link hortensia://drive?account=workspace&id=folder1234&kind=folder parser rules.',
+  ];
+  for (const text of nonVideoCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(!surfaces.some((s) => s.surface === 'drive_video'), `unexpected drive_video for: ${text} -> ${JSON.stringify(surfaces)}`);
+  }
+
+  // Genuine intro/promo/brand video deliveries (JP & EN, with or without hortensia://drive) still require drive_video proof.
+  const genuineVideoCases = [
+    'LAA紹介動画を制作してDriveへ納品し、再生確認する。',
+    'ブランドPR動画を hortensia://drive?account=ultra&id=abc123456&kind=file へ格納して提出する。',
+    '動画を hortensia://drive?account=workspace&id=abc123456&kind=file にアップロードして確認する。',
+    'Produce the intro video and deliver it to Google Drive.',
+    'Upload the promo video to hortensia://drive?account=ultra&id=abc123456&kind=file and verify playback.',
+    'Export the video to MP4 and upload to Drive.',
+  ];
+  for (const text of genuineVideoCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(surfaces.some((s) => s.surface === 'drive_video'), `missing drive_video for: ${text} -> ${JSON.stringify(surfaces)}`);
+    const rejected = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['unit test PASS and commit pushed to master'],
+    });
+    assert.equal(rejected.ok, false, `video delivery without proof must fail: ${text}`);
+    assert.equal(rejected.failures[0]?.code, 'surface_truth_video_unverified');
+    const accepted = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['実動画再生確認済・Drive納品リンク hortensia://drive?account=ultra&id=1cr1z44jWQ54OrTM5M5v0PMZ2LkIaYcWl&kind=file'],
+    });
+    assert.equal(accepted.ok, true, `video delivery with valid proof must pass: ${text}`);
+  }
+});
+
 test('MAC_APP_RE ignores bare Mac mini execution-host/non-app references while enforcing real Mac app delivery requirements', () => {
   // Exact production false positive from Session 01a2741b (req_4e9eae2bedf6) + other non-app Mac mini / Catalyst / web-.app texts.
   const nonAppCases = [
