@@ -262,7 +262,7 @@ test('business-ledger & figures: trade account rejected, realized != estimate pr
 test('business-actions: safe allowed, blocked workstream refused, gated creates 1 decision with mapped prefix and resolves', async (t) => {
   const { service, decisions, decStore, setClock } = makeFixture(t);
   const owner = { kind: 'owner', deviceId: 'dev_1', deviceName: 'iPhone' };
-  const agent = { kind: 'agent', sessionId: 'ses_1', name: 'Monet' };
+  const agent = { kind: 'agent', sessionId: 'agent-monet', name: 'Monet' };
 
   const ws = (await service.createWorkstream({
     body: { name: 'SNS動画運用', vertical: 'sns_video', stage: 'pre_launch' },
@@ -307,6 +307,14 @@ test('business-actions: safe allowed, blocked workstream refused, gated creates 
     actor: owner,
   });
 
+  // Unresolvable Bridge session ID (`ses_*`) is rejected without creating a decision or action
+  assert.throws(() => service.requestAction({
+    workstreamId: ws.id,
+    body: { actionType: 'sns_post', title: 'Xへ新作動画投稿', summary: '未解決のses_*IDを拒否します。', target: { kind: 'x', label: '@laa' } },
+    actor: { kind: 'agent', sessionId: 'ses_1', name: 'Monet' },
+  }), (err) => err.status === 400 && err.code === 'decision_invalid');
+  assert.equal(decStore.all().length, 0);
+
   // Gated sns_post creates exactly 1 decision with mapped prefix and NO recommended option
   const gated = service.requestAction({
     workstreamId: ws.id,
@@ -317,6 +325,7 @@ test('business-actions: safe allowed, blocked workstream refused, gated creates 
   assert.equal(gated.action.status, 'awaiting_decision');
   assert.ok(gated.action.decisionId);
   const dec = decisions.get(gated.action.decisionId);
+  assert.equal(dec.source.paseoAgentId, 'agent-monet');
   assert.ok(dec.impact.startsWith('【必ず社長：SNS投稿の公開】'));
   assert.equal(dec.options.some((o) => o.recommended), false);
 
