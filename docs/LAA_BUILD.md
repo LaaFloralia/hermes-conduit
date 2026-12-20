@@ -12,7 +12,10 @@ There is one path:
   scripts/laa/testflight.sh
 ```
 
-It generates `Conduit.xcodeproj` from `project-laa.yml`, archives Release for
+It generates an isolated `Conduit-laa-ios.xcodeproj` from `project-laa.yml`
+(leaving the shared `Conduit.xcodeproj` untouched; `mac-release.sh` similarly
+uses `Conduit-laa-mac.xcodeproj`, and both remove their temporary `.xcodeproj`,
+overlay spec, and `$work/WebRTC-local` package on exit or failure), archives Release for
 generic iOS with automatic signing, exports with `method app-store-connect` and
 `destination upload`, then waits on the App Store Connect API until the build
 is VALID and the LAA Internal group can install it. By default the build number
@@ -122,7 +125,7 @@ To inspect the archive's signed app, use the run directory printed by the
 script and inspect each extension as well:
 
 ```sh
-codesign -d --entitlements :- "$RUN/LAA.xcarchive/Products/Applications/Conduit.app"
+codesign -d --entitlements :- "$RUN/LAA.xcarchive/Products/Applications/Hortensia.app"
 ```
 
 must list `aps-environment` = `production` and both `group.com.laa-inc.laa.*`
@@ -192,7 +195,7 @@ automatically.
   `GIT_TERMINAL_PROMPT=0`, `GIT_ASKPASS=/usr/bin/false` and
   `GIT_CONFIG_GLOBAL=/dev/null` for the whole run, and resolves the package
   through the system git (`-scmProvider system`) before archiving, so a
-  credential request fails in `build/laa/resolve.log` instead of reaching the
+  credential request fails in `$work/resolve.log` instead of reaching the
   login keychain.
 - **SwiftPM stalls on the WebRTC artifact** (`Checking out 153.0.0 of package
   'WebRTC'` and no bytes arrive, 2026-10-29 on this Mac). Download release
@@ -204,8 +207,12 @@ automatically.
   LAA_WEBRTC_XCFRAMEWORK=/path/to/WebRTC.xcframework scripts/laa/testflight.sh
   ```
 
-  The project then builds against that copy through a generated local package
-  under `build/laa/WebRTC-local`; CI keeps resolving the package the usual way.
+  The script builds an isolated project (`Conduit-laa-ios.xcodeproj` for iOS,
+  `Conduit-laa-mac.xcodeproj` for Mac) against a temporary local package under
+  `$work/WebRTC-local`, and removes the temporary spec, isolated `.xcodeproj`,
+  and `$work/WebRTC-local` on exit or failure so the shared `Conduit.xcodeproj`
+  is never left referencing a deleted package. CI keeps resolving the package
+  the usual way.
 - **`cannot execute tool 'metal' due to missing Metal Toolchain`.** Xcode 27
   moved the shader compiler into a downloadable component:
   `xcodebuild -downloadComponent MetalToolchain` (838 MB; the first attempt can
