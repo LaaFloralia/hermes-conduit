@@ -122,29 +122,40 @@ final class LAAStaffMotionMachineTests: XCTestCase {
         }
         let child = root.pushedSession("child")
         let successor = child.pushedSession("successor")
-        @MainActor func publish(_ detail: LAAWorkSessionDetail, _ phase: String?, visible: Bool = true) throws {
+        @MainActor func publish(
+            _ detail: LAAWorkSessionDetail,
+            _ phase: String?,
+            visible: Bool = true,
+            working: LAAWorkingStatus? = nil
+        ) throws {
             XCTAssertEqual(detail.heading(desktop: true), .pane)
             let record = try phase.map { try session(detail.id, $0) }
-            detail.onSession?(.init(depth: detail.paneDepth, id: detail.id, session: record, paused: false), visible)
+            detail.onSession?(.init(depth: detail.paneDepth, id: detail.id, session: record, paused: false, working: working), visible)
         }
-        try publish(root, "running")
+        let runningActivity = LAAWorkingStatus(word: "Running", startedAt: Date(timeIntervalSinceReferenceDate: 800_000_000), orb: .thinking)
+        try publish(root, "running", working: runningActivity)
+        XCTAssertEqual(pane.top?.working, runningActivity)
         try publish(child, nil)
-        try publish(root, "running") // A late parent refresh cannot reclaim the pane.
+        try publish(root, "running", working: runningActivity) // A late parent refresh cannot reclaim the pane.
         XCTAssertEqual(pane.top?.id, "child")
         XCTAssertNil(pane.top?.session, "No parent avatar while a child is loading")
+        XCTAssertNil(pane.top?.working, "No parent thinking indicator while a child is loading")
         try publish(child, "idle")
         try publish(root, "running", visible: false)
         XCTAssertEqual(pane.top?.session?.phase, "idle")
-        try publish(successor, "running")
+        XCTAssertNil(pane.top?.working)
+        try publish(successor, "running", working: runningActivity)
+        XCTAssertEqual(pane.top?.working, runningActivity)
         try publish(child, "idle", visible: false)
         try publish(child, "idle") // Both may be on screen during interactive pop.
         XCTAssertEqual(pane.top?.session?.id, "successor")
         try publish(successor, nil, visible: false)
         XCTAssertEqual(pane.top?.session?.id, "child")
-        try publish(root, "running")
+        try publish(root, "running", working: runningActivity)
         try publish(child, nil, visible: false)
         XCTAssertEqual(pane.top?.session?.id, "root")
         XCTAssertEqual(pane.top?.session?.phase, "running")
+        XCTAssertEqual(pane.top?.working, runningActivity)
     }
 
     func testWorkHeadingClearsTheStatusBarAndBothToolbarControls() throws {

@@ -207,6 +207,47 @@ final class LAAChatPolishTests: XCTestCase {
         #endif
     }
 
+    func testSessionHeaderPillExpandsDownwardForThinkingMatchingChatAndPreservingColab() throws {
+        let now = try XCTUnwrap(LAAWorkSession.ColabStatus.parseISO8601("2026-12-20T13:35:00.000Z"))
+        let start = now.addingTimeInterval(-42)
+        let width = try XCTUnwrap(LAAConversationHeaderLayout.nameWidth(screenWidth: 440))
+        let plain = try session(name: "HP｜公開準備")
+        let withColab = try session(name: "HP｜公開準備", colabJSON: """
+            {"state":"active","scope":"account","activeCount":5,"concurrencyLimit":10,"freshUntil":"2026-12-20T14:01:00.000Z"}
+            """)
+        let runningStatus = LAAWorkingStatus(word: "Running", startedAt: start, orb: .thinking)
+        let fanoutStatus = LAAWorkingStatus(
+            word: "Running",
+            startedAt: nil,
+            orb: .thinking,
+            children: [LAAWorkingChild(id: "c1", title: "Sub", state: .running)]
+        )
+        let compactingStatus = LAAWorkingStatus(word: "Compacting", startedAt: start, orb: .thinking)
+
+        for row in [plain, withColab] {
+            for type in [DynamicTypeSize.large, .accessibility3] {
+                for fallback in [false, true] {
+                    @MainActor func measure(_ status: LAAWorkingStatus?) -> CGSize {
+                        let view = LAAWorkSessionHeaderPill(session: row, working: status, obscured: false, now: now)
+                            .environment(\.dynamicTypeSize, type)
+                            .environment(\.laaForceReduceTransparency, fallback)
+                            .environment(\.laaForceReduceMotion, fallback)
+                        return UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 300))
+                    }
+                    let idle = measure(nil)
+                    let running = measure(runningStatus)
+                    let fanout = measure(fanoutStatus)
+                    let compacting = measure(compactingStatus)
+                    XCTAssertLessThanOrEqual(running.width, width + 0.5)
+                    XCTAssertEqual(running.height - idle.height, LAAHeaderActivityLayout.height(type), accuracy: 1.0)
+                    XCTAssertEqual(fanout.height, running.height, accuracy: 0.5)
+                    XCTAssertEqual(compacting.height, running.height, accuracy: 0.5)
+                    XCTAssertEqual(fanout.width, running.width, accuracy: 0.5)
+                }
+            }
+        }
+    }
+
     func testFirstPromptPeelsCompleteDeliveryBlocksAtEitherEdgeOnly() {
         for tag in ["project_instructions", "project_files", "orchestrator_preset", "initial_instruction",
                     "paseo-system", "session_interaction", "Session Interaction"] {
