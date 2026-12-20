@@ -647,8 +647,8 @@ struct LAAWidgetUsageColumn: View {
         }
         return VStack(alignment: .leading, spacing: LAASpacing.x1) {
             readingLine(row, marked: marked, value: value, reset: resetText, tight: form == .tight)
-            LAAUsageMeterTrack(fraction: value.map { $0.amount / 100 }, animates: false, renderingMode: renderingMode,
-                               blockHeight: CGFloat(LAAComponentToken.Meter.barHeight))
+            LAAUsageMeterTrack(fraction: value.map { $0.amount / 100 }, animates: false,
+                               blockHeight: CGFloat(LAAComponentToken.Meter.barHeight), renderingMode: renderingMode)
                 .padding(.leading, markSize + (form == .tight ? LAASpacing.x1 : LAASpacing.x2))
         }
         .accessibilityElement(children: .ignore)

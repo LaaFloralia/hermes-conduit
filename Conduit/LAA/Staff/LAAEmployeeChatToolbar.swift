@@ -713,7 +713,7 @@ struct LAAHeaderActivityLayout: Layout {
 
     static func orbSize(_ size: DynamicTypeSize) -> CGFloat {
         min(height(size) - LAASpace.s8,
-            LAAWorkingLayout.scaled(LAAComponentToken.WorkingStrip.iphone.orb, size) * LAAType.platformScale)
+            LAAWorkingLayout.scaled(CGFloat(LAAComponentToken.WorkingStrip.iphone.orb), size) * LAAType.platformScale)
     }
 
     static func height(_ size: DynamicTypeSize) -> CGFloat {
