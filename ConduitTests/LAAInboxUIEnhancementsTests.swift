@@ -258,6 +258,11 @@ final class LAAInboxUIEnhancementsTests: XCTestCase {
             if let outDir {
                 try png.write(to: outDir.appendingPathComponent("after-\(suffix).png"))
             }
+
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "after-\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
         }
     }
     #endif
