@@ -41,30 +41,29 @@ final class LAAStaffRiseTests: XCTestCase {
         XCTAssertEqual(scrub.progress, 0.25)
     }
 
-    func testVelocityProjectionCancellationAndDetentsAtBothRefreshRates() {
+    func testPartialReleaseAndCancellationHoldStageAndOnlyTopUnlocks() {
         for (position, velocity, cancelled, enters) in [
-            (0.499, 0.0, false, false), (0.5, 0, false, true), (0.19, 2.2, false, true),
-            (0.78, -2, false, false), (0.72, 3, true, false), (1.3, 0, false, true), (-0.2, 0, false, false)
+            (0.499, 0.0, false, false), (0.5, 0, false, false), (0.19, 2.2, false, false),
+            (0.78, -2, false, false), (0.72, 3, true, false), (0.983, 2.0, false, false),
+            (LAAStaffRiseModel.veilClear, 0, false, true), (1.3, 0, false, true), (-0.2, 0, false, false)
         ] {
             for rate in [60, 120] {
                 var scrub = Scrub()
                 scrub.begin()
                 scrub.drag(up: position)
                 scrub.release(velocity: velocity, cancelled: cancelled)
+                let held = enters ? 1.0 : min(1, max(0, position))
                 for _ in 0..<rate {
-                    let prior = scrub.progress
                     scrub.advance(seconds: 1 / Double(rate))
-                    if enters { XCTAssertGreaterThanOrEqual(scrub.progress, prior) }
-                    else { XCTAssertLessThanOrEqual(scrub.progress, prior) }
+                    XCTAssertEqual(scrub.progress, held, accuracy: 1e-10)
                 }
                 XCTAssertEqual(scrub.entered, enters)
-                XCTAssertEqual(scrub.progress, enters ? 1 : 0)
                 XCTAssertFalse(scrub.needsFrames)
             }
         }
     }
 
-    func testWheelFollowsImpulsesAndDragCanReclaimTheMovingSpring() {
+    func testWheelFollowsImpulsesHoldsMidwayAndUnlocksAtTop() {
         var scrub = Scrub()
         scrub.wheel(up: 0.3)
         scrub.advance(seconds: 1 / 60)
@@ -80,14 +79,21 @@ final class LAAStaffRiseTests: XCTestCase {
         scrub.advance(seconds: 1)
         XCTAssertEqual(scrub.progress, captured - 0.2, accuracy: 1e-10)
         scrub.release(velocity: -4)
+        let heldAfterRelease = scrub.progress
         for _ in 0..<60 { scrub.advance(seconds: 1 / 60) }
-        XCTAssertEqual(scrub, Scrub())
-        scrub.wheel(up: 0.6)
-        for _ in 0..<60 { scrub.advance(seconds: 1 / 60) }
-        XCTAssertTrue(scrub.entered)
+        XCTAssertEqual(scrub.progress, heldAfterRelease, accuracy: 1e-10)
+        XCTAssertFalse(scrub.entered)
         XCTAssertFalse(scrub.needsFrames)
 
-        // Repeated wheel impulses past veilClear must commit immediately rather than swallowing taps while transparent.
+        // Stopping a wheel scroll midway freezes at that position without entering.
+        var midWheel = Scrub()
+        midWheel.wheel(up: 0.6)
+        for _ in 0..<60 { midWheel.advance(seconds: 1 / 60) }
+        XCTAssertFalse(midWheel.entered)
+        XCTAssertFalse(midWheel.needsFrames)
+        XCTAssertEqual(midWheel.progress, 0.6, accuracy: 0.02)
+
+        // Repeated wheel impulses past veilClear commit immediately when scrolled to the top.
         var continuous = Scrub()
         continuous.wheel(up: 1.5)
         for _ in 0..<10 {
