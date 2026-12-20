@@ -312,7 +312,7 @@ export function extractRequiredSurfaces({ originalTexts = [], requirement = null
   ]);
   const scopeTexts = packageScopeTexts(pkg);
   if (!scopeTexts) return full;
-  if (Number.isFinite(packageCount) && packageCount <= 1) return full;
+  if (!Number.isFinite(packageCount) || packageCount <= 1) return full;
   const combined = combinedScopeText(scopeTexts);
   return full.filter((surface) => packageOwnsSurface(surface, combined));
 }

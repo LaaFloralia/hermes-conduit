@@ -66,6 +66,14 @@ const FULL_VERIFIED_VERDICT = {
   },
 };
 
+test('package-scoped Surface-Truth fails closed to full surfaces when packageCount is omitted or non-finite', () => {
+  const omitted = extractRequiredSurfaces({ originalTexts: FULL_TEXTS, pkg: WP2_HOST_PKG });
+  assert.deepEqual(omitted.map((s) => s.surface).sort(), ['ios_testflight', 'mac_app']);
+
+  const nullCount = extractRequiredSurfaces({ originalTexts: FULL_TEXTS, pkg: WP2_HOST_PKG, packageCount: null });
+  assert.deepEqual(nullCount.map((s) => s.surface).sort(), ['ios_testflight', 'mac_app']);
+});
+
 test('package-scoped Surface-Truth requires parent iOS/Mac surfaces only from the release package, not a host-only package (wp2)', () => {
   const hostRequired = extractRequiredSurfaces({ originalTexts: FULL_TEXTS, pkg: WP2_HOST_PKG, packageCount: 2 });
   assert.deepEqual(hostRequired, []);

@@ -151,3 +151,25 @@ test('HTTP GET/PUT /v1/decisions/auto-recommend persists the toggle', async (t) 
   assert.equal(off.body.data.enabled, false);
   assert.equal((await read()).body.data.enabled, false);
 });
+
+test('auto-recommend fails closed on unrecognized owner kinds, supervisorOwnerGuards, and publish/purchase text under 確認', async (t) => {
+  const f = fixture(t);
+  const blockedCases = [
+    request({ requestId: 'unknown-kind', impact: '【必ず社長：未知の種別】' }),
+    request({ requestId: 'extra-proc', impact: '【必ず社長：本人手続き】' }),
+    request({ requestId: 'extra-mgmt', impact: '【必ず社長：経営判断】' }),
+    request({ requestId: 'extra-sns', impact: '【必ず社長：SNS操作】' }),
+    request({ requestId: 'pub-hero', impact: '【必ず社長：確認】本番HPのhero差し替え' }),
+    request({ requestId: 'pub-card', title: '名刺の発注確認', impact: '【必ず社長：確認】' }),
+    request({ requestId: 'pub-sns', summary: 'SNS投稿をそのまま実行します。', impact: '【必ず社長：確認】' }),
+  ].map((body) => f.service.add(body).decision);
+
+  for (const r of blockedCases) {
+    assert.equal(autoRecommendEligible(r), false, `expected fail-closed for ${r.requestId} (${r.impact})`);
+  }
+  const enabled = await f.service.setAutoRecommend(true);
+  assert.deepEqual(enabled.answered, []);
+  for (const r of blockedCases) {
+    assert.equal(f.store.get(r.id).status, 'open', r.requestId);
+  }
+});
