@@ -10,7 +10,7 @@ enum LAAWorkBuildEnvLaneID: String, CaseIterable, Identifiable, Hashable, Sendab
 
     var id: String { rawValue }
 
-    var displayName: String {
+    var shortName: String {
         switch self {
         case .xcodeCloud: "Xcode Cloud"
         case .grokMacVm: "Grok VM"
@@ -348,7 +348,7 @@ enum LAAWorkBuildEnvPresentation {
             let reason = failureMessage(failure)
             return LAAWorkBuildEnvLaneDisplay(
                 laneID: laneID,
-                laneName: laneID.displayName,
+                laneName: laneID.shortName,
                 statusLabel: "Unavailable",
                 compactStatusLabel: "未接続",
                 statusColor: LAAColor.end,
@@ -363,7 +363,7 @@ enum LAAWorkBuildEnvPresentation {
             let checking = !poll.hasResolved
             return LAAWorkBuildEnvLaneDisplay(
                 laneID: laneID,
-                laneName: laneID.displayName,
+                laneName: laneID.shortName,
                 statusLabel: checking ? "Checking…" : "Unavailable",
                 compactStatusLabel: checking ? "確認中" : "未確認",
                 statusColor: checking ? LAAColor.secondaryText : LAAColor.end,
@@ -421,7 +421,7 @@ enum LAAWorkBuildEnvPresentation {
 
         return LAAWorkBuildEnvLaneDisplay(
             laneID: .xcodeCloud,
-            laneName: LAAWorkBuildEnvLaneID.xcodeCloud.displayName,
+            laneName: LAAWorkBuildEnvLaneID.xcodeCloud.shortName,
             statusLabel: style.label,
             compactStatusLabel: style.compactLabel,
             statusColor: style.color,
@@ -464,7 +464,7 @@ enum LAAWorkBuildEnvPresentation {
 
         return LAAWorkBuildEnvLaneDisplay(
             laneID: .grokMacVm,
-            laneName: LAAWorkBuildEnvLaneID.grokMacVm.displayName,
+            laneName: LAAWorkBuildEnvLaneID.grokMacVm.shortName,
             statusLabel: style.label,
             compactStatusLabel: style.compactLabel,
             statusColor: style.color,
