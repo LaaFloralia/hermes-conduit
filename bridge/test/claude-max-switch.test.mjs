@@ -172,7 +172,15 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.deepEqual(uncensoredSession.map((p) => [p.id, p.provider, p.model, p.manual, p.nonConfidential]), [
     ['pi-deepseek-1214-abliterated-high', 'pi-refuseless', 'deepseek-v4.1-flash-abliterated', true, true],
     ['pi-deepseek-1214-abliterated-fast-high', 'pi-refuseless', 'deepseek-v4.1-flash-abliterated-fast', true, true],
+    ['preset-uncensored-pro', 'pi-refuseless', 'preset:uncensored-pro', true, true],
+    ['preset-uncensored-fast-pro', 'pi-refuseless', 'preset:uncensored-fast-pro', true, true],
+    ['preset-uncensored-light', 'pi-refuseless', 'preset:uncensored-light', true, true],
+    ['preset-uncensored-fast-light', 'pi-refuseless', 'preset:uncensored-fast-light', true, true],
   ]);
+  const allPresets = opts.profiles.filter((p) => p.preset === true);
+  assert.equal(allPresets.length, 8);
+  assert.equal(opts.switchProfiles.filter((p) => p.preset === true).length, 8, 'all 8 presets are also available in mid-session switchProfiles');
+  assert.ok(!opts.chat.models.some((m) => String(m.model).startsWith('preset:')), 'presets never leak into Staff Chat');
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
@@ -230,8 +238,8 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
     assert.equal(refHit.uncensored, true);
     assert.notEqual(refHit.id, opts.defaultProfile);
     assert.ok(
-      !profiles.some(({ id, model }) => !allowedManualSessionDeepSeekEmber.has(id) && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
-      'only DeepInfra DS1214, On-Hold OpenCode Go DS1214 Fast/Ember 1.1, and Refuseless DS1214 Abliterated may appear among DeepSeek/Ember Session profiles',
+      !profiles.some(({ id, model, preset, provider }) => !allowedManualSessionDeepSeekEmber.has(id) && !(preset === true && provider === 'antigravity') && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
+      'only DeepInfra DS1214, On-Hold OpenCode Go DS1214 Fast/Ember 1.1, Refuseless DS1214 Abliterated, and Antigravity Orchestrator+Swarm presets may reference DS1214',
     );
     assert.ok(
       !profiles.some(({ id, provider, model }) => /pi-local|pi-colab-llm|colab-|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i.test(`${id} ${provider} ${model}`)),
@@ -259,12 +267,13 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  // Owner 2026-12-20 difficulty-tiered parent routing: S -> Helium High, M/L & security -> Neon High,
-  // Hard -> Neon XHigh + Astra Max adviser; default subagent worker is DeepInfra DS1214 High.
-  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'M' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null });
-  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: liveTable }), { profile: 'neon-xhigh', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: 'pi-gpt-6.3-astra-max' });
+  // Owner 2026-12-20 Orchestrator+Swarm preset routing: S/M -> preset-helium-ds1214 (Helium High + DS1214 Medium),
+  // L & security -> preset-neon-ds1214 (Neon High + DS1214 High), Hard/Critical -> preset-neon-astra-helium (Neon XHigh + Astra + Helium, NO DS1214).
+  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-medium', advisor: null, preset: 'preset-helium-ds1214' });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'M' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-medium', advisor: null, preset: 'preset-helium-ds1214' });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'L' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null, preset: 'preset-neon-ds1214' });
+  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null, preset: 'preset-neon-ds1214' });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: liveTable }), { profile: 'neon-xhigh', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: 'pi-gpt-6.3-astra-max', preset: 'preset-neon-astra-helium' });
   for (const [domain, tier, effort] of [['architecture', 'S', 'high'], ['security', 'S', 'high'], ['implementation', 'Hard', 'max']]) {
     assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google' }), { profile: `pi-gpt-6.3-astra-${effort}`, fallback: null, worker: null, advisor: null });
   }

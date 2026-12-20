@@ -50,7 +50,7 @@ async function readSnapshot(file) {
 
 const validLease = (raw, time) => {
   const until = parseTime(raw?.workerUntil);
-  return until && until.ms > time && until.ms <= time + 20 * 60_000 && count(raw.batchSize) && raw.batchSize > 0;
+  return until && until.ms > time && until.ms <= time + 30 * 60_000 && count(raw.batchSize) && raw.batchSize > 0;
 };
 
 // Internal join keys only. No dossier, packet or transcript belongs on the wire.

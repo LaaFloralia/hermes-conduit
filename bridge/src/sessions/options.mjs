@@ -316,8 +316,62 @@ function pickerOptions(table, availability) {
       }
     }
   }
+  // Owner 2026-12-20: publish Orchestrator+Swarm presets (4 standard + 4 uncensored) as
+  // Session-only selectable rows in Hortensia New Session without colliding on wire model IDs
+  // or leaking into Staff Chat / mid-session model switch lists.
+  const presetModels = [];
+  for (const preset of Array.isArray(table.orchestratorPresets) ? table.orchestratorPresets : []) {
+    if (!preset || typeof preset.id !== 'string' || typeof preset.label !== 'string'
+      || typeof preset.parentProfile !== 'string' || !knownHarnesses.has(preset.harnessId)) continue;
+    const parentProf = table.profiles?.[preset.parentProfile];
+    const parentModel = parentProf ? table.models?.[parentProf.model] : null;
+    const pool = parentProf ? table.pools?.[parentProf.pool] : null;
+    if (!parentProf || !parentModel || typeof parentModel.modelId !== 'string' || typeof parentProf.effort !== 'string') continue;
+    const provider = parentProf.harness;
+    if (RETIRED_PROVIDERS.has(provider) || disabledHarnesses.has(provider)
+      || isRetiredLocalOrFree(provider, parentModel.modelId)
+      || pool?.group === 'ended' || ['retired', 'stopped', 'on_hold'].includes(pool?.status)) continue;
+    if (WORKER_ONLY_PROVIDERS.has(provider)) continue;
+    const wire = `preset:${preset.id.replace(/^preset-/, '')}`;
+    const uncensored = preset.uncensored === true;
+    const nonConfidential = preset.nonConfidential === true || NON_CONFIDENTIAL_ROUTES.has(provider);
+    const manual = preset.manual === true || parentProf.manual === true;
+    const choice = withAvailability({
+      id: preset.id,
+      label: preset.label,
+      provider,
+      model: wire,
+      effort: parentProf.effort,
+      fast: false,
+      preset: true,
+      presetParentProfile: preset.parentProfile,
+      presetParentModel: parentModel.modelId,
+      ...(uncensored ? { uncensored: true } : { uncensored: false }),
+      ...(nonConfidential ? { nonConfidential: true } : {}),
+      ...(manual ? { manual: true, metered: false } : {}),
+    }, availability?.(provider) ?? null);
+    profiles.set(choice.id, choice);
+    presetModels.push({
+      harnessId: preset.harnessId,
+      provider,
+      model: wire,
+      label: preset.label,
+      preset: true,
+      presetParentProfile: preset.parentProfile,
+      presetParentModel: parentModel.modelId,
+      ...(choice.available === false ? { available: false, unavailableReason: choice.unavailableReason } : {}),
+      ...(uncensored ? { uncensored: true } : { uncensored: false }),
+      ...(nonConfidential ? { nonConfidential: true } : {}),
+      ...(manual ? { manual: true } : {}),
+      efforts: [parentProf.effort],
+      defaultEffort: parentProf.effort,
+      profiles: [preset.id],
+      surfaces: ['session'],
+    });
+  }
+  const allModels = [...presetModels.filter((row) => row.harnessId === 'antigravity'), ...models, ...presetModels.filter((row) => row.harnessId !== 'antigravity')];
   const published = validDefault ? [...profiles.values()] : [];
-  const usedHarnesses = new Set(models.flatMap((row) => [row.harnessId, row.fastHarness]));
+  const usedHarnesses = new Set(allModels.flatMap((row) => [row.harnessId, row.fastHarness]));
   const apiOverride = geminiApiOverrideActive();
   // Owner correction 2026-12-19 (req_521cef655654): DS1214 is never the default Session parent.
   const effectiveDefault = validDefault
@@ -329,7 +383,7 @@ function pickerOptions(table, availability) {
     : null;
   const result = { profiles: published, switchProfiles: published,
     defaultProfile: effectiveDefault, defaultMode: 'bypass',
-    harnesses: validDefault ? harnesses.filter((row) => usedHarnesses.has(row.id)) : [], models: validDefault ? models : [],
+    harnesses: validDefault ? harnesses.filter((row) => usedHarnesses.has(row.id)) : [], models: validDefault ? allModels : [],
     chat: { harnesses: validDefault && chatModels.size ? [chatHarness] : [], models: validDefault ? [...chatModels.values()] : [] } };
   result.catalog = buildCanonicalCatalog(table, result, { disabledHarnesses });
   return result;

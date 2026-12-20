@@ -99,8 +99,11 @@ export function withAvailability(profile, state) {
       unavailableReason: typeof state.reason === 'string' ? state.reason : null,
     };
   }
-  if (Array.isArray(state.modelIds) && state.modelIds.length > 0 && typeof profile.model === 'string'
-    && !state.modelIds.includes(profile.model)) {
+  const wireCheckModel = typeof profile.presetParentModel === 'string' && profile.presetParentModel
+    ? profile.presetParentModel
+    : profile.model;
+  if (Array.isArray(state.modelIds) && state.modelIds.length > 0 && typeof wireCheckModel === 'string'
+    && !state.modelIds.includes(wireCheckModel)) {
     return {
       ...profile,
       label: `${profile.label}（${ENGINE_RELOAD_WAIT_SHORT}のため使えません）`,
