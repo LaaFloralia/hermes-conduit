@@ -132,7 +132,7 @@ final class LAAChatWorkingTests: XCTestCase {
         let composer = try XCTUnwrap(turn.composer)
         XCTAssertTrue(composer.agentsOnly)
         XCTAssertEqual(composer.children.map(\.id), ["d1"])
-        XCTAssertEqual(turn.header?.word, "Working with subagents")
+        XCTAssertEqual(turn.header?.word, "Working with files", "agent helper sets currentTool read_file")
     }
 
     func testWorkSessionWorkingStatusKeepsBottomCenterSubagentControlWhenParentIdle() throws {
