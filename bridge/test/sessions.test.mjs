@@ -1260,12 +1260,15 @@ test('New Session keeps DS1214 as an explicit owner pick only; automatic parents
       assert.equal(ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile, profile);
     }
   }
-  // Ember 1.1 on the On Hold OpenCode Go route stays a non-confidential owner pick with an explicit reason.
+  // On Hold OpenCode Go Ember 1.1 is removed from Model Selection (owner 2026-12-20);
+  // non-confidential Refuseless DS1214 stays an explicit owner pick blocked on confidential Sessions.
   const ember = await createSession(ctx, { profile: 'pi-muse-ember-1.1-go-high', requestId: 'ember-open' }, 'ember-open');
-  assert.equal(ember.status, 201, JSON.stringify(ember.body.error));
-  const emberConfidential = await createSession(ctx, { profile: 'pi-muse-ember-1.1-go-high', requestId: 'ember-conf', confidential: true }, 'ember-conf');
-  assert.equal(emberConfidential.status, 400);
-  assert.match(emberConfidential.body.error.message, /non-confidential/);
+  assert.equal(ember.status, 400);
+  const refOpen = await createSession(ctx, { profile: 'pi-deepseek-1214-abliterated-high', requestId: 'ref-open' }, 'ref-open');
+  assert.equal(refOpen.status, 201, JSON.stringify(refOpen.body.error));
+  const refConfidential = await createSession(ctx, { profile: 'pi-deepseek-1214-abliterated-high', requestId: 'ref-conf', confidential: true }, 'ref-conf');
+  assert.equal(refConfidential.status, 400);
+  assert.match(refConfidential.body.error.message, /confidential/);
   // Non-owner automated parent calls must not explicitly select DeepInfra DS1214 (req_521cef655654);
   // read-only High advisors remain allowed.
   const { createSessionService } = await import('../src/sessions/service.mjs');

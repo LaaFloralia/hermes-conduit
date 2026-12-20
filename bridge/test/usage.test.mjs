@@ -289,7 +289,7 @@ test('fableWeekly cannot rescue an unavailable, stale or expired ordinary Claude
   }
 });
 
-test('Google AI Ultra and active Pro Sub2-4 keep exact active flags; ended Pro accounts omit cleanly', () => {
+test('Google AI Ultra keeps exact active flags; retired Pro Sub2-4 accounts omit completely', () => {
   const payload = feed();
   payload.providers.push(
     { ...payload.providers[0], id: 'google-ai-pro-ultra', active: true, fableWeekly: FABLE,
@@ -299,12 +299,9 @@ test('Google AI Ultra and active Pro Sub2-4 keep exact active flags; ended Pro a
     { ...payload.providers[0], id: 'google-ai-pro-sub3', active: false,
       windows: [{ ...payload.providers[0].windows[0], remaining: 40 }] },
   );
-  // sub4 omitted (plan ended) -> must not appear as a dead fetch_failed row
   const google = usageItemsFromFeed(payload, { now: NOW }).filter((item) => item.group === 'google-ai-pro');
   assert.deepEqual(google.map((item) => [item.id, item.label, item.value, item.active, item.detail.fableWeekly]), [
     ['provider.google-ai-pro-ultra.quota', 'Google AI Ultra', 92, true, undefined],
-    ['provider.google-ai-pro-sub2.quota', 'Google Sub2', 0, false, undefined],
-    ['provider.google-ai-pro-sub3.quota', 'Google Sub3', 40, false, undefined],
   ]);
 });
 
@@ -474,7 +471,7 @@ test('usage exposes injected capacity even when the feed fails', async t => {
 test('usage passes validated thirdPartyWindows only on google-ai-pro accounts', () => {
   const f = feed();
   f.providers.push({
-    id: 'google-ai-pro-sub2', name: 'Google Sub2', group: 'google-ai-pro', groupName: 'Google AI',
+    id: 'google-ai-pro-ultra2', name: 'Google AI Ultra 2', group: 'google-ai-pro', groupName: 'Google AI',
     kind: 'quota', source: 'agy-usage', available: true, active: false, active3p: true, updatedAt: '2026-10-29T04:49:20Z',
     windows: [
       { label: '5時間', remaining: 0, resetsAt: '2026-10-29T09:00:00Z', windowMinutes: 300 },
@@ -489,10 +486,10 @@ test('usage passes validated thirdPartyWindows only on google-ai-pro accounts', 
   });
   f.providers[0].thirdPartyWindows = [{ id: '3p-5h', label: 'x', remaining: 50, resetsAt: null, windowMinutes: 300 }];
   const items = usageItemsFromFeed(f, { now: NOW });
-  const sub2 = items.find((i) => i.id === 'provider.google-ai-pro-sub2.quota');
-  assertItemShape(sub2, 'google-3p');
-  assert.equal(sub2.detail.active3p, true);
-  assert.deepEqual(sub2.detail.thirdPartyWindows, [
+  const ultra2 = items.find((i) => i.id === 'provider.google-ai-pro-ultra2.quota');
+  assertItemShape(ultra2, 'google-3p');
+  assert.equal(ultra2.detail.active3p, true);
+  assert.deepEqual(ultra2.detail.thirdPartyWindows, [
     { id: '3p-5h', label: 'Claude (3p) 5h', windowMinutes: 300, remainingPercent: 88.2, resetsAt: null },
     { id: '3p-weekly', label: 'Claude (3p) 7d', windowMinutes: 10080, remainingPercent: 94.1, resetsAt: '2026-11-03T00:00:00Z' },
   ]);

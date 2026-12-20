@@ -612,7 +612,7 @@ function fallbackPermissionLevel(a) {
     if (['ask', 'accept-edits'].includes(mode)) return 1;
     if (mode === 'bypass') return 2;
   }
-  if (['dsh', 'dsh-refuseless', 'antigravity', 'antigravity-pro', 'hermes-claude-api', 'hermes-openai-api'].includes(harness)) {
+  if (['dsh', 'dsh-refuseless', 'antigravity', 'hermes-claude-api', 'hermes-openai-api'].includes(harness)) {
     const autoAccept = Array.isArray(a.features) ? a.features.find((f) => f?.id === 'auto_accept')?.value : undefined;
     return autoAccept === true ? 2 : autoAccept === false ? 1 : null;
   }

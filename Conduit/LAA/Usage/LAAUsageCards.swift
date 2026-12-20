@@ -79,9 +79,10 @@ enum LAAUsageCardModel {
         ultraAccounts(accounts).filter { (LAAWidgetUsageBuilder.ultraSeatNumber(forItemID: $0.id) ?? 0) >= 2 }
     }
 
-    /// Legacy non-Ultra pool accounts listed when AI Ultra opens: Pro1・Pro2・Pro3.
+    /// Legacy Google AI Pro accounts were completely retired (owner 2026-12-20):
+    /// only AI Ultra seats (`ultra`, `ultra2`, ...) are shown.
     static func poolAccounts(_ accounts: [LAAUsageItem]) -> [LAAUsageItem] {
-        accounts.filter { !LAAWidgetUsageBuilder.isUltraAccount($0) }
+        []
     }
 
     /// Card provider identifier for a Google account item:
@@ -96,11 +97,11 @@ enum LAAUsageCardModel {
         return item.group ?? LAAWidgetUsageBuilder.googleGroup
     }
 
-    /// The code-owned name keyed strictly by ID: `AI Ultra`, `AI Ultra 2`, `Pro1`…;
+    /// The code-owned name keyed strictly by ID: `AI Ultra`, `AI Ultra 2`…;
     /// never an address, upstream feed label, or `"Gemini"` for a Google account.
     static func accountName(_ item: LAAUsageItem) -> String {
         if let known = LAAWidgetUsageBuilder.googleAccountName(forItemID: item.id) { return known }
-        if item.group == LAAWidgetUsageBuilder.googleGroup { return "Pro" }
+        if item.group == LAAWidgetUsageBuilder.googleGroup { return LAAWidgetUsageBuilder.aiUltraName }
         return item.label.isEmpty ? item.id : item.label
     }
 

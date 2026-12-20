@@ -204,9 +204,9 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-ultra2.quota"), "AI Ultra 2")
         XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-ultra3.quota"), "AI Ultra 3")
         XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-ultra10.quota"), "AI Ultra 10")
-        XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-sub2.quota"), "Pro1")
-        XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-sub3.quota"), "Pro2")
-        XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-sub4.quota"), "Pro3")
+        XCTAssertNil(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-sub2.quota"))
+        XCTAssertNil(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-sub3.quota"))
+        XCTAssertNil(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-sub4.quota"))
         XCTAssertNil(LAAWidgetUsageBuilder.ultraSeatNumber(forAccountID: "ultra0"))
         XCTAssertNil(LAAWidgetUsageBuilder.ultraSeatNumber(forAccountID: "ultra1"))
         XCTAssertNil(LAAWidgetUsageBuilder.ultraSeatNumber(forAccountID: "ultra02"))
@@ -214,13 +214,10 @@ final class LAAUsageV2ModelTests: XCTestCase {
 
         // Deterministic sort order regardless of upstream array order.
         let shuffled = try F.decode([
-            F.google("sub4", active: false, fiveHour: 10, weekly: 20, label: "Gemini sub4@example.com"),
             F.google("ultra10", active: false, fiveHour: 40, weekly: 50, label: "Gemini u10@example.com"),
             F.google("ultra2", active: true, fiveHour: 74, weekly: 62, label: "Gemini u2@example.com"),
-            F.google("sub2", active: false, fiveHour: 83, weekly: 75, label: "Gemini sub2@example.com"),
             F.google("ultra", active: false, fiveHour: 91, weekly: 88, label: "Gemini u1@example.com"),
             F.google("ultra3", active: false, fiveHour: 55, weekly: 44, label: "Gemini u3@example.com"),
-            F.google("sub3", active: false, fiveHour: 20, weekly: 30, label: "Gemini sub3@example.com"),
         ])
         let sorted = LAAUsageCardModel.accounts(shuffled)
         XCTAssertEqual(sorted.map(\.id), [
@@ -228,12 +225,9 @@ final class LAAUsageV2ModelTests: XCTestCase {
             "provider.google-ai-pro-ultra2.quota",
             "provider.google-ai-pro-ultra3.quota",
             "provider.google-ai-pro-ultra10.quota",
-            "provider.google-ai-pro-sub2.quota",
-            "provider.google-ai-pro-sub3.quota",
-            "provider.google-ai-pro-sub4.quota",
         ])
         let names = sorted.map(LAAUsageCardModel.accountName)
-        XCTAssertEqual(names, ["AI Ultra", "AI Ultra 2", "AI Ultra 3", "AI Ultra 10", "Pro1", "Pro2", "Pro3"])
+        XCTAssertEqual(names, ["AI Ultra", "AI Ultra 2", "AI Ultra 3", "AI Ultra 10"])
         XCTAssertFalse(names.contains { $0.contains("@") || $0.contains("Gemini") })
         XCTAssertEqual(LAAUsageCardModel.ultraAccounts(sorted).map(\.id), [
             "provider.google-ai-pro-ultra.quota",
@@ -246,7 +240,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
             "provider.google-ai-pro-ultra3.quota",
             "provider.google-ai-pro-ultra10.quota",
         ])
-        XCTAssertEqual(LAAUsageCardModel.poolAccounts(sorted).map(LAAUsageCardModel.accountName), ["Pro1", "Pro2", "Pro3"])
+        XCTAssertTrue(LAAUsageCardModel.poolAccounts(sorted).isEmpty)
         XCTAssertEqual(LAAUsageCardModel.cardProviderID(for: sorted[0]), "google-ai-pro")
         XCTAssertEqual(LAAUsageCardModel.cardProviderID(for: sorted[1]), "google-ai-pro-ultra2")
 
@@ -533,16 +527,12 @@ final class LAAUsageV2ModelTests: XCTestCase {
                                                    now: now.addingTimeInterval(5 * 86_400))
         XCTAssertNil(afterReset[0].remainingPercent)
         XCTAssertNil(afterReset[1].remainingPercent)
-        // AI Ultra: the Ultra account on top whichever is in use, then
-        // Pro1・Pro2・Pro3 (sub2・sub3・sub4); the Ultra account is not listed twice.
+        // AI Ultra: legacy Pro accounts (sub2-4) are retired and never appear in poolAccounts.
         let accounts = LAAUsageCardModel.accounts(items)
-        XCTAssertEqual(accounts.map(LAAUsageCardModel.accountName), ["AI Ultra", "Pro1", "Pro2", "Pro3"])
         let top = try XCTUnwrap(LAAUsageCardModel.displayedAccount(accounts, provider: "google-ai-pro"))
         XCTAssertEqual(top.id, "provider.google-ai-pro-ultra.quota")
         XCTAssertEqual(LAAUsageCardModel.windows(provider: "google-ai-pro", item: top, now: now).map(\.remainingPercent), [91, 88])
-        XCTAssertEqual(LAAUsageCardModel.poolAccounts(accounts).map(LAAUsageCardModel.accountName), ["Pro1", "Pro2", "Pro3"])
-        XCTAssertEqual(LAAWidgetUsageBuilder.activeAccount(accounts)?.id, "provider.google-ai-pro-sub2.quota")
-        XCTAssertEqual(LAAUsageCardModel.windows(provider: "google-ai-pro", item: accounts[3], now: now).map(\.remainingPercent), [nil, nil])
+        XCTAssertTrue(LAAUsageCardModel.poolAccounts(accounts).isEmpty)
         // The widget's AI Ultra rows read the same account as the card's top.
         let widget = LAAWidgetUsageBuilder.make(items: items, receivedAt: now).meters
         XCTAssertEqual(widget.first { $0.id == "provider.google-ai-pro.quota.weekly" }?.remainingPercent, 88)

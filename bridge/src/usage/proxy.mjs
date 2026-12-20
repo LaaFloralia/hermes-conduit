@@ -92,23 +92,14 @@ export const USAGE_PROVIDERS = Object.freeze([
   // ChatGPT Pro subscription via Pi / CodexBar OAuth (2026-12-12 owner restored to active Usage & Widget).
   { id: 'codex', label: 'ChatGPT Pro', kind: 'quota' },
   { id: 'codex-plus', label: 'ChatGPT Plus', kind: 'quota', optional: true },
-  // Google AI Ultra + dynamic Ultra<N> peers (N >= 2) + optional Pro Sub2-4:
+  // Google AI Ultra + dynamic Ultra<N> peers (N >= 2):
   // Additional Ultra rows (`google-ai-pro-ultra2`, `ultra3`, ...) are inserted dynamically in
   // numeric order right after `google-ai-pro-ultra` with code-owned labels (`optional: true`).
-  // Pro Sub2-4 stay `optional: true` and auto-omit now that their plans ended on 2026-12-05.
   { id: ULTRA_PRIMARY_ID, label: 'Google AI Ultra', kind: 'quota', group: GOOGLE_AI_PRO.id, groupName: GOOGLE_AI_PRO.name },
   // Pi Google AI Ultra operational pool status (2026-12-13 owner fup_112a1779bc38):
   // Google does not expose a live percentage meter for third-party monthly allowance, so
   // this carries honest pool/cooldown/session/fallback status without fabricating percentages.
   { id: 'pi-google', label: 'Pi Google', kind: 'status', optional: true },
-  ...['sub2', 'sub3', 'sub4'].map((id) => ({
-    id: `google-ai-pro-${id}`,
-    label: `Google Sub${id.slice(3)}`,
-    kind: 'quota',
-    group: GOOGLE_AI_PRO.id,
-    groupName: GOOGLE_AI_PRO.name,
-    optional: true,
-  })),
   // Muse (2026-12-07, owner): consolidated into one unified Muse entry.
   // Resolves from upstream `muse-*` rows (preferring the active available resident).
   { id: 'muse', label: 'Muse', kind: 'quota', group: MUSE.id, groupName: MUSE.name },

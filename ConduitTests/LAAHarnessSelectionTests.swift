@@ -337,7 +337,7 @@ final class LAAHarnessSelectionTests: XCTestCase {
         XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra1"), "ultra1")
         XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra0"), "ultra0")
         XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra02"), "ultra02")
-        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("sub2"), "Pro (Sub2)")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("sub2"), "sub2")
         XCTAssertNil(LAAWorkSessionStyle.accountLabel(nil))
         XCTAssertNil(LAAWorkSessionStyle.accountLabel("   "))
         let switchedJSON = #"""

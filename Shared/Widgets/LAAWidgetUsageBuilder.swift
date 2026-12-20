@@ -168,32 +168,17 @@ enum LAAWidgetUsageBuilder {
     /// Code-owned display name keyed strictly by item ID. Never exposes upstream
     /// feed labels, email addresses, or `"Gemini"`.
     static func googleAccountName(forItemID itemID: String) -> String? {
-        guard let aid = googleAccountID(for: itemID) else { return nil }
-        if let seat = ultraSeatNumber(forAccountID: aid) {
-            return ultraDisplayName(seat: seat)
-        }
-        switch aid {
-        case "sub2": return "Pro1"
-        case "sub3": return "Pro2"
-        case "sub4": return "Pro3"
-        default: return nil
-        }
+        guard let aid = googleAccountID(for: itemID),
+              let seat = ultraSeatNumber(forAccountID: aid) else { return nil }
+        return ultraDisplayName(seat: seat)
     }
 
     /// Deterministic sort key for Google accounts:
-    /// `ultra` (0), then `ultra2`, `ultra3`, ... numerically, then `sub2`/`sub3`/`sub4`,
-    /// then any other by item ID.
+    /// `ultra` (0), then `ultra2`, `ultra3`, ... numerically, then any other by item ID.
     static func googleAccountSortKey(forItemID itemID: String) -> (Int, Int, String) {
-        guard let aid = googleAccountID(for: itemID) else { return (2, 0, itemID) }
-        if let seat = ultraSeatNumber(forAccountID: aid) {
-            return (0, seat == 1 ? 0 : seat, itemID)
-        }
-        switch aid {
-        case "sub2": return (1, 2, itemID)
-        case "sub3": return (1, 3, itemID)
-        case "sub4": return (1, 4, itemID)
-        default: return (2, 0, itemID)
-        }
+        guard let aid = googleAccountID(for: itemID),
+              let seat = ultraSeatNumber(forAccountID: aid) else { return (2, 0, itemID) }
+        return (0, seat == 1 ? 0 : seat, itemID)
     }
 
         // MARK: The widget's five readings

@@ -261,7 +261,7 @@ test('deliver() switches pre-override Antigravity Neon/Hydrogen/3p to Pi(API), k
   const ID_FAIL = 'ses_0000000000000006';
 
   seed(ID_NEON, 'neon-high', 'antigravity', 'gemini-4-neon');
-  seed(ID_HYDRO, 'hydrogen-high', 'antigravity-pro', 'gemini-4-hydrogen');
+  seed(ID_HYDRO, 'hydrogen-high', 'antigravity', 'gemini-4-hydrogen');
   seed(ID_AGY_OPUS, 'agy-opus-high', 'antigravity', 'claude-opus-5-5');
   seed(ID_AGY_SONNET, 'agy-sonnet-medium', 'antigravity', 'claude-sonnet-5-5');
   seed(ID_CLAUDE, 'opus-medium', 'claude', 'claude-opus-5-5');

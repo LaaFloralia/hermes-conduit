@@ -225,5 +225,53 @@ final class LAAModelCatalogTests: XCTestCase {
         XCTAssertEqual(excluded.map(\.model), ["gpt-6.3-astra"])
         XCTAssertTrue(excluded[0].reason.contains("1名"))
     }
+
+    func testUnifiedModelPickerHeadingsFamilySortingApiNamingAndChatParity() throws {
+        // 1) Explicit Pi API prefixes stay distinct in allow-list keys and display `(API)` cleanly.
+        XCTAssertEqual(LAAChatModelAllowList.key("gpt-6.3-astra"), "gpt-6-3-astra")
+        XCTAssertEqual(LAAChatModelAllowList.key("pi-openai-api/gpt-6.3-astra"), "pi-openai-api/gpt-6-3-astra")
+        XCTAssertEqual(LAAChatModelAllowList.key("gemini-4-neon"), "gemini-4-neon")
+        XCTAssertEqual(LAAChatModelAllowList.key("pi-gemini-api/gemini-4-neon"), "pi-gemini-api/gemini-4-neon")
+        XCTAssertEqual(LAAChatModelAllowList.key("pi-gemini-api/gemini-helium"), "pi-gemini-api/gemini-helium")
+        XCTAssertEqual(LAAModelCapsule.readableName("gemini-helium"), "Gemini 4 Helium")
+        XCTAssertEqual(LAAModelCapsule.readableName("pi-openai-api/gpt-6.3-astra"), "GPT 6.3 Astra (API)")
+        XCTAssertEqual(LAAModelCapsule.readableName("pi-gemini-api/gemini-4-neon"), "Gemini 4 Neon (API)")
+        XCTAssertEqual(LAAModelCapsule.readableName("pi-gemini-api/gemini-helium"), "Gemini 4 Helium (API)")
+        XCTAssertEqual(LAAModelCapsule.displayName(model: "gpt-6.3-astra", provider: "pi-openai-api"), "GPT 6.3 Astra (API)")
+        XCTAssertEqual(LAAModelCapsule.displayName(model: "gemini-helium", provider: "pi-gemini-api"), "Gemini 4 Helium (API)")
+
+        // 2) Category headings use `Antigravity` and `Pi`, and Pi sorts cleanly by model family (GPT -> Gemini -> DeepSeek).
+        let shuffledChatChoices: [LAAChatModelCatalog.Choice] = [
+            .init(model: "deepseek-ai/DeepSeek-V4.1-Flash-1214", provider: "laa-pi", providerName: "Pi", label: "DeepSeek V4.1 Flash", reasoning: true, current: false),
+            .init(model: "pi-gemini-api/gemini-helium", provider: "laa-pi", providerName: "Pi", label: "Gemini 4 Helium (API)", reasoning: true, current: false, metered: true),
+            .init(model: "pi-openai-api/gpt-6.3-astra", provider: "laa-pi", providerName: "Pi", label: "GPT 6.3 Astra (API)", reasoning: true, current: false, metered: true),
+            .init(model: "claude-opus-5-5", provider: "laa-agy", providerName: "Antigravity", label: "Opus 5.5", reasoning: true, current: false),
+            .init(model: "pi-gemini-api/gemini-4-neon", provider: "laa-pi", providerName: "Pi", label: "Gemini 4 Neon (API)", reasoning: true, current: false, metered: true),
+            .init(model: "gemini-helium", provider: "laa-agy", providerName: "Antigravity", label: "Gemini 4 Helium", reasoning: true, current: true),
+            .init(model: "gpt-6.3-astra", provider: "laa-pi", providerName: "Pi", label: "GPT 6.3 Astra", reasoning: true, current: false),
+            .init(model: "gemini-4-neon", provider: "laa-pi", providerName: "Pi", label: "Gemini 4 Neon", reasoning: true, current: false),
+            .init(model: "gemini-4-neon", provider: "laa-agy", providerName: "Antigravity", label: "Gemini 4 Neon", reasoning: true, current: false),
+            .init(model: "gemini-4-carbon", provider: "laa-agy", providerName: "Antigravity", label: "Gemini 4 Carbon", reasoning: true, current: false),
+        ]
+        let snap = LAAChatModelCatalog.pickerSnapshot(
+            choices: shuffledChatChoices,
+            runningHarness: .hermes,
+            currentChoiceID: "laa-agy\u{1F}gemini-helium",
+            identifier: "test.unified"
+        ) { _ in }
+        XCTAssertEqual(snap.categories.map(\.title), ["Antigravity", "Pi"])
+        XCTAssertEqual(snap.categories[0].items.map(\.model), [
+            "gemini-4-neon", "gemini-4-carbon", "gemini-helium", "claude-opus-5-5",
+        ])
+        XCTAssertEqual(snap.categories[1].items.map(\.model), [
+            "gpt-6.3-astra",
+            "pi-openai-api/gpt-6.3-astra",
+            "gemini-4-neon",
+            "pi-gemini-api/gemini-4-neon",
+            "pi-gemini-api/gemini-helium",
+            "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        ])
+        XCTAssertTrue(snap.categories.flatMap(\.items).allSatisfy { $0.subtitle == nil && $0.harness.kind == .hermes })
+    }
 }
 #endif

@@ -39,14 +39,22 @@ enum LAAWorkModelSelection {
         }
     }
 
+    private static let apiDisplayProviders: Set<String> = [
+        "pi-openai-api", "pi-gemini-api", "pi-claude-api", "claude-api", "hermes-openai-api", "hermes-claude-api",
+    ]
+
     private static func modelDisplayLabel(for first: LAAWorkSessionOptions.Profile) -> String {
-        let base = LAAWorkSessionStyle.displayModel(LAAWorkSessionStyle.shortLabel(first.label))
+        var base = LAAWorkSessionStyle.displayModel(LAAWorkSessionStyle.shortLabel(first.label))
         let lowerModel = first.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if lowerModel == "deepseek-v4.1-flash-fast" && !base.lowercased().contains("fast") {
-            return base + " Fast"
+            base += " Fast"
         }
         if lowerModel.hasSuffix("deepseek-v4.1-flash-free") && !base.lowercased().contains("free") {
-            return base + " Free"
+            base += " Free"
+        }
+        let cleanProvider = first.provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if apiDisplayProviders.contains(cleanProvider) && !base.hasSuffix("(API)") && !base.hasSuffix("（API）") {
+            base += " (API)"
         }
         return base
     }
@@ -119,7 +127,7 @@ enum LAAWorkModelSelection {
         case "pi-google": "Gemini（Pi）"
         case "pi-gemini-api": "Gemini API"
         case "hermes-openai-api", "pi-openai-api": "GPT API"
-        case "antigravity", "antigravity-pro": "Gemini"
+        case "antigravity": "Antigravity"
         default: LAAModelFace.face(model: model, provider: provider).providerName ?? provider
         }
     }
@@ -385,30 +393,26 @@ extension LAAWorkModelSelection {
         let ordered = LAAWorkHarnessMenu.ordered(groups, current: current)
         for group in ordered {
             let sections = providers(group.models)
-            let other = handsOver && current != nil && group.id != current?.id
             for section in sections {
                 for model in section.models {
-                    if LAAModelFilter.isHiddenByPolicy(model: model.model, provider: model.provider, harness: group.harness) && model.id != chosen?.id { continue }
                     let isCurrent = group.id == current?.id && model.id == chosen?.id
+                    if LAAModelFilter.isHiddenByPolicy(model: model.model, provider: model.provider, harness: group.harness) && !isCurrent { continue }
+                    if model.onHold && !isCurrent { continue }
                     let isMetered = metered(model)
                     let availabilityReason = model.available ? nil : (model.profiles.compactMap(\.unavailableReason).first ?? "Unavailable")
                     let customReason = isCurrent ? nil : disabledReason(model)
                     let reason = customReason ?? availabilityReason
-                    let routeNote = model.billing ?? (sections.count > 1 || isMetered ? section.name + (isMetered ? " · Metered" : "") : group.harness.name)
-                    let switchesProvider = handsOver && chosen != nil && (other || model.provider != chosen?.provider)
-                    let notes = [routeNote, switchesProvider ? "Hands over" : nil, reason].compactMap { $0 }
                     let kind = LAAModelPickerCategorizer.category(
                         harness: group.harness,
                         model: model.model,
                         provider: model.provider,
                         metered: isMetered,
-                        billing: model.billing,
-                        onHold: model.onHold
+                        billing: model.billing
                     )
                     let item = LAAModelPickerCategory.Item(
                         id: "\(group.id)|\(model.id)",
                         title: model.label,
-                        subtitle: notes.isEmpty ? nil : notes.joined(separator: " · "),
+                        subtitle: nil,
                         harness: group.harness,
                         model: model.model,
                         provider: model.provider,
@@ -425,13 +429,11 @@ extension LAAWorkModelSelection {
                 }
             }
         }
-        let partitioned = LAAModelPickerCategorizer.partition(categorized)
         return LAAModelPickerSnapshot(
             title: title,
             notices: allNotices,
             topActions: topActions,
-            categories: partitioned.categories,
-            onHoldItems: partitioned.onHoldItems,
+            categories: LAAModelPickerCategorizer.group(categorized),
             toggle: toggle
         )
     }

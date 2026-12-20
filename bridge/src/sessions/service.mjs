@@ -1366,7 +1366,7 @@ export function createSessionService({
     if (daemon && geminiApiOverrideActive() && actsFreely(activeRecord) && !activeRecord.modelSwitch) {
       const obsProvider = activeRecord.observed?.provider ?? activeRecord.requested?.provider;
       const obsModel = activeRecord.observed?.model ?? activeRecord.requested?.model;
-      const isAgyProvider = obsProvider === 'antigravity' || obsProvider === 'antigravity-pro';
+      const isAgyProvider = obsProvider === 'antigravity';
       const targetModel = isAgyProvider
         ? (obsModel === 'gemini-4-neon'
           ? 'gemini-4-neon'
