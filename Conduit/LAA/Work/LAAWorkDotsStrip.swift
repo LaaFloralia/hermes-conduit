@@ -2,8 +2,8 @@
 import LAAKit
 import SwiftUI
 
-/// Compact, always-visible read-only status strip for the two Dots seats
-/// (`Monet` and `Monet Plus`), mounted in both iPhone and Mac Sessions headers.
+/// Compact, always-visible single-row read-only status strip for the two Dots
+/// seats (`Dots1` and `Dots2`), mounted in both iPhone and Mac Sessions headers.
 ///
 /// Polls `GET /v1/sessions/dots` independently of `GET /v1/sessions` using a
 /// conditional weak ETag so steady-state refreshes emit 304 and zero SwiftUI
@@ -56,9 +56,17 @@ struct LAAWorkDotsStrip: View {
             if showTopRule {
                 Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
             }
-            seatRow(pro)
-            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-            seatRow(plus)
+            HStack(alignment: .center, spacing: 0) {
+                seatCell(pro)
+                    .padding(.trailing, LAASpace.s8)
+                Rectangle()
+                    .fill(LAAColor.separator)
+                    .frame(width: LAAStroke.rule, height: 28)
+                    .accessibilityHidden(true)
+                seatCell(plus)
+                    .padding(.leading, LAASpace.s8)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -100,14 +108,14 @@ struct LAAWorkDotsStrip: View {
         }
     }
 
-    private func seatRow(_ item: LAAWorkDotsSeatDisplay) -> some View {
+    private func seatCell(_ item: LAAWorkDotsSeatDisplay) -> some View {
         Button {
             selectedSeat = item.seatID
         } label: {
             HStack(alignment: .center, spacing: LAASpace.s8) {
                 LAAWorkStatusMark(status: item.mark)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: LAASpace.s4) {
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: LAASpace.s4) {
                         Text(verbatim: item.seatName)
                             .laaTextStyle(.secondary)
@@ -116,7 +124,7 @@ struct LAAWorkDotsStrip: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: LAASpace.s4)
-                        Text(verbatim: item.statusLabel)
+                        Text(verbatim: item.compactStatusLabel)
                             .laaTextStyle(.note)
                             .fontWeight(.medium)
                             .foregroundStyle(item.statusColor)
@@ -131,7 +139,7 @@ struct LAAWorkDotsStrip: View {
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                     }
-                    Text(verbatim: item.subtitle)
+                    Text(verbatim: item.compactSubtitle)
                         .laaTextStyle(.note)
                         .foregroundStyle(LAAColor.secondaryText)
                         .lineLimit(1)
@@ -173,7 +181,7 @@ private struct LAAWorkDotsDetailSheet: View {
                     Text(verbatim: "Dots")
                         .laaTextStyle(.heading)
                         .foregroundStyle(LAAColor.text)
-                    Text(verbatim: "2席の稼働状態（読取専用・メタデータのみ）")
+                    Text(verbatim: "Dots1・Dots2 の稼働状態（読取専用・メタデータのみ）")
                         .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.secondaryText)
                 }

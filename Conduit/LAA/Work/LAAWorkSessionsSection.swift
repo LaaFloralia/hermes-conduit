@@ -278,6 +278,11 @@ struct LAAWorkSessionsSection: View {
                 linkRequest.dismissPhoneSessionLink()
                 linkedSessionID = sessionID
             }
+            LAAWorkBuildEnvStrip(
+                isVisible: shouldPoll,
+                refreshToken: refreshID &+ dotsRefreshID,
+                showTopRule: true
+            )
             Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
         }
     }

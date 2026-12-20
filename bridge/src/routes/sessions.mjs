@@ -12,6 +12,7 @@
 // client re-reads instead of assuming it saw everything.
 
 import { sessionRefItem } from '../refs/items.mjs';
+import { buildEnvEtag, createBuildEnvReader } from '../sessions/build-env.mjs';
 import { createDotsActivityReader, dotsActivityEtag } from '../sessions/dots-activity.mjs';
 import { activeReviewVersions, readReviewerStatus } from '../supervisor-status.mjs';
 import { conditionalJson, etagForJson } from './etag.mjs';
@@ -50,10 +51,13 @@ export function sessionsEtag(data, nowMs) {
   return etagForJson({ body: stable, bucket: Math.floor(nowMs / SESSION_ETAG_BUCKET_MS) });
 }
 
-export function createSessionRoutes({ sessions, sessionOptions, refreshProviders, supervisorFile, refs = null, daemon = null, reviewerState = null, dotsActivity = null, now = () => Date.now() }) {
+export function createSessionRoutes({ sessions, sessionOptions, refreshProviders, supervisorFile, refs = null, daemon = null, reviewerState = null, dotsActivity = null, buildEnv = null, now = () => Date.now() }) {
   const readDotsActivity = typeof dotsActivity === 'function'
     ? dotsActivity
     : createDotsActivityReader({ supervisorFile, sessions, refs, now, ...(dotsActivity && typeof dotsActivity === 'object' ? dotsActivity : {}) });
+  const readBuildEnv = typeof buildEnv === 'function'
+    ? buildEnv
+    : createBuildEnvReader({ supervisorFile, now, ...(buildEnv && typeof buildEnv === 'object' ? buildEnv : {}) });
   function refItem(record) {
     return sessionRefItem(record, refs?.refFor);
   }
@@ -258,6 +262,12 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
       handler: async ({ req }) => {
         const data = await readDotsActivity();
         return conditionalJson(req, data, { etag: dotsActivityEtag(data) });
+      } },
+    // Separate from list ETags: live build environment lanes change independently of session rows.
+    { method: 'GET', path: '/v1/sessions/build-env', auth: true, scope: 'sessions:read',
+      handler: async ({ req }) => {
+        const data = await readBuildEnv();
+        return conditionalJson(req, data, { etag: buildEnvEtag(data) });
       } },
     // The delegation path could not be started at all (wrapper missing, spawn
     // refused, its state lock is busy, or its caller check timed out before any write), so nothing

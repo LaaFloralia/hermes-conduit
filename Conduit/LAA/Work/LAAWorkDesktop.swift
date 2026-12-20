@@ -502,6 +502,11 @@ struct LAAWorkDesktopSessionsView: View {
                     ) { sessionID in
                         openResolvedSession(sessionID, archived: false)
                     }
+                    LAAWorkBuildEnvStrip(
+                        isVisible: LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen),
+                        refreshToken: refreshID &+ reloadID,
+                        showTopRule: true
+                    )
                 }
                 .padding(.horizontal, LAASpacing.x3)
                 .padding(.vertical, LAASpace.s8)

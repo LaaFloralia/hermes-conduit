@@ -703,6 +703,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...createSessionRoutes({
       sessions: sessionService,
       supervisorFile: options.supervisorFile,
+      buildEnv: options.buildEnv ?? null,
       refs,
       sessionOptions: sessionChoices,
       refreshProviders: availability?.refresh,

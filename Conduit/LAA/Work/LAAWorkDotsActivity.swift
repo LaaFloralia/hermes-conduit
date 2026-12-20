@@ -10,8 +10,8 @@ enum LAAWorkDotsSeatID: String, CaseIterable, Codable, Hashable, Sendable {
 
     var defaultName: String {
         switch self {
-        case .pro: "Monet"
-        case .plus: "Monet Plus"
+        case .pro: "Dots1"
+        case .plus: "Dots2"
         }
     }
 
@@ -19,6 +19,13 @@ enum LAAWorkDotsSeatID: String, CaseIterable, Codable, Hashable, Sendable {
         switch self {
         case .pro: "Pro · 公開リサーチ・定期"
         case .plus: "Plus · Session補助・定期"
+        }
+    }
+
+    var compactRoleHint: String {
+        switch self {
+        case .pro: "リサーチ"
+        case .plus: "補助"
         }
     }
 }
@@ -371,16 +378,18 @@ struct LAAWorkDotsPollState: Equatable, Sendable {
     }
 }
 
-/// Pure display projection for one compact seat row.
+/// Pure display projection for one compact seat cell/row.
 struct LAAWorkDotsSeatDisplay: Equatable {
     let seatID: LAAWorkDotsSeatID
     let seatName: String
     let statusLabel: String
+    let compactStatusLabel: String
     let statusColor: Color
     let mark: LAAWorkStatus
     let ageLabel: String?
     let exactTimestamp: String?
     let subtitle: String
+    let compactSubtitle: String
     let detailSummary: String
     let callerLabel: String
     let targetLabel: String
@@ -445,6 +454,16 @@ enum LAAWorkDotsPresentation {
         !hasFixture && paired && isVisible
     }
 
+    static func displaySeatName(raw: String, seatID: LAAWorkDotsSeatID) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return seatID.defaultName }
+        switch (seatID, trimmed) {
+        case (.pro, "Monet"), (.pro, "Monet Pro"): return "Dots1"
+        case (.plus, "Monet Plus"), (.plus, "Monetプラス"): return "Dots2"
+        default: return trimmed
+        }
+    }
+
     static func display(
         seatID: LAAWorkDotsSeatID,
         poll: LAAWorkDotsPollState,
@@ -457,11 +476,13 @@ enum LAAWorkDotsPresentation {
                 seatID: seatID,
                 seatName: seatID.defaultName,
                 statusLabel: "Unavailable",
+                compactStatusLabel: "未接続",
                 statusColor: LAAColor.end,
                 mark: .error,
                 ageLabel: relativeAge(lastStamp, now: now),
                 exactTimestamp: exactDate(lastStamp),
                 subtitle: detail,
+                compactSubtitle: failure == .unsupported ? "未対応" : "接続不可",
                 detailSummary: detail,
                 callerLabel: "Unknown",
                 targetLabel: detail,
@@ -477,11 +498,13 @@ enum LAAWorkDotsPresentation {
                 seatID: seatID,
                 seatName: seatID.defaultName,
                 statusLabel: checking ? "Checking…" : "Unavailable",
+                compactStatusLabel: checking ? "確認中" : "未確認",
                 statusColor: checking ? LAAColor.secondaryText : LAAColor.end,
                 mark: checking ? .pending : .error,
                 ageLabel: nil,
                 exactTimestamp: nil,
                 subtitle: checking ? "状態を確認中…" : "未確認",
+                compactSubtitle: checking ? seatID.compactRoleHint : "状態未確認",
                 detailSummary: checking ? "Dots の稼働状態を確認しています。" : "Dots の稼働状態が未確認です。空きとは判定しません。",
                 callerLabel: "Unknown",
                 targetLabel: checking ? "確認中" : "未取得",
@@ -499,7 +522,7 @@ enum LAAWorkDotsPresentation {
         fallbackID: LAAWorkDotsSeatID,
         now: Date
     ) -> LAAWorkDotsSeatDisplay {
-        let name = seat.name.isEmpty ? fallbackID.defaultName : seat.name
+        let name = displaySeatName(raw: seat.name, seatID: fallbackID)
         let status = statusStyle(seat.state)
         let age = relativeAge(seat.source.updatedAt, now: now)
         let exact = exactDate(seat.source.updatedAt)
@@ -510,21 +533,27 @@ enum LAAWorkDotsPresentation {
         let detail = detailExplanation(seat)
 
         let subtitle: String
+        let compactSubtitle: String
         switch seat.state {
         case .idle:
             subtitle = [caller, queue].compactMap { $0 }.joined(separator: " · ")
+            compactSubtitle = queue ?? "\(fallbackID.compactRoleHint) · 空き"
         case .stale:
             let base = target.isEmpty ? "最終観測から更新なし" : "\(target) · 更新停止"
             subtitle = base
+            compactSubtitle = age.map { "停止 \($0)" } ?? "更新停止"
         case .unavailable, .unknown:
             let reason = reasonMessage(seat.reason)
             subtitle = target.isEmpty ? reason : "\(target) · \(reason)"
+            compactSubtitle = compactReason(seat.reason)
         case .submissionUncertain, .submitting:
             let note = seat.state == .submitting ? "投入を確認中" : "投入結果が未確定"
             subtitle = target.isEmpty ? note : "\(target) · \(note)"
+            compactSubtitle = seat.state == .submitting ? "投入確認中" : "投入未確定"
         case .busyExternal:
             let note = seat.reason == "external_pending_collect" ? "外部回収待ち" : "外部作業中"
             subtitle = [caller, note, queue].compactMap { $0 }.joined(separator: " · ")
+            compactSubtitle = seat.reason == "external_pending_collect" ? "回収待ち" : "外部作業中"
         case .running, .waiting, .reserved:
             var parts: [String] = []
             if shouldShowCallerBesideTarget(seat: seat, caller: caller, target: target) {
@@ -537,17 +566,20 @@ enum LAAWorkDotsPresentation {
                 parts.append(queue)
             }
             subtitle = parts.isEmpty ? caller : parts.joined(separator: " · ")
+            compactSubtitle = compactTargetLine(seat: seat, fallbackID: fallbackID, caller: caller, queue: queue)
         }
 
         return LAAWorkDotsSeatDisplay(
             seatID: fallbackID,
             seatName: name,
             statusLabel: status.label,
+            compactStatusLabel: status.compactLabel,
             statusColor: status.color,
             mark: status.mark,
             ageLabel: age,
             exactTimestamp: exact,
             subtitle: subtitle,
+            compactSubtitle: compactSubtitle,
             detailSummary: detail,
             callerLabel: caller,
             targetLabel: target.isEmpty ? (seat.state == .idle ? "割当なし" : "対象不明") : target,
@@ -555,6 +587,51 @@ enum LAAWorkDotsPresentation {
             openableSessionID: openable,
             rawSeat: seat
         )
+    }
+
+    private static func compactTargetLine(
+        seat: LAAWorkDotsSeat,
+        fallbackID: LAAWorkDotsSeatID,
+        caller: String,
+        queue: String?
+    ) -> String {
+        if let routine = seat.target.routine {
+            return routine.label
+        }
+        if let session = seat.target.session {
+            let prefix = seat.workKind == .adviser ? "Adv " : ""
+            if let ref = session.ref, !ref.isEmpty {
+                if seat.caller.kind == .employee, !caller.isEmpty {
+                    return "\(caller) · \(prefix)\(ref)"
+                }
+                if let title = session.title, !title.isEmpty {
+                    return "\(prefix)\(ref) \(title)"
+                }
+                return "\(prefix)\(ref)"
+            }
+            if let title = session.title, !title.isEmpty {
+                return "\(prefix)\(title)"
+            }
+        }
+        if let project = seat.target.project {
+            if let name = project.name, !name.isEmpty { return name }
+            if let ref = project.ref, !ref.isEmpty { return ref }
+        }
+        if let req = seat.target.requirementId {
+            return req
+        }
+        if let queue { return queue }
+        return fallbackID.compactRoleHint
+    }
+
+    private static func compactReason(_ reason: String?) -> String {
+        switch reason {
+        case "permission_denied", "queue_permission_denied": "権限なし"
+        case "state_missing", "source_unconfigured": "未設定"
+        case "corrupt_json", "invalid_schema", "queue_corrupt": "破損"
+        case "tick_stale": "更新停止"
+        default: "取得不可"
+        }
     }
 
     private static func shouldShowCallerBesideTarget(seat: LAAWorkDotsSeat, caller: String, target: String) -> Bool {
@@ -567,17 +644,17 @@ enum LAAWorkDotsPresentation {
         return !caller.isEmpty && caller != target
     }
 
-    private static func statusStyle(_ state: LAAWorkDotsSeatState) -> (label: String, color: Color, mark: LAAWorkStatus) {
+    private static func statusStyle(_ state: LAAWorkDotsSeatState) -> (label: String, compactLabel: String, color: Color, mark: LAAWorkStatus) {
         switch state {
-        case .running: ("Running", LAAColor.link, .running)
-        case .waiting: ("Waiting", LAAColor.link, .pending)
-        case .submitting: ("Submitting", LAAColor.attention, .decision)
-        case .submissionUncertain: ("Unconfirmed", LAAColor.attention, .decision)
-        case .busyExternal: ("Busy", LAAColor.attention, .decision)
-        case .reserved: ("Reserved", LAAColor.link, .pending)
-        case .idle: ("Idle", LAAColor.secondaryText, .pending)
-        case .stale: ("Stale", LAAColor.end, .error)
-        case .unavailable, .unknown: ("Unavailable", LAAColor.end, .error)
+        case .running: ("Running", "稼働", LAAColor.link, .running)
+        case .waiting: ("Waiting", "待機", LAAColor.link, .pending)
+        case .submitting: ("Submitting", "確認中", LAAColor.attention, .decision)
+        case .submissionUncertain: ("Unconfirmed", "未確定", LAAColor.attention, .decision)
+        case .busyExternal: ("Busy", "占有", LAAColor.attention, .decision)
+        case .reserved: ("Reserved", "予約", LAAColor.link, .pending)
+        case .idle: ("Idle", "空き", LAAColor.secondaryText, .pending)
+        case .stale: ("Stale", "停止", LAAColor.end, .error)
+        case .unavailable, .unknown: ("Unavailable", "不可", LAAColor.end, .error)
         }
     }
 
@@ -754,7 +831,7 @@ enum LAAWorkDotsFixture {
         switch name {
         case "dual-active":
             proSeat = LAAWorkDotsSeat(
-                seat: "pro", name: "Monet", state: .running, lastKnownState: nil, reason: nil,
+                seat: "pro", name: "Dots1", state: .running, lastKnownState: nil, reason: nil,
                 workKind: .session, evidence: .linkedSession, submissionUncertain: false,
                 startedAt: stamp(-120), subagents: 6, waveId: "dots-fixture-pro",
                 caller: .init(kind: .employee, profile: "laa-cto", name: "Ada", verified: true),
@@ -767,7 +844,7 @@ enum LAAWorkDotsFixture {
                 source: .init(status: .ok, stale: false, updatedAt: stamp(-5), lastTickAt: stamp(-5), staleAfterMs: 420_000)
             )
             plusSeat = LAAWorkDotsSeat(
-                seat: "plus", name: "Monet Plus", state: .running, lastKnownState: nil, reason: nil,
+                seat: "plus", name: "Dots2", state: .running, lastKnownState: nil, reason: nil,
                 workKind: .adviser, evidence: .linkedSession, submissionUncertain: false,
                 startedAt: stamp(-90), subagents: 6, waveId: "dots-fixture-plus",
                 caller: .init(kind: .session, profile: nil, name: "S2", verified: true),
@@ -781,7 +858,7 @@ enum LAAWorkDotsFixture {
             )
         case "mixed-states":
             proSeat = LAAWorkDotsSeat(
-                seat: "pro", name: "Monet", state: .submissionUncertain, lastKnownState: nil,
+                seat: "pro", name: "Dots1", state: .submissionUncertain, lastKnownState: nil,
                 reason: "awaiting_submit_review", workKind: .routine, evidence: .schedulerWave,
                 submissionUncertain: true, startedAt: stamp(-180), subagents: 6, waveId: "dots-fixture-sub",
                 caller: .init(kind: .routine, profile: nil, name: "Routine", verified: true),
@@ -790,7 +867,7 @@ enum LAAWorkDotsFixture {
                 source: .init(status: .ok, stale: false, updatedAt: stamp(-10), lastTickAt: stamp(-10), staleAfterMs: 420_000)
             )
             plusSeat = LAAWorkDotsSeat(
-                seat: "plus", name: "Monet Plus", state: .stale, lastKnownState: .running,
+                seat: "plus", name: "Dots2", state: .stale, lastKnownState: .running,
                 reason: "tick_stale", workKind: .catalog, evidence: .schedulerWave,
                 submissionUncertain: false, startedAt: stamp(-900), subagents: 6, waveId: "dots-fixture-stale",
                 caller: .init(kind: .system, profile: nil, name: "Auto research", verified: false),
@@ -800,7 +877,7 @@ enum LAAWorkDotsFixture {
             )
         case "idle":
             proSeat = LAAWorkDotsSeat(
-                seat: "pro", name: "Monet", state: .idle, lastKnownState: nil, reason: nil,
+                seat: "pro", name: "Dots1", state: .idle, lastKnownState: nil, reason: nil,
                 workKind: nil, evidence: .none, submissionUncertain: false,
                 startedAt: nil, subagents: nil, waveId: nil,
                 caller: .init(kind: .unassigned, profile: nil, name: nil, verified: true),
@@ -809,7 +886,7 @@ enum LAAWorkDotsFixture {
                 source: .init(status: .ok, stale: false, updatedAt: stamp(-4), lastTickAt: stamp(-4), staleAfterMs: 420_000)
             )
             plusSeat = LAAWorkDotsSeat(
-                seat: "plus", name: "Monet Plus", state: .idle, lastKnownState: nil, reason: nil,
+                seat: "plus", name: "Dots2", state: .idle, lastKnownState: nil, reason: nil,
                 workKind: nil, evidence: .none, submissionUncertain: false,
                 startedAt: nil, subagents: nil, waveId: nil,
                 caller: .init(kind: .unassigned, profile: nil, name: nil, verified: true),
@@ -820,7 +897,7 @@ enum LAAWorkDotsFixture {
         case "unavailable":
             proSeat = .unavailable(id: .pro, reason: "permission_denied")
             plusSeat = LAAWorkDotsSeat(
-                seat: "plus", name: "Monet Plus", state: .busyExternal, lastKnownState: nil,
+                seat: "plus", name: "Dots2", state: .busyExternal, lastKnownState: nil,
                 reason: "external_pending_collect", workKind: .external, evidence: .externalStatus,
                 submissionUncertain: false, startedAt: nil, subagents: nil, waveId: nil,
                 caller: .init(kind: .unknown, profile: nil, name: nil, verified: false),

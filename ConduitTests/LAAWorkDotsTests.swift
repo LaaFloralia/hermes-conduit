@@ -95,7 +95,7 @@ final class LAAWorkDotsTests: XCTestCase {
             "seats": [
               {
                 "seat": "pro",
-                "name": "Monet",
+                "name": "Dots1",
                 "state": "\(proState)",
                 "lastKnownState": null,
                 "reason": null,
@@ -117,7 +117,7 @@ final class LAAWorkDotsTests: XCTestCase {
               },
               {
                 "seat": "plus",
-                "name": "Monet Plus",
+                "name": "Dots2",
                 "state": "\(plusState)",
                 "lastKnownState": null,
                 "reason": null,
@@ -277,17 +277,27 @@ final class LAAWorkDotsTests: XCTestCase {
 
         let pro = LAAWorkDotsPresentation.display(seatID: .pro, poll: poll, now: now)
         let plus = LAAWorkDotsPresentation.display(seatID: .plus, poll: poll, now: now)
-        XCTAssertEqual(pro.seatName, "Monet")
+        XCTAssertEqual(pro.seatName, "Dots1")
         XCTAssertEqual(pro.statusLabel, "Running")
+        XCTAssertEqual(pro.compactStatusLabel, "稼働")
         XCTAssertEqual(pro.callerLabel, "Ada")
         XCTAssertTrue(pro.subtitle.contains("Ada"))
         XCTAssertTrue(pro.subtitle.contains("S1"))
+        XCTAssertTrue(pro.compactSubtitle.contains("Ada"))
         XCTAssertEqual(pro.openableSessionID, "ses_1111111111111111")
 
-        XCTAssertEqual(plus.seatName, "Monet Plus")
+        XCTAssertEqual(plus.seatName, "Dots2")
         XCTAssertEqual(plus.statusLabel, "Running")
+        XCTAssertEqual(plus.compactStatusLabel, "稼働")
         XCTAssertTrue(plus.subtitle.contains("Adviser"))
         XCTAssertTrue(plus.subtitle.contains("S2"))
+        XCTAssertTrue(plus.compactSubtitle.contains("Adv"))
+
+        // Legacy Bridge names normalize cleanly to Dots1 / Dots2.
+        XCTAssertEqual(LAAWorkDotsPresentation.displaySeatName(raw: "Monet", seatID: .pro), "Dots1")
+        XCTAssertEqual(LAAWorkDotsPresentation.displaySeatName(raw: "Monet Plus", seatID: .plus), "Dots2")
+        XCTAssertEqual(LAAWorkDotsPresentation.displaySeatName(raw: "Monetプラス", seatID: .plus), "Dots2")
+        XCTAssertEqual(LAAWorkDotsPresentation.displaySeatName(raw: "Custom", seatID: .pro), "Custom")
 
         // Initial loading state before first response is Checking, never Idle.
         var initial = LAAWorkDotsPollState()
