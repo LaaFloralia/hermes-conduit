@@ -1,4 +1,5 @@
 #if DEBUG && LAA_BUILD
+import Security
 import XCTest
 @testable import Conduit
 
@@ -84,6 +85,24 @@ final class LAALabLaneGuardTests: XCTestCase {
         let refusal = HTTPURLResponse(url: origin, statusCode: 421, httpVersion: nil, headerFields: ["X-LAA-Lane": "lab-a"])!
         XCTAssertThrowsError(try policy.verifyBridgeResponse(refusal)) { XCTAssertEqual($0 as? LAABridgeError, .laneMismatch) }
     }
+
+    #if targetEnvironment(simulator)
+    func testUnsignedSimulatorInMemoryFallbackIsRestrictedToMissingEntitlementAndLabService() {
+        let labService = "com.laa.hortensia.bridge.lab.unit-test"
+        XCTAssertTrue(LAABridgeKeychain.shouldFallbackToInMemoryForSimulator(
+            status: errSecMissingEntitlement, allowsFallback: true, service: labService))
+        XCTAssertFalse(LAABridgeKeychain.shouldFallbackToInMemoryForSimulator(
+            status: errSecInteractionNotAllowed, allowsFallback: true, service: labService))
+        XCTAssertFalse(LAABridgeKeychain.shouldFallbackToInMemoryForSimulator(
+            status: errSecAuthFailed, allowsFallback: true, service: labService))
+        XCTAssertFalse(LAABridgeKeychain.shouldFallbackToInMemoryForSimulator(
+            status: errSecSuccess, allowsFallback: true, service: labService))
+        XCTAssertFalse(LAABridgeKeychain.shouldFallbackToInMemoryForSimulator(
+            status: errSecMissingEntitlement, allowsFallback: false, service: labService))
+        XCTAssertFalse(LAABridgeKeychain.shouldFallbackToInMemoryForSimulator(
+            status: errSecMissingEntitlement, allowsFallback: true, service: LAABridgeKeychain.currentService))
+    }
+    #endif
 
     private var credentials: LAABridgeCredentials { .init(baseURL: origin, deviceID: "fixture", token: "test-only") }
     private struct Payload: Decodable { let value: Bool }
