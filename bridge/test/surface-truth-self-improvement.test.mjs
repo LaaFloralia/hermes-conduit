@@ -1509,7 +1509,11 @@ test('TestFlight number and history checks do not require a delivery receipt', (
     'iPhone TestFlightの最新ビルド番号をASCで照合する。新規ビルドは禁止。',
     'TestFlightの配信履歴を読み取り専用で確認する',
     'TestFlight番号と新たに配信していないことを履歴で確認する',
+    'TestFlightの配信状況を確認してください（ビルドや配信はしない）',
+    'TestFlightの現在のバージョン・ビルド番号を確認してほしい',
+    'TestFlightの配信済みビルド番号をASCと照合する（読取専用）',
     'Verify the latest TestFlight build number from history. Do not start a build.',
+    'Read-only check of the latest TestFlight build number without uploading',
   ]) {
     assert.deepEqual(extractRequestedSurfaces([text]), [], text);
     assert.equal(evaluateSurfaceTruth({ originalTexts: [text] }).ok, true, text);
@@ -1524,8 +1528,11 @@ test('TestFlight delivery still requires proof alone or alongside a read-only ch
     ['TestFlight番号を上げて配信してから確認する'],
     ['TestFlight番号を照合後に配信して'],
     ['TestFlight番号を照合し、新しいビルドを配信して'],
+    ['TestFlightの配信状況を確認し、新ビルドをアップロードしてください'],
+    ['TestFlightの現在のバージョン・ビルド番号を確認し、更新版をリリースしてください'],
     ['TestFlight番号の照合。既存ビルドを配信して'],
     ['Check the TestFlight build number and upload the new build.'],
+    ['Read-only check of the latest TestFlight build number, then ship a new build.'],
     ['TestFlight番号を照合し、HortensiaをTestFlightへ配信して'],
     ['TestFlightへアップロードして。TestFlightのビルド履歴を確認する'],
     ['TestFlight番号の照合。ビルド起動は禁止', '既存ビルドをTestFlightに配信する'],

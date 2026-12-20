@@ -139,10 +139,10 @@ const LIVE_MAC_DEPLOY_RE = new RegExp([
 // Match the record being inspected, not the whole sentence: a second TestFlight
 // mention in the same request may still be an upload target. Keep a single target
 // too when the number check is a step in delivery (e.g. 番号を照合後に配信して).
-const TESTFLIGHT_RECORD = String.raw`(?<![\w/.-])(?:(?:iPhone|iOS)[ \t]*(?:の)?(?:最新)?)?(?:TestFlight|テストフライト)[ \t]*(?:の)?(?:最新の?)?(?:(?:ビルド|配信)?(?:番号|履歴)|(?:build +)?numbers?\b|(?:(?:build|delivery|release) +)?history\b)`;
+const TESTFLIGHT_RECORD = String.raw`(?<![\w/.-])(?:(?:iPhone|iOS)[ \t]*(?:の)?(?:最新)?)?(?:TestFlight|テストフライト)[ \t]*(?:の)?(?:(?:最新|現在|配信済み|公開済み|登録済み)(?:の)?)?(?:(?:バージョン[・/]?|ビルド|配信(?:済み)?|リリース)?(?:番号|履歴|状況|状態|一覧|バージョン)|(?:(?:build|version|release|delivery) +)?(?:numbers?|history|status|versions?)\b)`;
 const TESTFLIGHT_RECORD_CHECK = [
-  String.raw`${TESTFLIGHT_RECORD}(?=[^\n。！？、,;；.]{0,64}(?:確認|照合|検証|チェック|参照|閲覧|\b(?:check|verification|comparison)\b))`,
-  String.raw`\b(?:check|verify|compare|inspect|review|read[- ]only) +(?:the +)?(?:(?:latest|current) +)?${TESTFLIGHT_RECORD}`,
+  String.raw`${TESTFLIGHT_RECORD}(?=[^\n。！？、,;；.]{0,64}(?:確認|照合|検証|チェック|参照|閲覧|\b(?:check|verification|comparison|audit|lookup)\b))`,
+  String.raw`\b(?:check|verify|compare|inspect|review|read[- ]only(?: +(?:check|lookup|verification|audit|comparison))?)(?: +of)? +(?:the +)?(?:(?:latest|current) +)?${TESTFLIGHT_RECORD}`,
 ].join('|');
 // A following imperative may inherit the target without repeating TestFlight.
 // Stop at a different named destination, and don't treat 配信がない as an action.
