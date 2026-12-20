@@ -410,8 +410,9 @@ export function createSessionService({
       // Workspace DeepInfra DS1214 is an attached subagent or an explicit owner pick only, never the automatic parent.
       admission = await admitRoute(plan, { check, offered: standingOffered, quotaError: quotaBlockedError });
       profile = plan.profile;
-      autoRoute = { ...grade, policy: ROUTE_POLICY, worker: plan.worker, advisor: plan.advisor };
+      autoRoute = { ...grade, policy: ROUTE_POLICY, worker: plan.worker, advisor: plan.advisor, ...(plan.preset ? { preset: plan.preset } : {}) };
     }
+    const launchProfileId = profile;
     const matchesProfile = (item) => item.id === profile;
     let offered;
     if (automatic) {
@@ -426,6 +427,20 @@ export function createSessionService({
       }
     }
     if (!offered) throw badRequest('model_choice_invalid', 'choose a listed Session profile');
+    // Owner 2026-12-20: resolve Orchestrator+Swarm preset (manual pick or automatic tier preset)
+    // to its real underlying parent profile while preserving launchProfileId & preset contract.
+    let presetSpec = null;
+    if (offered.preset === true && typeof offered.presetParentProfile === 'string') {
+      presetSpec = (Array.isArray(registry?.orchestratorPresets) ? registry.orchestratorPresets : [])
+        .find((item) => item?.id === offered.id) ?? null;
+      const realOffered = lookup(offered.presetParentProfile);
+      if (!presetSpec || !realOffered) throw badRequest('model_choice_invalid', 'preset parent profile is unavailable');
+      offered = realOffered;
+      profile = realOffered.id;
+    } else if (automatic && autoRoute?.preset) {
+      presetSpec = (Array.isArray(registry?.orchestratorPresets) ? registry.orchestratorPresets : [])
+        .find((item) => item?.id === autoRoute.preset) ?? null;
+    }
     if (persistent && !supportsPersistent(offered.provider, offered.model)) {
       throw badRequest('persistent_unsupported', 'Persistent requires Pi GPT-6.3 Astra');
     }
@@ -586,12 +601,18 @@ export function createSessionService({
     // The delegation wrapper requires the task fields; a plain chat session
     // gets neutral defaults, an explicit body can describe the job properly.
     const plainPrompt = [body.purpose, body.completion, body.scope, body.returnTo].every((field) => field === undefined || field === null);
+    const presetBlock = presetSpec?.prompt
+      ? `<orchestrator_preset id="${presetSpec.id}">\n${presetSpec.prompt}\n</orchestrator_preset>`
+      : null;
+    const baseComposedPrompt = (instructions || files.length > 0)
+      ? composePrompt(project.id, instructions, files, prompt)
+      : (presetBlock ? `<user_request>\n${prompt}\n</user_request>` : prompt);
     const task = {
       purpose: asText(body.purpose ?? 'LAA Bridge session', 'purpose', { max: 2000 }),
       completion: asText(body.completion ?? 'Answer the request and leave the result for the Bridge to collect.', 'completion', { max: 2000 }),
       scope: asText(body.scope ?? 'Only the assigned workspace and task; do not touch other conversations.', 'scope', { max: 2000 }),
       returnTo: asText(body.returnTo ?? 'The requesting Bridge device', 'returnTo', { max: 2000 }),
-      prompt: (instructions || files.length > 0) ? composePrompt(project.id, instructions, files, prompt) : prompt,
+      prompt: presetBlock ? `${presetBlock}\n\n${baseComposedPrompt}` : baseComposedPrompt,
     };
 
     // The Paseo agent title: the project is what the owner recognises in the
@@ -609,6 +630,7 @@ export function createSessionService({
       title,
       ...(parent ? { parentAgentId, parentProvider, role } : (role === 'advisor' ? { role } : {})),
       ...(confidential ? { confidential: true } : {}),
+      ...(presetSpec ? { preset: presetSpec.id } : {}),
       ...(offered.provider === 'dsh' ? { env: { LAA_DSH_TOOLS_PROFILE: 'worker' } } : {}),
       ...(owner ? { ownerSignature: ownerSignatureFor(offered, task.prompt, prompt) } : {}),
       ...(pictures?.length ? { images: pictures } : {}),
@@ -636,7 +658,8 @@ export function createSessionService({
       sentTitle: title,
       initialInstruction: { text: body.prompt, createdAt: new Date(now()).toISOString(), source: "Bridge" },
       profile: effectiveProfile,
-      launchProfile: profile,
+      launchProfile: launchProfileId,
+      ...(presetSpec ? { preset: presetSpec.id } : {}),
       ...(autoRoute ? { autoRoute } : {}),
       ...(quotaSubstitution ? { quotaSubstitution } : {}),
       mode,

@@ -184,7 +184,7 @@ export function personalAgentAdapter({
     // names its own sessions so the daemon does not show "laa-bridge" as the
     // owner. The wrapper leaves it out of the request digest, so a title change
     // is not a different request.
-    create({ requestId, profile, cwd, task, title, mode, fast, persistent, plainPrompt, ownerSignature = null, confidential = false, role = null, images }) {
+    create({ requestId, profile, cwd, task, title, mode, fast, persistent, plainPrompt, ownerSignature = null, confidential = false, role = null, preset = null, images }) {
       return call('create', {
         requestId,
         profile,
@@ -199,6 +199,7 @@ export function personalAgentAdapter({
         ...(persistent === true ? { persistent } : {}),
         ...(confidential === true ? { confidential: true } : {}),
         ...(typeof role === 'string' && role ? { role } : {}),
+        ...(typeof preset === 'string' && preset ? { preset } : {}),
       });
     },
     status({ requestId }) {

@@ -174,22 +174,36 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
       if (selected) return { profile: selected, fallback: null, worker: null, advisor: null };
     }
   } else if (astraActive && domain !== 'routine') {
-    // Owner 2026-12-20: difficulty-tiered parent routing (S -> Helium High, M/L -> Neon High,
-    // Hard/Critical or major Studio -> Neon XHigh) with DS1214 High default subagent worker and
-    // GPT-6.3 Astra High/Max reserved for design/3D/Gazania/important subagents & advisers.
+    // Owner 2026-12-20 final Orchestrator+Swarm preset routing:
+    // - S/M (non-trading, non-security, non-studio) -> preset-helium-ds1214 (Helium High + DS1214 Medium)
+    // - L / security S-M / ordinary studio -> preset-neon-ds1214 (Neon High + DS1214 High)
+    // - Hard/Critical / trading / major studio -> preset-neon-astra-helium (Neon XHigh + Astra High/Max + Helium High, NO DS1214)
     const lightSeat = resolved.registry?.profiles?.['helium-high'] ? 'helium-high' : 'hydrogen-high';
-    const parentProfile = (tier === 'S' && !studio && domain !== 'trading' && domain !== 'security') || (domain === 'chore' && !hardTask)
+    const isCriticalTier = hardTask || domain === 'trading' || (studio && TIERS.indexOf(tier) >= 2);
+    const isStandardSM = !isCriticalTier && ['S', 'M'].includes(tier) && !studio && domain !== 'security';
+    const parentProfile = isStandardSM
       ? lightSeat
-      : (hardTask || (studio && TIERS.indexOf(tier) >= 2))
+      : isCriticalTier
         ? 'neon-xhigh'
         : 'neon-high';
-    const worker = resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high']
-      ? 'pi-deepinfra-deepseek-flash-high'
-      : null;
-    const advisor = (studio || hardTask || domain === 'trading') && hasAstra(resolved.registry, ASTRA_MAX)
+    const worker = isCriticalTier
+      ? ASTRA
+      : isStandardSM
+        ? (resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-medium']
+          ? 'pi-deepinfra-deepseek-flash-medium'
+          : (resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high'] ? 'pi-deepinfra-deepseek-flash-high' : null))
+        : (resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high']
+          ? 'pi-deepinfra-deepseek-flash-high'
+          : null);
+    const advisor = isCriticalTier && hasAstra(resolved.registry, ASTRA_MAX)
       ? ASTRA_MAX
       : null;
-    return { profile: parentProfile, fallback: null, worker, advisor };
+    const preset = isCriticalTier
+      ? 'preset-neon-astra-helium'
+      : isStandardSM
+        ? 'preset-helium-ds1214'
+        : 'preset-neon-ds1214';
+    return { profile: parentProfile, fallback: null, worker, advisor, preset };
   }
   const [parent, worker, advisor] = cell.split('/');
   if (domain === 'routine' && (parent === 'C' || TIERS.indexOf(tier) >= 3)) {
