@@ -147,7 +147,7 @@ export async function decisionsCommand(argv, flags, io = {}) {
     else if (sub === 'stats') for (const [key, count] of Object.entries(result)) write(`${key}: ${count}\n`);
     else if (flags['monet-log']) for (const r of result.items) write(`${r.time}  ${r.subject}  ${r.chosenOption}  ${r.reason}\n`);
     else if (sub === 'images') for (const r of result.images) write(`${r.option ? `option ${r.option}` : 'general'}  ${r.path}\n`);
-    else if (result.decision) write(`${result.decision.id}  ${result.decision.status}  ${result.decision.title}\n回答: ${result.decision.answer?.label ?? '未回答'}\n配達: ${result.decision.delivery?.state ?? '未回答'}${result.decision.delivery?.waiting ? '（会話が空き次第、自動で届けます）' : ''}\n`);
+    else if (result.decision) write(`${result.decision.id}  ${result.decision.status}  ${result.decision.title}\n回答: ${result.decision.answer?.label ?? '未回答'}\n配達: ${result.decision.delivery?.state ?? '未回答'}${result.decision.delivery?.error ? `（${result.decision.delivery.error}）` : ''}${result.decision.delivery?.waiting ? '（会話が空き次第、自動で届けます）' : ''}\n`);
     else for (const r of result.items) write(`${r.ref ?? r.id ?? r.sessionId}  ${r.status}  ${r.category}  ${r.title}\n`);
     return 0;
   } catch (e) {

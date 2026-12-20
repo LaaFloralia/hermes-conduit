@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { createDecisionStore, decisionCategory } from '../src/decisions/store.mjs';
-import { createDecisionService } from '../src/decisions/service.mjs';
+import { createDecisionService, WAIT_LIMITS } from '../src/decisions/service.mjs';
 import { settledFlowDecisions } from '../src/decisions/settled.mjs';
 import { createDecisionBadgePublisher, ownerBadgeCount } from '../src/decisions/badge.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
@@ -1470,4 +1470,82 @@ test('no-op prune, requeueBusy, requeueMonetFailed, and replayed add skip rewrit
   const after = statSync(store.file);
   assert.equal(after.ino, before.ino, 'no-op maintenance calls must not atomically rewrite decisions.json');
   assert.equal(after.mtimeMs, before.mtimeMs);
+});
+
+test('delivery: engine_draining is held and preserved instead of rounded to paseo_unavailable', async (t) => {
+  const f = fixture(t, { limits: { ...WAIT_LIMITS, maxHolds: 2, unavailableMs: 60_000 } });
+  let draining = true;
+  let sentCount = 0;
+  f.daemon.send = async (id, message) => { sentCount += 1; f.sent.push({ id, ...message }); };
+  f.daemon.status = async () => {
+    if (draining) throw new BridgeError(503, 'engine_draining', 'Work is preparing to reload');
+    return { daemonStatus: sentCount > 0 ? 'running' : 'idle', activeTurn: sentCount > 0, pending: [], updatedAt: new Date(f.now() + 1000).toISOString() };
+  };
+  const r = f.service.add(request({ requestId: 'drain-ok' })).decision;
+  const held = await f.service.answer({ id: r.id, deviceId: 'phone', body: { requestId: 'a-drain-ok', optionIndex: 0 } });
+  assert.equal(held.decision.delivery.state, 'pending');
+  assert.equal(held.decision.delivery.waiting, true);
+  assert.equal(held.decision.delivery.error, null);
+  assert.equal(f.notifications.filter((e) => e.kind === 'decision.failed').length, 0);
+
+  // When the drain ends, deliverWaiting delivers cleanly.
+  draining = false;
+  f.advance(WAIT_LIMITS.fastMs);
+  await f.service.deliverWaiting();
+  assert.equal(f.store.get(r.id).delivery.state, 'delivered');
+  assert.equal(f.sent.length, 1);
+
+  // Persistent engine_draining exhausts with code `engine_draining`, not `paseo_unavailable`.
+  draining = true;
+  const r2 = f.service.add(request({ requestId: 'drain-persist' })).decision;
+  await f.service.answer({ id: r2.id, deviceId: 'phone', body: { requestId: 'a-drain-persist', optionIndex: 0 } });
+  f.advance(WAIT_LIMITS.fastMs);
+  await f.service.deliverWaiting();
+  f.advance(60_000);
+  await f.service.deliverWaiting();
+  const failed = f.store.get(r2.id);
+  assert.equal(failed.delivery.state, 'failed');
+  assert.equal(failed.delivery.error, 'engine_draining');
+});
+
+test('legacy ses_* decisions are not withdrawn or retired on transient sessionStore read errors, and CLI prints delivery.error', async (t) => {
+  let failRead = false;
+  const sessionStore = {
+    all: () => {
+      if (failRead) throw new Error('transient_sqlite_busy');
+      return [{ id: 'ses_aaaaaaaaaaaaaaaa', delegate: { sessionId: 'agent-legacy-1' }, name: 'Legacy' }];
+    },
+  };
+  const f = fixture(t, { start: Date.now(), sessionStore });
+  const openLegacy = f.store.add({
+    ...request({ requestId: 'legacy-open' }),
+    source: { paseoAgentId: 'ses_aaaaaaaaaaaaaaaa', sessionId: 'ses_aaaaaaaaaaaaaaaa', name: 'Legacy' },
+  }).decision;
+  const failedLegacy = f.store.add({
+    ...request({ requestId: 'legacy-failed' }),
+    source: { paseoAgentId: 'ses_aaaaaaaaaaaaaaaa', sessionId: 'ses_aaaaaaaaaaaaaaaa', name: 'Legacy' },
+  }).decision;
+  const reserved = f.store.reserve(failedLegacy.id, 'phone', { requestId: 'a-legacy-failed', optionIndex: 0 }).decision;
+  f.store.settle(failedLegacy.id, reserved.delivery.messageId, 'failed', 'paseo_unavailable');
+
+  failRead = true;
+  await f.service.list();
+  assert.equal(f.store.get(openLegacy.id).status, 'open');
+  assert.equal(f.store.get(failedLegacy.id).delivery.state, 'failed');
+  assert.equal(f.store.get(failedLegacy.id).delivery.error, 'paseo_unavailable');
+
+  // Answering during a transient store error fails transiently instead of retiring as invalid_target.
+  const ans = await f.service.answer({ id: openLegacy.id, deviceId: 'phone', body: { requestId: 'a-legacy-open', optionIndex: 0 } });
+  assert.equal(ans.decision.delivery.state, 'failed');
+  assert.equal(ans.decision.delivery.error, 'paseo_unavailable');
+
+  // Non-JSON CLI `status` prints delivery.error alongside delivery.state.
+  const shown = runCli(f.dir, ['status', failedLegacy.id]);
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.match(shown.stdout, /配達:\s*failed（paseo_unavailable）/);
+
+  // Once sessionStore recovers, legacy target resolves cleanly.
+  failRead = false;
+  const retried = await f.service.answer({ id: failedLegacy.id, deviceId: 'phone', body: { requestId: 'retry-legacy-failed' }, retry: true });
+  assert.equal(retried.decision.delivery.state, 'delivered');
 });

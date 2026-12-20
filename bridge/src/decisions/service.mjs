@@ -297,18 +297,25 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
   const INVALID_AGENT_ID_RE = /^(?:dec|prj|req|fup|flw|tsk|tpr|ble|ws|img)_|^[JSPTFR]\d+$|\s/i;
   const GONE = ['agent_archived', 'not_found', 'invalid_target'];
   const isBridgeSessionId = (id) => BRIDGE_SESSION_PREFIX_RE.test(id) || (sessionStore != null && ANY_BRIDGE_SESSION_RE.test(id));
+  function readAllSessionsState() {
+    try { return { rows: sessionStore?.all() ?? [], ok: true }; } catch { return { rows: [], ok: false }; }
+  }
   function readAllSessions() {
-    try { return sessionStore?.all() ?? []; } catch { return []; }
+    return readAllSessionsState().rows;
   }
   // Resolve a stored target safely: legacy records that stored a Bridge session
   // ID (`ses_...`) as `paseoAgentId` map to that session's real `delegate.sessionId`
   // when present, or fail cleanly as `invalid_target` instead of `paseo_unavailable`.
-  function resolveTarget(source, allSessions = null) {
+  // A transient session-store read failure must never classify a legacy ID as gone.
+  function resolveTarget(source, allSessions = null, { sessionsOk = true } = {}) {
     const raw = typeof source?.paseoAgentId === 'string' ? source.paseoAgentId.trim() : null;
     if (!raw) return { agentId: null, sessionId: source?.sessionId ?? null, invalid: false, reason: null };
     if (isBridgeSessionId(raw)) {
-      const rows = allSessions ?? readAllSessions();
-      const match = rows.find((r) => typeof r.id === 'string' && r.id.toLowerCase() === raw.toLowerCase());
+      const state = allSessions == null ? readAllSessionsState() : { rows: allSessions, ok: sessionsOk };
+      if (!state.ok) {
+        return { agentId: null, sessionId: source?.sessionId ?? null, invalid: false, unavailable: true, reason: 'paseo_unavailable' };
+      }
+      const match = state.rows.find((r) => typeof r.id === 'string' && r.id.toLowerCase() === raw.toLowerCase());
       if (match?.delegate?.sessionId) {
         return { agentId: match.delegate.sessionId, sessionId: match.id, invalid: false, reason: null, legacyResolved: true };
       }
@@ -319,8 +326,9 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     }
     return { agentId: raw, sessionId: source?.sessionId ?? null, invalid: false, reason: null };
   }
-  async function askerGone(source, allSessions, confirmedDeleted) {
-    const target = resolveTarget(source, allSessions);
+  async function askerGone(source, allSessions, confirmedDeleted, { sessionsOk = true } = {}) {
+    const target = resolveTarget(source, allSessions, { sessionsOk });
+    if (target.unavailable) return null;
     if (target.invalid) return target.reason;
     const agent = target.agentId;
     if (!agent || !daemon) return null;
@@ -334,8 +342,9 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     }
   }
   async function reconcile() {
-    let cachedSessions;
-    const allSessions = () => (cachedSessions ??= readAllSessions());
+    let cachedSessionsState;
+    const allSessionsState = () => (cachedSessionsState ??= readAllSessionsState());
+    const allSessions = () => allSessionsState().rows;
     let deleted;
     const confirmedDeleted = (source, target = null) => {
       try {
@@ -363,10 +372,10 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       const needsCheck = r.status === 'open'
         || (r.status === 'answered' && r.delivery?.state === 'failed' && !GONE.includes(r.delivery.error));
       if (needsCheck && r.source?.paseoAgentId) {
-        const rows = allSessions();
-        if (daemon || resolveTarget(r.source, rows).invalid) {
+        const { rows, ok: sessionsOk } = allSessionsState();
+        if (daemon || resolveTarget(r.source, rows, { sessionsOk }).invalid) {
           const key = checkKey(r.source);
-          if (!goneChecks.has(key)) goneChecks.set(key, askerGone(r.source, rows, confirmedDeleted));
+          if (!goneChecks.has(key)) goneChecks.set(key, askerGone(r.source, rows, confirmedDeleted, { sessionsOk }));
         }
       }
     }
@@ -460,13 +469,16 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       || Date.parse(b.createdAt) - Date.parse(a.createdAt));
     return { items, audience, monetQueue, fetchedAt: new Date(currentTime).toISOString() };
   }
-  const KNOWN = ['agent_archived', 'pending_decision_requires_reply', 'session_busy', 'paseo_unavailable', 'delivery_unconfirmed', 'not_found', 'invalid_target'];
+  const KNOWN = ['agent_archived', 'pending_decision_requires_reply', 'session_busy', 'engine_draining', 'paseo_unavailable', 'delivery_unconfirmed', 'not_found', 'invalid_target'];
   const failure = (e) => (KNOWN.includes(e?.code ?? e?.message) ? (e.code ?? e.message) : 'paseo_unavailable');
   async function deliver(record) {
     if (record.delivery.state !== 'pending' || record.delivery.waiting) return record;
     let error = null, queued = false;
     try {
-      const target = resolveTarget(record.source);
+      const rawAgent = typeof record.source?.paseoAgentId === 'string' ? record.source.paseoAgentId.trim() : '';
+      const sessionsState = isBridgeSessionId(rawAgent) ? readAllSessionsState() : { rows: null, ok: true };
+      const target = resolveTarget(record.source, sessionsState.rows, { sessionsOk: sessionsState.ok });
+      if (target.unavailable) throw new BridgeError(503, 'paseo_unavailable', 'session store unavailable');
       if (target.invalid) throw new BridgeError(404, 'invalid_target', 'decision target agent id is invalid');
       const targetAgent = target.agentId;
       if (!daemon || !targetAgent) throw new Error('paseo_unavailable');
@@ -488,10 +500,9 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     } catch (e) {
       error = failure(e);
     }
-    // `session_busy` is the daemon refusing a second foreground turn before it
-    // accepted anything: the answer waits and the Bridge delivers it when that
-    // turn ends, instead of asking the owner to resend (2026-11-13).
-    if (error === 'session_busy' && (record.delivery.holds ?? 0) < limits.maxHolds) return store.hold(record.id, record.delivery.messageId);
+    // `session_busy` (and `engine_draining` during a graceful Work reload) are
+    // transient refusals before anything is accepted: wait and deliver cleanly.
+    if ((error === 'session_busy' || error === 'engine_draining') && (record.delivery.holds ?? 0) < limits.maxHolds) return store.hold(record.id, record.delivery.messageId);
     let updated = store.settle(record.id, record.delivery.messageId, error ? 'failed' : 'delivered', error === 'session_busy' ? 'delivery_wait_expired' : error, { queued });
     if (GONE.includes(error)) updated = store.retire(record.id, error, record.delivery.messageId);
     sessions?.invalidateSync?.();
@@ -508,7 +519,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       store.requeueBusy();
       store.requeueMonetFailed?.({ maxMs: limits.maxMs, maxHolds: limits.maxHolds });
       const waiting = recordsView().filter((r) => isWaiting(r) && r.delivery.waiting);
-      const waitingSessions = waiting.length ? readAllSessions() : null;
+      const waitingSessions = waiting.length ? readAllSessionsState() : { rows: null, ok: true };
       for (const key of nextCheck.keys()) if (!waiting.some((r) => r.delivery.messageId === key)) { nextCheck.delete(key); unavailableSince.delete(key); }
       let settled = false;
       for (const r of waiting) {
@@ -517,17 +528,18 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
         if (waited > limits.maxMs) { fail('delivery_wait_expired', { exhausted: true }); continue; }
         if (now() < (nextCheck.get(key) ?? 0)) continue;
         nextCheck.set(key, now() + (waited < limits.fastForMs ? limits.fastMs : limits.slowMs));
-        const target = resolveTarget(r.source, waitingSessions);
+        const target = resolveTarget(r.source, waitingSessions.rows, { sessionsOk: waitingSessions.ok });
         if (target.invalid) { fail('invalid_target'); continue; }
         let status;
         try {
+          if (target.unavailable) throw new BridgeError(503, 'paseo_unavailable', 'session store unavailable');
           if (!daemon || !target.agentId) throw new Error('paseo_unavailable');
           status = await daemon.status(target.agentId);
           unavailableSince.delete(key);
         } catch (e) {
           const error = failure(e);
-          if (error === 'paseo_unavailable') {
-            // A restarting Paseo is not a lost conversation; a stopped one is.
+          if (error === 'paseo_unavailable' || error === 'engine_draining') {
+            // A restarting Paseo or draining Work engine is not a lost conversation; a stopped one is.
             if (!unavailableSince.has(key)) unavailableSince.set(key, now());
             if (now() - unavailableSince.get(key) >= limits.unavailableMs) fail(error, { exhausted: true });
           } else fail(error);
