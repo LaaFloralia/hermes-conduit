@@ -379,13 +379,30 @@ struct LAAModelCapsule: View {
         }
     }
 
+    private static let apiDisplayProviders: Set<String> = [
+        "pi-openai-api", "pi-gemini-api", "pi-claude-api",
+    ]
+
+    static func withAPISuffix(_ name: String, provider: String?) -> String {
+        let cleanProvider = (provider ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "custom:", with: "")
+        guard apiDisplayProviders.contains(cleanProvider),
+              !name.hasSuffix("(API)"), !name.hasSuffix("（API）") else { return name }
+        return name + " (API)"
+    }
+
     /// The capsule's name from a wire id, whole and beginning with its maker:
     /// "claude-opus-4-8" → "Claude Opus 4.8", "gpt-6.1-sol" → "GPT 6.1 Sol";
     /// a name already written for people is kept. Nil when nothing readable
     /// is there.
     static func displayName(model: String?, provider: String?) -> String? {
         guard let raw = model?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return nil }
-        return readableName(raw).map(fullName) ?? LAAModelFace.face(model: raw, provider: provider).providerName
+        guard let base = readableName(raw).map(fullName) ?? LAAModelFace.face(model: raw, provider: provider).providerName else {
+            return nil
+        }
+        return withAPISuffix(base, provider: provider)
     }
 
     /// A Claude model's short name with its maker in front ("Opus 5.5" →
@@ -402,6 +419,13 @@ struct LAAModelCapsule: View {
     static func readableName(_ value: String) -> String? {
         var raw = value.trimmingCharacters(in: .whitespaces)
         guard !raw.isEmpty else { return nil }
+        // Explicit Pi metered API route prefixes distinguish API twins from subscription routes
+        // on laa-pi (owner 2026-12-20: e.g. `pi-openai-api/gpt-6.3-astra` -> `GPT 6.3 Astra (API)`).
+        for apiPrefix in ["pi-openai-api/", "pi-gemini-api/", "pi-claude-api/"] where raw.lowercased().hasPrefix(apiPrefix) {
+            let inner = String(raw.dropFirst(apiPrefix.count))
+            guard let base = readableName(inner) else { return nil }
+            return base.hasSuffix("(API)") || base.hasSuffix("（API）") ? base : base + " (API)"
+        }
         // A routed id: ["opencode-go","deepseek-v4.1-flash"].
         if let data = raw.data(using: .utf8), let route = try? JSONDecoder().decode([String].self, from: data),
            let last = route.last { raw = last }
@@ -620,6 +644,14 @@ struct LAAModelCapsule: View {
 
     private static func parseGeminiWireID(_ lower: String) -> String? {
         guard lower.hasPrefix("gemini-") else { return nil }
+        if lower == "gemini-helium" || lower.hasPrefix("gemini-helium-") {
+            let rest = lower == "gemini-helium"
+                ? []
+                : lower.dropFirst("gemini-helium-".count).split(separator: "-", omittingEmptySubsequences: false)
+            if rest.isEmpty || (rest.count == 1 && effortSuffixes.contains(rest[0])) {
+                return "Gemini 4 Helium"
+            }
+        }
         var parts = lower.dropFirst("gemini-".count).split(separator: "-", omittingEmptySubsequences: false)
         guard let first = parts.first, !first.isEmpty,
               first.allSatisfy({ ($0 >= "0" && $0 <= "9") || $0 == "." }) else { return nil }
@@ -949,9 +981,6 @@ struct LAAModelPickerSnapshot: Identifiable {
     var notices: [Notice] = []
     var topActions: [Action] = []
     var categories: [LAAModelPickerCategory]
-    /// Held / pending-cancellation items (OpenCode, Refuseless, GPT) shown in a
-    /// bottom collapsed-by-default disclosure labeled `LAAHeldServicesCopy.sectionTitle`.
-    var onHoldItems: [LAAModelPickerCategory.Item] = []
     var toggle: ToggleOption? = nil
 }
 
@@ -960,14 +989,12 @@ struct LAAModelPickerCategory: Identifiable {
         case mainSubscription
         case piAndApi
         case uncensoredLocal
-        case onHold
 
         var heading: String {
             switch self {
-            case .mainSubscription: return "メイン（定額）"
-            case .piAndApi: return "Pi（API・専用）"
+            case .mainSubscription: return "Antigravity"
+            case .piAndApi: return "Pi"
             case .uncensoredLocal: return "無検閲"
-            case .onHold: return LAAHeldServicesCopy.sectionTitle
             }
         }
     }
@@ -1000,18 +1027,15 @@ enum LAAModelPickerCategorizer {
         model: String?,
         provider: String?,
         metered: Bool,
-        billing: String? = nil,
-        onHold: Bool? = nil
+        billing: String? = nil
     ) -> LAAModelPickerCategory.Kind {
-        if LAAOnHoldPolicy.isHeldModel(explicitFlag: onHold, provider: provider, model: model, harness: harness) {
-            return .onHold
-        }
         let rawModel = (model ?? "").lowercased()
         let rawProvider = (provider ?? "").lowercased()
         let cleanProvider = rawProvider.replacingOccurrences(of: "custom:", with: "")
 
         if cleanProvider == "pi-colab-llm"
             || cleanProvider == "laa-monet-uncensored"
+            || cleanProvider == "pi-refuseless"
             || rawModel.hasPrefix("laa-colab-open-llm")
             || rawModel.hasPrefix("colab-")
             || rawModel.contains("uncensored")
@@ -1029,20 +1053,97 @@ enum LAAModelPickerCategorizer {
         return .mainSubscription
     }
 
-    static func group(_ items: [(kind: LAAModelPickerCategory.Kind, item: LAAModelPickerCategory.Item)]) -> [LAAModelPickerCategory] {
-        LAAModelPickerCategory.Kind.allCases.compactMap { kind in
-            guard kind != .onHold else { return nil }
-            let matching = items.filter { $0.kind == kind }.map(\.item)
-            guard !matching.isEmpty else { return nil }
-            return LAAModelPickerCategory(id: kind.rawValue, title: kind.heading, items: matching)
+    /// Deterministic family-based sort key within each Model Picker category
+    /// (owner 2026-12-20: Pi models grouped cleanly by model family — GPT -> Gemini -> Claude -> DeepSeek,
+    /// with subscription routes before `(API)` twins).
+    private static func sortKey(
+        for item: LAAModelPickerCategory.Item,
+        kind: LAAModelPickerCategory.Kind,
+        index: Int
+    ) -> (Int, Int, Int, Int, Int) {
+        let rawModel = (item.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rawProvider = (item.provider ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalized = LAAModelFilter.normalizeKey(rawModel)
+        let titleLower = item.title.lowercased()
+        let isAPI = rawModel.hasPrefix("pi-openai-api/")
+            || rawModel.hasPrefix("pi-gemini-api/")
+            || rawModel.hasPrefix("pi-claude-api/")
+            || rawProvider.contains("-api")
+            || rawProvider == "gpt-api"
+            || rawProvider == "claude-api"
+            || titleLower.hasSuffix("(api)")
+            || titleLower.hasSuffix("（api）")
+        let isFast = normalized.hasSuffix("-fast") || titleLower.contains(" fast")
+
+        switch kind {
+        case .mainSubscription:
+            if normalized.contains("orchestrator") || titleLower.contains("orchestrator") {
+                return (3, 0, isAPI ? 1 : 0, isFast ? 1 : 0, index)
+            }
+            if normalized.contains("gemini") || titleLower.contains("gemini") {
+                let sub = normalized.contains("neon") ? 0
+                    : normalized.contains("carbon") ? 1
+                    : normalized.contains("helium") ? 2 : 9
+                return (0, sub, isAPI ? 1 : 0, isFast ? 1 : 0, index)
+            }
+            if normalized.contains("claude") || titleLower.contains("claude")
+                || titleLower.contains("opus") || titleLower.contains("mythos")
+                || titleLower.contains("sonnet") || titleLower.contains("haiku") {
+                let sub = (normalized.contains("opus") || titleLower.contains("opus")) ? 0
+                    : (normalized.contains("mythos") || titleLower.contains("mythos")) ? 1
+                    : (normalized.contains("sonnet") || titleLower.contains("sonnet")) ? 2 : 3
+                return (4, sub, isAPI ? 1 : 0, isFast ? 1 : 0, index)
+            }
+            return (9, 0, isAPI ? 1 : 0, isFast ? 1 : 0, index)
+
+        case .piAndApi:
+            if normalized.contains("gpt") || titleLower.contains("gpt")
+                || normalized.hasPrefix("o3") || normalized.hasPrefix("o4") {
+                let sub = normalized.contains("astra") ? 0
+                    : normalized.contains("sol") ? 1
+                    : normalized.contains("terra") ? 2
+                    : normalized.contains("luna") ? 3 : 9
+                return (0, sub, isAPI ? 1 : 0, isFast ? 1 : 0, index)
+            }
+            if normalized.contains("gemini") || titleLower.contains("gemini") {
+                let sub = normalized.contains("neon") ? 0
+                    : normalized.contains("carbon") ? 1
+                    : normalized.contains("helium") ? 2 : 9
+                return (1, sub, isAPI ? 1 : 0, isFast ? 1 : 0, index)
+            }
+            if normalized.contains("claude") || titleLower.contains("claude")
+                || titleLower.contains("opus") || titleLower.contains("mythos")
+                || titleLower.contains("sonnet") || titleLower.contains("haiku") {
+                let sub = (normalized.contains("opus") || titleLower.contains("opus")) ? 0
+                    : (normalized.contains("mythos") || titleLower.contains("mythos")) ? 1
+                    : (normalized.contains("sonnet") || titleLower.contains("sonnet")) ? 2 : 3
+                return (2, sub, isAPI ? 1 : 0, isFast ? 1 : 0, index)
+            }
+            if normalized.contains("deepseek") || titleLower.contains("deepseek") {
+                return (3, 0, isAPI ? 1 : 0, isFast ? 1 : 0, index)
+            }
+            return (9, 0, isAPI ? 1 : 0, isFast ? 1 : 0, index)
+
+        case .uncensoredLocal:
+            if normalized.contains("deepseek") || titleLower.contains("deepseek") {
+                return (0, isFast ? 1 : 0, 0, 0, index)
+            }
+            return (9, 0, 0, 0, index)
         }
     }
 
-    static func partition(_ items: [(kind: LAAModelPickerCategory.Kind, item: LAAModelPickerCategory.Item)])
-        -> (categories: [LAAModelPickerCategory], onHoldItems: [LAAModelPickerCategory.Item]) {
-        let active = group(items)
-        let held = items.filter { $0.kind == .onHold }.map(\.item)
-        return (active, held)
+    static func group(_ items: [(kind: LAAModelPickerCategory.Kind, item: LAAModelPickerCategory.Item)]) -> [LAAModelPickerCategory] {
+        LAAModelPickerCategory.Kind.allCases.compactMap { kind in
+            let matching = items.enumerated()
+                .filter { $0.element.kind == kind }
+                .sorted { lhs, rhs in
+                    sortKey(for: lhs.element.item, kind: kind, index: lhs.offset)
+                        < sortKey(for: rhs.element.item, kind: kind, index: rhs.offset)
+                }
+                .map(\.element.item)
+            guard !matching.isEmpty else { return nil }
+            return LAAModelPickerCategory(id: kind.rawValue, title: kind.heading, items: matching)
+        }
     }
 }
 
@@ -1050,14 +1151,11 @@ struct LAAModelPickerSheet: View {
     let snapshot: LAAModelPickerSnapshot
     let onDismiss: () -> Void
     @State private var toggleValue: Bool
-    @State private var showOnHold: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(snapshot: LAAModelPickerSnapshot, onHoldInitiallyExpanded: Bool = false, onDismiss: @escaping () -> Void) {
+    init(snapshot: LAAModelPickerSnapshot, onDismiss: @escaping () -> Void) {
         self.snapshot = snapshot
         self.onDismiss = onDismiss
         _toggleValue = State(initialValue: snapshot.toggle?.isOn.wrappedValue ?? false)
-        _showOnHold = State(initialValue: onHoldInitiallyExpanded)
     }
 
     var body: some View {
@@ -1087,7 +1185,7 @@ struct LAAModelPickerSheet: View {
                     }
                 }
 
-                if snapshot.categories.isEmpty && snapshot.onHoldItems.isEmpty && snapshot.notices.isEmpty {
+                if snapshot.categories.isEmpty && snapshot.notices.isEmpty {
                     Section {
                         Text(verbatim: "選べるモデルがありません。")
                             .laaTextStyle(.secondary)
@@ -1118,50 +1216,6 @@ struct LAAModelPickerSheet: View {
                         }
                         .tint(LAAColor.link)
                         .accessibilityIdentifier(toggle.accessibilityIdentifier)
-                    }
-                }
-
-                if !snapshot.onHoldItems.isEmpty {
-                    Section {
-                        Button {
-                            if reduceMotion {
-                                showOnHold.toggle()
-                            } else {
-                                withAnimation(.smooth(duration: 0.25)) {
-                                    showOnHold.toggle()
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: LAASpacing.x2) {
-                                Text(verbatim: LAAHeldServicesCopy.sectionTitle)
-                                    .laaTextStyle(.secondary)
-                                    .fontWeight(.medium)
-                                    .foregroundStyle(LAAColor.secondaryText)
-                                Spacer(minLength: LAASpacing.x2)
-                                Text(verbatim: "\(snapshot.onHoldItems.count)")
-                                    .laaTextStyle(.note)
-                                    .monospacedDigit()
-                                    .foregroundStyle(LAAColor.secondaryText)
-                                Image(systemName: "chevron.down")
-                                    .laaTextStyle(.note)
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(LAAColor.secondaryText)
-                                    .rotationEffect(.degrees(showOnHold ? 180 : 0))
-                                    .accessibilityHidden(true)
-                            }
-                            .frame(minHeight: LAASpacing.minimumTouchTarget)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text(verbatim: LAAHeldServicesCopy.sectionTitle))
-                        .accessibilityValue(Text(verbatim: "\(snapshot.onHoldItems.count), \(showOnHold ? LAACopy.Usage.expanded : LAACopy.Usage.collapsed)"))
-                        .accessibilityIdentifier("laa.modelPicker.onHold.toggle")
-
-                        if showOnHold {
-                            ForEach(snapshot.onHoldItems) { item in
-                                modelRow(item)
-                            }
-                        }
                     }
                 }
             }

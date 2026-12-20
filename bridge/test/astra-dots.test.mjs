@@ -11,28 +11,36 @@ import { join } from 'node:path';
 
 const profile = 'pi-gpt-6.3-astra-high';
 const registry = {
-  profiles: Object.fromEntries(['high', 'max'].map(e => [`pi-gpt-6.3-astra-${e}`, { pool: 'chatgpt-sub', harness: 'pi', model: 'gpt-6.3-astra', effort: e }])),
-  pools: { 'chatgpt-sub': { status: 'active' } }, availability: { claudeMax: { enabled: false } },
+  profiles: {
+    ...Object.fromEntries(['high', 'max'].map(e => [`pi-gpt-6.3-astra-${e}`, { pool: 'chatgpt-sub', harness: 'pi', model: 'gpt-6.3-astra', effort: e }])),
+    'helium-high': { pool: 'google-ai-ultra', harness: 'antigravity', model: 'gemini-4-helium', effort: 'high' },
+  },
+  pools: { 'chatgpt-sub': { status: 'active' }, 'google-ai-ultra': { status: 'active' } }, availability: { claudeMax: { enabled: false } },
 };
 
-test('Parent sessions default to Neon (Astrantia/Iris included); Astra High/Max reserved for subagents; no implicit Dots', () => {
-  // Owner 2026-12-12: ALL parent sessions default to Neon (pi-neon-xhigh / pi-neon-high via Pi Google primary),
-  // never forcing Astra onto the parent; chores stay hydrogen-high.
+test('Parent sessions use 2026-12-20 difficulty tiers (S->Helium, M/L->Neon, Hard/Studio->Neon XHigh); Astra High/Max reserved for subagents; no implicit Dots', () => {
+  // Owner 2026-12-20: S/chore parents use Helium High; M/L and trading/security stay Neon High; Hard/3D Studio use Neon XHigh.
   for (const [prompt, expected] of Object.entries({
-    '実装とデバッグ': 'neon-high',
-    'コードレビュー': 'neon-high',
+    '実装とデバッグ': 'helium-high',
+    '実装とデバッグ: bridge/src/a.mjs と bridge/src/b.mjs': 'neon-high',
+    'コードレビュー': 'helium-high',
     '動画学習': 'neon-high',
     '3Dデザイン': 'neon-xhigh',
     'Astrantia｜Iris強化とWeb・映像・iPhoneアプリのデザイン刷新 3D': 'neon-xhigh',
     'トレード分析': 'neon-high',
-    '原稿の推敲': 'neon-high',
-    '全体の統括': 'neon-high',
-    '台帳整理': 'hydrogen-high',
+    '原稿の推敲': 'helium-high',
+    '全体の統括': 'helium-high',
+    '台帳整理': 'helium-high',
   })) {
     const route = planRoute(gradeSession({ prompt }), { registry });
     assert.equal(route.profile, expected, prompt);
     assert.equal(route.worker, null);
   }
+  const withDsWorker = {
+    ...registry,
+    profiles: { ...registry.profiles, 'pi-deepinfra-deepseek-flash-high': { pool: 'deepinfra-api', harness: 'pi', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', effort: 'high' } },
+  };
+  assert.equal(planRoute(gradeSession({ prompt: '実装とデバッグ' }), { registry: withDsWorker }).worker, 'pi-deepinfra-deepseek-flash-high');
   assert.equal(planRoute(gradeSession({ prompt: 'Astrantiaで動画編集' }), { registry }).advisor, 'pi-gpt-6.3-astra-max');
   // Subagents under native Google/Pi parents use strictly 2-choice Astra High/Max (or independent Neon reviewer for Pi parents).
   for (const [role, level] of [['advisor', 'max'], ['adviser', 'max'], ['worker', 'high']]) {
@@ -45,11 +53,13 @@ test('Parent sessions default to Neon (Astrantia/Iris included); Astra High/Max 
   assert.equal(typeof sessionOptionsFrom, 'function');
 });
 
-test('Parent Astrantia/Iris launches on Pi Neon while Studio subagent holds when Astra Max is unavailable', async t => {
+test('Parent Astrantia/Iris launches on Pi Neon while S launches on Pi Helium and Studio subagent holds when Astra Max is unavailable', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'astra-admission-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const profiles = [
-    ...Object.entries(registry.profiles).map(([id, p]) => ({ id, ...p, provider: 'pi' })),
+    ...Object.entries(registry.profiles).filter(([id]) => id.startsWith('pi-gpt-6.3-astra-')).map(([id, p]) => ({ id, ...p, provider: 'pi' })),
+    { id: 'helium-high', provider: 'antigravity', model: 'gemini-4-helium', effort: 'high' },
+    { id: 'pi-helium-high', provider: 'pi-google', model: 'gemini-4-helium', effort: 'high' },
     { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
     { id: 'neon-xhigh', provider: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' },
     { id: 'pi-neon-high', provider: 'pi-google', model: 'gemini-4-neon', effort: 'high' },
@@ -64,9 +74,10 @@ test('Parent Astrantia/Iris launches on Pi Neon while Studio subagent holds when
   const service = createSessionService({ homeCwd: dir, sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
     choices: Object.assign(() => ({ profiles, switchProfiles: profiles }), { registry: () => piPrimaryRegistry }),
     quotaGate: async ({ profile: reqProfile }) => (
-      reqProfile === 'neon-high' ? { decision: 'substitute', profile: 'pi-neon-high', reason: 'google_route_pi_primary' }
-        : reqProfile === 'neon-xhigh' ? { decision: 'substitute', profile: 'pi-neon-xhigh', reason: 'google_route_pi_primary' }
-          : { decision: 'allow', profile: reqProfile }
+      reqProfile === 'helium-high' ? { decision: 'substitute', profile: 'pi-helium-high', reason: 'google_route_pi_primary' }
+        : reqProfile === 'neon-high' ? { decision: 'substitute', profile: 'pi-neon-high', reason: 'google_route_pi_primary' }
+          : reqProfile === 'neon-xhigh' ? { decision: 'substitute', profile: 'pi-neon-xhigh', reason: 'google_route_pi_primary' }
+            : { decision: 'allow', profile: reqProfile }
     ),
     adapter: { create: async ({ profile }) => {
       launches.push(profile);
@@ -75,15 +86,18 @@ test('Parent Astrantia/Iris launches on Pi Neon while Studio subagent holds when
   });
   const allowedProfiles = [...Object.keys(registry.profiles), 'neon-high', 'neon-xhigh'];
   for (const [prompt, expectedLaunch, expectedFlow] of [
-    ['実装とデバッグ', 'pi-neon-high', 'neon-high'],
+    ['実装とデバッグ', 'pi-helium-high', null],
+    ['実装とデバッグ: bridge/src/a.mjs と bridge/src/b.mjs', 'pi-neon-high', 'neon-high'],
     ['Astrantiaで3D動画編集', 'pi-neon-xhigh', 'neon-xhigh'],
   ]) {
     const result = await service.createSession({ deviceId: 'test-owner', owner: true,
       body: { requestId: `neon-parent-${launches.length}`, prompt } });
     assert.equal(result.session.profile, expectedLaunch);
-    assert.equal(routePackageProfile({ title: prompt, profile: 'neon-high' }, { allowedProfiles, claudeMax: false }).profile, expectedFlow);
+    if (expectedFlow) {
+      assert.equal(routePackageProfile({ title: prompt, profile: 'neon-high' }, { allowedProfiles, claudeMax: false }).profile, expectedFlow);
+    }
   }
-  assert.deepEqual(launches, ['pi-neon-high', 'pi-neon-xhigh']);
+  assert.deepEqual(launches, ['pi-helium-high', 'pi-neon-high', 'pi-neon-xhigh']);
   // Studio/Iris subagent still holds when Astra Max is unavailable.
   assert.equal(
     planRoute(gradeSession({ prompt: '動画編集' }), { registry: { ...registry, pools: {} }, isChild: true, parentProvider: 'pi-google' }).hold,

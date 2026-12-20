@@ -106,43 +106,18 @@ const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
 const DSH_ROUTES = { dsh: 'opencode-go' };
 const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'pi', 'codex', 'antigravity', 'dsh']);
-function billingLabel(provider, model, { mandatoryPiGoogle = false } = {}) {
-  switch (provider) {
-    case 'claude': return 'Claude 定額';
-    case 'pi': return 'ChatGPT Pro 定額 · Pi';
-    case 'antigravity': return ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b'].includes(model)
-      ? 'Pro優先 → Ultra · Claude & GPT別枠'
-      : ORCHESTRATOR_MODELS.has(model)
-        ? 'Pro優先 → Ultra · 手動専用（内蔵Orchestrator）'
-        : 'Pro優先 → Ultra · 開始時固定';
-    case 'pi-google': return mandatoryPiGoogle
-      ? 'Google AI Ultra · Pi（最優先・Ultra1→Ultra2自動ローテ・枯渇時Antigravityへ）'
-      : 'Google AI Ultra · Pi（非機密専用・学習対象規約・7日再認証）';
-    case 'pi-gemini-api': return 'Gemini API（月上限解除・自動チャージOFF）';
-    case 'pi-claude-api': return 'Claude APIクレジット（12-13期限）';
-    case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
-    case 'pi-opencode-go': return 'OpenCode Go 定額 · Pi（手動・非機密専用）';
-    case 'pi-deepinfra': return '前払いクレジット（Workspace直結 ZDR）';
-    // OpenCode Free ($0 official CLI/ACP, DS1214 Free, 2026-12-16).
-    case 'opencode-free': return 'OpenCode Free $0 · 公式CLI（非機密専用）';
-    // Retired Muse Ember 1.1 Free on Pi (ended 2026-12-15 UTC).
-    case 'pi-opencode-free': return 'OpenCode Free（2026-12-15終了・退役）';
-    case 'pi-colab-llm':
-      if (model === 'colab-qwen4-35b-a3b-ja-fixed' || model === 'laa-colab-open-llm-qwen4-ja') {
-        return 'Colab A100/L4 · Pi（非商用専用 CC-BY-NC-4.0・非機密専用・無検閲）';
-      }
-      if (model === 'colab-qwen4-35b-a3b-abliterated' || model === 'colab-qwen4-35b-a3b' || model === 'laa-colab-open-llm-qwen4-huihui' || model === 'laa-colab-open-llm-qwen4') {
-        return 'Colab A100/L4 · Pi（Apache-2.0・公開データ専用・無検閲）';
-      }
-      if (model === 'colab-qwen4-35b-a3b-std' || model === 'laa-colab-open-llm-qwen4-std') {
-        return 'Colab A100/L4 · Pi（Apache-2.0・公開データ専用・通常）';
-      }
-      return 'Colab L4 · Pi（Apache-2.0・公開データ専用・無検閲）';
-    // Refuseless API restored on 2026-12-15 (owner policy): DS1214 Abliterated only, manual, gate:false.
-    case 'pi-refuseless': return 'Refuseless API 従量 · Pi（無検閲・非機密専用）';
-    case 'devin': return model === 'swe-2.1' ? 'Devin Pro（12-08まで無料）' : model === 'swe-2' ? 'Devin Pro（12-08終了）' : 'Devin Pro（従量枠）';
-    default: return null;
+const API_DISPLAY_PROVIDERS = new Set(['pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'claude-api', 'hermes-claude-api', 'hermes-openai-api']);
+function apiDisplayLabel(provider, label) {
+  if (typeof label !== 'string' || !label) return label;
+  if (API_DISPLAY_PROVIDERS.has(provider) && !/\(API\)\s*$/i.test(label)) {
+    return `${label} (API)`;
   }
+  return label;
+}
+function billingLabel() {
+  // Owner 2026-12-20: remove all explanatory billing subtitles under model names;
+  // metered API routes are distinguished directly in the model name (`(API)`).
+  return null;
 }
 function wireModel(harness, modelId) {
   if (Object.hasOwn(DSH_ROUTES, harness)) return JSON.stringify([DSH_ROUTES[harness], modelId]);
@@ -241,7 +216,7 @@ function pickerOptions(table, availability) {
       if (RETIRED_PROVIDERS.has(provider) || disabledHarnesses.has(provider)
         || isRetiredLocalOrFree(provider, modelId)
         || pool?.group === 'ended'
-        || ['retired', 'stopped'].includes(pool?.status)) continue;
+        || ['retired', 'stopped', 'on_hold'].includes(pool?.status)) continue;
       const first = choices[0];
       if (typeof provider !== 'string' || (first && first.provider !== provider) || efforts.has(effort)) continue;
       const wire = wireModel(provider, modelId);
@@ -258,15 +233,14 @@ function pickerOptions(table, availability) {
       if (agy3p && !entranceExists(table, profile, profile.manual === true ? ['manual', 'active'] : ['active'])) continue;
       const billing = billingLabel(provider, model, { mandatoryPiGoogle });
       const nonConfidential = NON_CONFIDENTIAL_ROUTES.has(provider) && !(mandatoryPiGoogle && provider === 'pi-google');
-      const onHold = table.pools?.[profile.pool]?.status === 'on_hold';
-      choices.push(withAvailability({ id, label: table.models[model].label ?? modelId, provider,
+      choices.push(withAvailability({ id, label: apiDisplayLabel(provider, table.models[model].label ?? modelId), provider,
         model: wire, effort, fast: fastSupported(provider, modelId),
         ...(supportsPersistent(provider, wire) ? { persistent: true } : {}),
         ...(billing ? { billing } : {}),
         ...(uncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
         ...(declaredNonCommercial ? { nonCommercial: true } : {}),
         ...(nonConfidential ? { nonConfidential: true } : (mandatoryPiGoogle && provider === 'pi-google') ? { nonConfidential: false } : {}),
-        ...(onHold ? { onHold: true } : provider === 'pi' ? { onHold: false } : {}),
+        ...(provider === 'pi' ? { onHold: false } : {}),
         ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || manualOptIn || profile.manual === true || isOrchestrator) ? { manual: true, metered: false } : {}) },
       availability?.(provider) ?? null));
       efforts.add(effort);
@@ -289,7 +263,6 @@ function pickerOptions(table, availability) {
     const anyUncensored = choices.some((choice) => choice.uncensored === true);
     const anyNonCommercial = choices.some((choice) => choice.nonCommercial === true);
     const anyNonConfidential = choices.some((choice) => choice.nonConfidential === true);
-    const anyOnHold = choices.some((choice) => choice.onHold === true);
     models.push({ harnessId: effectiveHarnessId, provider: first.provider, model: first.model, label: first.label,
       ...('harness' in first ? { harness: first.harness } : {}),
       ...(first.billing ? { billing: first.billing } : {}),
@@ -298,14 +271,15 @@ function pickerOptions(table, availability) {
       ...(anyUncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
       ...(anyNonCommercial ? { nonCommercial: true } : {}),
       ...(anyNonConfidential ? { nonConfidential: true } : (mandatoryPiGoogle && first.provider === 'pi-google') ? { nonConfidential: false } : {}),
-      ...(anyOnHold ? { onHold: true } : first.provider === 'pi' ? { onHold: false } : {}),
+      ...(first.provider === 'pi' ? { onHold: false } : {}),
       ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}),
       efforts: [...efforts], defaultEffort, profiles: choices.map((choice) => choice.id), surfaces });
     const { provider } = first;
-    // Owner 2026-12-04, 2026-12-07 & 2026-12-15: every active Work Session model tagged for Chat
-    // is also selectable in Staff Chat on its Hermes provider. Pi routes map through laa-pi, except
-    // uncensored routes (Refuseless DS1214 Abliterated and Colab uncensored models), which stay
-    // strictly isolated to Monet(無検閲) and never leak onto ordinary Staff Chat / laa-pi.
+    // Owner 2026-12-04, 2026-12-07, 2026-12-15 & 2026-12-20: every active Work Session model tagged for Chat
+    // is also selectable in Staff Chat on its Hermes provider. Pi routes map through laa-pi (with explicit
+    // `<route>/<model>` IDs for API routes so subscription and API twins never collide), except uncensored
+    // routes (Refuseless DS1214 Abliterated and Colab uncensored models), which stay strictly isolated to
+    // Monet(無検閲) and never leak onto ordinary Staff Chat / laa-pi.
     if (!chatHarness || !surfaces.includes('chat') || isOrchestratorRow) continue;
     const chatProviders = [];
     if ((provider === 'pi-refuseless' || provider === 'pi-colab-llm') && anyUncensored) {
@@ -318,18 +292,21 @@ function pickerOptions(table, availability) {
       ? dedupeEfforts(row.chatEfforts)
       : [...efforts];
     for (const chatProvider of chatProviders) {
-      const key = JSON.stringify([chatProvider, modelId]);
+      const chatModel = chatProvider === 'laa-pi' && (provider === 'pi-openai-api' || provider === 'pi-gemini-api')
+        ? `${provider}/${modelId}`
+        : modelId;
+      const key = JSON.stringify([chatProvider, chatModel]);
       const candidate = { harnessId: chatHarness.id,
-        provider, model: first.model, chatProvider, chatModel: modelId, label: table.models[model].label ?? modelId,
+        provider, model: first.model, chatProvider, chatModel, label: apiDisplayLabel(provider, table.models[model].label ?? modelId),
         efforts: chatEfforts, defaultEffort,
         ...(first.billing ? { billing: first.billing } : {}),
         ...(anyUncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
         ...(anyNonCommercial ? { nonCommercial: true } : {}),
         ...(anyNonConfidential ? { nonConfidential: true } : (mandatoryPiGoogle && provider === 'pi-google') ? { nonConfidential: false } : {}),
-        ...(anyOnHold ? { onHold: true } : first.provider === 'pi' ? { onHold: false } : {}),
+        ...(first.provider === 'pi' ? { onHold: false } : {}),
         ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}) };
       const existing = chatModels.get(key);
-      // An active non-metered subscription route (e.g. pi-google) always supersedes a metered/API collision (e.g. pi-gemini-api).
+      // An active non-metered subscription route (e.g. pi-google) always supersedes a metered/API collision.
       const beatsExisting = !existing
         || (existing.metered === true && candidate.metered !== true)
         || (existing.metered === candidate.metered && existing.manual === true && candidate.manual !== true)

@@ -41,7 +41,7 @@ enum LAAModelFace: Equatable {
             return .gpt(.other)
         }
         if ["dsh", "dsh-refuseless", "deepseek"].contains(provider) { return .deepSeek }
-        if ["gemini", "antigravity", "antigravity-pro", "pi-gemini-api", "pi-google"].contains(provider) { return .gemini }
+        if ["gemini", "antigravity", "pi-gemini-api", "pi-google"].contains(provider) { return .gemini }
         if provider == "grok" { return .grok }
         if ["claude", "claude-api", "pi-claude-api"].contains(provider) { return .claude }
         if ["codex", "openai", "hermes-openai-api"].contains(provider) { return .gpt(.other) }

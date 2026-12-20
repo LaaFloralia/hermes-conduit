@@ -388,21 +388,18 @@ final class LAAModelEffortSnapshotTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: LAAWorkModelPreferences.lastKey)
         for style in [UIUserInterfaceStyle.light, .dark] {
             let suffix = style == .dark ? "dark" : "light"
-            for expanded in [false, true] {
-                let stateTag = expanded ? "expanded" : "collapsed"
-                try capture(
-                    LAAModelPickerSheet(snapshot: sessionSnapshot, onHoldInitiallyExpanded: expanded) {},
-                    style: style, settle: 0.6, scale: 2,
-                    size: CGSize(width: 440, height: expanded ? 1180 : 956),
-                    name: "picker-session-onhold-\(stateTag)-\(suffix)"
-                )
-                try capture(
-                    LAAModelPickerSheet(snapshot: chatSnapshot, onHoldInitiallyExpanded: expanded) {},
-                    style: style, settle: 0.6, scale: 2,
-                    size: CGSize(width: 440, height: expanded ? 1180 : 956),
-                    name: "picker-chat-onhold-\(stateTag)-\(suffix)"
-                )
-            }
+            try capture(
+                LAAModelPickerSheet(snapshot: sessionSnapshot) {},
+                style: style, settle: 0.6, scale: 2,
+                size: CGSize(width: 440, height: 956),
+                name: "picker-session-\(suffix)"
+            )
+            try capture(
+                LAAModelPickerSheet(snapshot: chatSnapshot) {},
+                style: style, settle: 0.6, scale: 2,
+                size: CGSize(width: 440, height: 956),
+                name: "picker-chat-\(suffix)"
+            )
             try capture(
                 LAAWorkSessionLauncher(projects: [], options: fullOptions,
                                        drafts: LAAWorkDrafts.makeStore(fileURL: tempFile())) { _ in },

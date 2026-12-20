@@ -50,40 +50,43 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(rec.valid, true);
   assert.equal(rec.sessionNewEqualsSwitch, true);
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 15);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 15);
-  // 2026-12-19 owner directive: Colab Open-LLM entries are gone from every entrance (Chat included).
-  assert.equal(rec.entrances.chatRegular.eligibleCount, 11);
+  // Owner 2026-12-20: On Hold removed from Model Selection, Gemini Helium (API) added,
+  // Chat = Session minus Orchestrator (13 Session = 10 regular + 1 Orchestrator + 2 uncensored).
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 13);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 13);
+  assert.equal(rec.entrances.chatRegular.eligibleCount, 10);
   assert.equal(rec.entrances.chatUncensored.eligibleCount, 2);
-  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 11);
-  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 11);
+  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 10);
+  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 10);
   for (const entrance of ['chatRegular', 'chatUncensored', 'staffBulkChat', 'staffBulkVoice']) {
-    assert.ok(!rec.entrances[entrance].eligibleIds.some((id) => /colab/i.test(id)), `${entrance} must not offer Colab Open-LLM`);
+    assert.ok(!rec.entrances[entrance].eligibleIds.some((id) => /colab|opencode-go/i.test(id)), `${entrance} must not offer Colab or On Hold`);
   }
-  assert.equal(rec.summary.supersededChatEntries, 1);
+  assert.equal(rec.summary.supersededChatEntries, 0);
   assert.ok(rec.summary.localSpeechRetained.includes('haas-ja-v1.5'));
   assert.equal(table.pools.local.status, 'active');
 
-  // Every pi-gemini-api row is superseded in Chat by pi-google (non-metered route priority).
+  // API routes use distinct `<route>/<model>` chat IDs on laa-pi, so zero Chat entries are superseded.
   const supersededIds = opts.catalog.entries.filter((e) => e.supersededBy).map((e) => [e.id, e.supersededBy]);
-  assert.deepEqual(supersededIds.sort(), [
-    ['pi-gemini-api:gemini-4-neon', 'pi-google:gemini-4-neon'],
-  ]);
+  assert.deepEqual(supersededIds, []);
 
-  // 2026-12-19 owner directive: GPT-6.3 Astra API (explicit manual, metered) and Gemini Helium on
-  // Antigravity (wire id gemini-helium, verified with `agy models`) are selectable in Session and Chat.
+  // 2026-12-19 & 2026-12-20 owner directives: GPT-6.3 Astra API (explicit manual, metered) and Gemini Helium
+  // on Antigravity + Pi (API) are selectable in Session and Chat with `(API)` labels.
   assert.ok(!opts.catalog.entries.some((e) => e.id === 'pi-openai-api:gpt-6.2-astra'));
   const astraApi = opts.catalog.entries.find((e) => e.id === 'pi-openai-api:gpt-6.3-astra');
   assert.ok(astraApi);
-  assert.deepEqual([astraApi.manual, astraApi.metered, astraApi.chatProvider, astraApi.restrictions.workParent],
-    [true, true, 'openai-api', 'manual']);
+  assert.deepEqual([astraApi.manual, astraApi.metered, astraApi.chatProvider, astraApi.restrictions.workParent, astraApi.label],
+    [true, true, 'laa-pi', 'manual', 'GPT-6.3 Astra (API)']);
   assert.ok(astraApi.profiles.includes('gpt-6.3-astra-api-high'));
   const helium = opts.catalog.entries.find((e) => e.id === 'antigravity:gemini-helium');
   assert.ok(helium);
   assert.equal(helium.chatProvider, 'laa-agy');
   assert.ok(helium.profiles.includes('helium-high'));
+  const heliumApi = opts.catalog.entries.find((e) => e.id === 'pi-gemini-api:gemini-helium');
+  assert.ok(heliumApi);
+  assert.equal(heliumApi.chatProvider, 'laa-pi');
+  assert.equal(heliumApi.label, 'Gemini 4 Helium (API)');
   assert.ok(!opts.catalog.entries.some((e) => e.modelId === 'gemini-4-helium'));
-  for (const id of [astraApi.id, helium.id]) {
+  for (const id of [astraApi.id, helium.id, heliumApi.id]) {
     assert.ok(rec.entrances.sessionNew.eligibleIds.includes(id), id);
     assert.ok(rec.entrances.chatRegular.eligibleIds.includes(id), id);
   }
@@ -132,14 +135,12 @@ test('entriesForContext enforces owner/child/confidential/flow/providerSwitch/ca
 
   const ownerNew = entriesForContext(catalog, 'session_new', { owner: true, isChild: false, confidential: false });
   assert.ok(ownerNew.distinctEligibleIds.includes('pi-refuseless:deepseek-v4.1-flash-abliterated'));
-  assert.ok(ownerNew.distinctEligibleIds.includes('pi-opencode-go:deepseek-v4.1-flash-fast'));
-  assert.ok(ownerNew.distinctEligibleIds.includes('pi-opencode-go:muse-ember-1.1'));
-  assert.ok(!ownerNew.distinctEligibleIds.includes('pi-opencode-go:deepseek-v4.1-flash'));
+  assert.ok(ownerNew.distinctEligibleIds.includes('pi-refuseless:deepseek-v4.1-flash-abliterated-fast'));
+  assert.ok(!ownerNew.distinctEligibleIds.some((id) => id.startsWith('pi-opencode-go:')));
 
   for (const restricted of [
     'pi-refuseless:deepseek-v4.1-flash-abliterated',
-    'pi-opencode-go:deepseek-v4.1-flash-fast',
-    'pi-opencode-go:muse-ember-1.1',
+    'pi-refuseless:deepseek-v4.1-flash-abliterated-fast',
   ]) {
     const child = entriesForContext(catalog, 'session_new', { owner: true, isChild: true });
     assert.ok(child.disabled.some((d) => d.entry.id === restricted && d.reason.includes('子Session')));

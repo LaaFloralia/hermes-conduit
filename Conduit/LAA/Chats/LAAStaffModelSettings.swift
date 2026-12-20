@@ -30,6 +30,7 @@ struct LAAStaffModelSettings: View {
         Set(regular.map(\.profile)) == Set(canonicalProfileOrder.dropLast())
     }
     @State private var pendingWrite: PendingWrite?
+    @State private var showingBulkSheet = false
     @State private var stale = false
     @State private var failure: String?
     @State private var generation = UUID()
@@ -52,22 +53,14 @@ struct LAAStaffModelSettings: View {
                 let horizontalInset: CGFloat = laaDesktop ? LAASpace.s24 : (contentWidth < 390 ? LAASpace.s16 : LAASpace.s24)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        VStack(spacing: LAASpace.s12) {
+                        VStack(alignment: .leading, spacing: LAASpace.s12) {
                             Picker(selection: $voice) {
                                 Text(verbatim: "チャット").tag(false)
                                 Text(verbatim: "電話").tag(true)
                             } label: { Text(verbatim: "対象") }
                             .pickerStyle(.segmented)
                             .accessibilityIdentifier("laa.staffModels.channel")
-                            Picker(selection: $defaults) {
-                                Text(verbatim: "現在").tag(false)
-                                Text(verbatim: "デフォルト").tag(true)
-                            } label: { Text(verbatim: "設定") }
-                            .pickerStyle(.segmented)
-                            .accessibilityIdentifier("laa.staffModels.scope")
-                            if loadedScope == scope && !rows.isEmpty {
-                                bulkControls
-                            }
+                            bulkControls
                         }
                         .disabled(pendingWrite != nil)
                         .padding(.horizontal, horizontalInset)
@@ -141,6 +134,23 @@ struct LAAStaffModelSettings: View {
         .interactiveDismissDisabled(pendingWrite != nil)
         .laaSheetSize(.form)
         .presentationBackground(LAAColor.background)
+        .sheet(isPresented: $showingBulkSheet) {
+            LAAStaffBulkModelSheet(
+                regular: regular,
+                commonChoices: LAAStaffModelSetting.commonChoices(regular),
+                disabledItems: canonicalDisabledBulk,
+                voice: voice,
+                defaults: defaults
+            ) { provider, model, effort, fast in
+                let targets = regular.compactMap {
+                    $0.applying(model: model, provider: provider, effort: effort, fast: fast)
+                }
+                if targets.count == regular.count {
+                    write(targets, field: .model)
+                }
+            }
+            .environmentObject(appState)
+        }
         .accessibilityIdentifier("laa.staffModels")
     }
 
@@ -163,7 +173,15 @@ struct LAAStaffModelSettings: View {
         .padding(.bottom, LAASpace.s4)
     }
 
-    private var canonicalDisabledBulk: [(id: String, title: String, reason: String)] {
+    struct DisabledBulkItem: Identifiable {
+        let id: String
+        let provider: String
+        let model: String
+        let title: String
+        let reason: String
+    }
+
+    private var canonicalDisabledBulk: [DisabledBulkItem] {
         _ = allowListRevision
         let common = LAAStaffModelSetting.commonChoices(regular)
         let excluded = LAAStaffModelSetting.excludedFromCommon(regular)
@@ -171,74 +189,100 @@ struct LAAStaffModelSettings: View {
             common.map { $0.provider + "\u{1F}" + $0.model }
                 + excluded.map { $0.provider + "\u{1F}" + $0.model }
         )
-        var items: [(id: String, title: String, reason: String)] = excluded.map { ex in
+        var items: [DisabledBulkItem] = excluded.compactMap { ex in
+            if LAAOnHoldPolicy.isHeldModel(provider: ex.provider, model: ex.model) { return nil }
             let title = LAAModelCapsule.displayName(model: ex.model, provider: ex.provider) ?? ex.model
-            return (id: "ex|\(ex.provider)|\(ex.model)", title: title, reason: ex.reason)
+            return DisabledBulkItem(id: "ex|\(ex.provider)|\(ex.model)", provider: ex.provider, model: ex.model, title: title, reason: ex.reason)
         }
         let entries = LAAChatModelAllowList.current()?.chatEntries ?? []
         let uncensoredProvider = "laa-\(LAAStaff.monetUncensored.rawValue)"
         for entry in entries {
             let cleanProvider = entry.chatProvider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if cleanProvider == uncensoredProvider || entry.uncensored == true { continue }
+            if cleanProvider == uncensoredProvider || entry.uncensored == true || entry.onHold == true { continue }
             if LAAModelFilter.isHiddenByPolicy(model: entry.chatModel, provider: entry.chatProvider) { continue }
+            if LAAOnHoldPolicy.isHeldModel(explicitFlag: entry.onHold, provider: entry.chatProvider, model: entry.chatModel) { continue }
             let key = entry.chatProvider + "\u{1F}" + entry.chatModel
             if present.contains(key) { continue }
             let title = LAAModelCapsule.displayName(model: entry.chatModel, provider: entry.chatProvider) ?? entry.label ?? entry.chatModel
             let reason = voice
                 ? "現在の通話設定サーバーでは選択できません（共通台帳にのみ登録）。"
                 : "現在の社員設定サーバーでは未公開のため一括変更できません（Chat台帳にのみ登録）。"
-            items.append((id: "cat|\(entry.chatProvider)|\(entry.chatModel)", title: title, reason: reason))
+            items.append(DisabledBulkItem(id: "cat|\(entry.chatProvider)|\(entry.chatModel)", provider: entry.chatProvider, model: entry.chatModel, title: title, reason: reason))
         }
         return items
     }
 
     private var bulkControls: some View {
-        let choices = LAAStaffModelSetting.commonChoices(regular)
-        let disabledItems = canonicalDisabledBulk
-        return LAAWrapRow(spacing: LAASpace.s12, lineSpacing: LAASpace.s8) {
+        let ready = loadedScope == scope && !rows.isEmpty
+        let choices = ready ? LAAStaffModelSetting.commonChoices(regular) : []
+        let disabledItems = ready ? canonicalDisabledBulk : []
+        let bulkUnavailable = !ready || stale || !completeRoster || (choices.isEmpty && disabledItems.isEmpty)
+        return LAAWrapRow(spacing: LAASpace.s8, lineSpacing: LAASpace.s8) {
             Menu {
-                ForEach(choices.indices, id: \.self) { index in
-                    let choice = choices[index]
-                    Menu {
-                        ForEach(choice.efforts, id: \.self) { effort in
-                            Button {
-                                let targets = regular.compactMap {
-                                    $0.applying(model: choice.model, provider: choice.provider, effort: effort)
-                                }
-                                if targets.count == regular.count { write(targets, field: .model) }
-                            } label: { Text(verbatim: effort.capitalized) }
-                        }
-                    } label: {
-                        Text(verbatim: LAAModelCapsule.displayName(model: choice.model, provider: choice.provider) ?? choice.model)
+                Button {
+                    defaults = false
+                } label: {
+                    if !defaults {
+                        Label { Text(verbatim: "現在") } icon: { Image(systemName: "checkmark") }
+                    } else {
+                        Text(verbatim: "現在")
                     }
                 }
-                if !disabledItems.isEmpty {
-                    Section {
-                        ForEach(disabledItems, id: \.id) { item in
-                            Button {} label: {
-                                Text(verbatim: "\(item.title) — \(item.reason)")
-                            }
-                            .disabled(true)
-                        }
-                    } header: {
-                        Text(verbatim: "選択できないモデル（制約あり）")
+                .accessibilityIdentifier("laa.staffModels.scope.current")
+                Button {
+                    defaults = true
+                } label: {
+                    if defaults {
+                        Label { Text(verbatim: "デフォルト") } icon: { Image(systemName: "checkmark") }
+                    } else {
+                        Text(verbatim: "デフォルト")
                     }
                 }
+                .accessibilityIdentifier("laa.staffModels.scope.default")
             } label: {
-                Text(verbatim: "全社員を一括変更（\(regular.count)名）")
+                HStack(spacing: LAASpace.s4) {
+                    Text(verbatim: defaults ? "デフォルト" : "現在")
+                        .laaTextStyle(.secondary)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(LAAColor.text)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .laaTextStyle(.note)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, LAASpace.s12)
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .laaGlass(in: Capsule(), interactive: true)
+                .contentShape(Capsule())
             }
-            .disabled(choices.isEmpty && disabledItems.isEmpty)
-            .accessibilityHint(Text(verbatim: choices.isEmpty ? "全員に共通するモデルと推論強度がありません。" : ""))
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: "設定対象"))
+            .accessibilityValue(Text(verbatim: defaults ? "デフォルト" : "現在"))
+            .accessibilityIdentifier("laa.staffModels.scope")
+
+            Button {
+                showingBulkSheet = true
+            } label: {
+                Text(verbatim: "一括変更")
+            }
+            .laaGlassButton()
+            .disabled(bulkUnavailable)
+            .accessibilityHint(Text(verbatim: choices.isEmpty ? "全員に共通するモデルと推論強度がありません。" : "通常社員（\(regular.count)名）のモデルと推論強度を一括変更します。"))
             .accessibilityIdentifier("laa.staffModels.bulk")
+
             if !defaults {
                 Button { write(regular, field: .model, restore: true) } label: {
                     Text(verbatim: "デフォルトに戻す")
                 }
+                .laaGlassButton()
+                .disabled(!ready || stale || !completeRoster)
                 .accessibilityIdentifier("laa.staffModels.restore")
             }
             if pendingWrite?.profile == "*" { ProgressView() }
         }
-        .disabled(stale || !completeRoster)
     }
 
     private func save(_ requested: LAAStaffModelSetting, field: PendingField) {
@@ -291,7 +335,10 @@ struct LAAStaffModelSettings: View {
 
     private static func sanitized(_ rows: [LAAStaffModelSetting]) -> [LAAStaffModelSetting] {
         rows.map { row in
-            row.filteringChoices { !LAAModelFilter.isHiddenByPolicy(model: $0.model, provider: $0.provider) }
+            row.filteringChoices {
+                !LAAModelFilter.isHiddenByPolicy(model: $0.model, provider: $0.provider)
+                    && !LAAOnHoldPolicy.isHeldModel(provider: $0.provider, model: $0.model)
+            }
         }
     }
 
@@ -618,7 +665,7 @@ private struct LAAStaffModelRow: View {
             let item = LAAModelPickerCategory.Item(
                 id: "\(harness.id)|\(fixedRuntime.provider)|\(fixedRuntime.model)",
                 title: fixedRuntime.name,
-                subtitle: harness.name,
+                subtitle: nil,
                 harness: harness,
                 model: fixedRuntime.model,
                 provider: fixedRuntime.provider,
@@ -678,7 +725,9 @@ private struct LAAStaffModelRow: View {
             let cleanProvider = entry.chatProvider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let entryIsUncensored = cleanProvider == uncensoredProvider || entry.uncensored == true
             if isUncensoredStaff ? (cleanProvider != uncensoredProvider) : entryIsUncensored { continue }
+            if entry.onHold == true { continue }
             if LAAModelFilter.isHiddenByPolicy(model: entry.chatModel, provider: entry.chatProvider) { continue }
+            if LAAOnHoldPolicy.isHeldModel(explicitFlag: entry.onHold, provider: entry.chatProvider, model: entry.chatModel) { continue }
             let key = entry.chatProvider + "\u{1F}" + entry.chatModel
             if writableKeys.contains(key) { continue }
             let routeHarness = LAAHarness.chat(provider: entry.chatProvider)
@@ -729,6 +778,250 @@ private struct LAAStaffModelRow: View {
         ) { picked in
             guard let target = choicesByKey[picked.id], let next = row.selecting(target) else { return }
             change(next, .model)
+        }
+    }
+}
+
+/// Bulk model & effort sheet opened from the 「一括変更」 button in Staff Model Settings.
+/// Uses the exact same `LAAModelEffortPickers` (Model sheet + Effort dropdown menu) as
+/// Chat, Session, and individual employee rows (owner 2026-12-20).
+private struct LAAStaffBulkModelSheet: View {
+    let regular: [LAAStaffModelSetting]
+    let commonChoices: [LAAStaffModelSetting.Choice]
+    let disabledItems: [LAAStaffModelSettings.DisabledBulkItem]
+    let voice: Bool
+    let defaults: Bool
+    let onApply: (String, String, String, Bool?) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedChoice: LAAStaffModelSetting.Choice?
+    @State private var selectedEffort: String
+    @State private var selectedFast: Bool
+
+    init(
+        regular: [LAAStaffModelSetting],
+        commonChoices: [LAAStaffModelSetting.Choice],
+        disabledItems: [LAAStaffModelSettings.DisabledBulkItem],
+        voice: Bool,
+        defaults: Bool,
+        onApply: @escaping (String, String, String, Bool?) -> Void
+    ) {
+        self.regular = regular
+        self.commonChoices = commonChoices
+        self.disabledItems = disabledItems
+        self.voice = voice
+        self.defaults = defaults
+        self.onApply = onApply
+
+        let initialChoice: LAAStaffModelSetting.Choice? = {
+            var counts: [String: Int] = [:]
+            for row in regular {
+                counts[row.provider + "\u{1F}" + row.model, default: 0] += 1
+            }
+            let byPopularity = commonChoices.sorted { lhs, rhs in
+                let lc = counts[lhs.provider + "\u{1F}" + lhs.model, default: 0]
+                let rc = counts[rhs.provider + "\u{1F}" + rhs.model, default: 0]
+                return lc > rc
+            }
+            return byPopularity.first ?? commonChoices.first
+        }()
+        let initialEffort: String = {
+            guard let choice = initialChoice else { return "" }
+            let matchingEfforts = regular
+                .filter { $0.provider == choice.provider && $0.model == choice.model }
+                .map(\.effort)
+            var effortCounts: [String: Int] = [:]
+            for e in matchingEfforts where choice.efforts.contains(e) {
+                effortCounts[e, default: 0] += 1
+            }
+            if let top = effortCounts.max(by: { $0.value < $1.value })?.key {
+                return top
+            }
+            return LAAEffort.carried(nil, into: choice.efforts) ?? choice.efforts.first ?? ""
+        }()
+        let initialFast: Bool = {
+            guard let choice = initialChoice, choice.supportsFast else { return false }
+            let matching = regular.filter { $0.provider == choice.provider && $0.model == choice.model }
+            return !matching.isEmpty && matching.allSatisfy(\.fast)
+        }()
+        _selectedChoice = State(initialValue: initialChoice)
+        _selectedEffort = State(initialValue: initialEffort)
+        _selectedFast = State(initialValue: initialFast)
+    }
+
+    private var offeredEfforts: [String] {
+        guard let selectedChoice else { return [] }
+        var seen = Set<String>()
+        return selectedChoice.efforts.filter { seen.insert($0).inserted }
+    }
+
+    private var scopeDescription: String {
+        let channelText = voice ? "電話" : "チャット"
+        let scopeText = defaults ? "デフォルト" : "現在"
+        return "対象：通常社員（\(regular.count)名） · \(channelText)（\(scopeText)）"
+    }
+
+    private var pickerKey: String {
+        let choiceKey = selectedChoice.map { "\($0.provider)|\($0.model)|\($0.efforts.joined(separator: ","))" } ?? "-"
+        return [choiceKey, selectedEffort, "\(selectedFast)", "\(commonChoices.count)", "\(disabledItems.count)"].joined(separator: "\u{1E}")
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: LAASpace.s16) {
+                Text(verbatim: scopeDescription)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let choice = selectedChoice {
+                    LAAGlassClusterScope(spacing: LAASpace.s8) {
+                        LAAWrapRow(spacing: LAASpacing.x2, lineSpacing: LAASpacing.x2) {
+                            LAAModelEffortPickers(
+                                harness: LAAHarness.chat(provider: choice.provider),
+                                model: choice.model,
+                                provider: choice.provider,
+                                effort: selectedEffort.isEmpty ? nil : selectedEffort,
+                                current: true,
+                                effortFixed: offeredEfforts.count < 2,
+                                identifier: "laa.staffModels.bulk.picker",
+                                modelHint: "一括適用するモデルを選択",
+                                effortHint: "一括適用する推論強度を選択",
+                                menuKey: pickerKey,
+                                expandHitTargets: true,
+                                sheetBuilder: .init { bulkPickerSnapshot(current: choice) }
+                            ) {
+                                if let ceiling = LAAChatModelCatalog.effortCeilingNote(model: choice.model) {
+                                    LAAMenuReason(text: ceiling)
+                                }
+                                Section {
+                                    ForEach(offeredEfforts, id: \.self) { level in
+                                        LAAEffortMenu.Row(
+                                            effort: level,
+                                            selected: level == selectedEffort,
+                                            identifier: "laa.staffModels.bulk.picker.effort.\(level)"
+                                        ) {
+                                            selectedEffort = level
+                                        }
+                                        .disabled(level == selectedEffort)
+                                    }
+                                }
+                            }
+
+                            if choice.supportsFast {
+                                Button {
+                                    selectedFast.toggle()
+                                } label: {
+                                    LAAFastCapsuleLabel(on: selectedFast, changing: false, pressable: true)
+                                        .frame(minWidth: max(44, LAASpacing.minimumTouchTarget), minHeight: max(44, LAASpacing.minimumTouchTarget))
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(Text(verbatim: "一括 Fast Mode"))
+                                .accessibilityValue(Text(verbatim: selectedFast ? "オン" : "オフ"))
+                                .accessibilityIdentifier("laa.staffModels.bulk.picker.fast")
+                            }
+                        }
+                    }
+                } else {
+                    Text(verbatim: "全員に共通するモデルと推論強度がありません。")
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.secondaryText)
+                }
+
+                Spacer(minLength: 0)
+
+                Button {
+                    guard let choice = selectedChoice, !selectedEffort.isEmpty else { return }
+                    onApply(choice.provider, choice.model, selectedEffort, choice.supportsFast ? selectedFast : nil)
+                    dismiss()
+                } label: {
+                    Text(verbatim: "全社員に適用（\(regular.count)名）")
+                        .frame(maxWidth: .infinity)
+                }
+                .laaGlassButton(prominent: true)
+                .disabled(selectedChoice == nil || selectedEffort.isEmpty)
+                .accessibilityIdentifier("laa.staffModels.bulk.apply")
+            }
+            .padding(LAASpace.s24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(LAAColor.background.ignoresSafeArea())
+            .navigationTitle(Text(verbatim: "一括変更"))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                LAAChromeToolbarItem(placement: .cancellationAction) {
+                    LAACloseButton { dismiss() }
+                        .accessibilityIdentifier("laa.staffModels.bulk.close")
+                }
+            }
+        }
+        .tint(LAAColor.link)
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(LAAColor.background)
+        .accessibilityIdentifier("laa.staffModels.bulk.sheet")
+    }
+
+    private func bulkPickerSnapshot(current: LAAStaffModelSetting.Choice) -> LAAModelPickerSnapshot {
+        let allowList = LAAChatModelAllowList.current()
+        var catalogChoices: [LAAChatModelCatalog.Choice] = commonChoices.map { choice in
+            let isCurrent = choice.provider == current.provider && choice.model == current.model
+            let title = LAAModelCapsule.displayName(model: choice.model, provider: choice.provider) ?? choice.model
+            let routeHarness = LAAHarness.chat(provider: choice.provider)
+            let meta = allowList?.meta(for: choice.model, provider: choice.provider)
+            let isNonComm = (meta?.nonCommercial == true)
+                || LAAModelFilter.nonCommercialModelKeys.contains(LAAModelFilter.normalizeKey(choice.model))
+            return LAAChatModelCatalog.Choice(
+                model: choice.model,
+                provider: choice.provider,
+                providerName: routeHarness.name,
+                label: title,
+                reasoning: !choice.efforts.isEmpty,
+                current: isCurrent,
+                billing: meta?.billing,
+                metered: meta?.metered ?? LAAHarness.metered(chatProvider: choice.provider),
+                uncensored: meta?.uncensored ?? LAAModelFilter.isUncensored(model: choice.model, provider: choice.provider, harness: routeHarness),
+                nonConfidential: meta?.nonConfidential ?? false,
+                nonCommercial: isNonComm,
+                onHold: meta?.onHold
+            )
+        }
+        for item in disabledItems {
+            let routeHarness = LAAHarness.chat(provider: item.provider)
+            let meta = allowList?.meta(for: item.model, provider: item.provider)
+            catalogChoices.append(LAAChatModelCatalog.Choice(
+                model: item.model,
+                provider: item.provider,
+                providerName: routeHarness.name,
+                label: item.title,
+                reasoning: true,
+                current: false,
+                billing: meta?.billing,
+                metered: meta?.metered ?? LAAHarness.metered(chatProvider: item.provider),
+                uncensored: meta?.uncensored,
+                nonConfidential: meta?.nonConfidential ?? false,
+                nonCommercial: meta?.nonCommercial ?? false,
+                onHold: meta?.onHold,
+                disabledReason: item.reason
+            ))
+        }
+        var choicesByKey: [String: LAAStaffModelSetting.Choice] = [:]
+        for choice in commonChoices {
+            choicesByKey[choice.provider + "\u{1F}" + choice.model] = choice
+        }
+        return LAAChatModelCatalog.pickerSnapshot(
+            title: "一括変更 · Model",
+            choices: catalogChoices,
+            runningHarness: LAAHarness.chat(provider: current.provider),
+            currentChoiceID: current.provider + "\u{1F}" + current.model,
+            identifier: "laa.staffModels.bulk.picker"
+        ) { picked in
+            guard let next = choicesByKey[picked.id] else { return }
+            selectedChoice = next
+            selectedEffort = LAAEffort.carried(selectedEffort, into: next.efforts) ?? next.efforts.first ?? ""
+            if !next.supportsFast { selectedFast = false }
         }
     }
 }

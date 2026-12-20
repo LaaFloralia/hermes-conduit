@@ -140,7 +140,9 @@ function assertIndependentPickerRoutes(opts) {
     assert.equal(p.provider, 'antigravity');
     assert.notEqual(p.id, opts.defaultProfile);
   }
-  assert.ok(!opts.chat.models.some(m => m.provider === 'devin' || m.provider === 'pi-local' || /opus|sonnet/i.test(m.model)));
+  assert.ok(!opts.chat.models.some(m => m.provider === 'devin' || m.provider === 'pi-local' || m.provider === 'claude' || /sonnet/i.test(m.model)));
+  const chatAgyOpus = opts.chat.models.find(m => m.provider === 'antigravity' && m.chatModel === 'claude-opus-5-5');
+  assert.ok(chatAgyOpus && chatAgyOpus.chatProvider === 'laa-agy', 'Antigravity Claude Opus 5.5 is exposed in Chat for Session/Chat parity');
   assert.deepEqual(opts.profiles.filter(p => p.id.startsWith('carbon-')).map(p => p.id), ['carbon-high']);
   const chatCarbon = opts.chat.models.find(m => m.provider === 'antigravity' && m.model === 'gemini-4-carbon');
   assert.ok(chatCarbon);
@@ -207,13 +209,7 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   ]);
   for (const profiles of [opts.profiles, opts.switchProfiles]) {
     for (const pid of allowedManualGoSession) {
-      const hit = profiles.find((p) => p.id === pid);
-      assert.ok(hit, `expected owner-manual On Hold Session profile ${pid}`);
-      assert.equal(hit.provider, 'pi-opencode-go');
-      assert.equal(hit.manual, true);
-      assert.equal(hit.nonConfidential, true);
-      assert.equal(hit.onHold, true);
-      assert.notEqual(hit.id, opts.defaultProfile);
+      assert.equal(profiles.find((p) => p.id === pid), undefined, `On Hold Session profile ${pid} must be excluded (2026-12-20)`);
     }
     for (const pid of allowedManualDeepInfraSession) {
       const hit = profiles.find((p) => p.id === pid);
@@ -263,10 +259,12 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  // Parent sessions default to Neon (pi-neon-* via Pi Google primary); Astra High/Max is reserved for subagents.
-  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: null, advisor: null });
-  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: null, advisor: null });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: liveTable }), { profile: 'neon-xhigh', fallback: null, worker: null, advisor: 'pi-gpt-6.3-astra-max' });
+  // Owner 2026-12-20 difficulty-tiered parent routing: S -> Helium High, M/L & security -> Neon High,
+  // Hard -> Neon XHigh + Astra Max adviser; default subagent worker is DeepInfra DS1214 High.
+  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'M' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null });
+  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: liveTable }), { profile: 'neon-xhigh', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: 'pi-gpt-6.3-astra-max' });
   for (const [domain, tier, effort] of [['architecture', 'S', 'high'], ['security', 'S', 'high'], ['implementation', 'Hard', 'max']]) {
     assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google' }), { profile: `pi-gpt-6.3-astra-${effort}`, fallback: null, worker: null, advisor: null });
   }

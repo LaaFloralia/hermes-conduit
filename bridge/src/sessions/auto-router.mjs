@@ -134,7 +134,9 @@ export function gradeSession({ prompt, purpose, completion, scope, requirement, 
   const score = Math.min(4, Number(surfaces > 1) + Number(surfaces > 3) + Number(migration) + Number(ambiguous || risk.includes('delete')));
   // Risk words keep the Hard (3) floor for non-design domains (preserving A1 adviser + N3 on security/auth/money/delete
   // implementation), while ordinary design/UI tweaks stay at their scope score unless major-brand/3D markers apply.
-  const riskFloor = risk.length ? (domain === 'design' ? 0 : 3) : 0;
+  const riskFloor = risk.length
+    ? (domain === 'design' ? 0 : (domain === 'security' || risk.includes('trade') || (risk.includes('delete') && surfaces > 1) || (risk.includes('auth') && surfaces > 2) ? 3 : 2))
+    : 0;
   const designFloor = majorDesign ? 3 : 0;
   const criticalFloor = /multi[- ]system outage|全体障害/iu.test(text) || (risk.includes('delete') && surfaces > 3) ? 4 : 0;
   const tier = TIERS[Math.max(score, riskFloor, designFloor, criticalFloor)];
@@ -172,19 +174,22 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
       if (selected) return { profile: selected, fallback: null, worker: null, advisor: null };
     }
   } else if (astraActive && domain !== 'routine') {
-    // Owner 2026-12-12: ALL parent sessions (including Astrantia/Iris, design, trading,
-    // implementation, review, security, orchestration) default to Neon (Pi Google primary:
-    // pi-neon-xhigh for L/XL, pi-neon-high for M; Antigravity fallback). Reserve GPT-6.3 Astra
-    // (strictly 2-choice high/max, Fast OFF) for advisers and high-leverage subagents.
-    const parentProfile = domain === 'chore' && !hardTask
-      ? 'hydrogen-high'
+    // Owner 2026-12-20: difficulty-tiered parent routing (S -> Helium High, M/L -> Neon High,
+    // Hard/Critical or major Studio -> Neon XHigh) with DS1214 High default subagent worker and
+    // GPT-6.3 Astra High/Max reserved for design/3D/Gazania/important subagents & advisers.
+    const lightSeat = resolved.registry?.profiles?.['helium-high'] ? 'helium-high' : 'hydrogen-high';
+    const parentProfile = (tier === 'S' && !studio && domain !== 'trading' && domain !== 'security') || (domain === 'chore' && !hardTask)
+      ? lightSeat
       : (hardTask || (studio && TIERS.indexOf(tier) >= 2))
         ? 'neon-xhigh'
         : 'neon-high';
+    const worker = resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high']
+      ? 'pi-deepinfra-deepseek-flash-high'
+      : null;
     const advisor = (studio || hardTask || domain === 'trading') && hasAstra(resolved.registry, ASTRA_MAX)
       ? ASTRA_MAX
       : null;
-    return { profile: parentProfile, fallback: null, worker: null, advisor };
+    return { profile: parentProfile, fallback: null, worker, advisor };
   }
   const [parent, worker, advisor] = cell.split('/');
   if (domain === 'routine' && (parent === 'C' || TIERS.indexOf(tier) >= 3)) {
@@ -273,9 +278,9 @@ export async function raiseGrade(floor, { decider, timeoutMs = 1500, record = re
   return floor;
 }
 
-const STANDING_ALL_RE = /^(?:(?:neon|hydrogen)-(?:low|medium|high|xhigh)|mythos-high)$/;
-const STANDING_CLAUDE_OFF_RE = /^(?:(?:neon|hydrogen)-(?:low|medium|high|xhigh))$/;
-const STANDING_PI_GOOGLE_RE = /^pi-(?:neon-(?:high|xhigh)|hydrogen-high)$/;
+const STANDING_ALL_RE = /^(?:(?:neon|helium|hydrogen)-(?:low|medium|high|xhigh)|mythos-high)$/;
+const STANDING_CLAUDE_OFF_RE = /^(?:(?:neon|helium|hydrogen)-(?:low|medium|high|xhigh))$/;
+const STANDING_PI_GOOGLE_RE = /^pi-(?:neon-(?:high|xhigh)|(?:helium|hydrogen)-high)$/;
 const CONFIDENTIAL_PATH_RE = /(?:^|[\s/'"`])(?:Brain\/|hq\/owner\b|hq\/roles\/CFO\b|cfo\/|dev\/journal\b|dev\/trading-bot\b|1password\b|op:\/\/)/i;
 const CONFIDENTIAL_TOPIC_RE = /\b(?:mt5|triteleia|gazania|freee|kaonavi|king of time|credential|passkey)\b|確定申告|税務|会計|決算|口座監視|実口座|個人資産|社長メモ/iu;
 
