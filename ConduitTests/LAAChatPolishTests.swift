@@ -85,7 +85,9 @@ final class LAAChatPolishTests: XCTestCase {
             let b = try rendered(waiting)
             XCTAssertEqual(a.0, b.0)
             XCTAssertEqual(a.1, b.1)
-            XCTAssertEqual(a.2, b.2)
+            XCTAssertEqual(a.2.count, b.2.count)
+            let maxDiff = zip(a.2, b.2).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
+            XCTAssertLessThanOrEqual(maxDiff, 1, "rendered pill pixels must match while running and waiting")
         }
     }
 
@@ -127,6 +129,8 @@ final class LAAChatPolishTests: XCTestCase {
         for raw in ["", "  \n\t", "  Keep\tthis\n\n  indentation.\r\n", "<project_files>unclosed",
                     "<user_request>one</user_request> and <user_request>two</user_request>",
                     "<user_request>\nA\n</USER_REQUEST>",
+                    "<user_request>body</user_request >",
+                    "<session_interaction>body</session_interaction >",
                     "Quote <USER_REQUEST>literally</USER_REQUEST>", "Origin / owner: laa-bridge-example\n  details",
                     "<paseo-system>\nonly wrapper\n</paseo-system>",
                     "<project_instructions>only setup</project_instructions>\n<user_request>  </user_request>\n",

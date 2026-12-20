@@ -153,7 +153,11 @@ test('ownerText unwraps standalone user_request and USER_REQUEST blocks', () => 
   const siblings = '<user_request>A</user_request>\n<user_request>B</user_request>';
   assert.equal(ownerText(siblings), siblings);
   const mismatched = '<user_request>\nA\n</USER_REQUEST>';
+  const trailingSpaceClose = '<user_request>body</user_request >';
+  const trailingSpaceSessionClose = '<session_interaction>body</session_interaction >';
   assert.equal(ownerText(mismatched), mismatched);
+  assert.equal(ownerText(trailingSpaceClose), trailingSpaceClose);
+  assert.equal(ownerText(trailingSpaceSessionClose), trailingSpaceSessionClose);
 });
 
 test('ownerText strips session_interaction and Session Interaction wrappers top and bottom', () => {

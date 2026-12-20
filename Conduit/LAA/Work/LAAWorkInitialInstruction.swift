@@ -59,9 +59,9 @@ struct LAAWorkInitialInstruction: View {
     }
 
     private nonisolated static let wrapperTag =
-        #/(?i)<(?<close>/?)(?<name>orchestrator_preset|project_instructions|project_files|initial_instruction|paseo-system|session[_ ]interaction)(?:\s[^>]*)?>/#
+        #/(?i)<(?:(?<openName>orchestrator_preset|project_instructions|project_files|initial_instruction|paseo-system|session[_ ]interaction)(?:\s[^>]*)?|\/(?<closeName>orchestrator_preset|project_instructions|project_files|initial_instruction|paseo-system|session[_ ]interaction))>/#
     private nonisolated static let envelopeTag =
-        #/(?i)<(?<close>/?)(?<name>user_request|session[_ ]interaction)(?:\s[^<>]*)?>/#
+        #/(?i)<(?:(?<openName>user_request|session[_ ]interaction)(?:\s[^<>]*)?|\/(?<closeName>user_request|session[_ ]interaction))>/#
     private nonisolated static let deliveryPreamble =
         #/(?s)^(?:Origin \/ owner: laa-bridge\n.*?\n\n|Working directory: [^\n]* — use this absolute path[^\n]*\n\n)\n*/#
 
@@ -75,15 +75,16 @@ struct LAAWorkInitialInstruction: View {
     }
 
     private nonisolated static func stripLeadingWrapper(_ text: Substring) -> Substring {
-        guard let open = text.prefixMatch(of: wrapperTag), open.close.isEmpty else { return text }
-        let tagName = open.name.lowercased()
+        guard let open = text.prefixMatch(of: wrapperTag), let rawName = open.openName else { return text }
+        let tagName = rawName.lowercased()
         let sessionEnvelope = isSessionEnvelope(tagName)
         var depth = 1
         var cursor = open.range.upperBound
         while cursor < text.endIndex, let match = text[cursor...].firstMatch(of: wrapperTag) {
             cursor = match.range.upperBound
-            guard match.name.lowercased() == tagName else { continue }
-            depth += match.close.isEmpty ? 1 : -1
+            let matchName = (match.openName ?? match.closeName)?.lowercased()
+            guard matchName == tagName else { continue }
+            depth += match.openName != nil ? 1 : -1
             if depth == 0 {
                 let tail = text[match.range.upperBound...]
                 if sessionEnvelope && tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -106,8 +107,9 @@ struct LAAWorkInitialInstruction: View {
         let prefix = text[..<closeMatch.range.lowerBound]
         var stack: [String.Index] = []
         for match in prefix.matches(of: wrapperTag) {
-            guard match.name.lowercased() == targetTag else { continue }
-            if match.close.isEmpty { stack.append(match.range.lowerBound) }
+            let matchName = (match.openName ?? match.closeName)?.lowercased()
+            guard matchName == targetTag else { continue }
+            if match.openName != nil { stack.append(match.range.lowerBound) }
             else if !stack.isEmpty { _ = stack.popLast() }
         }
         guard let openStart = stack.popLast() else { return text }
@@ -124,17 +126,18 @@ struct LAAWorkInitialInstruction: View {
         let outer = text.drop(while: \.isWhitespace)
         var trimmed = outer
         while trimmed.last?.isWhitespace == true { trimmed.removeLast() }
-        guard let open = trimmed.prefixMatch(of: envelopeTag), open.close.isEmpty else { return text }
-        let openName = String(open.name)
+        guard let open = trimmed.prefixMatch(of: envelopeTag), let rawOpen = open.openName else { return text }
+        let openName = String(rawOpen)
         let tagName = openName.lowercased()
         let isUserRequest = tagName == "user_request"
         let allMatches = trimmed.matches(of: envelopeTag)
         var depth = 0
         var closingRange: Range<String.Index>?
         for match in allMatches {
-            let same = isUserRequest ? String(match.name) == openName : match.name.lowercased() == tagName
+            guard let rawMatchName = match.openName ?? match.closeName else { continue }
+            let same = isUserRequest ? String(rawMatchName) == openName : rawMatchName.lowercased() == tagName
             guard same else { continue }
-            depth += match.close.isEmpty ? 1 : -1
+            depth += match.openName != nil ? 1 : -1
             if depth == 0 {
                 if match.range.upperBound != trimmed.endIndex { return text }
                 closingRange = match.range

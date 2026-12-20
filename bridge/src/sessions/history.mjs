@@ -4,11 +4,11 @@ import { splitLocalImages } from './local-images.mjs';
 
 const DELIVERY_PREAMBLE = /^(?:Origin \/ owner: laa-bridge\n[\s\S]*?\n\n|Working directory: [^\n]* — use this absolute path[^\n]*\n\n)\n*/;
 const WRAPPER_TAG_SOURCE = '(?:orchestrator_preset|project_instructions|project_files|initial_instruction|paseo-system|session[_ ]interaction)';
-const WRAPPER_TAG_PATTERN = new RegExp(`<(\\/?)(${WRAPPER_TAG_SOURCE})(?:\\s[^>]*)?>`, 'gi');
+const WRAPPER_TAG_PATTERN = new RegExp(`<(?:(${WRAPPER_TAG_SOURCE})(?:\\s[^>]*)?|\\/(${WRAPPER_TAG_SOURCE}))>`, 'gi');
 const TRAILING_WRAPPER_CLOSE = new RegExp(`<\\/(${WRAPPER_TAG_SOURCE})>[ \\t\\n]*$`, 'i');
 const ENVELOPE_TAG_SOURCE = '(?:user_request|session[_ ]interaction)';
 const ENVELOPE_OPEN = new RegExp(`^<(${ENVELOPE_TAG_SOURCE})(?:\\s[^<>]*)?>`, 'i');
-const ENVELOPE_TAG_PATTERN = new RegExp(`<(\\/?)(${ENVELOPE_TAG_SOURCE})(?:\\s[^<>]*)?>`, 'gi');
+const ENVELOPE_TAG_PATTERN = new RegExp(`<(?:(${ENVELOPE_TAG_SOURCE})(?:\\s[^<>]*)?|\\/(${ENVELOPE_TAG_SOURCE}))>`, 'gi');
 
 function normalizeNewlines(text) {
   return text.includes('\r\n') ? text.replace(/\r\n/g, '\n') : text;
@@ -17,16 +17,17 @@ function normalizeNewlines(text) {
 function stripLeadingWrapper(text) {
   WRAPPER_TAG_PATTERN.lastIndex = 0;
   const open = WRAPPER_TAG_PATTERN.exec(text);
-  if (!open || open.index !== 0 || open[1] !== '') return text;
-  const tagName = open[2].toLowerCase();
+  if (!open || open.index !== 0 || !open[1]) return text;
+  const tagName = open[1].toLowerCase();
   // An enclosing <session_interaction>...</session_interaction> envelope is
   // unwrapped rather than discarded when it wraps the whole remaining prompt.
   const isSessionEnvelope = tagName === 'session_interaction' || tagName === 'session interaction';
   let depth = 1;
   let match;
   while ((match = WRAPPER_TAG_PATTERN.exec(text)) !== null) {
-    if (match[2].toLowerCase() !== tagName) continue;
-    depth += match[1] === '' ? 1 : -1;
+    const matchName = (match[1] ?? match[2]).toLowerCase();
+    if (matchName !== tagName) continue;
+    depth += match[1] ? 1 : -1;
     if (depth === 0) {
       const end = match.index + match[0].length;
       const tail = text.slice(end);
@@ -48,8 +49,9 @@ function stripTrailingWrapper(text) {
   WRAPPER_TAG_PATTERN.lastIndex = 0;
   let match;
   while ((match = WRAPPER_TAG_PATTERN.exec(text)) !== null && match.index < closeStart) {
-    if (match[2].toLowerCase() !== targetTag) continue;
-    if (match[1] === '') stack.push(match.index);
+    const matchName = (match[1] ?? match[2]).toLowerCase();
+    if (matchName !== targetTag) continue;
+    if (match[1]) stack.push(match.index);
     else if (stack.length > 0) stack.pop();
   }
   if (stack.length === 0) return text;
@@ -76,8 +78,9 @@ function unwrapEnvelope(text) {
   let depth = 0;
   let match;
   while ((match = ENVELOPE_TAG_PATTERN.exec(outer)) !== null) {
-    if (isUserRequest ? match[2] !== openName : match[2].toLowerCase() !== tagName) continue;
-    depth += match[1] === '' ? 1 : -1;
+    const rawName = match[1] ?? match[2];
+    if (isUserRequest ? rawName !== openName : rawName.toLowerCase() !== tagName) continue;
+    depth += match[1] ? 1 : -1;
     if (depth === 0 && match.index + match[0].length !== outer.length) return text;
   }
   if (depth !== 0) return text;
