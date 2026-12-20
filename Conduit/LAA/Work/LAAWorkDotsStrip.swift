@@ -153,6 +153,7 @@ struct LAAWorkDotsStrip: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(Text(verbatim: item.accessibilityLabel))
         .accessibilityValue(Text(verbatim: item.accessibilityValue))
         .accessibilityHint(Text(verbatim: "稼働状態の詳細を表示"))

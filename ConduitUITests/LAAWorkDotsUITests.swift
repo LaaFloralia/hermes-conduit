@@ -2,13 +2,13 @@
 import XCTest
 
 /// Deterministic single-row Dots1/Dots2 and build-environment status strip checks
-/// for both iPhone and Mac Catalyst using the isolated work-ui-fixture Bridge and
-/// DEBUG-only `-laa-work-dots-fixture` / `-laa-work-build-env-fixture`.
+/// for both iPhone and Mac Catalyst using DEBUG-only `-laa-work-dots-fixture` /
+/// `-laa-work-build-env-fixture` with strictly isolated in-memory credentials
+/// (never production auth, real data, secrets, or Keychain writes on unsigned VMs).
 final class LAAWorkDotsUITests: XCTestCase {
     private func launchSessions(fixture: String, buildEnvFixture: String? = nil) throws -> XCUIApplication {
-        guard (try? LabUI.data(LabUI.origin("work-control", legacyPort: 19585), "/reset")) != nil else {
-            throw XCTSkip("Start scripts/laa/work-ui-fixture.mjs")
-        }
+        let workOrigin = LabUI.origin("work", legacyPort: 19584)
+        let fixtureAvailable = (try? LabUI.data(LabUI.origin("work-control", legacyPort: 19585), "/reset")) != nil
         continueAfterFailure = false
         let app = XCUIApplication()
         var args = [
@@ -16,7 +16,6 @@ final class LAAWorkDotsUITests: XCTestCase {
             "-laa-mac-section", "work",
             "-laa-work-section", "sessions",
             "-LAA_UI_TEST_ISOLATED_BRIDGE",
-            "-LAA_UI_TEST_PAIR_CODE", "TEST-TEST",
             "-laa-work-dots-fixture", fixture,
             "-AppleLanguages", "(ja)",
             "-AppleLocale", "ja_JP",
@@ -24,8 +23,20 @@ final class LAAWorkDotsUITests: XCTestCase {
         if let buildEnvFixture {
             args += ["-laa-work-build-env-fixture", buildEnvFixture]
         }
+        if fixtureAvailable,
+           let workOrigin,
+           let port = URLComponents(string: workOrigin)?.port,
+           port > 1024 {
+            // Pair in-memory directly against the local synthetic work-ui-fixture Bridge.
+            args += ["-LAA_UI_TEST_WORK_FIXTURE_PORT", String(port)]
+            app.launchEnvironment["LAA_BRIDGE_DEFAULT_ADDRESS"] = workOrigin
+        } else {
+            // No fixture daemon running (e.g. standalone unsigned VM XCTest run):
+            // stay strictly offline against loopback port 1 with in-memory credentials.
+            args += ["-LAA_UI_TEST_BRIDGE_OFFLINE"]
+            app.launchEnvironment["LAA_BRIDGE_DEFAULT_ADDRESS"] = "http://127.0.0.1:1"
+        }
         app.launchArguments = args
-        app.launchEnvironment["LAA_BRIDGE_DEFAULT_ADDRESS"] = LabUI.origin("work", legacyPort: 19584)
         app.launchInLab()
 
         let sessionsSegment = app.buttons["work.section.sessions"].firstMatch
@@ -71,6 +82,8 @@ final class LAAWorkDotsUITests: XCTestCase {
         pro.tap()
         let detail = app.descendants(matching: .any)["work.sessions.dots.detail"].firstMatch
         XCTAssertTrue(detail.waitForExistence(timeout: 10))
+        let openSession = app.buttons["work.sessions.dots.openSession.ses_1111111111111111"].firstMatch
+        XCTAssertTrue(openSession.waitForExistence(timeout: 5), "Dots detail sheet must expose verified session navigation")
     }
 
     func testMixedAndUnavailableStatesNeverLabelSeatsIdleAndBuildEnvDetailOpens() throws {
@@ -91,13 +104,48 @@ final class LAAWorkDotsUITests: XCTestCase {
         XCTAssertFalse(plusValue.contains("Idle"))
 
         let xcc = app.buttons["work.sessions.buildEnv.xcodeCloud"].firstMatch
+        let grok = app.buttons["work.sessions.buildEnv.grokMacVm"].firstMatch
         XCTAssertTrue(xcc.waitForExistence(timeout: 5))
+        XCTAssertTrue(grok.waitForExistence(timeout: 5))
+        XCTAssertLessThan(abs(xcc.frame.midY - grok.frame.midY), 6, "Build lanes must share a single row")
         let xccValue = String(describing: xcc.value ?? "")
+        let grokValue = String(describing: grok.value ?? "")
         XCTAssertTrue(xccValue.contains("Unavailable"))
         XCTAssertFalse(xccValue.contains("Idle"))
+        XCTAssertTrue(grokValue.contains("Capped"))
+        XCTAssertFalse(grokValue.contains("Idle"))
         xcc.tap()
         let buildDetail = app.descendants(matching: .any)["work.sessions.buildEnv.detail"].firstMatch
         XCTAssertTrue(buildDetail.waitForExistence(timeout: 10))
+    }
+
+    func testDotsUnavailableFixtureRendersUnavailableAndOpensDetailSheet() throws {
+        let app = try launchSessions(fixture: "unavailable", buildEnvFixture: "idle")
+        defer { app.terminate() }
+
+        let pro = app.buttons["work.sessions.dots.pro"].firstMatch
+        let plus = app.buttons["work.sessions.dots.plus"].firstMatch
+        XCTAssertTrue(pro.waitForExistence(timeout: 20))
+        XCTAssertTrue(plus.waitForExistence(timeout: 5))
+        XCTAssertLessThan(abs(pro.frame.midY - plus.frame.midY), 6, "Dots1 and Dots2 must share a single row")
+
+        let proValue = String(describing: pro.value ?? "")
+        let plusValue = String(describing: plus.value ?? "")
+        XCTAssertTrue(proValue.contains("Unavailable"), "unexpected Pro value: \(proValue)")
+        XCTAssertFalse(proValue.contains("Idle"))
+        XCTAssertTrue(plusValue.contains("Busy"), "unexpected Plus value: \(plusValue)")
+        XCTAssertFalse(plusValue.contains("Idle"))
+
+        let xcc = app.buttons["work.sessions.buildEnv.xcodeCloud"].firstMatch
+        let grok = app.buttons["work.sessions.buildEnv.grokMacVm"].firstMatch
+        XCTAssertTrue(xcc.waitForExistence(timeout: 5))
+        XCTAssertTrue(grok.waitForExistence(timeout: 5))
+        XCTAssertTrue(String(describing: xcc.value ?? "").contains("Idle"))
+        XCTAssertTrue(String(describing: grok.value ?? "").contains("Idle"))
+
+        pro.tap()
+        let detail = app.descendants(matching: .any)["work.sessions.dots.detail"].firstMatch
+        XCTAssertTrue(detail.waitForExistence(timeout: 10))
     }
 }
 #endif
