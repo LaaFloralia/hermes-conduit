@@ -252,9 +252,10 @@ struct LAAStaffModelSettings: View {
                         .accessibilityHidden(true)
                 }
                 .padding(.horizontal, LAASpace.s12)
-                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .frame(minHeight: LAAButtonMetrics.chromeIcon.visual)
                 .laaGlass(in: Capsule(), interactive: true)
-                .contentShape(Capsule())
+                .frame(minWidth: LAAButtonMetrics.chromeSurfaceHit, minHeight: LAAButtonMetrics.chromeSurfaceHit)
+                .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)

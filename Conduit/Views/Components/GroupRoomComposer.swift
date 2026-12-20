@@ -578,7 +578,7 @@ struct GroupRoomComposer: View {
         #endif
         .disabled(isUploading)
 #if LAA_BUILD
-        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).buttonStyle(LAATactilePressButtonStyle()).fixedSize()
 #else
         .conduitGlassControl(cornerRadius: controlSize / 2, tint: .conduitAccent.opacity(0.08))
 #endif

@@ -1101,8 +1101,10 @@ struct LAAChatModelPickers: View {
                     } label: {
                         LAAModelCapsule(model: fixed.model, provider: fixed.provider, name: fixed.name)
                     }
-                    .menuStyle(.button)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
                     .buttonStyle(.plain)
+                    .fixedSize()
                     .modifier(LAAComposerPillGlassMotion(glassID: "composer.runtime.fixed",
                                                           namespace: runtimeClusterGlass,
                                                           reduceMotion: effectiveReduceMotion,

@@ -58,7 +58,6 @@ struct GeneratePictureSheet: View {
                                 ? AppLocalization.string("Generating…")
                                 : AppLocalization.string("Generate"))
                         }
-                        .frame(maxWidth: .infinity)
                     }
                     .disabled(isGenerating)
                 } footer: {

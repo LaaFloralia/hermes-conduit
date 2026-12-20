@@ -117,6 +117,10 @@ struct LAAChatFastCapsule: View {
     private var label: some View {
         LAAFastCapsuleLabel(on: display.on, word: LAAChatFastControl.word(display.speed),
                             changing: changing, pressable: display.lock == nil)
+        #if !targetEnvironment(macCatalyst)
+            .frame(minWidth: max(44, LAASpacing.minimumTouchTarget), minHeight: max(44, LAASpacing.minimumTouchTarget))
+            .contentShape(Rectangle())
+        #endif
     }
 
     var body: some View {

@@ -401,7 +401,6 @@ struct LAAAtelierComposer: View {
             .laaTextStyle(.secondary)
             .padding(.horizontal, LAASpacing.x3)
             .frame(minHeight: LAAAtelierCapsuleMetrics.height)
-            .contentShape(Capsule())
             .laaGlassSelection(
                 step: .plain,
                 tone: .stone,
@@ -409,6 +408,8 @@ struct LAAAtelierComposer: View {
                 motion: .frozen(elapsed: nil, light: nil),
                 cornerRadius: LAAAtelierCapsuleMetrics.radius
             )
+            .frame(minWidth: LAAButtonMetrics.chromeSurfaceHit, minHeight: LAAButtonMetrics.chromeSurfaceHit)
+            .contentShape(Rectangle())
         }
         .buttonStyle(LAATactilePressButtonStyle())
         .accessibilityLabel(Text(verbatim: "Media"))
@@ -448,7 +449,6 @@ struct LAAAtelierComposer: View {
             .laaTextStyle(.secondary)
             .padding(.horizontal, LAASpace.s12)
             .frame(minHeight: LAAAtelierCapsuleMetrics.height)
-            .contentShape(Capsule())
             .laaGlassSelection(
                 step: .plain,
                 tone: .stone,
@@ -456,6 +456,8 @@ struct LAAAtelierComposer: View {
                 motion: .frozen(elapsed: nil, light: nil),
                 cornerRadius: LAAAtelierCapsuleMetrics.radius
             )
+            .frame(minWidth: LAAButtonMetrics.chromeSurfaceHit, minHeight: LAAButtonMetrics.chromeSurfaceHit)
+            .contentShape(Rectangle())
         }
         .buttonStyle(LAATactilePressButtonStyle())
         .disabled(mode?.engines.isEmpty != false)
@@ -507,14 +509,17 @@ struct LAAAtelierComposer: View {
                     .accessibilityHidden(true)
                 Text(verbatim: source?.firstLine ?? (sourceWorks.isEmpty ? "このプロジェクトに元作品がありません" : "元作品を選ぶ"))
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(sourceWorks.isEmpty ? LAAColor.secondaryText : LAAColor.text)
                 LAAAtelierCapsuleMetrics.chevron()
             }
             .laaTextStyle(.secondary)
             .padding(.horizontal, LAASpacing.x3)
             .frame(minHeight: LAAAtelierCapsuleMetrics.height)
-            .contentShape(Capsule())
             .laaGlass(in: Capsule())
+            .frame(minWidth: LAAButtonMetrics.chromeSurfaceHit, minHeight: LAAButtonMetrics.chromeSurfaceHit)
+            .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
