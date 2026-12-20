@@ -134,11 +134,16 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
     }
 
     private var expandedHitTarget: CGFloat? {
+        // All phone menus need a full target, not only the staff settings opt-in.
+        #if targetEnvironment(macCatalyst)
         expandHitTargets ? max(44, LAASpacing.minimumTouchTarget) : nil
+        #else
+        LAASpacing.minimumTouchTarget
+        #endif
     }
 
     private var row: some View {
-        LAAWrapRow {
+        LAAWrapRow(lineSpacing: LAAWrapRow.capsuleLineSpacing) {
             if let sheetBuilder {
                 Button {
                     Haptics.selection()
@@ -746,6 +751,16 @@ struct LAAEffortCapsule: View {
 /// wrap instead of cutting a name. A child wider than the row alone gets the
 /// row's width. Each line is centred on its tallest child.
 struct LAAWrapRow: Layout {
+    /// A 36 pt face in a 44 pt phone target already contributes 4 pt on each
+    /// side of the gap. Don't add the horizontal padding a second time.
+    static var capsuleLineSpacing: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        LAASpacing.x2
+        #else
+        LAAButtonMetrics.clusterSpacing
+        #endif
+    }
+
     var spacing: CGFloat = LAASpacing.x2
     var lineSpacing: CGFloat = LAASpacing.x2
 

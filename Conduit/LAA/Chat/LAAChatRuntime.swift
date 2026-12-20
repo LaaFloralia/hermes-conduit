@@ -927,6 +927,7 @@ import Combine
 /// the harness show only its mark to keep one line. Three children, in that order.
 struct LAAComposerControlsRow: Layout {
     var spacing: CGFloat = LAASpacing.x2
+    var lineSpacing: CGFloat?
 
     /// True when + , the capsules and Send fit one line of `available` points
     /// with at least a spacing of room between the capsules and Send.
@@ -975,7 +976,7 @@ struct LAAComposerControlsRow: Layout {
         let width = available ?? ideal.width
         let middle = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
         let actions = max(lead.height, trail.height)
-        let top = middle.height + spacing
+        let top = middle.height + (lineSpacing ?? spacing)
         return Arrangement(frames: [
             CGRect(x: 0, y: top + (actions - lead.height) / 2, width: lead.width, height: lead.height),
             CGRect(x: 0, y: 0, width: middle.width, height: middle.height),
@@ -1094,12 +1095,13 @@ struct LAAChatModelPickers: View {
         // Model, effort and Fast wrap as whole capsules inside one single-level
         // Liquid Glass cluster so Dynamic changes (Fast/effort/model swaps) morph smoothly.
         LAAGlassClusterScope(spacing: LAASpace.s8) {
-            LAAWrapRow {
+            LAAWrapRow(lineSpacing: LAAWrapRow.capsuleLineSpacing) {
                 if let fixed {
                     Menu {
                         LAAMenuReason(text: fixed.reason)
                     } label: {
                         LAAModelCapsule(model: fixed.model, provider: fixed.provider, name: fixed.name)
+                            .laaControlHitTarget()
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)

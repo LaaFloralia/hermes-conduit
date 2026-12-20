@@ -316,7 +316,7 @@ struct LAAWorkSessionControls: View {
     @ViewBuilder private func fastPill(_ display: LAAWorkFastControl.Display) -> some View {
         let pressable = display.canToggle && !changingFast
         if pressable {
-            Button { changeFast(!display.value) } label: { fastLabel(display, pressable: true) }
+            Button { changeFast(!display.value) } label: { fastLabel(display, pressable: true).laaControlHitTarget() }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: "Fast Mode"))
                 .accessibilityValue(Text(verbatim: LAAWorkFastControl.valueText(display)))

@@ -18,6 +18,7 @@ struct LAAAppShell: View {
     @SceneStorage("laa.app.tab") private var storedTab = LAATab.chats.rawValue
     @State private var selectedTab: LAATab = LAAAppShell.normalizedDestination(LAATab.launched ?? .chats)
     @State private var appliedStoredTab = false
+    @State private var riseDismissed = false
     @State private var usagePresentation: LAAUsagePresentation?
     @State private var showWeatherSheet = false
     @State private var showNotesUnavailable = false
@@ -68,6 +69,25 @@ struct LAAAppShell: View {
         )
     }
 
+    private var interruptRise: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["CONDUIT_UITEST"] == "1" || LAATab.launched != nil { return true }
+        #endif
+        if requiresLogin || employeeCalls.snapshot != nil || employeeCalls.isShowingCall || appState.waitingCall != nil
+            || appState.isVoiceCallInProgress || appState.isVoiceCallScreenPresented { return true }
+        if workLinkRequest.generation != 0 || dailyRequest.id != nil || appState.widgetLaunchCoordinator.hasPendingRequest
+            || appState.laaWidgetUsagePending || appState.pendingConnectLink != nil { return true }
+        if searchRouter.pendingTab != nil || searchRouter.pendingChatReveal != 0 || searchRouter.pendingStudioID != nil
+            || searchRouter.pendingDocTarget != nil || searchRouter.pendingNotesHandoffURL != nil
+            || searchRouter.pendingTaskID != nil || searchRouter.pendingBrainPath != nil { return true }
+        if !chatsPath.isEmpty || appState.laaOpeningEmployeeChat != nil || appState.activeRoomSurface != nil { return true }
+        return usagePresentation != nil || showWeatherSheet || searchRouter.isPresented || settingsCardOpen
+            || showNotesUnavailable || appState.sharedDraftChoice != nil
+            || appState.isSettingsSheetPresented || appState.settingsLinkRequest != nil || appState.showModelPicker
+            || appState.showContextSheet || appState.showWorkspaceSheet || appState.showGatewaySheet || appState.showAgentsSheet
+            || appState.chatCallTranscript != nil || appState.liveVoiceConsentRequest != nil
+    }
+
     var body: some View {
         bar
             .overlay(alignment: .top) {
@@ -95,8 +115,9 @@ struct LAAAppShell: View {
             .tint(LAAColor.link)
             .background(LAAColor.background.ignoresSafeArea())
             .overlay {
-                LAAStaffRise(interrupted: employeeCalls.snapshot != nil || workLinkRequest.generation != 0
-                             || appState.laaOpeningEmployeeChat != nil || usagePresentation != nil || showWeatherSheet)
+                if !riseDismissed {
+                    LAAStaffRise(interrupted: interruptRise, dismissed: $riseDismissed)
+                }
             }
             .laaSettingsAction(onRequestSettings)
             .laaChromeMeasureReadout()

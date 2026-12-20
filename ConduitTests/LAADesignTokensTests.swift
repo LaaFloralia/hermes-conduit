@@ -188,6 +188,34 @@ final class LAADesignTokensTests: XCTestCase {
         XCTAssertEqual(LAAButtonMetrics.badgeTopInset / metrics.visual, 0.47, accuracy: 0.02)
     }
 
+    @MainActor
+    func testPhoneCapsulesKeepIntrinsicWidthsFullTargetsAndOneVisualGapWhenWrapped() throws {
+        #if !targetEnvironment(macCatalyst)
+        let hit = LAAButtonMetrics.chromeSurfaceHit
+        let gap = LAAWrapRow.capsuleLineSpacing
+        XCTAssertEqual(hit, 44, accuracy: 0.001)
+        XCTAssertEqual(hit - LAAButtonMetrics.chromeIcon.visual + gap, LAASpace.s8, accuracy: 0.001)
+        let fast = LAAChatFastCapsule(display: .init(speed: .fast, choices: [.normal, .fast], lock: nil),
+                                     identifier: "test.fast") { _ in }
+        let row = LAAWrapRow(lineSpacing: gap) { fast; fast }
+        let renderer = ImageRenderer(content: row.environment(\.dynamicTypeSize, .large))
+        renderer.scale = 1
+        renderer.proposedSize = .init(width: 120, height: nil)
+        let wrapped = try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(wrapped.height, Int(hit * 2 + gap))
+        XCTAssertLessThan(wrapped.width, 120)
+        renderer.proposedSize = .init(width: 358, height: nil)
+        let single = try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(single.height, Int(hit))
+        XCTAssertLessThan(single.width, 358)
+        let model = LAAModelEffortPickers(model: "gpt-6.3-astra", provider: "openai", effort: "high",
+                                          identifier: "test.pickers") { Text("Model") } effortMenu: { Text("Effort") }
+        let pair = ImageRenderer(content: model.environment(\.dynamicTypeSize, .large))
+        pair.scale = 1
+        XCTAssertEqual(try XCTUnwrap(pair.cgImage).height, Int(hit))
+        #endif
+    }
+
     func testCanonicalNotificationBadgeFormattingAndThemeRowBudget() {
         XCTAssertNil(LAANotificationBadge.label(for: 0))
         XCTAssertEqual(LAANotificationBadge.label(for: 1), "1")

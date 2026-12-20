@@ -4,6 +4,108 @@ import XCTest
 @testable import Conduit
 
 final class LAAStaffRiseTests: XCTestCase {
+    private typealias Scrub = LAAStaffRiseModel.Scrub
+
+    func testIdleAndHeldPositionsNeverPlayAndScrubbingIsReversible() {
+        var scrub = Scrub()
+        scrub.advance(seconds: 60)
+        XCTAssertEqual(scrub, Scrub())
+        XCTAssertFalse(scrub.needsFrames)
+        let travel = Scrub.travel(height: 844)
+        scrub.begin()
+        for p in [0.12, 0.28, 0.48, 0.72, 0.92, 1, 0.72, 0.28, 0] {
+            scrub.drag(up: (p * travel) / travel)
+            scrub.advance(seconds: 30)
+            XCTAssertEqual(scrub.progress, p, accuracy: 1e-10)
+            XCTAssertFalse(scrub.needsFrames)
+            XCTAssertFalse(scrub.entered)
+        }
+    }
+
+    func testOvertravelIsBoundedAndDoesNotAccumulateOnReversal() {
+        var scrub = Scrub()
+        scrub.begin()
+        scrub.drag(up: -0.1)
+        let near = scrub.overtravel
+        XCTAssertLessThan(near, 0)
+        scrub.drag(up: -10)
+        XCTAssertEqual(scrub.progress, 0)
+        XCTAssertLessThan(scrub.overtravel, near)
+        XCTAssertGreaterThan(scrub.overtravel, -0.085)
+        scrub.drag(up: 10)
+        XCTAssertEqual(scrub.progress, 1)
+        XCTAssertGreaterThan(scrub.overtravel, 0)
+        XCTAssertLessThan(scrub.overtravel, 0.085)
+        scrub.drag(up: 0.25)
+        XCTAssertEqual(scrub.overtravel, 0)
+        XCTAssertEqual(scrub.progress, 0.25)
+    }
+
+    func testVelocityProjectionCancellationAndDetentsAtBothRefreshRates() {
+        for (position, velocity, cancelled, enters) in [
+            (0.499, 0.0, false, false), (0.5, 0, false, true), (0.19, 2.2, false, true),
+            (0.78, -2, false, false), (0.72, 3, true, false), (1.3, 0, false, true), (-0.2, 0, false, false)
+        ] {
+            for rate in [60, 120] {
+                var scrub = Scrub()
+                scrub.begin()
+                scrub.drag(up: position)
+                scrub.release(velocity: velocity, cancelled: cancelled)
+                for _ in 0..<rate {
+                    let prior = scrub.progress
+                    scrub.advance(seconds: 1 / Double(rate))
+                    if enters { XCTAssertGreaterThanOrEqual(scrub.progress, prior) }
+                    else { XCTAssertLessThanOrEqual(scrub.progress, prior) }
+                }
+                XCTAssertEqual(scrub.entered, enters)
+                XCTAssertEqual(scrub.progress, enters ? 1 : 0)
+                XCTAssertFalse(scrub.needsFrames)
+            }
+        }
+    }
+
+    func testWheelFollowsImpulsesAndDragCanReclaimTheMovingSpring() {
+        var scrub = Scrub()
+        scrub.wheel(up: 0.3)
+        scrub.advance(seconds: 1 / 60)
+        XCTAssertGreaterThan(scrub.progress, 0)
+        XCTAssertLessThan(scrub.progress, 0.3)
+        scrub.wheel(up: 0.4)
+        for _ in 0..<12 { scrub.advance(seconds: 1 / 60) }
+        XCTAssertTrue(scrub.needsFrames)
+        let captured = scrub.progress
+        scrub.begin()
+        scrub.wheel(up: 1)
+        scrub.drag(up: -0.2)
+        scrub.advance(seconds: 1)
+        XCTAssertEqual(scrub.progress, captured - 0.2, accuracy: 1e-10)
+        scrub.release(velocity: -4)
+        for _ in 0..<60 { scrub.advance(seconds: 1 / 60) }
+        XCTAssertEqual(scrub, Scrub())
+        scrub.wheel(up: 0.6)
+        for _ in 0..<60 { scrub.advance(seconds: 1 / 60) }
+        XCTAssertTrue(scrub.entered)
+        XCTAssertFalse(scrub.needsFrames)
+    }
+
+    func testSkipConditionsAndDirectAccessibleEntry() {
+        func eligible(excluding flag: Int) -> Bool {
+            LAAStaffRiseModel.eligible(phone: flag != 1, interrupted: flag == 2, voiceOver: flag == 3,
+                                       reduceMotion: flag == 4, reduceTransparency: flag == 5,
+                                       increaseContrast: flag == 6, lowPower: flag == 7)
+        }
+        XCTAssertTrue(eligible(excluding: 0))
+        for flag in 1...7 { XCTAssertFalse(eligible(excluding: flag)) }
+        var scrub = Scrub()
+        scrub.wheel(up: 0.1)
+        scrub.enter()
+        scrub.begin()
+        scrub.drag(up: -1)
+        XCTAssertTrue(scrub.entered)
+        XCTAssertFalse(scrub.needsFrames)
+        XCTAssertEqual(scrub.progress, 1)
+    }
+
     func testDomeRisesFromBottomAndCompressesIntoCentralOrb() {
         let size = CGSize(width: 440, height: 956)
         let start = LAAStaffRiseModel.domeState(at: 0.02, size: size)
@@ -47,11 +149,11 @@ final class LAAStaffRiseTests: XCTestCase {
     }
 
     func testLensCrownNeverReversesDuringTheLiftOnSmallAndLargePhones() {
-        XCTAssertTrue((2.7...3.0).contains(LAAStaffRiseModel.duration))
+        // Sample the entire manual lift independent of elapsed time or refresh rate.
         for size in [CGSize(width: 320, height: 568), CGSize(width: 393, height: 852), CGSize(width: 440, height: 956)] {
             var previous = size.height
-            for frame in 0...52 {
-                let progress = Double(frame) / (60 * LAAStaffRiseModel.duration)
+            for sample in 0...303 {
+                let progress = Double(sample) / 1000
                 let lens = LAAStaffRiseModel.domeState(at: progress, size: size)
                 let crown = size.height * lens.centerYFraction - lens.diameter / 2
                 XCTAssertLessThanOrEqual(crown, previous, "The leading edge must rise continuously, including during compression")

@@ -217,7 +217,7 @@ struct LAAStaffModelSettings: View {
         let choices = ready ? LAAStaffModelSetting.commonChoices(regular) : []
         let disabledItems = ready ? canonicalDisabledBulk : []
         let bulkUnavailable = !ready || stale || !completeRoster || (choices.isEmpty && disabledItems.isEmpty)
-        return LAAWrapRow(spacing: LAASpace.s8, lineSpacing: LAASpace.s8) {
+        return LAAWrapRow(lineSpacing: LAAWrapRow.capsuleLineSpacing) {
             Menu {
                 Button {
                     defaults = false
@@ -586,7 +586,7 @@ private struct LAAStaffModelRow: View {
     }
 
     private var controls: some View {
-        LAAWrapRow(spacing: LAASpacing.x2, lineSpacing: LAASpacing.x2) {
+        LAAWrapRow(lineSpacing: LAAWrapRow.capsuleLineSpacing) {
             LAAModelEffortPickers(
                 harness: harness,
                 model: displayedModel,
@@ -877,7 +877,7 @@ private struct LAAStaffBulkModelSheet: View {
 
                 if let choice = selectedChoice {
                     LAAGlassClusterScope(spacing: LAASpace.s8) {
-                        LAAWrapRow(spacing: LAASpacing.x2, lineSpacing: LAASpacing.x2) {
+                        LAAWrapRow(lineSpacing: LAAWrapRow.capsuleLineSpacing) {
                             LAAModelEffortPickers(
                                 harness: LAAHarness.chat(provider: choice.provider),
                                 model: choice.model,

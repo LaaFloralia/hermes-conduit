@@ -362,9 +362,9 @@ struct LAAAtelierComposer: View {
     }
 
     private var controlsRow: some View {
-        LAAComposerControlsRow(spacing: LAASpacing.x2) {
+        LAAComposerControlsRow(lineSpacing: LAAWrapRow.capsuleLineSpacing) {
             gear
-            LAAWrapRow(spacing: LAASpacing.x2, lineSpacing: LAASpacing.x2) {
+            LAAWrapRow(lineSpacing: LAAWrapRow.capsuleLineSpacing) {
                 mediaCapsuleButton
                 engineCapsuleButton
             }

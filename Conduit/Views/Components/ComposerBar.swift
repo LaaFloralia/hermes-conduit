@@ -1072,7 +1072,7 @@ struct ComposerBar: View, Equatable {
     /// Stop) at the end, all 36 pt glass. Long model names put the capsules
     /// on a line of their own above + and Send (LAAComposerControlsRow).
     private var laaControlsRow: some View {
-        LAAComposerControlsRow {
+        LAAComposerControlsRow(lineSpacing: LAAWrapRow.capsuleLineSpacing) {
             attachmentButton
             // A group's addressee, else the chat's model and effort.
             LAAComposerRuntimeSlot(appState: appState)
@@ -1453,12 +1453,18 @@ struct ComposerBar: View, Equatable {
                     repairContext = appState.beginConnectionRepair()
                 } label: {
                     Label("Repair Connection", systemImage: "wrench.and.screwdriver")
+                    #if !LAA_BUILD
                         .font(.footnote.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6).frame(minHeight: 34)
+                    #endif
                 }
+                #if LAA_BUILD
+                .laaGlassButton()
+                #else
                 .buttonStyle(.bordered)
                 .tint(.conduitAccent)
+                #endif
                 .accessibilityIdentifier("composer.repair-connection")
                 .accessibilityLabel("Repair Connection")
                 .accessibilityHint("Test and fix the failed connection, then reconnect")
@@ -1498,7 +1504,11 @@ struct ComposerBar: View, Equatable {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.semibold))
+                        #if LAA_BUILD
+                        .laaControlHitTarget()
+                        #else
                         .frame(width: 28, height: 28)
+                        #endif
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -1514,12 +1524,18 @@ struct ComposerBar: View, Equatable {
                     appState.takeOverChat()
                 } label: {
                     Label("Take over this chat", systemImage: "arrow.down.to.line")
+                    #if !LAA_BUILD
                         .font(.footnote.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6).frame(minHeight: 34)
+                    #endif
                 }
+                #if LAA_BUILD
+                .laaGlassButton()
+                #else
                 .buttonStyle(.bordered)
                 .tint(.conduitAccent)
+                #endif
                 .accessibilityIdentifier("composer.take-over-chat")
                 .accessibilityHint("Makes Conduit the app for this chat, then sends your message")
             case .waiting, .ready, .heldHere, .unavailable:
