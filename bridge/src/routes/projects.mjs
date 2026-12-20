@@ -31,7 +31,7 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSy
 import { dirname, join } from 'node:path';
 import { badRequest, BridgeError, conflict, markBeforeWrite, notFound } from '../errors.mjs';
 import { parseCursor, parseLimit, encodeCursor } from './pagination.mjs';
-import { parseObjectBody } from './state-file.mjs';
+import { parseObjectBody, SKIP_WRITE } from './state-file.mjs';
 import { createStateFile } from '../store/sqlite-store.mjs';
 import { projectRefItem } from '../refs/items.mjs';
 import { conditionalJson } from './etag.mjs';
@@ -71,11 +71,40 @@ function notStartedRequirementIds(projects) {
   return out;
 }
 
+function isWithdrawnAwaiting(item) {
+  return Boolean(item) && typeof item === 'object' && Boolean(item.withdrawnAt) && item.status === 'awaiting_decision';
+}
+
+export function hasWithdrawnAwaitingRequirements(projects) {
+  for (const project of Object.values(projects ?? {})) {
+    if (!project || typeof project !== 'object' || !Array.isArray(project.requirements)) continue;
+    if (project.requirements.some(isWithdrawnAwaiting)) return true;
+  }
+  return false;
+}
+
+// Legacy withdrawn requirements written before withdrawal cleared `awaiting_decision`
+// violate bridge.db's `withdrawn_not_awaiting` CHECK and are unreachable via
+// projectRequirements() (`!item.withdrawnAt`). Normalize status to `in_progress`
+// idempotently while preserving `withdrawnAt` and all unrelated records.
+export function normalizeWithdrawnAwaitingRequirements(projects) {
+  let normalized = 0;
+  for (const project of Object.values(projects ?? {})) {
+    if (!project || typeof project !== 'object' || !Array.isArray(project.requirements)) continue;
+    for (const item of project.requirements) {
+      if (!isWithdrawnAwaiting(item)) continue;
+      item.status = 'in_progress';
+      normalized += 1;
+    }
+  }
+  return normalized;
+}
+
 // `onRequirementCompleted(ids)` and `onRequirementCreated(ids)` run after a write that
 // changed requirements (event-driven triggers); they never run inside the file lock or fail a write.
 export function createProjectStore({ file, now = () => Date.now(), onRequirementCompleted = null, onRequirementCreated = null }) {
-  migrateLegacyProjects(file);
   const state = createStateFile({ file, schema: PROJECT_SCHEMA, initial: () => ({ projects: {} }), migrate: upgradeProjectRecord });
+  migrateLegacyProjects(file, state);
 
   function all() {
     return state.read().projects ?? {};
@@ -128,8 +157,12 @@ export function createProjectStore({ file, now = () => Date.now(), onRequirement
             controls.skipWrite();
           },
         });
-        if (!skipped && beforeCompleted) completed = [...completedRequirementIds(doc.projects)].filter((id) => !beforeCompleted.has(id));
-        if (!skipped && beforeCreated) created = [...notStartedRequirementIds(doc.projects)].filter((id) => !beforeCreated.has(id));
+        if (result !== null && typeof result === 'object' && Object.hasOwn(result, SKIP_WRITE)) skipped = true;
+        if (!skipped) {
+          normalizeWithdrawnAwaitingRequirements(doc.projects);
+          if (beforeCompleted) completed = [...completedRequirementIds(doc.projects)].filter((id) => !beforeCompleted.has(id));
+          if (beforeCreated) created = [...notStartedRequirementIds(doc.projects)].filter((id) => !beforeCreated.has(id));
+        }
         return result;
       });
       if (!skipped && completed.length) queueMicrotask(() => { try { onRequirementCompleted(completed); } catch { /* never fails a write */ } });
@@ -159,7 +192,7 @@ export function createProjectStore({ file, now = () => Date.now(), onRequirement
 // re-derived. They are converted once: identity, name and reference survive as
 // metadata, the instruction body starts empty and the app re-saves it from the
 // phone.
-function migrateLegacyProjects(file) {
+function migrateLegacyProjects(file, state) {
   let raw;
   try {
     raw = readFileSync(file, 'utf8');
@@ -172,8 +205,14 @@ function migrateLegacyProjects(file) {
   } catch {
     return; // createJsonFile reports corruption with the operator-facing error
   }
-  if (!doc || ![1, 2].includes(doc.schema)) return;
-  createStateFile({ file, schema: PROJECT_SCHEMA, migrate: upgradeProjectRecord }).mutate(() => {});
+  if (!doc || typeof doc !== 'object') return;
+  const needsSchemaUpgrade = [1, 2].includes(doc.schema);
+  const needsWithdrawnNormalization = doc.schema === PROJECT_SCHEMA && hasWithdrawnAwaitingRequirements(doc.projects);
+  if (!needsSchemaUpgrade && !needsWithdrawnNormalization) return;
+  state.mutate((current, controls) => {
+    const normalized = normalizeWithdrawnAwaitingRequirements(current.projects);
+    if (!needsSchemaUpgrade && normalized === 0) controls.skipWrite();
+  });
 }
 
 function upgradeProjectRecord(legacy) {
@@ -186,6 +225,7 @@ function upgradeProjectRecord(legacy) {
     });
     delete record.instructionTextHash;
   }
+  normalizeWithdrawnAwaitingRequirements(projects);
   return { ...legacy, schema: PROJECT_SCHEMA, projects };
 }
 
