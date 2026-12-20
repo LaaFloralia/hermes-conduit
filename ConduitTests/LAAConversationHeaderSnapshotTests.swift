@@ -53,6 +53,9 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                 XCTAssertEqual(analyzing.height, jpThinking.height, accuracy: 0.5)
                 XCTAssertEqual(thinking.height, analyzing.height, accuracy: 0.5)
                 XCTAssertEqual(thinking.height - idle.height, LAAHeaderActivityLayout.height(type), accuracy: 1)
+                let orb = LAAHeaderActivityLayout.orbSize(type)
+                XCTAssertGreaterThan(orb, 0)
+                XCTAssertLessThan(orb, LAAHeaderActivityLayout.height(type))
             }
         }
     }
