@@ -515,6 +515,18 @@ enum LAAConditionalRead<Value> {
         case ignored, open(String), notFound, unavailable
     }
 
+    private static let phoneSessionConsumer = "work.phone.sessions"
+
+    /// A manual destination supersedes this tap, even if its lookup finishes
+    /// before SwiftUI cancels the task or the list mounts again on Back.
+    func dismissPhoneSessionLink() {
+        if sessionTarget != nil || sessionsListLink { _ = claim(Self.phoneSessionConsumer) }
+    }
+
+    func claimPhoneSessionsList(generation expected: UInt64) -> Bool {
+        !Task.isCancelled && generation == expected && sessionsListLink && claim(Self.phoneSessionConsumer) != nil
+    }
+
     /// Returning from a detail or rebuilding the Sessions section restarts its task.
     /// Consume the link only after resolution: a cancelled lookup must be resumable,
     /// and a second tap on the same URL belongs to a different generation.
@@ -522,7 +534,7 @@ enum LAAConditionalRead<Value> {
         generation expected: UInt64,
         lookup: @MainActor (String) async throws -> String?
     ) async -> PhoneSessionLink {
-        let consumer = "work.phone.sessions"
+        let consumer = Self.phoneSessionConsumer
         guard !Task.isCancelled, generation == expected, handled[consumer] != expected,
               let target = sessionTarget else { return .ignored }
         let result: PhoneSessionLink
