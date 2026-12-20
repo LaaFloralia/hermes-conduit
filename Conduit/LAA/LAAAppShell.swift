@@ -77,12 +77,11 @@ struct LAAAppShell: View {
         #endif
         if requiresLogin || employeeCalls.snapshot != nil || employeeCalls.isShowingCall || appState.waitingCall != nil
             || appState.isVoiceCallInProgress || appState.isVoiceCallScreenPresented { return true }
-        if riseGate.hasNewLinkSignal(workLinkGeneration: workLinkRequest.generation, chatReveal: searchRouter.pendingChatReveal)
-            || dailyRequest.id != nil
+        if workLinkRequest.generation != 0 || dailyRequest.id != nil
             || pushNotifications.pendingTarget != nil || pendingVoiceIntents.hasPendingIntent
             || appState.hasPendingExplicitNavigation
             || appState.laaWidgetUsagePending || appState.pendingConnectLink != nil { return true }
-        if searchRouter.pendingTab != nil || searchRouter.pendingStudioID != nil
+        if searchRouter.pendingTab != nil || searchRouter.pendingChatReveal != 0 || searchRouter.pendingStudioID != nil
             || searchRouter.pendingDocTarget != nil || searchRouter.pendingNotesHandoffURL != nil
             || searchRouter.pendingTaskID != nil || searchRouter.pendingBrainPath != nil { return true }
         if !chatsPath.isEmpty || appState.laaOpeningEmployeeChat != nil || appState.activeRoomSurface != nil { return true }
@@ -129,7 +128,6 @@ struct LAAAppShell: View {
                             set: { dismissed in if dismissed { riseGate.dismiss(generation: generation) } }
                         )
                     )
-                    .id(generation)
                 }
             }
             .laaSettingsAction(onRequestSettings)
@@ -154,19 +152,10 @@ struct LAAAppShell: View {
                 if phase == .active { LAAStaffCallActivityController.shared.reconcile(snapshot: employeeCalls.snapshot) }
             }
             .onChange(of: scenePhase, initial: true) { _, phase in
-                riseGate.scenePhaseDidChange(
-                    phase,
-                    interrupted: interruptRise,
-                    workLinkGeneration: workLinkRequest.generation,
-                    chatReveal: searchRouter.pendingChatReveal
-                )
-            }
-            .onOpenURL { _ in
-                riseGate.suppressPendingReturn()
+                riseGate.scenePhaseDidChange(phase, interrupted: interruptRise)
             }
             .onChange(of: appState.laaWidgetUsagePending, initial: true) { _, pending in
                 guard pending else { return }
-                riseGate.suppressPendingReturn()
                 usagePresentation = LAAUsagePresentation(source: nil)
                 appState.laaWidgetUsagePending = false
                 appState.requestSettingsDismissal()
@@ -233,48 +222,41 @@ struct LAAAppShell: View {
             }
             .onChange(of: dailyRequest.id, initial: true) { _, request in
                 guard let request else { return }
-                riseGate.suppressPendingReturn()
                 dailyRequest.consume(request)
                 LAANotesHandoff.open(LAANotesHandoff.dailyURL) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingTab, initial: true) { _, tab in
                 guard let tab else { return }
-                riseGate.suppressPendingReturn()
                 searchRouter.pendingTab = nil
                 selectSearchTab(tab)
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingBrainPath, initial: true) { _, path in
                 guard let path, !path.isEmpty else { return }
-                riseGate.suppressPendingReturn()
                 searchRouter.pendingBrainPath = nil
                 LAANotesHandoff.open(LAANotesHandoff.url(forBrainPath: path)) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingDocTarget, initial: true) { _, target in
                 guard let target else { return }
-                riseGate.suppressPendingReturn()
                 searchRouter.pendingDocTarget = nil
                 LAANotesHandoff.open(LAANotesHandoff.url(for: target) ?? LAANotesHandoff.rootURL) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingNotesHandoffURL, initial: true) { _, url in
                 guard let url else { return }
-                riseGate.suppressPendingReturn()
                 searchRouter.pendingNotesHandoffURL = nil
                 LAANotesHandoff.open(url) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingStudioID, initial: true) { _, id in
                 guard let id, !id.isEmpty else { return }
-                riseGate.suppressPendingReturn()
                 selectedTab = .studio
                 appState.requestSettingsDismissal()
             }
             .onChange(of: searchRouter.pendingTaskID, initial: true) { _, id in
                 guard let id, !id.isEmpty else { return }
-                riseGate.suppressPendingReturn()
                 searchRouter.pendingTaskID = nil
                 LAANotesHandoff.open(LAANotesHandoff.url(forTaskID: id)) { showNotesUnavailable = true }
                 appState.requestSettingsDismissal()

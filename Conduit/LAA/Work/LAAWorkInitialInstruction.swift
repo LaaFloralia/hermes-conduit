@@ -17,15 +17,69 @@ struct LAAWorkInitialInstruction: View {
     @State private var moveFailure: String?
     @State private var moving = false
     struct Instruction: Decodable {
-        let text: String
+        let prompt: String
         let createdAt: String
         let source: String
+
+        private enum CodingKeys: String, CodingKey { case text, createdAt, source }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            // Resolve once, before rendering. Selection and Copy use the same string.
+            prompt = LAAWorkInitialInstruction.cleanText(try values.decode(String.self, forKey: .text))
+            createdAt = try values.decode(String.self, forKey: .createdAt)
+            source = try values.decode(String.self, forKey: .source)
+        }
     }
     struct Response: Decodable { let instruction: Instruction? }
     @State private var response: Response?
     @State private var failed = false
     @State private var copied: Copied? = nil
     private enum Copied { case name, instruction }
+
+    /// Peel complete delivery blocks only at the edges. Pair tags rather than
+    /// matching across the body: a quoted block in the prompt is user content.
+    nonisolated static func cleanText(_ raw: String) -> String {
+        let tag = #/(?i)<(?<close>/?)(?<name>project_instructions|project_files|orchestrator_preset|initial_instruction|paseo-system|session_interaction|user_request)(?:\s[^<>]*)?>/#
+        let preamble = #/(?i)(?:origin\h*/\h*owner:\h*laa-bridge(?=\s|$)|client request id:\h*laa-bridge-|working directory:).*/#
+        typealias Span = Range<String.Index>
+        var openings: [String: [Span]] = [:]
+        var prefixes: [String.Index: String.Index] = [:]
+        var suffixes: [String.Index: String.Index] = [:]
+        var requests: [Span: Span] = [:]
+        for match in raw.matches(of: tag) {
+            let name = match.name.lowercased()
+            if match.close.isEmpty {
+                openings[name, default: []].append(match.range)
+            } else if let start = openings[name]?.popLast() {
+                if name == "user_request" {
+                    requests[start.lowerBound..<match.range.upperBound] = start.upperBound..<match.range.lowerBound
+                } else {
+                    prefixes[start.lowerBound] = match.range.upperBound
+                    suffixes[match.range.upperBound] = start.lowerBound
+                }
+            }
+        }
+
+        var text = raw[...]
+        var stripped = false
+        while true {
+            text = text.drop(while: \.isWhitespace)
+            while text.last?.isWhitespace == true { text.removeLast() }
+            if let request = requests[text.startIndex..<text.endIndex] {
+                text = text[request]
+            } else if let end = prefixes[text.startIndex], end <= text.endIndex {
+                text = text[end...]
+            } else if let start = suffixes[text.endIndex], start >= text.startIndex {
+                text = text[..<start]
+            } else if let line = text.prefixMatch(of: preamble) {
+                text = text[line.range.upperBound...]
+            } else {
+                return stripped && !text.isEmpty ? String(text) : raw
+            }
+            stripped = true
+        }
+    }
 
     /// The project the Session is in, and 「プロジェクトを変更」.
     @ViewBuilder private func projectRow(_ current: LAAWorkSession) -> some View {
@@ -78,12 +132,12 @@ struct LAAWorkInitialInstruction: View {
                     if let instruction = response?.instruction {
                         Text(verbatim: "作成日時: " + createdAt(instruction.createdAt)).laaTextStyle(.note)
                         Text(verbatim: "作成経路: " + sourceName(instruction.source)).laaTextStyle(.note)
-                        Text(verbatim: instruction.text)
+                        Text(verbatim: instruction.prompt)
                             .laaTextStyle(.body)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityIdentifier("work.initialInstruction.text")
-                        copyButton(.instruction, value: instruction.text, label: "Copy First Prompt")
+                        copyButton(.instruction, value: instruction.prompt, label: "Copy First Prompt")
                             .accessibilityIdentifier("work.initialInstruction.copy")
                     } else if response != nil {
                         Text(verbatim: "No History").laaTextStyle(.body)

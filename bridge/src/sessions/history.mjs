@@ -2,14 +2,88 @@ import { connectDaemon } from './daemon.mjs';
 import { BridgeError } from '../errors.mjs';
 import { splitLocalImages } from './local-images.mjs';
 
-const DELIVERY_PREAMBLE = /^(?:Origin \/ owner: laa-bridge\n[^]*?\n|Working directory: [^\n]* — use this absolute path[^\n]*\n)\n/;
-const USER_REQUEST = /^<project_(?:instructions|files) [^]*?<user_request>\n([^]*)\n<\/user_request>$/;
+const DELIVERY_PREAMBLE = /^(?:Origin \/ owner: laa-bridge\n[\s\S]*?\n\n|Working directory: [^\n]* — use this absolute path[^\n]*\n\n)\n*/;
+const WRAPPER_TAG_SOURCE = '(?:orchestrator_preset|project_instructions|project_files|initial_instruction|paseo-system|session[_ ]interaction)';
+const WRAPPER_TAG_PATTERN = new RegExp(`<(\\/?)(${WRAPPER_TAG_SOURCE})(?:\\s[^>]*)?>`, 'gi');
+const TRAILING_WRAPPER_CLOSE = new RegExp(`<\\/(${WRAPPER_TAG_SOURCE})>[ \\t\\n]*$`, 'i');
+const USER_REQUEST_TAG = /<(\/?)(user_request|USER_REQUEST)>/g;
+
+function stripLeadingWrapper(text) {
+  WRAPPER_TAG_PATTERN.lastIndex = 0;
+  const open = WRAPPER_TAG_PATTERN.exec(text);
+  if (!open || open.index !== 0 || open[1] !== '') return text;
+  const tagName = open[2].toLowerCase();
+  let depth = 1;
+  let match;
+  while ((match = WRAPPER_TAG_PATTERN.exec(text)) !== null) {
+    if (match[2].toLowerCase() !== tagName) continue;
+    depth += match[1] === '' ? 1 : -1;
+    if (depth === 0) {
+      const end = match.index + match[0].length;
+      const boundary = text.slice(end).match(/^[ \t]*(?:\n+|$)/);
+      return boundary ? text.slice(end + boundary[0].length) : text;
+    }
+  }
+  return text;
+}
+
+function stripTrailingWrapper(text) {
+  const closeMatch = text.match(TRAILING_WRAPPER_CLOSE);
+  if (!closeMatch) return text;
+  const targetTag = closeMatch[1].toLowerCase();
+  const closeStart = text.length - closeMatch[0].length;
+  const stack = [];
+  WRAPPER_TAG_PATTERN.lastIndex = 0;
+  let match;
+  while ((match = WRAPPER_TAG_PATTERN.exec(text)) !== null && match.index < closeStart) {
+    if (match[2].toLowerCase() !== targetTag) continue;
+    if (match[1] === '') stack.push(match.index);
+    else if (stack.length > 0) stack.pop();
+  }
+  if (stack.length === 0) return text;
+  const openStart = stack.pop();
+  const before = text.slice(0, openStart);
+  if (before === '') return '';
+  if (!/\n+[ \t]*$/.test(before)) return text;
+  return before.replace(/\n+[ \t]*$/, '');
+}
+
+function unwrapUserRequest(text) {
+  const outer = text.trim();
+  const open = outer.match(/^<(user_request|USER_REQUEST)>/);
+  if (!open) return text;
+  const tag = open[1];
+  const close = `</${tag}>`;
+  if (!outer.endsWith(close)) return text;
+  USER_REQUEST_TAG.lastIndex = 0;
+  let depth = 0;
+  let match;
+  while ((match = USER_REQUEST_TAG.exec(outer)) !== null) {
+    if (match[2] !== tag) continue;
+    depth += match[1] === '' ? 1 : -1;
+    if (depth === 0 && match.index + match[0].length !== outer.length) return text;
+  }
+  if (depth !== 0) return text;
+  let inner = outer.slice(open[0].length, outer.length - close.length);
+  if (inner.startsWith('\n')) inner = inner.slice(1);
+  if (inner.endsWith('\n')) inner = inner.slice(0, -1);
+  return inner;
+}
 
 // The owner sees what they typed, not the context the Bridge delivered with it.
 // Only the first message can carry that context, so later ones are shown verbatim.
 export function ownerText(text) {
-  const body = text.replace(DELIVERY_PREAMBLE, '');
-  return body.match(USER_REQUEST)?.[1] ?? body;
+  if (typeof text !== 'string') return text;
+  let current = text;
+  for (;;) {
+    let next = current.replace(DELIVERY_PREAMBLE, '');
+    next = stripLeadingWrapper(next);
+    next = stripTrailingWrapper(next);
+    next = unwrapUserRequest(next);
+    if (next === current) break;
+    current = next;
+  }
+  return current.trim() ? current : text;
 }
 
 // The messages the owner wrote or received, plus whether the agent is

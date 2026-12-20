@@ -605,9 +605,10 @@ struct LAAConversationHeaderPill<Title: View>: View {
             ZStack {
                 if let working {
                     activityLine(working)
-                        .transition(still ? .identity : .opacity.combined(with: .offset(y: -LAASpace.s4)))
+                        .transition(still ? .identity : .opacity)
                 }
             }
+            .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
             .clipped()
             .allowsHitTesting(false)
             .accessibilityHidden(!expanded)
@@ -635,15 +636,16 @@ struct LAAConversationHeaderPill<Title: View>: View {
     }
 
     private func activityLine(_ status: LAAWorkingStatus) -> some View {
-        HStack(spacing: LAASpace.s8) {
+        HStack(spacing: LAAWorkingControlMetrics.itemGap) {
+            // Give the orb the clock's priority; the word can tighten or truncate.
             LAAOrbView(state: status.orb, diameter: LAAHeaderActivityLayout.orbSize(typeSize), isOnScreen: !still)
+                .layoutPriority(2)
                 .accessibilityHidden(true)
             Text(verbatim: status.word)
                 .foregroundStyle(LAAColor.text)
                 .lineLimit(1).minimumScaleFactor(0.85)
                 .contentTransition(still ? .identity : .opacity)
-                .modifier(LAAShimmerTextModifier(active: !still && contrast != .increased, baseOpacity: 0.80))
-                .animation(LAAGlassMotion.spring(.snappy, reduceMotion: still), value: status.word)
+                .modifier(LAAShimmerTextModifier(active: !still && contrast != .increased, baseOpacity: 0.85))
                 .accessibilityLabel(Text(verbatim: status.spokenWord))
                 .accessibilityIdentifier("chat.working.word")
             if let start = status.startedAt {
@@ -652,6 +654,7 @@ struct LAAConversationHeaderPill<Title: View>: View {
             }
         }
         .font(.system(size: LAAHeaderActivityLayout.textSize(typeSize), weight: .medium))
+        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: still), value: status.word)
         .animation(LAAGlassMotion.spring(.snappy, reduceMotion: still), value: status.startedAt == nil)
         .padding(.bottom, LAASpace.s4)
         .frame(maxWidth: .infinity, minHeight: LAAHeaderActivityLayout.height(typeSize))
@@ -697,9 +700,9 @@ struct LAAHeaderActivityLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let offer = ProposedViewSize(width: bounds.width, height: nil)
-        // Proposal follows the current spring sample, never the full activity
-        // height. A collapsing row cannot intercept touches on the transcript.
+        // Clip to the current spring sample so the departing orb and clock
+        // never hang below the glass during a collapse or reversal.
+        let offer = ProposedViewSize(width: bounds.width, height: revealHeight)
         subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top,
                               proposal: ProposedViewSize(bounds.size))
         if subviews.count > 1 {
@@ -712,8 +715,10 @@ struct LAAHeaderActivityLayout: Layout {
     }
 
     static func orbSize(_ size: DynamicTypeSize) -> CGFloat {
-        min(height(size) - LAASpace.s8,
-            LAAWorkingLayout.scaled(CGFloat(LAAComponentToken.WorkingStrip.iphone.orb), size) * LAAType.platformScale)
+        let strip = LAAPlatform.current == .mac ? LAAComponentToken.WorkingStrip.mac : LAAComponentToken.WorkingStrip.iphone
+        let base = CGFloat(strip.orb) * LAAType.platformScale
+        // Keep a legible core at small sizes and leave room for the particle halo at AX sizes.
+        return min(height(size) - LAASpace.s8, LAAWorkingControlMetrics.orb, max(base, LAAWorkingLayout.scaled(base, size)))
     }
 
     static func height(_ size: DynamicTypeSize) -> CGFloat {

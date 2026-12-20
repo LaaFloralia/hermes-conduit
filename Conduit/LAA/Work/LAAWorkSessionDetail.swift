@@ -1619,28 +1619,19 @@ struct LAAWorkHeaderAvatar: View {
     }
 }
 
-/// The fixed harness, title and phase remain a standalone pill.
+/// The title button still announces the phase; the glass only shows identity.
 struct LAAWorkSessionHeaderPill: View {
     let session: LAAWorkSession
 
     var body: some View {
-        HStack(spacing: 8) {
-            // Who the owner is talking to, as in the transcript below.
+        HStack(spacing: LAASpace.s8) {
             LAAHarnessMark(harness: LAAHarness.sessionHarness(for: session), size: 26)
-            VStack(alignment: .center, spacing: 2) {
-                Text(verbatim: session.name)
-                    .laaTextStyle(.body).fontWeight(.semibold)
-                    .foregroundStyle(LAAColor.text)
-                    .lineLimit(2).allowsTightening(true).truncationMode(.middle)
-                let phase = session.needsDecision ? "awaiting_decision" : session.phase
-                let status = LAAWorkStatus.session(phase)
-                HStack(spacing: LAASpace.s4) {
-                    Text(verbatim: LAAWorkPresentation.phaseSymbol(phase))
-                        .foregroundStyle(status.color).accessibilityHidden(true)
-                    Text(verbatim: status.displayLabel).foregroundStyle(LAAColor.secondaryText)
-                }
-                .laaTextStyle(.note).fixedSize()
-            }
+            Text(verbatim: session.name)
+                .laaTextStyle(.body).fontWeight(.semibold)
+                .foregroundStyle(LAAColor.text)
+                .multilineTextAlignment(.center)
+                .lineLimit(2).allowsTightening(true).truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .modifier(LAAWorkSessionHeaderGlass())
         .accessibilityElement(children: .combine)
@@ -1652,9 +1643,9 @@ private struct LAAWorkSessionHeaderGlass: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         let title = content
-            .padding(.leading, LAASpace.s8)
-            .padding(.trailing, LAASpace.s12)
+            .padding(.horizontal, LAASpace.s12)
             .padding(.vertical, LAASpace.s4)
+            .frame(minHeight: LAAButtonMetrics.chromeIcon.visual)
         // Apply native Apple Liquid Glass directly without a single-child
         // GlassEffectContainer, glassEffectID, or pre-glass clipShape so the
         // pill matches adjacent toolbar circular glass controls.

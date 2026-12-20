@@ -207,10 +207,18 @@ struct LAAChromeIconMenu<Items: View>: View {
                                  tint: tint, interactive: enabled, onGlass: onGlass, probeIdentifier: identifier,
                                  glassID: glassID, namespace: namespace)
         }
+        #if targetEnvironment(macCatalyst)
         .menuStyle(.borderlessButton)
+        .fixedSize()
+        #else
+        // Borderless Menu asks the toolbar for 64×36 even with a 44×44 label.
+        // Use the same button style and slot as its neighbor, not a larger glass circle.
+        .menuStyle(.button)
+        .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
+        .contentShape([.interaction, .accessibility], Rectangle())
+        #endif
         .menuIndicator(.hidden)
         .buttonStyle(LAATactilePressButtonStyle())
-        .fixedSize()
         .accessibilityLabel(Text(verbatim: label))
         .modifier(LAAOptionalIdentifier(identifier: identifier))
         .macTooltip(label)

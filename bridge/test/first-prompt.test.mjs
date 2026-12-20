@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promptText, readFirstPrompt } from '../src/sessions/first-prompt.mjs';
+import { ownerText } from '../src/sessions/history.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
 
@@ -131,4 +132,129 @@ test('first prompt: a LAA Work engine session answers from its own record', asyn
   const id = '019a8c3e-1b21-8bc3-9248-22fe5b703977';
   writeFileSync(join(workState, 'agents', `${id}.json`), JSON.stringify({ id, initialPrompt: FIRST, createdAt: '2026-11-15T01:00:00.000Z' }));
   assert.deepEqual(await readFirstPrompt(id, { ...h, workState }), { text: FIRST, createdAt: '2026-11-15T01:00:00.000Z' });
+});
+
+test('ownerText strips stacked preambles and nested project/preset wrappers', () => {
+  const origin = 'Origin / owner: laa-bridge\nClient request ID: req_1\nPurpose: LAA Bridge session\n\n';
+  const cwd = 'Working directory: /Users/laa/dev — use this absolute path for files and commands.\n\n';
+  const preset = '<orchestrator_preset id="ops">\nCoordinate carefully.\n</orchestrator_preset>\n\n';
+  const instructions = '<project_instructions project="p" version="2" hash="abc">\nFollow rules.\n</project_instructions>\n\n';
+  const files = '<project_files project="p">\n- notes.md: /Users/laa/notes.md\n</project_files>\n\n';
+  const body = '修正依頼：見出しを整える。\n\n二段落目。';
+  assert.equal(ownerText(origin + cwd + preset + instructions + files + `<user_request>\n${body}\n</user_request>`), body);
+  assert.equal(ownerText(cwd + origin + preset + instructions + files + `<USER_REQUEST>\n${body}\n</USER_REQUEST>`), body);
+});
+
+test('ownerText unwraps standalone user_request and USER_REQUEST blocks', () => {
+  assert.equal(ownerText('<user_request>\n単独の依頼\n</user_request>'), '単独の依頼');
+  assert.equal(ownerText('<USER_REQUEST>\n大文字タグの依頼\n</USER_REQUEST>'), '大文字タグの依頼');
+  assert.equal(ownerText('<user_request>一行の依頼</user_request>'), '一行の依頼');
+  assert.equal(ownerText('\n<user_request>\n改行付き\n</user_request>\n'), '改行付き');
+  const siblings = '<user_request>A</user_request>\n<user_request>B</user_request>';
+  assert.equal(ownerText(siblings), siblings);
+  const mismatched = '<user_request>\nA\n</USER_REQUEST>';
+  assert.equal(ownerText(mismatched), mismatched);
+});
+
+test('ownerText strips session_interaction and Session Interaction wrappers top and bottom', () => {
+  const topLower = '<session_interaction type="context">\nmeta top\n</session_interaction>\n\n';
+  const bottomLower = '\n\n<session_interaction id="tail">\nmeta bottom\n</session_interaction>';
+  const topTitle = '<Session Interaction>\nHeader context\n</Session Interaction>\n\n';
+  const bottomTitle = '\n\n<Session Interaction id="end">\nFooter context\n</Session Interaction>\n';
+  assert.equal(ownerText(topLower + FIRST + bottomLower), FIRST);
+  assert.equal(ownerText(topTitle + FIRST + bottomTitle), FIRST);
+  assert.equal(ownerText(topTitle + `<user_request>\n${FIRST}\n</user_request>` + bottomLower), FIRST);
+});
+
+test('ownerText strips initial_instruction and paseo-system wrappers', () => {
+  const initTop = '<initial_instruction source="Bridge">\nold meta\n</initial_instruction>\n\n';
+  const sysTop = '<paseo-system version="1" kind="context">\nsystem header\n</paseo-system>\n\n';
+  const sysBottom = '\n\n<paseo-system>\nsystem footer\n</paseo-system>';
+  const initBottom = '\n\n<initial_instruction>\ntrailing meta\n</initial_instruction>';
+  assert.equal(ownerText(initTop + sysTop + FIRST + sysBottom + initBottom), FIRST);
+  assert.equal(ownerText(sysTop + `<paseo-system>\nnested\n</paseo-system>\n\n` + FIRST), FIRST);
+});
+
+test('ownerText preserves unwrapped plain text and inline prose tags verbatim', () => {
+  assert.equal(ownerText(FIRST), FIRST);
+  assert.equal(ownerText('  余白付き本文  '), '  余白付き本文  ');
+  assert.equal(ownerText('本文\n\n二段落目\n'), '本文\n\n二段落目\n');
+  const inlineEnd = 'Here is an example: <paseo-system>foo</paseo-system>';
+  assert.equal(ownerText(inlineEnd), inlineEnd);
+  const inlineStart = '<orchestrator_preset>x</orchestrator_preset> is an XML tag.';
+  assert.equal(ownerText(inlineStart), inlineStart);
+  const proseTag = '説明の中で <user_request> と <session_interaction> を言及する。';
+  assert.equal(ownerText(proseTag), proseTag);
+});
+
+test('ownerText preserves original text when stripping would yield empty output', () => {
+  const onlySystem = '<paseo-system>\nonly wrapper\n</paseo-system>';
+  const onlyPreset = '<orchestrator_preset id="x">\nrules\n</orchestrator_preset>';
+  const blankRequest = '<user_request>\n   \n</user_request>';
+  const emptyRequest = '<USER_REQUEST></USER_REQUEST>';
+  const onlyInteraction = '<Session Interaction>\nmeta\n</Session Interaction>';
+  assert.equal(ownerText(onlySystem), onlySystem);
+  assert.equal(ownerText(onlyPreset), onlyPreset);
+  assert.equal(ownerText(blankRequest), blankRequest);
+  assert.equal(ownerText(emptyRequest), emptyRequest);
+  assert.equal(ownerText(onlyInteraction), onlyInteraction);
+});
+
+test('initialInstruction cleans pre-stored wrapped records across sources without rewriting store', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'initial-clean-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const old = process.env.LAA_SESSION_NAMING_STATE;
+  process.env.LAA_SESSION_NAMING_STATE = dir;
+  t.after(() => { if (old === undefined) delete process.env.LAA_SESSION_NAMING_STATE; else process.env.LAA_SESSION_NAMING_STATE = old; });
+
+  const wrapped = 'Origin / owner: laa-bridge\nClient request ID: req_9\n\n'
+    + 'Working directory: /Users/laa — use this absolute path for files and commands.\n\n'
+    + '<orchestrator_preset id="p">\npreset\n</orchestrator_preset>\n\n'
+    + `<user_request>\n${FIRST}\n</user_request>\n\n`
+    + '<Session Interaction>\nfooter\n</Session Interaction>';
+
+  const storeFile = join(dir, 'sessions.json');
+  const store = createSessionStore({ file: storeFile });
+  const base = {
+    name: 'n', source: 'paseo', cwd: '/Users/laa',
+    createdAt: '2026-11-14T10:05:36.243Z',
+    requested: { provider: 'codex', model: 'm', effort: 'high' },
+  };
+  const bridgeRow = {
+    id: 'ses_0000000000000011', ...base, delegate: { sessionId: '11111111-1111-4111-8111-111111111111' },
+    initialInstruction: { text: wrapped, createdAt: base.createdAt, source: 'Bridge' },
+  };
+  const recoveredStoredRow = {
+    id: 'ses_0000000000000012', ...base, delegate: { sessionId: '22222222-2222-4222-8222-222222222222' },
+    initialInstruction: { text: wrapped, createdAt: base.createdAt, source: 'Work / recovered history' },
+  };
+  const recoveredLiveRow = {
+    id: 'ses_0000000000000013', ...base, delegate: { sessionId: '33333333-3333-4333-8333-333333333333' },
+  };
+  const receiptAgentId = '44444444-4444-4444-8444-444444444444';
+  const receiptRow = {
+    id: 'ses_0000000000000014', ...base, delegate: { sessionId: receiptAgentId },
+  };
+  mkdirSync(join(dir, 'instructions'), { recursive: true });
+  writeFileSync(join(dir, 'instructions', `${receiptAgentId}.json`), JSON.stringify({ text: wrapped }));
+
+  store.importDirectory([bridgeRow, recoveredStoredRow, recoveredLiveRow, receiptRow]);
+  const history = async () => ({ items: [{ id: 'u0', role: 'user', text: wrapped, timestamp: base.createdAt }] });
+  const service = createSessionService({ sessionStore: store, adapter: {}, history, firstPrompt: async () => null, notify: async () => {} });
+  t.after(() => service.close());
+
+  const fromBridge = await service.initialInstruction(bridgeRow.id);
+  assert.deepEqual(fromBridge, { text: FIRST, createdAt: base.createdAt, source: 'Bridge' });
+  assert.equal(store.get(bridgeRow.id).initialInstruction.text, wrapped);
+
+  const fromStoredRecovered = await service.initialInstruction(recoveredStoredRow.id);
+  assert.deepEqual(fromStoredRecovered, { text: FIRST, createdAt: base.createdAt, source: 'Work / recovered history' });
+  assert.equal(store.get(recoveredStoredRow.id).initialInstruction.text, wrapped);
+
+  const fromLiveRecovered = await service.initialInstruction(recoveredLiveRow.id);
+  assert.deepEqual(fromLiveRecovered, { text: FIRST, createdAt: base.createdAt, source: 'Work / recovered history' });
+  assert.equal(store.get(recoveredLiveRow.id).initialInstruction, undefined);
+
+  const fromReceipt = await service.initialInstruction(receiptRow.id);
+  assert.deepEqual(fromReceipt, { text: FIRST, createdAt: base.createdAt, source: 'Work' });
 });

@@ -1102,9 +1102,15 @@ export function createSessionService({
   // is readable.
   const TRUSTED_INITIAL = new Set(['Bridge', 'Work', 'Work / transcript']);
 
+  function cleanInstruction(entry) {
+    if (!entry || typeof entry.text !== 'string') return entry;
+    const text = ownerText(entry.text);
+    return text === entry.text ? entry : { ...entry, text };
+  }
+
   async function initialInstruction(id, { fromHistory = true } = {}) {
     const record = requireSession(id);
-    if (record.initialInstruction && TRUSTED_INITIAL.has(record.initialInstruction.source)) return record.initialInstruction;
+    if (record.initialInstruction && TRUSTED_INITIAL.has(record.initialInstruction.source)) return cleanInstruction(record.initialInstruction);
     let initial = null;
     // ACP can omit the initial user entry from its timeline. Its first-turn
     // local receipt is copied into the Bridge record once, before any switch.
@@ -1113,7 +1119,8 @@ export function createSessionService({
       try {
         const directory = process.env.LAA_SESSION_NAMING_STATE ?? join(homedir(), '.local/state/laa-session-naming');
         const receipt = JSON.parse(await readFile(join(directory, 'instructions', `${agentId}.json`), 'utf8'));
-        if (typeof receipt.text === 'string' && receipt.text.trim()) initial = { text: receipt.text, createdAt: record.createdAt, source: 'Work' };
+        const text = typeof receipt.text === 'string' ? ownerText(receipt.text) : null;
+        if (text?.trim()) initial = { text, createdAt: record.createdAt, source: 'Work' };
       } catch { /* history remains available for other providers */ }
       if (!initial) {
         try {
@@ -1128,10 +1135,10 @@ export function createSessionService({
         if (!row.initialInstruction || !TRUSTED_INITIAL.has(row.initialInstruction.source)) row.initialInstruction = initial;
         return [];
       });
-      return sessionStore.get(id).initialInstruction;
+      return cleanInstruction(sessionStore.get(id).initialInstruction);
     }
     // Nothing better than a value saved from the timeline before.
-    if (record.initialInstruction) return record.initialInstruction;
+    if (record.initialInstruction) return cleanInstruction(record.initialInstruction);
     if (!fromHistory) return null;
     try {
       const { items } = await joinedHistory(record, history, sessionStore.file);
@@ -1142,7 +1149,7 @@ export function createSessionService({
       const first = items.find((item) => item.role === 'user' && typeof item.text === 'string' && item.text.trim()
         && !laterPrefixes.some((prefix) => item.id.startsWith(prefix)));
       // Shown, never saved: the timeline may start after the first turn.
-      if (first) return { text: first.text, createdAt: first.timestamp ?? record.createdAt, source: 'Work / recovered history' };
+      if (first) return cleanInstruction({ text: first.text, createdAt: first.timestamp ?? record.createdAt, source: 'Work / recovered history' });
     } catch { /* no historical record */ }
     return null;
   }
