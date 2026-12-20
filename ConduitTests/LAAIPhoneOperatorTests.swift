@@ -327,5 +327,26 @@ final class LAAIPhoneOperatorTests: XCTestCase {
         XCTAssertFalse(description.contains("%@"), description)
         XCTAssertFalse(description.contains("\\("), description)
     }
+
+    func testNonFiniteNumericArgumentsAreRejectedWithoutCrashing() async {
+        let client = stubClient()
+        let nanTap = await LAAIPhoneOperatorTool.run(
+            ["action": "tap", "x": Double.nan, "y": 40.0], client: client, enabled: true, isSupported: true,
+            lastUserTurn: { (UUID(), "タップして") })
+        XCTAssertEqual(nanTap["error"], LAAIPhoneOperatorError.invalidArguments.localizedDescription)
+
+        let infSwipe = await LAAIPhoneOperatorTool.run(
+            ["action": "swipe", "fromX": 10.0, "fromY": 20.0, "toX": 30.0, "toY": 40.0, "duration": Double.infinity],
+            client: client, enabled: true, isSupported: true,
+            lastUserTurn: { (UUID(), "スワイプして") })
+        XCTAssertEqual(infSwipe["error"], LAAIPhoneOperatorError.invalidArguments.localizedDescription)
+        XCTAssertFalse(LAAIPhoneOperatorStub.paths.contains("POST /session/s1/wda/tap"))
+        XCTAssertFalse(LAAIPhoneOperatorStub.paths.contains("POST /session/s1/wda/dragfromtoforduration"))
+
+        // Exercise default client (.shared) and isSupported (isDeviceSupported) resolution on MainActor.
+        let disabledDefault = await LAAIPhoneOperatorTool.run(
+            ["action": "look"], enabled: false, lastUserTurn: { (UUID(), "画面を見て") })
+        XCTAssertEqual(disabledDefault["error"], LAAIPhoneOperatorError.disabled.localizedDescription)
+    }
 }
 #endif
