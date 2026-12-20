@@ -379,10 +379,51 @@ final class LAAEmployeeCallRecoveryTests: XCTestCase {
         XCTAssertFalse(LAAStaffGPTQuota.hasRoom([]))
         XCTAssertFalse(LAAStaffGPTQuota.supportsRequestedModel(.available(model: "gpt-live-1-codex", voice: nil)))
         XCTAssertTrue(LAAStaffGPTQuota.supportsRequestedModel(.available(model: "gpt-live-1.2", voice: nil)))
+        XCTAssertTrue(LAAStaffGPTQuota.supportsRequestedModel(.available(model: "gpt-live-1.2-codex", voice: nil)))
         let plan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet", route: .gptSubscription, savedVoice: nil))
         XCTAssertTrue(plan.usesGPTSubscription)
         XCTAssertEqual(plan.route, .gptSubscription)
         XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", route: .gptSubscription, savedVoice: nil))
+    }
+
+    func testGPTPhoneQuotaAcceptsProWeeklyOnlyAndRejectsEmptyOrExhaustedWindows() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let iso = ISO8601DateFormatter()
+        let fresh = iso.string(from: now.addingTimeInterval(600))
+        let reset = iso.string(from: now.addingTimeInterval(86_400))
+
+        func makeItem(windows: String) -> LAAUsageItem {
+            let json = """
+            {
+              "id": "provider.codex.quota",
+              "name": "ChatGPT Pro",
+              "kind": "quota",
+              "source": "codexbar-usage-proxy",
+              "availability": "available",
+              "active": true,
+              "estimated": false,
+              "updatedAt": "\(iso.string(from: now))",
+              "freshUntil": "\(fresh)",
+              "windows": [\(windows)]
+            }
+            """
+            return try! JSONDecoder().decode(LAAUsageItem.self, from: Data(json.utf8))
+        }
+
+        let proWeekly = makeItem(windows: #"{"label":"Weekly","windowMinutes":10080,"remainingPercent":94,"resetsAt":"\#(reset)"}"#)
+        XCTAssertTrue(LAAStaffGPTQuota.hasRoom([proWeekly], at: now))
+
+        let proExhausted = makeItem(windows: #"{"label":"Weekly","windowMinutes":10080,"remainingPercent":0,"resetsAt":"\#(reset)"}"#)
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([proExhausted], at: now))
+
+        let plus5hEmpty = makeItem(windows: """
+            {"label":"Session","windowMinutes":300,"remainingPercent":0,"resetsAt":"\(reset)"},
+            {"label":"Weekly","windowMinutes":10080,"remainingPercent":94,"resetsAt":"\(reset)"}
+            """)
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([plus5hEmpty], at: now))
+
+        let noWindows = makeItem(windows: "")
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([noWindows], at: now))
     }
 
     func testCoordinatorRetryWaitsForAvailabilityIgnoresOldEndedAndSkipsSecondConsent() async throws {
