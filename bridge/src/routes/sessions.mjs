@@ -13,6 +13,7 @@
 
 import { sessionRefItem } from '../refs/items.mjs';
 import { buildEnvEtag, createBuildEnvReader } from '../sessions/build-env.mjs';
+import { colabStatusEtag, createColabStatusReader, sessionColabView } from '../sessions/colab-status.mjs';
 import { createDotsActivityReader, dotsActivityEtag } from '../sessions/dots-activity.mjs';
 import { activeReviewVersions, readReviewerStatus } from '../supervisor-status.mjs';
 import { conditionalJson, etagForJson } from './etag.mjs';
@@ -51,13 +52,27 @@ export function sessionsEtag(data, nowMs) {
   return etagForJson({ body: stable, bucket: Math.floor(nowMs / SESSION_ETAG_BUCKET_MS) });
 }
 
-export function createSessionRoutes({ sessions, sessionOptions, refreshProviders, supervisorFile, refs = null, daemon = null, reviewerState = null, dotsActivity = null, buildEnv = null, now = () => Date.now() }) {
+export function createSessionRoutes({ sessions, sessionOptions, refreshProviders, supervisorFile, refs = null, daemon = null, reviewerState = null, dotsActivity = null, buildEnv = null, colabStatus = null, now = () => Date.now() }) {
   const readDotsActivity = typeof dotsActivity === 'function'
     ? dotsActivity
     : createDotsActivityReader({ supervisorFile, sessions, refs, now, ...(dotsActivity && typeof dotsActivity === 'object' ? dotsActivity : {}) });
   const readBuildEnv = typeof buildEnv === 'function'
     ? buildEnv
     : createBuildEnvReader({ supervisorFile, now, ...(buildEnv && typeof buildEnv === 'object' ? buildEnv : {}) });
+  const readColabStatus = typeof colabStatus === 'function'
+    ? colabStatus
+    : createColabStatusReader({ supervisorFile, now, ...(colabStatus && typeof colabStatus === 'object' ? colabStatus : {}) });
+  async function colabForSession(session) {
+    try {
+      if (typeof readColabStatus.forSession === 'function') {
+        return await readColabStatus.forSession(session);
+      }
+      const snapshot = await readColabStatus();
+      return sessionColabView(session, snapshot);
+    } catch {
+      return null;
+    }
+  }
   function refItem(record) {
     return sessionRefItem(record, refs?.refFor);
   }
@@ -116,10 +131,15 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
 
   async function detail({ req, params }) {
     const result = await sessions.getSession(params[0]);
-    const snap = reviewerState?.snapshot?.(await activeReviewVersions(supervisorFile, now));
+    const [reviewVersions, colab] = await Promise.all([
+      activeReviewVersions(supervisorFile, now),
+      colabForSession(result.session),
+    ]);
+    const snap = reviewerState?.snapshot?.(reviewVersions);
     const data = {
       ...decorate(sessions.view(result.session), snap),
       observation: result.observation,
+      ...(colab ? { colab } : {}),
     };
     return conditionalJson(req, data, { etag: sessionsEtag(data, now()) });
   }
@@ -268,6 +288,12 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
       handler: async ({ req }) => {
         const data = await readBuildEnv();
         return conditionalJson(req, data, { etag: buildEnvEtag(data) });
+      } },
+    // Separate from list ETags: live Colab allocation state changes independently of session rows.
+    { method: 'GET', path: '/v1/sessions/colab', auth: true, scope: 'sessions:read',
+      handler: async ({ req }) => {
+        const data = await readColabStatus();
+        return conditionalJson(req, data, { etag: colabStatusEtag(data) });
       } },
     // The delegation path could not be started at all (wrapper missing, spawn
     // refused, its state lock is busy, or its caller check timed out before any write), so nothing

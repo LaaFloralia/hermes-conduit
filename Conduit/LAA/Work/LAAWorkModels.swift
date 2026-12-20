@@ -638,13 +638,142 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
     /// True when the session carries confidential data (forbids non-confidential routes).
     /// Absent from older Bridges.
     var confidential: Bool? = nil
+    /// Lightweight, read-only Colab allocation state from `GET /v1/sessions/:id`.
+    /// Absent from list responses and older Bridges.
+    var colab: ColabStatus? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, nameSource, delegateSessionId, requestId, parentId, projectId, workspaceId, cwd, profile
         case requested, observed, runtimeVerified, phase, pending, resumedFrom, resumedTo, queued
         case instructionVersion, instructionHash, createdAt, updatedAt, observedAt, events, observation
         case favorite, archivedAt, mode, fast, persistent, worktree, observedFast, harness, account, capabilities
-        case ownerChanged, modelSwitch, ref, modelChange, queue, recentSentMessageIds, reviewer, confidential
+        case ownerChanged, modelSwitch, ref, modelChange, queue, recentSentMessageIds, reviewer, confidential, colab
+    }
+
+    struct ColabStatus: Codable, Hashable, Sendable {
+        enum State: String, Codable, Hashable, Sendable {
+            case active
+            case idle
+            case stale
+            case unavailable
+            case unknown
+
+            init(from decoder: Decoder) throws {
+                let raw = try decoder.singleValueContainer().decode(String.self)
+                self = Self(rawValue: raw) ?? .unknown
+            }
+        }
+
+        enum Scope: String, Codable, Hashable, Sendable {
+            case session
+            case account
+            case unknown
+
+            init(from decoder: Decoder) throws {
+                let raw = try decoder.singleValueContainer().decode(String.self)
+                self = Self(rawValue: raw) ?? .unknown
+            }
+        }
+
+        let state: State
+        let scope: Scope
+        let activeCount: Int?
+        let concurrencyLimit: Int?
+        let gpu: String?
+        let updatedAt: String?
+        let freshUntil: String?
+
+        enum CodingKeys: String, CodingKey {
+            case state, scope, activeCount, concurrencyLimit, gpu, updatedAt, freshUntil
+        }
+
+        init(
+            state: State,
+            scope: Scope,
+            activeCount: Int? = nil,
+            concurrencyLimit: Int? = nil,
+            gpu: String? = nil,
+            updatedAt: String? = nil,
+            freshUntil: String? = nil
+        ) {
+            self.state = state
+            self.scope = scope
+            self.activeCount = activeCount
+            self.concurrencyLimit = concurrencyLimit
+            self.gpu = gpu
+            self.updatedAt = updatedAt
+            self.freshUntil = freshUntil
+        }
+
+        init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            state = decodeResilientOptional(box, State.self, forKey: .state, context: "LAAWorkSession.ColabStatus") ?? .unknown
+            scope = decodeResilientOptional(box, Scope.self, forKey: .scope, context: "LAAWorkSession.ColabStatus") ?? .unknown
+            activeCount = decodeResilientOptional(box, Int.self, forKey: .activeCount, context: "LAAWorkSession.ColabStatus")
+            concurrencyLimit = decodeResilientOptional(box, Int.self, forKey: .concurrencyLimit, context: "LAAWorkSession.ColabStatus")
+            gpu = decodeResilientOptional(box, String.self, forKey: .gpu, context: "LAAWorkSession.ColabStatus")
+            updatedAt = decodeResilientOptional(box, String.self, forKey: .updatedAt, context: "LAAWorkSession.ColabStatus")
+            freshUntil = decodeResilientOptional(box, String.self, forKey: .freshUntil, context: "LAAWorkSession.ColabStatus")
+        }
+
+        /// Fail-closed check: only active when state is `.active`, scope count
+        /// is valid, and `freshUntil` is strictly after `now` (uses `<` only,
+        /// avoiding weak Foundation `Date <=`/`>=` operators).
+        func isActive(at now: Date = Date()) -> Bool {
+            guard state == .active else { return false }
+            switch scope {
+            case .session:
+                break
+            case .account:
+                guard let count = activeCount, count > 0 else { return false }
+            case .unknown:
+                return false
+            }
+            guard let freshUntil, let expires = Self.parseISO8601(freshUntil) else { return false }
+            return now < expires
+        }
+
+        /// Compact inline text for the existing header row (`Colab` when
+        /// session-linked; `Colab N` when account-wide).
+        func inlineText(at now: Date = Date()) -> String? {
+            guard isActive(at: now) else { return nil }
+            switch scope {
+            case .session:
+                return "Colab"
+            case .account:
+                guard let count = activeCount, count > 0 else { return nil }
+                return "Colab \(count)"
+            case .unknown:
+                return nil
+            }
+        }
+
+        /// Honest VoiceOver description distinguishing session-linked vs account-wide.
+        func accessibilityDescription(at now: Date = Date()) -> String? {
+            guard isActive(at: now) else { return nil }
+            switch scope {
+            case .session:
+                if let gpu, !gpu.isEmpty {
+                    return "Colab稼働中（このセッション・\(gpu)）"
+                }
+                return "Colab稼働中（このセッション）"
+            case .account:
+                guard let count = activeCount, count > 0 else { return nil }
+                if let limit = concurrencyLimit, limit > 0 {
+                    return "Colab稼働中（アカウント全体 \(count)/\(limit)）"
+                }
+                return "Colab稼働中（アカウント全体 \(count)件）"
+            case .unknown:
+                return nil
+            }
+        }
+
+        static func parseISO8601(_ value: String) -> Date? {
+            if let parsed = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value) {
+                return parsed
+            }
+            return try? Date.ISO8601FormatStyle(includingFractionalSeconds: false).parse(value)
+        }
     }
 
     struct ReviewerState: Codable, Hashable, Sendable {
@@ -906,6 +1035,7 @@ extension LAAWorkSession {
         recentSentMessageIds = decodeLossyStringArray(box, forKey: .recentSentMessageIds, context: "LAAWorkSession")
         reviewer = decodeResilientOptional(box, ReviewerState.self, forKey: .reviewer, context: "LAAWorkSession")
         confidential = decodeResilientOptional(box, Bool.self, forKey: .confidential, context: "LAAWorkSession")
+        colab = decodeResilientOptional(box, ColabStatus.self, forKey: .colab, context: "LAAWorkSession")
     }
 }
 

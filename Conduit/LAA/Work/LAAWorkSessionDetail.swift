@@ -455,10 +455,11 @@ struct LAAWorkSessionDetail: View {
                         .zIndex(0)
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: LAAButtonMetrics.chromeSurfaceHit)
                 .contentShape(Rectangle())
             }
             .buttonStyle(LAATactilePressButtonStyle())
-            .accessibilityLabel(Text(verbatim: session.name + "、" + LAAWorkPresentation.phase(phase)))
+            .accessibilityLabel(Text(verbatim: LAAWorkSessionHeaderPill.accessibilityLabel(session: session, phase: phase)))
             .accessibilityHint(Text(verbatim: "Show First Prompt"))
             .accessibilityIdentifier("work.session.detail.title")
             .frame(maxWidth: .infinity)
@@ -1619,9 +1620,62 @@ struct LAAWorkHeaderAvatar: View {
     }
 }
 
-/// The title button still announces the phase; the glass only shows identity.
+/// Compact inline Colab-allocation cue placed inside an existing header row.
+/// Never adds an extra row or nested pill, relies on DESIGN.md semantic/accent
+/// tokens (Light/Dark contrast >= 4.5:1), and hides cleanly when idle, stale,
+/// or unknown.
+struct LAAWorkColabInlineBadge: View {
+    let colab: LAAWorkSession.ColabStatus?
+    var now: Date = Date()
+    var showsLeadingDivider: Bool = true
+
+    var body: some View {
+        if let colab, let label = colab.inlineText(at: now) {
+            let dotColor = colab.scope == .session ? LAAColor.positive : LAAColor.link
+            HStack(spacing: LAASpace.s4) {
+                if showsLeadingDivider {
+                    Rectangle()
+                        .fill(LAAColor.separator)
+                        .frame(width: LAAStroke.rule, height: LAASpace.s12)
+                        .accessibilityHidden(true)
+                }
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: LAASpace.s8 - LAAStroke.rule * 2, height: LAASpace.s8 - LAAStroke.rule * 2)
+                    .accessibilityHidden(true)
+                Text(verbatim: label)
+                    .laaTextStyle(.note)
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.link)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: colab.accessibilityDescription(at: now) ?? label))
+            .accessibilityIdentifier("work.session.header.colab")
+        }
+    }
+}
+
+/// The title button still announces the phase (and active Colab allocation);
+/// the glass stays a single compact row with zero extra sub-row.
 struct LAAWorkSessionHeaderPill: View {
     let session: LAAWorkSession
+    var now: Date = Date()
+
+    static func accessibilityLabel(
+        session: LAAWorkSession,
+        phase: String,
+        now: Date = Date()
+    ) -> String {
+        let base = session.name + "、" + LAAWorkPresentation.phase(phase)
+        if let colabText = session.colab?.accessibilityDescription(at: now) {
+            return base + "、" + colabText
+        }
+        return base
+    }
 
     var body: some View {
         HStack(spacing: LAASpace.s8) {
@@ -1632,6 +1686,8 @@ struct LAAWorkSessionHeaderPill: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(2).allowsTightening(true).truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+            LAAWorkColabInlineBadge(colab: session.colab, now: now)
         }
         .modifier(LAAWorkSessionHeaderGlass())
         .accessibilityElement(children: .combine)

@@ -704,6 +704,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       sessions: sessionService,
       supervisorFile: options.supervisorFile,
       buildEnv: options.buildEnv ?? null,
+      colabStatus: options.colabStatus ?? null,
       refs,
       sessionOptions: sessionChoices,
       refreshProviders: availability?.refresh,

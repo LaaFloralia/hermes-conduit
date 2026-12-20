@@ -389,7 +389,7 @@ private struct LAAWorkPaneHeader: View {
             }
                 .buttonStyle(.plain)
                 .disabled(session == nil)
-                .accessibilityLabel(Text(verbatim: session?.name ?? ""))
+                .accessibilityLabel(Text(verbatim: paneAccessibilityLabel))
                 .accessibilityHint(Text(verbatim: "Show First Prompt"))
                 .accessibilityIdentifier("work.pane.initialInstruction")
             if canSplitRight || canSplitDown || many || sessionID != nil { controls }
@@ -407,6 +407,14 @@ private struct LAAWorkPaneHeader: View {
     }
 
     private var model: LAAWorkModel? { session?.observed ?? session?.requested }
+
+    private var paneAccessibilityLabel: String {
+        guard let session else { return "" }
+        if let colabText = session.colab?.accessibilityDescription() {
+            return session.name + "、" + colabText
+        }
+        return session.name
+    }
 
     @ViewBuilder private var identity: some View {
         HStack(spacing: LAASpacing.x2) {
@@ -428,6 +436,7 @@ private struct LAAWorkPaneHeader: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("work.pane.\(number).title")
                         LAAWorkRefLabel(ref: session.ref)
+                        LAAWorkColabInlineBadge(colab: session.colab)
                     }
                     HStack(spacing: 0) {
                         Text(verbatim: LAAWorkPresentation.phaseSymbol(session.needsDecision ? "awaiting_decision" : session.phase))

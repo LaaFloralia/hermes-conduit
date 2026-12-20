@@ -19,15 +19,17 @@ final class LAAChatPolishTests: XCTestCase {
     """
 
     private func session(provider: String = "claude", model: String = "claude-opus-5-5", effort: String = "high",
-                         phase: String = "running", capabilities: String = #"{"effort":true,"fast":true,"model":true}"#)
+                         phase: String = "running", capabilities: String = #"{"effort":true,"fast":true,"model":true}"#,
+                         name: String = "実行中の会話", colabJSON: String? = nil)
         throws -> LAAWorkSession {
+        let colabField = colabJSON.map { ",\"colab\":\($0)" } ?? ""
         let json = """
-        {"id":"ses_5555555555555555","name":"実行中の会話","requestId":"r","workspaceId":"w","profile":"opus-high",
+        {"id":"ses_5555555555555555","name":"\(name)","requestId":"r","workspaceId":"w","profile":"opus-high",
          "requested":{"provider":"\(provider)","model":"\(model)","effort":"\(effort)"},
          "observed":{"provider":"\(provider)","model":"\(model)","effort":"\(effort)"},
          "runtimeVerified":true,"observedFast":false,"capabilities":\(capabilities),"phase":"\(phase)",
          "createdAt":"2026-11-06T00:00:00Z","updatedAt":"2026-11-06T00:00:00Z",
-         "events":{"lastSeq":1,"oldestSeq":1,"cursor":"c"},"observation":{"available":true,"code":null}}
+         "events":{"lastSeq":1,"oldestSeq":1,"cursor":"c"},"observation":{"available":true,"code":null}\(colabField)}
         """
         return try JSONDecoder().decode(LAAWorkSession.self, from: Data(json.utf8))
     }
@@ -89,6 +91,120 @@ final class LAAChatPolishTests: XCTestCase {
             let maxDiff = zip(a.2, b.2).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
             XCTAssertLessThanOrEqual(maxDiff, 1, "rendered pill pixels must match while running and waiting")
         }
+    }
+
+    func testSessionColabStatusDecodesAndFailsClosedWhenIdleStaleOrUnknown() throws {
+        let now = try XCTUnwrap(LAAWorkSession.ColabStatus.parseISO8601("2026-12-20T13:35:00.000Z"))
+        let accountActive = try session(colabJSON: """
+            {"state":"active","scope":"account","activeCount":5,"concurrencyLimit":10,"gpu":null,
+             "updatedAt":"2026-12-20T13:31:00.000Z","freshUntil":"2026-12-20T14:01:00.000Z"}
+            """)
+        XCTAssertEqual(accountActive.colab?.isActive(at: now), true)
+        XCTAssertEqual(accountActive.colab?.inlineText(at: now), "Colab 5")
+        XCTAssertEqual(accountActive.colab?.accessibilityDescription(at: now), "Colab稼働中（アカウント全体 5/10）")
+        XCTAssertEqual(
+            LAAWorkSessionHeaderPill.accessibilityLabel(session: accountActive, phase: "running", now: now),
+            "実行中の会話、Running、Colab稼働中（アカウント全体 5/10）"
+        )
+
+        let sessionLinked = try session(provider: "pi-colab-llm", colabJSON: """
+            {"state":"active","scope":"session","activeCount":1,"concurrencyLimit":10,"gpu":"L4",
+             "updatedAt":"2026-12-20T13:31:00.000Z","freshUntil":"2026-12-20T14:01:00.000Z"}
+            """)
+        XCTAssertEqual(sessionLinked.colab?.isActive(at: now), true)
+        XCTAssertEqual(sessionLinked.colab?.inlineText(at: now), "Colab")
+        XCTAssertEqual(sessionLinked.colab?.accessibilityDescription(at: now), "Colab稼働中（このセッション・L4）")
+
+        // Stale freshUntil fails closed even if cached state said "active".
+        let expired = try XCTUnwrap(LAAWorkSession.ColabStatus.parseISO8601("2026-12-20T14:01:00.000Z"))
+        XCTAssertEqual(accountActive.colab?.isActive(at: expired), false)
+        XCTAssertNil(accountActive.colab?.inlineText(at: expired))
+        XCTAssertEqual(
+            LAAWorkSessionHeaderPill.accessibilityLabel(session: accountActive, phase: "running", now: expired),
+            "実行中の会話、Running"
+        )
+
+        // Idle, zero-count account, missing freshUntil, and unrecognized states all fail closed.
+        for raw in [
+            #"{"state":"idle","scope":"account","activeCount":0,"concurrencyLimit":10,"freshUntil":"2026-12-20T14:01:00.000Z"}"#,
+            #"{"state":"active","scope":"account","activeCount":0,"concurrencyLimit":10,"freshUntil":"2026-12-20T14:01:00.000Z"}"#,
+            #"{"state":"active","scope":"account","activeCount":5,"concurrencyLimit":10}"#,
+            #"{"state":"stale","scope":"unknown","activeCount":null,"concurrencyLimit":10}"#,
+            #"{"state":"unavailable","scope":"unknown"}"#,
+            #"{"state":"future_state","scope":"future_scope","activeCount":2,"freshUntil":"2026-12-20T14:01:00.000Z"}"#,
+        ] {
+            let decoded = try session(colabJSON: raw)
+            XCTAssertEqual(decoded.colab?.isActive(at: now), false, "must fail closed for \(raw)")
+            XCTAssertNil(decoded.colab?.inlineText(at: now))
+        }
+    }
+
+    func testSessionHeaderColabBadgeRendersInlineWithoutExtraHeightAndHidesWhenStaleOrIdle() throws {
+        let now = try XCTUnwrap(LAAWorkSession.ColabStatus.parseISO8601("2026-12-20T13:35:00.000Z"))
+        let width = try XCTUnwrap(LAAConversationHeaderLayout.nameWidth(screenWidth: 440))
+        let plain = try session(name: "HP｜公開準備")
+        let idle = try session(name: "HP｜公開準備", colabJSON: """
+            {"state":"idle","scope":"account","activeCount":0,"concurrencyLimit":10,"freshUntil":"2026-12-20T14:01:00.000Z"}
+            """)
+        let stale = try session(name: "HP｜公開準備", colabJSON: """
+            {"state":"active","scope":"account","activeCount":5,"concurrencyLimit":10,"freshUntil":"2026-12-20T13:34:00.000Z"}
+            """)
+        let accountActive = try session(name: "HP｜公開準備", colabJSON: """
+            {"state":"active","scope":"account","activeCount":5,"concurrencyLimit":10,"freshUntil":"2026-12-20T14:01:00.000Z"}
+            """)
+        let sessionActive = try session(name: "HP｜公開準備", colabJSON: """
+            {"state":"active","scope":"session","activeCount":1,"concurrencyLimit":10,"gpu":"L4","freshUntil":"2026-12-20T14:01:00.000Z"}
+            """)
+
+        for scheme in [ColorScheme.light, .dark] {
+            @MainActor func rendered(_ row: LAAWorkSession) throws -> (Int, Int, [UInt8]) {
+                let pill = LAAWorkSessionHeaderPill(session: row, now: now)
+                    .frame(maxWidth: width)
+                    .environment(\.colorScheme, scheme)
+                    .environment(\.laaForceReduceTransparency, true)
+                let image = try XCTUnwrap(ImageRenderer(content: pill).cgImage)
+                var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+                let ctx = try XCTUnwrap(CGContext(
+                    data: &pixels, width: image.width, height: image.height,
+                    bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ))
+                ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                return (image.width, image.height, pixels)
+            }
+
+            let base = try rendered(plain)
+            for hidden in [idle, stale] {
+                let other = try rendered(hidden)
+                XCTAssertEqual(base.0, other.0)
+                XCTAssertEqual(base.1, other.1)
+                let maxDiff = zip(base.2, other.2).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
+                XCTAssertLessThanOrEqual(maxDiff, 1, "idle/stale Colab status must render identically to nil")
+            }
+
+            for active in [accountActive, sessionActive] {
+                let shown = try rendered(active)
+                XCTAssertEqual(shown.1, base.1, "inline Colab badge must add ZERO vertical height to header pill")
+                XCTAssertGreaterThan(shown.0, base.0, "inline Colab badge must sit horizontally beside the title")
+            }
+        }
+
+        // Two-line title also keeps identical height with inline Colab badge.
+        let twoLineName = "Hortensia｜Sessionヘッダー表示確認"
+        let twoLinePlain = try session(name: twoLineName)
+        let twoLineColab = try session(name: twoLineName, colabJSON: """
+            {"state":"active","scope":"account","activeCount":5,"concurrencyLimit":10,"freshUntil":"2026-12-20T14:01:00.000Z"}
+            """)
+        let hPlain = UIHostingController(rootView: LAAWorkSessionHeaderPill(session: twoLinePlain, now: now))
+            .sizeThatFits(in: CGSize(width: width, height: 200)).height
+        let hColab = UIHostingController(rootView: LAAWorkSessionHeaderPill(session: twoLineColab, now: now))
+            .sizeThatFits(in: CGSize(width: width, height: 200)).height
+        XCTAssertEqual(hColab, hPlain, accuracy: 1.0, "2-line header pill height must stay unchanged with inline Colab badge")
+
+        #if !targetEnvironment(macCatalyst)
+        XCTAssertGreaterThanOrEqual(LAAButtonMetrics.chromeSurfaceHit, 44, "iPhone header button tap target must stay >= 44pt")
+        #endif
     }
 
     func testFirstPromptPeelsCompleteDeliveryBlocksAtEitherEdgeOnly() {
@@ -240,7 +356,31 @@ final class LAAChatPolishTests: XCTestCase {
                 ) { _ in }
             }
             .padding(.horizontal, LAASpacing.horizontal).padding(.vertical, LAASpace.s48)
-            try capture(page, style: style, name: "work-session-polish-\(suffix)")
+            try capture(page, style: style, name: "before-work-session-polish-\(suffix)")
+
+            let runningWithColab = try session(colabJSON: """
+                {"state":"active","scope":"account","activeCount":5,"concurrencyLimit":10,"gpu":null,
+                 "updatedAt":"2026-12-20T13:31:00.000Z","freshUntil":"2099-12-31T23:59:59.000Z"}
+                """)
+            let pageColab = VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                LAAWorkSessionHeaderPill(session: runningWithColab)
+                    .frame(maxWidth: .infinity)
+                ForEach(Array(messages.enumerated()), id: \.element.id) { _, message in
+                    LAAWorkMessageRow(message: message, sessionID: runningWithColab.id, agentName: "Opus 5.5 · High",
+                                      continues: false, responseSize: ChatTypography.defaultSize.rawValue,
+                                      model: runningWithColab.observed, onQuote: { _ in })
+                }
+                Spacer(minLength: 0)
+                LAAWorkMessageForm(
+                    sessionID: runningWithColab.id, readiness: .send, drafts: store,
+                    settingsRow: AnyView(LAAWorkSessionControls(session: runningWithColab, options: opts,
+                                                                changing: .constant(false), changingFast: .constant(false),
+                                                                notice: .constant(nil)) {}),
+                    interrupt: AnyView(stopReplica), onCheckState: {}, onDecision: {}
+                ) { _ in }
+            }
+            .padding(.horizontal, LAASpacing.horizontal).padding(.vertical, LAASpace.s48)
+            try capture(pageColab, style: style, name: "after-work-session-colab-\(suffix)")
 
             let faces = VStack(alignment: .leading, spacing: LAASpace.s12) {
                 ForEach(Self.faceSamples, id: \.0) { sample in
@@ -301,6 +441,12 @@ final class LAAChatPolishTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        if let dir = ProcessInfo.processInfo.environment["LAA_CAPTURE_SHOTS_DIR"], !dir.isEmpty,
+           name.hasPrefix("before-") || name.hasPrefix("after-"),
+           let png = image.pngData() {
+            let outURL = URL(fileURLWithPath: dir).appendingPathComponent("\(name).png")
+            try? png.write(to: outURL, options: .atomic)
+        }
     }
 }
 #endif
