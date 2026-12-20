@@ -63,11 +63,23 @@ export function loadDecisionPolicy(policyPath = POLICY_PATH) {
     const validGuards = Array.isArray(rawGuards) && rawGuards.length > 0
       && rawGuards.every((id) => typeof id === 'string' && reviewById.has(id));
     const guardIds = validGuards ? rawGuards : DEFAULT_OWNER_BOARD_GUARD_KINDS;
+    const compilePatternList = (list) => {
+      if (!Array.isArray(list) || !list.length || list.some((p) => typeof p !== 'string' || !p)) throw new Error('guard_patterns');
+      return list.map((p) => new RegExp(p, 'iu'));
+    };
+    const supGuards = data.supervisorOwnerGuards;
+    const extraOwnerKinds = compilePatternList(supGuards?.extraOwnerKindPatterns);
+    const publishPurchase = compilePatternList(
+      (Array.isArray(supGuards?.publishPurchasePatterns) ? supGuards.publishPurchasePatterns : [])
+        .filter((p) => p !== '【必ず社長：'),
+    );
     return {
       owner: ownerEntries.map((entry) => entry.pattern),
       guard: guardIds.map((id) => reviewById.get(id)),
       review: reviewEntries.map((entry) => entry.pattern),
       delegable: delegableEntries.map((entry) => entry.pattern),
+      extraOwnerKinds,
+      publishPurchase,
     };
   } catch {
     return {
@@ -75,6 +87,8 @@ export function loadDecisionPolicy(policyPath = POLICY_PATH) {
       guard: [],
       review: [],
       delegable: [],
+      extraOwnerKinds: [/.+/u],
+      publishPurchase: [/.+/u],
     };
   }
 }
@@ -85,15 +99,27 @@ const matchesKind = (group, kind) => group.some((pattern) => pattern.test(normal
 export const ownerOnlyKind = (kind) => matchesKind(POLICY.owner, kind);
 export const monetReviewHighRiskKind = (kind) => matchesKind(POLICY.review, kind);
 export const AUTO_RECOMMEND_REASON = 'おまかせ自動回答（推奨）';
+const AUTO_RECOMMEND_SAFE_KINDS = /^(?:確認|判断|方針確認|進め方|confirm|confirmation|check)$/iu;
 // Owner-authorized auto-recommend (2026-12-19): only open owner-board items that carry a
-// single recommended option and are not an owner-only class, a guard kind, a review
-// high-risk kind, or an escalation. Fail-closed on anything unrecognized.
+// single recommended option, an explicit safe confirmation kind, no images, and no
+// owner-only / guard / high-risk / publish-purchase indicators. Fail-closed on anything unrecognized.
 export function autoRecommendEligible(r) {
   if (!r || r.status !== 'open' || r.category !== 'owner') return false;
   if (r.escalation || r.highRisk === true) return false;
+  if (Array.isArray(r.images) && r.images.length > 0) return false;
   const kind = r.ownerKind;
   if (typeof kind !== 'string' || !kind.trim()) return false;
-  if (matchesKind(POLICY.owner, kind) || matchesKind(POLICY.guard, kind) || matchesKind(POLICY.review, kind)) return false;
+  if (matchesKind(POLICY.owner, kind) || matchesKind(POLICY.guard, kind)
+    || matchesKind(POLICY.review, kind) || matchesKind(POLICY.extraOwnerKinds, kind)) return false;
+  if (!AUTO_RECOMMEND_SAFE_KINDS.test(normalizeKind(kind))) return false;
+  const impactRest = parseOwnerImpact(r.impact)?.rest ?? '';
+  const textFields = [
+    r.title,
+    r.summary,
+    impactRest,
+    ...(Array.isArray(r.options) ? r.options.flatMap((o) => [o?.label, o?.detail]) : []),
+  ].filter((v) => typeof v === 'string' && v.trim());
+  if (textFields.some((v) => POLICY.publishPurchase.some((pattern) => pattern.test(v)))) return false;
   return Array.isArray(r.options) && r.options.filter((o) => o.recommended === true).length === 1;
 }
 export function parseOwnerImpact(impact) {

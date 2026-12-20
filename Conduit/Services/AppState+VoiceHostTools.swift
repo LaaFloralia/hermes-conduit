@@ -134,14 +134,14 @@ extension AppState {
 
     /// One call for the running call. What the model hears back.
     func callVoiceHostTool(_ tool: VoiceHostTool, arguments: [String: Any], mode: LiveVoiceModeName?, scope: VoiceHostToolScope? = nil) async -> [String: String] {
+        let scope = scope ?? currentVoiceHostToolScope
+        guard scope.dashboardID == activeDashboardID else { return ["error": "That isn't available on this call."] }
 #if LAA_BUILD
         // On-device iPhone operation needs no Hermes pairing and never leaves the phone.
         if tool.name == LAAIPhoneOperatorTool.name {
             return await LAAIPhoneOperatorTool.run(arguments) { [weak self] in self?.liveCallLastUserTurn() ?? (nil, "") }
         }
 #endif
-        let scope = scope ?? currentVoiceHostToolScope
-        guard scope.dashboardID == activeDashboardID else { return ["error": "That isn't available on this call."] }
         switch tool.key {
         case "health", "location": return await callSealedReadTool(tool, arguments: arguments, mode: mode, scope: scope)
         case "phone", PhoneVoiceTools.key: return await callPhoneVoiceTool(tool, arguments: arguments, mode: mode, scope: scope)
