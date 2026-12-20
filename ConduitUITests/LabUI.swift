@@ -66,6 +66,8 @@ enum LabUI {
 extension XCUIApplication {
     func launchInLab() {
         var values = launchEnvironment
+        // Default CONDUIT_UITEST=1 so fixture UI tests bypass LAAStaffRise unless explicitly opted out.
+        if values["CONDUIT_UITEST"] == nil { values["CONDUIT_UITEST"] = "1" }
         if LabUI.active {
             values["LAA_LANE_ID"] = LabUI.id
             values["LAA_LANE_BRIDGE"] = LabUI.bridge
