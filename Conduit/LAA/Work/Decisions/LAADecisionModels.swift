@@ -400,6 +400,11 @@ enum LAADecisionCopy {
     static func deliveryError(_ code: String?) -> String {
         switch code {
         case "session_busy": return "依頼元の会話が処理中です。回答は保存済みです。"
+        case "session_stopped": return "依頼元の会話は停止しています。再開してから届け直してください。"
+        case "engine_draining": return "Workエンジンが再起動準備中です。完了後に自動で届けます。"
+        case "delegation_unavailable": return "Workの実行経路に接続できませんでした。少し待ってから届け直してください。"
+        case "delegation_busy": return "Workの実行経路が混み合っています。少し待ってから届け直してください。"
+        case "delegation_failed": return "Workの実行経路で配達に失敗しました。"
         case "agent_archived": return "依頼元の会話はアーカイブされています。"
         case "pending_decision_requires_reply": return "依頼元の会話が別の確認を待っています。その確認に答えてから届け直してください。"
         case "paseo_unavailable": return LAABridgeError.response(status: 503, code: "paseo_unavailable").japaneseText

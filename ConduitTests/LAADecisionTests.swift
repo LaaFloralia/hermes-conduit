@@ -749,6 +749,11 @@ final class LAADecisionTests: XCTestCase {
         )
         XCTAssertEqual(LAADecisionCopy.deliveryError("invalid_target"), "依頼元の宛先IDが無効なため、届けられませんでした。")
         XCTAssertEqual(LAADecisionCopy.deliveryError("owner_dismissed"), "一覧から外しました。回答は記録に残っています。")
+        XCTAssertEqual(LAADecisionCopy.deliveryError("engine_draining"), "Workエンジンが再起動準備中です。完了後に自動で届けます。")
+        XCTAssertEqual(LAADecisionCopy.deliveryError("session_stopped"), "依頼元の会話は停止しています。再開してから届け直してください。")
+        XCTAssertEqual(LAADecisionCopy.deliveryError("delegation_unavailable"), "Workの実行経路に接続できませんでした。少し待ってから届け直してください。")
+        XCTAssertEqual(LAADecisionCopy.deliveryError("delegation_busy"), "Workの実行経路が混み合っています。少し待ってから届け直してください。")
+        XCTAssertEqual(LAADecisionCopy.deliveryError("delegation_failed"), "Workの実行経路で配達に失敗しました。")
 
         DecisionAnswerProtocol.paths = []
         DecisionAnswerProtocol.replies = [
