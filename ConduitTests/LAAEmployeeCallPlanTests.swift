@@ -588,6 +588,9 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertFalse(app.voiceReadableKeys(for: .geminiLive, scope: workspace).contains("health"))
         XCTAssertFalse(app.voiceReadableKeys(for: .geminiLive, scope: otherDashboard).contains("health"))
         XCTAssertFalse(employee.matches(employeeDestination, currentDashboardID: UUID()))
+        let deniedOperator = await app.callVoiceHostTool(LAAIPhoneOperatorTool.tool, arguments: ["action": "look"],
+                                                         mode: .geminiLive, scope: otherDashboard)
+        XCTAssertEqual(deniedOperator["error"], "That isn't available on this call.")
     }
 
     func testEmployeeToolPreparationClearsOldToolsAndExpiresTheirRunner() async throws {
