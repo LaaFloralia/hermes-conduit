@@ -278,6 +278,202 @@ final class LAAStaffRiseTests: XCTestCase {
         XCTAssertEqual(LAAStaffRiseModel.domeState(at: 1.0, size: size).chromaticIntensity, 0.0, accuracy: 0.001)
     }
 
+    func testGateArmsOnColdLaunchAcrossInitialPhasesAndSuppressesInterruptedLaunch() {
+        // Normal iOS cold launch: .inactive -> .active stays armed at generation 0.
+        var normal = LAAStaffRiseGate()
+        XCTAssertTrue(normal.isArmed)
+        XCTAssertFalse(normal.isDismissed)
+        XCTAssertEqual(normal.generation, 0)
+        XCTAssertFalse(normal.scenePhaseDidChange(.inactive, interrupted: false))
+        XCTAssertTrue(normal.isArmed)
+        XCTAssertEqual(normal.generation, 0)
+        XCTAssertFalse(normal.scenePhaseDidChange(.active, interrupted: false))
+        XCTAssertTrue(normal.isArmed)
+        XCTAssertEqual(normal.generation, 0)
+
+        // Immediate .active cold launch also stays armed at generation 0.
+        var immediate = LAAStaffRiseGate()
+        XCTAssertFalse(immediate.scenePhaseDidChange(.active, interrupted: false))
+        XCTAssertTrue(immediate.isArmed)
+        XCTAssertEqual(immediate.generation, 0)
+
+        // Interrupted cold launch (call, login, sheet, pending notification/voice intent) dismisses immediately
+        // and does not resurrect when the interruption clears.
+        var interruptedAtInactive = LAAStaffRiseGate()
+        XCTAssertFalse(interruptedAtInactive.scenePhaseDidChange(.inactive, interrupted: true))
+        XCTAssertEqual(interruptedAtInactive.phase, .dismissed)
+        XCTAssertFalse(interruptedAtInactive.isArmed)
+        XCTAssertFalse(interruptedAtInactive.scenePhaseDidChange(.active, interrupted: false))
+        XCTAssertEqual(interruptedAtInactive.phase, .dismissed)
+
+        var interruptedByColdLink = LAAStaffRiseGate()
+        XCTAssertFalse(interruptedByColdLink.scenePhaseDidChange(.active, interrupted: false, workLinkGeneration: 1))
+        XCTAssertEqual(interruptedByColdLink.phase, .dismissed)
+        XCTAssertFalse(interruptedByColdLink.isArmed)
+
+        // Background cold launch (silent push / HealthKit / Watch wake) stays unmounted until foregrounded.
+        var backgroundLaunch = LAAStaffRiseGate()
+        XCTAssertFalse(backgroundLaunch.scenePhaseDidChange(.background, interrupted: false))
+        XCTAssertEqual(backgroundLaunch.phase, .backgrounded)
+        XCTAssertFalse(backgroundLaunch.isArmed)
+        XCTAssertFalse(backgroundLaunch.scenePhaseDidChange(.inactive, interrupted: false))
+        XCTAssertEqual(backgroundLaunch.phase, .backgrounded)
+        XCTAssertTrue(backgroundLaunch.scenePhaseDidChange(.active, interrupted: false))
+        XCTAssertTrue(backgroundLaunch.isArmed)
+        XCTAssertEqual(backgroundLaunch.generation, 1)
+    }
+
+    func testGateRearmsOnDirectAndRealisticBackgroundToForegroundReturns() {
+        var gate = LAAStaffRiseGate()
+        gate.scenePhaseDidChange(.active, interrupted: false)
+        gate.dismiss(generation: gate.generation)
+        XCTAssertEqual(gate.phase, .dismissed)
+        XCTAssertFalse(gate.isArmed)
+
+        // Direct .background -> .active re-arms and bumps generation.
+        XCTAssertFalse(gate.scenePhaseDidChange(.background, interrupted: false))
+        XCTAssertEqual(gate.phase, .backgrounded)
+        XCTAssertFalse(gate.isArmed)
+        XCTAssertTrue(gate.scenePhaseDidChange(.active, interrupted: false))
+        XCTAssertTrue(gate.isArmed)
+        XCTAssertEqual(gate.generation, 1)
+
+        // Realistic iOS resume: .active -> .inactive -> .background -> .inactive -> .active.
+        gate.dismiss(generation: gate.generation)
+        XCTAssertFalse(gate.scenePhaseDidChange(.inactive, interrupted: false))
+        XCTAssertEqual(gate.phase, .dismissed)
+        XCTAssertFalse(gate.scenePhaseDidChange(.background, interrupted: false))
+        XCTAssertEqual(gate.phase, .backgrounded)
+        XCTAssertFalse(gate.scenePhaseDidChange(.inactive, interrupted: false))
+        XCTAssertEqual(gate.phase, .backgrounded, "Must not mount prematurely during App Switcher .inactive")
+        XCTAssertFalse(gate.isArmed)
+        XCTAssertTrue(gate.scenePhaseDidChange(.active, interrupted: false))
+        XCTAssertTrue(gate.isArmed)
+        XCTAssertEqual(gate.generation, 2)
+
+        // App-switcher peek that returns to background before later activating still re-arms once active.
+        gate.dismiss(generation: gate.generation)
+        gate.scenePhaseDidChange(.background, interrupted: false)
+        gate.scenePhaseDidChange(.inactive, interrupted: false)
+        gate.scenePhaseDidChange(.background, interrupted: false)
+        gate.scenePhaseDidChange(.inactive, interrupted: false)
+        XCTAssertTrue(gate.scenePhaseDidChange(.active, interrupted: false))
+        XCTAssertTrue(gate.isArmed)
+        XCTAssertEqual(gate.generation, 3)
+    }
+
+    func testGateDoesNotRearmOnTransientInactiveToActiveInterruptions() {
+        var gate = LAAStaffRiseGate()
+        gate.scenePhaseDidChange(.active, interrupted: false)
+        gate.dismiss(generation: gate.generation)
+        XCTAssertEqual(gate.phase, .dismissed)
+
+        // Control Center, keyboard, Face ID, system alert, permission sheet, notification pull-down, call banner.
+        for interruptedDuringInactive in [false, true, false, true] {
+            XCTAssertFalse(gate.scenePhaseDidChange(.inactive, interrupted: interruptedDuringInactive))
+            XCTAssertEqual(gate.phase, .dismissed)
+            XCTAssertFalse(gate.isArmed)
+            XCTAssertFalse(gate.scenePhaseDidChange(.active, interrupted: false))
+            XCTAssertEqual(gate.phase, .dismissed)
+            XCTAssertFalse(gate.isArmed)
+            XCTAssertEqual(gate.generation, 0)
+        }
+    }
+
+    func testGateSuppressesRearmWhenInterruptedOrNewDeepLinkArrives() {
+        var gate = LAAStaffRiseGate()
+        gate.scenePhaseDidChange(.active, interrupted: false)
+        gate.dismiss(generation: gate.generation)
+
+        // Suppressed when interrupted on direct .background -> .active (e.g. open chat, sheet, call, login).
+        gate.scenePhaseDidChange(.background, interrupted: false)
+        XCTAssertFalse(gate.scenePhaseDidChange(.active, interrupted: true))
+        XCTAssertEqual(gate.phase, .dismissed)
+        XCTAssertEqual(gate.generation, 0)
+        // Clearing interruption while foregrounded must not resurrect the entrance.
+        XCTAssertFalse(gate.scenePhaseDidChange(.active, interrupted: false))
+        XCTAssertEqual(gate.phase, .dismissed)
+
+        // Suppressed when interrupted during .inactive (e.g. deep link / notification consumed before .active).
+        gate.scenePhaseDidChange(.background, interrupted: false)
+        XCTAssertFalse(gate.scenePhaseDidChange(.inactive, interrupted: true))
+        XCTAssertEqual(gate.phase, .dismissed)
+        XCTAssertFalse(gate.scenePhaseDidChange(.active, interrupted: false))
+        XCTAssertEqual(gate.phase, .dismissed)
+        XCTAssertEqual(gate.generation, 0)
+
+        // Explicit external URL / route suppression while backgrounded suppresses upcoming .active.
+        gate.scenePhaseDidChange(.background, interrupted: false)
+        gate.suppressPendingReturn()
+        XCTAssertEqual(gate.phase, .dismissed)
+        XCTAssertFalse(gate.scenePhaseDidChange(.inactive, interrupted: false))
+        XCTAssertFalse(gate.scenePhaseDidChange(.active, interrupted: false))
+        XCTAssertEqual(gate.generation, 0)
+
+        // Monotonic deep-link counters: prior in-app link does NOT block future Home-screen returns,
+        // while a NEW link arriving while backgrounded DOES suppress re-arm.
+        gate.scenePhaseDidChange(.background, interrupted: false, workLinkGeneration: 3, chatReveal: 2)
+        XCTAssertFalse(gate.hasNewLinkSignal(workLinkGeneration: 3, chatReveal: 2))
+        XCTAssertTrue(gate.scenePhaseDidChange(.active, interrupted: false, workLinkGeneration: 3, chatReveal: 2))
+        XCTAssertEqual(gate.generation, 1)
+
+        gate.dismiss(generation: gate.generation)
+        gate.scenePhaseDidChange(.background, interrupted: false, workLinkGeneration: 3, chatReveal: 2)
+        // Duplicate .background callback must not erase a new background link signal.
+        gate.scenePhaseDidChange(.background, interrupted: false, workLinkGeneration: 4, chatReveal: 2)
+        XCTAssertTrue(gate.hasNewLinkSignal(workLinkGeneration: 4, chatReveal: 2))
+        XCTAssertFalse(gate.scenePhaseDidChange(.active, interrupted: false, workLinkGeneration: 4, chatReveal: 2))
+        XCTAssertEqual(gate.phase, .dismissed)
+        XCTAssertEqual(gate.generation, 1)
+
+        // Subsequent normal background -> foreground captures the new baseline (4) and re-arms cleanly.
+        gate.scenePhaseDidChange(.background, interrupted: false, workLinkGeneration: 4, chatReveal: 2)
+        XCTAssertTrue(gate.scenePhaseDidChange(.active, interrupted: false, workLinkGeneration: 4, chatReveal: 2))
+        XCTAssertEqual(gate.generation, 2)
+    }
+
+    func testGateHandlesBackgroundingWhileRestingMidScrubAndStaleTeardown() {
+        // 1. Direct .background while mid-scrub unmounts cleanly; late .onDisappear does not clobber .backgrounded.
+        var gate = LAAStaffRiseGate()
+        var scrub = Scrub()
+        scrub.begin()
+        scrub.drag(up: 0.48)
+        scrub.release(velocity: 0)
+        XCTAssertEqual(scrub.progress, 0.48, accuracy: 1e-10)
+
+        XCTAssertFalse(gate.scenePhaseDidChange(.background, interrupted: false))
+        XCTAssertEqual(gate.phase, .backgrounded)
+        XCTAssertFalse(gate.isArmed, "Mid-scrub overlay must unmount on .background so display links stop")
+
+        // Simulate SwiftUI .onDisappear firing after unmount for generation 0.
+        gate.dismiss(generation: 0)
+        XCTAssertEqual(gate.phase, .backgrounded, "Late teardown must not clobber .backgrounded")
+
+        // Returning to foreground re-arms with fresh generation 1 (fresh Scrub resets to 0).
+        XCTAssertTrue(gate.scenePhaseDidChange(.active, interrupted: false))
+        XCTAssertTrue(gate.isArmed)
+        XCTAssertEqual(gate.generation, 1)
+        let freshScrub = Scrub()
+        XCTAssertEqual(freshScrub.progress, 0)
+        XCTAssertFalse(freshScrub.needsFrames)
+        XCTAssertFalse(freshScrub.entered)
+
+        // Stale teardown from generation 0 after re-arm must not dismiss generation 1.
+        gate.dismiss(generation: 0)
+        XCTAssertTrue(gate.isArmed)
+        XCTAssertEqual(gate.generation, 1)
+
+        // 2. Realistic iOS backgrounding while resting at 0 or mid-scrub:
+        // LAAStaffRise dismisses on .inactive when presenting, then .background arms next return.
+        gate.dismiss(generation: 1)
+        XCTAssertEqual(gate.phase, .dismissed)
+        gate.scenePhaseDidChange(.background, interrupted: false)
+        gate.scenePhaseDidChange(.inactive, interrupted: false)
+        XCTAssertTrue(gate.scenePhaseDidChange(.active, interrupted: false))
+        XCTAssertTrue(gate.isArmed)
+        XCTAssertEqual(gate.generation, 2)
+    }
+
     @MainActor
     func testCanvasSnapshotsLightAndDarkAcrossScroll() throws {
         let resolver = StaffAssetResolver.bundled
