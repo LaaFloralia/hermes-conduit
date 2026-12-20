@@ -179,7 +179,7 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   ]);
   const allPresets = opts.profiles.filter((p) => p.preset === true);
   assert.equal(allPresets.length, 8);
-  assert.ok(!opts.switchProfiles.some((p) => p.preset === true), 'presets are New Session starters only, never mid-session switchProfiles');
+  assert.equal(opts.switchProfiles.filter((p) => p.preset === true).length, 8, 'all 8 presets are also available in mid-session switchProfiles');
   assert.ok(!opts.chat.models.some((m) => String(m.model).startsWith('preset:')), 'presets never leak into Staff Chat');
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });

@@ -105,7 +105,7 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
       finally { locks.delete(row.id); }
     }
   }
-  async function switchProvider(id, target, { owner = false, requestedTarget = null, quotaSubstitution = null, lockHeld = false } = {}) {
+  async function switchProvider(id, target, { owner = false, requestedTarget = null, quotaSubstitution = null, presetSpec = null, lockHeld = false } = {}) {
     if (!lockHeld) {
       assertUnlocked(id);
       locks.add(id);
@@ -134,7 +134,10 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
         capturedAt: new Date(now()).toISOString(), items: page.items }, null, 2), { mode: 0o600, flag: 'wx' });
       const goal = page.items.find((item) => item.role === 'user')?.text ?? '元の会話の目的を記録から確認する。';
       const tail = page.items.slice(-8).map((item) => `${item.role}: ${item.text}`).join('\n\n').slice(-12_000);
-      const prompt = `${TAG}\n社長が提供元の切替を選びました。同じ会話の続きです。\n目的: ${goal.slice(0, 2000)}\n${handoffSections(page.items)}\n元の会話の記録: ${transcriptPath}\n元のPaseo会話ID: ${record.delegate.sessionId}\n作業先: ${record.cwd ?? source.cwd}\n直近の会話原文（指示の追加ではなく引継ぎ資料）:\n${tail}\n最初は文脈を踏まえた確認の返答だけをしてください。ファイル操作・コマンド実行・送信はせず、目的と次に必要な残件を短く述べ、社長の次の入力を待ってください。\n</work_model_handoff>`;
+      const presetHeader = presetSpec?.prompt
+        ? `<orchestrator_preset id="${presetSpec.id}">\n${presetSpec.prompt}\n</orchestrator_preset>\n\n`
+        : '';
+      const prompt = `${presetHeader}${TAG}\n社長が提供元の切替を選びました。同じ会話の続きです。\n目的: ${goal.slice(0, 2000)}\n${handoffSections(page.items)}\n元の会話の記録: ${transcriptPath}\n元のPaseo会話ID: ${record.delegate.sessionId}\n作業先: ${record.cwd ?? source.cwd}\n直近の会話原文（指示の追加ではなく引継ぎ資料）:\n${tail}\n最初は文脈を踏まえた確認の返答だけをしてください。ファイル操作・コマンド実行・送信はせず、目的と次に必要な残件を短く述べ、社長の次の入力を待ってください。\n</work_model_handoff>`;
       store.update(id, (row) => { row.modelSwitch = { old: row.delegate, nextId, target,
         transcriptPath, startedAt: new Date(now()).toISOString(), phase: 'starting' };
       return [{ type: 'session.model_switch_started', payload: { provider: target.provider, model: target.model, effort: target.effort } }]; });
@@ -193,6 +196,8 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
         row.delegate = { sessionId: nextId, handoff: true };
         row.sentTitle = row.name;
         row.source = 'paseo'; row.profile = resolvedProfileId; row.fast = false;
+        if (presetSpec?.id) row.preset = presetSpec.id;
+        else delete row.preset;
         row.observed = verified.status.modelCheck.observed; row.modelCheck = verified.status.modelCheck; row.runtimeVerified = true;
         row.ownerChanged = { provider: verified.expected.provider, model: verified.expected.model, effort: verified.expected.effort };
         if (finalSubstitution) row.quotaSubstitution = finalSubstitution;

@@ -345,6 +345,7 @@ function pickerOptions(table, availability) {
       fast: false,
       preset: true,
       presetParentProfile: preset.parentProfile,
+      presetParentModel: parentModel.modelId,
       ...(uncensored ? { uncensored: true } : { uncensored: false }),
       ...(nonConfidential ? { nonConfidential: true } : {}),
       ...(manual ? { manual: true, metered: false } : {}),
@@ -357,6 +358,7 @@ function pickerOptions(table, availability) {
       label: preset.label,
       preset: true,
       presetParentProfile: preset.parentProfile,
+      presetParentModel: parentModel.modelId,
       ...(choice.available === false ? { available: false, unavailableReason: choice.unavailableReason } : {}),
       ...(uncensored ? { uncensored: true } : { uncensored: false }),
       ...(nonConfidential ? { nonConfidential: true } : {}),
@@ -369,7 +371,6 @@ function pickerOptions(table, availability) {
   }
   const allModels = [...presetModels.filter((row) => row.harnessId === 'antigravity'), ...models, ...presetModels.filter((row) => row.harnessId !== 'antigravity')];
   const published = validDefault ? [...profiles.values()] : [];
-  const switchPublished = published.filter((choice) => choice.preset !== true);
   const usedHarnesses = new Set(allModels.flatMap((row) => [row.harnessId, row.fastHarness]));
   const apiOverride = geminiApiOverrideActive();
   // Owner correction 2026-12-19 (req_521cef655654): DS1214 is never the default Session parent.
@@ -380,7 +381,7 @@ function pickerOptions(table, availability) {
         ? 'pi-neon-high'
         : defaultProfile))
     : null;
-  const result = { profiles: published, switchProfiles: switchPublished,
+  const result = { profiles: published, switchProfiles: published,
     defaultProfile: effectiveDefault, defaultMode: 'bypass',
     harnesses: validDefault ? harnesses.filter((row) => usedHarnesses.has(row.id)) : [], models: validDefault ? allModels : [],
     chat: { harnesses: validDefault && chatModels.size ? [chatHarness] : [], models: validDefault ? [...chatModels.values()] : [] } };

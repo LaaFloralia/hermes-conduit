@@ -1747,9 +1747,23 @@ export function createSessionService({
     let effectiveEffort = effort;
     let effectiveProvider = body.provider;
     let switchQuotaSubstitution = null;
+    let switchPresetSpec = null;
     if (body.provider !== undefined) {
       if (model === undefined) throw badRequest('payload_invalid', 'provider requires a model');
-      const requestedTarget = switcher.choice(body, existing);
+      let requestedTarget = switcher.choice(body, existing);
+      if (requestedTarget.preset === true && typeof requestedTarget.presetParentProfile === 'string') {
+        const reg = typeof choices.registry === 'function' ? choices.registry() : null;
+        switchPresetSpec = (Array.isArray(reg?.orchestratorPresets) ? reg.orchestratorPresets : [])
+          .find((item) => item?.id === requestedTarget.id) ?? null;
+        const catalog = choices();
+        const allCandidates = [...(catalog.switchProfiles ?? []), ...(catalog.profiles ?? [])];
+        const realTarget = allCandidates.find((item) => item.id === requestedTarget.presetParentProfile && item.preset !== true);
+        if (!switchPresetSpec || !realTarget) throw badRequest('model_choice_invalid', 'preset parent profile is unavailable');
+        requestedTarget = realTarget;
+        effectiveProvider = realTarget.provider;
+        effectiveModel = realTarget.model;
+        effectiveEffort = realTarget.effort;
+      }
       if (requestedTarget.provider === 'dsh' && !existing.parentId) {
         throw badRequest('model_choice_invalid', 'DSH is only allowed for subagent child sessions');
       }
@@ -1838,6 +1852,7 @@ export function createSessionService({
               owner,
               requestedTarget,
               quotaSubstitution: switchQuotaSubstitution,
+              presetSpec: switchPresetSpec,
               lockHeld: true,
             });
             invalidateSync();
@@ -1868,6 +1883,8 @@ export function createSessionService({
       // compares the observation with what the owner last asked for.
       sessionStore.update(id, (row) => {
         row.ownerChanged = { ...(row.ownerChanged ?? {}), ...(effectiveProvider ? { provider: effectiveProvider } : {}), model: effectiveModel };
+        if (switchPresetSpec?.id) row.preset = switchPresetSpec.id;
+        else if (body.provider !== undefined) delete row.preset;
         // The switch the owner asked for is not a provider's own fallback.
         row.modelLog = markOwnerChange(row.modelLog, effectiveModel);
         return [];
