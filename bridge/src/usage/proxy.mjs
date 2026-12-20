@@ -87,7 +87,6 @@ const DEFAULT_MAX_BYTES = 512 * 1024;
 // publishes no balance, so the item is the billing-page reading the proxy passes
 // as `balance`, marked verified; the cost item stays an amount used.
 export const USAGE_PROVIDERS = Object.freeze([
-  { id: 'opencode-go', label: 'OpenCode', kind: 'quota' },
   { id: 'claude', label: 'Claude', kind: 'quota' },
   // ChatGPT Pro subscription via Pi / CodexBar OAuth (2026-12-12 owner restored to active Usage & Widget).
   { id: 'codex', label: 'ChatGPT Pro', kind: 'quota' },

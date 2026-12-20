@@ -2,7 +2,7 @@ import { readUsageFeed } from './proxy.mjs';
 
 // This endpoint is independent of the widget feed and its upstream refresh.
 // Never forward raw index content, identities, paths, arbitrary notes or errors.
-const ids = ['claude', 'gpt', 'googlePro', 'googleUltra'];
+const ids = ['claude', 'gpt', 'googlePro', 'googleUltra', 'googleOther', 'geminiApi', 'deepinfra', 'opencode', 'refuseless'];
 const reasons = new Set(['observed', 'tier', 'api', 'archive', 'timestamp', 'partial', 'source']);
 
 function check(ok) {
@@ -33,7 +33,7 @@ function measurement(row) {
 
 function group(raw) {
   const total = measurement(raw.total);
-  const providers = ids.map(id => ({ id, usage: measurement(raw.providers[id]) }));
+  const providers = ids.map(id => ({ id, usage: measurement(raw.providers[id] ?? null) }));
   check(providers.reduce((n, p) => n + (p.usage?.total ?? 0), 0) === (total?.total ?? 0));
   return { total, providers };
 }

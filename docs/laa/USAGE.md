@@ -129,6 +129,11 @@ usage-meters の `/widget` は `{id: "google-ai-ultra-others", kind: "benefits",
 - **Devin / Local LLM の UI 整理**: `usage-meters` で `devin` を `RETIRED_UPSTREAM` へ移し、Bridge `/v1/session-options` および Hortensia モデルピッカー（`LAAModelFilter.isHiddenByPolicy`）から Devin（`swe-*`）および Mac mini Local LLM（`pi-local` / `qwen3.5:*`）を除外（Colab Open-LLM は継続）。
 
 
+### 2026-12-20 仕様改定（OpenCode Go を Usage On Hold から削除・累計トークン減少の根本修正、社長）
+
+- **Usage On Hold から OpenCode Go を削除**: `bridge/src/usage/proxy.mjs`（`USAGE_PROVIDERS`）・`Shared/Widgets/LAAWidgetUsageBuilder.swift`・`Conduit/LAA/Design/LAAOnHoldSection.swift`（`heldUsageProviders`）・`Shared/Widgets/WidgetSnapshot.swift`（`shownProviders`）から `opencode-go` を削除。`Claude`（および `Claude API`）は On Hold のまま維持。`usage-meters` の `:8081/widget` は `quota_gate.py` 互換のため `opencode-go` 行を維持。
+- **累計トークン減少の修正と全プロバイダ再集計**: `usage-meters` の `history_index.py` がオフロード済み・ログ回転済みの元ファイル消失時に `facts.sqlite` の既存レシート・ACP seat 記録を削除していた問題を修正（`RETAIN_ON_VANISH`）。未特定・旧 Pro/Ultra 混在の検証済み AGY `gen_metadata`（`125.95億`）を `googleOther`（`Antigravity（未分類）`）として保持し、`geminiApi`・`deepinfra`・`opencode`（`agent-opencode-go`/`agent-opencode-free`/`opencode.db`/Hermes 直接）・`refuseless` を追加。Bridge `bridge/src/usage/history.mjs` と `LAATokenHistory.swift` も同じ9区分に対応。
+
 ## 5. 認証境界
 
 | 経路 | 方式 |

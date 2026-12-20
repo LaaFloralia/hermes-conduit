@@ -278,7 +278,7 @@ struct WidgetUsageMeter: Codable, Equatable, Identifiable {
 struct WidgetUsageSnapshot: Codable, Equatable {
     /// The owner's display order and labels are fixed in the app; the widget
     /// only ever shows these providers.
-    static let shownProviders: Set<String> = ["opencode-go", "claude", "claude-api", "liquid"]
+    static let shownProviders: Set<String> = ["claude", "claude-api", "liquid"]
 
     let meters: [WidgetUsageMeter]
     let checkedAt: Date?
