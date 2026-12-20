@@ -803,7 +803,7 @@ private struct LAAStaffRiseCue: View {
     var body: some View {
         VStack(spacing: LAASpace.s8) {
             Image(systemName: "chevron.up").font(.body.weight(.semibold))
-            Text("Swipe up or tap to enter").font(.subheadline.weight(.medium))
+            Text(verbatim: "Swipe up or tap to enter").font(.subheadline.weight(.medium))
                 .multilineTextAlignment(.center)
         }
         .frame(minHeight: 44)
