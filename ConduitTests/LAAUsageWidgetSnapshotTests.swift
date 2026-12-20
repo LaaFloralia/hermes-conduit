@@ -197,6 +197,10 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
     static let compactMedium = CGSize(width: 329, height: 155)
 
     func testMediumWeatherPreservesUsageAndTimelineLinks() throws {
+        XCTAssertEqual(LAAWidgetPeek.weatherSymbol("sun.max.fill"), "sun.max")
+        XCTAssertEqual(LAAWidgetPeek.weatherSymbol("cloud.rain"), "cloud.rain")
+        XCTAssertEqual(LAAWidgetPeek.weatherSymbol("unknown.forecast.fill"), "unknown.forecast.fill")
+        XCTAssertEqual(LAAWidgetPeek.mediumWeatherSize, 16)
         let usage = LAAWidgetUsageBuilder.make(items: try Self.liveItems(), receivedAt: Self.liveNow)
         let snapshot = WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage)
         let timeline = LAAEmployeeTimelineProvider.makeTimeline(configuration: .init(), snapshot: snapshot, weather: .preview)
@@ -227,6 +231,20 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
     }
 
     func testMediumShortcutsPreserveUsageAndOpenSessionsListOnce() throws {
+        XCTAssertEqual(LAAWidgetPeek.iconSize, 20, "The small family retains its original glyphs")
+        XCTAssertEqual(LAAWidgetPeek.mediumIconSize, 18)
+        XCTAssertEqual(LAAWidgetPeek.target, 44)
+        for size in [Self.proMaxMedium, Self.compactMedium] {
+            let divider = (size.width - 25) * 0.46 + 24
+            let row = LAAWidgetPeek.MediumRow(width: divider)
+            XCTAssertGreaterThanOrEqual(row.slot, 44)
+            XCTAssertLessThanOrEqual(row.slot * 4, divider + 1 + 12, "Links must stop before the usage column")
+            for index in 0..<4 {
+                let centre = (CGFloat(index) + 0.5) * row.slot + row.offset(index)
+                let original = 4 + (CGFloat(index) + 0.5) * (divider - 8) / 4
+                XCTAssertEqual(centre, original, accuracy: 0.01)
+            }
+        }
         let usage = LAAWidgetUsageBuilder.make(items: try Self.liveItems(), receivedAt: Self.liveNow)
         let snapshot = WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage)
         let timeline = LAAEmployeeTimelineProvider.makeTimeline(configuration: .init(), snapshot: snapshot)

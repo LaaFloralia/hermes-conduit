@@ -46,6 +46,43 @@ final class LAAStaffRiseTests: XCTestCase {
         }
     }
 
+    func testLensCrownNeverReversesDuringTheLiftOnSmallAndLargePhones() {
+        XCTAssertTrue((2.7...3.0).contains(LAAStaffRiseModel.duration))
+        for size in [CGSize(width: 320, height: 568), CGSize(width: 393, height: 852), CGSize(width: 440, height: 956)] {
+            var previous = size.height
+            for frame in 0...52 {
+                let progress = Double(frame) / (60 * LAAStaffRiseModel.duration)
+                let lens = LAAStaffRiseModel.domeState(at: progress, size: size)
+                let crown = size.height * lens.centerYFraction - lens.diameter / 2
+                XCTAssertLessThanOrEqual(crown, previous, "The leading edge must rise continuously, including during compression")
+                previous = crown
+            }
+            XCTAssertLessThan(previous, size.height * 0.45)
+        }
+    }
+
+    func testScrollHasNoReverseMotionOrGapAndLeavesNoParticlesAtHandoff() {
+        let items = LAAStaffRiseModel.items
+        XCTAssertEqual(Set(items.map(\.id)).count, items.count)
+        for item in items {
+            var previous = LAAStaffRiseModel.orbCenterY
+            for frame in 0...174 {
+                let state = LAAStaffRiseModel.particleState(for: item, at: Double(frame) / 174)
+                XCTAssertLessThanOrEqual(state.yFraction, previous)
+                XCTAssertTrue((0...1).contains(state.opacity))
+                previous = state.yFraction
+                if frame == 174 { XCTAssertFalse(state.visible) }
+            }
+        }
+        for frame in 80...131 {
+            let visible = items.filter { item in
+                let state = LAAStaffRiseModel.particleState(for: item, at: Double(frame) / 174)
+                return state.opacity > 0.5 && (0...0.42).contains(state.yFraction)
+            }
+            XCTAssertGreaterThanOrEqual(visible.count, 10, "The scroll should remain populated between waves")
+        }
+    }
+
     func testWordmarkBlurDissolvesBeforeFountainAndVeilClearsAtEnd() {
         let initialTitle = LAAStaffRiseModel.titleState(at: 0.04)
         let fadingTitle = LAAStaffRiseModel.titleState(at: 0.16)

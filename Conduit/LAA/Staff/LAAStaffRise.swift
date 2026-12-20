@@ -1,715 +1,703 @@
 #if LAA_BUILD
+import ImageIO
 import LAAKit
 import SwiftUI
 import UIKit
+import simd
 
-/// Pure deterministic choreography for Hortensia's iPhone cold-launch spectacle
-/// aligned with the owner's reference (`x.com/jaimintf/status/2131503341771645090`):
-/// 1) Giant Liquid Glass dome rises from the bottom edge and compresses into a
-///    central luminous glass orb as the wordmark blur-dissolves.
-/// 2) An abundant, overlapping fountain of all 3D Hortensia staff mascots,
-///    Liquid Glass droplets, and micro-chips erupts upward from the central orb.
-/// 3) The veil and orb dissolve smoothly into the live Hortensia shell.
+/// One continuous upward scroll: the leading edge of a glass sphere comes up
+/// through the bottom of the screen, focuses, and releases the staff into orbit.
 enum LAAStaffRiseModel {
-    static let duration: Double = 2.65
-    static let orbCenterX: Double = 0.50
-    static let orbCenterY: Double = 0.49
-    static let domeStartY: Double = 0.96
-    static let domeStartWidthFraction: Double = 1.14
-    static let orbRestDiameter: Double = 70
+    static let duration = 2.9
+    static let orbCenterX = 0.5
+    static let orbCenterY = 0.466
+    static let orbRestDiameter = 88.0
 
     enum Payload: Sendable, Equatable {
-        case staff(LAAStaff)
-        case glassDrop
-        case chip(String)
+        case staff(LAAStaff), glassDrop, chip(String)
     }
 
-    struct EmitterItem: Identifiable, Sendable {
-        let id: Int
+    struct EmitterItem: Sendable {
         let payload: Payload
-        /// Start time within normalized `[0, 1]`.
-        let spawn: Double
-        /// Flight duration within normalized `[0, 1]`.
-        let flight: Double
-        /// Horizontal fan target offset from center (`-0.42 ... +0.42`).
-        let spreadX: Double
-        /// Vertical rise distance in viewport heights (`0.60 ... 0.78`).
-        let riseY: Double
-        /// Organic lateral sway amplitude.
-        let sway: Double
-        /// Sway phase in radians.
-        let phase: Double
-        /// Visual size as fraction of `min(width, height * 0.54)`.
-        let sizeFactor: Double
-        /// Initial tilt in degrees.
-        let baseTilt: Double
-        /// Total tumble delta in degrees across flight.
-        let spin: Double
-        /// Negative values emerge behind the central glass orb; positive in front.
-        let depth: Double
+        let spawn, flight, spreadX, sizeFactor, depth: Double
+        var id: Int { Int((spawn * 1000).rounded()) }
+        var phase: Double { Double(id) * 2.4 }
     }
 
     struct DomeState: Equatable, Sendable {
-        let centerYFraction: Double
-        let diameter: Double
-        let chromaticIntensity: Double
-        let plusOpacity: Double
-        let orbPulseScale: Double
-        let shockwaveProgress: Double
-        let overallOpacity: Double
+        let centerYFraction, diameter, chromaticIntensity, plusOpacity, overallOpacity: Double
     }
 
     struct ParticleState: Equatable, Sendable {
-        let xFraction: Double
-        let yFraction: Double
-        let scale: Double
-        let rotationDegrees: Double
-        let opacity: Double
-        let visible: Bool
+        let xFraction, yFraction, scale, rotationDegrees, opacity: Double
+        var visible: Bool { opacity > 0.005 }
     }
 
-    static func clamp01(_ value: Double) -> Double {
-        min(1, max(0, value))
+    static func clamp01(_ value: Double) -> Double { min(1, max(0, value)) }
+
+    static func smoothstep(_ start: Double, _ end: Double, _ value: Double) -> Double {
+        let x = clamp01((value - start) / (end - start))
+        return x * x * (3 - 2 * x)
     }
 
-    static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
-        guard edge1 > edge0 else { return x < edge0 ? 0 : 1 }
-        let t = clamp01((x - edge0) / (edge1 - edge0))
-        return t * t * (3 - 2 * t)
-    }
-
-    static func backdropOpacity(at t: Double) -> Double {
-        1 - smoothstep(0.82, 1.0, t)
-    }
+    static func backdropOpacity(at t: Double) -> Double { 1 - smoothstep(0.85, 1, t) }
 
     static func titleState(at t: Double) -> (opacity: Double, blur: Double, scale: Double) {
-        let dissolve = smoothstep(0.06, 0.25, t)
-        let opacity = 1 - dissolve
-        return (opacity: opacity, blur: dissolve * 16, scale: 1.0 - 0.12 * dissolve)
-    }
-
-    static func captionState(at t: Double) -> (opacity: Double, blur: Double, offsetY: Double) {
-        let appear = smoothstep(0.30, 0.42, t)
-        let exit = 1 - smoothstep(0.76, 0.90, t)
-        let opacity = appear * exit
-        return (opacity: opacity, blur: (1 - appear) * 10 + (1 - exit) * 6, offsetY: (1 - appear) * 12)
-    }
-
-    static func globeOpacity(at t: Double) -> Double {
-        smoothstep(0.22, 0.34, t) * (1 - smoothstep(0.78, 0.94, t))
+        let dissolve = smoothstep(0.102, 0.238, t)
+        return (1 - dissolve, 14 * dissolve, 1 - 0.09 * dissolve)
     }
 
     static func domeState(at t: Double, size: CGSize) -> DomeState {
-        let sweep = smoothstep(0.03, 0.31, t)
-        // Slight springy compression settle right as the dome becomes the central orb.
-        let settleBounce = t > 0.25 && t < 0.40
-            ? sin((t - 0.25) / 0.15 * .pi) * 0.05
-            : 0
-        let centerY = domeStartY + (orbCenterY - domeStartY) * sweep
-        let startDiameter = max(orbRestDiameter, Double(size.width) * domeStartWidthFraction)
-        // Accelerate diameter contraction smoothly so it feels like liquid surface tension.
-        let radiusCurve = pow(sweep, 0.78)
-        let baseDiameter = startDiameter + (orbRestDiameter - startDiameter) * radiusCurve
-
-        // Vivid chromatic caustic ring shines during the giant dome sweep into the orb.
-        let chromatic = smoothstep(0.02, 0.11, t) * (1 - smoothstep(0.22, 0.34, t))
-        let plusOpacity = smoothstep(0.26, 0.34, t) * (1 - smoothstep(0.78, 0.90, t))
-
-        // Responsive breathing pulse while waves erupt from the central orb.
-        let eruptActive = smoothstep(0.29, 0.34, t) * (1 - smoothstep(0.72, 0.82, t))
-        let eruptPulse = eruptActive * 0.065 * abs(sin((t - 0.29) * .pi * 7.5))
-        let exitContract = smoothstep(0.80, 0.96, t)
-        let pulseScale = (1 + settleBounce + eruptPulse) * (1 - 0.36 * exitContract)
-
-        let shockwave = clamp01((t - 0.27) / 0.17)
-        let overallOpacity = 1 - smoothstep(0.80, 0.96, t)
+        // The contraction lags the lift. The crown crosses the horizon first;
+        // the trailing rim catches up as the lens comes into focus.
+        let lift = smoothstep(0, 0.303, t)
+        let focus = smoothstep(0.048, 0.303, t)
+        let exit = smoothstep(0.815, 0.972, t)
+        let start = min(size.width * 1.24, size.height * 0.64)
+        let pulse = sin((t - 0.303) * 28) * smoothstep(0.303, 0.36, t)
+        let rest = orbRestDiameter * (1 + 0.026 * pulse - 0.20 * exit)
         return DomeState(
-            centerYFraction: centerY,
-            diameter: baseDiameter,
-            chromaticIntensity: chromatic,
-            plusOpacity: plusOpacity,
-            orbPulseScale: pulseScale,
-            shockwaveProgress: shockwave,
-            overallOpacity: overallOpacity
+            centerYFraction: 0.992 - (0.992 - orbCenterY) * lift,
+            diameter: start + (rest - start) * focus,
+            chromaticIntensity: smoothstep(0.038, 0.125, t) * (1 - smoothstep(0.165, 0.29, t)),
+            plusOpacity: smoothstep(0.241, 0.30, t) * (1 - exit),
+            overallOpacity: 1 - exit
         )
     }
 
     static func particleState(for item: EmitterItem, at t: Double) -> ParticleState {
-        let u = (t - item.spawn) / item.flight
-        guard u > 0, u < 1.04 else {
-            return ParticleState(xFraction: orbCenterX, yFraction: orbCenterY, scale: 0.1, rotationDegrees: item.baseTilt, opacity: 0, visible: false)
-        }
-        let p = clamp01(u)
-        let easeOut = 1 - pow(1 - p, 3)
-        // Buoyant upward fountain from the central orb to past the top edge.
-        let riseProgress = 0.44 * easeOut + 0.56 * pow(p, 1.32)
-        let y = orbCenterY - item.riseY * riseProgress
-        // Fan out smoothly from tight inside the orb into a wide, lively bouquet plume.
-        let fan = pow(p, 0.58)
-        let x = orbCenterX + item.spreadX * 1.16 * fan + item.sway * sin(p * .pi * 2.1 + item.phase)
-
-        // Pop out from behind/inside the glass orb with bouncy bloom.
-        let pop = smoothstep(0.0, 0.15, p)
-        let overshoot = p < 0.30 ? 0.12 * sin((p / 0.30) * .pi) : 0
-        let scale = 0.16 + 0.84 * pop + overshoot
-
-        let rotation = item.baseTilt + item.spin * (p - 0.30)
-        let fadeIn = smoothstep(0.0, 0.09, p)
-        let globalExit = 1 - smoothstep(0.84, 0.99, t)
-        let topClearFade = 1 - smoothstep(0.92, 1.0, p)
-        let opacity = fadeIn * globalExit * topClearFade
-
+        let p = clamp01((t - item.spawn) / item.flight)
+        let remaining = 1 - p
+        // Nearly constant scroll velocity, with a short push at the aperture.
+        let rise = 0.82 * p + 0.18 * (1 - remaining * remaining * remaining)
+        let fan = 1 - remaining * remaining * remaining * remaining
+        let sway = 0.037 * sin(6 * p + item.phase) + 0.045 * sin(8 * t + 2 * p)
+        let tilt = 17 * sin(item.phase) + 12 * sin(4 * p + item.phase * 0.6)
+        let bloom = smoothstep(0.01, 0.24, p)
+        let alpha = smoothstep(0.015, 0.10, p) * (1 - smoothstep(0.89, 1, p))
         return ParticleState(
-            xFraction: x,
-            yFraction: y,
-            scale: scale,
-            rotationDegrees: rotation,
-            opacity: opacity,
-            visible: opacity > 0.005
+            xFraction: orbCenterX + (item.spreadX + sway) * fan,
+            yFraction: orbCenterY - 0.592 * rise,
+            scale: 0.10 + 0.90 * bloom + 0.055 * sin(8 * p),
+            rotationDegrees: tilt,
+            opacity: alpha * (1 - smoothstep(0.87, 0.984, t))
         )
     }
 
-    /// 34 dense fountain items erupting from the central Liquid Glass orb across
-    /// overlapping back and front waves: all 13 bundled 3D staff mascots (with a
-    /// lush second wave for abundance), translucent Liquid Glass droplets, and
-    /// crisp tilted Hortensia micro-badges.
+    // Stagger the lanes rather than randomising a particle system on launch.
+    // Columns: payload, birth, flight, horizontal destination, size, depth.
+    private static func cast(_ payload: Payload, _ birth: Double, _ flight: Double,
+                             _ x: Double, _ size: Double, _ depth: Double) -> EmitterItem {
+        EmitterItem(payload: payload, spawn: birth, flight: flight, spreadX: x, sizeFactor: size, depth: depth)
+    }
+
     static let items: [EmitterItem] = [
-        // Wave 1 — Opening burst right out of the central glass orb (t: 0.28..0.41)
-        .init(id: 0,  payload: .staff(.monet),           spawn: 0.285, flight: 0.54, spreadX: -0.02, riseY: 0.68, sway:  0.018, phase: 0.2, sizeFactor: 0.235, baseTilt:  -6, spin:  10, depth:  3.0),
-        .init(id: 1,  payload: .staff(.design),          spawn: 0.295, flight: 0.50, spreadX: -0.24, riseY: 0.64, sway: -0.025, phase: 1.1, sizeFactor: 0.185, baseTilt: -16, spin: -12, depth:  1.4),
-        .init(id: 2,  payload: .staff(.cto),             spawn: 0.305, flight: 0.51, spreadX:  0.25, riseY: 0.66, sway:  0.022, phase: 2.3, sizeFactor: 0.190, baseTilt:  14, spin:  14, depth:  1.6),
-        .init(id: 3,  payload: .glassDrop,               spawn: 0.300, flight: 0.46, spreadX: -0.11, riseY: 0.72, sway:  0.030, phase: 0.6, sizeFactor: 0.088, baseTilt:   0, spin:   0, depth: -0.4),
-        .init(id: 4,  payload: .chip("Monet"),           spawn: 0.315, flight: 0.49, spreadX:  0.14, riseY: 0.63, sway: -0.018, phase: 1.7, sizeFactor: 0.165, baseTilt:  -9, spin:  12, depth:  2.2),
-        .init(id: 5,  payload: .staff(.argus),           spawn: 0.320, flight: 0.52, spreadX:  0.34, riseY: 0.69, sway: -0.020, phase: 2.9, sizeFactor: 0.195, baseTilt:  18, spin: -14, depth: -1.1),
-        .init(id: 6,  payload: .staff(.cmo),             spawn: 0.328, flight: 0.50, spreadX: -0.33, riseY: 0.67, sway:  0.024, phase: 0.9, sizeFactor: 0.180, baseTilt: -14, spin:  16, depth: -0.9),
-        .init(id: 7,  payload: .staff(.cfo),             spawn: 0.338, flight: 0.48, spreadX: -0.15, riseY: 0.70, sway: -0.016, phase: 3.4, sizeFactor: 0.172, baseTilt:  11, spin: -15, depth:  0.9),
-        .init(id: 8,  payload: .glassDrop,               spawn: 0.342, flight: 0.44, spreadX:  0.29, riseY: 0.73, sway: -0.024, phase: 2.1, sizeFactor: 0.072, baseTilt:   0, spin:   0, depth:  2.5),
-        .init(id: 9,  payload: .staff(.cpo),             spawn: 0.350, flight: 0.51, spreadX:  0.08, riseY: 0.71, sway:  0.026, phase: 4.1, sizeFactor: 0.176, baseTilt: -12, spin:  13, depth: -1.3),
-        .init(id: 10, payload: .staff(.reviewer),        spawn: 0.360, flight: 0.50, spreadX: -0.28, riseY: 0.65, sway:  0.019, phase: 1.5, sizeFactor: 0.184, baseTilt:  15, spin: -11, depth:  1.8),
-        .init(id: 11, payload: .chip("LAA"),             spawn: 0.368, flight: 0.48, spreadX: -0.19, riseY: 0.64, sway: -0.020, phase: 2.6, sizeFactor: 0.145, baseTilt:  12, spin: -10, depth:  2.4),
-
-        // Wave 2 — Full dense centerpiece plume (t: 0.37..0.51)
-        .init(id: 12, payload: .staff(.researcher),      spawn: 0.376, flight: 0.51, spreadX:  0.22, riseY: 0.69, sway: -0.025, phase: 0.4, sizeFactor: 0.175, baseTilt: -17, spin:  15, depth:  1.1),
-        .init(id: 13, payload: .staff(.cro),             spawn: 0.386, flight: 0.49, spreadX: -0.06, riseY: 0.72, sway:  0.028, phase: 3.1, sizeFactor: 0.168, baseTilt:   9, spin: -14, depth: -0.7),
-        .init(id: 14, payload: .staff(.clo),             spawn: 0.394, flight: 0.50, spreadX:  0.36, riseY: 0.66, sway: -0.018, phase: 1.9, sizeFactor: 0.174, baseTilt: -13, spin:  11, depth:  0.6),
-        .init(id: 15, payload: .glassDrop,               spawn: 0.400, flight: 0.43, spreadX: -0.36, riseY: 0.74, sway:  0.022, phase: 4.7, sizeFactor: 0.095, baseTilt:   0, spin:   0, depth:  2.1),
-        .init(id: 16, payload: .staff(.cso),             spawn: 0.408, flight: 0.49, spreadX: -0.21, riseY: 0.68, sway:  0.021, phase: 2.2, sizeFactor: 0.178, baseTilt:  16, spin: -12, depth: -1.2),
-        .init(id: 17, payload: .staff(.monetUncensored), spawn: 0.418, flight: 0.51, spreadX:  0.12, riseY: 0.69, sway: -0.022, phase: 0.8, sizeFactor: 0.195, baseTilt:  -8, spin:  12, depth:  2.0),
-        .init(id: 18, payload: .chip("Work"),            spawn: 0.425, flight: 0.47, spreadX:  0.28, riseY: 0.65, sway:  0.015, phase: 3.8, sizeFactor: 0.155, baseTilt: -11, spin:  14, depth:  2.3),
-        .init(id: 19, payload: .staff(.monet),           spawn: 0.435, flight: 0.52, spreadX: -0.09, riseY: 0.67, sway:  0.020, phase: 1.3, sizeFactor: 0.225, baseTilt:   7, spin: -10, depth:  2.9),
-        .init(id: 20, payload: .glassDrop,               spawn: 0.442, flight: 0.44, spreadX:  0.04, riseY: 0.75, sway: -0.028, phase: 2.5, sizeFactor: 0.078, baseTilt:   0, spin:   0, depth: -0.5),
-        .init(id: 21, payload: .staff(.design),          spawn: 0.452, flight: 0.49, spreadX: -0.34, riseY: 0.68, sway:  0.024, phase: 4.3, sizeFactor: 0.180, baseTilt: -18, spin:  16, depth:  1.2),
-        .init(id: 22, payload: .staff(.argus),           spawn: 0.462, flight: 0.50, spreadX:  0.19, riseY: 0.70, sway: -0.021, phase: 0.7, sizeFactor: 0.188, baseTilt:  13, spin: -15, depth: -1.0),
-        .init(id: 23, payload: .staff(.cto),             spawn: 0.472, flight: 0.48, spreadX: -0.17, riseY: 0.67, sway: -0.017, phase: 2.8, sizeFactor: 0.182, baseTilt: -10, spin:  13, depth:  1.5),
-
-        // Wave 3 — Sustaining upper cascade & glass sparkle tail (t: 0.48..0.60)
-        .init(id: 24, payload: .chip("Voice"),           spawn: 0.482, flight: 0.46, spreadX: -0.26, riseY: 0.65, sway:  0.016, phase: 1.4, sizeFactor: 0.155, baseTilt:  10, spin: -12, depth:  2.1),
-        .init(id: 25, payload: .staff(.cmo),             spawn: 0.492, flight: 0.48, spreadX:  0.31, riseY: 0.68, sway: -0.022, phase: 3.5, sizeFactor: 0.175, baseTilt:  15, spin: -14, depth:  0.8),
-        .init(id: 26, payload: .glassDrop,               spawn: 0.498, flight: 0.43, spreadX: -0.03, riseY: 0.72, sway:  0.026, phase: 0.3, sizeFactor: 0.086, baseTilt:   0, spin:   0, depth:  2.4),
-        .init(id: 27, payload: .staff(.reviewer),        spawn: 0.508, flight: 0.47, spreadX:  0.09, riseY: 0.69, sway: -0.020, phase: 4.0, sizeFactor: 0.182, baseTilt: -14, spin:  12, depth: -0.8),
-        .init(id: 28, payload: .staff(.cfo),             spawn: 0.520, flight: 0.46, spreadX: -0.29, riseY: 0.67, sway:  0.020, phase: 1.8, sizeFactor: 0.168, baseTilt:  12, spin: -11, depth:  1.0),
-        .init(id: 29, payload: .staff(.researcher),      spawn: 0.532, flight: 0.45, spreadX:  0.24, riseY: 0.68, sway: -0.018, phase: 2.7, sizeFactor: 0.170, baseTilt: -15, spin:  14, depth: -0.6),
-        .init(id: 30, payload: .staff(.cpo),             spawn: 0.544, flight: 0.45, spreadX: -0.12, riseY: 0.67, sway:  0.022, phase: 0.5, sizeFactor: 0.172, baseTilt:   8, spin: -13, depth:  1.3),
-        .init(id: 31, payload: .glassDrop,               spawn: 0.554, flight: 0.42, spreadX:  0.17, riseY: 0.71, sway: -0.024, phase: 3.2, sizeFactor: 0.074, baseTilt:   0, spin:   0, depth:  1.9),
-        .init(id: 32, payload: .staff(.monet),           spawn: 0.566, flight: 0.43, spreadX:  0.01, riseY: 0.66, sway: -0.014, phase: 1.1, sizeFactor: 0.215, baseTilt:  -5, spin:   9, depth:  2.8),
-        .init(id: 33, payload: .staff(.clo),             spawn: 0.580, flight: 0.42, spreadX: -0.22, riseY: 0.65, sway:  0.018, phase: 4.5, sizeFactor: 0.165, baseTilt:  11, spin: -10, depth: -0.9),
-    ]
+        cast(.glassDrop,          0.253, 0.318, -0.28, 0.057, -3),
+        cast(.staff(.monet),      0.267, 0.411,  0.01, 0.275,  3),
+        cast(.staff(.cro),        0.280, 0.389,  0.29, 0.211, -1),
+        cast(.staff(.design),     0.294, 0.396, -0.29, 0.207, -1),
+        cast(.chip("Monet"),     0.307, 0.421,  0.17, 0.176,  4),
+        cast(.glassDrop,          0.316, 0.342, -0.14, 0.081,  2),
+        cast(.staff(.cto),        0.328, 0.398, -0.07, 0.184,  1),
+        cast(.staff(.argus),      0.337, 0.407,  0.37, 0.206, -2),
+        cast(.staff(.cmo),        0.349, 0.424, -0.34, 0.166, -2),
+        cast(.glassDrop,          0.359, 0.376,  0.07, 0.046,  1),
+        cast(.staff(.reviewer),   0.374, 0.403,  0.12, 0.240,  2),
+        cast(.chip("Chat"),      0.381, 0.406, -0.20, 0.166,  4),
+        cast(.glassDrop,          0.392, 0.342,  0.30, 0.096,  3),
+        cast(.staff(.cso),        0.406, 0.387, -0.03, 0.141, -2),
+        cast(.staff(.cpo),        0.414, 0.430, -0.35, 0.204,  1),
+        cast(.staff(.researcher), 0.426, 0.394,  0.33, 0.167, -1),
+        cast(.glassDrop,          0.435, 0.344, -0.15, 0.069,  3),
+        cast(.staff(.monetUncensored), 0.449, 0.421, 0.09, 0.230, 2),
+        cast(.staff(.clo),        0.462, 0.417, -0.15, 0.184, -2),
+        cast(.chip("Work"),      0.479, 0.392,  0.32, 0.179,  4),
+        cast(.glassDrop,          0.487, 0.365, -0.37, 0.107,  2),
+        cast(.staff(.cfo),        0.500, 0.417, -0.03, 0.180, -1),
+        cast(.glassDrop,          0.512, 0.359,  0.18, 0.052,  1),
+        cast(.staff(.cro),        0.524, 0.396, -0.31, 0.216,  1),
+        cast(.staff(.design),     0.535, 0.401,  0.27, 0.216,  2),
+        cast(.chip("LAA"),       0.548, 0.407, -0.12, 0.148,  4),
+        cast(.glassDrop,          0.561, 0.368,  0.36, 0.076,  1),
+        cast(.staff(.cto),        0.574, 0.389,  0.05, 0.192, -1),
+        cast(.staff(.argus),      0.586, 0.413, -0.28, 0.167, -2),
+        cast(.glassDrop,          0.599, 0.366, -0.02, 0.055,  3),
+        cast(.staff(.cmo),        0.610, 0.407,  0.34, 0.173, -1),
+        cast(.chip("Voice"),     0.622, 0.417,  0.18, 0.172,  4),
+        cast(.staff(.reviewer),   0.636, 0.412, -0.10, 0.202,  1),
+        cast(.glassDrop,          0.648, 0.340, -0.36, 0.087,  2),
+        cast(.staff(.researcher), 0.659, 0.399,  0.29, 0.139, -2),
+        cast(.staff(.cpo),        0.675, 0.379, -0.30, 0.165, -1),
+        cast(.glassDrop,          0.689, 0.352,  0.23, 0.067,  2),
+        cast(.staff(.monet),      0.700, 0.378,  0.01, 0.280,  3),
+        cast(.glassDrop,          0.726, 0.320, -0.16, 0.056, -1)
+    ].sorted { $0.depth < $1.depth }
 }
 
-/// A single, non-modal Liquid Glass + 3D staff fountain pass over the live iPhone shell.
-/// No movie players or network requests; skips automatically under Reduce Motion,
-/// VoiceOver, or when launched directly into a call or deep link.
+/// Only surfaces, not the animation, are rasterised. Their lifetime is a single
+/// presentation. No full-size avatar cache, video decoder, or per-frame masks.
+struct LAAStaffRiseArt: Sendable {
+    let portraits: [LAAStaff: CGImage]
+    let wordmark: CGImage
+    let clouds: CGImage?
+    let isDark: Bool
+
+    static func prepare(isDark: Bool, avatar: (LAAStaff) -> URL?) -> Self? {
+        var portraits: [LAAStaff: CGImage] = [:]
+        for staff in LAAStaff.allCases {
+            guard !Task.isCancelled else { return nil }
+            portraits[staff] = autoreleasepool { avatar(staff).flatMap(sticker) }
+        }
+        guard portraits[.monet] != nil, !Task.isCancelled,
+              let wordmark = chrome(isDark: isDark), !Task.isCancelled else { return nil }
+        return Self(portraits: portraits, wordmark: wordmark, clouds: isDark ? nil : cloudBank(), isDark: isDark)
+    }
+
+    private static func bitmap(_ width: Int, _ height: Int) -> CGContext? {
+        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    }
+
+    private static func sticker(_ url: URL) -> CGImage? {
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceShouldCacheImmediately: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 288]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let canvas = bitmap(288, 288) else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: 288, height: 288)
+        // Some stills contain a faint floor shadow. Exclude it before dilating
+        // or it turns into a conspicuous white shelf under the flying figure.
+        canvas.draw(image, in: rect)
+        guard let data = canvas.data else { return nil }
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        for i in stride(from: 0, to: canvas.bytesPerRow * canvas.height, by: 4) where pixels[i + 3] < 100 {
+            pixels[i] = 0; pixels[i + 1] = 0; pixels[i + 2] = 0; pixels[i + 3] = 0
+        }
+        guard let cutout = canvas.makeImage() else { return nil }
+        for i in 0..<16 {
+            let a = Double(i) * .pi / 8
+            canvas.draw(cutout, in: rect.offsetBy(dx: (6 * cos(a)).rounded(), dy: (6 * sin(a)).rounded()))
+        }
+        canvas.setBlendMode(.sourceIn)
+        canvas.setFillColor(gray: 1, alpha: 1)
+        canvas.fill(rect)
+        canvas.setBlendMode(.normal)
+        canvas.draw(cutout, in: rect)
+        return canvas.makeImage()
+    }
+
+    private typealias RGB = SIMD3<Double>
+    private static func rgb(_ hex: Int) -> RGB {
+        RGB(Double(hex >> 16), Double((hex >> 8) & 255), Double(hex & 255))
+    }
+    private static let ink = rgb(LAAColorValues.burstRimLightHex)
+    private static let ice = rgb(LAAColorValues.burstIceTintHex)
+    private static let pearl = rgb(LAAColorValues.burstCoreWhiteHex)
+
+    /// Two small, immutable sRGB plates. Premultiply the antialiased edges here
+    /// so the same artwork composites cleanly in both colour schemes.
+    private static func plate(width: Int, height: Int, pixel: (Int, Int) -> (RGB, Double)) -> CGImage? {
+        guard let canvas = bitmap(width, height), let data = canvas.data else { return nil }
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        for y in 0..<height {
+            if y.isMultiple(of: 32), Task.isCancelled { return nil }
+            for x in 0..<width {
+                let (color, alpha) = pixel(x, y)
+                let i = (y * width + x) * 4
+                let c = simd_clamp(color, RGB.zero, RGB(repeating: 255)) * alpha
+                bytes[i] = UInt8(c.x); bytes[i + 1] = UInt8(c.y); bytes[i + 2] = UInt8(c.z)
+                bytes[i + 3] = UInt8(alpha * 255)
+            }
+        }
+        return canvas.makeImage()
+    }
+
+    /// Rounded strokes fused at the joins. The XY components are the surface
+    /// slope; Z is the squared height above the lettering's equator.
+    private static func chrome(isDark: Bool) -> CGImage? {
+        typealias Point = SIMD2<Double>
+        func stroke(_ p: Point, _ start: Point, _ end: Point, _ r: Double) -> RGB {
+            let v = end - start
+            let d = p - start - v * LAAStaffRiseModel.clamp01(simd_dot(p - start, v) / simd_length_squared(v))
+            return RGB(d.x, d.y, r * r - simd_length_squared(d))
+        }
+        func fuse(_ a: RGB, _ b: RGB) -> RGB {
+            let t = LAAStaffRiseModel.clamp01(0.5 + (b.z - a.z) / 180)
+            var surface = a + (b - a) * t
+            surface.z += 90 * t * (1 - t)
+            return surface
+        }
+        return plate(width: 780, height: 306) { column, row in
+            let y = Double(row) / 3
+            let x = Double(column) / 3 + 0.70 * sin(0.074 * y + Double(column) * 0.016)
+            let surface: RGB
+            if x < 71 {
+                let p = Point(x, y)
+                surface = fuse(stroke(p, Point(17, 15), Point(18, 83), 13),
+                               stroke(p, Point(18, 83), Point(57, 83), 12.5))
+            } else {
+                let p = Point(x - (x < 163 ? 72 : 164), y)
+                let sides = fuse(stroke(p, Point(13, 83), Point(45, 16), 12.2),
+                                 stroke(p, Point(45, 16), Point(77, 83), 12.2))
+                surface = fuse(sides, stroke(p, Point(24, 64), Point(66, 63), 9))
+            }
+            guard surface.z > 0 else { return (.zero, 0) }
+            let n = simd_normalize(RGB(surface.x, surface.y, sqrt(surface.z)))
+            // Reflect a strip-lit studio and a cool horizon in the curved face.
+            let r = 2 * n.z * n - RGB(0, 0, 1)
+            let u = r.x - 0.32 * r.z + 0.08 * sin(0.13 * y)
+            let v = r.y + 0.22 * r.x + 0.13 * sin(0.075 * x + 0.061 * y)
+            func band(_ d: Double, _ w: Double) -> Double {
+                1 - LAAStaffRiseModel.smoothstep(0, w, abs(d))
+            }
+            let ceiling = band(v + 0.52, 0.49) * 0.85 + band(v + 0.06, 0.095) * 0.56
+            let floor = band(v - 0.62, 0.31) * 0.44 + band(v - 0.94, 0.085) * 0.65
+            let strip = band(u + 0.66, 0.25) + band(u - 0.58, 0.12) * 0.84
+            let tone = (isDark ? 0.02 : 0.39) + ceiling + floor + 0.70 * strip
+            let blue = ink + (ice - ink) * tone
+            let highlight = band(v + 0.41, 0.18) + band(u + 0.56, 0.058) + band(n.z - 0.22, 0.14)
+            let warmth = isDark ? RGB.zero : RGB(21, 7, -8) * (1 + r.y)
+            let color = blue + warmth + pearl * (0.50 * highlight - 0.29 * band(v - 0.20, 0.17))
+            return (color, min(1, surface.z / 7))
+        }
+    }
+
+    /// Backlit cumulus. A low-frequency bank sets the silhouette, finer octaves
+    /// break up its edges. Sample the relief towards the sun for self-shadow.
+    private static func cloudBank() -> CGImage? {
+        let w = 536, h = 310
+        var relief = [Double](repeating: 0, count: w * h)
+        var seed: UInt32 = 87
+        for pitch in [128, 64, 32, 16, 8, 4, 2] {
+            guard !Task.isCancelled else { return nil }
+            let stride = w / pitch + 2
+            let grid = (0..<(stride * (h / pitch + 2))).map { _ -> Double in
+                seed = seed &* 1664525 &+ 1013904223
+                return Double(seed) / Double(UInt32.max) - 0.5
+            }
+            let weight = pow(Double(pitch), 0.79)
+            for y in 0..<h {
+                let v = LAAStaffRiseModel.smoothstep(0, Double(pitch), Double(y % pitch))
+                for x in 0..<w {
+                    let i = y / pitch * stride + x / pitch
+                    let u = LAAStaffRiseModel.smoothstep(0, Double(pitch), Double(x % pitch))
+                    let a = grid[i] + (grid[i + 1] - grid[i]) * u
+                    let b = grid[i + stride] + (grid[i + stride + 1] - grid[i + stride]) * u
+                    relief[y * w + x] += (a + (b - a) * v) * weight
+                }
+            }
+        }
+        let shadow = ink * 0.29 + ice * 0.22 + pearl * 0.49
+        let sun = pearl - RGB(0, 7, 11)
+        return plate(width: w, height: h) { x, y in
+            let dx = Double(x), dy = Double(y)
+            let m = relief[y * w + x]
+            let slope = m - relief[max(0, y - 15) * w + min(w - 1, x + 9)]
+            let lobe = min(0.00155 * (dx - 118) * (dx - 118), 68 + 0.0025 * (dx - 588) * (dx - 588))
+            let density = dy - 38 - lobe + 1.27 * m
+            let edge = LAAStaffRiseModel.smoothstep(-3, 5, density)
+            let haze = LAAStaffRiseModel.smoothstep(30, 245, density)
+            let light = 0.38 + (0.012 * slope + 0.008 * m) * (1 - 0.76 * haze)
+            let rim = 0.48 * (1 - LAAStaffRiseModel.smoothstep(0, 76, density))
+            let color = shadow + (sun - shadow) * LAAStaffRiseModel.clamp01(light + rim - 0.18 * haze)
+            return (color, edge)
+        }
+    }
+}
+
+/// This is an overlay, never a launch gate. Consume a skipped first appearance
+/// too: clearing a deep link or turning VoiceOver off must not start it later.
 struct LAAStaffRise: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     let interrupted: Bool
-    @State private var portraits: [LAAStaff: UIImage] = [:]
-    @State private var start: Date?
-    @State private var finished = false
     @MainActor private static var presented = false
+    @State private var playback: (start: Date, art: LAAStaffRiseArt)?
 
-    private var enabled: Bool {
-        !finished && !interrupted && !reduceMotion && !UIAccessibility.isVoiceOverRunning
-            && UIDevice.current.userInterfaceIdiom == .phone && phase == .active
+    private enum Status { case waiting, skip, play }
+    private var status: Status {
+        if interrupted || reduceMotion || voiceOver || UIAccessibility.isVoiceOverRunning
+            || UIDevice.current.userInterfaceIdiom != .phone { return .skip }
+        return phase == .active ? .play : .waiting
     }
 
     var body: some View {
         ZStack {
-            if enabled, let start {
+            if status == .play, let playback {
                 TimelineView(.animation(minimumInterval: 1.0 / 60)) { clock in
-                    let t = LAAStaffRiseModel.clamp01(
-                        clock.date.timeIntervalSince(start) / LAAStaffRiseModel.duration
-                    )
-                    LAAStaffRiseCanvas(
-                        progress: t,
-                        portraits: portraits,
-                        isDark: colorScheme == .dark,
-                        reduceTransparency: reduceTransparency
-                    )
+                    let elapsed = clock.date.timeIntervalSince(playback.start)
+                    LAAStaffRiseCanvas(progress: LAAStaffRiseModel.clamp01(elapsed / LAAStaffRiseModel.duration),
+                                       art: playback.art, reduceTransparency: reduceTransparency)
                 }
             }
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .task(id: enabled) {
-            guard enabled, !Self.presented else { return }
+        .task(id: status) {
+            guard status != .waiting, !Self.presented else { return }
             Self.presented = true
+            guard status == .play else { return }
+            let dark = colorScheme == .dark
             let loader = Task.detached(priority: .userInitiated) {
-                var frames: [LAAStaff: UIImage] = [:]
-                for staff in LAAStaff.allCases {
-                    if Task.isCancelled { break }
-                    let image = LAAStaffBadgeImageCache.shared.image(for: "laa-" + staff.rawValue, staff: staff)
-                    frames[staff] = image?.preparingThumbnail(of: CGSize(width: 256, height: 256)) ?? image
-                }
-                return frames
+                let resolver = StaffAssetResolver.bundled
+                return LAAStaffRiseArt.prepare(isDark: dark) { resolver.resolve(profile: "laa-" + $0.rawValue).avatar }
             }
-            defer {
-                finished = true
-                start = nil
-                portraits.removeAll()
-            }
-            let frames = await withTaskCancellationHandler { await loader.value } onCancel: { loader.cancel() }
-            guard !Task.isCancelled, frames[.monet] != nil else { return }
-            portraits = frames
-            start = Date()
+            defer { playback = nil }
+            let art = await withTaskCancellationHandler { await loader.value } onCancel: { loader.cancel() }
+            guard !Task.isCancelled, let art else { return }
+            playback = (Date(), art)
             try? await Task.sleep(for: .seconds(LAAStaffRiseModel.duration))
         }
     }
 }
 
-/// Stateless frame renderer for `LAAStaffRise`, shared between live 60 fps launch
-/// playback and deterministic verification renders.
+/// The same stateless frame is used for live playback and the preview renderer.
 struct LAAStaffRiseCanvas: View {
     let progress: Double
-    let portraits: [LAAStaff: UIImage]
-    let isDark: Bool
+    let art: LAAStaffRiseArt
     let reduceTransparency: Bool
 
-    private var darkCanvas: Color { LAAColorValues.color(LAAColorValues.burstDiscHex) }
-    private var iceRim: Color { LAAColorValues.color(LAAColorValues.burstRimDarkHex) }
-    private var deepRim: Color { LAAColorValues.color(LAAColorValues.burstRimLightHex) }
-    private var coreHighlight: Color { LAAColorValues.color(LAAColorValues.burstCoreWhiteHex) }
-    private var iceTint: Color { LAAColorValues.color(LAAColorValues.burstIceTintHex) }
-    private var astraBlue: Color { LAAColorValues.modelAstra }
-    private var deepBlue: Color { LAAColorValues.deepSeekBrand }
+    private typealias Model = LAAStaffRiseModel
+    private var night: Bool { art.isDark }
+    private let ink = LAAColorValues.color(LAAColorValues.burstRimLightHex)
+    private let ice = LAAColorValues.color(LAAColorValues.burstIceTintHex)
+    private let pearl = LAAColorValues.color(LAAColorValues.burstCoreWhiteHex)
+    // laa-design:allow hard-colour Deep space behind the illuminated limbs of the globe.
+    private let space = Color.black
+    private let ocean = LAAColorValues.color(LAAColorValues.linkLight)
+    private let blue = LAAColorValues.deepSeekBrand
+    private let iris = LAAColorValues.modelAstra
+    private let aqua = LAAColorValues.color(LAAColorValues.linkDark)
 
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let dome = LAAStaffRiseModel.domeState(at: progress, size: size)
-            let title = LAAStaffRiseModel.titleState(at: progress)
-            let caption = LAAStaffRiseModel.captionState(at: progress)
-            let globeAlpha = LAAStaffRiseModel.globeOpacity(at: progress)
-            let backdropAlpha = LAAStaffRiseModel.backdropOpacity(at: progress)
-
+            let dome = Model.domeState(at: progress, size: size)
+            let title = Model.titleState(at: progress)
+            let caption = Model.smoothstep(0.29, 0.40, progress) * (1 - Model.smoothstep(0.80, 0.94, progress))
             ZStack {
-                atmosphericBackdrop(size: size)
-                    .opacity(backdropAlpha)
-
-                if globeAlpha > 0.005 {
-                    wireframeGlobe(size: size, shockwave: dome.shockwaveProgress)
-                        .opacity(globeAlpha)
-                }
-
-                if title.opacity > 0.005 {
-                    heroWordmark(size: size)
+                atmosphere(size: size).opacity(Model.backdropOpacity(at: progress))
+                if night { globe.opacity(1 - Model.smoothstep(0.80, 0.96, progress)) }
+                if title.opacity > 0 {
+                    wordmark(width: min(266, size.width * 0.60, size.height * 0.37))
                         .scaleEffect(title.scale)
                         .blur(radius: title.blur)
                         .opacity(title.opacity)
-                        .position(x: size.width * 0.50, y: size.height * 0.34)
+                        .position(x: size.width / 2, y: size.height * (0.425 - 0.044 * (1 - title.opacity)))
                 }
-
-                // Back-depth erupting stream (emerges behind the translucent central glass orb).
-                fountainLayer(size: size, foreground: false)
-
-                // Central rising Liquid Glass dome -> luminous focal orb.
-                if dome.overallOpacity > 0.005 {
-                    liquidGlassDome(dome: dome, size: size)
-                        .position(x: size.width * LAAStaffRiseModel.orbCenterX,
-                                  y: size.height * dome.centerYFraction)
+                fountain(front: false)
+                if dome.overallOpacity > 0 {
+                    lens(dome, viewport: size)
+                        .position(x: size.width * Model.orbCenterX, y: size.height * dome.centerYFraction)
                         .opacity(dome.overallOpacity)
                 }
-
-                // Front-depth hero 3D staff mascots, droplets & chips bursting ahead of the orb.
-                fountainLayer(size: size, foreground: true)
-
-                if caption.opacity > 0.005 {
-                    editorialCaption
-                        .blur(radius: caption.blur)
-                        .opacity(caption.opacity)
-                        .offset(y: caption.offsetY)
-                        .position(x: size.width * 0.50, y: size.height * 0.68)
+                fountain(front: true)
+                if caption > 0 {
+                    VStack(spacing: LAASpace.s4) {
+                        Text(verbatim: "Hortensia").font(.system(size: 28, weight: .semibold))
+                        Text(verbatim: "LaaFloralia · AI Team").font(.system(size: 14, weight: .medium)).opacity(0.78)
+                    }
+                    .foregroundStyle(night ? pearl : ink)
+                    .opacity(caption)
+                    .position(x: size.width / 2, y: size.height * 0.703 + 14 * (1 - caption))
                 }
             }
             .frame(width: size.width, height: size.height)
+            .clipped()
         }
     }
 
-    @ViewBuilder
-    private func atmosphericBackdrop(size: CGSize) -> some View {
-        ZStack {
-            if isDark {
-                darkCanvas
-                // laa-design:allow gradient Owner-specified launch spectacle atmospheric glow matching ref video.
-                RadialGradient(
-                    colors: [
-                        astraBlue.opacity(0.16),
-                        LAAColor.link.opacity(0.08),
-                        darkCanvas.opacity(0)
-                    ],
-                    center: UnitPoint(x: 0.5, y: 0.49),
-                    startRadius: 12,
-                    endRadius: size.width * 0.85
-                )
-                starfieldCanvas
+    private func atmosphere(size: CGSize) -> some View {
+        ZStack(alignment: .bottom) {
+            if night {
+                space
+                // laa-design:allow gradient The horizon light follows the rising lens.
+                RadialGradient(colors: [ink.opacity(0.71), ink.opacity(0.33), space.opacity(0)],
+                               center: UnitPoint(x: 0.50, y: 1 - 0.54 * Model.smoothstep(0, 0.34, progress)),
+                               startRadius: 0, endRadius: size.width * 0.82)
+                stars
             } else {
-                LAAColor.background
-                // laa-design:allow gradient Owner-specified airy sky-paper launch backdrop matching ref light variant.
-                LinearGradient(
-                    colors: [
-                        LAAColor.link.opacity(0.24),
-                        iceTint.opacity(0.36),
-                        LAAColor.background.opacity(0.96)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                lightCloudMistCanvas
+                ice
+                // laa-design:allow gradient Atmospheric scattering in the daylight sky.
+                LinearGradient(colors: [ocean.opacity(0.40), ocean.opacity(0.21), ice.opacity(0)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                // laa-design:allow gradient Cool zenith, warmer light at cloud level.
+                LinearGradient(colors: [ink.opacity(0.31), iris.opacity(0.17), LAAColorValues.soapGlow.opacity(0.80)],
+                               startPoint: .top, endPoint: .bottom)
+                if let clouds = art.clouds {
+                    Image(decorative: clouds, scale: 1).resizable()
+                        .frame(width: size.width * 1.1, height: size.height * 0.315)
+                        .offset(x: -size.width * 0.045 * progress, y: 15 * (1 - progress))
+                }
             }
         }
+        .frame(width: size.width, height: size.height)
     }
 
-    private var starfieldCanvas: some View {
+    private var stars: some View {
         Canvas { context, size in
-            for i in 0..<44 {
-                let fx = Double((i * 73 + 19) % 100) / 100.0
-                let fy = Double((i * 41 + 7) % 100) / 100.0
-                let radius = (i % 4 == 0) ? 1.35 : 0.85
-                let twinkle = 0.25 + 0.55 * abs(sin(progress * .pi * 3.0 + Double(i) * 0.7))
-                let rect = CGRect(
-                    x: fx * size.width - radius,
-                    y: fy * size.height - radius,
-                    width: radius * 2,
-                    height: radius * 2
-                )
-                context.fill(Path(ellipseIn: rect), with: .color(iceRim.opacity(twinkle * 0.55)))
+            for i in 0..<156 {
+                let x = Double((i * 73 + i * i * 13 + 11) % 503) / 503 * size.width
+                let y = Double((i * 43 + i * i * 29 + 53) % 541) / 541 * size.height
+                let point = CGPoint(x: x, y: y - progress * Double(4 + i % 14))
+                let bright = i.isMultiple(of: 13)
+                let alpha = (bright ? 0.8 : 0.47) + 0.18 * sin(9 * progress + Double(i))
+                if bright { glow(&context, at: point, radius: 4, color: ice.opacity(0.28 * alpha)) }
+                let radius = bright ? 0.87 : 0.34 + Double(i % 4) * 0.10
+                context.fill(circle(point, radius), with: .color(pearl.opacity(alpha)))
             }
         }
     }
 
-    private var lightCloudMistCanvas: some View {
-        Canvas { context, size in
-            let puffs: [(Double, Double, Double, Double, Double)] = [
-                (0.14, 0.90, 0.74, 0.26, 0.58),
-                (0.54, 0.88, 0.84, 0.28, 0.66),
-                (0.88, 0.92, 0.70, 0.24, 0.55),
-                (0.32, 0.96, 0.92, 0.26, 0.76),
-                (0.72, 0.98, 0.88, 0.25, 0.74),
-            ]
-            for (cx, cy, rw, rh, alpha) in puffs {
-                let drift = sin(progress * .pi) * 10
-                let rect = CGRect(
-                    x: (cx - rw * 0.5) * size.width + drift,
-                    y: (cy - rh * 0.5) * size.height,
-                    width: rw * size.width,
-                    height: rh * size.height
-                )
-                context.fill(Path(ellipseIn: rect), with: .color(coreHighlight.opacity(alpha)))
-            }
-        }
-        .blur(radius: 24)
-    }
-
-    private func wireframeGlobe(size: CGSize, shockwave: Double) -> some View {
-        Canvas { context, canvasSize in
-            let center = CGPoint(x: canvasSize.width * LAAStaffRiseModel.orbCenterX,
-                                 y: canvasSize.height * LAAStaffRiseModel.orbCenterY)
-            let radius = min(canvasSize.width * 0.38, canvasSize.height * 0.20)
-            let strokeBase = isDark ? iceRim : deepRim
-            let lineAlpha = isDark ? 0.17 : 0.075
-            let spin = progress * 1.15
-
-            // Outer sphere rim
-            let outerRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-            context.stroke(Path(ellipseIn: outerRect), with: .color(strokeBase.opacity(lineAlpha * 1.15)), lineWidth: 0.75)
-
-            // Rotating longitude meridians
-            for i in 0..<5 {
-                let angle = spin + Double(i) * (.pi / 5.0)
-                let rx = max(6, abs(cos(angle)) * radius)
-                let rect = CGRect(x: center.x - rx, y: center.y - radius, width: rx * 2, height: radius * 2)
-                context.stroke(Path(ellipseIn: rect), with: .color(strokeBase.opacity(lineAlpha * 0.85)), lineWidth: 0.65)
-            }
-
-            // Latitude parallels
-            for fraction in [-0.52, -0.18, 0.18, 0.52] {
-                let y = center.y + radius * fraction
-                let halfW = radius * sqrt(max(0.01, 1 - fraction * fraction))
-                let halfH = halfW * 0.24
-                let rect = CGRect(x: center.x - halfW, y: y - halfH, width: halfW * 2, height: halfH * 2)
-                context.stroke(Path(ellipseIn: rect), with: .color(strokeBase.opacity(lineAlpha * 0.9)), lineWidth: 0.65)
-            }
-
-            // Activation shockwave sweep right as the orb ignites the fountain
-            if shockwave > 0.01 && shockwave < 0.99 {
-                let waveR = (LAAStaffRiseModel.orbRestDiameter * 0.5) + (radius * 1.18) * shockwave
-                let waveAlpha = (1 - shockwave) * (isDark ? 0.62 : 0.48)
-                let waveRect = CGRect(x: center.x - waveR, y: center.y - waveR, width: waveR * 2, height: waveR * 2)
-                context.stroke(
-                    Path(ellipseIn: waveRect),
-                    with: .color((isDark ? iceTint : LAAColor.link).opacity(waveAlpha)),
-                    lineWidth: 2.0 * (1 - shockwave * 0.6)
-                )
-            }
-        }
-    }
-
-    private func heroWordmark(size: CGSize) -> some View {
-        let baseSize = min(72, max(54, size.width * 0.162))
-        return VStack(spacing: LAASpace.s4) {
-            ZStack {
-                // Sculptural liquid-chrome offset rim matching ref UN REEL / AS TRA lettering
-                Text(verbatim: "LAA")
-                    .font(.system(size: baseSize, weight: .black, design: .rounded))
-                    .tracking(baseSize * 0.09)
-                    .foregroundStyle(isDark ? astraBlue.opacity(0.45) : deepRim.opacity(0.26))
-                    .offset(x: 0, y: 2.5)
-                Text(verbatim: "LAA")
-                    .font(.system(size: baseSize, weight: .black, design: .rounded))
-                    .tracking(baseSize * 0.09)
-                    .foregroundStyle(
-                        // laa-design:allow gradient Owner-specified metallic liquid-glass wordmark matching ref video.
-                        LinearGradient(
-                            colors: isDark
-                                ? [coreHighlight, iceRim, astraBlue.opacity(0.88), coreHighlight.opacity(0.92)]
-                                : [coreHighlight, iceTint, deepRim.opacity(0.72), coreHighlight],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    // laa-design:allow shadow Owner-specified specular elevation on launch wordmark.
-                    .shadow(color: (isDark ? astraBlue : deepRim).opacity(0.32), radius: 10, x: 0, y: 4)
-            }
+    private func wordmark(width: Double) -> some View {
+        VStack(spacing: LAASpace.s12) {
+            Image(decorative: art.wordmark, scale: 3).resizable().scaledToFit()
+                .frame(width: width)
+                // laa-design:allow shadow Narrow contact shadow behind the floating metal lettering.
+                .shadow(color: space.opacity(0.28), radius: 3, y: 3)
             Text(verbatim: "HORTENSIA")
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .tracking(3.8)
-                .foregroundStyle(isDark ? iceRim.opacity(0.76) : deepRim.opacity(0.70))
+                .font(.system(size: 13, weight: .semibold)).tracking(4)
+                .foregroundStyle(night ? ice : ink)
         }
     }
 
-    @ViewBuilder
-    private func liquidGlassDome(dome: LAAStaffRiseModel.DomeState, size: CGSize) -> some View {
-        let d = dome.diameter
-        let chromatic = dome.chromaticIntensity
+    private func circle(_ center: CGPoint, _ r: Double) -> Path {
+        Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+    }
 
-        ZStack {
-            // Core Liquid Glass sphere body
+    private func glow(_ context: inout GraphicsContext, at point: CGPoint, radius: Double, color: Color) {
+        // laa-design:allow gradient Soft falloff of a point light in the launch illustration.
+        let light = GraphicsContext.Shading.radialGradient(Gradient(colors: [color, color.opacity(0)]),
+                                                           center: point, startRadius: 0, endRadius: radius)
+        context.fill(circle(point, radius), with: light)
+    }
+
+    /// A pitched, rolling sphere. The two projected semicircles have different
+    /// weights so that the far side recedes as the meridians cross the poles.
+    private var globe: some View {
+        Canvas { context, size in
+            let radius = min(size.width * 0.412, size.height * 0.193)
+            let focus = Model.smoothstep(0.155, 0.32, progress)
+            context.translateBy(x: size.width * Model.orbCenterX, y: size.height * Model.orbCenterY)
+            context.rotate(by: .degrees(24 - progress * 37))
+            context.opacity = 0.14 + 0.86 * focus
+            let pitch = 0.45 + 0.14 * sin(progress * 4)
+            let c = cos(pitch), s = sin(pitch)
+            // A 3D circle on axes u,v projects to an affine ellipse. Start the
+            // arc where its depth changes sign, without sampling a polyline.
+            func ring(_ u: SIMD3<Double>, _ v: SIMD3<Double>, offset: SIMD3<Double> = .zero) {
+                let transform = CGAffineTransform(a: u.x * radius, b: u.y * radius, c: v.x * radius,
+                                                  d: v.y * radius, tx: offset.x * radius, ty: offset.y * radius)
+                let zero = atan2(-u.z, v.z)
+                let shift = asin(Model.clamp01(abs(offset.z) / max(0.001, hypot(u.z, v.z)))) * (offset.z < 0 ? -1 : 1)
+                let split = zero + .pi + shift
+                for near in [false, true] {
+                    var path = Path()
+                    path.addArc(center: .zero, radius: 1, startAngle: .radians(near ? zero - shift : split),
+                                endAngle: .radians(near ? split : zero + 2 * .pi - shift), clockwise: false)
+                    context.stroke(path.applying(transform), with: .color(ice.opacity(near ? 0.34 : 0.115)), lineWidth: 0.60)
+                }
+            }
+            for i in 0..<6 {
+                let a = Double(i) * .pi / 6 + progress * 1.24
+                ring(SIMD3(cos(a), -s * sin(a), c * sin(a)), SIMD3(0, c, s))
+            }
+            for i in -2...2 {
+                let y = Double(i) * 0.38, r = sqrt(1 - y * y)
+                ring(SIMD3(r, 0, 0), SIMD3(0, -r * s, r * c), offset: SIMD3(0, y * c, y * s))
+            }
+            context.stroke(circle(.zero, radius), with: .color(ice.opacity(0.28)), lineWidth: 0.65)
+            context.rotate(by: .degrees(-31))
+            let orbit = CGRect(x: -1.10 * radius, y: -0.49 * radius, width: 2.2 * radius, height: 0.98 * radius)
+            let path = Path(ellipseIn: orbit)
+            context.stroke(path, with: .color(aqua.opacity(0.38)), lineWidth: 0.75)
+            let phase = progress * 7.8 - 4.8
+            let beacon = CGPoint(x: 1.10 * radius * cos(phase), y: 0.49 * radius * sin(phase))
+            for width in [8.0, 4.0, 1.5] {
+                // laa-design:allow gradient Moving caustic on the orbital filament.
+                let trail = GraphicsContext.Shading.radialGradient(Gradient(colors: [aqua.opacity(0.78 / width), aqua.opacity(0)]),
+                                                                    center: beacon, startRadius: 0, endRadius: radius * 1.2)
+                context.stroke(path, with: trail, lineWidth: width)
+            }
+            glow(&context, at: beacon, radius: 13, color: aqua.opacity(0.7))
+            context.fill(circle(beacon, 1.7), with: .color(pearl))
+        }
+    }
+
+    private func lens(_ dome: Model.DomeState, viewport: CGSize) -> some View {
+        let d = dome.diameter
+        return ZStack {
             if #available(iOS 26.0, *), !reduceTransparency {
-                Circle()
-                    .fill(isDark ? darkCanvas.opacity(0.22) : coreHighlight.opacity(0.24))
+                Circle().fill((night ? ink : ice).opacity(0.10))
                     .glassEffect(.regular, in: Circle())
             } else {
-                Circle()
-                    .fill(
-                        // laa-design:allow gradient Owner-specified translucent glass sphere fallback for pre-iOS 26 / Reduce Transparency.
-                        RadialGradient(
-                            colors: isDark
-                                ? [astraBlue.opacity(0.28), darkCanvas.opacity(0.82)]
-                                : [coreHighlight.opacity(0.88), iceTint.opacity(0.45)],
-                            center: .top,
-                            startRadius: 4,
-                            endRadius: d * 0.55
-                        )
-                    )
+                Circle().fill((night ? ink : ice).opacity(reduceTransparency ? 1 : 0.40))
             }
-
-            // Internal depth sheen (refractive dome volume)
-            Circle()
-                .fill(
-                    // laa-design:allow gradient Owner-specified Liquid Glass refractive dome shading matching ref video.
-                    RadialGradient(
-                        colors: isDark
-                            ? [coreHighlight.opacity(0.22), astraBlue.opacity(0.14), darkCanvas.opacity(0.35)]
-                            : [coreHighlight.opacity(0.42), iceTint.opacity(0.18), LAAColor.link.opacity(0.08)],
-                        center: UnitPoint(x: 0.5, y: 0.24),
-                        startRadius: d * 0.04,
-                        endRadius: d * 0.52
-                    )
-                )
-
-            // Vivid chromatic refraction ring near the dome crown during bottom-to-center sweep
-            if chromatic > 0.01 {
-                Circle()
-                    .strokeBorder(
-                        // laa-design:allow gradient Owner-specified chromatic caustic ring on rising glass dome matching ref video.
-                        AngularGradient(
-                            colors: [
-                                deepBlue.opacity(0.92),
-                                astraBlue.opacity(0.92),
-                                iceTint.opacity(0.95),
-                                LAAColor.link.opacity(0.85),
-                                deepBlue.opacity(0.92),
-                            ],
-                            center: .center
-                        ),
-                        lineWidth: max(2.5, d * 0.042)
-                    )
-                    .frame(width: d * 0.42, height: d * 0.34)
-                    .offset(y: -d * 0.22)
-                    .blur(radius: max(1.5, d * 0.016))
-                    .opacity(chromatic * (isDark ? 0.78 : 0.90))
-
-                Circle()
-                    .fill(coreHighlight.opacity(chromatic * (isDark ? 0.24 : 0.56)))
-                    .frame(width: d * 0.28, height: d * 0.22)
-                    .offset(y: -d * 0.22)
-                    .blur(radius: max(2.5, d * 0.02))
+            Canvas { context, size in
+                // Unit local coordinates keep the same lens from horizon to orb.
+                context.scaleBy(x: size.width, y: size.height)
+                context.translateBy(x: 0.5, y: 0.5)
+                if !reduceTransparency {
+                    refraction(in: &context, dome: dome, viewport: viewport)
+                }
+                glass(&context, dispersion: dome.chromaticIntensity, droplet: false)
             }
-
-            // Specular upper glass rim highlight
-            Circle()
-                .strokeBorder(
-                    // laa-design:allow gradient Owner-specified Liquid Glass edge specular rim highlight.
-                    LinearGradient(
-                        colors: [
-                            coreHighlight.opacity(isDark ? 0.88 : 0.96),
-                            iceRim.opacity(isDark ? 0.54 : 0.68),
-                            (isDark ? astraBlue : LAAColor.link).opacity(0.24),
-                            coreHighlight.opacity(isDark ? 0.36 : 0.56),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: max(1.25, min(3.0, d * 0.018))
-                )
-
-            // Curved optical specular crescent along the upper dome/orb arc
-            Circle()
-                .trim(from: 0.63, to: 0.87)
-                .stroke(
-                    coreHighlight.opacity(isDark ? 0.52 : 0.78),
-                    style: StrokeStyle(lineWidth: max(1.5, min(4.0, d * 0.022)), lineCap: .round)
-                )
-                .padding(max(2.5, d * 0.045))
-                .blur(radius: max(0.8, d * 0.008))
-
-            // Centered '+' emitter focal glyph matching both light and dark ref phones
-            if dome.plusOpacity > 0.01 {
-                Image(systemName: "plus")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(isDark ? coreHighlight.opacity(0.92) : deepRim.opacity(0.86))
-                    .opacity(dome.plusOpacity)
-            }
+            Image(systemName: "plus").font(.system(size: 20, weight: .medium))
+                .foregroundStyle(night ? pearl : ink)
+                .opacity(dome.plusOpacity)
         }
         .frame(width: d, height: d)
-        .scaleEffect(dome.orbPulseScale)
-        // laa-design:allow shadow Owner-specified luminous Liquid Glass orb halo.
-        .shadow(color: (isDark ? astraBlue : deepRim).opacity(isDark ? 0.32 : 0.16), radius: 18, x: 0, y: 6)
+        // laa-design:allow shadow Light scattering just outside the spherical lens.
+        .shadow(color: (night ? iris : ink).opacity(0.28), radius: d * 0.043, y: night ? 0 : d * 0.043)
     }
 
-    private func fountainLayer(size: CGSize, foreground: Bool) -> some View {
-        let baseUnit = min(size.width, size.height * 0.54)
-        let filtered = LAAStaffRiseModel.items
-            .filter { foreground ? $0.depth >= 0 : $0.depth < 0 }
-            .sorted { $0.depth < $1.depth }
-        return ZStack {
-            ForEach(filtered) { item in
-                let state = LAAStaffRiseModel.particleState(for: item, at: progress)
-                if state.visible {
-                    let side = baseUnit * item.sizeFactor
-                    particleView(item.payload, side: side)
-                        .rotationEffect(.degrees(state.rotationDegrees))
-                        .scaleEffect(state.scale)
-                        .opacity(state.opacity)
-                        .position(x: state.xFraction * size.width, y: state.yFraction * size.height)
+    /// Bend the actual cloud bank and the emerging stills into the aperture.
+    /// This also works in static renders where the OS cannot sample a backdrop.
+    private func refraction(in context: inout GraphicsContext, dome: Model.DomeState, viewport: CGSize) {
+        var lens = context
+        lens.clip(to: circle(.zero, 0.49))
+        let d = dome.diameter
+        if let clouds = art.clouds, progress < 0.24 {
+            let width = viewport.width * 1.46 / d
+            let y = (0.685 - dome.centerYFraction) * viewport.height / d
+            lens.opacity = 0.65 * (1 - Model.smoothstep(0.14, 0.24, progress))
+            lens.draw(Image(decorative: clouds, scale: 1),
+                      in: CGRect(x: -width * 0.49, y: y - 0.06, width: width, height: viewport.height * 0.41 / d))
+        }
+        for item in Model.items where progress > item.spawn && progress < item.spawn + 0.066 {
+            guard case .staff(let staff) = item.payload, let portrait = art.portraits[staff] else { continue }
+            let age = (progress - item.spawn) / 0.066
+            let direction = item.spreadX < 0 ? -1.0 : 1.0
+            var image = lens
+            image.opacity = 0.70 * sin(.pi * age)
+            image.translateBy(x: direction * (0.36 - 0.14 * age), y: 0.20 - 0.83 * age)
+            image.rotate(by: .degrees(direction * (29 - age * 64)))
+            image.draw(Image(decorative: portrait, scale: 1), in: CGRect(x: -0.23, y: -0.40, width: 0.46, height: 0.8))
+        }
+    }
+
+    /// A single optical skin shared by the live glass, its opaque fallback, and
+    /// the tiny drops. The highlights are surface reflections, not extra blurs.
+    private func glass(_ context: inout GraphicsContext, dispersion: Double, droplet: Bool) {
+        let sphere = circle(.zero, 0.50)
+        context.clip(to: sphere)
+        let base = night ? ink : ice
+        let thickness = droplet ? 0.12 : 0.055
+        // laa-design:allow gradient Fresnel falloff, internal shadow and bright grazing rim.
+        let depth = Gradient(stops: [
+            .init(color: base.opacity(night ? 0.42 : 0.21), location: 0),
+            .init(color: (night ? iris : pearl).opacity(0.10), location: 0.59),
+            .init(color: ink.opacity(0.13), location: 0.82),
+            .init(color: pearl.opacity(0.21), location: 1 - thickness),
+            .init(color: ice.opacity(0.33), location: 0.978),
+            .init(color: ice.opacity(0.63), location: 0.994),
+            .init(color: ink.opacity(0.86), location: 1)
+        ])
+        // laa-design:allow gradient Depth is measured from the optical centre of the sphere.
+        context.fill(sphere, with: .radialGradient(depth, center: .zero, startRadius: 0, endRadius: 0.50))
+        // laa-design:allow gradient Broad window reflection at the crown, thin caustic at the foot.
+        let rim = GraphicsContext.Shading.linearGradient(Gradient(colors: [pearl.opacity(0.9), ice.opacity(0.04),
+                                                                           blue.opacity(0.09), pearl.opacity(0.60)]),
+                                                        startPoint: CGPoint(x: -0.12, y: -0.47), endPoint: CGPoint(x: 0.08, y: 0.48))
+        context.stroke(circle(.zero, 0.498), with: rim, lineWidth: droplet ? 0.045 : 0.006)
+        if dispersion > 0 {
+            var caustic = context
+            caustic.opacity *= (night ? 0.87 : 0.65) * dispersion
+            caustic.translateBy(x: 0.12 * sin(progress * 21 - 2.9), y: -0.397 + 0.050 * dispersion)
+            caustic.rotate(by: .degrees(9 - progress * 60))
+            caustic.scaleBy(x: 0.333, y: 0.226)
+            // laa-design:allow gradient A compressed spectral reflection sweeps through the crown.
+            let rainbow = Gradient(stops: [
+                .init(color: ink.opacity(0.20), location: 0), .init(color: ink.opacity(0.37), location: 0.31),
+                .init(color: aqua.opacity(0.51), location: 0.54), .init(color: blue.opacity(0.82), location: 0.71),
+                .init(color: iris.opacity(0.53), location: 0.81), .init(color: ink.opacity(0.10), location: 0.90),
+                .init(color: LAAColorValues.soapGlow.opacity(0.38), location: 0.97), .init(color: ice.opacity(0), location: 1)
+            ])
+            // laa-design:allow gradient Elliptical refraction follows the curvature of the moving lens.
+            caustic.fill(circle(.zero, 1), with: .radialGradient(rainbow, center: .zero, startRadius: 0, endRadius: 1))
+        }
+        let glint = droplet ? 0.0 : sin(progress * 16) * 0.08
+        glow(&context, at: CGPoint(x: glint - 0.08, y: -0.50), radius: 0.33, color: pearl.opacity(0.34))
+        // Offset the centre of a tight band so it grazes the upper rim and
+        // feathers to nothing on the sides, without a stack of blurred strokes.
+        // laa-design:allow gradient Crown reflection with a narrow white core.
+        let crown = Gradient(stops: [
+            .init(color: pearl.opacity(0), location: 0), .init(color: pearl.opacity(0.15), location: 0.27),
+            .init(color: pearl.opacity(0.59), location: 0.55), .init(color: pearl.opacity(0.22), location: 0.79),
+            .init(color: pearl.opacity(0), location: 1)
+        ])
+        // laa-design:allow gradient The reflected light tracks the tilt of the lens.
+        context.fill(sphere, with: .radialGradient(crown, center: CGPoint(x: glint * 0.4 + 0.04, y: 0.14),
+                                                   startRadius: 0.56, endRadius: 0.655))
+        var reflection = context
+        reflection.rotate(by: .degrees(-28 + glint * 210))
+        reflection.translateBy(x: 0.382, y: 0)
+        reflection.scaleBy(x: 0.060, y: 0.217)
+        let sweep = 0.51 + 0.34 * sin(progress * 25)
+        reflection.opacity *= droplet ? 0.87 : sweep * Model.smoothstep(0.228, 0.32, progress)
+        for (x, color) in [(-0.40, blue), (-0.23, aqua), (0.20, LAAColorValues.soapGlow), (0, pearl)] {
+            reflection.fill(circle(CGPoint(x: x, y: 0), 0.91), with: .color(color))
+        }
+        if droplet {
+            context.fill(circle(CGPoint(x: -0.216, y: -0.253), 0.072), with: .color(pearl))
+        } else if progress > 0.27 {
+            let foot = CGPoint(x: -0.27 + glint, y: 0.342)
+            glow(&context, at: foot, radius: 0.12, color: aqua.opacity(sweep * 0.48))
+            context.fill(circle(foot, 0.024), with: .color(pearl.opacity(sweep)))
+        }
+    }
+
+    private func fountain(front: Bool) -> some View {
+        Canvas { context, size in
+            let unit = min(size.width, size.height * 0.54)
+            for item in Model.items where (item.depth > 0) == front {
+                let state = Model.particleState(for: item, at: progress)
+                guard state.visible else { continue }
+                let side = unit * item.sizeFactor * state.scale
+                var layer = context
+                layer.translateBy(x: size.width * state.xFraction, y: size.height * state.yFraction)
+                layer.rotate(by: .degrees(state.rotationDegrees))
+                // The magnified image lives in the lens; the real object only
+                // clears its lip once it's far enough out not to cover the +.
+                let emergence = Model.smoothstep(0.004, 0.053, Model.orbCenterY - state.yFraction)
+                layer.opacity = state.opacity * emergence
+                switch item.payload {
+                case .staff(let staff):
+                    guard let portrait = art.portraits[staff] else { continue }
+                    let bounds = CGRect(x: -side / 2, y: -side / 2, width: side, height: side)
+                    layer.draw(Image(decorative: portrait, scale: 1), in: bounds)
+                case .chip(let label):
+                    badge(label, in: &layer, side: side)
+                case .glassDrop:
+                    layer.scaleBy(x: side, y: side)
+                    glass(&layer, dispersion: 0, droplet: true)
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func particleView(_ payload: LAAStaffRiseModel.Payload, side: CGFloat) -> some View {
-        switch payload {
-        case .staff(let staff):
-            if let image = portraits[staff] {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: side, height: side)
-                    // laa-design:allow shadow Owner-specified 3D sticker depth lift on launch fountain mascots.
-                    .shadow(color: (isDark ? coreHighlight : deepRim).opacity(isDark ? 0.18 : 0.20), radius: 6, x: 0, y: 3)
-            }
-        case .glassDrop:
-            glassDroplet(diameter: side)
-        case .chip(let label):
-            stickerChip(label: label, width: side)
-        }
-    }
-
-    @ViewBuilder
-    private func glassDroplet(diameter: CGFloat) -> some View {
-        ZStack {
-            if #available(iOS 26.0, *), !reduceTransparency {
-                Circle()
-                    .fill((isDark ? astraBlue : coreHighlight).opacity(0.20))
-                    .glassEffect(.regular, in: Circle())
-            } else {
-                Circle()
-                    .fill(
-                        // laa-design:allow gradient Owner-specified Liquid Glass droplet fallback shading.
-                        RadialGradient(
-                            colors: [coreHighlight.opacity(0.75), iceTint.opacity(0.32), LAAColor.link.opacity(0.18)],
-                            center: UnitPoint(x: 0.35, y: 0.28),
-                            startRadius: 1,
-                            endRadius: diameter * 0.55
-                        )
-                    )
-            }
-            Circle()
-                .strokeBorder(coreHighlight.opacity(isDark ? 0.65 : 0.85), lineWidth: 1)
-            Circle()
-                .fill(coreHighlight.opacity(0.85))
-                .frame(width: diameter * 0.26, height: diameter * 0.26)
-                .offset(x: -diameter * 0.18, y: -diameter * 0.18)
-                .blur(radius: 1)
-        }
-        .frame(width: diameter, height: diameter)
-    }
-
-    private func stickerChip(label: String, width: CGFloat) -> some View {
-        // laa-design:allow pill Owner-specified die-cut floating badge chip matching ref video stickers.
-        Text(verbatim: label)
-            .font(.system(size: 13, weight: .bold, design: .rounded))
-            .foregroundStyle(isDark ? deepRim : deepRim)
-            .padding(.horizontal, LAASpace.s12)
-            .padding(.vertical, LAASpace.s4)
-            .background(
-                // laa-design:allow pill Die-cut sticker pill matching ref video badges.
-                Capsule()
-                    .fill(coreHighlight.opacity(0.95))
-                    .overlay(
-                        // laa-design:allow pill Crisp hairline border on floating sticker chip.
-                        Capsule().strokeBorder(isDark ? iceRim : deepRim.opacity(0.24), lineWidth: 1.5)
-                    )
-            )
-            // laa-design:allow shadow Owner-specified 3D die-cut sticker elevation on launch fountain badges.
-            .shadow(color: deepRim.opacity(0.22), radius: 4, x: 0, y: 2)
-            .fixedSize()
-    }
-
-    private var editorialCaption: some View {
-        VStack(spacing: LAASpace.s4) {
-            Text(verbatim: "Hortensia")
-                .font(.system(size: 19, weight: .semibold, design: .rounded))
-                .foregroundStyle(isDark ? coreHighlight : deepRim)
-            Text(verbatim: "LaaFloralia · AI Team")
-                .font(.system(size: 14, weight: .medium, design: .rounded))
-                .foregroundStyle(isDark ? iceRim.opacity(0.72) : deepRim.opacity(0.66))
-        }
-        .multilineTextAlignment(.center)
+    private func badge(_ label: String, in context: inout GraphicsContext, side: Double) {
+        // A rounded speech die with a cut-in tail and an unbroken white keyline.
+        context.scaleBy(x: side / 80, y: side / 80)
+        var bubble = Path()
+        bubble.move(to: CGPoint(x: -20, y: 18))
+        bubble.addLine(to: CGPoint(x: -25, y: 27))
+        bubble.addLine(to: CGPoint(x: -11, y: 18))
+        bubble.addLine(to: CGPoint(x: 20, y: 18))
+        bubble.addCurve(to: CGPoint(x: 20, y: -18), control1: CGPoint(x: 46, y: 18), control2: CGPoint(x: 46, y: -18))
+        bubble.addLine(to: CGPoint(x: -20, y: -18))
+        bubble.addCurve(to: CGPoint(x: -20, y: 18), control1: CGPoint(x: -46, y: -18), control2: CGPoint(x: -46, y: 18))
+        bubble.closeSubpath()
+        context.stroke(bubble, with: .color(pearl), style: StrokeStyle(lineWidth: 6, lineJoin: .round))
+        context.fill(bubble, with: .color(pearl))
+        context.stroke(bubble, with: .color(ink), style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
+        let text = Text(verbatim: label).font(.system(size: 17, weight: .bold, design: .rounded)).foregroundColor(ink)
+        context.draw(text, at: .zero)
     }
 }
 #endif

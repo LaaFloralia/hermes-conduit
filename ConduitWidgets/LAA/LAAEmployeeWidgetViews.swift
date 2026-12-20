@@ -166,6 +166,27 @@ enum LAAWidgetPeek {
     /// The actions' vertical centre (icons drawn at y 28–48).
     static let iconCentre: CGFloat = 38
     static let target: CGFloat = 44
+
+    /// The Phosphor paths use ~80% of their box; a fitted SF Symbol fills it.
+    static let mediumIconSize = LAAIconSize.row
+    static let mediumWeatherSize = LAAIconSize.inline
+
+    struct MediumRow {
+        let width: CGFloat
+        // On compact widgets only the transparent end of the last link extends
+        // into the gutter before Usage. Keep all four glyph centres unchanged.
+        var slot: CGFloat { max(target, width / 4) }
+        func offset(_ index: Int) -> CGFloat {
+            let pitch = (width - 2 * LAASpacing.x1) / 4
+            return LAASpacing.x1 + (CGFloat(index) + 0.5) * (pitch - slot)
+        }
+    }
+
+    static func weatherSymbol(_ name: String) -> String {
+        guard name.hasSuffix(".fill") else { return name }
+        let outline = String(name.dropLast(".fill".count))
+        return UIImage(systemName: outline) == nil ? name : outline
+    }
 }
 
 struct LAAEmployeeWidgetView: View {
@@ -214,14 +235,13 @@ struct LAAEmployeeWidgetView: View {
                 peekingHero(height: heroHeight, centreX: ruleX / 2, eyeLine: eyeLine)
                     .frame(width: ruleX, height: frame.size.height, alignment: .topLeading)
                     .clipped()
+                let row = LAAWidgetPeek.MediumRow(width: ruleX)
                 HStack(spacing: 0) {
-                    mediumIconAction(entry.call.url, icon: .call, label: LAACopy.widgetCall, target: LAAEmployeeWidgetLinks.callTargetName)
-                    mediumIconAction(entry.chat.url, icon: .chat, label: LAACopy.widgetChat, target: LAAEmployeeWidgetLinks.chatTargetName)
-                    mediumIconAction(LAAEmployeeWidgetEntry.sessionsURL, icon: .session, label: "Sessions", target: "Work")
-                    mediumWeatherAction
+                    mediumIconAction(entry.call.url, icon: .call, label: LAACopy.widgetCall, target: LAAEmployeeWidgetLinks.callTargetName, row: row, index: 0)
+                    mediumIconAction(entry.chat.url, icon: .chat, label: LAACopy.widgetChat, target: LAAEmployeeWidgetLinks.chatTargetName, row: row, index: 1)
+                    mediumIconAction(LAAEmployeeWidgetEntry.sessionsURL, icon: .session, label: "Sessions", target: "Work", row: row, index: 2)
+                    mediumWeatherAction(row)
                 }
-                .padding(.horizontal, LAASpacing.x1)
-                .frame(width: ruleX)
                 .padding(.top, LAASpacing.x2)
                 HStack(spacing: LAASpacing.x3) {
                     Color.clear.frame(width: employeeWidth)
@@ -320,31 +340,32 @@ struct LAAEmployeeWidgetView: View {
         .accessibilityLabel("\(target), \(label)")
     }
 
-    /// Evenly distributed top-row icon slot for the medium widget's 4-action bar
-    /// (Call, Chat, Sessions, Weather), keeping 20 pt line icons centered in
-    /// full-height 44 pt hit targets without crowding compact 329 pt widgets.
-    private func mediumIconAction(_ url: URL, icon: LAAIcon, label: String, target: String) -> some View {
+    private func mediumIconAction(_ url: URL, icon: LAAIcon, label: String, target: String,
+                                  row: LAAWidgetPeek.MediumRow, index: Int) -> some View {
         Link(destination: url) {
-            LAAIconImage(icon, size: LAAWidgetPeek.iconSize)
+            LAAIconImage(icon, size: LAAWidgetPeek.mediumIconSize)
                 .foregroundStyle(LAAColor.link)
-                .frame(maxWidth: .infinity, minHeight: LAAWidgetPeek.target, maxHeight: LAAWidgetPeek.target)
+                .offset(x: row.offset(index))
+                .frame(width: row.slot, height: LAAWidgetPeek.target)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(target), \(label)")
     }
 
-    private var mediumWeatherAction: some View {
-        let symbol = entry.weather?.reading.symbolName ?? LAAFukuokaWeather.fallbackSymbolName
+    private func mediumWeatherAction(_ row: LAAWidgetPeek.MediumRow) -> some View {
+        let symbol = LAAWidgetPeek.weatherSymbol(entry.weather?.reading.symbolName ?? LAAFukuokaWeather.fallbackSymbolName)
         let accessibility = entry.weather.map { "\($0.reading.accessibilityLabel)、Apple Weatherの出典" }
             ?? "\(LAAFukuokaWeather.cityName)の天気、Apple Weatherの出典"
         return Link(destination: LAAEmployeeWidgetEntry.weatherURL) {
             Image(systemName: symbol)
                 .resizable().scaledToFit()
                 .symbolRenderingMode(.monochrome)
-                .frame(width: LAAWidgetPeek.iconSize, height: LAAWidgetPeek.iconSize)
+                .fontWeight(.regular)
+                .frame(width: LAAWidgetPeek.mediumWeatherSize, height: LAAWidgetPeek.mediumWeatherSize)
                 .foregroundStyle(entry.weather != nil ? LAAColor.link : LAAColor.secondaryText.opacity(0.45))
-                .frame(maxWidth: .infinity, minHeight: LAAWidgetPeek.target, maxHeight: LAAWidgetPeek.target)
+                .offset(x: row.offset(3))
+                .frame(width: row.slot, height: LAAWidgetPeek.target)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
