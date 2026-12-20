@@ -174,12 +174,14 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
       if (selected) return { profile: selected, fallback: null, worker: null, advisor: null };
     }
   } else if (astraActive && domain !== 'routine') {
-    // Owner 2026-12-20 Helium-first Orchestrator+Swarm 5-standard-preset routing + switchable DS1214 API:
+    // Owner 2026-12-20 Helium-first Orchestrator+Swarm 5-standard-preset routing + Carbon Apex + switchable DS1214 API:
     // - Almost all ordinary S, M, and routine L tasks -> preset-helium-ds1214 (Helium High + primary DS1214 Medium, Fireworks UltraFast primary / DeepInfra switchable)
-    // - Design / ordinary Studio (S/M/L, not Hard/Critical/majorDesign) -> preset-helium-astra (Helium High + Astra High/Max, NO DS1214)
+    // - Design / ordinary Studio (S/M/L, not Hard/Critical/majorDesign) -> preset-helium-astra (Helium High + Astra High/Max + DS1214 M non-visual)
     // - Hard architecture L / security S-M-L -> preset-neon-ds1214 (Neon High + primary DS1214 High)
-    // - Hard/Critical / trading / major studio -> preset-neon-astra-helium (Neon XHigh + Astra High/Max + Helium High, NO DS1214)
+    // - Hard/Critical / major studio -> preset-neon-astra-helium (Neon XHigh + Astra High/Max + DS1214 H + Helium High)
+    // - Trading / Gazania & ultra-abstract Apex -> preset-carbon-astra-helium (Carbon High + Astra High/Max + Helium High + DS1214 H)
     const lightSeat = resolved.registry?.profiles?.['helium-high'] ? 'helium-high' : 'hydrogen-high';
+    const carbonSeat = resolved.registry?.profiles?.['carbon-high'] ? 'carbon-high' : 'neon-xhigh';
     const dsRoute = resolved.registry?.dispatch?.deepseekRoute ?? {};
     const dsPrimary = dsRoute.primary === 'pi-fireworks' ? 'pi-fireworks' : 'pi-deepinfra';
     const dsPrimaryProfiles = dsRoute.profiles?.[dsPrimary] ?? {};
@@ -192,30 +194,35 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
       if (resolved.registry?.profiles?.[di]) return di;
       return resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high'] ? 'pi-deepinfra-deepseek-flash-high' : null;
     };
-    const isCriticalTier = hardTask || domain === 'trading' || (studio && hardTask);
-    const isDesignAstra = !isCriticalTier && (domain === 'design' || studio);
-    const isHardNeon = !isCriticalTier && !isDesignAstra && (domain === 'security' || (tier === 'L' && domain === 'architecture'));
-    const isStandardHelium = !isCriticalTier && !isDesignAstra && !isHardNeon;
-    const parentProfile = (isStandardHelium || isDesignAstra)
-      ? lightSeat
-      : isCriticalTier
-        ? 'neon-xhigh'
-        : 'neon-high';
-    const worker = (isCriticalTier || isDesignAstra)
+    const isApexTier = domain === 'trading';
+    const isCriticalTier = !isApexTier && (hardTask || (studio && hardTask));
+    const isDesignAstra = !isApexTier && !isCriticalTier && (domain === 'design' || studio);
+    const isHardNeon = !isApexTier && !isCriticalTier && !isDesignAstra && (domain === 'security' || (tier === 'L' && domain === 'architecture'));
+    const isStandardHelium = !isApexTier && !isCriticalTier && !isDesignAstra && !isHardNeon;
+    const parentProfile = isApexTier
+      ? carbonSeat
+      : (isStandardHelium || isDesignAstra)
+        ? lightSeat
+        : isCriticalTier
+          ? 'neon-xhigh'
+          : 'neon-high';
+    const worker = (isApexTier || isCriticalTier || isDesignAstra)
       ? ASTRA
       : isStandardHelium
         ? pickDs('medium')
         : pickDs('high');
-    const advisor = isCriticalTier && hasAstra(resolved.registry, ASTRA_MAX)
+    const advisor = (isApexTier || isCriticalTier) && hasAstra(resolved.registry, ASTRA_MAX)
       ? ASTRA_MAX
       : null;
-    const preset = isCriticalTier
-      ? 'preset-neon-astra-helium'
-      : isDesignAstra
-        ? 'preset-helium-astra'
-        : isStandardHelium
-          ? 'preset-helium-ds1214'
-          : 'preset-neon-ds1214';
+    const preset = isApexTier
+      ? 'preset-carbon-astra-helium'
+      : isCriticalTier
+        ? 'preset-neon-astra-helium'
+        : isDesignAstra
+          ? 'preset-helium-astra'
+          : isStandardHelium
+            ? 'preset-helium-ds1214'
+            : 'preset-neon-ds1214';
     return { profile: parentProfile, fallback: null, worker, advisor, preset };
   }
   const [parent, worker, advisor] = cell.split('/');

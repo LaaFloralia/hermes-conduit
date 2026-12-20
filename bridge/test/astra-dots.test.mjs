@@ -14,14 +14,16 @@ const registry = {
   profiles: {
     ...Object.fromEntries(['high', 'max'].map(e => [`pi-gpt-6.3-astra-${e}`, { pool: 'chatgpt-sub', harness: 'pi', model: 'gpt-6.3-astra', effort: e }])),
     'helium-high': { pool: 'google-ai-ultra', harness: 'antigravity', model: 'gemini-4-helium', effort: 'high' },
+    'carbon-high': { pool: 'google-ai-ultra', harness: 'antigravity', model: 'gemini-4-carbon', effort: 'high' },
   },
   pools: { 'chatgpt-sub': { status: 'active' }, 'google-ai-ultra': { status: 'active' } }, availability: { claudeMax: { enabled: false } },
 };
 
-test('Parent sessions use 2026-12-20 5-preset difficulty tiers (S/M->Helium+DS1214, Design/Studio->Helium+Astra, Security/L->Neon, Hard/Trading->Neon XHigh); Astra High/Max reserved for subagents; no implicit Dots', () => {
+test('Parent sessions use 2026-12-20 5-preset difficulty tiers (S/M->Helium+DS1214, Design/Studio->Helium+Astra, Security/L->Neon, Hard->Neon XHigh, Trading->Carbon Apex); Astra High/Max reserved for subagents; no implicit Dots', () => {
   // Owner 2026-12-20 final 5-standard-preset routing: S/M non-trading/security/studio/design -> Helium High;
   // ordinary Design/Studio -> preset-helium-astra (Helium High + Astra worker); Security S-M / L -> Neon High;
-  // Hard/Critical, trading, and major 3D Studio -> preset-neon-astra-helium (Neon XHigh + Astra worker/advisor).
+  // Hard/Critical and major 3D Studio -> preset-neon-astra-helium (Neon XHigh + Astra worker/advisor);
+  // Trading / Gazania -> preset-carbon-astra-helium (Carbon High + Astra worker/advisor).
   for (const [prompt, expected, expectedWorker, expectedPreset] of [
     ['実装とデバッグ', 'helium-high', null, 'preset-helium-ds1214'],
     ['実装とデバッグ: bridge/src/a.mjs と bridge/src/b.mjs', 'helium-high', null, 'preset-helium-ds1214'],
@@ -29,7 +31,7 @@ test('Parent sessions use 2026-12-20 5-preset difficulty tiers (S/M->Helium+DS12
     ['動画学習', 'helium-high', 'pi-gpt-6.3-astra-high', 'preset-helium-astra'],
     ['3Dデザイン', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'preset-neon-astra-helium'],
     ['Astrantia｜Iris強化とWeb・映像・iPhoneアプリのデザイン刷新 3D', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'preset-neon-astra-helium'],
-    ['トレード分析', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'preset-neon-astra-helium'],
+    ['トレード分析', 'carbon-high', 'pi-gpt-6.3-astra-high', 'preset-carbon-astra-helium'],
     ['セキュリティ監査', 'neon-high', null, 'preset-neon-ds1214'],
     ['原稿の推敲', 'helium-high', null, 'preset-helium-ds1214'],
     ['全体の統括', 'helium-high', null, 'preset-helium-ds1214'],
