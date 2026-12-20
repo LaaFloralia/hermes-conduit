@@ -178,8 +178,9 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
     ['preset-uncensored-fast-light', 'pi-refuseless', 'preset:uncensored-fast-light', true, true],
   ]);
   const allPresets = opts.profiles.filter((p) => p.preset === true);
-  assert.equal(allPresets.length, 8);
-  assert.equal(opts.switchProfiles.filter((p) => p.preset === true).length, 8, 'all 8 presets are also available in mid-session switchProfiles');
+  assert.equal(allPresets.length, 9);
+  assert.equal(opts.switchProfiles.filter((p) => p.preset === true).length, 9, 'all 9 presets are also available in mid-session switchProfiles');
+  assert.ok(allPresets.some((p) => p.id === 'preset-helium-astra' && p.provider === 'antigravity'), 'Design & Astra preset present under Antigravity');
   assert.ok(!opts.chat.models.some((m) => String(m.model).startsWith('preset:')), 'presets never leak into Staff Chat');
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
@@ -267,10 +268,13 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  // Owner 2026-12-20 Orchestrator+Swarm preset routing: S/M -> preset-helium-ds1214 (Helium High + DS1214 Medium),
+  // Owner 2026-12-20 Orchestrator+Swarm 5-standard-preset routing: S/M -> preset-helium-ds1214 (Helium High + DS1214 Medium),
+  // Design/UI (S/M/L) -> preset-helium-astra (Helium High + Astra High/Max, saves Neon XHigh),
   // L & security -> preset-neon-ds1214 (Neon High + DS1214 High), Hard/Critical -> preset-neon-astra-helium (Neon XHigh + Astra + Helium, NO DS1214).
   assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-medium', advisor: null, preset: 'preset-helium-ds1214' });
   assert.deepEqual(planRoute({ domain: 'implementation', tier: 'M' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-medium', advisor: null, preset: 'preset-helium-ds1214' });
+  assert.deepEqual(planRoute({ domain: 'design', tier: 'M' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: null, preset: 'preset-helium-astra' });
+  assert.deepEqual(planRoute({ domain: 'design', tier: 'L' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: null, preset: 'preset-helium-astra' });
   assert.deepEqual(planRoute({ domain: 'implementation', tier: 'L' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null, preset: 'preset-neon-ds1214' });
   assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-deepinfra-deepseek-flash-high', advisor: null, preset: 'preset-neon-ds1214' });
   assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: liveTable }), { profile: 'neon-xhigh', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: 'pi-gpt-6.3-astra-max', preset: 'preset-neon-astra-helium' });

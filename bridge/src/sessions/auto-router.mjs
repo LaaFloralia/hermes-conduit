@@ -174,19 +174,21 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
       if (selected) return { profile: selected, fallback: null, worker: null, advisor: null };
     }
   } else if (astraActive && domain !== 'routine') {
-    // Owner 2026-12-20 final Orchestrator+Swarm preset routing:
-    // - S/M (non-trading, non-security, non-studio) -> preset-helium-ds1214 (Helium High + DS1214 Medium)
-    // - L / security S-M / ordinary studio -> preset-neon-ds1214 (Neon High + DS1214 High)
+    // Owner 2026-12-20 final Orchestrator+Swarm 5-standard-preset routing:
+    // - Design / ordinary Studio (S/M/L, not Hard/Critical/majorDesign) -> preset-helium-astra (Helium High + Astra High/Max, saves Neon XHigh, NO DS1214)
+    // - S/M (non-trading, non-security, non-studio, non-design) -> preset-helium-ds1214 (Helium High + DS1214 Medium)
+    // - L / security S-M -> preset-neon-ds1214 (Neon High + DS1214 High)
     // - Hard/Critical / trading / major studio -> preset-neon-astra-helium (Neon XHigh + Astra High/Max + Helium High, NO DS1214)
     const lightSeat = resolved.registry?.profiles?.['helium-high'] ? 'helium-high' : 'hydrogen-high';
-    const isCriticalTier = hardTask || domain === 'trading' || (studio && TIERS.indexOf(tier) >= 2);
-    const isStandardSM = !isCriticalTier && ['S', 'M'].includes(tier) && !studio && domain !== 'security';
-    const parentProfile = isStandardSM
+    const isCriticalTier = hardTask || domain === 'trading' || (studio && hardTask);
+    const isDesignAstra = !isCriticalTier && (domain === 'design' || studio);
+    const isStandardSM = !isCriticalTier && !isDesignAstra && ['S', 'M'].includes(tier) && domain !== 'security';
+    const parentProfile = (isStandardSM || isDesignAstra)
       ? lightSeat
       : isCriticalTier
         ? 'neon-xhigh'
         : 'neon-high';
-    const worker = isCriticalTier
+    const worker = (isCriticalTier || isDesignAstra)
       ? ASTRA
       : isStandardSM
         ? (resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-medium']
@@ -200,9 +202,11 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
       : null;
     const preset = isCriticalTier
       ? 'preset-neon-astra-helium'
-      : isStandardSM
-        ? 'preset-helium-ds1214'
-        : 'preset-neon-ds1214';
+      : isDesignAstra
+        ? 'preset-helium-astra'
+        : isStandardSM
+          ? 'preset-helium-ds1214'
+          : 'preset-neon-ds1214';
     return { profile: parentProfile, fallback: null, worker, advisor, preset };
   }
   const [parent, worker, advisor] = cell.split('/');
