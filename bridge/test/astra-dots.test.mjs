@@ -18,30 +18,34 @@ const registry = {
   pools: { 'chatgpt-sub': { status: 'active' }, 'google-ai-ultra': { status: 'active' } }, availability: { claudeMax: { enabled: false } },
 };
 
-test('Parent sessions use 2026-12-20 difficulty tiers (S->Helium, M/L->Neon, Hard/Studio->Neon XHigh); Astra High/Max reserved for subagents; no implicit Dots', () => {
-  // Owner 2026-12-20: S/chore parents use Helium High; M/L and trading/security stay Neon High; Hard/3D Studio use Neon XHigh.
-  for (const [prompt, expected] of Object.entries({
-    '実装とデバッグ': 'helium-high',
-    '実装とデバッグ: bridge/src/a.mjs と bridge/src/b.mjs': 'neon-high',
-    'コードレビュー': 'helium-high',
-    '動画学習': 'neon-high',
-    '3Dデザイン': 'neon-xhigh',
-    'Astrantia｜Iris強化とWeb・映像・iPhoneアプリのデザイン刷新 3D': 'neon-xhigh',
-    'トレード分析': 'neon-high',
-    '原稿の推敲': 'helium-high',
-    '全体の統括': 'helium-high',
-    '台帳整理': 'helium-high',
-  })) {
+test('Parent sessions use 2026-12-20 5-preset difficulty tiers (S/M->Helium+DS1214, Design/Studio->Helium+Astra, Security/L->Neon, Hard/Trading->Neon XHigh); Astra High/Max reserved for subagents; no implicit Dots', () => {
+  // Owner 2026-12-20 final 5-standard-preset routing: S/M non-trading/security/studio/design -> Helium High;
+  // ordinary Design/Studio -> preset-helium-astra (Helium High + Astra worker); Security S-M / L -> Neon High;
+  // Hard/Critical, trading, and major 3D Studio -> preset-neon-astra-helium (Neon XHigh + Astra worker/advisor).
+  for (const [prompt, expected, expectedWorker, expectedPreset] of [
+    ['実装とデバッグ', 'helium-high', null, 'preset-helium-ds1214'],
+    ['実装とデバッグ: bridge/src/a.mjs と bridge/src/b.mjs', 'helium-high', null, 'preset-helium-ds1214'],
+    ['コードレビュー', 'helium-high', null, 'preset-helium-ds1214'],
+    ['動画学習', 'helium-high', 'pi-gpt-6.3-astra-high', 'preset-helium-astra'],
+    ['3Dデザイン', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'preset-neon-astra-helium'],
+    ['Astrantia｜Iris強化とWeb・映像・iPhoneアプリのデザイン刷新 3D', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'preset-neon-astra-helium'],
+    ['トレード分析', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'preset-neon-astra-helium'],
+    ['セキュリティ監査', 'neon-high', null, 'preset-neon-ds1214'],
+    ['原稿の推敲', 'helium-high', null, 'preset-helium-ds1214'],
+    ['全体の統括', 'helium-high', null, 'preset-helium-ds1214'],
+    ['台帳整理', 'helium-high', null, 'preset-helium-ds1214'],
+  ]) {
     const route = planRoute(gradeSession({ prompt }), { registry });
     assert.equal(route.profile, expected, prompt);
-    assert.equal(route.worker, null);
+    assert.equal(route.worker, expectedWorker, prompt);
+    assert.equal(route.preset, expectedPreset, prompt);
   }
   const withDsWorker = {
     ...registry,
     profiles: { ...registry.profiles, 'pi-deepinfra-deepseek-flash-high': { pool: 'deepinfra-api', harness: 'pi', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', effort: 'high' } },
   };
   assert.equal(planRoute(gradeSession({ prompt: '実装とデバッグ' }), { registry: withDsWorker }).worker, 'pi-deepinfra-deepseek-flash-high');
-  assert.equal(planRoute(gradeSession({ prompt: 'Astrantiaで動画編集' }), { registry }).advisor, 'pi-gpt-6.3-astra-max');
+  assert.equal(planRoute(gradeSession({ prompt: 'Astrantia｜3Dデザイン刷新' }), { registry }).advisor, 'pi-gpt-6.3-astra-max');
   // Subagents under native Google/Pi parents use strictly 2-choice Astra High/Max (or independent Neon reviewer for Pi parents).
   for (const [role, level] of [['advisor', 'max'], ['adviser', 'max'], ['worker', 'high']]) {
     assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { registry, isChild: true, role, parentProvider: 'pi-google' }).profile, `pi-gpt-6.3-astra-${level}`);
@@ -87,7 +91,7 @@ test('Parent Astrantia/Iris launches on Pi Neon while S launches on Pi Helium an
   const allowedProfiles = [...Object.keys(registry.profiles), 'neon-high', 'neon-xhigh'];
   for (const [prompt, expectedLaunch, expectedFlow] of [
     ['実装とデバッグ', 'pi-helium-high', null],
-    ['実装とデバッグ: bridge/src/a.mjs と bridge/src/b.mjs', 'pi-neon-high', 'neon-high'],
+    ['セキュリティ監査', 'pi-neon-high', 'neon-high'],
     ['Astrantiaで3D動画編集', 'pi-neon-xhigh', 'neon-xhigh'],
   ]) {
     const result = await service.createSession({ deviceId: 'test-owner', owner: true,

@@ -50,10 +50,12 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(rec.valid, true);
   assert.equal(rec.sessionNewEqualsSwitch, true);
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
-  // Owner 2026-12-20: On Hold removed from Model Selection, Gemini Helium (API) added,
-  // Chat = Session minus Orchestrator (13 Session = 10 regular + 1 Orchestrator + 2 uncensored).
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 13);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 13);
+  // Owner 2026-12-20: On Hold removed from Model Selection, Gemini Helium (API) + 9 Orchestrator+Swarm presets added,
+  // Chat = non-preset Session minus Orchestrator (22 Session = 10 regular + 1 Orchestrator + 2 uncensored + 9 presets).
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 22);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 22);
+  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => id.includes(':preset:')).length, 9);
+  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 13);
   assert.equal(rec.entrances.chatRegular.eligibleCount, 10);
   assert.equal(rec.entrances.chatUncensored.eligibleCount, 2);
   assert.equal(rec.entrances.staffBulkChat.eligibleCount, 10);
