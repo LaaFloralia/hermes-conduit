@@ -1750,8 +1750,13 @@ final class LAAMacCatalystTests: XCTestCase {
         await dup2?.value
         XCTAssertEqual(claimed, 3)
 
-        // B4: leaving Schedule cancels pending claim; re-entering with same cached payload re-claims once.
+        // B4: cancel an in-flight pending claim on departure, then re-enter with same cached payload.
+        controller.requestClaim()
+        let departing = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
         controller.cancel()
+        await departing?.value
+        XCTAssertEqual(claimed, 3)
+
         controller.requestClaim()
         let reentry = controller.update(loaded: true, loading: false, modalPresented: false, onClear: { cleared += 1 }, onClaim: { claimed += 1 })
         await reentry?.value
