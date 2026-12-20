@@ -96,7 +96,10 @@ const MAC_APP_RE = new RegExp([
   '(?:LAA(?:\\s+Voice)?|Hortensia|Campanula|Triteleia|Gazania|Astrantia|Console|Alstroemeria|Magnolia)\\.app(?![\\w.])',
   '(?<![\\w.-])\\.app(?![\\w.])',
 ].join('|'), 'iu');
-const DRIVE_VIDEO_RE = /(?:PR|ブランド|紹介|解説)動画|ブランド映像|(?:動画|映像)(?:.{0,24}(?:Drive|ドライブ|MP4|納品|書き出し|アップロード))|hortensia:\/\/drive|\bMP4\b/iu;
+// Match genuine video deliverables (JP/EN video nouns + delivery/Drive/MP4/hortensia://drive
+// context), never bare `hortensia://drive` URIs which are also used for non-video Drive
+// files, folders, link-rendering fixes, specs, and URI-handling/hygiene tests.
+const DRIVE_VIDEO_RE = /(?:PR|ブランド|紹介|解説)動画|ブランド映像|(?:動画|映像)(?:.{0,24}(?:Drive|ドライブ|MP4|納品|書き出し|アップロード|hortensia:\/\/drive))|\b(?:PR|promo(?:tional)?|intro(?:duction)?|brand|launch|explainer)\s+video\b|\bvideo\b.{0,24}(?:Drive|MP4|deliver(?:y|ed)?|export(?:ed)?|upload(?:ed)?|hortensia:\/\/drive)|\bMP4\b/iu;
 // Reference-only mentions of an existing video (e.g. "Gazania PR動画で提示した表現含む",
 // "YouTubeの動画のUI参考") describe a UI/style reference rather than requesting a rendered video deliverable.
 const VIDEO_REFERENCE_ONLY_RE = /(?:(?:PR|ブランド|紹介|解説)動画|YouTube(?:の)?動画)(?:で(?:(?:提示|紹介)し|示し|出し)た|の(?:表現|デザイン|スタイル|見た目|参考|UI|構成)|を参考に)/giu;
