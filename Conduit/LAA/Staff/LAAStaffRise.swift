@@ -465,103 +465,51 @@ struct LAAStaffRiseArt: Sendable {
     }
 }
 
-/// Pure lifecycle state machine controlling when `LAAStaffRise` is armed.
+/// Pure cold-launch-only lifecycle state machine controlling when `LAAStaffRise` is armed.
 ///
-/// Cold launch begins armed (`generation = 0`). Once dismissed, transient
-/// `.active -> .inactive -> .active` interruptions (Control Center, keyboard,
-/// alerts, sheets, incoming banners) never re-arm it. Only a genuine `.background`
-/// visit followed by `.active` (including iOS's `.background -> .inactive -> .active`
-/// resume path) re-arms with a fresh `generation`, unless interrupted.
+/// Cold launch begins armed (`generation = 0`). Once dismissed, completed, skipped,
+/// interrupted, or backgrounded, no `ScenePhase` transition (`.background`, `.inactive`,
+/// or `.active`) ever re-arms it for the lifetime of the process.
 struct LAAStaffRiseGate: Equatable, Sendable {
     enum Phase: Equatable, Sendable {
-        /// Cold launch or freshly re-armed after a `.background -> .active` return.
+        /// Initial cold launch; eligible to present once unless interrupted.
         case armed
-        /// Entrance was completed, skipped, or interrupted; stays hidden while foregrounded.
+        /// Entrance was completed, skipped, interrupted, or backgrounded; stays dismissed permanently.
         case dismissed
-        /// Scene truly entered `.background`; eligible to re-arm on the next uninterrupted `.active`.
-        case backgrounded
     }
 
     private(set) var phase: Phase = .armed
-    private(set) var generation: UInt64 = 0
-    /// Monotonic link counters captured on `.background` entry so prior in-app links
-    /// do not suppress later returns, while any link arriving in background or launch still interrupts.
-    private(set) var baselineWorkLinkGeneration: UInt64 = 0
-    private(set) var baselineChatReveal: Int = 0
+    let generation: UInt64 = 0
 
     var isArmed: Bool { phase == .armed }
     var isDismissed: Bool { phase != .armed }
 
-    func hasNewLinkSignal(workLinkGeneration: UInt64, chatReveal: Int) -> Bool {
-        workLinkGeneration != baselineWorkLinkGeneration || chatReveal != baselineChatReveal
-    }
-
     /// Transitions the gate in response to a `ScenePhase` update.
-    /// Returns `true` when the gate freshly re-arms from `.backgrounded`.
+    /// Cold-launch-only: never re-arms once dismissed, so always returns `false`.
     @discardableResult
-    mutating func scenePhaseDidChange(
-        _ scenePhase: ScenePhase,
-        interrupted: Bool,
-        workLinkGeneration: UInt64 = 0,
-        chatReveal: Int = 0
-    ) -> Bool {
+    mutating func scenePhaseDidChange(_ scenePhase: ScenePhase, interrupted: Bool) -> Bool {
+        guard phase == .armed else { return false }
         switch scenePhase {
         case .background:
-            if phase != .backgrounded {
-                baselineWorkLinkGeneration = workLinkGeneration
-                baselineChatReveal = chatReveal
-            }
-            phase = .backgrounded
-            return false
-
-        case .inactive:
-            let blocked = interrupted || hasNewLinkSignal(workLinkGeneration: workLinkGeneration, chatReveal: chatReveal)
-            if blocked, phase == .armed || phase == .backgrounded {
-                phase = .dismissed
-            }
-            return false
-
-        case .active:
-            let blocked = interrupted || hasNewLinkSignal(workLinkGeneration: workLinkGeneration, chatReveal: chatReveal)
-            switch phase {
-            case .armed:
-                if blocked { phase = .dismissed }
-                return false
-            case .dismissed:
-                return false
-            case .backgrounded:
-                if blocked {
-                    phase = .dismissed
-                    return false
-                }
-                phase = .armed
-                generation &+= 1
-                return true
-            }
-
+            phase = .dismissed
+        case .inactive, .active:
+            if interrupted { phase = .dismissed }
         @unknown default:
-            return false
+            break
         }
+        return false
     }
 
     /// Marks the specified armed generation as finished, skipped, or interrupted.
-    /// Late `.onDisappear` callbacks from a prior or backgrounded generation are ignored.
     mutating func dismiss(generation expectedGeneration: UInt64) {
         guard phase == .armed, generation == expectedGeneration else { return }
         phase = .dismissed
     }
-
-    /// Explicitly suppresses both an armed presentation and any pending background-return
-    /// re-arm (e.g. when an external URL or deep-link route is consumed before `.active`).
-    mutating func suppressPendingReturn() {
-        phase = .dismissed
-    }
 }
 
-/// Consume even a skipped appearance for the current gate generation. Clearing a
-/// route or turning off an accessibility setting must never put the overlay back
-/// over the app while foregrounded; `LAAStaffRiseGate` re-arms with a fresh
-/// generation only after a `.background -> .active` return.
+/// Consume even a skipped first appearance for the lifetime of the process.
+/// Clearing a route, returning from background, or turning off an accessibility
+/// setting must never put the overlay back over the app.
 struct LAAStaffRise: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -573,7 +521,7 @@ struct LAAStaffRise: View {
     @Environment(\.colorScheme) private var colorScheme
     let interrupted: Bool
     @Binding var dismissed: Bool
-    @State private var consumed = false
+    @MainActor private static var consumed = false
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var presenting = false
     @State private var art: LAAStaffRiseArt?
@@ -624,8 +572,8 @@ struct LAAStaffRise: View {
         .onDisappear { if presenting { dismiss() } }
         .task(id: status) {
             guard status != .waiting else { return }
-            guard !consumed, status == .ready else { dismiss(); return }
-            consumed = true
+            guard !Self.consumed, status == .ready else { dismiss(); return }
+            Self.consumed = true
             presenting = true
             let dark = colorScheme == .dark
             let loader = Task.detached(priority: .userInitiated) {
@@ -640,7 +588,7 @@ struct LAAStaffRise: View {
     }
 
     private func dismiss() {
-        consumed = true
+        Self.consumed = true
         dismissed = true
         presenting = false
         art = nil

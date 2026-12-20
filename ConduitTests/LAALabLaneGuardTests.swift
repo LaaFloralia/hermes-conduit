@@ -101,6 +101,10 @@ final class LAALabLaneGuardTests: XCTestCase {
             status: errSecMissingEntitlement, allowsFallback: false, service: labService))
         XCTAssertFalse(LAABridgeKeychain.shouldFallbackToInMemoryForSimulator(
             status: errSecMissingEntitlement, allowsFallback: true, service: LAABridgeKeychain.currentService))
+        XCTAssertFalse(LAABridgeKeychain.shouldFallbackToInMemoryForSimulator(
+            status: errSecMissingEntitlement, allowsFallback: true, service: LAABridgeKeychain.legacyService))
+        XCTAssertFalse(LAABridgeKeychain.shouldFallbackToInMemoryForSimulator(
+            status: errSecMissingEntitlement, allowsFallback: true, service: "com.example.other"))
     }
     #endif
 

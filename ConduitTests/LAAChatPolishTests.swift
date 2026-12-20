@@ -1,4 +1,5 @@
 #if LAA_BUILD && DEBUG
+import LAAKit
 import SwiftUI
 import UIKit
 import XCTest
@@ -56,6 +57,87 @@ final class LAAChatPolishTests: XCTestCase {
         XCTAssertEqual(LAAWorkSessionStyle.model(switched, options: try decodedOptions), "Sonnet 5.5 High")
         let same = try session()
         XCTAssertEqual(LAAWorkSessionStyle.model(same, options: try decodedOptions), "Opus 5.5 High")
+    }
+
+    // MARK: - Session heading and First Prompt
+
+    func testSessionHeaderShowsTheSameTitleAndHarnessWhileRunningAndWaiting() throws {
+        let running = try session()
+        let waiting = try session(phase: "awaiting_review")
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            @MainActor func rendered(_ session: LAAWorkSession) throws -> (Int, Int, [UInt8]) {
+                let pill = LAAWorkSessionHeaderPill(session: session)
+                    .frame(width: 196)
+                    .environment(\.dynamicTypeSize, size)
+                    .environment(\.laaForceReduceTransparency, true)
+                let image = try XCTUnwrap(ImageRenderer(content: pill).cgImage)
+                var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+                let ctx = try XCTUnwrap(CGContext(
+                    data: &pixels, width: image.width, height: image.height,
+                    bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ))
+                ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                return (image.width, image.height, pixels)
+            }
+            let a = try rendered(running)
+            let b = try rendered(waiting)
+            XCTAssertEqual(a.0, b.0)
+            XCTAssertEqual(a.1, b.1)
+            XCTAssertEqual(a.2.count, b.2.count)
+            let maxDiff = zip(a.2, b.2).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
+            XCTAssertLessThanOrEqual(maxDiff, 1, "rendered pill pixels must match while running and waiting")
+        }
+    }
+
+    func testFirstPromptPeelsCompleteDeliveryBlocksAtEitherEdgeOnly() {
+        for tag in ["project_instructions", "project_files", "orchestrator_preset", "initial_instruction",
+                    "paseo-system", "session_interaction", "Session Interaction"] {
+            let block = "<\(tag.uppercased()) source=\"work\">\nsetup\n</\(tag)>"
+            let request = "Keep this example:\n\(block)\n\n  Preserve my indentation."
+            XCTAssertEqual(LAAWorkInitialInstruction.cleanText("\(block)\n\n\(request)\n\n\(block)"), request)
+            XCTAssertEqual(LAAWorkInitialInstruction.cleanText(request), request)
+        }
+        let nested = "<project_files>a<project_files>b</project_files>c</project_files>"
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText("\(nested)\nPrompt\n\n\(nested)"), "Prompt")
+        let inlineEnd = "Here is an example: <paseo-system>foo</paseo-system>"
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText(inlineEnd), inlineEnd)
+        let inlineStart = "<orchestrator_preset>x</orchestrator_preset> is an XML tag."
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText(inlineStart), inlineStart)
+        let wrappedInteraction = "<Session Interaction>\nbody inside\n</Session Interaction>"
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText(wrappedInteraction), "body inside")
+        let wrappedLowerInteraction = "<session_interaction>hello world</session_interaction>"
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText(wrappedLowerInteraction), "hello world")
+    }
+
+    func testFirstPromptUnwrapsBridgePreamblesAndUserRequestOnceForDisplayAndCopy() throws {
+        let request = "Review café\n\n  Working directory: keep this example."
+        let raw = "Origin / owner: laa-bridge\r\nClient request ID: laa-bridge-demo\r\n\r\n"
+            + "Working directory: /tmp — use this absolute path for files and commands.\r\n\r\n"
+            + "<project_files>setup</project_files>\r\n<USER_REQUEST>\r\n\(request)\r\n</USER_REQUEST>\r\n"
+            + "<Session Interaction>routing</Session Interaction>"
+        let data = try JSONEncoder().encode(["text": raw, "source": "Bridge", "createdAt": "now"])
+        let instruction = try JSONDecoder().decode(LAAWorkInitialInstruction.Instruction.self, from: data)
+        XCTAssertEqual(instruction.prompt, request)
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText(
+            "Working directory: /tmp — use this absolute path for files and commands.\n\n\(request)"), request)
+        XCTAssertEqual(LAAWorkInitialInstruction.cleanText("<user_request>\(request)</user_request>"), request)
+    }
+
+    func testFirstPromptPreservesRawTextWhenUnwrappedIncompleteOrEmptyAfterCleaning() {
+        for raw in ["", "  \n\t", "  Keep\tthis\n\n  indentation.\r\n", "<project_files>unclosed",
+                    "<user_request>one</user_request> and <user_request>two</user_request>",
+                    "<user_request>\nA\n</USER_REQUEST>",
+                    "<user_request>body</user_request >",
+                    "<session_interaction>body</session_interaction >",
+                    "Quote <USER_REQUEST>literally</USER_REQUEST>", "Origin / owner: laa-bridge-example\n  details",
+                    "<paseo-system>\nonly wrapper\n</paseo-system>",
+                    "<project_instructions>only setup</project_instructions>\n<user_request>  </user_request>\n",
+                    "<Session Interaction>\n   \n</Session Interaction>",
+                    "Working directory: /tmp\nExplain this"] {
+            XCTAssertEqual(LAAWorkInitialInstruction.cleanText(raw), raw)
+        }
     }
 
     // MARK: - 4. Model faces
@@ -142,6 +224,7 @@ final class LAAChatPolishTests: XCTestCase {
             let suffix = style == .dark ? "dark" : "light"
             let page = VStack(alignment: .leading, spacing: LAASpacing.x4) {
                 LAAWorkSessionHeaderPill(session: running)
+                    .frame(maxWidth: .infinity)
                 ForEach(Array(messages.enumerated()), id: \.element.id) { _, message in
                     LAAWorkMessageRow(message: message, sessionID: running.id, agentName: "Opus 5.5 · High",
                                       continues: false, responseSize: ChatTypography.defaultSize.rawValue,
@@ -156,10 +239,10 @@ final class LAAChatPolishTests: XCTestCase {
                     interrupt: AnyView(stopReplica), onCheckState: {}, onDecision: {}
                 ) { _ in }
             }
-            .padding(.horizontal, LAASpacing.horizontal).padding(.vertical, 60)
+            .padding(.horizontal, LAASpacing.horizontal).padding(.vertical, LAASpace.s48)
             try capture(page, style: style, name: "work-session-polish-\(suffix)")
 
-            let faces = VStack(alignment: .leading, spacing: 14) {
+            let faces = VStack(alignment: .leading, spacing: LAASpace.s12) {
                 ForEach(Self.faceSamples, id: \.0) { sample in
                     HStack(spacing: 12) {
                         LAAModelMark(model: sample.1, provider: sample.2, size: 40)
@@ -167,7 +250,7 @@ final class LAAChatPolishTests: XCTestCase {
                         Text(verbatim: sample.0).font(.body).foregroundStyle(LAAColor.text)
                     }
                 }
-            }.padding(40).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }.padding(LAASpace.s32).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             try capture(faces, style: style, name: "model-faces-\(suffix)")
         }
     }

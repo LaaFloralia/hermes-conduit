@@ -25,13 +25,25 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         }
     }
 
+    private func activity(_ motion: LAAStaffMotionState, since start: Date) -> LAAWorkingStatus? {
+        let tool = motion == .tool
+        let status = LAAChatWorking.status(isBusy: motion == .thinking || tool, startedAt: start,
+                                           toolRunning: tool, agents: [])
+        return LAAChatTurn(status: status, motion: motion, hasHeader: true, toolName: tool ? "terminal" : nil).header
+    }
+
     func testHeaderGlassFitsOneExtraLineWithoutMovingTheTitleForTools() {
         let start = Date().addingTimeInterval(-42)
-        let cases: [(CGFloat, DynamicTypeSize)] = [(223, .large), (288, .large), (408, .accessibility5)]
+        let reasoning = activity(.thinking, since: start)
+        let executing = activity(.tool, since: start)
+        XCTAssertNil(activity(.idle, since: start))
+        XCTAssertEqual(reasoning?.orb, .thinking)
+        XCTAssertEqual(executing?.orb, .tool)
+        XCTAssertNil(activity(.done, since: start))
+        let cases: [(CGFloat, DynamicTypeSize)] = [(168, .xSmall), (223, .large), (288, .large), (408, .accessibility5)]
         for (width, type) in cases {
             for fallback in [false, true] {
-                @MainActor func measure(_ word: String?) -> CGSize {
-                    let status = word.map { LAAWorkingStatus(word: $0, startedAt: start) }
+                @MainActor func measure(_ status: LAAWorkingStatus?) -> CGSize {
                     let view = LAAConversationHeaderPill(working: status, obscured: false, label: "Ada", value: "",
                                                          identifier: "test.header", action: {}) {
                         Text(verbatim: "Ada").font(.body)
@@ -42,10 +54,10 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                     return UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 300))
                 }
                 let idle = measure(nil)
-                let thinking = measure("Thinking")
-                let analyzing = measure("解析中…")
-                let jpThinking = measure("シンキング中")
-                let tool = measure("Running a command")
+                let thinking = measure(reasoning)
+                let analyzing = measure(.init(word: "解析中…", startedAt: start))
+                let jpThinking = measure(.init(word: "シンキング中", startedAt: start))
+                let tool = measure(executing)
                 XCTAssertLessThanOrEqual(thinking.width, width + 0.5)
                 XCTAssertEqual(thinking.width, tool.width, accuracy: 0.5)
                 XCTAssertEqual(thinking.height, tool.height, accuracy: 0.5)
@@ -54,11 +66,46 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                 XCTAssertEqual(thinking.height, analyzing.height, accuracy: 0.5)
                 XCTAssertEqual(thinking.height - idle.height, LAAHeaderActivityLayout.height(type), accuracy: 1)
                 let orb = LAAHeaderActivityLayout.orbSize(type)
-                XCTAssertGreaterThan(orb, 0)
-                XCTAssertLessThan(orb, LAAHeaderActivityLayout.height(type))
+                XCTAssertGreaterThanOrEqual(orb, LAAHeaderActivityLayout.orbSize(.large))
+                XCTAssertLessThanOrEqual(orb, LAAWorkingControlMetrics.orb)
+                XCTAssertLessThanOrEqual(orb + LAASpace.s8, LAAHeaderActivityLayout.height(type))
             }
         }
     }
+
+    func testHeaderActivityInReducedMotionLightAndDark() throws {
+        let start = Date().addingTimeInterval(-42)
+        for dark in [false, true] {
+            let preview = VStack(spacing: LAASpace.s16) {
+                ForEach([LAAStaffMotionState.thinking, .tool], id: \.self) { motion in
+                    LAAConversationHeaderPill(working: self.activity(motion, since: start), obscured: false,
+                                              label: "Ada", value: "", identifier: "test.header", action: {}) {
+                        Text(verbatim: "Ada").laaTextStyle(.body)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(LAAColor.background)
+            .laaTheme(nil)
+            .environment(\.laaForceReduceMotion, true)
+            .preferredColorScheme(dark ? .dark : .light)
+            try render(preview, width: 375, height: 320, dark: dark,
+                       name: "header-activity-still-\(dark ? "dark" : "light")", shotsDir: nil)
+        }
+    }
+
+    #if !targetEnvironment(macCatalyst)
+    func testCallMenuAndButtonOfferMatchingPhoneSlotsInAFixedToolbarCluster() {
+        let controls = HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+            LAAChromeIconMenu(icon: .call, label: "Call") { Button("Ada") {} }
+            LAAChromeIconButton(icon: .call, label: "Call") {}
+        }
+        .fixedSize()
+        let size = UIHostingController(rootView: controls).sizeThatFits(in: CGSize(width: 320, height: 100))
+        XCTAssertEqual(size.width, 88, accuracy: 0.5)
+        XCTAssertEqual(size.height, 44, accuracy: 0.5)
+    }
+    #endif
 
     func testHeaderMascotHitShapeTrimsOverlapWithoutMovingFrame() {
         let frame = CGRect(x: 0, y: 0, width: 82, height: 82)
