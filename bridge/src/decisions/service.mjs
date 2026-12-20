@@ -237,6 +237,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     } catch { /* Best-effort wakeup never fails a decision mutation. */ }
   };
   const notificationRetry = new Map();
+  const inFlightDeliveries = new Set();
   let syncing, syncRetryAt = -Infinity;
   const report = (event, fields = {}, level = 'error') => { try { log?.({ level, event, ...fields }); } catch {} };
   async function sync() {
@@ -250,8 +251,8 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       const records = recordsView();
       for (let r of records) {
         // An interrupted Bridge must not leave an accepted answer pending forever.
-        // A waiting answer is not interrupted: `deliverWaiting` owns it.
-        if (r.delivery?.state === 'pending' && !r.delivery.waiting && now() - Date.parse(r.updatedAt) > 60_000) r = store.settle(r.id, r.delivery.messageId, 'failed', 'delivery_unconfirmed');
+        // Neither a waiting answer nor one still in flight in this process is interrupted.
+        if (r.delivery?.state === 'pending' && !r.delivery.waiting && !inFlightDeliveries.has(r.delivery.messageId) && now() - Date.parse(r.updatedAt) > 60_000) r = store.settle(r.id, r.delivery.messageId, 'failed', 'delivery_unconfirmed');
         const key = r.status === 'open' ? 'new' : r.delivery?.state === 'failed' ? `failed:${r.delivery.attempts}` : null;
         if (!notify || r.category !== 'owner' || !key || store.notificationDone(r.id, key)) continue;
         const dedupeKey = `${r.id}:${key}`, previous = notificationRetry.get(dedupeKey);
@@ -292,11 +293,10 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
   // deadline, or a permanently invalid target) leaves the board instead of
   // asking the owner to resend into nothing (owner, 2026-11-14 / 2026-12-10).
   // Paseo being unreachable is not "gone".
-  const BRIDGE_SESSION_PREFIX_RE = /^ses_[0-9a-f]{8,}$/i;
   const ANY_BRIDGE_SESSION_RE = /^ses_/i;
   const INVALID_AGENT_ID_RE = /^(?:dec|prj|req|fup|flw|tsk|tpr|ble|ws|img)_|^[JSPTFR]\d+$|\s/i;
   const GONE = ['agent_archived', 'not_found', 'invalid_target'];
-  const isBridgeSessionId = (id) => BRIDGE_SESSION_PREFIX_RE.test(id) || (sessionStore != null && ANY_BRIDGE_SESSION_RE.test(id));
+  const isBridgeSessionId = (id) => ANY_BRIDGE_SESSION_RE.test(id);
   function readAllSessionsState() {
     try { return { rows: sessionStore?.all() ?? [], ok: true }; } catch { return { rows: [], ok: false }; }
   }
@@ -469,11 +469,20 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       || Date.parse(b.createdAt) - Date.parse(a.createdAt));
     return { items, audience, monetQueue, fetchedAt: new Date(currentTime).toISOString() };
   }
-  const KNOWN = ['agent_archived', 'pending_decision_requires_reply', 'session_busy', 'engine_draining', 'paseo_unavailable', 'delivery_unconfirmed', 'not_found', 'invalid_target'];
-  const failure = (e) => (KNOWN.includes(e?.code ?? e?.message) ? (e.code ?? e.message) : 'paseo_unavailable');
+  const KNOWN = ['agent_archived', 'pending_decision_requires_reply', 'session_busy', 'session_stopped', 'engine_draining', 'delegation_unavailable', 'delegation_busy', 'delegation_failed', 'paseo_unavailable', 'delivery_unconfirmed', 'not_found', 'invalid_target'];
+  const TRANSIENT = new Set(['paseo_unavailable', 'engine_draining', 'delegation_unavailable', 'delegation_busy']);
+  const failure = (e, decisionId = null) => {
+    const raw = e?.code ?? e?.message;
+    if (KNOWN.includes(raw)) return raw;
+    const safeCode = typeof e?.code === 'string' && /^[a-z0-9_]{1,48}$/i.test(e.code) ? e.code : null;
+    report('decision_delivery_unknown_error', { id: decisionId, name: e?.name ?? 'Error', code: safeCode });
+    return 'paseo_unavailable';
+  };
   async function deliver(record) {
     if (record.delivery.state !== 'pending' || record.delivery.waiting) return record;
-    let error = null, queued = false;
+    const messageId = record.delivery.messageId;
+    let error = null, queued = false, nonRetryable = false;
+    inFlightDeliveries.add(messageId);
     try {
       const rawAgent = typeof record.source?.paseoAgentId === 'string' ? record.source.paseoAgentId.trim() : '';
       const sessionsState = isBridgeSessionId(rawAgent) ? readAllSessionsState() : { rows: null, ok: true };
@@ -493,18 +502,22 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       // A Work engine session queues the answer behind its running turn (once per
       // message id) instead of refusing it, so a parent that never idles still
       // gets it at its next turn and the answer leaves the board (2026-11-26).
-      const sent = await daemon.send(targetAgent, { text: message, messageId: record.delivery.messageId, queue: true, force: false });
+      const sent = await daemon.send(targetAgent, { text: message, messageId, queue: true, force: false });
       queued = sent?.queued === true;
       const after = queued ? null : await daemon.status(targetAgent);
-      if (!queued && !after.activeTurn && after.daemonStatus !== 'running' && !(Date.parse(after.updatedAt) > sentAt && Date.parse(after.updatedAt) > Date.parse(before.updatedAt))) throw new Error('delivery_unconfirmed');
+      if (!queued && (!after || (!after.activeTurn && after.daemonStatus !== 'running' && !(Date.parse(after.updatedAt) > sentAt && Date.parse(after.updatedAt) > Date.parse(before.updatedAt))))) throw new Error('delivery_unconfirmed');
     } catch (e) {
-      error = failure(e);
+      nonRetryable = e instanceof TypeError || e instanceof ReferenceError;
+      error = failure(e, record.id);
+    } finally {
+      inFlightDeliveries.delete(messageId);
     }
     // `session_busy` (and `engine_draining` during a graceful Work reload) are
     // transient refusals before anything is accepted: wait and deliver cleanly.
-    if ((error === 'session_busy' || error === 'engine_draining') && (record.delivery.holds ?? 0) < limits.maxHolds) return store.hold(record.id, record.delivery.messageId);
-    let updated = store.settle(record.id, record.delivery.messageId, error ? 'failed' : 'delivered', error === 'session_busy' ? 'delivery_wait_expired' : error, { queued });
-    if (GONE.includes(error)) updated = store.retire(record.id, error, record.delivery.messageId);
+    if ((error === 'session_busy' || error === 'engine_draining') && (record.delivery.holds ?? 0) < limits.maxHolds) return store.hold(record.id, messageId);
+    const settledError = error === 'session_busy' ? 'delivery_wait_expired' : error;
+    const exhausted = Boolean(error) && (nonRetryable || (record.answer?.answeredBy === 'monet' && record.delivery.attempts >= limits.maxHolds));
+    const updated = store.settle(record.id, messageId, error ? 'failed' : 'delivered', settledError, { queued, exhausted, retire: GONE.includes(error) });
     sessions?.invalidateSync?.();
     await sync();
     return updated;
@@ -520,11 +533,11 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       store.requeueMonetFailed?.({ maxMs: limits.maxMs, maxHolds: limits.maxHolds });
       const waiting = recordsView().filter((r) => isWaiting(r) && r.delivery.waiting);
       const waitingSessions = waiting.length ? readAllSessionsState() : { rows: null, ok: true };
-      for (const key of nextCheck.keys()) if (!waiting.some((r) => r.delivery.messageId === key)) { nextCheck.delete(key); unavailableSince.delete(key); }
+      for (const key of nextCheck.keys()) if (!waiting.some((r) => r.id === key)) { nextCheck.delete(key); unavailableSince.delete(key); }
       let settled = false;
       for (const r of waiting) {
-        const key = r.delivery.messageId, waited = now() - Date.parse(r.delivery.waitingSince);
-        const fail = (error, opts = {}) => { const claimed = store.release(r.id, key); if (claimed) { store.settle(r.id, key, 'failed', error, opts); if (GONE.includes(error)) store.retire(r.id, error, key); settled = true; } };
+        const key = r.id, messageId = r.delivery.messageId, waited = now() - Date.parse(r.delivery.waitingSince);
+        const fail = (error, opts = {}) => { const claimed = store.release(r.id, messageId); if (claimed) { store.settle(r.id, messageId, 'failed', error, { ...opts, retire: GONE.includes(error) }); settled = true; } };
         if (waited > limits.maxMs) { fail('delivery_wait_expired', { exhausted: true }); continue; }
         if (now() < (nextCheck.get(key) ?? 0)) continue;
         nextCheck.set(key, now() + (waited < limits.fastForMs ? limits.fastMs : limits.slowMs));
@@ -537,12 +550,12 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
           status = await daemon.status(target.agentId);
           unavailableSince.delete(key);
         } catch (e) {
-          const error = failure(e);
-          if (error === 'paseo_unavailable' || error === 'engine_draining') {
+          const error = failure(e, r.id);
+          if (TRANSIENT.has(error)) {
             // A restarting Paseo or draining Work engine is not a lost conversation; a stopped one is.
             if (!unavailableSince.has(key)) unavailableSince.set(key, now());
             if (now() - unavailableSince.get(key) >= limits.unavailableMs) fail(error, { exhausted: true });
-          } else fail(error);
+          } else fail(error, { exhausted: e instanceof TypeError || e instanceof ReferenceError });
           continue;
         }
         if (status.archivedAt) { fail('agent_archived'); continue; }
@@ -550,7 +563,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
         // still working: the answer keeps waiting.
         if (status.pending?.length) continue;
         if (status.engine !== 'laa-work' && (status.activeTurn || !['idle', 'closed', 'error'].includes(status.daemonStatus))) continue;
-        const claimed = store.release(r.id, key);
+        const claimed = store.release(r.id, messageId);
         if (!claimed) continue;
         const result = await deliver(claimed);
         if (result.delivery?.state !== 'pending') settled = true;

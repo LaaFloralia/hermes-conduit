@@ -271,10 +271,17 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
       if (r.monetAnswer !== undefined && !r.overturned) return false;
       // A prior answer remains readable if its kind has since been tightened.
       // Current authority is enforced on new answers, not during schema validation.
+      const isValidAnswerMessageId = (value, maxAttempt) => {
+        if (typeof value !== 'string') return false;
+        const prefix = `${r.id}:answer:`;
+        if (!value.startsWith(prefix)) return false;
+        const n = value.slice(prefix.length);
+        return /^[1-9][0-9]*$/.test(n) && Number.isSafeInteger(Number(n)) && Number(n) <= maxAttempt;
+      };
       if (r.previousAttempt !== undefined && (!r.overturned || !d?.waiting || !validTime(r.previousAttempt.at)
-        || r.previousAttempt.messageId !== `${r.id}:answer:${d.attempts - 1}`)) return false;
+        || !isValidAnswerMessageId(r.previousAttempt.messageId, d.attempts - 1))) return false;
       if (!a || !d || !validTime(a.answeredAt) || !['pending', 'delivered', 'failed', 'stored', 'gone'].includes(d.state)
-        || !Number.isSafeInteger(d.attempts) || d.attempts < 1 || d.messageId !== `${r.id}:answer:${d.attempts}`
+        || !Number.isSafeInteger(d.attempts) || d.attempts < 1 || !isValidAnswerMessageId(d.messageId, d.attempts)
         || (d.state === 'delivered' ? !validTime(d.deliveredAt) : d.deliveredAt !== null)
         || (['failed', 'gone'].includes(d.state) ? text(d.error, 'error', 80) !== d.error : d.error !== null)
         // `waiting` holds an accepted answer for a busy conversation; only a pending delivery may carry it.
@@ -590,7 +597,8 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
     }),
     // `queued`: the conversation accepted the answer into its queue behind a running turn.
     // `fromStored`: flow-owned delivery (source.paseoAgentId === null) confirmed after consumeDecision / consumeRaised.
-    settle(id, messageId, state, error = null, { queued = false, fromStored = false, exhausted = false } = {}) {
+    // `retire`: atomically transition a failed GONE_ERRORS delivery directly to `gone` in one locked write.
+    settle(id, messageId, state, error = null, { queued = false, fromStored = false, exhausted = false, retire = false } = {}) {
       return mutate((s, { markDirty }) => {
         const r = find(s, id);
         if (r.previousAttempt?.messageId === messageId) {
@@ -602,9 +610,10 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
         delete r.previousAttempt;
         for (const key of WAIT_FIELDS) delete r.delivery[key];
         delete r.delivery.exhausted;
-        Object.assign(r.delivery, { state, error, deliveredAt: state === 'delivered' ? stamp() : null,
-          ...(state === 'delivered' && queued ? { queued: true } : {}),
-          ...(state === 'failed' && exhausted ? { exhausted: true } : {}) });
+        const nextState = (retire && state === 'failed' && GONE_ERRORS.has(error)) ? 'gone' : state;
+        Object.assign(r.delivery, { state: nextState, error, deliveredAt: nextState === 'delivered' ? stamp() : null,
+          ...(nextState === 'delivered' && queued ? { queued: true } : {}),
+          ...(nextState === 'failed' && exhausted ? { exhausted: true } : {}) });
         r.updatedAt = stamp();
         markDirty();
         return r;
@@ -678,7 +687,9 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
           Object.assign(r.delivery, {
             state: 'pending',
             attempts,
-            messageId: `${r.id}:answer:${attempts}`,
+            // Preserve the original messageId so daemon-side deduplication prevents
+            // duplicate delivery on retries (especially after `delivery_unconfirmed`).
+            messageId: r.delivery.messageId || `${r.id}:answer:${attempts}`,
             error: null,
             deliveredAt: null,
             waiting: true,

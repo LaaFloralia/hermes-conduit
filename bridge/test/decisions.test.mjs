@@ -1549,3 +1549,96 @@ test('legacy ses_* decisions are not withdrawn or retired on transient sessionSt
   const retried = await f.service.answer({ id: failedLegacy.id, deviceId: 'phone', body: { requestId: 'retry-legacy-failed' }, retry: true });
   assert.equal(retried.decision.delivery.state, 'delivered');
 });
+
+test('isBridgeSessionId rejects short/non-hex ses_* IDs even when sessionStore is null', async (t) => {
+  const f = fixture(t, { sessionStore: null });
+  for (const bad of ['ses_123', 'ses_nothex', 'ses_foo_bar']) {
+    assert.throws(
+      () => f.service.add(request({ requestId: `add-${bad}`, source: { paseoAgentId: bad, name: 'Bad' } })),
+      code('decision_invalid'),
+    );
+    const stored = f.store.add({
+      ...request({ requestId: `legacy-${bad}` }),
+      source: { paseoAgentId: bad, sessionId: bad, name: 'Legacy Bad' },
+    }).decision;
+    const ans = await f.service.answer({ id: stored.id, deviceId: 'phone', body: { requestId: `ans-${bad}`, optionIndex: 0 } });
+    assert.equal(ans.decision.delivery.state, 'gone');
+    assert.equal(ans.decision.delivery.error, 'invalid_target');
+  }
+  assert.equal(f.sent.length, 0);
+});
+
+test('sync does not prematurely fail an in-flight deliver past 60s, while still failing orphaned pending records', async (t) => {
+  const f = fixture(t);
+  let release;
+  f.daemon.send = async (id, message) => {
+    await new Promise((resolve) => { release = resolve; });
+    f.sent.push({ id, ...message });
+  };
+  const r = f.service.add(request({ requestId: 'inflight-slow' })).decision;
+  const pendingAnswer = f.service.answer({ id: r.id, deviceId: 'phone', body: { requestId: 'a-slow', optionIndex: 0 } });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  f.advance(120_000);
+  await f.service.sync();
+  assert.equal(f.store.get(r.id).delivery.state, 'pending');
+
+  // Orphaned pending (no active deliver call) is still failed after 60s.
+  const orphan = f.service.add(request({ requestId: 'orphan-pending' })).decision;
+  f.store.reserve(orphan.id, 'phone', { requestId: 'a-orphan', optionIndex: 0 });
+  f.advance(61_000);
+  await f.service.sync();
+  assert.equal(f.store.get(orphan.id).delivery.state, 'failed');
+  assert.equal(f.store.get(orphan.id).delivery.error, 'delivery_unconfirmed');
+
+  // Completing the slow in-flight send still settles as delivered.
+  f.daemon.status = async () => ({ daemonStatus: 'running', activeTurn: true, pending: [], updatedAt: new Date(f.now() + 1000).toISOString() });
+  release();
+  const done = await pendingAnswer;
+  assert.equal(done.decision.delivery.state, 'delivered');
+});
+
+test('delivery preserves known codes, guards null status, logs redacted unknown errors, exhausts TypeError, and settles GONE atomically', async (t) => {
+  const logs = [];
+  const f = fixture(t, { log: (entry) => logs.push(entry) });
+
+  // 1) Null after-send status maps cleanly to delivery_unconfirmed (not TypeError).
+  let sentOnce = false;
+  f.daemon.status = async () => (sentOnce ? null : { daemonStatus: 'idle', activeTurn: false, pending: [], updatedAt: new Date(f.now() - 1000).toISOString() });
+  f.daemon.send = async () => { sentOnce = true; };
+  const nullStatus = f.service.add(request({ requestId: 'null-after' })).decision;
+  const rNull = await f.service.answer({ id: nullStatus.id, deviceId: 'phone', body: { requestId: 'a-null', optionIndex: 0 } });
+  assert.equal(rNull.decision.delivery.state, 'failed');
+  assert.equal(rNull.decision.delivery.error, 'delivery_unconfirmed');
+
+  // 2) Known daemon/delegation error codes are preserved rather than collapsed.
+  for (const errCode of ['session_stopped', 'delegation_failed', 'delegation_unavailable', 'delegation_busy']) {
+    sentOnce = false;
+    f.daemon.status = async () => { throw new BridgeError(503, errCode, `detail-${errCode}`); };
+    const item = f.service.add(request({ requestId: `code-${errCode}` })).decision;
+    const ans = await f.service.answer({ id: item.id, deviceId: 'phone', body: { requestId: `a-${errCode}`, optionIndex: 0 } });
+    assert.equal(ans.decision.delivery.state, 'failed');
+    assert.equal(ans.decision.delivery.error, errCode);
+  }
+
+  // 3) Unknown error emits redacted diagnostic without leaking message; TypeError sets exhausted=true.
+  f.daemon.status = async () => { throw new TypeError('super-secret-path'); };
+  const typeErrItem = f.service.add(request({ requestId: 'type-err', impact: '【任せられる】検証' })).decision;
+  const typeErrAns = await f.service.answerAsMonet({ id: typeErrItem.id, body: { optionIndex: 0 }, reason: '型エラー' });
+  assert.equal(typeErrAns.decision.delivery.state, 'failed');
+  assert.equal(typeErrAns.decision.delivery.error, 'paseo_unavailable');
+  assert.equal(typeErrAns.decision.delivery.exhausted, true);
+  assert.ok(logs.some((e) => e.event === 'decision_delivery_unknown_error' && e.name === 'TypeError'));
+  assert.ok(!JSON.stringify(logs).includes('super-secret-path'));
+
+  // 4) GONE delivery settles directly to `gone` atomically via store.settle(..., { retire: true }).
+  const origRetire = f.store.retire;
+  let retireCalls = 0;
+  f.store.retire = (...args) => { retireCalls += 1; return origRetire(...args); };
+  f.daemon.status = async () => ({ archivedAt: '2026-12-20T00:00:00Z' });
+  const goneItem = f.service.add(request({ requestId: 'atomic-gone' })).decision;
+  const goneAns = await f.service.answer({ id: goneItem.id, deviceId: 'phone', body: { requestId: 'a-gone', optionIndex: 0 } });
+  assert.equal(goneAns.decision.delivery.state, 'gone');
+  assert.equal(goneAns.decision.delivery.error, 'agent_archived');
+  assert.equal(retireCalls, 0);
+});

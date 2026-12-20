@@ -485,6 +485,40 @@ test('C5 failed Monet delivery is requeued through waiting path, bounded by WAIT
   await gone.service.deliverWaiting();
   assert.equal(gone.store.get(lost.id).delivery.state, 'gone');
   assert.equal(gone.service.stats().monetDeliveryFailed, 0);
+
+  // 5) requeueMonetFailed keeps the original messageId (preventing duplicates on delivery_unconfirmed)
+  //    and enforces fastMs backoff across requeues instead of hammering every 5s.
+  const dup = fixture(t, { limits: { ...WAIT_LIMITS, maxHolds: 3 } });
+  const seenIds = [];
+  dup.daemon.status = async () => ({
+    daemonStatus: 'idle',
+    activeTurn: false,
+    pending: [],
+    updatedAt: new Date(dup.now() - 1000).toISOString(),
+  });
+  dup.daemon.send = async (_id, message) => { seenIds.push(message.messageId); };
+  const unconf = dup.service.add(request({ requestId: 'retry-unconf', impact: '【任せられる】未確認再送' })).decision;
+  await dup.service.answerAsMonet({ id: unconf.id, body: { optionIndex: 0 }, reason: '重複防止' });
+  assert.equal(dup.store.get(unconf.id).delivery.error, 'delivery_unconfirmed');
+  assert.equal(seenIds.length, 1);
+
+  // First deliverWaiting retries immediately (no prior nextCheck entry), recording nextCheck at +15s.
+  await dup.service.deliverWaiting();
+  assert.equal(seenIds.length, 2);
+  assert.equal(seenIds[1], seenIds[0]);
+
+  // 5s later must be suppressed by nextCheck (keyed on decision id, not messageId).
+  dup.advance(5_000);
+  await dup.service.deliverWaiting();
+  assert.equal(seenIds.length, 2);
+
+  // At +15s total, third attempt runs with the exact same messageId and exhausts cleanly.
+  dup.advance(10_000);
+  await dup.service.deliverWaiting();
+  assert.equal(seenIds.length, 3);
+  assert.deepEqual(seenIds, [seenIds[0], seenIds[0], seenIds[0]]);
+  assert.equal(dup.store.get(unconf.id).delivery.state, 'failed');
+  assert.equal(dup.store.get(unconf.id).delivery.exhausted, true);
 });
 
 test('C6 stats: monetOpenOldestAt, monetOpenStale (>30m delegable or unmarked), monetDeliveryFailed, escalated', async (t) => {
