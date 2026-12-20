@@ -43,13 +43,33 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                 }
                 let idle = measure(nil)
                 let thinking = measure("Thinking")
+                let analyzing = measure("解析中…")
+                let jpThinking = measure("シンキング中")
                 let tool = measure("Running a command")
                 XCTAssertLessThanOrEqual(thinking.width, width + 0.5)
                 XCTAssertEqual(thinking.width, tool.width, accuracy: 0.5)
                 XCTAssertEqual(thinking.height, tool.height, accuracy: 0.5)
+                XCTAssertEqual(analyzing.width, jpThinking.width, accuracy: 0.5)
+                XCTAssertEqual(analyzing.height, jpThinking.height, accuracy: 0.5)
+                XCTAssertEqual(thinking.height, analyzing.height, accuracy: 0.5)
                 XCTAssertEqual(thinking.height - idle.height, LAAHeaderActivityLayout.height(type), accuracy: 1)
             }
         }
+    }
+
+    func testHeaderMascotHitShapeTrimsOverlapWithoutMovingFrame() {
+        let frame = CGRect(x: 0, y: 0, width: 82, height: 82)
+        let regular = LAAHeaderMascotHitShape(bottomInset: LAAConversationHeaderLayout.nameOverlap(compact: false)).path(in: frame)
+        XCTAssertEqual(regular.boundingRect, CGRect(x: 0, y: 0, width: 82, height: 67))
+        XCTAssertTrue(regular.contains(CGPoint(x: 41, y: 30)))
+        XCTAssertFalse(regular.contains(CGPoint(x: 41, y: 74)), "Lower overlap passes taps to the pill beneath the mascot")
+
+        let compact = LAAHeaderMascotHitShape(bottomInset: LAAConversationHeaderLayout.nameOverlap(compact: true))
+            .path(in: CGRect(x: 0, y: 0, width: 70, height: 70))
+        XCTAssertEqual(compact.boundingRect, CGRect(x: 0, y: 0, width: 70, height: 58))
+
+        XCTAssertEqual(LAAHeaderMascotHitShape(bottomInset: -4).path(in: frame).boundingRect, frame)
+        XCTAssertEqual(LAAHeaderMascotHitShape(bottomInset: 120).path(in: frame).boundingRect.height, 0)
     }
 
     func testConnectingLabelRequiresTheCurrentWaitToHaveElapsed() {

@@ -448,8 +448,11 @@ struct LAAWorkSessionDetail: View {
             Button { showingInitialInstruction = true } label: {
                 arrangement {
                     LAAWorkHeaderAvatar(session: session, size: placement == .inline ? 44 : size, obscured: avatarPaused)
+                        .allowsHitTesting(false)
+                        .zIndex(1)
                     LAAWorkSessionHeaderPill(session: session)
                         .frame(maxWidth: compact ? nil : layout.nameWidth(screenWidth: screenWidth))
+                        .zIndex(0)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .contentShape(Rectangle())
@@ -780,17 +783,49 @@ struct LAAWorkSessionDetail: View {
         workChildren.map { LAAWorkChildren.child($0, options: options) }
     }
 
-    /// The pill while the turn runs: the phase, the time since the owner's
-    /// last message, and the children.
-    private func workingStatus(_ session: LAAWorkSession) -> LAAWorkingStatus? {
-        guard canStop(session) else { return nil }
+    /// The pill while the turn runs or while subagents remain active/relevant:
+    /// the phase, the time since the owner's last message, and the children.
+    static func workingStatus(
+        session: LAAWorkSession,
+        canStop: Bool,
+        compacting: Bool,
+        messages: [LAAWorkConversationMessage],
+        workChildren: [LAAWorkSession],
+        options: LAAWorkSessionOptions?
+    ) -> LAAWorkingStatus? {
         let start = LAAWorkChildren.turnStart(messages)
         let children = workChildren.filter { child in
             ["running", "created", "awaiting_decision", "stop_unconfirmed", "error"].contains(child.phase)
                 || (start.map { start in (LAAWorkChildren.date(child.updatedAt)?.timeIntervalSince(start) ?? 0) > 0 } ?? false)
         }
-        return LAAWorkingStatus(word: compacting ? LAAWorkPresentation.compacting : LAAWorkPresentation.phase(session.phase), startedAt: start,
-                                orb: .thinking, children: children.map { LAAWorkChildren.child($0, options: options) })
+        let mapped = children.map { LAAWorkChildren.child($0, options: options) }
+        if canStop {
+            return LAAWorkingStatus(
+                word: compacting ? LAAWorkPresentation.compacting : LAAWorkPresentation.phase(session.phase),
+                startedAt: start,
+                orb: .thinking,
+                children: mapped
+            )
+        }
+        guard !mapped.isEmpty else { return nil }
+        return LAAWorkingStatus(
+            word: LAAWorkPresentation.phase(session.phase),
+            startedAt: nil,
+            orb: .idle,
+            children: mapped,
+            agentsOnly: true
+        )
+    }
+
+    private func workingStatus(_ session: LAAWorkSession) -> LAAWorkingStatus? {
+        Self.workingStatus(
+            session: session,
+            canStop: canStop(session),
+            compacting: compacting,
+            messages: messages,
+            workChildren: workChildren,
+            options: options
+        )
     }
 
     /// A spawn batch's card; a row opens that child's session here.
@@ -1587,7 +1622,6 @@ struct LAAWorkHeaderAvatar: View {
 /// The fixed harness, title and phase remain a standalone pill.
 struct LAAWorkSessionHeaderPill: View {
     let session: LAAWorkSession
-    @Environment(\.laaClearGlassControls) private var clearGlass
 
     var body: some View {
         HStack(spacing: 8) {
@@ -1608,33 +1642,30 @@ struct LAAWorkSessionHeaderPill: View {
                 .laaTextStyle(.note).fixedSize()
             }
         }
-        .modifier(LAAWorkSessionHeaderGlass(clear: clearGlass))
+        .modifier(LAAWorkSessionHeaderGlass())
         .accessibilityElement(children: .combine)
     }
 }
 
 private struct LAAWorkSessionHeaderGlass: ViewModifier {
-    let clear: Bool
-    @Namespace private var glass
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    func body(content: Content) -> some View {
+    @ViewBuilder func body(content: Content) -> some View {
         let title = content
-            .padding(.horizontal, LAASpace.s8)
+            .padding(.leading, LAASpace.s8)
+            .padding(.trailing, LAASpace.s12)
             .padding(.vertical, LAASpace.s4)
-            .background { if clear { LAAColor.surface } }
-        LAAGlassClusterScope {
-            if typeSize.isAccessibilitySize {
-                // A tall capsule would cut the first and last glyphs off a two-line title.
-                let shape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
-                title.clipShape(shape).laaInteractiveGlass(in: shape, glassID: "work.title", namespace: glass)
-            } else {
-                title
-                    // laa-design:allow pill Session header pill clips photo backing to match its OS glass capsule.
-                    .clipShape(Capsule())
-                    // laa-design:allow pill Session header pill uses OS Liquid Glass capsule geometry.
-                    .laaInteractiveGlass(in: Capsule(), glassID: "work.title", namespace: glass)
-            }
+        // Apply native Apple Liquid Glass directly without a single-child
+        // GlassEffectContainer, glassEffectID, or pre-glass clipShape so the
+        // pill matches adjacent toolbar circular glass controls.
+        if typeSize.isAccessibilitySize {
+            // A tall capsule would cut the first and last glyphs off a two-line title.
+            let shape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+            title.laaInteractiveGlass(in: shape)
+        } else {
+            title
+                // laa-design:allow pill Session header pill uses OS Liquid Glass capsule geometry.
+                .laaInteractiveGlass(in: Capsule())
         }
     }
 }

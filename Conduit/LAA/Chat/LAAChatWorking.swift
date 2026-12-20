@@ -88,8 +88,9 @@ enum LAAChatWorking {
             ? groups.group(forSessionIDs: ids) : nil
         let speaker = group == nil ? nil : groups.liveSpeaker(forSessionIDs: ids)
         let failed = app.laaActiveTurnFailure != nil
+        let hasActiveDelegate = app.delegateAgents.contains(where: { $0.status.isActive })
         guard app.isConnected, app.turnState != .reconnecting, !failed, !app.showsOfflineChatCopy, !app.showsPendingNewChat,
-              app.activeRoomSurface == nil, app.isBusy || speaker != nil else {
+              app.activeRoomSurface == nil, app.isBusy || speaker != nil || hasActiveDelegate else {
             return LAAChatTurn(status: nil, motion: failed ? .error : .idle, hasHeader: false)
         }
         // Autonomous replies can arrive long after the last user message.

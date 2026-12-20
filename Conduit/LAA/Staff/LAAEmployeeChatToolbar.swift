@@ -435,6 +435,18 @@ enum LAAConversationHeaderLayout {
     }
 }
 
+/// Hit-test shape for the 3D header mascot sitting in front of the name pill:
+/// keeps the full mascot art rendered above the pill while letting taps on the
+/// overlapping lower band pass straight through to the pill button below.
+struct LAAHeaderMascotHitShape: Shape {
+    let bottomInset: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let trimmedHeight = max(0, rect.height - max(0, bottomInset))
+        return Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: trimmedHeight))
+    }
+}
+
 enum LAAEmployeeCallAvailability {
     @MainActor
     static func reason(appState: AppState, bridge: LAABridgeSession.Status, calls: LAAEmployeeCallCoordinator) -> String? {
@@ -507,10 +519,11 @@ struct LAAEmployeeHeader: View {
             Button { showDetails = true } label: {
                 LAAHeaderAvatar(profile: profile, name: name, fallbackURL: avatarURL, size: mascotSize,
                                 motion: motionState ?? activity.motionState, obscured: showDetails || isObscured)
-                    .contentShape(Rectangle())
+                    .contentShape(LAAHeaderMascotHitShape(bottomInset: nameOverlap))
             }
             .buttonStyle(.plain)
-            .zIndex(0)
+            .contentShape(LAAHeaderMascotHitShape(bottomInset: nameOverlap))
+            .zIndex(1)
             .accessibilityHidden(true)
 
             LAAConversationHeaderPill(working: working, obscured: showDetails || isObscured,
@@ -518,7 +531,7 @@ struct LAAEmployeeHeader: View {
                                       identifier: "laa.employee.header", action: { showDetails = true }) {
                 namePillLabel
             }
-            .zIndex(1)
+            .zIndex(0)
         }
         .fixedSize(horizontal: false, vertical: true)
             // The mascot opens the employee's introduction, as it did before
@@ -559,9 +572,7 @@ struct LAAConversationHeaderPill<Title: View>: View {
     let action: () -> Void
     @ViewBuilder let title: Title
 
-    @Namespace private var glass
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.laaClearGlassControls) private var clear
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.laaForceReduceMotion) private var forceStill
     @Environment(\.laaTabActive) private var tabActive
@@ -571,45 +582,55 @@ struct LAAConversationHeaderPill<Title: View>: View {
 
     private var still: Bool { reduceMotion || forceStill || lowPower || obscured || !tabActive || !visibleActive }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
         let expanded = working != nil
-        let shape = RoundedRectangle(cornerRadius: clear ? LAARadius.card : LAARadius.control, style: .continuous)
-        LAAGlassClusterScope {
-            LAAHeaderActivityLayout(typeSize: typeSize, progress: expanded ? 1 : 0) {
-                Button(action: action) {
-                    title
-                        .foregroundStyle(LAAColor.text)
-                        .padding(.horizontal, LAASpace.s12)
-                        .padding(.vertical, 5)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .contentShape(.interaction, shape)
-                }
-                .buttonStyle(LAATactilePressButtonStyle())
-                .accessibilityLabel(Text(verbatim: label))
-                .accessibilityValue(Text(verbatim: value))
-                .accessibilityIdentifier(identifier)
-
-                // The title button alone owns taps. Keep a stable second
-                // layout slot so reversals never depend on a departing row.
-                ZStack {
-                    if let working {
-                        activityLine(working)
-                            .transition(still ? .identity : .opacity.combined(with: .offset(y: -LAASpace.s4)))
-                    }
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(!expanded)
+        let isAccessibility = typeSize.isAccessibilitySize
+        let pillContent = LAAHeaderActivityLayout(typeSize: typeSize, progress: expanded ? 1 : 0) {
+            Button(action: action) {
+                title
+                    .foregroundStyle(LAAColor.text)
+                    .padding(.horizontal, LAASpace.s16)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxHeight: .infinity, alignment: .top)
             }
-            .clipShape(shape)
-            .contentShape(.interaction, shape)
-            .background { if clear { shape.fill(LAAColor.surface) } }
-            .laaInteractiveGlass(in: shape, glassID: "conversation.title", namespace: glass)
-            .animation(LAAGlassMotion.spring(expanded ? .soft : .snappy, reduceMotion: still), value: expanded)
+            .buttonStyle(LAATactilePressButtonStyle())
+            .accessibilityLabel(Text(verbatim: label))
+            .accessibilityValue(Text(verbatim: value))
+            .accessibilityIdentifier(identifier)
+
+            // The title button alone owns taps. Keep a stable second
+            // layout slot so reversals never depend on a departing row.
+            ZStack {
+                if let working {
+                    activityLine(working)
+                        .transition(still ? .identity : .opacity.combined(with: .offset(y: -LAASpace.s4)))
+                }
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(!expanded)
         }
+        .animation(LAAGlassMotion.spring(expanded ? .soft : .snappy, reduceMotion: still), value: expanded)
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+
+        // Apply native Apple Liquid Glass directly without a single-child
+        // GlassEffectContainer, glassEffectID, or pre-glass clipShape so the
+        // pill matches adjacent toolbar circular glass controls.
+        if isAccessibility {
+            let shape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+            pillContent
+                .contentShape(.interaction, shape)
+                .laaInteractiveGlass(in: shape)
+        } else {
+            // laa-design:allow pill Header title pill matches adjacent OS Liquid Glass capsule geometry.
+            let shape = Capsule()
+            pillContent
+                .contentShape(.interaction, shape)
+                .laaInteractiveGlass(in: shape)
         }
     }
 
@@ -633,9 +654,6 @@ struct LAAConversationHeaderPill<Title: View>: View {
         .animation(LAAGlassMotion.spring(.snappy, reduceMotion: still), value: status.startedAt == nil)
         .padding(.bottom, LAASpace.s4)
         .frame(maxWidth: .infinity, minHeight: LAAHeaderActivityLayout.height(typeSize))
-        .overlay(alignment: .top) {
-            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
-        }
         .padding(.horizontal, LAASpace.s16)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(status.children.isEmpty ? "chat.working" : "chat.working.activity")

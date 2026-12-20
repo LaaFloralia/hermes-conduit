@@ -269,14 +269,14 @@ struct LAAGroupHeader: View {
     var body: some View {
         VStack(spacing: -nameOverlap) {
             carouselStage
-                .zIndex(0)
+                .zIndex(1)
 
             LAAConversationHeaderPill(working: working, obscured: showEditor || isObscured,
                                       label: accessibilityText.label, value: accessibilityText.value,
                                       identifier: "laa.group.header", action: { showEditor = true }) {
                 namePill
             }
-            .zIndex(1)
+            .zIndex(0)
         }
         .fixedSize(horizontal: false, vertical: true)
         .contentShape(Rectangle())
@@ -348,15 +348,16 @@ struct LAAGroupHeader: View {
                                 fallbackURL: appState.profileAvatarURL(for: displayedProfile) ?? avatarURL,
                                 size: mascotSize, motion: resolvedMotionState ?? activity.motionState,
                                 obscured: showEditor || isObscured)
-                    .contentShape(Rectangle())
+                    .contentShape(LAAHeaderMascotHitShape(bottomInset: nameOverlap))
             }
             .buttonStyle(.plain)
+            .contentShape(LAAHeaderMascotHitShape(bottomInset: nameOverlap))
             .offset(x: dragOffset * 0.55)
             .zIndex(2)
             .accessibilityHidden(true)
         }
         .frame(minWidth: stage.width, minHeight: mascotSize)
-        .contentShape(Rectangle())
+        .contentShape(LAAHeaderMascotHitShape(bottomInset: nameOverlap))
         // DEBUG UI-test fixture only: which view a touch on the stage reaches.
         .laaFixtureHitProbe()
     }

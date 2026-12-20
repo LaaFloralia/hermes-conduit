@@ -119,6 +119,52 @@ final class LAAChatWorkingTests: XCTestCase {
         XCTAssertNotNil(turn().header)
     }
 
+    func testActiveDelegateKeepsBottomCenterControlVisibleWhenChatTurnIsIdle() throws {
+        let (app, groups, calls) = fixture()
+        let directID = "direct-with-delegate"
+        app.activeSessionId = directID
+        app.setActiveProfileForTesting("laa-cto")
+        app.setTurnStateForTesting(.idle)
+        XCTAssertFalse(app.isBusy)
+
+        app.laaApplyStreamEventForTesting(.delegateAgent(sessionId: directID, activity: agent("d1", .running)))
+        let turn = LAAChatWorking.turn(in: app, groups: groups, headerCalls: calls)
+        let composer = try XCTUnwrap(turn.composer)
+        XCTAssertTrue(composer.agentsOnly)
+        XCTAssertEqual(composer.children.map(\.id), ["d1"])
+        XCTAssertEqual(turn.header?.word, "Working with subagents")
+    }
+
+    func testWorkSessionWorkingStatusKeepsBottomCenterSubagentControlWhenParentIdle() throws {
+        let parent = try session("parent", created: "2026-11-25T01:00:00Z", phase: "idle")
+        let runningChild = try session("child-running", created: "2026-11-25T01:00:10Z", phase: "running")
+        let doneChild = try session("child-done", created: "2026-11-25T00:50:00Z", phase: "closed")
+        let messages = [
+            LAAWorkConversationMessage(id: "m1", role: "user", text: "Check", timestamp: "2026-11-25T01:00:00Z"),
+        ]
+
+        let idleNoActive = LAAWorkSessionDetail.workingStatus(
+            session: parent, canStop: false, compacting: false, messages: messages,
+            workChildren: [doneChild], options: nil
+        )
+        XCTAssertNil(idleNoActive)
+
+        let idleWithActive = try XCTUnwrap(LAAWorkSessionDetail.workingStatus(
+            session: parent, canStop: false, compacting: false, messages: messages,
+            workChildren: [doneChild, runningChild], options: nil
+        ))
+        XCTAssertTrue(idleWithActive.agentsOnly)
+        XCTAssertNil(idleWithActive.startedAt)
+        XCTAssertEqual(idleWithActive.children.map(\.id), ["child-running"])
+
+        let runningParent = try XCTUnwrap(LAAWorkSessionDetail.workingStatus(
+            session: parent, canStop: true, compacting: false, messages: messages,
+            workChildren: [runningChild], options: nil
+        ))
+        XCTAssertFalse(runningParent.agentsOnly)
+        XCTAssertEqual(runningParent.children.map(\.id), ["child-running"])
+    }
+
     func testAutonomousGroupClockAndSettledAgentCutoffNeverRewindWhenBusyArrives() {
         let (app, groups, calls) = fixture()
         @MainActor func turn() -> LAAChatTurn { LAAChatWorking.turn(in: app, groups: groups, headerCalls: calls) }
