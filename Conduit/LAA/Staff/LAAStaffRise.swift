@@ -64,21 +64,45 @@ enum LAAStaffRiseModel {
             mode = .wheel(goal: min(1.5, max(-0.5, previous + delta)), quiet: 0)
         }
 
+        static let unlockThreshold = LAAStaffRiseModel.veilClear
+
         static func destination(at position: Double, velocity: Double) -> Double {
-            position >= veilClear ? 1 : clamp01(position)
+            if position >= unlockThreshold { return 1 }
+            return clamp01(position)
         }
 
         mutating func release(velocity: Double, cancelled: Bool = false) {
             guard case .drag = mode else { return }
-            let clamped = clamp01(position)
-            if !cancelled, clamped >= veilClear {
+            if cancelled {
+                if position < 0 {
+                    settle(to: 0, velocity: velocity)
+                } else {
+                    position = clamp01(position)
+                    self.velocity = 0
+                    mode = .rest
+                }
+                return
+            }
+            if position >= Self.unlockThreshold {
                 enter()
                 return
             }
-            // Freeze at the released stage instead of auto-snapping to enter or reset.
-            position = clamped
+            if position < 0 {
+                settle(to: 0, velocity: velocity)
+                return
+            }
+            // Hold cleanly at the current mid-scroll position without snapping or auto-entering.
             self.velocity = 0
             mode = .rest
+        }
+
+        private mutating func settle(to goal: Double, velocity: Double) {
+            // Never leave an invisible overlay catching the next tap on Chat.
+            if goal >= Self.unlockThreshold, position >= Self.unlockThreshold { enter(); return }
+            mode = .settle(goal: goal)
+            // Bound the initial slope so even a flick cannot overshoot the detent.
+            let limit = (goal - position) * 14
+            self.velocity = max(min(0, limit), min(max(0, limit), velocity))
         }
 
         mutating func enter() {
@@ -106,18 +130,26 @@ enum LAAStaffRiseModel {
             position = goal + (error + slope * seconds) * decay
             velocity = (velocity - frequency * slope * seconds) * decay
             if case .wheel(let goal, let quiet) = mode {
-                if goal >= veilClear, position >= veilClear {
+                if goal >= Self.unlockThreshold, position >= Self.unlockThreshold {
                     enter()
                 } else if quiet > 0.16 {
-                    // Hold at the stopped scroll position; only full scroll-to-top unlocks.
-                    position = clamp01(position)
-                    velocity = 0
-                    mode = .rest
+                    let target = Self.destination(at: goal, velocity: velocity)
+                    if target >= Self.unlockThreshold, position >= Self.unlockThreshold {
+                        enter()
+                    } else if abs(position - target) < 0.0005 && abs(velocity) < 0.01 {
+                        position = target
+                        velocity = 0
+                        mode = .rest
+                    } else {
+                        settle(to: target, velocity: velocity)
+                    }
                 }
-            } else if goal == 1, position >= veilClear {
+            } else if goal >= Self.unlockThreshold, position >= Self.unlockThreshold {
                 enter()
-            } else if abs(position) < 0.0005 && abs(velocity) < 0.01 {
-                self = Self()
+            } else if abs(position - goal) < 0.0005 && abs(velocity) < 0.01 {
+                position = goal
+                velocity = 0
+                mode = .rest
             }
         }
     }
@@ -151,6 +183,14 @@ enum LAAStaffRiseModel {
 
     static func backdropOpacity(at t: Double) -> Double { 1 - smoothstep(0.85, veilClear, t) }
 
+    /// The orbital back sphere stays legible in both dark and daylight skies.
+    static func globeOpacity(at t: Double, isDark: Bool) -> Double {
+        let lift = smoothstep(0, 0.303, t)
+        let fade = 1 - smoothstep(0.80, 0.96, t)
+        let base = isDark ? (0.36 + 0.64 * lift) : (0.52 + 0.48 * lift)
+        return base * fade
+    }
+
     static func titleState(at t: Double) -> (opacity: Double, blur: Double, scale: Double) {
         let dissolve = smoothstep(0.102, 0.238, t)
         return (1 - dissolve, 14 * dissolve, 1 - 0.09 * dissolve)
@@ -167,10 +207,13 @@ enum LAAStaffRiseModel {
         let start = lensDiameter(in: size)
         let pulse = sin((t - 0.303) * 28) * smoothstep(0.303, 0.36, t)
         let rest = orbRestDiameter * (1 + 0.026 * pulse - 0.20 * exit)
+        // Peak prismatic refraction during lift, then sustain living Liquid Glass dispersion until exit.
+        let riseChromatic = (0.30 + 0.70 * smoothstep(0.012, 0.125, t)) * (1 - 0.48 * smoothstep(0.18, 0.34, t))
+        let sustainedChromatic = clamp01(riseChromatic + 0.05 * sin(t * 18)) * (1 - exit)
         return DomeState(
             centerYFraction: 0.992 - (0.992 - orbCenterY) * lift,
             diameter: start + (rest - start) * focus,
-            chromaticIntensity: (0.14 + 0.86 * smoothstep(0.012, 0.125, t)) * (1 - smoothstep(0.165, 0.29, t)),
+            chromaticIntensity: sustainedChromatic,
             plusOpacity: smoothstep(0.241, 0.30, t) * (1 - exit),
             overallOpacity: 1 - exit
         )
@@ -510,46 +553,48 @@ struct LAAStaffRise: View {
     }
 }
 
-/// A single full-screen Enter button. Its pans distinguish one-to-one finger
-/// and trackpad movement from a discrete wheel's stream of impulses on iOS 17+.
+/// Full-screen scroll surface. Direct taps never dismiss the animation; assistive
+/// technologies (VoiceOver / Switch Control / Escape) retain direct activation bypass.
 private struct LAAStaffRiseInput: UIViewRepresentable {
     typealias Scrub = LAAStaffRiseModel.Scrub
     let update: (Scrub) -> Void
 
     func makeUIView(context: Context) -> Control {
-        let button = Control(frame: .zero)
-        button.accessibilityLabel = "Enter Hortensia"
-        button.accessibilityHint = "Swipe up to enter"
-        button.accessibilityIdentifier = "laa.rise.enter"
-        button.accessibilityViewIsModal = true
-        // Tap must not bypass the upward scroll gesture.
-        let pan = UIPanGestureRecognizer(target: button, action: #selector(Control.pan(_:)))
+        let control = Control(frame: .zero)
+        control.isAccessibilityElement = true
+        control.accessibilityTraits = .button
+        control.accessibilityLabel = "Enter Hortensia"
+        control.accessibilityHint = "Swipe up all the way to enter"
+        control.accessibilityIdentifier = "laa.rise.enter"
+        control.accessibilityViewIsModal = true
+        let pan = UIPanGestureRecognizer(target: control, action: #selector(Control.pan(_:)))
         pan.allowedScrollTypesMask = .continuous
-        button.addGestureRecognizer(pan)
-        let wheel = UIPanGestureRecognizer(target: button, action: #selector(Control.wheel(_:)))
+        control.addGestureRecognizer(pan)
+        let wheel = UIPanGestureRecognizer(target: control, action: #selector(Control.wheel(_:)))
         wheel.allowedScrollTypesMask = .discrete
         wheel.allowedTouchTypes = []
-        button.addGestureRecognizer(wheel)
-        return button
+        control.addGestureRecognizer(wheel)
+        return control
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Control, context: Context) -> CGSize? {
         proposal.replacingUnspecifiedDimensions()
     }
 
-    func updateUIView(_ button: Control, context: Context) { button.update = update }
-    static func dismantleUIView(_ button: Control, coordinator: ()) {
-        button.stop()
-        button.update = nil
+    func updateUIView(_ control: Control, context: Context) { control.update = update }
+    static func dismantleUIView(_ control: Control, coordinator: ()) {
+        control.stop()
+        control.update = nil
     }
 
-    final class Control: UIButton {
+    final class Control: UIView {
         var update: ((Scrub) -> Void)?
         private var scrub = Scrub()
         private var link: CADisplayLink?
         private var pastThreshold = false
         private var travel: Double { Scrub.travel(height: bounds.height) }
 
+        override func accessibilityActivate() -> Bool { enter(); return true }
         override func accessibilityPerformEscape() -> Bool { enter(); return true }
 
         @objc func enter() {
@@ -584,7 +629,7 @@ private struct LAAStaffRiseInput: UIViewRepresentable {
                 driver.add(to: .main, forMode: .common)
                 link = driver
             }
-            if !scrub.entered && (pastThreshold ? scrub.progress < 0.47 : scrub.progress > 0.53) {
+            if !scrub.entered && (pastThreshold ? scrub.progress < 0.94 : scrub.progress >= Scrub.unlockThreshold) {
                 pastThreshold.toggle()
                 Haptics.selection()
             }
@@ -601,14 +646,20 @@ struct LAAStaffRiseCanvas: View {
     let art: LAAStaffRiseArt
     var overtravel: Double = 0
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.laaForceReduceTransparency) private var forceReduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
     private typealias Model = LAAStaffRiseModel
     private var night: Bool { art.isDark }
+    private var reducedGlass: Bool { reduceTransparency || forceReduceTransparency || contrast == .increased }
     private let ink = LAAColorValues.color(LAAColorValues.burstRimLightHex)
     private let ice = LAAColorValues.color(LAAColorValues.burstIceTintHex)
     private let pearl = LAAColorValues.color(LAAColorValues.burstCoreWhiteHex)
     // laa-design:allow hard-colour Deep space behind the illuminated limbs of the globe.
     private let space = Color.black
     private let ocean = LAAColorValues.color(LAAColorValues.linkLight)
+    private let aqua = LAAColorValues.color(LAAColorValues.linkDark)
     private let iris = LAAColorValues.modelAstra
     private var lift: Double { Model.smoothstep(0, 0.303, progress) }
     private var tilt: Double { 6 * (1 - progress) * sin(.pi * lift) }
@@ -617,27 +668,29 @@ struct LAAStaffRiseCanvas: View {
         GeometryReader { proxy in
             let size = proxy.size
             let dome = Model.domeState(at: progress, size: size)
-            LAAGlassClusterScope(spacing: 0) {
-                ZStack {
-                    atmosphere(size: size).opacity(Model.backdropOpacity(at: progress))
-                    plate(.globe)
-                        .rotation3DEffect(.degrees(tilt - 9 * progress * (1 - progress)), axis: (1, 0, 0))
-                        .rotationEffect(.degrees(24 - progress * 46))
-                        .scaleEffect(0.90 + 0.10 * lift)
-                        .offset(y: size.height * (Model.orbCenterY - 0.5 + 0.04 * (1 - lift)))
-                        .opacity((night ? (0.36 + 0.64 * lift) : (0.50 + 0.50 * lift))
-                                 * (1 - Model.smoothstep(0.80, 0.96, progress)))
-                    lettering(size: size)
-                    fountain(Model.behind, size: size)
-                    lens(dome, viewport: size)
-                        .offset(y: size.height * (dome.centerYFraction - 0.5 - overtravel * 0.44))
-                        .opacity(dome.overallOpacity)
-                    fountain(Model.inFront, size: size)
-                    LAAStaffRiseCue()
-                        .foregroundStyle(night ? pearl : ink)
-                        .offset(y: size.height * (0.37 - 0.045 * progress - 0.14 * overtravel))
-                        .opacity(1 - Model.smoothstep(0.78, 0.89, progress))
+            ZStack {
+                LAAGlassClusterScope(spacing: 0) {
+                    ZStack {
+                        atmosphere(size: size).opacity(Model.backdropOpacity(at: progress))
+                        plate(.globe)
+                            .rotation3DEffect(.degrees(tilt - 9 * progress * (1 - progress)), axis: (1, 0, 0))
+                            .rotationEffect(.degrees(24 - progress * 46))
+                            .scaleEffect(0.90 + 0.10 * lift)
+                            .offset(y: size.height * (Model.orbCenterY - 0.5 + 0.04 * (1 - lift)))
+                            .opacity(Model.globeOpacity(at: progress, isDark: night))
+                        lettering(size: size)
+                        fountain(Model.behind, size: size)
+                        lens(dome, viewport: size)
+                            .offset(y: size.height * (dome.centerYFraction - 0.5 - overtravel * 0.44))
+                            .opacity(dome.overallOpacity)
+                        fountain(Model.inFront, size: size)
+                    }
                 }
+                // Keep the scroll cue outside the Liquid Glass cluster so the rising lens never distorts its label.
+                LAAStaffRiseCue()
+                    .foregroundStyle(night ? pearl : ink)
+                    .offset(y: size.height * (0.37 - 0.045 * progress - 0.14 * overtravel))
+                    .opacity(1 - Model.smoothstep(0.78, 0.89, progress))
             }
             .frame(width: size.width, height: size.height)
             .clipped()
@@ -713,40 +766,90 @@ struct LAAStaffRiseCanvas: View {
         }
     }
 
-    /// Keep the glass at a fixed proposed size, including the sampling plane
-    /// behind it. Only the outer transform contracts the dome to the aperture.
+    /// Native iOS 26 Liquid Glass runs at live diameter so backdrop refraction and
+    /// specular rim sharpness stay full-strength from bottom lift through central orb.
     private func lens(_ dome: Model.DomeState, viewport: CGSize) -> some View {
         let d = Model.lensDiameter(in: viewport)
+        let liveDiameter = max(1, dome.diameter)
         let glint = sin(progress * 16)
         return ZStack {
-            ZStack {
-                refraction(dome, diameter: d, viewport: viewport)
-                plate(.lens)
-                plate(.spectrum)
-                    .offset(x: d * 0.12 * sin(progress * 21 - 2.9), y: d * 0.046 * dome.chromaticIntensity)
-                    .rotationEffect(.degrees(9 - progress * 60))
-                    .opacity(dome.chromaticIntensity)
-                plate(.glare)
-                    .rotationEffect(.degrees(21 * glint + tilt))
-                    .opacity(0.84 + 0.16 * sin(progress * 25))
-            }
-            .frame(width: d, height: d)
-            .clipShape(Circle())
-            .background {
-                if #available(iOS 26.0, *) {
-                    Color.clear.glassEffect(Glass.regular.interactive(), in: Circle())
+            Group {
+                if reducedGlass {
+                    Circle()
+                        .fill((night ? ink : pearl).opacity(0.90))
+                        .overlay(Circle().strokeBorder((night ? pearl : ink).opacity(0.85), lineWidth: 1.5))
+                } else if #available(iOS 26.0, *) {
+                    Circle()
+                        .fill(.clear)
+                        .glassEffect(.clear.tint((night ? ice : pearl).opacity(night ? 0.05 : 0.08)), in: Circle())
                 } else {
                     Circle().fill(.ultraThinMaterial)
                 }
             }
-            // laa-design:allow shadow Light scattering just outside the spherical lens.
-            .shadow(color: (night ? iris : ink).opacity(night ? 0.30 : 0.22), radius: d * 0.048, y: night ? 0 : d * 0.040)
-            .scaleEffect(dome.diameter / max(1, d))
+            .frame(width: liveDiameter, height: liveDiameter)
+
+            ZStack {
+                if !reducedGlass {
+                    refraction(dome, diameter: d, viewport: viewport)
+                    plate(.lens)
+                    plate(.spectrum)
+                        .offset(x: d * 0.11 * sin(progress * 21 - 2.9), y: d * 0.044 * dome.chromaticIntensity)
+                        .rotationEffect(.degrees(9 - progress * 60))
+                        .opacity(dome.chromaticIntensity)
+                    plate(.glare)
+                        .rotationEffect(.degrees(21 * glint + tilt))
+                        .opacity(0.84 + 0.16 * sin(progress * 25))
+                }
+            }
+            .frame(width: d, height: d)
+            .clipShape(Circle())
+            .scaleEffect(liveDiameter / max(1, d))
+
+            if !reducedGlass {
+                Circle()
+                    .strokeBorder(
+                        // laa-design:allow gradient Live-width Fresnel glass rim that stays crisp down to the 88 pt aperture.
+                        LinearGradient(
+                            colors: [
+                                pearl.opacity(night ? 0.92 : 0.96),
+                                aqua.opacity(night ? 0.36 : 0.28),
+                                ink.opacity(night ? 0.28 : 0.22),
+                                pearl.opacity(night ? 0.64 : 0.80)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.25
+                    )
+                    .frame(width: liveDiameter, height: liveDiameter)
+                Circle()
+                    .inset(by: 1.5)
+                    .strokeBorder(
+                        // laa-design:allow gradient Inner specular meniscus ring conveying physical Liquid Glass wall thickness.
+                        LinearGradient(
+                            colors: [
+                                pearl.opacity(night ? 0.36 : 0.56),
+                                pearl.opacity(0),
+                                ice.opacity(night ? 0.28 : 0.36)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+                    .frame(width: liveDiameter, height: liveDiameter)
+            }
+
             Image(systemName: "plus").font(.system(size: 20, weight: .medium))
                 .foregroundStyle(night ? pearl : ink)
+                // laa-design:allow shadow Subtle contrast halo keeps the aperture glyph crisp over translucent glass.
+                .shadow(color: (night ? space : pearl).opacity(0.35), radius: 2, y: 0.5)
                 .rotationEffect(.degrees(45 * (1 - dome.plusOpacity)))
                 .opacity(dome.plusOpacity)
         }
+        // laa-design:allow shadow Light scattering just outside the spherical Liquid Glass lens.
+        .shadow(color: (night ? iris : ink).opacity(night ? 0.26 : 0.18),
+                radius: max(10, liveDiameter * 0.052), y: night ? 0 : max(4, liveDiameter * 0.03))
     }
 
     /// Snell's law at the bright window's incidence angle. As the water-like
@@ -763,7 +866,7 @@ struct LAAStaffRiseCanvas: View {
                     .scaleEffect(magnification)
                     .offset(x: viewport.width * 0.04 * lift,
                             y: viewport.height * (0.89 - dome.centerYFraction) * magnification)
-                    .opacity(0.75 * (1 - Model.smoothstep(0.14, 0.24, progress)))
+                    .opacity(0.58 * (1 - 0.65 * Model.smoothstep(0.18, 0.55, progress)) * (1 - Model.smoothstep(0.72, 0.94, progress)))
             }
             ForEach(Model.reflections, id: \.id) { item in
                 if case .staff(let staff) = item.payload, let image = art.portraits[staff] {
@@ -826,6 +929,7 @@ private struct LAAStaffRisePlate: View, Equatable {
     private var ink: Color { LAAColorValues.color(LAAColorValues.burstRimLightHex) }
     private var ice: Color { LAAColorValues.color(LAAColorValues.burstIceTintHex) }
     private var pearl: Color { LAAColorValues.color(LAAColorValues.burstCoreWhiteHex) }
+    private var ocean: Color { LAAColorValues.color(LAAColorValues.linkLight) }
     private var blue: Color { LAAColorValues.modelGemini }
     private var iris: Color { LAAColorValues.modelAstra }
     private var aqua: Color { LAAColorValues.color(LAAColorValues.linkDark) }
@@ -879,10 +983,26 @@ private struct LAAStaffRisePlate: View, Equatable {
         Canvas { context, size in
             let radius = min(size.width * 0.412, size.height * 0.193)
             context.translateBy(x: size.width * 0.5, y: size.height * 0.5)
+            if !night {
+                // laa-design:allow gradient Subtle translucent volume so the daylight back sphere reads clearly without washing out.
+                let daylightVolume = Gradient(stops: [
+                    .init(color: pearl.opacity(0.30), location: 0),
+                    .init(color: ocean.opacity(0.08), location: 0.62),
+                    .init(color: ink.opacity(0.15), location: 1)
+                ])
+                context.fill(
+                    circle(.zero, radius),
+                    with: .radialGradient(daylightVolume,
+                                          center: CGPoint(x: -radius * 0.24, y: -radius * 0.28),
+                                          startRadius: 0, endRadius: radius * 1.18)
+                )
+            }
             let pitch = 0.54
             let c = cos(pitch), s = sin(pitch)
-            let wire = night ? ice : ink
-            let orbitTint = night ? aqua : blue
+            let wireColor = night ? ice : ink
+            let nearAlpha = night ? 0.34 : 0.30
+            let farAlpha = night ? 0.115 : 0.10
+            let wireWidth = night ? 0.60 : 0.78
             // A 3D circle on axes u,v projects to an affine ellipse. Start the
             // arc where its depth changes sign, without sampling a polyline.
             func ring(_ u: SIMD3<Double>, _ v: SIMD3<Double>, offset: SIMD3<Double> = .zero) {
@@ -896,8 +1016,8 @@ private struct LAAStaffRisePlate: View, Equatable {
                     path.addArc(center: .zero, radius: 1, startAngle: .radians(near ? zero - shift : split),
                                 endAngle: .radians(near ? split : zero + 2 * .pi - shift), clockwise: false)
                     context.stroke(path.applying(transform),
-                                   with: .color(wire.opacity(near ? (night ? 0.34 : 0.30) : (night ? 0.115 : 0.11))),
-                                   lineWidth: night ? 0.60 : 0.70)
+                                   with: .color(wireColor.opacity(near ? nearAlpha : farAlpha)),
+                                   lineWidth: wireWidth)
                 }
             }
             for i in 0..<6 {
@@ -908,21 +1028,34 @@ private struct LAAStaffRisePlate: View, Equatable {
                 let y = Double(i) * 0.38, r = sqrt(1 - y * y)
                 ring(SIMD3(r, 0, 0), SIMD3(0, -r * s, r * c), offset: SIMD3(0, y * c, y * s))
             }
-            context.stroke(circle(.zero, radius), with: .color(wire.opacity(night ? 0.28 : 0.26)), lineWidth: night ? 0.65 : 0.75)
+            context.stroke(circle(.zero, radius),
+                           with: .color(wireColor.opacity(night ? 0.28 : 0.36)),
+                           lineWidth: night ? 0.65 : 0.90)
+            if !night {
+                context.stroke(circle(.zero, radius - 1.0),
+                               with: .color(pearl.opacity(0.45)),
+                               lineWidth: 0.80)
+            }
             context.rotate(by: .degrees(-31))
             let orbit = CGRect(x: -1.10 * radius, y: -0.49 * radius, width: 2.2 * radius, height: 0.98 * radius)
             let path = Path(ellipseIn: orbit)
-            context.stroke(path, with: .color(orbitTint.opacity(night ? 0.38 : 0.44)), lineWidth: 0.80)
+            let orbitColor = night ? aqua : blue
+            context.stroke(path, with: .color(orbitColor.opacity(night ? 0.38 : 0.48)), lineWidth: night ? 0.75 : 0.90)
             let phase = -3.7
             let beacon = CGPoint(x: 1.10 * radius * cos(phase), y: 0.49 * radius * sin(phase))
             for width in [8.0, 4.0, 1.5] {
                 // laa-design:allow gradient Moving caustic on the orbital filament.
-                let trail = GraphicsContext.Shading.radialGradient(Gradient(colors: [orbitTint.opacity((night ? 0.78 : 0.62) / width), orbitTint.opacity(0)]),
-                                                                    center: beacon, startRadius: 0, endRadius: radius * 1.2)
+                let trail = GraphicsContext.Shading.radialGradient(
+                    Gradient(colors: [orbitColor.opacity((night ? 0.78 : 0.72) / width), orbitColor.opacity(0)]),
+                    center: beacon, startRadius: 0, endRadius: radius * 1.2
+                )
                 context.stroke(path, with: trail, lineWidth: width)
             }
-            glow(&context, at: beacon, radius: 13, color: orbitTint.opacity(night ? 0.70 : 0.55))
-            context.fill(circle(beacon, 1.7), with: .color(night ? pearl : orbitTint))
+            glow(&context, at: beacon, radius: 13, color: orbitColor.opacity(night ? 0.70 : 0.55))
+            context.fill(circle(beacon, night ? 1.7 : 2.0), with: .color(pearl))
+            if !night {
+                context.stroke(circle(beacon, 2.5), with: .color(ink.opacity(0.32)), lineWidth: 0.75)
+            }
         }
     }
 
@@ -934,28 +1067,37 @@ private struct LAAStaffRisePlate: View, Equatable {
         let droplet = kind == .drop
         let base = night ? ink : ice
         let thickness = droplet ? 0.12 : 0.055
-        // laa-design:allow gradient Fresnel falloff, internal shadow and bright grazing rim.
-        let depth = Gradient(stops: [
-            .init(color: base.opacity(night ? 0.24 : 0.14), location: 0),
-            .init(color: (night ? iris : pearl).opacity(night ? 0.14 : 0.18), location: 0.54),
-            .init(color: ink.opacity(night ? 0.18 : 0.14), location: 0.79),
-            .init(color: pearl.opacity(night ? 0.30 : 0.38), location: 1 - thickness),
-            .init(color: ice.opacity(night ? 0.48 : 0.54), location: 0.972),
-            .init(color: pearl.opacity(night ? 0.80 : 0.88), location: 0.992),
-            .init(color: (night ? ice : ink).opacity(0.90), location: 1)
+        // laa-design:allow gradient Crystal-clear centre with Fresnel glass wall and luminous grazing rim.
+        let depth = Gradient(stops: droplet ? [
+            .init(color: base.opacity(night ? 0.24 : 0.12), location: 0),
+            .init(color: (night ? iris : pearl).opacity(0.10), location: 0.58),
+            .init(color: ink.opacity(0.14), location: 0.80),
+            .init(color: pearl.opacity(0.28), location: 1 - thickness),
+            .init(color: ice.opacity(0.45), location: 0.968),
+            .init(color: pearl.opacity(0.78), location: 0.992),
+            .init(color: ink.opacity(0.75), location: 1)
+        ] : [
+            .init(color: base.opacity(night ? 0.05 : 0.03), location: 0),
+            .init(color: (night ? iris : ocean).opacity(night ? 0.06 : 0.04), location: 0.62),
+            .init(color: ink.opacity(night ? 0.16 : 0.10), location: 0.84),
+            .init(color: pearl.opacity(night ? 0.34 : 0.50), location: 1 - thickness),
+            .init(color: ice.opacity(night ? 0.68 : 0.78), location: 0.985),
+            .init(color: pearl.opacity(night ? 0.86 : 0.92), location: 0.996),
+            .init(color: (night ? ink : ocean).opacity(night ? 0.72 : 0.38), location: 1)
         ])
         // laa-design:allow gradient Depth is measured from the optical centre of the sphere.
         context.fill(sphere, with: .radialGradient(depth, center: .zero, startRadius: 0, endRadius: 0.50))
-        // laa-design:allow gradient Broad window reflection at the crown, thin caustic at the foot.
-        let rim = GraphicsContext.Shading.linearGradient(Gradient(colors: [pearl.opacity(0.96), ice.opacity(0.14),
-                                                                           blue.opacity(0.22), pearl.opacity(0.76)]),
-                                                        startPoint: CGPoint(x: -0.12, y: -0.47), endPoint: CGPoint(x: 0.08, y: 0.48))
-        context.stroke(circle(.zero, 0.496), with: rim, lineWidth: droplet ? 0.048 : 0.012)
+        // laa-design:allow gradient Broad window reflection at the crown, bright caustic at the foot.
+        let rim = GraphicsContext.Shading.linearGradient(
+            Gradient(colors: [pearl.opacity(0.95), ice.opacity(0.12), blue.opacity(0.16), pearl.opacity(0.74)]),
+            startPoint: CGPoint(x: -0.14, y: -0.48), endPoint: CGPoint(x: 0.10, y: 0.48)
+        )
+        context.stroke(circle(.zero, 0.496), with: rim, lineWidth: droplet ? 0.045 : 0.010)
         if droplet { glare(&context) }
     }
 
     private func spectrum(_ caustic: inout GraphicsContext) {
-        caustic.opacity *= night ? 0.87 : 0.65
+        caustic.opacity *= night ? 0.88 : 0.76
         caustic.translateBy(x: 0, y: -0.397)
         caustic.scaleBy(x: 0.333, y: 0.226)
         // laa-design:allow gradient A compressed spectral reflection sweeps through the crown.

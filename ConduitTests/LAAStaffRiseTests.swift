@@ -1,5 +1,7 @@
 #if LAA_BUILD
 import CoreGraphics
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Conduit
 
@@ -42,25 +44,50 @@ final class LAAStaffRiseTests: XCTestCase {
     }
 
     func testPartialReleaseAndCancellationHoldStageAndOnlyTopUnlocks() {
-        for (position, velocity, cancelled, enters) in [
-            (0.499, 0.0, false, false), (0.5, 0, false, false), (0.19, 2.2, false, false),
-            (0.78, -2, false, false), (0.72, 3, true, false), (0.983, 2.0, false, false),
-            (LAAStaffRiseModel.veilClear, 0, false, true), (1.3, 0, false, true), (-0.2, 0, false, false)
+        // Zero-drag tap or partial upward scrolls (even with strong upward velocity) must hold
+        // at the released position without snapping to 1 or auto-entering.
+        for (position, velocity, cancelled, expectedProgress, enters) in [
+            (0.0,   0.0, false, 0.0,   false),
+            (0.19,  2.2, false, 0.19,  false),
+            (0.499, 0.0, false, 0.499, false),
+            (0.50,  0.0, false, 0.50,  false),
+            (0.50,  3.0, false, 0.50,  false),
+            (0.78, -2.0, false, 0.78,  false),
+            (0.95,  4.0, false, 0.95,  false),
+            (0.983, 0.0, false, 0.983, false),
+            (0.99,  3.0, true,  0.99,  false),
+            (0.984, 0.0, false, 1.0,   true),
+            (1.0,   0.0, false, 1.0,   true),
+            (1.3,   0.0, false, 1.0,   true),
+            (-0.2,  0.0, false, 0.0,   false)
         ] {
             for rate in [60, 120] {
                 var scrub = Scrub()
                 scrub.begin()
                 scrub.drag(up: position)
                 scrub.release(velocity: velocity, cancelled: cancelled)
-                let held = enters ? 1.0 : min(1, max(0, position))
                 for _ in 0..<rate {
                     scrub.advance(seconds: 1 / Double(rate))
-                    XCTAssertEqual(scrub.progress, held, accuracy: 1e-10)
                 }
-                XCTAssertEqual(scrub.entered, enters)
+                XCTAssertEqual(scrub.entered, enters, "pos=\(position) vel=\(velocity) cancelled=\(cancelled)")
+                XCTAssertEqual(scrub.progress, expectedProgress, accuracy: 0.001, "pos=\(position)")
                 XCTAssertFalse(scrub.needsFrames)
             }
         }
+
+        // Continuing a second upward scroll from a held mid-scroll position unlocks once reaching the end.
+        var multiSwipe = Scrub()
+        multiSwipe.begin()
+        multiSwipe.drag(up: 0.45)
+        multiSwipe.release(velocity: 1.5)
+        XCTAssertFalse(multiSwipe.entered)
+        XCTAssertEqual(multiSwipe.progress, 0.45, accuracy: 1e-10)
+        multiSwipe.begin()
+        multiSwipe.drag(up: 0.55)
+        XCTAssertFalse(multiSwipe.entered)
+        multiSwipe.release(velocity: 0.0)
+        XCTAssertTrue(multiSwipe.entered)
+        XCTAssertEqual(multiSwipe.progress, 1.0)
     }
 
     func testWheelFollowsImpulsesHoldsMidwayAndUnlocksAtTop() {
@@ -79,21 +106,30 @@ final class LAAStaffRiseTests: XCTestCase {
         scrub.advance(seconds: 1)
         XCTAssertEqual(scrub.progress, captured - 0.2, accuracy: 1e-10)
         scrub.release(velocity: -4)
-        let heldAfterRelease = scrub.progress
         for _ in 0..<60 { scrub.advance(seconds: 1 / 60) }
-        XCTAssertEqual(scrub.progress, heldAfterRelease, accuracy: 1e-10)
         XCTAssertFalse(scrub.entered)
+        XCTAssertEqual(scrub.progress, max(0, captured - 0.2), accuracy: 0.001)
         XCTAssertFalse(scrub.needsFrames)
 
-        // Stopping a wheel scroll midway freezes at that position without entering.
-        var midWheel = Scrub()
-        midWheel.wheel(up: 0.6)
-        for _ in 0..<60 { midWheel.advance(seconds: 1 / 60) }
-        XCTAssertFalse(midWheel.entered)
-        XCTAssertFalse(midWheel.needsFrames)
-        XCTAssertEqual(midWheel.progress, 0.6, accuracy: 0.02)
+        // A partial wheel scroll (0.6 total) holds at 0.6 and does NOT auto-enter.
+        var partial = Scrub()
+        partial.wheel(up: 0.6)
+        for _ in 0..<60 { partial.advance(seconds: 1 / 60) }
+        XCTAssertFalse(partial.entered)
+        XCTAssertEqual(partial.progress, 0.6, accuracy: 0.002)
+        XCTAssertFalse(partial.needsFrames)
 
-        // Repeated wheel impulses past veilClear commit immediately when scrolled to the top.
+        // Continuing wheel scroll past unlockThreshold commits immediately.
+        partial.wheel(up: 0.45)
+        for _ in 0..<60 {
+            partial.advance(seconds: 1 / 60)
+            if partial.entered { break }
+        }
+        XCTAssertTrue(partial.entered)
+        XCTAssertEqual(partial.progress, 1)
+        XCTAssertFalse(partial.needsFrames)
+
+        // Repeated wheel impulses past veilClear must commit immediately rather than swallowing taps while transparent.
         var continuous = Scrub()
         continuous.wheel(up: 1.5)
         for _ in 0..<10 {
@@ -225,6 +261,46 @@ final class LAAStaffRiseTests: XCTestCase {
 
         XCTAssertEqual(LAAStaffRiseModel.backdropOpacity(at: 1.0), 0.0, accuracy: 0.001)
         XCTAssertEqual(LAAStaffRiseModel.domeState(at: 1.0, size: CGSize(width: 440, height: 956)).overallOpacity, 0.0, accuracy: 0.001)
+    }
+
+    func testBackSphereVisibleAndLiquidGlassDispersionSustainedInBothLightAndDark() {
+        let size = CGSize(width: 440, height: 956)
+        for isDark in [false, true] {
+            XCTAssertGreaterThan(LAAStaffRiseModel.globeOpacity(at: 0.0, isDark: isDark), 0.35)
+            XCTAssertGreaterThan(LAAStaffRiseModel.globeOpacity(at: 0.35, isDark: isDark), 0.95)
+            XCTAssertGreaterThan(LAAStaffRiseModel.globeOpacity(at: 0.70, isDark: isDark), 0.95)
+            XCTAssertEqual(LAAStaffRiseModel.globeOpacity(at: 1.0, isDark: isDark), 0.0, accuracy: 0.001)
+        }
+        for progress in [0.05, 0.16, 0.35, 0.55, 0.75] {
+            let dome = LAAStaffRiseModel.domeState(at: progress, size: size)
+            XCTAssertGreaterThan(dome.chromaticIntensity, 0.30, "Chromatic glass refraction should stay active at t=\(progress)")
+        }
+        XCTAssertEqual(LAAStaffRiseModel.domeState(at: 1.0, size: size).chromaticIntensity, 0.0, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testCanvasSnapshotsLightAndDarkAcrossScroll() throws {
+        let resolver = StaffAssetResolver.bundled
+        for isDark in [false, true] {
+            let art = try XCTUnwrap(LAAStaffRiseArt.prepare(isDark: isDark) {
+                resolver.resolve(profile: "laa-" + $0.rawValue).avatar
+            })
+            let label = isDark ? "dark" : "light"
+            for progress in [0.05, 0.16, 0.45] {
+                let view = LAAStaffRiseCanvas(progress: progress, art: art)
+                    .frame(width: 393, height: 852)
+                    .environment(\.colorScheme, isDark ? .dark : .light)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let image = try XCTUnwrap(renderer.uiImage, "Failed to render \(label) at \(progress)")
+                XCTAssertEqual(image.size.width, 393, accuracy: 1)
+                XCTAssertEqual(image.size.height, 852, accuracy: 1)
+                let attachment = XCTAttachment(image: image)
+                attachment.name = String(format: "staff-rise-%@-%.2f", label, progress)
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+        }
     }
 }
 #endif

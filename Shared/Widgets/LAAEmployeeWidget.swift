@@ -6,7 +6,7 @@ import Foundation
 
 /// Static identities are independent of the last widget snapshot. Profiles are
 /// validated by the app against the selected dashboard when a link is opened.
-enum LAAWidgetEmployee: String, CaseIterable {
+enum LAAWidgetEmployee: String, CaseIterable, Sendable {
     case monet, monetUncensored = "monet-uncensored", cmo, cfo, cpo, cto, clo, cso, design, researcher, reviewer, argus, cro
 
     static let defaultEmployee: Self = .monet
