@@ -41,6 +41,8 @@ final class LAABGMPlayer: ObservableObject {
     @Published private(set) var officialTracks: [LAABGMOfficialTrack] = []
     @Published private(set) var isRefreshingCatalog = false
     @Published private(set) var catalogError: String?
+    /// Approximate elapsed playback seconds for determinate Official track progress (Style #05 LED bar).
+    @Published private(set) var elapsedSeconds: Double = 0
 
     @Published var source: LAABGMSource {
         didSet {
@@ -92,6 +94,7 @@ final class LAABGMPlayer: ObservableObject {
     private var awaitingSystemInterruptionEnd = false
     private var resumeTask: Task<Void, Never>?
     private var downloadTask: Task<Void, Never>?
+    private var elapsedTask: Task<Void, Never>?
     private var actionToken: UInt64 = 0
     private var subscriptions: Set<AnyCancellable> = []
 
@@ -355,11 +358,43 @@ final class LAABGMPlayer: ObservableObject {
         startRandomStationAction(excluding: excluded)
     }
 
+    /// Steps back to the previous official track (wrapping cleanly) or selects a different Lofi station.
+    func previous() {
+        previous(bridge: lastBridge)
+    }
+
+    func previous(bridge: LAABridgeSession?) {
+        if let bridge { lastBridge = bridge }
+        if source == .official, !officialTracks.isEmpty {
+            let prevTrack = pickPreviousOfficialTrack()
+            guard let prevTrack else {
+                enterFailed()
+                return
+            }
+            selectedOfficialTrackID = prevTrack.id
+            elapsedSeconds = 0
+            startOfficialAction(preferredTrack: prevTrack, bridge: lastBridge)
+            return
+        }
+        guard !stations.isEmpty else {
+            enterFailed()
+            return
+        }
+        if let currentID = currentStation?.id,
+           let idx = stations.firstIndex(where: { $0.id == currentID }) {
+            let prevIdx = (idx - 1 + stations.count) % stations.count
+            selectStation(stations[prevIdx])
+            return
+        }
+        startRandomStationAction(excluding: [])
+    }
+
     /// Stops playback explicitly. User-stopped playback never auto-resumes.
     func stop() {
         actionToken &+= 1
         cancelPendingResume()
         cancelDownload()
+        stopElapsedTicker(reset: true)
         awaitingSystemInterruptionEnd = false
         attemptedStationIDs = []
         attemptedOfficialIDs = []
@@ -584,6 +619,35 @@ final class LAABGMPlayer: ObservableObject {
         return officialTracks.first
     }
 
+    private func pickPreviousOfficialTrack() -> LAABGMOfficialTrack? {
+        guard !officialTracks.isEmpty else { return nil }
+        if officialTracks.count == 1 { return officialTracks[0] }
+        let currentID = currentOfficialTrack?.id ?? selectedOfficialTrackID
+        if let currentID, let idx = officialTracks.firstIndex(where: { $0.id == currentID }) {
+            return officialTracks[(idx - 1 + officialTracks.count) % officialTracks.count]
+        }
+        return officialTracks.last
+    }
+
+    private func startElapsedTicker(reset: Bool) {
+        elapsedTask?.cancel()
+        if reset { elapsedSeconds = 0 }
+        guard source == .official else { return }
+        elapsedTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, self.state == .playing, self.source == .official else { break }
+                self.elapsedSeconds += 1
+            }
+        }
+    }
+
+    private func stopElapsedTicker(reset: Bool) {
+        elapsedTask?.cancel()
+        elapsedTask = nil
+        if reset { elapsedSeconds = 0 }
+    }
+
     private func beginPlayingStation(_ station: LAABGMStation) {
         cancelPendingResume()
         cancelDownload()
@@ -636,10 +700,13 @@ final class LAABGMPlayer: ObservableObject {
         switch event {
         case .playing:
             guard state == .loading || state == .playing else { return }
+            let wasLoading = state == .loading
             state = .playing
             if let track = currentOfficialTrack {
                 nowPlaying.update(metadata: LAABGMNowPlayingMetadata(track: track), isPlaying: true)
+                startElapsedTicker(reset: wasLoading)
             } else if let station = currentStation {
+                stopElapsedTicker(reset: true)
                 nowPlaying.update(station: station, isPlaying: true)
             }
         case .ended:
@@ -689,6 +756,7 @@ final class LAABGMPlayer: ObservableObject {
     private func pauseForVoiceIfNeeded() {
         cancelPendingResume()
         cancelDownload()
+        stopElapsedTicker(reset: false)
         guard state == .playing || state == .loading else { return }
         engine.pause()
         nowPlaying.end()
@@ -722,6 +790,7 @@ final class LAABGMPlayer: ObservableObject {
         actionToken &+= 1
         cancelPendingResume()
         cancelDownload()
+        stopElapsedTicker(reset: true)
         awaitingSystemInterruptionEnd = false
         attemptedStationIDs = []
         attemptedOfficialIDs = []

@@ -36,6 +36,14 @@ struct LAAOrbView: View {
                     .allowsHitTesting(false)
                 }
                 .accessibilityHidden(true)
+        case .floralia:
+            LAAFloraliaOrbView(
+                state: state,
+                level: level,
+                diameter: diameter,
+                isOnScreen: isOnScreen && !forceStill
+            )
+            .frame(width: diameter, height: diameter)
         case .classic:
             let hero = diameter >= LAAIconSize.tab
             let renderSize = hero ? diameter + LAASpace.s4 : diameter

@@ -321,27 +321,42 @@ struct LAATodayCalendarHeaderCard: View {
                 onSelectDate(day)
             }
         } label: {
-            VStack(spacing: 3) {
-                Text(verbatim: LAADateText.string(day, .weekday))
-                    .laaTextStyle(.note)
-                    .foregroundStyle(selected ? LAAColor.filledButtonText.opacity(0.85)
-                                     : (today ? LAAColor.link : LAAColor.secondaryText))
-                    .lineLimit(1)
-                Text(verbatim: LAADateText.string(day, .dayNumber))
-                    .font(.system(size: desktop ? stripNumberSize * LAAType.platformScale : stripNumberSize,
-                                  weight: selected || today ? .semibold : .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(selected ? LAAColor.filledButtonText
-                                     : (today ? LAAColor.link : LAAColor.text))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                Circle()
-                    .fill(hasEvents ? (selected ? LAAColor.filledButtonText : LAAColor.link) : Color.clear)
-                    .frame(width: 4, height: 4)
-                    .accessibilityHidden(true)
+            VStack(spacing: 0) {
+                if today {
+                    // Tear-off calendar top binding strip (Ref #03 @deslinz_)
+                    Text(verbatim: LAADateText.string(day, .weekday))
+                        .laaTextStyle(.note)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(selected ? LAAColor.filledButtonText : LAAColor.filledButtonText)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 2)
+                        .background(selected ? LAAColor.filledButtonText.opacity(0.18) : LAAColor.filledButton)
+                }
+                VStack(spacing: 3) {
+                    if !today {
+                        Text(verbatim: LAADateText.string(day, .weekday))
+                            .laaTextStyle(.note)
+                            .foregroundStyle(selected ? LAAColor.filledButtonText.opacity(0.85) : LAAColor.secondaryText)
+                            .lineLimit(1)
+                    }
+                    Text(verbatim: LAADateText.string(day, .dayNumber))
+                        .font(.system(size: desktop ? stripNumberSize * LAAType.platformScale : stripNumberSize,
+                                      weight: selected || today ? .semibold : .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(selected ? LAAColor.filledButtonText
+                                         : (today ? LAAColor.link : LAAColor.text))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Circle()
+                        .fill(hasEvents ? (selected ? LAAColor.filledButtonText : LAAColor.link) : Color.clear)
+                        .frame(width: 4, height: 4)
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, today ? LAASpace.s4 : LAASpace.s8)
             }
-            .padding(.vertical, LAASpace.s8)
             .frame(maxWidth: .infinity)
+            .clipShape(cellShape)
             .background {
                 if selected {
                     if reduceMotion {
@@ -1337,6 +1352,8 @@ struct LAATodayDayTimelineView: View {
     @Environment(\.laaTabActive) private var tabActive
     @ScaledMetric(relativeTo: .footnote) private var scaledMinBlockHeight: CGFloat = 44
     @State private var measuredWidth: CGFloat = 0
+    @State private var focusCollapseProgress: CGFloat = 0
+    @State private var baselineScrollOffset: CGFloat? = nil
 
     nonisolated static func shouldTickTimeline(
         scenePhase: ScenePhase,
@@ -1370,7 +1387,28 @@ struct LAATodayDayTimelineView: View {
             bottomInset: Double(metrics.bottomInset)
         )
 
+        let referenceNow = LAATodayClock.now()
+        let dayTimedEvents = plan.timed.map(\.event)
+        let focusCandidate = LAATodayTimelineRow.focusCandidate(
+            in: dayTimedEvents.map(LAATodayFocusEntry.init(event:)),
+            at: referenceNow
+        )
+
         VStack(alignment: .leading, spacing: 0) {
+            if let candidate = focusCandidate {
+                LAATodayLiquidFocusHeader(
+                    focus: candidate.entry,
+                    isNow: candidate.isNow,
+                    now: referenceNow,
+                    collapseProgress: focusCollapseProgress,
+                    onSelectFocus: { entry in
+                        if let matched = dayTimedEvents.first(where: { $0.id == entry.id }) {
+                            onSelect(matched)
+                        }
+                    }
+                )
+                .padding(.bottom, focusCollapseProgress < 0.96 ? LAASpace.s8 : 0)
+            }
             if !plan.allDay.isEmpty {
                 allDayStrip(plan.allDay, metrics: metrics)
             }
@@ -1390,23 +1428,39 @@ struct LAATodayDayTimelineView: View {
                         timelineGrid(plan: plan, metrics: metrics, canvasWidth: canvasW)
                     }
                 }
+                .onScrollGeometryChange(for: CGFloat.self) { geo in
+                    geo.contentOffset.y + geo.contentInsets.top
+                } action: { _, offset in
+                    if baselineScrollOffset == nil {
+                        baselineScrollOffset = offset
+                        return
+                    }
+                    let delta = max(0, offset - (baselineScrollOffset ?? 0))
+                    let next = min(1, delta / 112.0)
+                    if abs(next - focusCollapseProgress) > 0.01 {
+                        focusCollapseProgress = next
+                    }
+                }
                 .scrollIndicators(desktop ? .automatic : .hidden)
                 .accessibilityIdentifier("laa.today.timeline.scroll")
                 .onAppear {
-                    let referenceNow = LAATodayClock.now()
+                    baselineScrollOffset = nil
+                    focusCollapseProgress = 0
                     let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: referenceNow, on: day)
                     proxy.scrollTo("hour-\(target)", anchor: .top)
                 }
                 .onChange(of: plan.timed.isEmpty) { wasEmpty, isEmpty in
                     if wasEmpty && !isEmpty {
-                        let referenceNow = LAATodayClock.now()
-                        let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: referenceNow, on: day)
+                        baselineScrollOffset = nil
+                        focusCollapseProgress = 0
+                        let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: LAATodayClock.now(), on: day)
                         proxy.scrollTo("hour-\(target)", anchor: .top)
                     }
                 }
                 .onChange(of: Calendar.current.startOfDay(for: day)) { _, newDay in
-                    let referenceNow = LAATodayClock.now()
-                    let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: referenceNow, on: newDay)
+                    baselineScrollOffset = nil
+                    focusCollapseProgress = 0
+                    let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: LAATodayClock.now(), on: newDay)
                     proxy.scrollTo("hour-\(target)", anchor: .top)
                 }
             }

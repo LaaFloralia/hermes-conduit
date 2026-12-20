@@ -7,6 +7,8 @@ import SwiftUI
 enum LAAOrbStyle: String, CaseIterable, Identifiable, Sendable {
     /// Faithful borderless Metal glowing particle burst with internal boiling turbulence.
     case glowingBurst = "glowingBurst"
+    /// Sculptural botanical flower blooming inside an obsidian-teal glass sphere (`LAAFloraliaOrbView`).
+    case floralia = "floralia"
     /// Preserved classic 2D starburst disc orb (`LAABurstOrbView`).
     case classic = "classic"
 
@@ -83,6 +85,7 @@ struct LAAAppearanceOrbStyleRow: View {
                 }
             )) {
                 Text(verbatim: "Glowing Burst").tag(LAAOrbStyle.glowingBurst)
+                Text(verbatim: "Floralia").tag(LAAOrbStyle.floralia)
                 Text(verbatim: "Classic").tag(LAAOrbStyle.classic)
             } label: {
                 Text(verbatim: "Thinking Orb")

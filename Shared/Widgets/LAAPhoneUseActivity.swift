@@ -17,6 +17,29 @@ struct LAAPhoneUseAttributes: ActivityAttributes {
         /// When the owner allowed it, in seconds since 1970.
         var since: Double?
         var endedAt: Double?
+        /// Optional SkyDive step progress metadata (additive & backward-compatible).
+        var stepIndex: Int?
+        var stepTotal: Int?
+        var actionVerb: String?
+        var activityLevel: Double?
+
+        init(
+            phase: String,
+            since: Double? = nil,
+            endedAt: Double? = nil,
+            stepIndex: Int? = nil,
+            stepTotal: Int? = nil,
+            actionVerb: String? = nil,
+            activityLevel: Double? = nil
+        ) {
+            self.phase = phase
+            self.since = since
+            self.endedAt = endedAt
+            self.stepIndex = stepIndex
+            self.stepTotal = stepTotal
+            self.actionVerb = actionVerb
+            self.activityLevel = activityLevel
+        }
 
         var usePhase: LAAPhoneUsePhase { LAAPhoneUsePhase(rawValue: phase) ?? .ended }
     }

@@ -35,11 +35,10 @@ struct LAABGMSettingsView: View {
     // MARK: - Playback controls
 
     private var playbackSection: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s8) {
+        VStack(alignment: .leading, spacing: LAASpace.s12) {
             LAASectionHeader("Playback")
+            deckCard
             LAAListSurface {
-                nowPlayingRow
-                LAAListDivider()
                 sourceRow
                 if player.source == .official {
                     LAAListDivider()
@@ -53,6 +52,45 @@ struct LAABGMSettingsView: View {
                 .foregroundStyle(palette.textMuted)
                 .padding(.horizontal, LAASpace.s4)
         }
+    }
+
+    private var deckCard: some View {
+        let deckItems: [LAABGMDeckItem] = player.source == .official
+            ? player.officialTracks.map(LAABGMDeckItem.init(track:))
+            : LAABGMCatalog.stations.map(LAABGMDeckItem.init(station:))
+        let activeIdx: Int = {
+            if player.source == .official {
+                let targetID = player.currentOfficialTrack?.id ?? player.selectedOfficialTrackID
+                if let targetID, let idx = player.officialTracks.firstIndex(where: { $0.id == targetID }) {
+                    return idx
+                }
+                return 0
+            } else {
+                if let currentID = player.currentStation?.id,
+                   let idx = LAABGMCatalog.stations.firstIndex(where: { $0.id == currentID }) {
+                    return idx
+                }
+                return 0
+            }
+        }()
+        return LAABGMNowPlayingCard(
+            player: player,
+            items: deckItems,
+            activeIndex: activeIdx,
+            elapsedSeconds: player.elapsedSeconds,
+            onPrevious: { player.previous(bridge: bridge) },
+            onTogglePlayPause: { player.toggle(bridge: bridge) },
+            onNext: { player.next(bridge: bridge) },
+            onSelectIndex: { idx in
+                if player.source == .official {
+                    guard player.officialTracks.indices.contains(idx) else { return }
+                    player.selectOfficialTrack(player.officialTracks[idx], bridge: bridge, playImmediately: true)
+                } else {
+                    guard LAABGMCatalog.stations.indices.contains(idx) else { return }
+                    player.selectStation(LAABGMCatalog.stations[idx])
+                }
+            }
+        )
     }
 
     private var nowPlayingRow: some View {
