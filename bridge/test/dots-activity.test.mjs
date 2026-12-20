@@ -136,8 +136,8 @@ test('GET /v1/sessions/dots enforces auth, sessions:read scope, read-only method
   assert.equal(res.status, 200);
   assert.equal(res.body.data.schema, DOTS_ACTIVITY_SCHEMA);
   assert.deepEqual(res.body.data.seats.map((s) => [s.seat, s.name, s.state, s.reason]), [
-    ['pro', 'Monet', 'unavailable', 'source_unconfigured'],
-    ['plus', 'Monet Plus', 'unavailable', 'source_unconfigured'],
+    ['pro', 'Dots1', 'unavailable', 'source_unconfigured'],
+    ['plus', 'Dots2', 'unavailable', 'source_unconfigured'],
   ]);
 
   // A supervisorFile not placed inside `laa-orchestrate/` (e.g. a sibling test tmp file)

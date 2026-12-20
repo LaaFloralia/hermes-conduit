@@ -380,7 +380,7 @@ export function readDotsLiveStatus({
     },
     interactiveLease,
     pro: {
-      dotName: 'Monet',
+      dotName: 'Dots1',
       plan: 'Pro',
       role: 'prequeued',
       surface: 'chatgpt-app',
@@ -394,7 +394,7 @@ export function readDotsLiveStatus({
       queueCounts: countByStatus(proQueue?.items),
     },
     plus: {
-      dotName: 'Monet Plus',
+      dotName: 'Dots2',
       plan: 'Plus',
       role: interactiveLease.active ? 'interactive_reserved' : 'interactive',
       surface: 'chrome-profile3',

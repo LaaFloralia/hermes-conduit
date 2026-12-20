@@ -1,5 +1,5 @@
 // Bounded, read-only, privacy-safe snapshot reader for the two Dots seats
-// (`pro` = Monet, `plus` = Monet Plus).
+// (`pro` = Dots1, `plus` = Dots2).
 //
 // Reads existing local scheduler state (`laa-dots-autopilot/state.json`,
 // `laa-dots-dual/plus_state.json`) and bounded companion queue metadata
@@ -904,7 +904,7 @@ function resolveUpdatedAtMs(candidates, nowMs, maxFutureSkewMs) {
 
 function evaluateProSeat({ stateRes, proQueueRes, lookup, nowMs, staleAfterMs, submitGraceMs, maxFutureSkewMs }) {
   const seat = 'pro';
-  const name = 'Monet';
+  const name = 'Dots1';
   const { queue, failureReason: queueFailure } = summarizeQueue(seat, { result: proQueueRes });
 
   if (stateRes.status !== 'ok') {
@@ -1039,7 +1039,7 @@ function evaluateProSeat({ stateRes, proQueueRes, lookup, nowMs, staleAfterMs, s
 
 function evaluatePlusSeat({ stateRes, statusRes, plusQueueRes, adviserQueueRes, leaseRes, lookup, nowMs, staleAfterMs, submitGraceMs, maxFutureSkewMs }) {
   const seat = 'plus';
-  const name = 'Monet Plus';
+  const name = 'Dots2';
   const { queue, failureReason: queueFailure } = summarizeQueue(
     seat,
     { result: plusQueueRes, isAdviser: false },
