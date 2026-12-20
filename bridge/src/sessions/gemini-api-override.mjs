@@ -8,6 +8,10 @@ const NEON_PROFILES = new Set([
   'neon-low', 'neon-medium', 'neon-high', 'neon-xhigh',
   'pro-neon-high', 'pro-neon-xhigh', 'pi-neon-high', 'pi-neon-xhigh',
 ]);
+const HELIUM_PROFILES = new Set([
+  'helium-low', 'helium-medium', 'helium-high', 'helium-xhigh',
+  'pro-helium-high', 'pi-helium-high',
+]);
 const HYDROGEN_PROFILES = new Set([
   'hydrogen-low', 'hydrogen-medium', 'hydrogen-high', 'hydrogen-xhigh',
   'pro-hydrogen-high', 'pi-hydrogen-high',
@@ -37,6 +41,7 @@ export function mapGeminiApiProfile(profile, { includeAgy3p = false } = {}) {
   if (typeof profile !== 'string') return profile;
   const pid = profile.trim();
   if (NEON_PROFILES.has(pid)) return 'pi-api-neon-high';
+  if (HELIUM_PROFILES.has(pid)) return 'pi-api-helium-high';
   if (HYDROGEN_PROFILES.has(pid)) return 'pi-api-hydrogen-high';
   if (includeAgy3p && (AGY_3P_PROFILES.has(pid) || pid.startsWith('agy-opus-') || pid.startsWith('agy-sonnet-'))) {
     return 'pi-api-hydrogen-high';

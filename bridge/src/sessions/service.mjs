@@ -504,7 +504,7 @@ export function createSessionService({
           const downgradedId = claudeChild
             ? null
             : tierIdx === 0
-              ? (standingOffered('hydrogen-high') ? 'hydrogen-high' : 'neon-high')
+              ? (standingOffered('helium-high') ? 'helium-high' : standingOffered('hydrogen-high') ? 'hydrogen-high' : 'neon-high')
               : 'neon-high';
           const downgradedOffered = downgradedId ? (standingOffered(downgradedId) ?? lookup(downgradedId)) : null;
           if (downgradedOffered && downgradedOffered.id !== effectiveProfile) {
@@ -555,8 +555,8 @@ export function createSessionService({
       const verdict = await check(profile, { preview: offered.provider === 'pi-opencode-go' });
       if (verdict?.decision !== 'allow') {
         const piGoogleToAgy = verdict?.decision === 'substitute'
-          && /^pi-(?:neon|hydrogen)-/u.test(profile)
-          && /^(?:neon|hydrogen)-/u.test(verdict.profile ?? '');
+          && /^pi-(?:neon|helium|hydrogen)-/u.test(profile)
+          && /^(?:neon|helium|hydrogen)-/u.test(verdict.profile ?? '');
         const piRouteSub = verdict?.decision === 'substitute'
           && ['google_route_pi_primary', 'pi_google_concurrency_cap', 'pi_google_exhausted', 'confidential_route_antigravity'].includes(verdict.reason)
           && (piGoogleMandatory || !pinned || piGoogleToAgy);
@@ -1398,12 +1398,18 @@ export function createSessionService({
       const obsProvider = activeRecord.observed?.provider ?? activeRecord.requested?.provider;
       const obsModel = activeRecord.observed?.model ?? activeRecord.requested?.model;
       const isAgyProvider = obsProvider === 'antigravity';
+      const hasApiHelium = isAgyProvider && (choices()?.switchProfiles ?? choices()?.profiles ?? [])
+        .some((p) => p?.provider === 'pi-gemini-api' && p?.model === 'gemini-helium' && p?.available !== false);
       const targetModel = isAgyProvider
         ? (obsModel === 'gemini-4-neon'
           ? 'gemini-4-neon'
-          : (obsModel === 'gemini-4-hydrogen' || obsModel === 'claude-opus-5-5' || obsModel === 'claude-sonnet-5-5')
-            ? 'gemini-4-hydrogen'
-            : null)
+          : obsModel === 'gemini-helium'
+            ? 'gemini-helium'
+            : obsModel === 'gemini-4-hydrogen'
+              ? 'gemini-4-hydrogen'
+              : (obsModel === 'claude-opus-5-5' || obsModel === 'claude-sonnet-5-5')
+                ? (hasApiHelium ? 'gemini-helium' : 'gemini-4-hydrogen')
+                : null)
         : null;
       if (targetModel) {
         try {

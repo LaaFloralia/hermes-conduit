@@ -87,12 +87,12 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
   const move = (profile, rule) => (profile && allowed(profile) && profile !== from ? { profile, rule, from } : keep);
   const normSize = typeof size === 'string' ? size.trim().toUpperCase() : null;
   const ownerXhigh = ownerAskedXhigh(request);
-  const simpleTarget = firstAllowed('hydrogen-high', 'hydrogen-medium', 'neon-high');
+  const simpleTarget = firstAllowed('helium-high', 'helium-medium', 'hydrogen-high', 'hydrogen-medium', 'neon-high');
   const work = text(pkg.title, pkg.purpose);
   // Owner 2026-12-12: ALL parent flow packages (including Astrantia/Iris, Studio, 3D, video,
   // trading, and implementation) default to Neon (Pi Google primary via quota-gate), reserving
   // GPT-6.3 Astra (high/max) for advisers and high-leverage subagents.
-  if (/^(?:neon|hydrogen)-/.test(from)) {
+  if (/^(?:neon|helium|hydrogen)-/.test(from)) {
     if (isStudioProduction(work)) {
       const studioTarget = (!ownerXhigh && (normSize === 'S' || normSize === 'M'))
         ? firstAllowed('neon-high', 'neon-xhigh')
@@ -104,25 +104,25 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
     }
   }
   if (!claudeMaxActive && from.startsWith('mythos-')) {
-    return move(firstAllowed('neon-xhigh', 'neon-high', 'hydrogen-high'), 'claude_max_off');
+    return move(firstAllowed('neon-xhigh', 'neon-high', 'helium-high', 'hydrogen-high'), 'claude_max_off');
   }
   // Owner 2026-12-11: Claude Opus/Sonnet (direct and Antigravity 3p) are retired from active flow routing.
   if (RETIRED_OPUS_OR_SONNET_RE.test(from)) {
     const retireRule = claudeMaxActive ? 'opus_retired' : 'claude_max_off';
     if (from === 'opus-max') {
       if (!ownerXhigh && normSize === 'S') return move(simpleTarget, retireRule);
-      if (!ownerXhigh && normSize === 'M') return move(firstAllowed('neon-high', 'hydrogen-high'), retireRule);
+      if (!ownerXhigh && normSize === 'M') return move(firstAllowed('neon-high', 'helium-high', 'hydrogen-high'), retireRule);
       const reason = opusMaxJustified(pkg, request);
-      return move(reason ? firstAllowed('neon-xhigh', 'neon-high', 'hydrogen-high') : firstAllowed('neon-high', 'hydrogen-high'), retireRule);
+      return move(reason ? firstAllowed('neon-xhigh', 'neon-high', 'helium-high', 'hydrogen-high') : firstAllowed('neon-high', 'helium-high', 'hydrogen-high'), retireRule);
     }
     if (from === 'opus-high' || from === 'agy-opus-high' || from === 'sonnet-high' || from === 'agy-sonnet-high') {
-      return move(firstAllowed('neon-high', 'hydrogen-high'), retireRule);
+      return move(firstAllowed('neon-high', 'helium-high', 'hydrogen-high'), retireRule);
     }
     return move(simpleTarget, retireRule);
   }
   if (from === 'neon-xhigh') {
     if (!ownerXhigh && normSize === 'S') return move(simpleTarget, 'small_size_caps_xhigh');
-    if (!ownerXhigh && normSize === 'M') return move(firstAllowed('neon-high', 'hydrogen-high'), 'medium_size_caps_xhigh');
+    if (!ownerXhigh && normSize === 'M') return move(firstAllowed('neon-high', 'helium-high', 'hydrogen-high'), 'medium_size_caps_xhigh');
     const reason = xhighJustified(pkg, request);
     return reason ? { ...keep, reason } : move('neon-high', 'xhigh_unjustified');
   }
