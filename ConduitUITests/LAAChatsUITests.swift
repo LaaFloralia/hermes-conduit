@@ -100,20 +100,22 @@ final class LAAChatsUITests: XCTestCase {
         add(chatCapture)
         chat.terminate()
 
-        let doc = XCUIApplication()
-        doc.launchArguments = ["-laa-tab", "brain", "-LAA_UI_TEST_ISOLATED_BRIDGE", "-laa-brain-local-fixture", "-LAA_MEASURE_CHROME"]
-        doc.launchInLab()
-        let docPlus = doc.buttons["laa.brain.create"]
-        XCTAssertTrue(docPlus.waitForExistence(timeout: 30))
-        assertCircle(doc, id: "laa.brain.create")
-        XCTAssertEqual(chatSlot.width, docPlus.frame.width, accuracy: 1)
-        XCTAssertEqual(chatSlot.height, docPlus.frame.height, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(docPlus.frame.width, 43)
-        XCTAssertGreaterThanOrEqual(docPlus.frame.height, 43)
-        let docCapture = XCTAttachment(screenshot: doc.screenshot())
-        docCapture.name = "canonical-doc-plus"
-        docCapture.lifetime = .keepAlways
-        add(docCapture)
+        // Doc tab UI was removed in aeb16e61f (forwarded to laanotes://), so compare
+        // Chat's + slot against the live Plan/Today tab's Doc+ ratio create button.
+        let plan = XCUIApplication()
+        plan.launchArguments = ["-laa-tab", "today", "-LAA_UI_TEST_ISOLATED_BRIDGE", "-LAA_UI_TEST_TODAY_FIXTURE", "-LAA_MEASURE_CHROME"]
+        plan.launchInLab()
+        let planPlus = plan.buttons["laa.calendar.create"]
+        XCTAssertTrue(planPlus.waitForExistence(timeout: 30))
+        assertCircle(plan, id: "laa.calendar.create")
+        XCTAssertEqual(chatSlot.width, planPlus.frame.width, accuracy: 1)
+        XCTAssertEqual(chatSlot.height, planPlus.frame.height, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(planPlus.frame.width, 43)
+        XCTAssertGreaterThanOrEqual(planPlus.frame.height, 43)
+        let planCapture = XCTAttachment(screenshot: plan.screenshot())
+        planCapture.name = "canonical-plan-plus"
+        planCapture.lifetime = .keepAlways
+        add(planCapture)
     }
 
     func testAllStaffCallMenuMatchesBothButtonSlotsAndVisualCircles() throws {
@@ -123,7 +125,9 @@ final class LAAChatsUITests: XCTestCase {
                                "-LAA_CAPTURE_KIND", "paper", "-LAA_FIXTURE_PUSH_CHAT", "-LAA_FIXTURE_CALLABLE",
                                "-LAA_FIXTURE_ALL_STAFF_CHROME", "-LAA_MEASURE_CHROME"]
         app.launchInLab()
-        let ids = ["laa.allStaff.followup.button", "laa.group.call", "laa.employee.background"]
+        // LAAAllStaffFollowupButton moved out in aeb55d923 and was retired in 98ee57381;
+        // LAAEmployeeChatToolbar now holds the two trailing buttons (call and background).
+        let ids = ["laa.group.call", "laa.employee.background"]
         let frames = ids.map { id -> CGRect in
             let element = app.descendants(matching: .any).matching(identifier: id).firstMatch
             XCTAssertTrue(element.waitForExistence(timeout: 25), id)
@@ -223,7 +227,7 @@ final class LAAChatsUITests: XCTestCase {
     }
 
     private func assertCircle(_ app: XCUIApplication, id: String, file: StaticString = #filePath, line: UInt = #line) {
-        let measure = app.staticTexts["fixture.chrome.circle." + id]
+        let measure = app.staticTexts["fixture.chrome.circle." + id].firstMatch
         XCTAssertTrue(measure.waitForExistence(timeout: 10), file: file, line: line)
         XCTAssertEqual(measure.label, "36.0×36.0", id, file: file, line: line)
     }

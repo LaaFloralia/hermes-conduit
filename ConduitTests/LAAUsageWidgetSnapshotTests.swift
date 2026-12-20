@@ -190,8 +190,9 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
     }
 
     /// The 2026-11-11 feed had no AI Ultra reading and Claude Ultra is On
-    /// Hold (2026-12-09): nothing in it reaches the widget.
-    static let ownerRows: [String] = []
+    /// Hold (2026-12-09); only ChatGPT Pro 7d (restored 2026-12-12) reaches
+    /// the widget.
+    static let ownerRows: [String] = ["ChatGPT Pro 7d"]
     /// iPhone Pro Max and the smallest current iPhone, medium family.
     static let proMaxMedium = CGSize(width: 364, height: 170)
     static let compactMedium = CGSize(width: 329, height: 155)
@@ -281,14 +282,14 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         let entry = LAAEmployeeWidgetEntry.make(employee: .monet,
             snapshot: WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage),
             date: Self.liveNow)
-        // Google had no reading then (Codex left 2026-11-28, Claude Ultra On Hold 2026-12-09):
-        // the four AI Ultra rows are empty tracks.
+        // Google had no reading then (Claude Ultra On Hold 2026-12-09, ChatGPT Pro restored 2026-12-12):
+        // the four AI Ultra rows are empty tracks and ChatGPT Pro 7d draws its live value.
         XCTAssertEqual(entry.usage?.meters.map(\.label), Self.ownerRows)
         for (size, tag) in [(Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let name = "live-\(tag)-\(style == .dark ? "dark" : "light")"
                 let rows = try render(entry, size: size, style: style, name: name).rows
-                XCTAssertEqual(rows, 4, name)
+                XCTAssertEqual(rows, 5, name)
             }
         }
         try render(entry, size: Self.proMaxMedium, style: .light, mode: .accented, name: "live-364x170-tinted")
@@ -299,14 +300,14 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
                 date: Self.liveNow)
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let name = "employee-\(employee.rawValue)-364x170-\(style == .dark ? "dark" : "light")"
-                XCTAssertEqual(try render(other, size: Self.proMaxMedium, style: style, name: name).rows, 4, name)
+                XCTAssertEqual(try render(other, size: Self.proMaxMedium, style: style, name: name).rows, 5, name)
             }
             let compact = "employee-\(employee.rawValue)-329x155-light"
-            XCTAssertEqual(try render(other, size: Self.compactMedium, style: .light, name: compact).rows, 4, compact)
+            XCTAssertEqual(try render(other, size: Self.compactMedium, style: .light, name: compact).rows, 5, compact)
         }
     }
 
-    /// With no reading at all the four rows keep their places as empty tracks.
+    /// With no reading at all the five rows keep their places as empty tracks.
     func testSixRowsWithoutReadings() throws {
         let usage = LAAWidgetUsageBuilder.make(items: [], receivedAt: Self.liveNow)
         XCTAssertTrue(usage.meters.isEmpty)
@@ -315,7 +316,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
             date: Self.liveNow)
         for style in [UIUserInterfaceStyle.light, .dark] {
             let name = "missing-364x170-\(style == .dark ? "dark" : "light")"
-            XCTAssertEqual(try render(entry, size: Self.proMaxMedium, style: style, name: name).rows, 4, name)
+            XCTAssertEqual(try render(entry, size: Self.proMaxMedium, style: style, name: name).rows, 5, name)
         }
     }
 

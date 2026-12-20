@@ -252,7 +252,7 @@ struct LAAEmployeeWidgetView: View {
             }
         }
         .widgetURL(entry.usageLink.url)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     private var small: some View {
@@ -647,7 +647,8 @@ struct LAAWidgetUsageColumn: View {
         }
         return VStack(alignment: .leading, spacing: LAASpacing.x1) {
             readingLine(row, marked: marked, value: value, reset: resetText, tight: form == .tight)
-            LAAUsageMeterTrack(fraction: value.map { $0.amount / 100 }, animates: false, renderingMode: renderingMode)
+            LAAUsageMeterTrack(fraction: value.map { $0.amount / 100 }, animates: false, renderingMode: renderingMode,
+                               blockHeight: CGFloat(LAAComponentToken.Meter.barHeight))
                 .padding(.leading, markSize + (form == .tight ? LAASpacing.x1 : LAASpacing.x2))
         }
         .accessibilityElement(children: .ignore)
