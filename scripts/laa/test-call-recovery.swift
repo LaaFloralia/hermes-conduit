@@ -29,6 +29,8 @@ import Foundation
             (.noEngine, "通話の接続先がありません", false, false),
             (.missingVoice, "この社員の参照音声を利用できません", false, false),
             (.speechSettings, "社員電話の音声設定とモデルの導入状況を確認してください", false, false),
+            (.quotaExhausted, "OpenAI APIの残高不足または利用上限に達しています。OpenAI側の残高・上限を確認するか、社員電話の設定でLocal Liveに切り替えてください", false, false),
+            (.rateLimited, "OpenAI APIのレート制限に達しています。少し待ってから再試行するか、社員電話の設定でLocal Liveに切り替えてください", true, false),
             (.unknown, "音声に接続できませんでした", true, true),
         ]
 
@@ -59,8 +61,16 @@ import Foundation
 
         // HTTP status codes
         expect(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 401)) == .authRejected, "HTTP 401")
+        expect(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 402)) == .quotaExhausted, "HTTP 402")
         expect(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 403)) == .authRejected, "HTTP 403")
         expect(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 409)) == .busy, "HTTP 409")
+        expect(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 429)) == .quotaExhausted, "HTTP 429 default")
+        expect(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 429, detail: "rate_limit_exceeded")) == .rateLimited, "HTTP 429 rate_limit_exceeded")
+        expect(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 429, detail: "insufficient_quota")) == .quotaExhausted, "HTTP 429 insufficient_quota")
+        expect(LAACallFailureCause.classify(LAACallFailureInput(errorCodeString: "gpt_live_api_quota")) == .quotaExhausted, "code gpt_live_api_quota")
+        expect(LAACallFailureCause.classify(LAACallFailureInput(errorCodeString: "billing_hard_limit_reached")) == .quotaExhausted, "code billing_hard_limit_reached")
+        expect(LAACallFailureCause.classify(LAACallFailureInput(errorCodeString: "gpt_live_api_rate_limited")) == .rateLimited, "code gpt_live_api_rate_limited")
+        expect(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 502, detail: "OpenAIの利用上限または残高不足です（HTTP 429）。")) == .quotaExhausted, "legacy 502 wrapping 429")
         expect(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 502)) == .serviceStarting, "HTTP 502")
         expect(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 503)) == .serviceStarting, "HTTP 503")
         expect(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 504)) == .serviceStarting, "HTTP 504")
@@ -94,7 +104,7 @@ import Foundation
         expect(policy.connectingNote == "音声サービスを起動しています…", "connectingNote")
 
         let transientCauses: [LAACallFailureCause] = [.serviceStarting, .macUnreachable, .offline, .unknown]
-        let nonTransientCauses: [LAACallFailureCause] = [.authRejected, .microphoneDenied, .consentNeeded, .busy, .noEngine]
+        let nonTransientCauses: [LAACallFailureCause] = [.authRejected, .microphoneDenied, .consentNeeded, .busy, .noEngine, .quotaExhausted, .rateLimited]
 
         for cause in transientCauses {
             for elapsed in [0.0, 20.0, 34.9] {

@@ -249,7 +249,9 @@ test('GPT Live API session: status, billing api only, daily cap, refund on refus
   // A refusal before any 2xx gives the slot back.
   reply = { ok: false, answered: false, status: 429, code: 'http_429', message: 'OpenAIの利用上限または残高不足です（HTTP 429）。' };
   const refused = await bridge.request(path, { method: 'POST', token: write, body: { sdp: OFFER, billing: 'api' } });
-  assert.equal(refused.status, 502);
+  assert.equal(refused.status, 429);
+  assert.equal(refused.body.error.code, 'gpt_live_api_quota');
+  assert.equal(refused.body.error.retryable, false);
   assert.match(refused.body.error.message, /No other voice path was used/);
   assert.equal(JSON.parse(readFileSync(paths.usageFile, 'utf8')).calls, 1);
   reply = { ok: true, answered: true, status: 201, sessionId: 'sess_456', sdp: ANSWER };
@@ -265,4 +267,126 @@ test('GPT Live API session: status, billing api only, daily cap, refund on refus
   const off = await bridge.request(path, { method: 'POST', token: write, body: { sdp: OFFER, billing: 'api' } });
   assert.equal(off.status, 403);
   assert.equal(calls.length, 3);
+});
+
+async function gptLiveBridge(t, { exchange, dailyCalls = 20, log = null } = {}) {
+  const paths = files(t);
+  writeFileSync(paths.file, JSON.stringify({ mode: 'gpt_live_api', gpt_live_api: { enabled: true, dailyCalls } }));
+  writeFileSync(paths.openaiEnvFile, 'OPENAI_API_KEY=op://Agents/OpenAI API LAA/credential\n');
+  const bridge = await startBridge({ calls: { ...paths, exchange }, log });
+  t.after(() => bridge.close());
+  const token = await bridge.token(['sessions:write', 'sessions:read']);
+  const path = '/v1/calls/gpt-live/session?profile=laa-cto';
+  const post = (body = { sdp: OFFER, billing: 'api' }, options = {}) =>
+    bridge.request(path, { method: 'POST', token, body, ...options });
+  return { bridge, paths, token, path, post };
+}
+
+test('GPT Live API 429: quota and rate-limit reasons keep 429 and roll back the slot', async (t) => {
+  const events = [];
+  let reply = { ok: false, answered: false, status: 429, code: 'http_429', reasonCode: 'insufficient_quota',
+    message: 'OpenAI APIの残高不足または利用上限に達しています（HTTP 429）。' };
+  const { paths, post } = await gptLiveBridge(t, { exchange: async () => reply, log: (entry) => events.push(entry) });
+
+  // a) insufficient_quota
+  let res = await post();
+  assert.equal(res.status, 429);
+  assert.equal(res.body.error.code, 'gpt_live_api_quota');
+  assert.equal(res.body.error.retryable, false);
+  assert.equal(res.body.error.details.reasonCode, 'insufficient_quota');
+  assert.match(res.body.error.message, /No other voice path was used/);
+  assert.equal(JSON.parse(readFileSync(paths.usageFile, 'utf8')).calls, 0, 'usage rolled back');
+
+  // b) billing_hard_limit_reached
+  reply = { ...reply, reasonCode: 'billing_hard_limit_reached' };
+  res = await post();
+  assert.equal(res.status, 429);
+  assert.equal(res.body.error.code, 'gpt_live_api_quota');
+  assert.equal(res.body.error.retryable, false);
+  assert.equal(res.body.error.details.reasonCode, 'billing_hard_limit_reached');
+
+  // c) rate_limit_exceeded
+  reply = { ...reply, reasonCode: 'rate_limit_exceeded' };
+  res = await post();
+  assert.equal(res.status, 429);
+  assert.equal(res.body.error.code, 'gpt_live_api_rate_limited');
+  assert.equal(res.body.error.retryable, true);
+  assert.equal(res.body.error.details.reasonCode, 'rate_limit_exceeded');
+  assert.match(res.body.error.message, /No other voice path was used/);
+
+  const warns = events.filter((entry) => entry.event === 'gpt_live_api_session_failed');
+  assert.deepEqual(warns.map((w) => [w.reasonCode, w.bridgeCode]), [
+    ['insufficient_quota', 'gpt_live_api_quota'],
+    ['billing_hard_limit_reached', 'gpt_live_api_quota'],
+    ['rate_limit_exceeded', 'gpt_live_api_rate_limited'],
+  ]);
+});
+
+test('GPT Live API 429: unknown or sensitive reason codes are never echoed', async (t) => {
+  const events = [];
+  let reply = { ok: false, answered: false, status: 429, code: 'http_429', reasonCode: 'org-secret-12345',
+    message: 'OpenAI APIの利用上限または残高不足です（HTTP 429）。' };
+  const { post } = await gptLiveBridge(t, { exchange: async () => reply, log: (entry) => events.push(entry) });
+  for (const secret of ['org-secret-12345', 'sk-test']) {
+    reply = { ...reply, reasonCode: secret };
+    const res = await post();
+    assert.equal(res.status, 429);
+    assert.equal(res.body.error.code, 'gpt_live_api_quota');
+    assert.equal(res.body.error.retryable, false);
+    assert.equal(res.body.error.details, undefined);
+    assert.doesNotMatch(JSON.stringify(res.body), new RegExp(secret));
+  }
+  const warns = events.filter((entry) => entry.event === 'gpt_live_api_session_failed');
+  assert.equal(warns.length, 2);
+  for (const warn of warns) assert.equal(warn.reasonCode, null);
+  assert.doesNotMatch(JSON.stringify(events), /org-secret-12345|sk-test/);
+});
+
+test('GPT Live API upstream 401 is a 502, never the Bridge device-auth 401', async (t) => {
+  const events = [];
+  const reply = { ok: false, answered: false, status: 401, code: 'http_401', reasonCode: 'invalid_api_key',
+    message: 'OpenAIがAPIキーを拒否しました（HTTP 401）。' };
+  const { post } = await gptLiveBridge(t, { exchange: async () => reply, log: (entry) => events.push(entry) });
+  const res = await post();
+  assert.equal(res.status, 502);
+  assert.equal(res.body.error.code, 'gpt_live_api_failed');
+  assert.equal(res.body.error.retryable, false);
+  assert.equal(res.body.error.details.reasonCode, 'invalid_api_key');
+  assert.match(res.body.error.message, /No other voice path was used/);
+  const warn = events.find((entry) => entry.event === 'gpt_live_api_session_failed');
+  assert.equal(warn.status, 401);
+  assert.equal(warn.bridgeCode, 'gpt_live_api_failed');
+});
+
+test('GPT Live API: a client abort during the exchange logs the real 429 status, not 200', async (t) => {
+  const events = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let entered;
+  const started = new Promise((resolve) => { entered = resolve; });
+  const exchange = async () => {
+    entered();
+    await gate;
+    return { ok: false, answered: false, status: 429, code: 'http_429', reasonCode: 'insufficient_quota',
+      message: 'OpenAI APIの残高不足または利用上限に達しています（HTTP 429）。' };
+  };
+  const { bridge, path, token } = await gptLiveBridge(t, { exchange, log: (entry) => events.push(entry) });
+  const controller = new AbortController();
+  const pending = bridge.request(path, { method: 'POST', token, body: { sdp: OFFER, billing: 'api' }, signal: controller.signal });
+  await started;
+  controller.abort();
+  await pending.catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  release();
+  const deadline = Date.now() + 2000;
+  let info;
+  while (Date.now() < deadline) {
+    info = events.find((entry) => entry.level === 'info' && entry.path === '/v1/calls/gpt-live/session');
+    if (info) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(info, 'request logged');
+  assert.equal(info.status, 429);
+  assert.equal(info.code, 'gpt_live_api_quota');
+  assert.equal(info.clientClosed, true);
 });

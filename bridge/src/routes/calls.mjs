@@ -38,6 +38,45 @@ export const GPT_LIVE_API_DEFAULT_MODEL = 'gpt-live-1.2';
 export const GPT_LIVE_API_DEFAULT_VOICE = 'marin';
 export const GPT_LIVE_API_DEFAULT_DAILY_CALLS = 20;
 
+// OpenAI's own error codes that may be echoed back to the app. Anything else
+// (messages, account/org ids, key fragments) is dropped: only these exact
+// strings ever leave the Bridge.
+export const GPT_LIVE_QUOTA_REASONS = new Set([
+  'insufficient_quota', 'billing_hard_limit_reached', 'billing_not_active',
+  'credit_balance_too_low', 'quota_exceeded', 'account_deactivated', 'organization_suspended',
+]);
+export const GPT_LIVE_RATE_LIMIT_REASONS = new Set(['rate_limit_exceeded', 'slow_down']);
+export const GPT_LIVE_SAFE_REASONS = new Set([
+  ...GPT_LIVE_QUOTA_REASONS, ...GPT_LIVE_RATE_LIMIT_REASONS, 'invalid_api_key', 'model_not_found',
+]);
+
+// Maps the one-shot exchange's refusal to the Bridge's own error. A 429 keeps
+// its status so the app can tell a quota stop from a rate limit; every other
+// upstream refusal (including OpenAI's 401) is a 502 here, never the Bridge's
+// own device-auth 401.
+export function classifyGptLiveApiFailure(answer) {
+  const reasonCode = typeof answer?.reasonCode === 'string' && GPT_LIVE_SAFE_REASONS.has(answer.reasonCode)
+    ? answer.reasonCode
+    : null;
+  if (answer?.status === 429) {
+    if (reasonCode && GPT_LIVE_RATE_LIMIT_REASONS.has(reasonCode)) {
+      return { status: 429, code: 'gpt_live_api_rate_limited', retryable: true, reasonCode,
+        details: { reasonCode },
+        message: 'OpenAI APIのレート制限に達しました（HTTP 429）。No other voice path was used.' };
+    }
+    if (reasonCode && GPT_LIVE_QUOTA_REASONS.has(reasonCode)) {
+      return { status: 429, code: 'gpt_live_api_quota', retryable: false, reasonCode,
+        details: { reasonCode },
+        message: 'OpenAI APIの残高不足または利用上限に達しています（HTTP 429）。No other voice path was used.' };
+    }
+    return { status: 429, code: 'gpt_live_api_quota', retryable: false, reasonCode: null, details: undefined,
+      message: 'OpenAI APIの利用上限または残高不足です（HTTP 429）。No other voice path was used.' };
+  }
+  return { status: 502, code: 'gpt_live_api_failed', retryable: false, reasonCode,
+    details: reasonCode ? { reasonCode } : undefined,
+    message: `${answer.message} No other voice path was used.` };
+}
+
 const WAITING_FOR_CONTRACT = Object.freeze({
   code: 'waiting_for_contract',
   reason: 'waiting for the Google AI Ultra contract / Gemini API key',
@@ -322,8 +361,9 @@ export function callEngineRoutes({
       if (!answer.ok) {
         // Nothing billed when OpenAI refused before answering 2xx: give the slot back.
         if (!answer.answered) await recordUsage({ day: used.day, calls: used.calls });
-        log?.({ level: 'warn', event: 'gpt_live_api_session_failed', status: answer.status ?? null, code: answer.code });
-        throw new BridgeError(502, 'gpt_live_api_failed', `${answer.message} No other voice path was used.`);
+        const mapped = classifyGptLiveApiFailure(answer);
+        log?.({ level: 'warn', event: 'gpt_live_api_session_failed', status: answer.status ?? null, code: answer.code, reasonCode: mapped.reasonCode, bridgeCode: mapped.code });
+        throw new BridgeError(mapped.status, mapped.code, mapped.message, { retryable: mapped.retryable, details: mapped.details });
       }
       return { status: 200, data: { ok: true, auth: 'api', session: { id: answer.sessionId },
         transport: { type: 'webrtc', sdp: answer.sdp }, source: 'bridge', model: settings.model, voice,

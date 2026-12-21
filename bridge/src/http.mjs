@@ -457,6 +457,11 @@ export function createBridge({
     let route = null;
     let reservation = null;
     let streamingUpload = false;
+    // The status the handler decided on. res.statusCode stays Node's default 200
+    // when the client closed the connection or when gzip() writes the head off
+    // the event loop, so the log line must not read it back.
+    let loggedStatus = null;
+    let clientClosed = false;
 
     try {
       checkOrigin(req);
@@ -534,6 +539,7 @@ export function createBridge({
         }
         if (outcome.action === 'replay') {
           const data = route.replay ? await route.replay({ rawBody, device, entry: outcome.entry }) : outcome.entry.response;
+          loggedStatus = route.replayStatus ?? outcome.entry.httpStatus ?? 200;
           ok(res, route.replayStatus ?? outcome.entry.httpStatus ?? 200, data, requestId, {
             'idempotency-replayed': 'true',
           });
@@ -555,6 +561,7 @@ export function createBridge({
           now: now(),
         }), { fsync: 'async' });
       }
+      loggedStatus = result.status;
       ok(res, result.status, result.data, requestId, result.headers ?? {});
     } catch (err) {
       let error = err instanceof BridgeError
@@ -568,11 +575,14 @@ export function createBridge({
         }
       }
       errorCode = error.code;
+      loggedStatus = error.status;
       if (!(err instanceof BridgeError) && log) {
         log({ level: 'error', requestId, ...errorForLog(err) });
       }
+      if (!res.headersSent && (res.destroyed || res.writableEnded)) clientClosed = true;
       if (!res.headersSent) {
         const drain = streamingUpload ? await rejectedUploadDrainer(req) : 'complete';
+        if (drain === 'closed') clientClosed = true;
         if (drain === 'complete') fail(res, requestId, error);
         else if (drain === 'limit' && !req.destroyed) {
           // Deliver the original refusal before closing an oversized, slow or
@@ -588,10 +598,11 @@ export function createBridge({
           requestId,
           method: req.method,
           path: pathname.replace(/^(\/v1\/drive\/files\/)[^/]+/, '$1<item>'),
-          status: res.statusCode,
+          status: loggedStatus ?? res.statusCode,
           ms: now() - started,
           deviceId,
           code: errorCode,
+          ...(clientClosed ? { clientClosed: true } : {}),
         });
       }
     }

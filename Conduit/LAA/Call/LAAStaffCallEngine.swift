@@ -322,11 +322,38 @@ extension AppState {
                 } catch let error as LAABridgeHTTPError {
                     throw DashboardTicketBridgeError.http(
                         status: error.status,
-                        detail: error.message ?? error.code ?? "HTTP \(error.status)"
+                        detail: Self.gptLiveErrorDetail(error)
                     )
                 }
             }
         )
+    }
+
+    /// Keeps the Bridge's GPT Live classification code in the host detail even
+    /// when the server omits the wording the failure classifier looks for.
+    static func gptLiveErrorDetail(_ error: LAABridgeHTTPError) -> String {
+        let message = (error.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let code = (error.code ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else {
+            return code.isEmpty ? "HTTP \(error.status)" : code
+        }
+        guard !code.isEmpty else { return message }
+        let loweredMessage = message.lowercased()
+        let loweredCode = code.lowercased()
+        if loweredCode == "gpt_live_api_quota" {
+            let markers = LAACallFailureCause.quotaReasonCodes.map { $0.lowercased() }
+                + ["残高不足", "利用上限", "billing", "quota"]
+            if !markers.contains(where: { loweredMessage.contains($0) }) {
+                return "\(message) (\(code))"
+            }
+        } else if loweredCode == "gpt_live_api_rate_limited" {
+            let markers = LAACallFailureCause.rateLimitReasonCodes.map { $0.lowercased() }
+                + ["rate limit", "レート制限"]
+            if !markers.contains(where: { loweredMessage.contains($0) }) {
+                return "\(message) (\(code))"
+            }
+        }
+        return message
     }
 
     // Freeze the profile and billing before signaling. A failed exchange or

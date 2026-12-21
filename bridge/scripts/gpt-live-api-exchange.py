@@ -14,6 +14,60 @@ import urllib.request
 
 URL = "https://api.openai.com/v1/live/sessions"
 MAX_ANSWER = 64 * 1024
+# An error body is read only to classify the refusal; it is never echoed.
+MAX_ERROR_BYTES = 8 * 1024
+
+# Static allowlists: only these exact OpenAI error codes/types may leave this
+# process. Messages, account ids, org ids and key fragments never do.
+SAFE_ERROR_CODES = frozenset({
+    "insufficient_quota",
+    "billing_hard_limit_reached",
+    "billing_not_active",
+    "credit_balance_too_low",
+    "quota_exceeded",
+    "rate_limit_exceeded",
+    "slow_down",
+    "invalid_api_key",
+    "account_deactivated",
+    "model_not_found",
+    "organization_suspended",
+})
+SAFE_ERROR_TYPES = {
+    "insufficient_quota": "insufficient_quota",
+    "rate_limit_error": "rate_limit_exceeded",
+}
+QUOTA_REASON_CODES = frozenset({
+    "insufficient_quota",
+    "billing_hard_limit_reached",
+    "billing_not_active",
+    "credit_balance_too_low",
+    "quota_exceeded",
+    "account_deactivated",
+    "organization_suspended",
+})
+RATE_LIMIT_REASON_CODES = frozenset({"rate_limit_exceeded", "slow_down"})
+
+
+def classify_error_body(raw_bytes):
+    """Map an OpenAI error body to one allowlisted reason code, or None."""
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8", "replace"))
+    except Exception:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    err = parsed.get("error")
+    if not isinstance(err, dict):
+        return None
+    code = err.get("code")
+    if isinstance(code, str):
+        normalized = code.strip().lower()
+        if normalized in SAFE_ERROR_CODES:
+            return normalized
+    kind = err.get("type")
+    if isinstance(kind, str):
+        return SAFE_ERROR_TYPES.get(kind.strip().lower())
+    return None
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -48,11 +102,26 @@ def main():
             text = response.read(MAX_ANSWER + 1)
     except urllib.error.HTTPError as exc:
         status = exc.code
+        try:
+            raw = exc.read(MAX_ERROR_BYTES)
+        except Exception:
+            raw = b""
         exc.close()
-        messages = {401: "OpenAIがAPIキーを拒否しました（HTTP 401）。",
-                    429: "OpenAIの利用上限または残高不足です（HTTP 429）。"}
+        reason_code = classify_error_body(raw)
+        del raw
+        if status == 429:
+            if reason_code in QUOTA_REASON_CODES:
+                msg = "OpenAI APIの残高不足または利用上限に達しています（HTTP 429）。"
+            elif reason_code in RATE_LIMIT_REASON_CODES:
+                msg = "OpenAI APIのレート制限に達しました（HTTP 429）。しばらく待ってから再試行してください。"
+            else:
+                msg = "OpenAIの利用上限または残高不足です（HTTP 429）。"
+        elif status == 401:
+            msg = "OpenAIがAPIキーを拒否しました（HTTP 401）。"
+        else:
+            msg = f"GPT Live（API）が拒否されました（HTTP {status}）。"
         return emit({"ok": False, "answered": False, "status": status, "code": f"http_{status}",
-                     "message": messages.get(status, f"GPT Live（API）が拒否されました（HTTP {status}）。")})
+                     "reasonCode": reason_code, "message": msg})
     except Exception as exc:  # network/timeout: the type only
         return emit({"ok": False, "answered": False, "code": type(exc).__name__,
                      "message": "GPT Live（API）に接続できませんでした。"})

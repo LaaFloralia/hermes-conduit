@@ -14,7 +14,28 @@ enum LAACallFailureCause: String, CaseIterable, Equatable, Sendable {
     case noEngine
     case missingVoice
     case speechSettings
+    case quotaExhausted
+    case rateLimited
     case unknown
+
+    /// Bridge/OpenAI reason codes that mean the API balance or limit is spent.
+    static let quotaReasonCodes: Set<String> = [
+        "gpt_live_api_quota",
+        "insufficient_quota",
+        "billing_hard_limit_reached",
+        "billing_not_active",
+        "credit_balance_too_low",
+        "quota_exceeded",
+        "account_deactivated",
+        "organization_suspended",
+    ]
+
+    /// Bridge/OpenAI reason codes that mean a temporary rate limit.
+    static let rateLimitReasonCodes: Set<String> = [
+        "gpt_live_api_rate_limited",
+        "rate_limit_exceeded",
+        "slow_down",
+    ]
 
     var message: String { Self.fixedCopy(for: self) }
 
@@ -31,15 +52,17 @@ enum LAACallFailureCause: String, CaseIterable, Equatable, Sendable {
         case .noEngine: return "通話の接続先がありません"
         case .missingVoice: return "この社員の参照音声を利用できません"
         case .speechSettings: return "社員電話の音声設定とモデルの導入状況を確認してください"
+        case .quotaExhausted: return "OpenAI APIの残高不足または利用上限に達しています。OpenAI側の残高・上限を確認するか、社員電話の設定でLocal Liveに切り替えてください"
+        case .rateLimited: return "OpenAI APIのレート制限に達しています。少し待ってから再試行するか、社員電話の設定でLocal Liveに切り替えてください"
         case .unknown: return "音声に接続できませんでした"
         }
     }
 
     var retryable: Bool {
         switch self {
-        case .microphoneDenied, .consentNeeded, .noEngine, .missingVoice, .speechSettings:
+        case .microphoneDenied, .consentNeeded, .noEngine, .missingVoice, .speechSettings, .quotaExhausted:
             return false
-        case .serviceStarting, .macUnreachable, .offline, .authRejected, .busy, .unknown:
+        case .serviceStarting, .macUnreachable, .offline, .authRejected, .busy, .rateLimited, .unknown:
             return true
         }
     }
@@ -48,7 +71,7 @@ enum LAACallFailureCause: String, CaseIterable, Equatable, Sendable {
         switch self {
         case .serviceStarting, .macUnreachable, .offline, .unknown:
             return true
-        case .authRejected, .microphoneDenied, .consentNeeded, .busy, .noEngine, .missingVoice, .speechSettings:
+        case .authRejected, .microphoneDenied, .consentNeeded, .busy, .noEngine, .missingVoice, .speechSettings, .quotaExhausted, .rateLimited:
             return false
         }
     }
@@ -66,6 +89,7 @@ struct LAACallFailureInput: Equatable, Sendable {
     var httpStatus: Int? = nil
     var errorDomain: String? = nil
     var errorCode: Int? = nil
+    var errorCodeString: String? = nil
     var detail: String? = nil
     var isTimeout: Bool = false
 
@@ -80,6 +104,7 @@ struct LAACallFailureInput: Equatable, Sendable {
         httpStatus: Int? = nil,
         errorDomain: String? = nil,
         errorCode: Int? = nil,
+        errorCodeString: String? = nil,
         detail: String? = nil,
         isTimeout: Bool = false
     ) {
@@ -93,6 +118,7 @@ struct LAACallFailureInput: Equatable, Sendable {
         self.httpStatus = httpStatus
         self.errorDomain = errorDomain
         self.errorCode = errorCode
+        self.errorCodeString = errorCodeString
         self.detail = detail
         self.isTimeout = isTimeout
     }
@@ -106,11 +132,45 @@ extension LAACallFailureCause {
         if input.microphoneDenied { return .microphoneDenied }
         if input.isBusy { return .busy }
 
+        let normalizedCode = (input.errorCodeString ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if !normalizedCode.isEmpty {
+            if quotaReasonCodes.contains(normalizedCode) { return .quotaExhausted }
+            if rateLimitReasonCodes.contains(normalizedCode) { return .rateLimited }
+        }
+
         if let status = input.httpStatus {
+            let loweredDetail = (input.detail ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
             switch status {
             case 401, 403: return .authRejected
             case 409: return .busy
-            case 408, 500, 502, 503, 504: return .serviceStarting
+            case 402: return .quotaExhausted
+            case 429:
+                let hasRateMarker = loweredDetail.contains("rate_limit_exceeded")
+                    || loweredDetail.contains("slow_down")
+                    || loweredDetail.contains("rate limit")
+                    || loweredDetail.contains("レート制限")
+                let hasQuotaMarker = loweredDetail.contains("insufficient_quota")
+                    || loweredDetail.contains("billing_hard_limit_reached")
+                    || loweredDetail.contains("billing_not_active")
+                    || loweredDetail.contains("credit_balance_too_low")
+                    || loweredDetail.contains("quota_exceeded")
+                    || loweredDetail.contains("account_deactivated")
+                    || loweredDetail.contains("organization_suspended")
+                    || loweredDetail.contains("残高不足")
+                    || loweredDetail.contains("利用上限")
+                    || loweredDetail.contains("billing")
+                    || loweredDetail.contains("quota")
+                if hasRateMarker && !hasQuotaMarker { return .rateLimited }
+                return .quotaExhausted
+            case 408, 500, 502, 503, 504:
+                // An older Bridge may wrap a 429 in a 5xx; keep the quota or
+                // rate-limit classification when the detail carries it.
+                if let cause = quotaOrRateCause(in: loweredDetail) { return cause }
+                return .serviceStarting
             case 0: return .macUnreachable
             default: break
             }
@@ -183,6 +243,10 @@ extension LAACallFailureCause {
                 || lowered.contains("dashboard is running") {
                 return .macUnreachable
             }
+            // Quota/rate-limit markers are checked before the 502/503/504
+            // service-starting block so an older Bridge wrapping a 429 in 502
+            // still classifies as quota/rate limit.
+            if let cause = quotaOrRateCause(in: lowered) { return cause }
             if lowered.contains("speech server")
                 || lowered.contains("local live")
                 || lowered.contains("音声サービス")
@@ -202,6 +266,25 @@ extension LAACallFailureCause {
         if input.isTimeout { return .serviceStarting }
 
         return .unknown
+    }
+
+    /// Quota/rate-limit markers in an already-lowercased detail string.
+    private static func quotaOrRateCause(in lowered: String) -> LAACallFailureCause? {
+        guard !lowered.isEmpty else { return nil }
+        if quotaReasonCodes.contains(where: { lowered.contains($0) })
+            || lowered.contains("残高不足")
+            || lowered.contains("利用上限") {
+            return .quotaExhausted
+        }
+        if rateLimitReasonCodes.contains(where: { lowered.contains($0) })
+            || lowered.contains("rate limit")
+            || lowered.contains("レート制限") {
+            return .rateLimited
+        }
+        if lowered.contains("http 429") {
+            return .quotaExhausted
+        }
+        return nil
     }
 
     static func classify(error: Error, isAppConnected: Bool = true) -> LAACallFailureCause {

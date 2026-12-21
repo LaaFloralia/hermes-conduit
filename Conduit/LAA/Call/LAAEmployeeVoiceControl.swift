@@ -866,6 +866,7 @@ private extension LAAEmployeeVoiceHost {
             return LAACallFailureCause.classify(LAACallFailureInput(
                 isAppConnected: isAppConnected,
                 httpStatus: httpError.status,
+                errorCodeString: httpError.code,
                 detail: httpError.message
             ))
         }
@@ -879,10 +880,13 @@ private extension LAAEmployeeVoiceHost {
                 return .macUnreachable
             case .unavailable:
                 return .serviceStarting
-            case .other(let status, _):
+            case .rateLimited:
+                return .rateLimited
+            case .other(let status, let code):
                 return LAACallFailureCause.classify(LAACallFailureInput(
                     isAppConnected: isAppConnected,
-                    httpStatus: status
+                    httpStatus: status,
+                    errorCodeString: code
                 ))
             default:
                 return .unknown

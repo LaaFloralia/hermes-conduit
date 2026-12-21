@@ -428,7 +428,7 @@ final class LAAEmployeeCallRecoveryTests: XCTestCase {
         let control = FakeRetryControl()
         let coordinator = LAAEmployeeCallCoordinator(control: control)
 
-        for cause in [LAACallFailureCause.microphoneDenied, .consentNeeded, .noEngine] {
+        for cause in [LAACallFailureCause.microphoneDenied, .consentNeeded, .noEngine, .quotaExhausted] {
             coordinator.start(profile: "laa-monet", name: "Monet", conversationID: "chat-1")
             let context = try XCTUnwrap(control.startedContexts.last)
             control.publish(LAAEmployeeCallSnapshot(
@@ -443,6 +443,38 @@ final class LAAEmployeeCallRecoveryTests: XCTestCase {
             XCTAssertEqual(control.endCount, beforeEnds, "\(cause) must not tear down on retry")
             coordinator.end()
         }
+    }
+
+    func testGPTLive429AndQuotaClassification() {
+        for code in ["gpt_live_api_quota", "insufficient_quota", "billing_hard_limit_reached",
+                     "credit_balance_too_low", "billing_not_active", "quota_exceeded"] {
+            let cause = LAACallFailureCause.classify(LAACallFailureInput(errorCodeString: code))
+            XCTAssertEqual(cause, .quotaExhausted, "\(code) must classify as quotaExhausted")
+            XCTAssertFalse(cause.retryable, "\(code) must not offer retry")
+            XCTAssertFalse(cause.isTransient, "\(code) must not auto-restart")
+        }
+        for code in ["gpt_live_api_rate_limited", "rate_limit_exceeded", "slow_down"] {
+            let cause = LAACallFailureCause.classify(LAACallFailureInput(errorCodeString: code))
+            XCTAssertEqual(cause, .rateLimited, "\(code) must classify as rateLimited")
+            XCTAssertTrue(cause.retryable, "\(code) must offer retry")
+            XCTAssertFalse(cause.isTransient, "\(code) must not auto-restart")
+        }
+        XCTAssertEqual(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 429)), .quotaExhausted)
+        XCTAssertEqual(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 429, detail: "rate_limit_exceeded")), .rateLimited)
+        XCTAssertEqual(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 429, detail: "insufficient_quota")), .quotaExhausted)
+        XCTAssertEqual(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 402)), .quotaExhausted)
+        XCTAssertEqual(LAACallFailureCause.classify(LAACallFailureInput(
+            httpStatus: 502,
+            detail: "OpenAIの利用上限または残高不足です（HTTP 429）。No other voice path was used."
+        )), .quotaExhausted)
+        XCTAssertEqual(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 502)), .serviceStarting)
+        let copy = LAACallFailureCause.quotaExhausted.message
+        XCTAssertTrue(copy.contains("OpenAI"))
+        XCTAssertTrue(copy.contains("Local Live"))
+        let raw = "raw-secret-server-detail-xyz"
+        let classified = LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 429, detail: raw))
+        XCTAssertFalse(classified.message.contains(raw))
+        XCTAssertFalse(classified.message.contains("raw-secret"))
     }
 
     // MARK: - H. Call Screen Snapshots (440x956 Light/Dark, Connected & Failed with Retry)
