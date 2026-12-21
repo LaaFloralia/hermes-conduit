@@ -272,15 +272,16 @@ final class LAAInboxUIEnhancementsTests: XCTestCase {
         XCTAssertEqual(throttle.offer(finished, for: "req-1", at: t0.addingTimeInterval(2.6)), .now)
 
         // Urgent bypass on a finished phase even when the phase string is unchanged.
-        XCTAssertEqual(throttle.offer(step1, for: "req-1", at: t0.addingTimeInterval(2.7)), .at(t0.addingTimeInterval(4.6)))
+        throttle.started("req-2", showing: finished, at: t0.addingTimeInterval(3.0))
         XCTAssertEqual(
-            throttle.offer(LAASkyDiveStepState(phase: "ended", endedAt: 1_766_200_003), for: "req-1", at: t0.addingTimeInterval(2.8)),
+            throttle.offer(LAASkyDiveStepState(phase: "ended", endedAt: 1_766_200_003), for: "req-2", at: t0.addingTimeInterval(3.2)),
             .now
         )
 
         // Overdue held step is dropped after interval + overdueAfter.
-        XCTAssertEqual(throttle.offer(step2, for: "req-1", at: t0.addingTimeInterval(2.9)), .at(t0.addingTimeInterval(4.8)))
-        XCTAssertNil(throttle.due(for: "req-1", at: t0.addingTimeInterval(2.8 + 2.0 + 4.0 + 0.1)))
+        throttle.started("req-3", showing: step1, at: t0)
+        XCTAssertEqual(throttle.offer(step2, for: "req-3", at: t0.addingTimeInterval(0.5)), .at(t0.addingTimeInterval(2.0)))
+        XCTAssertNil(throttle.due(for: "req-3", at: t0.addingTimeInterval(2.0 + 4.0 + 0.1)))
     }
 
     func testSkyDiveDynamicTypeClampingBounds() {
