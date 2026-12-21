@@ -205,5 +205,58 @@ final class LAATodayPaymentsTests: XCTestCase {
             force: true, now: t0.addingTimeInterval(5)
         ))
     }
+
+    func testPaymentsCountAndDayAccessibilityFollowAppLanguage() throws {
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+
+        for (count, ja, en) in [(0, "0件", "0 payments"), (1, "1件", "1 payment"), (3, "3件", "3 payments")] {
+            XCTAssertEqual(LAATodayPaymentsAccessibility.countLabel(count, language: .localization("ja")), ja)
+            XCTAssertEqual(LAATodayPaymentsAccessibility.countLabel(count, language: .localization("en")), en)
+        }
+
+        XCTAssertEqual(
+            LAATodayPaymentsAccessibility.dayLabel(year: 2026, month: 12, day: 21, paymentNames: [], isToday: false, language: .localization("ja"), timeZone: tokyo),
+            "12月21日、支払いなし"
+        )
+        XCTAssertEqual(
+            LAATodayPaymentsAccessibility.dayLabel(year: 2026, month: 12, day: 21, paymentNames: [], isToday: true, language: .localization("ja"), timeZone: tokyo),
+            "12月21日・今日、支払いなし"
+        )
+        XCTAssertEqual(
+            LAATodayPaymentsAccessibility.dayLabel(year: 2026, month: 12, day: 21, paymentNames: ["Claude"], isToday: false, language: .localization("ja"), timeZone: tokyo),
+            "12月21日、1件（Claude）"
+        )
+        XCTAssertEqual(
+            LAATodayPaymentsAccessibility.dayLabel(year: 2026, month: 12, day: 21, paymentNames: ["Claude", "ChatGPT"], isToday: true, language: .localization("ja"), timeZone: tokyo),
+            "12月21日・今日、2件（Claude、ChatGPT）"
+        )
+
+        XCTAssertEqual(
+            LAATodayPaymentsAccessibility.dayLabel(year: 2026, month: 12, day: 21, paymentNames: [], isToday: false, language: .localization("en"), timeZone: tokyo),
+            "Dec 21, No payments"
+        )
+        XCTAssertEqual(
+            LAATodayPaymentsAccessibility.dayLabel(year: 2026, month: 12, day: 21, paymentNames: [], isToday: true, language: .localization("en"), timeZone: tokyo),
+            "Dec 21, Today, No payments"
+        )
+        XCTAssertEqual(
+            LAATodayPaymentsAccessibility.dayLabel(year: 2026, month: 12, day: 21, paymentNames: ["Claude"], isToday: false, language: .localization("en"), timeZone: tokyo),
+            "Dec 21, 1 payment (Claude)"
+        )
+        XCTAssertEqual(
+            LAATodayPaymentsAccessibility.dayLabel(year: 2026, month: 12, day: 21, paymentNames: ["Claude", "ChatGPT"], isToday: true, language: .localization("en"), timeZone: tokyo),
+            "Dec 21, Today, 2 payments (Claude, ChatGPT)"
+        )
+
+        for language in AppLanguage.selectable where language != .system {
+            let emptyText = LAATodayPaymentsAccessibility.dayLabel(year: 2026, month: 12, day: 21, paymentNames: [], isToday: true, language: language, timeZone: tokyo)
+            let countText = LAATodayPaymentsAccessibility.dayLabel(year: 2026, month: 12, day: 21, paymentNames: ["Claude", "ChatGPT"], isToday: false, language: language, timeZone: tokyo)
+            for value in [emptyText, countText] {
+                XCTAssertFalse(value.isEmpty, "Empty payments label for \(language.rawValue)")
+                XCTAssertFalse(value.contains("%lld"), "Unformatted placeholder in \(language.rawValue): \(value)")
+                XCTAssertFalse(value.contains("%@"), "Unformatted placeholder in \(language.rawValue): \(value)")
+            }
+        }
+    }
 }
 #endif

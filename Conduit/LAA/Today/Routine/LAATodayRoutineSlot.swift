@@ -449,6 +449,12 @@ import SwiftUI
 
 // MARK: - Today › Routine Main View (Schedule 'D' Timeline + Tag-Based Fixed Routines)
 
+enum LAATodayRoutineAccessibility {
+    static func countLabel(_ count: Int, language: AppLanguage = AppLanguage.current) -> String {
+        AppLocalization.string("\(count) routines", language: language)
+    }
+}
+
 struct LAATodayRoutineView: View {
     @ObservedObject var store: LAATodayRoutineStore
     let createID: Int
@@ -456,6 +462,7 @@ struct LAATodayRoutineView: View {
     let onConnect: () -> Void
 
     @EnvironmentObject private var bridge: LAABridgeSession
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabActive) private var tabActive
@@ -829,7 +836,7 @@ struct LAATodayRoutineView: View {
                     .lineLimit(1)
 
                 if prog.total > 0 {
-                    Text(verbatim: "\(prog.total)件")
+                    Text(verbatim: LAATodayRoutineAccessibility.countLabel(prog.total, language: appLanguage.selection))
                         .laaTextStyle(.secondary)
                         .monospacedDigit()
                         .foregroundStyle(LAAColor.secondaryText)

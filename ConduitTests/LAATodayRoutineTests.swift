@@ -128,5 +128,17 @@ final class LAATodayRoutineTests: XCTestCase {
             fetchedRevision: 2, bridgeRevision: 2, force: true, now: t0.addingTimeInterval(1)
         ))
     }
+
+    func testRoutineCountLabelFollowsAppLanguage() {
+        for (count, ja, en) in [(0, "0件", "0 routines"), (1, "1件", "1 routine"), (3, "3件", "3 routines")] {
+            XCTAssertEqual(LAATodayRoutineAccessibility.countLabel(count, language: .localization("ja")), ja)
+            XCTAssertEqual(LAATodayRoutineAccessibility.countLabel(count, language: .localization("en")), en)
+        }
+        for language in AppLanguage.selectable where language != .system {
+            let text = LAATodayRoutineAccessibility.countLabel(2, language: language)
+            XCTAssertFalse(text.isEmpty, "Empty routine count for \(language.rawValue)")
+            XCTAssertFalse(text.contains("%lld"), "Unformatted placeholder in \(language.rawValue): \(text)")
+        }
+    }
 }
 #endif
