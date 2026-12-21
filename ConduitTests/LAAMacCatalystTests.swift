@@ -1,6 +1,7 @@
 #if LAA_BUILD && targetEnvironment(macCatalyst)
 import Combine
 import Foundation
+import LAAKit
 import SwiftUI
 import XCTest
 import UIKit
@@ -262,15 +263,99 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(LAATodayMonthAccessibility.skippedEventsNotice(count: 2, language: .localization("ja")), "読み取れない予定を2件除外しました。")
         XCTAssertEqual(LAATodayMonthAccessibility.skippedEventsNotice(count: 2, language: .localization("en")), "Excluded 2 unreadable events.")
 
+        // Sunday-first Today month weekday headers and full VoiceOver weekday labels.
         XCTAssertEqual(LAATodayMonthAccessibility.weekdaySymbols(language: .localization("ja")), ["日", "月", "火", "水", "木", "金", "土"])
         XCTAssertEqual(LAATodayMonthAccessibility.weekdaySymbols(language: .localization("en")), ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
+        XCTAssertEqual(LAATodayMonthAccessibility.weekdayAccessibilitySymbols(language: .localization("ja")), ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"])
+        XCTAssertEqual(LAATodayMonthAccessibility.weekdayAccessibilitySymbols(language: .localization("en")), ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"])
+
+        // Monday-first Today Payments weekday headers and full VoiceOver labels (matching mondayFirstOffset 0 = Mon..6 = Sun).
+        XCTAssertEqual(LAATodayPaymentsAccessibility.weekdaySymbols(language: .localization("ja")), ["月", "火", "水", "木", "金", "土", "日"])
+        XCTAssertEqual(LAATodayPaymentsAccessibility.weekdaySymbols(language: .localization("en")), ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])
+        XCTAssertEqual(LAATodayPaymentsAccessibility.weekdayAccessibilitySymbols(language: .localization("ja")), ["月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日", "日曜日"])
+        XCTAssertEqual(LAATodayPaymentsAccessibility.weekdayAccessibilitySymbols(language: .localization("en")), ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])
+        // Dec 21, 2026 is Monday -> offset 0 for week starting Dec 21, 2026.
+        XCTAssertEqual(LAATodayPaymentsEngine.mondayFirstOffset(year: 2026, month: 12), 1) // Dec 1, 2026 is Tuesday
+        XCTAssertEqual(LAATodayPaymentsEngine.weekdayLabel(year: 2026, month: 12, day: 21, language: .localization("ja")), "月曜")
+        XCTAssertEqual(LAATodayPaymentsEngine.weekdayLabel(year: 2026, month: 12, day: 21, language: .localization("en")), "Mon")
+
+        // Today header, year overview, desktop month heading, and Payments period heading.
+        let weekStart = try XCTUnwrap(LAADateText.calendarDate("2026-12-20", timeZone: tokyo))
+        let weekEnd = try XCTUnwrap(LAADateText.calendarDate("2026-12-26", timeZone: tokyo))
+        let crossStart = try XCTUnwrap(LAADateText.calendarDate("2026-11-29", timeZone: tokyo))
+        let crossEnd = try XCTUnwrap(LAADateText.calendarDate("2026-12-05", timeZone: tokyo))
+
+        XCTAssertEqual(LAATodayMonthAccessibility.headerPrimaryTitle(mode: .day, selectedDate: day, weekDays: [weekStart, weekEnd], language: .localization("ja"), timeZone: tokyo), "12月21日")
+        XCTAssertEqual(LAATodayMonthAccessibility.headerPrimaryTitle(mode: .day, selectedDate: day, weekDays: [weekStart, weekEnd], language: .localization("en"), timeZone: tokyo), "Dec 21")
+        XCTAssertEqual(LAATodayMonthAccessibility.headerSecondarySubtitle(mode: .day, selectedDate: day, language: .localization("ja"), timeZone: tokyo), "2026年 · 月曜日")
+        XCTAssertEqual(LAATodayMonthAccessibility.headerSecondarySubtitle(mode: .day, selectedDate: day, language: .localization("en"), timeZone: tokyo), "2026 · Monday")
+        XCTAssertEqual(LAATodayMonthAccessibility.headerPrimaryTitle(mode: .week, selectedDate: day, weekDays: [weekStart, weekEnd], language: .localization("ja"), timeZone: tokyo), "12月20日 – 26日")
+        XCTAssertEqual(LAATodayMonthAccessibility.headerPrimaryTitle(mode: .week, selectedDate: day, weekDays: [weekStart, weekEnd], language: .localization("en"), timeZone: tokyo), "Dec 20 – 26")
+        XCTAssertEqual(LAATodayMonthAccessibility.headerPrimaryTitle(mode: .week, selectedDate: crossEnd, weekDays: [crossStart, crossEnd], language: .localization("ja"), timeZone: tokyo), "11/29 – 12/5")
+        XCTAssertEqual(LAATodayMonthAccessibility.headerPrimaryTitle(mode: .week, selectedDate: crossEnd, weekDays: [crossStart, crossEnd], language: .localization("en"), timeZone: tokyo), "Nov 29 – Dec 5")
+        XCTAssertEqual(LAATodayMonthAccessibility.headerSecondarySubtitle(mode: .week, selectedDate: day, language: .localization("ja"), timeZone: tokyo), "2026年")
+        XCTAssertEqual(LAATodayMonthAccessibility.headerSecondarySubtitle(mode: .week, selectedDate: day, language: .localization("en"), timeZone: tokyo), "2026")
+        XCTAssertEqual(LAATodayMonthAccessibility.headerPrimaryTitle(mode: .month, selectedDate: day, weekDays: [], language: .localization("ja"), timeZone: tokyo), "2026年12月")
+        XCTAssertEqual(LAATodayMonthAccessibility.headerPrimaryTitle(mode: .month, selectedDate: day, weekDays: [], language: .localization("en"), timeZone: tokyo), "Dec 2026")
+        XCTAssertNil(LAATodayMonthAccessibility.headerSecondarySubtitle(mode: .month, selectedDate: day, language: .localization("en"), timeZone: tokyo))
+        XCTAssertEqual(LAATodayMonthAccessibility.headerPrimaryTitle(mode: .year, selectedDate: day, weekDays: [], language: .localization("ja"), timeZone: tokyo), "2026年")
+        XCTAssertEqual(LAATodayMonthAccessibility.headerPrimaryTitle(mode: .year, selectedDate: day, weekDays: [], language: .localization("en"), timeZone: tokyo), "2026")
+
+        XCTAssertEqual(LAATodayMonthAccessibility.monthTitle(month: 12, language: .localization("ja"), style: .abbreviated), "12月")
+        XCTAssertEqual(LAATodayMonthAccessibility.monthTitle(month: 12, language: .localization("en"), style: .abbreviated), "Dec")
+        XCTAssertEqual(LAATodayMonthAccessibility.yearMonthTitle(year: 2026, month: 12, language: .localization("ja")), "2026年12月")
+        XCTAssertEqual(LAATodayMonthAccessibility.yearMonthTitle(year: 2026, month: 12, language: .localization("en")), "December 2026")
+        XCTAssertEqual(LAATodayPaymentsAccessibility.periodTitle(year: 2026, month: 12, showAnnual: false, language: .localization("ja")), "12月")
+        XCTAssertEqual(LAATodayPaymentsAccessibility.periodTitle(year: 2026, month: 12, showAnnual: false, language: .localization("en")), "December")
+        XCTAssertEqual(LAATodayPaymentsAccessibility.periodTitle(year: 2026, month: 12, showAnnual: true, language: .localization("ja")), "2026年")
+        XCTAssertEqual(LAATodayPaymentsAccessibility.periodTitle(year: 2026, month: 12, showAnnual: true, language: .localization("en")), "2026")
+
+        XCTAssertEqual(LAATodayMonthAccessibility.todayDayLabel(day, language: .localization("ja"), timeZone: tokyo), "12月21日（月）・今日")
+        XCTAssertEqual(LAATodayMonthAccessibility.todayDayLabel(day, language: .localization("en"), timeZone: tokyo), enDate + ", Today")
+        XCTAssertEqual(LAATodayTimelineMetrics.compactWeekdayTitle(day, language: .localization("ja")), "月")
+        XCTAssertEqual(LAATodayTimelineMetrics.compactWeekdayTitle(day, language: .localization("en")), "Mon")
+
+        // Compact 440pt iPhone 16 Pro Max month grid column width (7 columns, 2pt spacing, 16pt side margins):
+        // verify JA/EN weekday labels and +N overflow labels fit without clipping under minimumScaleFactor(0.75).
+        let compactColumnWidth: CGFloat = (440.0 - 32.0 - 12.0) / 7.0
+        let noteFont = UIFont.systemFont(ofSize: LAACanvas.iphone.label, weight: .regular)
+        let scaledFloor: CGFloat = 0.75
+        let compactSamples =
+            LAATodayMonthAccessibility.weekdaySymbols(language: .localization("ja")) +
+            LAATodayMonthAccessibility.weekdaySymbols(language: .localization("en")) +
+            LAATodayPaymentsAccessibility.weekdaySymbols(language: .localization("ja")) +
+            LAATodayPaymentsAccessibility.weekdaySymbols(language: .localization("en")) +
+            [
+                LAATodayMonthAccessibility.overflowLabel(shown: 2, overflow: 1, language: .localization("ja")),
+                LAATodayMonthAccessibility.overflowLabel(shown: 2, overflow: 1, language: .localization("en")),
+                LAATodayMonthAccessibility.overflowLabel(shown: 2, overflow: 12, language: .localization("ja")),
+                LAATodayMonthAccessibility.overflowLabel(shown: 2, overflow: 12, language: .localization("en")),
+            ]
+        for sample in compactSamples {
+            let measured = (sample as NSString).size(withAttributes: [.font: noteFont]).width
+            XCTAssertLessThanOrEqual(
+                measured * scaledFloor,
+                compactColumnWidth,
+                "Compact label '\(sample)' (\(measured)pt) exceeds 440pt 7-column width (\(compactColumnWidth)pt) even at \(scaledFloor)x"
+            )
+            print("COMPACT_WIDTH[\(sample)]=\(String(format: "%.2f", measured))pt/col=\(String(format: "%.2f", compactColumnWidth))pt")
+        }
 
         // Every shipped AppLanguage resolves formatted strings without raw placeholders.
         for language in AppLanguage.selectable where language != .system {
             let dayText = LAATodayMonthAccessibility.dayLabel(day, eventCount: 2, language: language, timeZone: tokyo)
             let plusText = LAATodayMonthAccessibility.overflowLabel(shown: 1, overflow: 2, language: language)
             let noticeText = LAATodayMonthAccessibility.skippedEventsNotice(count: 2, language: language)
-            for value in [dayText, plusText, noticeText] {
+            let headerMonth = LAATodayMonthAccessibility.yearMonthTitle(day, language: language, timeZone: tokyo)
+            let headerYear = LAATodayMonthAccessibility.yearTitle(2026, language: language)
+            let shortMonth = LAATodayMonthAccessibility.monthTitle(month: 12, language: language, style: .abbreviated)
+            let sundayWeek = LAATodayMonthAccessibility.weekdaySymbols(language: language)
+            let mondayWeek = LAATodayPaymentsAccessibility.weekdaySymbols(language: language)
+            XCTAssertEqual(sundayWeek.count, 7, "Expected 7 Sunday-first weekdays for \(language.rawValue)")
+            XCTAssertEqual(mondayWeek.count, 7, "Expected 7 Monday-first weekdays for \(language.rawValue)")
+            XCTAssertEqual(mondayWeek.first, sundayWeek[1], "Payments weekday row must start on Monday for \(language.rawValue)")
+            XCTAssertEqual(mondayWeek.last, sundayWeek[0], "Payments weekday row must end on Sunday for \(language.rawValue)")
+            for value in [dayText, plusText, noticeText, headerMonth, headerYear, shortMonth] + sundayWeek + mondayWeek {
                 XCTAssertFalse(value.isEmpty, "Empty localization for \(language.rawValue)")
                 XCTAssertFalse(value.contains("%lld"), "Unformatted placeholder in \(language.rawValue): \(value)")
                 XCTAssertFalse(value.contains("%@"), "Unformatted placeholder in \(language.rawValue): \(value)")

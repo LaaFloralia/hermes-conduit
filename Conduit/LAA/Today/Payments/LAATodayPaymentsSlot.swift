@@ -424,6 +424,32 @@ enum LAATodayPaymentsAccessibility {
         return formatter.string(from: date)
     }
 
+    /// Monday-first short weekday labels matching `LAATodayPaymentsEngine.mondayFirstOffset` (`0 = Mon ... 6 = Sun`).
+    static func weekdaySymbols(language: AppLanguage = AppLanguage.current) -> [String] {
+        let sundayFirst = LAATodayMonthAccessibility.weekdaySymbols(language: language)
+        guard sundayFirst.count == 7 else { return sundayFirst }
+        return Array(sundayFirst[1...]) + [sundayFirst[0]]
+    }
+
+    /// Monday-first full weekday labels for VoiceOver matching `weekdaySymbols(language:)`.
+    static func weekdayAccessibilitySymbols(language: AppLanguage = AppLanguage.current) -> [String] {
+        let sundayFirst = LAATodayMonthAccessibility.weekdayAccessibilitySymbols(language: language)
+        guard sundayFirst.count == 7 else { return sundayFirst }
+        return Array(sundayFirst[1...]) + [sundayFirst[0]]
+    }
+
+    static func periodTitle(
+        year: Int,
+        month: Int,
+        showAnnual: Bool,
+        language: AppLanguage = AppLanguage.current
+    ) -> String {
+        if showAnnual {
+            return LAATodayMonthAccessibility.yearTitle(year, language: language)
+        }
+        return LAATodayMonthAccessibility.monthTitle(month: month, language: language, style: .full)
+    }
+
     static func dayLabel(
         year: Int,
         month: Int,
@@ -469,7 +495,6 @@ struct LAATodayPaymentsView: View {
     @State private var userClearedSelection = false
     @FocusState private var listFocused: Bool
 
-    private let weekdayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: LAASpace.s8), count: 7)
 
     nonisolated static func rowScrollID(_ occurrenceID: String) -> String {
@@ -712,8 +737,15 @@ struct LAATodayPaymentsView: View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
             HStack(alignment: .center, spacing: LAASpace.s8) {
                 HStack(spacing: LAASpace.s4) {
-                    Text(verbatim: store.showAnnualOverview ? "\(store.displayYear)年" : "\(store.displayMonth)月")
+                    Text(verbatim: LAATodayPaymentsAccessibility.periodTitle(
+                        year: store.displayYear,
+                        month: store.displayMonth,
+                        showAnnual: store.showAnnualOverview,
+                        language: appLanguage.selection
+                    ))
                         .font(LAAType.display(desktop ? monthTitleSize * LAAType.platformScale : monthTitleSize))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .foregroundStyle(LAAColor.text)
                         .accessibilityIdentifier("laa.today.payments.monthTitle")
                     if !store.showAnnualOverview {
@@ -758,7 +790,7 @@ struct LAATodayPaymentsView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "Previous"))
+                    .accessibilityLabel(Text(verbatim: AppLocalization.string("Previous", language: appLanguage.selection)))
                     .accessibilityIdentifier("laa.today.payments.prev")
 
                     Button {
@@ -776,7 +808,7 @@ struct LAATodayPaymentsView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "Next"))
+                    .accessibilityLabel(Text(verbatim: AppLocalization.string("Next", language: appLanguage.selection)))
                     .accessibilityIdentifier("laa.today.payments.next")
                 }
 
@@ -858,12 +890,17 @@ struct LAATodayPaymentsView: View {
 
     private func iconCalendarCard(summary: LAAPaymentsMonthSummary) -> some View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
+            let weekdayShort = LAATodayPaymentsAccessibility.weekdaySymbols(language: appLanguage.selection)
+            let weekdayFull = LAATodayPaymentsAccessibility.weekdayAccessibilitySymbols(language: appLanguage.selection)
             LazyVGrid(columns: gridColumns, spacing: LAASpace.s8) {
-                ForEach(weekdayLabels, id: \.self) { label in
+                ForEach(Array(weekdayShort.enumerated()), id: \.offset) { index, label in
                     Text(verbatim: label)
                         .laaTextStyle(.note)
                         .foregroundStyle(LAAColor.secondaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .frame(maxWidth: .infinity)
+                        .accessibilityLabel(Text(verbatim: weekdayFull.indices.contains(index) ? weekdayFull[index] : label))
                 }
             }
 
@@ -998,12 +1035,19 @@ struct LAATodayPaymentsView: View {
         if let day = store.selectedDay {
             let dayItems = summary.scheduledByDay[day] ?? []
             let dayTotal = dayItems.compactMap(\.amountYen).reduce(0, +)
-            let weekday = LAATodayPaymentsEngine.weekdayLabel(year: summary.year, month: summary.month, day: day)
+            let weekday = LAATodayPaymentsEngine.weekdayLabel(year: summary.year, month: summary.month, day: day, language: appLanguage.selection)
+            let dateText = LAATodayPaymentsAccessibility.monthDayLabel(
+                year: summary.year,
+                month: summary.month,
+                day: day,
+                language: appLanguage.selection,
+                timeZone: LAATodayPaymentsEngine.calendar.timeZone
+            )
             let isToday = summary.cells.first(where: { $0.day == day })?.isToday ?? false
 
             VStack(alignment: .leading, spacing: LAASpace.s8) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(verbatim: "\(summary.month)月\(day)日 \(weekday)" + (isToday ? " · \(LAACopy.Today.todayBadge)" : ""))
+                    Text(verbatim: "\(dateText) \(weekday)" + (isToday ? " · \(LAACopy.Today.todayBadge)" : ""))
                         .laaTextStyle(.body)
                         .fontWeight(.semibold)
                         .foregroundStyle(LAAColor.text)
@@ -1061,9 +1105,15 @@ struct LAATodayPaymentsView: View {
                     store.jumpToMonth(year: store.displayYear, month: row.month)
                 } label: {
                     HStack(spacing: LAASpace.s12) {
-                        Text(verbatim: "\(row.month)月")
+                        Text(verbatim: LAATodayMonthAccessibility.monthTitle(
+                            month: row.month,
+                            language: appLanguage.selection,
+                            style: .abbreviated
+                        ))
                             .laaTextStyle(.body)
                             .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                             .foregroundStyle(LAAColor.text)
                             .frame(width: 44, alignment: .leading)
 
@@ -1104,7 +1154,7 @@ struct LAATodayPaymentsView: View {
     private func monthlySummaryList(summary: LAAPaymentsMonthSummary) -> some View {
         VStack(alignment: .leading, spacing: LAASpace.s8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(verbatim: "\(LAACopy.Today.sectionPayments) · \(summary.month)月")
+                Text(verbatim: "\(LAACopy.Today.sectionPayments) · \(LAATodayMonthAccessibility.monthTitle(month: summary.month, language: appLanguage.selection, style: .abbreviated))")
                     .laaTextStyle(.body)
                     .fontWeight(.semibold)
                     .foregroundStyle(LAAColor.text)
@@ -1199,8 +1249,15 @@ struct LAATodayPaymentsView: View {
 
                     HStack(spacing: LAASpace.s8) {
                         if let day = occ.day {
-                            let wd = LAATodayPaymentsEngine.weekdayLabel(year: occ.year, month: occ.month, day: day)
-                            Text(verbatim: "\(occ.month)月\(day)日 \(wd)")
+                            let wd = LAATodayPaymentsEngine.weekdayLabel(year: occ.year, month: occ.month, day: day, language: appLanguage.selection)
+                            let dateText = LAATodayPaymentsAccessibility.monthDayLabel(
+                                year: occ.year,
+                                month: occ.month,
+                                day: day,
+                                language: appLanguage.selection,
+                                timeZone: LAATodayPaymentsEngine.calendar.timeZone
+                            )
+                            Text(verbatim: "\(dateText) \(wd)")
                                 .laaTextStyle(.note)
                                 .monospacedDigit()
                                 .foregroundStyle(LAAColor.secondaryText)
@@ -1361,6 +1418,7 @@ private struct LAATodayPaymentDetailContent: View {
     let onTogglePaid: () -> Void
     let onEdit: () -> Void
     let onDelete: (() -> Void)?
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @State private var confirmDelete = false
 
     var body: some View {
@@ -1398,7 +1456,15 @@ private struct LAATodayPaymentDetailContent: View {
                 detailRow(label: LAACopy.Today.cycle, value: item.parsedCadence.title)
                 detailRow(
                     label: LAACopy.Today.billingDay,
-                    value: occurrence.day.map { "\(occurrence.month)月\($0)日" } ?? LAACopy.Today.notSet
+                    value: occurrence.day.map {
+                        LAATodayPaymentsAccessibility.monthDayLabel(
+                            year: occurrence.year,
+                            month: occurrence.month,
+                            day: $0,
+                            language: appLanguage.selection,
+                            timeZone: LAATodayPaymentsEngine.calendar.timeZone
+                        )
+                    } ?? LAACopy.Today.notSet
                 )
                 detailRow(label: LAACopy.Today.category, value: "\(item.source.title) · \(item.parsedCategory.title)")
                 detailRow(label: LAACopy.Today.status, value: occurrence.isPaid ? "● \(LAACopy.Today.paid)" : "○ \(LAACopy.Today.upcoming)")
@@ -1472,6 +1538,7 @@ private struct LAATodayPaymentEditorSheet: View {
     let onPatch: (String, LAAPaymentPatchPayload) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @State private var name: String
     @State private var plan: String
     @State private var amountText: String
@@ -1569,7 +1636,11 @@ private struct LAATodayPaymentEditorSheet: View {
                     if cadence == .yearly || cadence == .quarterly {
                         Picker(String(LAACopy.Today.billingMonth), selection: $billingMonth) {
                             ForEach(1...12, id: \.self) { m in
-                                Text(verbatim: "\(m)月").tag(m)
+                                Text(verbatim: LAATodayMonthAccessibility.monthTitle(
+                                    month: m,
+                                    language: appLanguage.selection,
+                                    style: .abbreviated
+                                )).tag(m)
                             }
                         }
                     }

@@ -407,7 +407,7 @@ struct LAATodayDesktopView: View {
                     .monospacedDigit()
                     .foregroundStyle(LAAColor.text)
                     .accessibilityIdentifier("laa.today.calendar.largeDate")
-                Text(verbatim: LAATodayTimelineMetrics.compactWeekdayTitle(calendar.selectedDate))
+                Text(verbatim: LAATodayTimelineMetrics.compactWeekdayTitle(calendar.selectedDate, language: appLanguage.selection))
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.secondaryText)
             }
@@ -619,8 +619,8 @@ struct LAATodayDesktopView: View {
         let events = calendar.events.filter { $0.overlaps(start: day, end: end) }
         return VStack(alignment: .leading, spacing: LAASpace.s8) {
             LAASectionHeader(Calendar.current.isDateInToday(day)
-                 ? LAACopy.Today.todayBadge + " · " + LAADateText.string(day, .day)
-                 : LAADateText.string(day, .day))
+                 ? LAATodayMonthAccessibility.todayDayLabel(day, language: appLanguage.selection)
+                 : LAATodayMonthAccessibility.dayDateLabel(day, language: appLanguage.selection))
             if events.isEmpty {
                 LAAEmptyState(message: LAACopy.Today.noEvents)
             } else {
@@ -713,18 +713,23 @@ struct LAATodayDesktopView: View {
         let monthRange = LAACalendarMode.month.range(containing: calendar.selectedDate)
         let days = (0..<42).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: monthRange.start) }
         let eventsByDay = LAATodayMonthLayout.eventsByDay(calendar.events, days: days)
-        let month = LAADateText.string(calendar.selectedDate, .yearMonth)
+        let month = LAATodayMonthAccessibility.yearMonthTitle(calendar.selectedDate, language: appLanguage.selection)
+        let weekdayShort = LAATodayMonthAccessibility.weekdaySymbols(language: appLanguage.selection)
+        let weekdayFull = LAATodayMonthAccessibility.weekdayAccessibilitySymbols(language: appLanguage.selection)
         return GeometryReader { proxy in
             let metrics = LAATodayMonthLayout.metrics(for: proxy.size)
             ScrollView {
                 VStack(alignment: .leading, spacing: LAASpace.s16) {
                     Text(verbatim: month).font(LAAType.title(month)).foregroundStyle(LAAColor.text)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 1) {
-                        ForEach(Array(LAATodayMonthAccessibility.weekdaySymbols(language: appLanguage.selection).enumerated()), id: \.offset) { _, symbol in
+                        ForEach(Array(weekdayShort.enumerated()), id: \.offset) { index, symbol in
                             Text(verbatim: symbol).laaTextStyle(.secondary).fontWeight(.semibold)
                                 .foregroundStyle(LAAColor.secondaryText)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                                 .frame(maxWidth: .infinity, minHeight: 28)
                                 .background(LAAColor.subtleSurface)
+                                .accessibilityLabel(Text(verbatim: weekdayFull.indices.contains(index) ? weekdayFull[index] : symbol))
                         }
                         ForEach(days, id: \.timeIntervalSince1970) { day in
                             LAATodayDesktopMonthCell(
