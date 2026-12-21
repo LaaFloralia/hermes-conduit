@@ -1876,3 +1876,139 @@ test('Surface-Truth strips compound TestFlight non-delivery exclusions and pre-g
     assert.equal(ev.failures[0]?.code, 'surface_truth_ios_unverified', text);
   }
 });
+
+test('Surface-Truth excludes iPhone Use / iphone-use / iphoneuse / laa-phone CLI & workflow requests while preserving explicit and mixed iOS delivery (req_2b43ba076080, req_efd18a5cd3c3)', () => {
+  // Exact verbatim req_efd18a5cd3c3 requirement fields and session title.
+  const reqEfd = {
+    id: 'req_efd18a5cd3c3',
+    title: 'iPhone Use｜本日昼の携帯回線成功Sessionの経路解析・保存と携帯回線対応デフォルト化',
+    details: 'あ、あと今日12：30〜13：30の間に、\niphoneuse使ったSessionを特定して。\nなぜかというと、\nまさかの電話回線でそとにいたのですが、\nIphone Useできてました。\nやり方を保存してIphoneUseのデフォルトとして(電話回線でも使えるように)',
+    acceptance: [
+      {
+        id: 'ac_1',
+        text: 'あ、あと今日12：30〜13：30の間に、\niphoneuse使ったSessionを特定して。\nなぜかというと、\nまさかの電話回線でそとにいたのですが、\nIphone Useできてました。\nやり方を保存してIphoneUseのデフォルトとして(電話回線でも使える…',
+        status: 'passed',
+        note: '12:30-13:30携帯回線Session(01a296cf/pu_4a5fddd5856adcfc)特定・hq/logs保存、WAKE_PATHS/--fast既定化・laa-nav 526cf1d13cdfca4a配備・unittest 85件OKを確認。',
+      },
+    ],
+  };
+  assert.deepEqual(extractRequestedSurfaces([reqEfd.title, reqEfd.details, reqEfd.acceptance[0].text]), []);
+  assert.deepEqual(extractRequestedSurfaces(['iPhone Use｜携帯回線での成功経路保存と電話回線対応デフォルト化']), []);
+  const reqEfdEval = evaluateSurfaceTruth({
+    originalTexts: [reqEfd.acceptance[0].text],
+    requirement: reqEfd,
+    evidenceTexts: [
+      'hq/logs/2026-12-21-iphone-use-cellular-default.md records 01a296cf & pu_4a5fddd5856adcfc/pu_52462d6a4a15b4b8; laa-phone -> release 526cf1d13cdfca4a with WAKE_PATHS and --fast default; unittest 85 passed',
+    ],
+  });
+  assert.equal(reqEfdEval.ok, true, `req_efd18a5cd3c3 must not require ios_testflight: ${JSON.stringify(reqEfdEval)}`);
+  assert.deepEqual(reqEfdEval.required, []);
+
+  // Casing/spacing/punctuation variants of iPhone Use and laa-phone CLI/workflow-only mentions.
+  const cliOnlyCases = [
+    'iPhone Useのやり方を保存してデフォルト化する',
+    'Iphone Useで電話回線から接続できていたSessionを特定する',
+    'iphone use の設定を確認する',
+    'IPHONE USE ワークフローを更新する',
+    'iPhone  Use\tのデフォルト設定を保存する',
+    'iPhone　Use の携帯回線手順を整理する',
+    'iphoneuse使ったSessionを特定してやり方を保存',
+    'IphoneUseのデフォルトとして保存する',
+    'iPhoneUse の手順を更新する',
+    'iphone-useのCLI手順を保存する',
+    'iPhone-Use スキルを更新してドキュメントに記録する',
+    'iPhone_use の設定を確認する',
+    '.agents/skills/iphone-use の記述を携帯回線対応に更新する',
+    'my-iphone-use と iphone-use-20261221 の参照を整理する',
+    'iPhoneユースのデフォルト手順を保存する',
+    'laa-phone CLI で携帯回線接続の経路を確認して保存する',
+    'laa-phone で iPhone へ接続する手順をデフォルト化する',
+    'laa-phone の CLI から iPhone の画面操作手順を保存する',
+    'iPhone Use（laa-phone）で携帯回線でも使えるようにする',
+    'laa-phone unlock --device iPhone16-ProMax --fast の手順を保存する',
+  ];
+  for (const text of cliOnlyCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(
+      !surfaces.some((s) => s.surface === 'ios_testflight'),
+      `unexpected ios_testflight for CLI/workflow-only case: ${text} -> ${JSON.stringify(surfaces)}`,
+    );
+    const ev = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['hq/logs saved; laa-nav deployed; unittest 85 passed'],
+    });
+    assert.equal(ev.ok, true, `expected ok=true for CLI/workflow-only case: ${text} -> ${JSON.stringify(ev)}`);
+  }
+
+  // Standalone explicit iOS/iPhone app build & TestFlight delivery requests MUST remain enforced.
+  const explicitDeliveryCases = [
+    'TestFlightへ配信して',
+    'HortensiaをiPhone TestFlightへ配信して',
+    'iPhone版の通知バグを修正して配信する',
+    'iPhone最優先でビルドして配信する',
+    'iPhone実機で導入版を確認する',
+    'iOSビルド（261221）を作成してTestFlightへアップロードする',
+    'laa-xcc start hortensia --kind testflight',
+    'iPhone uses TestFlight for internal builds',
+    'iPhone user settings crash fix and build',
+  ];
+  for (const text of explicitDeliveryCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(
+      surfaces.some((s) => s.surface === 'ios_testflight'),
+      `expected ios_testflight for explicit delivery case: ${text} -> ${JSON.stringify(surfaces)}`,
+    );
+    const ev = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['hq/logs saved; laa-nav deployed; unittest 85 passed'],
+    });
+    assert.equal(ev.ok, false, `expected ok=false for unverified explicit delivery: ${text}`);
+    assert.equal(ev.failures[0]?.code, 'surface_truth_ios_unverified', text);
+  }
+
+  // Mixed CLI + explicit iOS/TestFlight delivery requests MUST keep ios_testflight enforcement.
+  const mixedCases = [
+    'iPhone Useの手順を保存して、HortensiaをTestFlightへ配信して',
+    'iphone-useとlaa-phoneのデフォルトを更新し、iOS版もビルドする',
+    'Iphone Useの携帯回線手順を保存。あわせてiPhoneアプリをTestFlightへアップロードする',
+    'iPhone Useで画面確認しつつ、iPhone版の修正を配信する',
+    'laa-phone CLIでiPhoneを解錠し、HortensiaをTestFlightへ配信する',
+    'laa-phoneでiPhoneへ接続する手順を保存する。iPhoneへ新しいビルドも配信する。',
+    'iPhone UseアプリをTestFlightへ配信して',
+    'iPhone Useの手順を保存して、iPhoneでビルドして配信して',
+    'iPhone Useは不要、TestFlightへ配信して',
+    'Update iphone-use workflow and ship the Hortensia build to TestFlight.',
+    'iPhone Useを使ってiPhoneのTestFlight配信を完了する',
+    'laa-phone の接続手順を保存して、iPhoneの修正版をビルドする',
+  ];
+  for (const text of mixedCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(
+      surfaces.some((s) => s.surface === 'ios_testflight'),
+      `expected ios_testflight for mixed CLI + delivery case: ${text} -> ${JSON.stringify(surfaces)}`,
+    );
+    const evUnverified = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['hq/logs saved; laa-nav deployed; unittest 85 passed'],
+    });
+    assert.equal(evUnverified.ok, false, `expected ok=false for unverified mixed case: ${text}`);
+    assert.equal(evUnverified.failures[0]?.code, 'surface_truth_ios_unverified', text);
+
+    const evVerified = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['iPhone TestFlight build 2612212030 を testflight.sh で配信し、ASC VALID を laa-app-gate post で確認済み'],
+    });
+    assert.equal(evVerified.ok, true, `expected ok=true for verified mixed case: ${text} -> ${JSON.stringify(evVerified)}`);
+  }
+
+  // Prototype-storage + iPhone Use mention must not trigger live ios_testflight deploy gate.
+  assert.deepEqual(
+    extractRequestedSurfaces(['iPhone Useの試作手順をDrive格納する']),
+    [],
+  );
+  // Mixed prototype-storage + explicit TestFlight deploy still requires ios_testflight.
+  assert.ok(
+    extractRequestedSurfaces(['iPhone Useの試作手順をDrive格納し、HortensiaをTestFlightへ配信する'])
+      .some((s) => s.surface === 'ios_testflight'),
+  );
+});

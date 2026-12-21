@@ -172,6 +172,25 @@ const IOS_PRE_GATE_BUILD_CHECK = [
 // before IOS_TESTFLIGHT_RE so non-delivery requirements do not falsely trigger `ios_testflight`,
 // while active delivery requests (e.g. `TestFlightへ配信して`, `laa-xcc start <app> --kind testflight`)
 // remain strictly enforced.
+const IPHONE_USE_TOOL_RE = /(?<![a-z0-9])iPhone(?:[ \t\u3000]+|[-_])?(?:use|ユース)(?![a-z0-9])/giu;
+const LAA_PHONE_CLI_RE = /(?<![\w.-])laa-phone(?![\w.-])/iu;
+const IOS_EXPLICIT_DELIVERY_OR_APP_RE = /(?<![\w/.-])(?:TestFlight|iOS)(?![\w/-]|\.\w)|テストフライト|iPhone(?:版|優先|最優先|実機|配信)|ビルド|配信|リリース|アップロード|提出|導入|インストール|アプリ|xcode|xcresult|archive|\b(?:build|deliver|release|ship|upload|push|install|archive|app)\b/iu;
+
+function stripIphoneCliMentions(text) {
+  const raw = String(text ?? '');
+  if (!/iPhone|laa-phone/iu.test(raw)) return raw;
+  return raw
+    .split(/(?<=[。！？\n;；])/)
+    .map((seg) => {
+      let out = seg.replace(IPHONE_USE_TOOL_RE, ' ');
+      if (LAA_PHONE_CLI_RE.test(out) && !IOS_EXPLICIT_DELIVERY_OR_APP_RE.test(out)) {
+        out = out.replace(/(?<![\w.-])iPhone(?![\w.-])/giu, ' ');
+      }
+      return out;
+    })
+    .join('');
+}
+
 const IOS_TESTFLIGHT_NON_DELIVERY_RE = new RegExp([
   `(?:${TESTFLIGHT_RECORD_CHECK})(?!${FOLLOWING_BUILD_DELIVERY})`,
   '\\blaa-xcc\\s+(?:workflow\\s+(?:apply|show)(?:\\s+[\\w.-]+){0,2}\\s+)?--kind(?:=|\\s+)testflight\\b',
@@ -319,7 +338,7 @@ function combinedScopeText(texts) {
 function packageOwnsSurface(surface, combined) {
   if (!combined) return false;
   if (surface.surface === 'ios_testflight') {
-    const iosText = combined.replace(IOS_TESTFLIGHT_NON_DELIVERY_RE, ' ');
+    const iosText = stripIphoneCliMentions(combined).replace(IOS_TESTFLIGHT_NON_DELIVERY_RE, ' ');
     return IOS_TESTFLIGHT_RE.test(iosText) && PACKAGE_IOS_DELIVERY_RE.test(iosText);
   }
   if (surface.surface === 'mac_app') {
@@ -433,7 +452,7 @@ export function extractRequestedSurfaces(originalTexts = []) {
     });
   }
 
-  const iosText = combined.replace(IOS_TESTFLIGHT_NON_DELIVERY_RE, ' ');
+  const iosText = stripIphoneCliMentions(combined).replace(IOS_TESTFLIGHT_NON_DELIVERY_RE, ' ');
   const iosLiveDeployRequired = !isDrivePrototypeStorage || LIVE_IOS_DEPLOY_RE.test(iosText);
   if (iosLiveDeployRequired && IOS_TESTFLIGHT_RE.test(iosText) && !/iPhone(?:は)?(?:不要|対象外|除く)/u.test(iosText)) {
     surfaces.push({
