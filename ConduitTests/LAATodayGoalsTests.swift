@@ -218,6 +218,137 @@ final class LAATodayGoalsTests: XCTestCase {
         XCTAssertEqual(shortGoal?.nextMilestone?.id, "m-4")
     }
 
+    func testTimelineLayoutAndCopyFollowLocale() {
+        let ja = Locale(identifier: "ja_JP")
+        let en = Locale(identifier: "en_US")
+        let japanesePattern = "\\p{sc=Han}|\\p{sc=Hiragana}|\\p{sc=Katakana}"
+
+        func hasJapanese(_ value: String) -> Bool {
+            value.range(of: japanesePattern, options: .regularExpression) != nil
+        }
+
+        // formatMonthDay: nil preserves the legacy MM/DD output.
+        XCTAssertEqual(LAATodayGoalsTimelineLayout.formatMonthDay(month: 12, day: 21), "12/21")
+        XCTAssertEqual(LAATodayGoalsTimelineLayout.formatMonthDay(month: 12, day: 21, locale: ja), "12月21日")
+        XCTAssertEqual(LAATodayGoalsTimelineLayout.formatMonthDay(month: 12, day: 21, locale: en), "Dec 21")
+        XCTAssertEqual(LAATodayGoalsTimelineLayout.formatMonthDay("2026-12-21"), "12/21")
+        XCTAssertEqual(LAATodayGoalsTimelineLayout.formatMonthDay("2026-12-21", locale: ja), "12月21日")
+        XCTAssertEqual(LAATodayGoalsTimelineLayout.formatMonthDay("2026-12-21", locale: en), "Dec 21")
+        XCTAssertNil(LAATodayGoalsTimelineLayout.formatMonthDay("not-a-date", locale: en))
+        // Leap day formats in the non-JA formatter (fixed leap year 2024).
+        XCTAssertEqual(LAATodayGoalsTimelineLayout.formatMonthDay(month: 2, day: 29, locale: en), "Feb 29")
+        XCTAssertEqual(LAATodayGoalsTimelineLayout.formatMonthDay(month: 2, day: 29, locale: ja), "2月29日")
+
+        let goals = [
+            LAATodayGoalsTimelineGoalInput(id: "g-short", title: "Short", targetDate: "2026-12-20"),
+            LAATodayGoalsTimelineGoalInput(id: "g-mid", title: "Mid", targetDate: "2027-06-30"),
+            LAATodayGoalsTimelineGoalInput(id: "g-long", title: "Long", targetDate: "2029-12-01"),
+        ]
+
+        let nilResult = LAATodayGoalsTimelineLayout.layout(today: "2026-12-07", goals: goals)
+        XCTAssertEqual(nilResult.todayLabel, "12/07")
+        XCTAssertEqual(nilResult.ticks.map(\.label), ["2027–Mar", "Jun", "Sep–Dec", "2028–2029"])
+
+        let jaResult = LAATodayGoalsTimelineLayout.layout(today: "2026-12-07", goals: goals, locale: ja)
+        XCTAssertEqual(jaResult.todayLabel, "12月7日")
+        XCTAssertEqual(jaResult.ticks.map(\.label), ["2027年–3月", "6月", "9月–12月", "2028年–2029年"])
+
+        let enResult = LAATodayGoalsTimelineLayout.layout(today: "2026-12-07", goals: goals, locale: en)
+        XCTAssertEqual(enResult.todayLabel, "Dec 7")
+        XCTAssertEqual(enResult.ticks.map(\.label), ["2027–Mar", "Jun", "Sep–Dec", "2028–2029"])
+
+        func rows(_ result: LAATodayGoalsTimelineLayout.Result) -> [LAATodayGoalsTimelineLayout.GoalRow] {
+            result.bands.flatMap(\.rows).compactMap { item -> LAATodayGoalsTimelineLayout.GoalRow? in
+                if case .goal(let row) = item { return row }
+                return nil
+            }
+        }
+        XCTAssertEqual(rows(nilResult).map { $0.shortDateLabel ?? "" }, ["12/20", "06/30", "12/01"])
+        XCTAssertEqual(rows(jaResult).map { $0.shortDateLabel ?? "" }, ["12月20日", "6月30日", "12月1日"])
+        XCTAssertEqual(rows(enResult).map { $0.shortDateLabel ?? "" }, ["Dec 20", "Jun 30", "Dec 1"])
+
+        // Non-Japanese output never renders Japanese date patterns or copy.
+        for value in [enResult.todayLabel] + enResult.ticks.map(\.label) + rows(enResult).compactMap(\.shortDateLabel) {
+            XCTAssertFalse(hasJapanese(value), "Japanese characters leaked into English timeline: \(value)")
+            XCTAssertFalse(value.contains("年") || value.contains("月") || value.contains("日") || value.contains("曜"), "Japanese date pattern in English timeline: \(value)")
+        }
+
+        // Copy follows the app language; JA stays byte-for-byte identical.
+        let jaLanguage = AppLanguage.localization("ja")
+        let enLanguage = AppLanguage.localization("en")
+        let jaCopy: [(String, String)] = [
+            (LAATodayGoalsCopy.emptyDetail(language: jaLanguage), "右上の＋から目標を追加できます。"),
+            (LAATodayGoalsCopy.unsupported(language: jaLanguage), "Macのアップデート待ちです"),
+            (LAATodayGoalsCopy.unsupportedDetail(language: jaLanguage), "目標を使うには、MacのLAAアプリを最新にしてください。"),
+            (LAATodayGoalsCopy.loadFailed(language: jaLanguage), "目標を読み込めませんでした。"),
+            (LAATodayGoalsCopy.readOnlyNote(language: jaLanguage), "plan.yamlの書式が自動更新対象外のため、閲覧のみ可能です。"),
+            (LAATodayGoalsCopy.conflictReloaded(language: jaLanguage), "別の場所で更新されました。最新を読み込みました。"),
+            (LAATodayGoalsCopy.chooseGoal(language: jaLanguage), "目標を選んでください"),
+            (LAATodayGoalsCopy.deleteConfirmTitle(language: jaLanguage), "この目標を削除しますか？"),
+            (LAATodayGoalsCopy.deleteConfirmMessage(language: jaLanguage), "関連する節目もあわせて削除されます。"),
+            (LAATodayGoalsCopy.noMilestones(language: jaLanguage), "節目はまだ登録されていません。"),
+            (LAATodayGoalsCopy.noTargetSet(language: jaLanguage), "未設定"),
+            (LAATodayGoalsCopy.provisionalHint(language: jaLanguage), "暫定値（未確定エントリを含む）"),
+            (LAATodayGoalsCopy.profitTargetHelp(language: jaLanguage), "今月の事業粗利目標（円）を設定します。空欄にすると解除されます。"),
+            (LAATodayGoalsCopy.unpairedPromptDetail(language: jaLanguage), "設定からMacに接続してください"),
+        ]
+        for (actual, expected) in jaCopy {
+            XCTAssertEqual(actual, expected)
+        }
+
+        let enCopy: [(String, String)] = [
+            (LAATodayGoalsCopy.emptyDetail(language: enLanguage), "Tap + in the top right to add a goal."),
+            (LAATodayGoalsCopy.unsupported(language: enLanguage), "Waiting for Mac update"),
+            (LAATodayGoalsCopy.unsupportedDetail(language: enLanguage), "Update the LAA app on your Mac to use Goals."),
+            (LAATodayGoalsCopy.loadFailed(language: enLanguage), "Couldn't load goals."),
+            (LAATodayGoalsCopy.readOnlyNote(language: enLanguage), "plan.yaml uses a format outside automatic updates, so Goals is read-only."),
+            (LAATodayGoalsCopy.conflictReloaded(language: enLanguage), "Updated elsewhere. Reloaded the latest version."),
+            (LAATodayGoalsCopy.chooseGoal(language: enLanguage), "Select a goal"),
+            (LAATodayGoalsCopy.deleteConfirmTitle(language: enLanguage), "Delete this goal?"),
+            (LAATodayGoalsCopy.deleteConfirmMessage(language: enLanguage), "Related milestones will also be deleted."),
+            (LAATodayGoalsCopy.noMilestones(language: enLanguage), "No milestones added yet."),
+            (LAATodayGoalsCopy.noTargetSet(language: enLanguage), "Unset"),
+            (LAATodayGoalsCopy.provisionalHint(language: enLanguage), "Provisional (includes unconfirmed entries)"),
+            (LAATodayGoalsCopy.profitTargetHelp(language: enLanguage), "Set this month's gross profit target (JPY). Leave blank to clear."),
+            (LAATodayGoalsCopy.unpairedPromptDetail(language: enLanguage), "Connect to your Mac from Settings."),
+        ]
+        for (actual, expected) in enCopy {
+            XCTAssertEqual(actual, expected)
+            XCTAssertFalse(hasJapanese(actual), "Japanese characters leaked into English goals copy: \(actual)")
+        }
+
+        // actionError keeps Japanese bridge text for JA and uses English copy for EN.
+        XCTAssertEqual(
+            LAATodayGoalsCopy.actionError(LAABridgeError.timeout, language: jaLanguage),
+            LAABridgeError.timeout.japaneseText
+        )
+        XCTAssertEqual(
+            LAATodayGoalsCopy.actionError(LAABridgeError.timeout, language: enLanguage),
+            "Your Mac timed out. Try again in a moment."
+        )
+        XCTAssertEqual(
+            LAATodayGoalsCopy.actionError(NSError(domain: "test", code: 1), language: jaLanguage),
+            "保存の結果を確認できません。読み直してください。"
+        )
+        XCTAssertEqual(
+            LAATodayGoalsCopy.actionError(NSError(domain: "test", code: 1), language: enLanguage),
+            "Couldn't confirm the save result. Please reload."
+        )
+        for error in [LAABridgeError.invalidAddress, .networkUnreachable, .timeout, .tlsFailed, .invalidResponse, .keychain, .revoked, .unauthorized, .forbidden, .conflict, .expired, .rateLimited, .unavailable, .other(status: 500, code: nil)] {
+            let text = LAATodayGoalsCopy.actionError(error, language: enLanguage)
+            XCTAssertFalse(text.isEmpty)
+            XCTAssertFalse(hasJapanese(text), "Japanese characters leaked into English goals error copy: \(text)")
+        }
+
+        // HTTP conflict and unsupported-shape errors follow the language too.
+        let conflict = LAABridgeHTTPError(status: 409, code: "plan_conflict", message: nil, retryable: nil, details: nil, requestId: nil, currentETag: nil)
+        XCTAssertEqual(LAATodayGoalsCopy.actionError(conflict, language: jaLanguage), "別の場所で更新されました。最新を読み込みました。")
+        XCTAssertEqual(LAATodayGoalsCopy.actionError(conflict, language: enLanguage), "Updated elsewhere. Reloaded the latest version.")
+        let unsupported = LAABridgeHTTPError(status: 404, code: nil, message: nil, retryable: nil, details: nil, requestId: nil, currentETag: nil)
+        XCTAssertEqual(LAATodayGoalsCopy.actionError(unsupported, language: jaLanguage), "目標を使うには、MacのLAAアプリを最新にしてください。")
+        XCTAssertEqual(LAATodayGoalsCopy.actionError(unsupported, language: enLanguage), "Update the LAA app on your Mac to use Goals.")
+    }
+
     @MainActor func testGoalsAndProposalsSnapshotsAtOwnerSize() throws {
         let goalsStore = LAATodayGoalsStore()
         goalsStore.setForTesting(

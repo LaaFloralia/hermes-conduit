@@ -287,19 +287,91 @@ struct LAATodayGoalPatch: Equatable, Sendable {
 // MARK: - Formatting & Japanese Content Copy
 
 enum LAATodayGoalsCopy {
-    static let emptyDetail = "右上の＋から目標を追加できます。"
-    static let unsupported = "Macのアップデート待ちです"
-    static let unsupportedDetail = "目標を使うには、MacのLAAアプリを最新にしてください。"
-    static let loadFailed = "目標を読み込めませんでした。"
-    static let readOnlyNote = "plan.yamlの書式が自動更新対象外のため、閲覧のみ可能です。"
-    static let conflictReloaded = "別の場所で更新されました。最新を読み込みました。"
-    static let chooseGoal = "目標を選んでください"
-    static let deleteConfirmTitle = "この目標を削除しますか？"
-    static let deleteConfirmMessage = "関連する節目もあわせて削除されます。"
-    static let noMilestones = "節目はまだ登録されていません。"
-    static let noTargetSet = "未設定"
-    static let provisionalHint = "暫定値（未確定エントリを含む）"
-    static let profitTargetHelp = "今月の事業粗利目標（円）を設定します。空欄にすると解除されます。"
+    private static func isJapanese(_ language: AppLanguage) -> Bool {
+        LAATodayMonthAccessibility.effectiveLocale(for: language).language.languageCode?.identifier == "ja"
+    }
+
+    static var emptyDetail: String { emptyDetail(language: AppLanguage.current) }
+    static func emptyDetail(language: AppLanguage) -> String {
+        isJapanese(language) ? "右上の＋から目標を追加できます。" : "Tap + in the top right to add a goal."
+    }
+
+    static var unsupported: String { unsupported(language: AppLanguage.current) }
+    static func unsupported(language: AppLanguage) -> String {
+        isJapanese(language) ? "Macのアップデート待ちです" : "Waiting for Mac update"
+    }
+
+    static var unsupportedDetail: String { unsupportedDetail(language: AppLanguage.current) }
+    static func unsupportedDetail(language: AppLanguage) -> String {
+        isJapanese(language)
+            ? "目標を使うには、MacのLAAアプリを最新にしてください。"
+            : "Update the LAA app on your Mac to use Goals."
+    }
+
+    static var loadFailed: String { loadFailed(language: AppLanguage.current) }
+    static func loadFailed(language: AppLanguage) -> String {
+        isJapanese(language) ? "目標を読み込めませんでした。" : "Couldn't load goals."
+    }
+
+    static var readOnlyNote: String { readOnlyNote(language: AppLanguage.current) }
+    static func readOnlyNote(language: AppLanguage) -> String {
+        isJapanese(language)
+            ? "plan.yamlの書式が自動更新対象外のため、閲覧のみ可能です。"
+            : "plan.yaml uses a format outside automatic updates, so Goals is read-only."
+    }
+
+    static var conflictReloaded: String { conflictReloaded(language: AppLanguage.current) }
+    static func conflictReloaded(language: AppLanguage) -> String {
+        isJapanese(language)
+            ? "別の場所で更新されました。最新を読み込みました。"
+            : "Updated elsewhere. Reloaded the latest version."
+    }
+
+    static var chooseGoal: String { chooseGoal(language: AppLanguage.current) }
+    static func chooseGoal(language: AppLanguage) -> String {
+        isJapanese(language) ? "目標を選んでください" : "Select a goal"
+    }
+
+    static var deleteConfirmTitle: String { deleteConfirmTitle(language: AppLanguage.current) }
+    static func deleteConfirmTitle(language: AppLanguage) -> String {
+        isJapanese(language) ? "この目標を削除しますか？" : "Delete this goal?"
+    }
+
+    static var deleteConfirmMessage: String { deleteConfirmMessage(language: AppLanguage.current) }
+    static func deleteConfirmMessage(language: AppLanguage) -> String {
+        isJapanese(language)
+            ? "関連する節目もあわせて削除されます。"
+            : "Related milestones will also be deleted."
+    }
+
+    static var noMilestones: String { noMilestones(language: AppLanguage.current) }
+    static func noMilestones(language: AppLanguage) -> String {
+        isJapanese(language) ? "節目はまだ登録されていません。" : "No milestones added yet."
+    }
+
+    static var noTargetSet: String { noTargetSet(language: AppLanguage.current) }
+    static func noTargetSet(language: AppLanguage) -> String {
+        isJapanese(language) ? "未設定" : "Unset"
+    }
+
+    static var provisionalHint: String { provisionalHint(language: AppLanguage.current) }
+    static func provisionalHint(language: AppLanguage) -> String {
+        isJapanese(language)
+            ? "暫定値（未確定エントリを含む）"
+            : "Provisional (includes unconfirmed entries)"
+    }
+
+    static var profitTargetHelp: String { profitTargetHelp(language: AppLanguage.current) }
+    static func profitTargetHelp(language: AppLanguage) -> String {
+        isJapanese(language)
+            ? "今月の事業粗利目標（円）を設定します。空欄にすると解除されます。"
+            : "Set this month's gross profit target (JPY). Leave blank to clear."
+    }
+
+    static var unpairedPromptDetail: String { unpairedPromptDetail(language: AppLanguage.current) }
+    static func unpairedPromptDetail(language: AppLanguage) -> String {
+        isJapanese(language) ? "設定からMacに接続してください" : "Connect to your Mac from Settings."
+    }
 
     // Short UI words for the Goals chronological timeline (SPEC.md section E)
     static let overdueHeading = "Overdue"
@@ -341,19 +413,49 @@ enum LAATodayGoalsCopy {
         return "\(month)/\(day)"
     }
 
-    static func actionError(_ error: Error) -> String {
+    static func actionError(_ error: Error, language: AppLanguage = AppLanguage.current) -> String {
+        let japanese = isJapanese(language)
         if let http = error as? LAABridgeHTTPError {
             if let serverMsg = http.message, !serverMsg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return serverMsg
             }
-            if http.code == "plan_conflict" { return conflictReloaded }
-            if http.status == 404 || http.status == 405 { return unsupportedDetail }
-            return LAAWorkHTTP.message(http)
+            if http.code == "plan_conflict" { return conflictReloaded(language: language) }
+            if http.status == 404 || http.status == 405 { return unsupportedDetail(language: language) }
+            return japanese ? LAAWorkHTTP.message(http) : actionErrorFallback(language: language)
         }
         if let bridgeError = error as? LAABridgeError {
-            return bridgeError.japaneseText
+            return japanese ? bridgeError.japaneseText : englishBridgeErrorText(bridgeError)
         }
-        return "保存の結果を確認できません。読み直してください。"
+        return actionErrorFallback(language: language)
+    }
+
+    private static func actionErrorFallback(language: AppLanguage) -> String {
+        isJapanese(language)
+            ? "保存の結果を確認できません。読み直してください。"
+            : "Couldn't confirm the save result. Please reload."
+    }
+
+    private static func englishBridgeErrorText(_ error: LAABridgeError) -> String {
+        switch error {
+        case .invalidAddress: return "Enter the Tailscale HTTPS address."
+        case .networkUnreachable: return "Can't reach your Mac. Check Tailscale and the Mac connection."
+        case .timeout: return "Your Mac timed out. Try again in a moment."
+        case .tlsFailed: return "Couldn't verify a secure connection. Check the address and certificate."
+        case .invalidResponse: return "Your Mac's response format doesn't match. Update the Mac app and try again."
+        #if DEBUG
+        case .laneMismatch: return "Couldn't verify the test lane address."
+        #endif
+        case .keychain: return "Couldn't save or read the connection on this device."
+        case .revoked: return "This device's connection has expired. Connect again with a new code."
+        case .unauthorized: return "Couldn't authenticate. Check the code's expiry and entry."
+        case .forbidden: return "This device doesn't have the required permission."
+        case .conflict: return "The operation conflicted. Check the current state."
+        case .expired: return "The fetch position expired. Load again."
+        case .rateLimited: return "Too many attempts. Try again later."
+        case .unavailable: return "The Mac service is unavailable."
+        case .other(503, "paseo_unavailable"): return "Can't connect to Mac Work."
+        case .other: return "Your Mac didn't accept the request. Check the connection and try again."
+        }
     }
 }
 #endif

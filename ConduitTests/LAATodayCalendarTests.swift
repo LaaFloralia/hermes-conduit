@@ -1087,6 +1087,105 @@ final class LAATodayCalendarTests: XCTestCase {
         }
     }
 
+    func testCalendarDetailCopyAndWhenTextFollowAppLanguage() throws {
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let ja = AppLanguage.localization("ja")
+        let en = AppLanguage.localization("en")
+        let japanesePattern = "\\p{sc=Han}|\\p{sc=Hiragana}|\\p{sc=Katakana}"
+
+        func hasJapanese(_ value: String) -> Bool {
+            value.range(of: japanesePattern, options: .regularExpression) != nil
+        }
+
+        func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int, _ timeZone: TimeZone) -> Date {
+            var comps = DateComponents()
+            comps.calendar = Calendar(identifier: .gregorian)
+            comps.timeZone = timeZone
+            comps.year = year
+            comps.month = month
+            comps.day = day
+            comps.hour = hour
+            comps.minute = minute
+            return comps.date!
+        }
+
+        // Copy follows the app language; JA stays byte-for-byte identical.
+        XCTAssertEqual(LAACalendarDetailCopy.recurringNote(language: ja), "この回だけを変更します")
+        XCTAssertEqual(LAACalendarDetailCopy.deleteTitle(isRecurring: true, language: ja), "繰り返し全体を削除しますか？")
+        XCTAssertEqual(LAACalendarDetailCopy.deleteTitle(isRecurring: false, language: ja), "この予定を削除しますか？")
+        XCTAssertEqual(LAACalendarDetailCopy.deleteMessage(language: ja), "参加者にはGoogleから取消通知が届きます。")
+
+        let englishCopy: [(String, String)] = [
+            (LAACalendarDetailCopy.recurringNote(language: en), "Only this occurrence will be changed."),
+            (LAACalendarDetailCopy.deleteTitle(isRecurring: true, language: en), "Delete the entire recurring series?"),
+            (LAACalendarDetailCopy.deleteTitle(isRecurring: false, language: en), "Delete this event?"),
+            (LAACalendarDetailCopy.deleteMessage(language: en), "Google will send a cancellation notice to attendees."),
+        ]
+        for (actual, expected) in englishCopy {
+            XCTAssertEqual(actual, expected)
+            XCTAssertFalse(hasJapanese(actual), "Japanese characters leaked into English calendar copy: \(actual)")
+        }
+
+        // All-day event: both days are named.
+        let allDayStart = date(2026, 12, 21, 0, 0, tokyo)
+        let allDayEnd = date(2026, 12, 22, 0, 0, tokyo)
+        XCTAssertEqual(
+            LAACalendarDetailCopy.whenText(start: allDayStart, end: allDayEnd, allDay: true, language: ja, timeZone: tokyo),
+            "12月21日（月） – 12月22日（火）"
+        )
+        XCTAssertEqual(
+            LAACalendarDetailCopy.whenText(start: allDayStart, end: allDayEnd, allDay: true, language: en, timeZone: tokyo),
+            "Mon, Dec 21 – Tue, Dec 22"
+        )
+
+        // Timed event ending on its start day names the day once.
+        let sameDayStart = date(2026, 12, 21, 10, 0, tokyo)
+        let sameDayEnd = date(2026, 12, 21, 11, 30, tokyo)
+        XCTAssertEqual(
+            LAACalendarDetailCopy.whenText(start: sameDayStart, end: sameDayEnd, allDay: false, language: ja, timeZone: tokyo),
+            "12月21日（月） 10:00 – 11:30"
+        )
+        let enSameDay = LAACalendarDetailCopy.whenText(start: sameDayStart, end: sameDayEnd, allDay: false, language: en, timeZone: tokyo)
+            .replacingOccurrences(of: "\u{202F}", with: " ")
+        XCTAssertEqual(enSameDay, "Mon, Dec 21, 10:00 AM – 11:30 AM")
+        XCTAssertFalse(hasJapanese(enSameDay))
+
+        // Timed event crossing midnight names both days and both times.
+        let crossStart = date(2026, 12, 21, 23, 0, tokyo)
+        let crossEnd = date(2026, 12, 22, 1, 0, tokyo)
+        XCTAssertEqual(
+            LAACalendarDetailCopy.whenText(start: crossStart, end: crossEnd, allDay: false, language: ja, timeZone: tokyo),
+            "12月21日（月） 23:00 – 12月22日（火） 1:00"
+        )
+        let enCross = LAACalendarDetailCopy.whenText(start: crossStart, end: crossEnd, allDay: false, language: en, timeZone: tokyo)
+            .replacingOccurrences(of: "\u{202F}", with: " ")
+        XCTAssertEqual(enCross, "Mon, Dec 21, 11:00 PM – Tue, Dec 22, 1:00 AM")
+        XCTAssertFalse(hasJapanese(enCross))
+
+        // JST/UTC boundary: 2026-12-14T16:00:00Z is Dec 15 01:00 JST and Dec 14 16:00 UTC.
+        let boundary = Date(timeIntervalSince1970: 1_797_264_000)
+        let boundaryEnd = boundary.addingTimeInterval(3600)
+        XCTAssertEqual(
+            LAACalendarDetailCopy.whenText(start: boundary, end: boundaryEnd, allDay: false, language: ja, timeZone: tokyo),
+            "12月15日（火） 1:00 – 2:00"
+        )
+        XCTAssertEqual(
+            LAACalendarDetailCopy.whenText(start: boundary, end: boundaryEnd, allDay: false, language: ja, timeZone: utc),
+            "12月14日（月） 16:00 – 17:00"
+        )
+        let enTokyo = LAACalendarDetailCopy.whenText(start: boundary, end: boundaryEnd, allDay: false, language: en, timeZone: tokyo)
+            .replacingOccurrences(of: "\u{202F}", with: " ")
+        XCTAssertEqual(enTokyo, "Tue, Dec 15, 1:00 AM – 2:00 AM")
+        let enUTC = LAACalendarDetailCopy.whenText(start: boundary, end: boundaryEnd, allDay: false, language: en, timeZone: utc)
+            .replacingOccurrences(of: "\u{202F}", with: " ")
+        XCTAssertEqual(enUTC, "Mon, Dec 14, 4:00 PM – 5:00 PM")
+        for value in [enTokyo, enUTC] {
+            XCTAssertFalse(hasJapanese(value), "Japanese characters leaked into English whenText: \(value)")
+            XCTAssertFalse(value.contains("年") || value.contains("月") || value.contains("日") || value.contains("曜"), "Japanese date pattern in English whenText: \(value)")
+        }
+    }
+
     @MainActor func testTodaySnapshotsAtOwnerSize() throws {
         let today = Calendar.current.startOfDay(for: Date())
         var samples = [

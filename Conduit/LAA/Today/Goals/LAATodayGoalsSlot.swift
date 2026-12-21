@@ -73,11 +73,11 @@ import SwiftUI
                 payload = nil
                 phase = .unsupported
             } else {
-                phase = .failed(error.japaneseText)
+                phase = .failed(LAATodayGoalsCopy.actionError(error, language: AppLanguage.current))
             }
         } catch {
             guard start == loadsStarted, revision == writeRevision, !Task.isCancelled else { return }
-            phase = .failed(LAABridgeError.invalidResponse.japaneseText)
+            phase = .failed(LAATodayGoalsCopy.actionError(LAABridgeError.invalidResponse, language: AppLanguage.current))
         }
     }
 
@@ -346,6 +346,7 @@ struct LAATodayGoalsView: View {
     let onCreateConsumed: () -> Void
     let onConnect: () -> Void
 
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.laaPalette) private var environmentPalette
@@ -456,7 +457,8 @@ struct LAATodayGoalsView: View {
         let currentTimeline = LAATodayGoalsTimelineLayout.layout(
             today: todayISO,
             goals: visible.map(\.timelineInput),
-            metrics: desktop ? .mac : .phone
+            metrics: desktop ? .mac : .phone,
+            locale: LAATodayMonthAccessibility.effectiveLocale(for: appLanguage.selection)
         )
         let availableIDs = currentTimeline.orderedGoalIDs
         let navigableIDs = Self.navigableGoalIDs(for: currentTimeline, doneExpanded: doneExpanded)
@@ -524,7 +526,7 @@ struct LAATodayGoalsView: View {
                         )
                         .id(goal.id)
                     } else {
-                        LAAMacEmptyDetail(symbol: "target", title: LAATodayGoalsCopy.chooseGoal)
+                        LAAMacEmptyDetail(symbol: "target", title: LAATodayGoalsCopy.chooseGoal(language: appLanguage.selection))
                             .background(LAAColor.background)
                     }
                 }
@@ -635,13 +637,13 @@ struct LAATodayGoalsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unsupported:
                 stateMessage(
-                    title: LAATodayGoalsCopy.unsupported,
-                    detail: LAATodayGoalsCopy.unsupportedDetail,
+                    title: LAATodayGoalsCopy.unsupported(language: appLanguage.selection),
+                    detail: LAATodayGoalsCopy.unsupportedDetail(language: appLanguage.selection),
                     identifier: "laa.today.goals.unsupported"
                 )
             case .failed(let message) where store.payload == nil:
                 stateMessage(
-                    title: LAATodayGoalsCopy.loadFailed,
+                    title: LAATodayGoalsCopy.loadFailed(language: appLanguage.selection),
                     detail: message,
                     identifier: "laa.today.goals.error",
                     retry: true
@@ -657,7 +659,7 @@ struct LAATodayGoalsView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     if let payload = store.payload, !payload.capabilities.writable {
-                        Text(verbatim: LAATodayGoalsCopy.readOnlyNote)
+                        Text(verbatim: LAATodayGoalsCopy.readOnlyNote(language: appLanguage.selection))
                             .laaTextStyle(.secondary)
                             .foregroundStyle(LAAColor.attention)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -716,7 +718,7 @@ struct LAATodayGoalsView: View {
             Text(verbatim: LAACopy.Today.noGoals)
                 .laaTextStyle(.body)
                 .foregroundStyle(LAAColor.secondaryText)
-            Text(verbatim: LAATodayGoalsCopy.emptyDetail)
+            Text(verbatim: LAATodayGoalsCopy.emptyDetail(language: appLanguage.selection))
                 .laaTextStyle(.secondary)
                 .foregroundStyle(LAAColor.secondaryText)
         }
@@ -755,7 +757,7 @@ struct LAATodayGoalsView: View {
                                 Text(verbatim: "○")
                                     .laaTextStyle(.secondary)
                                     .foregroundStyle(LAAColor.secondaryText)
-                                    .accessibilityLabel(Text(verbatim: LAATodayGoalsCopy.provisionalHint))
+                                    .accessibilityLabel(Text(verbatim: LAATodayGoalsCopy.provisionalHint(language: appLanguage.selection)))
                             }
                             if let realized = realizedYen {
                                 Text(verbatim: LAATodayGoalsCopy.formatYen(realized))
@@ -781,7 +783,7 @@ struct LAATodayGoalsView: View {
                         Text(verbatim: "○")
                             .laaTextStyle(.secondary)
                             .foregroundStyle(LAAColor.secondaryText)
-                            .accessibilityLabel(Text(verbatim: LAATodayGoalsCopy.noTargetSet))
+                            .accessibilityLabel(Text(verbatim: LAATodayGoalsCopy.noTargetSet(language: appLanguage.selection)))
                     }
 
                     Spacer(minLength: LAASpace.s8)
@@ -1323,7 +1325,7 @@ struct LAATodayGoalsView: View {
             Text(verbatim: LAACopy.macOffline)
                 .laaTextStyle(.heading)
                 .foregroundStyle(LAAColor.text)
-            Text(verbatim: "設定からMacに接続してください")
+            Text(verbatim: LAATodayGoalsCopy.unpairedPromptDetail(language: appLanguage.selection))
                 .laaTextStyle(.secondary)
                 .foregroundStyle(LAAColor.secondaryText)
             Button(action: onConnect) { Text(verbatim: LAACopy.pairingConnect) }
@@ -1363,6 +1365,7 @@ private struct LAATodayGoalDetailView: View {
     let onDeleted: () -> Void
     let onClose: () -> Void
 
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var desktop
 
@@ -1427,7 +1430,7 @@ private struct LAATodayGoalDetailView: View {
 
                 VStack(alignment: .leading, spacing: LAASpace.s8) {
                     detailRow(label: LAACopy.Today.targetDate,
-                              value: liveGoal.targetDate ?? LAATodayGoalsCopy.noTargetSet,
+                              value: liveGoal.targetDate ?? LAATodayGoalsCopy.noTargetSet(language: appLanguage.selection),
                               attention: liveGoal.overdue)
                     Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
                     detailRow(label: LAACopy.Today.horizon,
@@ -1461,7 +1464,7 @@ private struct LAATodayGoalDetailView: View {
                     }
 
                     if liveGoal.milestones.isEmpty {
-                        Text(verbatim: LAATodayGoalsCopy.noMilestones)
+                        Text(verbatim: LAATodayGoalsCopy.noMilestones(language: appLanguage.selection))
                             .laaTextStyle(.secondary)
                             .foregroundStyle(LAAColor.secondaryText)
                             .padding(.vertical, LAASpace.s8)
@@ -1511,7 +1514,7 @@ private struct LAATodayGoalDetailView: View {
             }
         }
         .confirmationDialog(
-            LAATodayGoalsCopy.deleteConfirmTitle,
+            LAATodayGoalsCopy.deleteConfirmTitle(language: appLanguage.selection),
             isPresented: $confirmDelete,
             titleVisibility: .visible
         ) {
@@ -1524,7 +1527,7 @@ private struct LAATodayGoalDetailView: View {
             }
             Button(LAACopy.cancel, role: .cancel) {}
         } message: {
-            Text(verbatim: LAATodayGoalsCopy.deleteConfirmMessage)
+            Text(verbatim: LAATodayGoalsCopy.deleteConfirmMessage(language: appLanguage.selection))
         }
         .sheet(isPresented: $showAddMilestone) {
             NavigationStack {
@@ -1567,7 +1570,7 @@ private struct LAATodayGoalDetailView: View {
         if let horizonTitle = liveGoal.horizon?.title {
             parts.append(horizonTitle)
         }
-        if let dateLabel = LAATodayGoalsTimelineLayout.formatMonthDay(liveGoal.targetDate) {
+        if let dateLabel = LAATodayGoalsTimelineLayout.formatMonthDay(liveGoal.targetDate, locale: LAATodayMonthAccessibility.effectiveLocale(for: appLanguage.selection)) {
             parts.append(dateLabel)
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -1598,7 +1601,7 @@ private struct LAATodayGoalDetailView: View {
                         .laaTextStyle(.body)
                         .foregroundStyle(ms.done ? LAAColor.secondaryText : LAAColor.text)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if let date = LAATodayGoalsTimelineLayout.formatMonthDay(ms.targetDate) {
+                    if let date = LAATodayGoalsTimelineLayout.formatMonthDay(ms.targetDate, locale: LAATodayMonthAccessibility.effectiveLocale(for: appLanguage.selection)) {
                         HStack(spacing: LAASpace.s4) {
                             if ms.overdue && !ms.done {
                                 Text(verbatim: "▲")
@@ -1779,6 +1782,7 @@ private struct LAATodayProfitTargetSheet: View {
     let currentTargetYen: Int?
     let onSave: (String, Int?) async -> Bool
 
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var yenText: String
     @State private var submitting = false
@@ -1822,7 +1826,7 @@ private struct LAATodayProfitTargetSheet: View {
                             .monospacedDigit()
                     }
                 } footer: {
-                    Text(verbatim: LAATodayGoalsCopy.profitTargetHelp)
+                    Text(verbatim: LAATodayGoalsCopy.profitTargetHelp(language: appLanguage.selection))
                 }
             }
             .navigationTitle(Text(verbatim: LAACopy.Today.monthlyTarget))

@@ -1,7 +1,73 @@
 #if LAA_BUILD
 import SwiftUI
 
+enum LAACalendarDetailCopy {
+    private static func isJapanese(_ language: AppLanguage) -> Bool {
+        LAATodayMonthAccessibility.effectiveLocale(for: language).language.languageCode?.identifier == "ja"
+    }
+
+    static func recurringNote(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "この回だけを変更します" : "Only this occurrence will be changed."
+    }
+
+    static func deleteTitle(isRecurring: Bool, language: AppLanguage = AppLanguage.current) -> String {
+        if isJapanese(language) {
+            return isRecurring ? "繰り返し全体を削除しますか？" : "この予定を削除しますか？"
+        }
+        return isRecurring ? "Delete the entire recurring series?" : "Delete this event?"
+    }
+
+    static func deleteMessage(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language)
+            ? "参加者にはGoogleから取消通知が届きます。"
+            : "Google will send a cancellation notice to attendees."
+    }
+
+    static func whenText(
+        start: Date,
+        end: Date,
+        allDay: Bool,
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent,
+        calendar: Calendar = .current
+    ) -> String {
+        var cal = calendar
+        cal.timeZone = timeZone
+        let sameDay = !allDay && cal.isDate(start, inSameDayAs: end)
+        let locale = LAATodayMonthAccessibility.effectiveLocale(for: language)
+        if locale.language.languageCode?.identifier == "ja" {
+            let format: LAADateText.Format = allDay ? .day : .dayTime
+            let startText = LAADateText.string(start, format, timeZone: timeZone)
+            if sameDay {
+                return startText + " – " + LAADateText.string(end, .time, timeZone: timeZone)
+            }
+            return startText + " – " + LAADateText.string(end, format, timeZone: timeZone)
+        }
+        let dayStart = formatted(start, template: "MMMEd", locale: locale, timeZone: timeZone)
+        let dayEnd = formatted(end, template: "MMMEd", locale: locale, timeZone: timeZone)
+        if allDay {
+            return "\(dayStart) – \(dayEnd)"
+        }
+        let timeStart = formatted(start, template: "jmm", locale: locale, timeZone: timeZone)
+        let timeEnd = formatted(end, template: "jmm", locale: locale, timeZone: timeZone)
+        if sameDay {
+            return "\(dayStart), \(timeStart) – \(timeEnd)"
+        }
+        return "\(dayStart), \(timeStart) – \(dayEnd), \(timeEnd)"
+    }
+
+    private static func formatted(_ date: Date, template: String, locale: Locale, timeZone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        return formatter.string(from: date)
+    }
+}
+
 struct LAACalendarDetail: View {
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.dismiss) private var dismiss
     let event: LAACalendarEvent
@@ -39,7 +105,7 @@ struct LAACalendarDetail: View {
                 }
                 if writable {
                     if event.recurringEventId != nil {
-                        Text(verbatim: "この回だけを変更します").laaTextStyle(.note)
+                        Text(verbatim: LAACalendarDetailCopy.recurringNote(language: appLanguage.selection)).laaTextStyle(.note)
                         Button { Task { await openSeries() } } label: { Text(verbatim: "Open Series") }.disabled(busy)
                     }
                     // Actions read as actions, not as data rows; Delete carries the warning colour.
@@ -70,9 +136,9 @@ struct LAACalendarDetail: View {
                 }.environmentObject(bridge)
             }
             .sheet(item: $series) { value in LAACalendarDetail(event: value, calendars: calendars) { changed(); dismiss() }.environmentObject(bridge) }
-            .confirmationDialog(Text(verbatim: event.recurrence?.isEmpty == false ? "繰り返し全体を削除しますか？" : "この予定を削除しますか？"), isPresented: $confirmDelete, titleVisibility: .visible) {
+            .confirmationDialog(Text(verbatim: LAACalendarDetailCopy.deleteTitle(isRecurring: event.recurrence?.isEmpty == false, language: appLanguage.selection)), isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button(role: .destructive) { Task { await remove() } } label: { Text(verbatim: "Delete") }
-            } message: { Text(verbatim: "参加者にはGoogleから取消通知が届きます。") }
+            } message: { Text(verbatim: LAACalendarDetailCopy.deleteMessage(language: appLanguage.selection)) }
         }
         .onChange(of: hasModal, initial: true) { _, presented in
             onModalChange?(presented)
@@ -83,12 +149,12 @@ struct LAACalendarDetail: View {
     }
     /// A timed event that ends on its start day names the day once.
     private var whenText: String {
-        let format: LAADateText.Format = event.allDay ? .day : .dayTime
-        let start = LAADateText.string(event.start, format)
-        if !event.allDay, Calendar.current.isDate(event.start, inSameDayAs: event.end) {
-            return start + " – " + LAADateText.string(event.end, .time)
-        }
-        return start + " – " + LAADateText.string(event.end, format)
+        LAACalendarDetailCopy.whenText(
+            start: event.start,
+            end: event.end,
+            allDay: event.allDay,
+            language: appLanguage.selection
+        )
     }
     private func safeURL(_ text: String) -> URL? {
         guard let url = URL(string: text), url.scheme == "https", url.user == nil, url.password == nil else { return nil }; return url
