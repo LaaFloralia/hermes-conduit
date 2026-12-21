@@ -211,6 +211,17 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(zero.visibleEventSlots, 0)
     }
 
+    func testTodayMonthVoiceOverEventCountsFollowAppLanguage() throws {
+        let day = try XCTUnwrap(LAADateText.calendarDate("2026-12-21"))
+        let date = LAADateText.string(day, .day)
+        for (count, ja, en) in [(0, "0件", "0 events"), (1, "1件", "1 event"), (2, "2件", "2 events")] {
+            XCTAssertEqual(LAATodayMonthAccessibility.dayLabel(day, eventCount: count, language: .localization("ja")),
+                           date + " · " + ja)
+            XCTAssertEqual(LAATodayMonthAccessibility.dayLabel(day, eventCount: count, language: .localization("en")),
+                           date + " · " + en)
+        }
+    }
+
     func testTodayMonthDisplayedEventsNeverShowsOrphanOverflow() {
         XCTAssertEqual(LAATodayMonthLayout.displayedEvents(total: 0, slots: 4).shown, 0)
         XCTAssertEqual(LAATodayMonthLayout.displayedEvents(total: 0, slots: 4).overflow, 0)
@@ -658,9 +669,13 @@ final class LAAMacCatalystTests: XCTestCase {
         check(.failed, expectAnimation: false)
     }
 
+    func testBGMDeckSharesCalendarHoverOpacity() {
+        XCTAssertEqual(LAAOpacity.hover, 0.55)
+        XCTAssertEqual(LAABGMDeckHover.hoverOpacity, LAAOpacity.hover)
+    }
+
     func testBGMDeckHoverReleaseAndTimelineOcclusionResumeLifecycle() {
-        // Hover enters, releases on exit, releases when disabled, and uses named opacity constant.
-        XCTAssertEqual(LAABGMDeckHover.hoverOpacity, 0.55, accuracy: 0.0001)
+        // Hover enters, releases on exit, and releases when disabled.
         var hovered = LAABGMDeckHover.nextHovered(enabled: true, inside: true)
         XCTAssertTrue(hovered)
         XCTAssertEqual(LAABGMDeckHover.outlineOpacity(enabled: true, hovered: hovered), LAABGMDeckHover.hoverOpacity, accuracy: 0.0001)

@@ -122,6 +122,10 @@ extension LAASpacing {
     static let minimumTouchTarget = LAAType.canvas.touchTarget * LAAType.platformScale
 }
 
+enum LAAOpacity {
+    static let hover: Double = 0.55
+}
+
 enum LAARadius {
     static let card = LAAKit.LAARadius.card
     static let selection = LAAKit.LAARadius.selection

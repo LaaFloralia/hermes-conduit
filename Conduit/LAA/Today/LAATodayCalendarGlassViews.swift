@@ -367,7 +367,7 @@ struct LAATodayCalendarHeaderCard: View {
                             .matchedGeometryEffect(id: "weekstrip.selected", in: dayHighlight)
                     }
                 } else {
-                    cellShape.fill(today ? LAAColor.selectionFill : (isHovered ? LAAColor.selectionFill.opacity(0.55) : LAAColor.subtleSurface))
+                    cellShape.fill(today ? LAAColor.selectionFill : (isHovered ? LAAColor.selectionFill.opacity(LAAOpacity.hover) : LAAColor.subtleSurface))
                 }
             }
             .overlay {
@@ -1846,6 +1846,13 @@ struct LAATodayWeekMatrixView: View {
 
 // MARK: - CollectUI Month Grid (`M`)
 
+enum LAATodayMonthAccessibility {
+    static func dayLabel(_ day: Date, eventCount: Int, language: AppLanguage) -> String {
+        let count = AppLocalization.string("\(eventCount) events", language: language)
+        return LAADateText.string(day, .day) + " · " + count
+    }
+}
+
 /// Full-width 6-week hairline calendar matching CollectUI `frame_05` & `frame_06`:
 /// circular selected/today indicator, compact tinted event chips with `+N` overflow,
 /// and the selected day's schedule directly below.
@@ -1858,6 +1865,7 @@ struct LAATodayMonthCalendarView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.laaDesktop) private var desktop
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @ScaledMetric(relativeTo: .footnote) private var dayNumberSize: CGFloat = 13
 
     var body: some View {
@@ -1960,7 +1968,9 @@ struct LAATodayMonthCalendarView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityLabel(Text(verbatim: LAADateText.string(day, .day) + " · \(events.count)件"))
+        .accessibilityLabel(Text(verbatim: LAATodayMonthAccessibility.dayLabel(
+            day, eventCount: events.count, language: appLanguage.selection
+        )))
     }
 }
 

@@ -815,6 +815,7 @@ private struct LAATodayDesktopMonthCell: View {
     let metrics: LAATodayMonthLayout.Metrics
     let colorScheme: ColorScheme
     let onSelect: () -> Void
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @State private var hovered = false
 
     var body: some View {
@@ -871,7 +872,9 @@ private struct LAATodayDesktopMonthCell: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityLabel(Text(verbatim: LAADateText.string(day, .day) + " · \(events.count)件"))
+        .accessibilityLabel(Text(verbatim: LAATodayMonthAccessibility.dayLabel(
+            day, eventCount: events.count, language: appLanguage.selection
+        )))
     }
 }
 

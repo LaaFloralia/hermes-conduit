@@ -548,9 +548,8 @@ struct LAABGMNowPlayingCard: View {
 
 // Keep pointer updates local to the individual key or sleeve, not the whole deck.
 struct LAABGMDeckHover: ViewModifier {
-    /// Matches the 0.55 hover wash opacity used in Mac Catalyst schedule cells
-    /// (`LAATodayCalendarGlassViews.swift:370`); no shared opacity token exists in `LAAKit`.
-    static let hoverOpacity: Double = 0.55
+    /// The deck outline shares the calendar week strip's hover opacity.
+    static let hoverOpacity = LAAOpacity.hover
 
     static func nextHovered(enabled: Bool, inside: Bool) -> Bool {
         enabled && inside
