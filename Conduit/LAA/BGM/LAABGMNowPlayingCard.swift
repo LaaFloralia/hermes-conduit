@@ -417,7 +417,9 @@ struct LAABGMNowPlayingCard: View {
             }
 
             hardwareKey(
-                label: player.state == .playing ? AppLocalization.string("Pause") : AppLocalization.string("Play"),
+                label: player.state == .playing
+                    ? AppLocalization.string("Pause")
+                    : (player.isActive ? AppLocalization.string("Stop") : AppLocalization.string("Play")),
                 identifier: "laa.bgm.deck.playPause",
                 prominent: true,
                 height: keyHeight,
@@ -578,30 +580,29 @@ private struct LAABGMHardwareKeyStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
         let pressed = configuration.isPressed
-        ZStack {
-            // Recessed key-well baseplate visualizes real downward travel without drop shadows.
-            shape
-                .fill(wellFill)
-                .overlay {
-                    shape.strokeBorder(borderColor.opacity(0.6), lineWidth: LAAStroke.rule)
-                }
-                .offset(y: Self.travelPt)
-
-            configuration.label
-                .background(shape.fill(capFill))
-                .overlay {
-                    shape.strokeBorder(borderColor, lineWidth: LAAStroke.rule)
-                        .allowsHitTesting(false)
-                }
-                .modifier(LAABGMDeckHover(cornerRadius: LAARadius.button, reduceMotion: reduceMotion))
-                .offset(y: pressed ? (reduceMotion ? 0 : Self.travelPt) : 0)
-                .scaleEffect(pressed ? (reduceMotion ? 1.0 : 0.985) : 1.0)
-                .animation(
-                    reduceMotion ? nil : .spring(response: 0.16, dampingFraction: 0.72),
-                    value: pressed
-                )
-        }
-        .padding(.bottom, Self.travelPt)
+        configuration.label
+            .background(shape.fill(capFill))
+            .overlay {
+                shape.strokeBorder(borderColor, lineWidth: LAAStroke.rule)
+                    .allowsHitTesting(false)
+            }
+            .modifier(LAABGMDeckHover(cornerRadius: LAARadius.button, reduceMotion: reduceMotion))
+            .offset(y: pressed ? (reduceMotion ? 0 : Self.travelPt) : 0)
+            .scaleEffect(pressed ? (reduceMotion ? 1.0 : 0.985) : 1.0)
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.16, dampingFraction: 0.72),
+                value: pressed
+            )
+            .background {
+                // Recessed key-well baseplate visualizes real downward travel without drop shadows.
+                shape
+                    .fill(wellFill)
+                    .overlay {
+                        shape.strokeBorder(borderColor.opacity(0.6), lineWidth: LAAStroke.rule)
+                    }
+                    .offset(y: Self.travelPt)
+            }
+            .padding(.bottom, Self.travelPt)
     }
 }
 
