@@ -27,9 +27,9 @@ struct LAABGMRow: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "Next Track"))
+                    .accessibilityLabel(Text(verbatim: AppLocalization.string("Next track")))
                     .accessibilityIdentifier("laa.tabbar.bgm.next")
-                    .help(Text(verbatim: "Next Track"))
+                    .help(Text(verbatim: AppLocalization.string("Next track")))
 
                     Button {
                         player.toggle(bridge: bridge)

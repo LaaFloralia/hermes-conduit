@@ -131,6 +131,11 @@ struct LAABGMNowPlayingCard: View {
         )
     }
 
+    static func toggleAccessibilityKey(playerState: LAABGMState, isActive: Bool) -> String {
+        if playerState == .playing { return "Pause" }
+        return isActive ? "Stop" : "Play"
+    }
+
     private var isPausedForVoice: Bool {
         player.state == .pausedForVoice
     }
@@ -405,7 +410,7 @@ struct LAABGMNowPlayingCard: View {
 
         return HStack(spacing: LAASpace.s8) {
             hardwareKey(
-                label: AppLocalization.string("Previous"),
+                label: AppLocalization.string("Previous track"),
                 identifier: "laa.bgm.deck.prev",
                 prominent: false,
                 height: keyHeight,
@@ -417,9 +422,13 @@ struct LAABGMNowPlayingCard: View {
             }
 
             hardwareKey(
-                label: player.state == .playing
-                    ? AppLocalization.string("Pause")
-                    : (player.isActive ? AppLocalization.string("Stop") : AppLocalization.string("Play")),
+                label: {
+                    switch Self.toggleAccessibilityKey(playerState: player.state, isActive: player.isActive) {
+                    case "Pause": return AppLocalization.string("Pause")
+                    case "Stop": return AppLocalization.string("Stop")
+                    default: return AppLocalization.string("Play")
+                    }
+                }(),
                 identifier: "laa.bgm.deck.playPause",
                 prominent: true,
                 height: keyHeight,
@@ -434,7 +443,7 @@ struct LAABGMNowPlayingCard: View {
             }
 
             hardwareKey(
-                label: AppLocalization.string("Next"),
+                label: AppLocalization.string("Next track"),
                 identifier: "laa.bgm.deck.next",
                 prominent: false,
                 height: keyHeight,
@@ -538,7 +547,19 @@ struct LAABGMNowPlayingCard: View {
 }
 
 // Keep pointer updates local to the individual key or sleeve, not the whole deck.
-private struct LAABGMDeckHover: ViewModifier {
+struct LAABGMDeckHover: ViewModifier {
+    /// Matches the 0.55 hover wash opacity used in Mac Catalyst schedule cells
+    /// (`LAATodayCalendarGlassViews.swift:370`); no shared opacity token exists in `LAAKit`.
+    static let hoverOpacity: Double = 0.55
+
+    static func nextHovered(enabled: Bool, inside: Bool) -> Bool {
+        enabled && inside
+    }
+
+    static func outlineOpacity(enabled: Bool, hovered: Bool) -> Double {
+        enabled && hovered ? hoverOpacity : 0
+    }
+
     let cornerRadius: CGFloat
     let reduceMotion: Bool
     var enabled = true
@@ -550,12 +571,12 @@ private struct LAABGMDeckHover: ViewModifier {
             .overlay {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(Color(laa: LAAThemeSets.laa.dark.text), lineWidth: LAAStroke.ruleStrong)
-                    .opacity(enabled && hovered ? 0.55 : 0)
+                    .opacity(Self.outlineOpacity(enabled: enabled, hovered: hovered))
                     .animation(reduceMotion ? nil : .easeOut(duration: LAAMotionToken.quick), value: hovered)
                     .allowsHitTesting(false)
             }
             .onHover { inside in
-                let next = enabled && inside
+                let next = Self.nextHovered(enabled: enabled, inside: inside)
                 if hovered != next { hovered = next }
             }
             .onChange(of: enabled) { _, isEnabled in

@@ -658,6 +658,64 @@ final class LAAMacCatalystTests: XCTestCase {
         check(.failed, expectAnimation: false)
     }
 
+    func testBGMDeckHoverReleaseAndTimelineOcclusionResumeLifecycle() {
+        // Hover enters, releases on exit, releases when disabled, and uses named opacity constant.
+        XCTAssertEqual(LAABGMDeckHover.hoverOpacity, 0.55, accuracy: 0.0001)
+        var hovered = LAABGMDeckHover.nextHovered(enabled: true, inside: true)
+        XCTAssertTrue(hovered)
+        XCTAssertEqual(LAABGMDeckHover.outlineOpacity(enabled: true, hovered: hovered), LAABGMDeckHover.hoverOpacity, accuracy: 0.0001)
+
+        // Disable while pointer is still inside (e.g., carousel item becomes hero).
+        hovered = LAABGMDeckHover.nextHovered(enabled: false, inside: true)
+        XCTAssertFalse(hovered)
+        XCTAssertEqual(LAABGMDeckHover.outlineOpacity(enabled: false, hovered: true), 0)
+
+        // Re-enter and release on pointer exit.
+        hovered = LAABGMDeckHover.nextHovered(enabled: true, inside: true)
+        XCTAssertTrue(hovered)
+        hovered = LAABGMDeckHover.nextHovered(enabled: true, inside: false)
+        XCTAssertFalse(hovered)
+        XCTAssertEqual(LAABGMDeckHover.outlineOpacity(enabled: true, hovered: hovered), 0)
+
+        // Visibility lifecycle: active -> hidden/occluded stops both EQ and live LED -> re-display resumes.
+        let transitions: [(visibleActive: Bool, scenePhase: ScenePhase, expectEQ: Bool, expectLiveLED: Bool)] = [
+            (true, .active, true, true),
+            (false, .active, false, false), // occluded / hidden Catalyst window
+            (true, .active, true, true),   // re-displayed
+            (true, .background, false, false),
+            (true, .active, true, true),
+        ]
+        for step in transitions {
+            XCTAssertEqual(
+                LAABGMNowPlayingCard.shouldAnimateEQ(
+                    playerState: .playing, reduceMotion: false,
+                    scenePhase: step.scenePhase, visibleActive: step.visibleActive
+                ),
+                step.expectEQ
+            )
+            XCTAssertEqual(
+                LAABGMNowPlayingCard.shouldSweepLED(
+                    playerState: .playing, isLiveStream: true, reduceMotion: false,
+                    scenePhase: step.scenePhase, visibleActive: step.visibleActive
+                ),
+                step.expectLiveLED
+            )
+            XCTAssertFalse(
+                LAABGMNowPlayingCard.shouldSweepLED(
+                    playerState: .playing, isLiveStream: false, reduceMotion: false,
+                    scenePhase: step.scenePhase, visibleActive: step.visibleActive
+                )
+            )
+        }
+
+        // Transport labels align with toggle() action across all player states.
+        XCTAssertEqual(LAABGMNowPlayingCard.toggleAccessibilityKey(playerState: .playing, isActive: true), "Pause")
+        XCTAssertEqual(LAABGMNowPlayingCard.toggleAccessibilityKey(playerState: .loading, isActive: true), "Stop")
+        XCTAssertEqual(LAABGMNowPlayingCard.toggleAccessibilityKey(playerState: .pausedForVoice, isActive: true), "Stop")
+        XCTAssertEqual(LAABGMNowPlayingCard.toggleAccessibilityKey(playerState: .idle, isActive: false), "Play")
+        XCTAssertEqual(LAABGMNowPlayingCard.toggleAccessibilityKey(playerState: .failed, isActive: false), "Play")
+    }
+
     func testSendUsesStaticGlassEvenInTheActiveWindow() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 120))
         func hasRotation(_ layer: CALayer) -> Bool {

@@ -123,7 +123,7 @@ struct LAABGMSettingsView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "Next Track"))
+                    .accessibilityLabel(Text(verbatim: AppLocalization.string("Next track")))
                     .accessibilityIdentifier("laa.settings.bgm.next")
 
                     Button {
