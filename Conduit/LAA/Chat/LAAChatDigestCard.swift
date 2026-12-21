@@ -22,6 +22,7 @@ struct LAAChatDigestCard: View {
     @Environment(\.openURL) private var openURL
     @State private var localItemsExpanded: (id: String, value: Bool)?
     @State private var localDetailsExpanded: (id: String, value: Bool)?
+    @State private var detailsRevision: UInt64 = 0
 
     private var scale: CGFloat { LAAType.platformScale }
     private var padH: CGFloat { LAASpace.s16 * scale }
@@ -36,10 +37,32 @@ struct LAAChatDigestCard: View {
         return disclosure?.isExpanded(itemsKey, default: false) ?? false
     }
 
-    /// Ordinary assistant replies always show the full details instead of the
-    /// collapsed summary; owner-authored cards keep the existing disclosure.
-    static func forcesDetailsExpanded(_ model: LAAChatDigestCardModel) -> Bool {
+    /// Ordinary assistant replies open on the full formatted reply by default;
+    /// fixed reports and alerts keep the collapsed summary default.
+    static func defaultDetailsExpanded(_ model: LAAChatDigestCardModel) -> Bool {
         model.kind == .reply
+    }
+
+    /// Only reply cards toggle their disclosure from the card header; fixed
+    /// reports keep the footer `Details` control.
+    static func canToggleDetailsInHeader(_ model: LAAChatDigestCardModel) -> Bool {
+        model.kind == .reply
+    }
+
+    static func replyHeaderStateLabel(isExpanded: Bool) -> String {
+        isExpanded ? "FULL TEXT" : "SUMMARY"
+    }
+
+    static func replyHeaderActionLabel(isExpanded: Bool) -> String {
+        isExpanded ? "Collapse" : "Expand"
+    }
+
+    static func replyHeaderAccessibilityLabel(isExpanded: Bool) -> String {
+        isExpanded ? "Full reply" : "Reply summary"
+    }
+
+    static func replyHeaderAccessibilityHint(isExpanded: Bool) -> String {
+        isExpanded ? "Shows the summary." : "Shows the full reply."
     }
 
     static func showsFooter(_ model: LAAChatDigestCardModel) -> Bool {
@@ -47,9 +70,15 @@ struct LAAChatDigestCard: View {
     }
 
     private var detailsExpanded: Bool {
-        if Self.forcesDetailsExpanded(model) { return true }
+        // Reading the revision registers the SwiftUI dependency so a toggle
+        // redraws even though the disclosure store itself is not observable.
+        _ = detailsRevision
+        let defaultValue = Self.defaultDetailsExpanded(model)
+        if let disclosure = disclosure {
+            return disclosure.isExpanded(detailsKey, default: defaultValue)
+        }
         if let local = localDetailsExpanded, local.id == messageID { return local.value }
-        return disclosure?.isExpanded(detailsKey, default: false) ?? false
+        return defaultValue
     }
 
     private var hiddenItemCount: Int {
@@ -75,9 +104,13 @@ struct LAAChatDigestCard: View {
         let shape = RoundedRectangle(cornerRadius: LAARadius.card * scale, style: .continuous)
         let showsExpandedReplyOnly = model.kind == .reply && detailsExpanded
         VStack(alignment: .leading, spacing: 0) {
-            headerRow
-                .padding(.horizontal, padH)
-                .padding(.vertical, padV)
+            if Self.canToggleDetailsInHeader(model) {
+                replyHeaderButton
+            } else {
+                headerRow
+                    .padding(.horizontal, padH)
+                    .padding(.vertical, padV)
+            }
 
             if showsExpandedReplyOnly {
                 ruleLine
@@ -136,9 +169,11 @@ struct LAAChatDigestCard: View {
                     .accessibilityIdentifier("chat.digest.media")
                 }
 
-                ruleLine
-                footerBar
-                    .padding(.horizontal, padH)
+                if Self.showsFooter(model) {
+                    ruleLine
+                    footerBar
+                        .padding(.horizontal, padH)
+                }
 
                 if detailsExpanded {
                     ruleLine
@@ -169,6 +204,55 @@ struct LAAChatDigestCard: View {
     }
 
     // MARK: - Header
+
+    /// Reply header: the whole row is the disclosure toggle (`FULL TEXT` /
+    /// `SUMMARY` plus `Collapse` / `Expand` and a chevron). No glyph, no trail
+    /// metadata, no pill chip, no hover fill.
+    private var replyHeaderButton: some View {
+        Button(action: toggleDetails) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: LAASpace.s8 * scale) {
+                    replyHeaderStateText
+                    Spacer(minLength: LAASpace.s8 * scale)
+                    replyHeaderActionCluster
+                }
+                VStack(alignment: .leading, spacing: LAASpace.s4 * scale) {
+                    replyHeaderStateText
+                    replyHeaderActionCluster
+                }
+            }
+            .padding(.horizontal, padH)
+            .padding(.vertical, LAASpace.s4 * scale)
+            .frame(maxWidth: .infinity, minHeight: footerMinHeight, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: Self.replyHeaderAccessibilityLabel(isExpanded: detailsExpanded)))
+        .accessibilityValue(detailsExpanded ? LAACopy.groupStaffExpanded : LAACopy.groupStaffCollapsed)
+        .accessibilityHint(Text(verbatim: Self.replyHeaderAccessibilityHint(isExpanded: detailsExpanded)))
+        .accessibilityIdentifier("chat.digest.header.toggle")
+    }
+
+    private var replyHeaderStateText: some View {
+        Text(verbatim: Self.replyHeaderStateLabel(isExpanded: detailsExpanded))
+            .laaTextStyle(.section)
+            .fontWeight(.semibold)
+            .tracking(LAAType.sectionSize * 0.11)
+            .foregroundStyle(LAAColor.secondaryText)
+    }
+
+    private var replyHeaderActionCluster: some View {
+        HStack(spacing: LAASpace.s4 * scale) {
+            Text(verbatim: Self.replyHeaderActionLabel(isExpanded: detailsExpanded))
+                .laaTextStyle(.note)
+                .fontWeight(.medium)
+                .foregroundStyle(LAAColor.link)
+            Image(systemName: detailsExpanded ? "chevron.up" : "chevron.down")
+                .font(.system(size: LAAType.sectionSize, weight: .regular))
+                .foregroundStyle(LAAColor.link)
+                .accessibilityHidden(true)
+        }
+    }
 
     private var headerRow: some View {
         HStack(alignment: .center, spacing: LAASpace.s8 * scale) {
@@ -385,6 +469,7 @@ struct LAAChatDigestCard: View {
         disclosure?.willToggle(detailsKey, to: next)
         withAnimation(ConduitMotion.ease(reduceMotion: reduceMotion)) {
             localDetailsExpanded = (messageID, next)
+            detailsRevision &+= 1
         }
     }
 }
