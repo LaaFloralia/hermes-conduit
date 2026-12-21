@@ -283,13 +283,13 @@ test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', a
     },
   });
   assert.equal(fbCli.status, 202, JSON.stringify(fbCli.body));
-  assert.equal(fbCli.body.data.fallback.accountId, 'ultra1');
+  assert.equal(fbCli.body.data.fallback.accountId, 'ultra2');
   assert.equal(fbCli.body.data.fallback.surface, 'chat');
   assert.equal(fbCli.body.data.fallback.model, 'carbon');
   assert.equal(fbCli.body.data.fallback.thinking, 'high');
 });
 
-test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra1 Carbon High) honor static partition and guards', async (t) => {
+test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra2 Carbon High) honor static partition and guards', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'laa-gw-adv-fb-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const geminiStateDir = join(dir, 'gemini-state');
@@ -297,7 +297,7 @@ test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra1 Ca
   const calls = [];
   const now = new Date().toISOString();
   writeUsage(geminiStateDir, {
-    ultra1: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 5, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
+    ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 5, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
     ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 10, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 5 } },
   });
 
@@ -342,33 +342,33 @@ test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra1 Ca
   assert.equal(ja.body.data.delegation.surface, 'task');
   assert.equal(ja.body.data.delegation.model, 'carbon');
 
-  // Owner instant fallback pins to Ultra1 Chat Carbon High (<=90%), interactive priority
+  // Owner instant fallback pins to Ultra2 Chat Carbon High (<=80%), interactive priority
   const fb = await bridge.request('/v1/gemini-web/owner-fallback', {
     method: 'POST',
     token,
     key: 'fb-u1-1',
     body: {
       prompt: '公開プロダクトのオンボーディング案を3つ比較して。',
-      threadUrl: 'https://gemini.google.com/u/1/app/1122334455667788',
+      threadUrl: 'https://gemini.google.com/u/2/app/1122334455667788',
     },
   });
   assert.equal(fb.status, 202);
-  assert.equal(fb.body.data.fallback.accountId, 'ultra1');
+  assert.equal(fb.body.data.fallback.accountId, 'ultra2');
   assert.equal(fb.body.data.fallback.priority, 'interactive');
   assert.equal(fb.body.data.fallback.kind, 'owner-fallback');
   assert.equal(fb.body.data.fallback.surface, 'chat');
   assert.equal(fb.body.data.fallback.model, 'carbon');
   assert.equal(fb.body.data.fallback.thinking, 'high');
-  assert.equal(fb.body.data.fallback.budgetPct, 90);
+  assert.equal(fb.body.data.fallback.budgetPct, 80);
   assert.equal(fb.body.data.fallback.unverified, true);
   assert.equal(fb.body.data.fallback.writebackAllowed, false);
 
-  // Rejects ultra2 account override, bad thread URL, and confidential content on owner-fallback
+  // Rejects ultra1 account override, bad thread URL, and confidential content on owner-fallback
   const badAcct = await bridge.request('/v1/gemini-web/owner-fallback', {
     method: 'POST',
     token,
     key: 'fb-bad-acct',
-    body: { account: 'ultra2', prompt: 'Public brainstorming' },
+    body: { account: 'ultra1', prompt: 'Public brainstorming' },
   });
   assert.equal(badAcct.status, 400);
   assert.equal(badAcct.body.error.code, 'account_role_mismatch');
@@ -377,7 +377,7 @@ test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra1 Ca
     method: 'POST',
     token,
     key: 'fb-bad-thread',
-    body: { prompt: 'Public brainstorming', threadUrl: 'https://gemini.google.com/u/2/app/1122334455667788' },
+    body: { prompt: 'Public brainstorming', threadUrl: 'https://gemini.google.com/u/1/app/1122334455667788' },
   });
   assert.equal(badThread.status, 400);
   assert.equal(badThread.body.error.code, 'invalid_thread_url');
@@ -394,11 +394,11 @@ test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra1 Ca
   // Collect completed owner fallback job
   const fbJobId = fb.body.data.fallback.jobId;
   completeQueuedJob(queueDir, fbJobId, {
-    account: 'ultra1',
+    account: 'ultra2',
     surface: 'chat',
     model: 'carbon',
     thinking: 'high',
-    thread: 'https://gemini.google.com/u/1/app/1122334455667788',
+    thread: 'https://gemini.google.com/u/2/app/1122334455667788',
     responseText: '結論: 3案の比較結果です。',
     outDir: join(dir, 'out-u1'),
   });
@@ -407,16 +407,16 @@ test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra1 Ca
   assert.equal(got.body.data.fallback.ready, true);
   assert.match(got.body.data.fallback.response, /結論/);
 
-  // Ultra1 90% pre-limit stops cleanly with 429 and autoFailover=false
+  // Ultra2 80% pre-limit stops cleanly with 429 and autoFailover=false
   writeUsage(geminiStateDir, {
-    ultra1: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 92, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
-    ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 5, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
+    ultra1: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 3, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
+    ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 84, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
   });
   const limited = await bridge.request('/v1/gemini-web/owner-fallback', {
     method: 'POST',
     token,
     key: 'fb-limit',
-    body: { prompt: 'Public brainstorming when Ultra1 is full' },
+    body: { prompt: 'Public brainstorming when Ultra2 is full' },
   });
   assert.equal(limited.status, 429);
   assert.equal(limited.body.error.code, 'ultra_limit_reached');

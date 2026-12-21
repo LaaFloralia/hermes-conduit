@@ -77,6 +77,10 @@ struct LAAUsageSheetClose: ViewModifier {
 
 /// A standalone screen: refreshing never replaces an observation with a loader.
 struct LAAUsageView: View {
+    private struct LAAUsagePriority: Decodable {
+        let preferred: String
+        let accounts: [String]
+    }
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaThemeID) private var themeID
@@ -85,6 +89,9 @@ struct LAAUsageView: View {
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabActive) private var tabActive
     @ObservedObject private var state: LAAUsageState
+    @State private var priorities: [String: LAAUsagePriority] = [:]
+    @State private var pendingProvider: String?
+    @State private var priorityError: String?
     @State private var showPairing = false
     @State private var evaluatedAt = Date()
     @State private var showingHistory = false
@@ -174,6 +181,20 @@ struct LAAUsageView: View {
         ), enabled: laaDesktop && !isModalSheet)
         .sheet(isPresented: $showPairing) {
             LAAPairingView().environmentObject(bridge).laaSheetSize(.form)
+        }
+        .task(id: "\(bridge.revision)|\(shouldPoll)|\(state.usage.fetchedAt?.timeIntervalSince1970 ?? 0)") {
+            guard shouldPoll, pendingProvider == nil else { return }
+            do {
+                let value: [String: LAAUsagePriority] = try await bridge.read("/v1/usage/priority")
+                guard !Task.isCancelled, pendingProvider == nil else { return }
+                priorities = value
+                priorityError = nil
+            } catch {
+                if !Task.isCancelled && pendingProvider == nil {
+                    priorities = [:]
+                    priorityError = "優先アカウントを取得できません。同期して再試行してください。"
+                }
+            }
         }
         .task(id: shouldTickClock) {
             guard shouldTickClock else { return }
@@ -346,7 +367,10 @@ struct LAAUsageView: View {
                 LAALoadingDots()
             } else {
                 let items = state.usage.value ?? []
-                ForEach(LAAWidgetUsageBuilder.activeCardSlots, id: \.provider) { slot in
+                if let priorityError {
+                    Text(verbatim: priorityError).laaTextStyle(.note).foregroundStyle(LAAColor.caution)
+                }
+                ForEach(LAAWidgetUsageBuilder.activeCardSlots.filter { $0.provider != "codex-plus" && $0.provider != LAAWidgetUsageBuilder.benefitsGroup }, id: \.provider) { slot in
                     slotCard(slot, items: items)
                 }
             }
@@ -384,15 +408,16 @@ struct LAAUsageView: View {
     @ViewBuilder private func slotCard(_ slot: LAAWidgetUsageBuilder.Slot, items: [LAAUsageItem]) -> some View {
         switch slot.reading {
         case .accountGroup:
-            accountCard(slot, accounts: LAAUsageCardModel.accounts(items, group: slot.provider), allItems: items)
-            if slot.provider == LAAWidgetUsageBuilder.googleGroup,
-               let runtime = LAAColabDisplay(items: items, now: evaluatedAt) {
+            googleCard(slot, items: items)
+            if let runtime = LAAColabDisplay(items: items, now: evaluatedAt) {
                 LAAColabCard(display: runtime, now: evaluatedAt)
             }
         case .benefits:
-            benefitsCard(slot, items: items)
+            EmptyView() // The corresponding account row contains these meters.
         case .balance, .credits:
             amountCard(slot, items: items)
+        case .weeklyQuota where slot.provider == "codex":
+            subscriptionCard(items)
         case .weeklyQuota:
             let item = LAAUsageCardModel.item(slot.provider, in: items)
             LAAUsageProviderCard(provider: slot.provider, name: slot.name,
@@ -415,86 +440,110 @@ struct LAAUsageView: View {
         .accessibilityIdentifier("laa.usage.group.\(id)")
     }
 
-    /// AI Ultra (primary + sibling cards for ultra2, ultra3, ...) and Muse.
-    /// Each Ultra card nests its own Pi Google operational status row (owner, 2026-12-14).
-    /// Additional Ultra seats render immediately as sibling top-level cards.
-    @ViewBuilder private func accountCard(_ slot: LAAWidgetUsageBuilder.Slot, accounts: [LAAUsageItem], allItems: [LAAUsageItem]) -> some View {
-        let id = "provider.\(slot.provider)"
-        let google = slot.provider == LAAWidgetUsageBuilder.googleGroup
-        let listed = google ? LAAUsageCardModel.poolAccounts(accounts) : accounts
-        let extraUltras = google ? LAAUsageCardModel.additionalUltraAccounts(accounts) : []
-        let expandable = !listed.isEmpty
-        let open = expandable && isOpen(id)
-        let shown = LAAUsageCardModel.displayedAccount(accounts, provider: slot.provider)
-        let note: String? = google ? shown.flatMap(age)
-            : shown.map { account in LAAUsageCardModel.accountName(account) + (age(account).map { " · " + $0 } ?? "") }
-        let primaryPriority = google ? LAAUsageCardModel.ultraPriorityLabel(for: shown, in: accounts) : nil
-        let primaryPiGoogle = google ? LAAUsageCardModel.piGoogleSeat(seat: 1, item: shown, items: allItems, now: evaluatedAt) : nil
-        LAAUsageProviderCard(provider: slot.provider, name: slot.name,
-                             windows: LAAUsageCardModel.windows(provider: slot.provider, item: shown, now: evaluatedAt),
-                             note: note, now: evaluatedAt) {
-            if google {
-                ultraHeaderAccessory(item: shown, priority: primaryPriority)
-            }
-            if expandable { chevron(open: open, id: id, name: slot.name + " " + LAACopy.Usage.accounts) }
-        } extra: {
-            if let primaryPiGoogle {
-                LAAPiGoogleNestedSection(display: primaryPiGoogle, now: evaluatedAt)
-            }
-            if open {
-                ForEach(listed) { account in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Rectangle().fill(LAAColor.separator).frame(height: 1)
-                        HStack(spacing: LAASpacing.x2) {
-                            Text(verbatim: LAAUsageCardModel.accountName(account))
-                                .laaTextStyle(.body).fontWeight(.medium).foregroundStyle(LAAColor.text)
-                            if let status = LAAUsageCardModel.activeStatusLabel(for: account) {
-                                activeStatusBadge(status, itemID: account.id)
-                            }
-                            Spacer(minLength: 0)
-                            if let age = age(account) {
-                                Text(verbatim: age).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                            }
-                        }
-                        LAAUsageWindowGrid(windows: LAAUsageCardModel.windows(provider: slot.provider, item: account, now: evaluatedAt),
-                                           now: evaluatedAt)
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("laa.usage.account.\(account.id)")
-                }
-            }
-        }
-        if google {
-            ForEach(extraUltras) { extraUltra in
-                let cardProvider = LAAUsageCardModel.cardProviderID(for: extraUltra)
-                let extraPriority = LAAUsageCardModel.ultraPriorityLabel(for: extraUltra, in: accounts)
-                let seat = LAAWidgetUsageBuilder.ultraSeatNumber(forItemID: extraUltra.id) ?? 2
-                let extraPiGoogle = LAAUsageCardModel.piGoogleSeat(seat: seat, item: extraUltra, items: allItems, now: evaluatedAt)
-                LAAUsageProviderCard(provider: cardProvider,
-                                     name: LAAUsageCardModel.accountName(extraUltra),
-                                     windows: LAAUsageCardModel.windows(provider: cardProvider, item: extraUltra, now: evaluatedAt),
-                                     note: age(extraUltra), now: evaluatedAt) {
-                    ultraHeaderAccessory(item: extraUltra, priority: extraPriority)
-                } extra: {
-                    if let extraPiGoogle {
-                        LAAPiGoogleNestedSection(display: extraPiGoogle, now: evaluatedAt)
-                    }
-                }
+    private func choose(_ provider: String, _ account: String) {
+        guard pendingProvider == nil, let preference = priorities[provider],
+              preference.accounts.contains(account), preference.preferred != account else { return }
+        let revision = bridge.revision
+        pendingProvider = provider
+        Task { @MainActor in
+            defer { pendingProvider = nil }
+            do {
+                let body = try JSONEncoder().encode(["provider": provider, "account": account])
+                let result: [String: LAAUsagePriority] = try await LAAWorkHTTP.write(
+                    bridge, path: "/v1/usage/priority", body: body, key: LAABridgeIdempotencyKey())
+                guard revision == bridge.revision else { priorities = [:]; return }
+                priorities = result
+                priorityError = result[provider]?.preferred == account ? nil : "優先設定を確認できません。"
+            } catch {
+                priorityError = "優先設定を確認できません。同期して再試行してください。"
             }
         }
     }
 
-    @ViewBuilder private func ultraHeaderAccessory(item: LAAUsageItem?, priority: String?) -> some View {
-        HStack(spacing: LAASpace.s8) {
-            if let priority, let item {
-                Text(verbatim: priority)
-                    .laaTextStyle(.note).monospacedDigit()
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .accessibilityIdentifier("laa.usage.priority.\(item.id)")
+    private func accountChoice(_ provider: String, _ account: String, _ title: String, item: LAAUsageItem?) -> some View {
+        let preference = priorities[provider]
+        let enabled = preference?.accounts.contains(account) == true
+        let selected = preference?.preferred == account
+        return HStack(spacing: LAASpace.s8) {
+            Button { choose(provider, account) } label: {
+                HStack(spacing: LAASpace.s8) {
+                    Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                        .foregroundStyle(selected ? LAAColor.link : LAAColor.secondaryText)
+                    Text(verbatim: title).laaTextStyle(.body).fontWeight(.medium)
+                    if selected {
+                        Text("優先").laaTextStyle(.note).foregroundStyle(LAAColor.link)
+                    }
+                }
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(!enabled || pendingProvider != nil)
+            .accessibilityLabel(Text(verbatim: title + "を優先"))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("laa.usage.prefer.\(provider).\(account)")
+            Spacer(minLength: 0)
             if let item, let status = LAAUsageCardModel.activeStatusLabel(for: item) {
                 activeStatusBadge(status, itemID: item.id)
             }
+            if let item, let stamp = age(item) {
+                Text(verbatim: stamp).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+    }
+
+    private func googleCard(_ slot: LAAWidgetUsageBuilder.Slot, items: [LAAUsageItem]) -> some View {
+        let accounts = LAAUsageCardModel.ultraAccounts(LAAUsageCardModel.accounts(items))
+        let seats = Set(accounts.compactMap { LAAWidgetUsageBuilder.ultraSeatNumber(forItemID: $0.id) })
+            .union(LAAUsageCardModel.additionalBenefitSeats(items))
+            .union((priorities["google"]?.accounts ?? []).compactMap { LAAWidgetUsageBuilder.ultraSeatNumber(forAccountID: $0) })
+        let visible = seats.isEmpty ? [1] : seats.sorted()
+        return LAAUsageProviderCard(provider: slot.provider, name: "Google AI Ultra", windows: [],
+                                    note: nil, now: evaluatedAt) {
+            if pendingProvider == "google" { ProgressView().controlSize(.small) }
+        } extra: {
+            ForEach(visible, id: \.self) { seat in
+                let key = seat == 1 ? "ultra" : "ultra\(seat)"
+                let account = accounts.first { LAAWidgetUsageBuilder.googleAccountID(for: $0.id) == key }
+                let group = LAAWidgetUsageBuilder.benefitsGroup(seat: seat)
+                let provider = LAAWidgetUsageBuilder.ultraProviderID(seat: seat)
+                VStack(alignment: .leading, spacing: LAASpace.s8) {
+                    Divider()
+                    accountChoice("google", key, "Ultra \(seat)", item: account)
+                    LAAUsageWindowGrid(windows: LAAUsageCardModel.windows(provider: provider, item: account, now: evaluatedAt), now: evaluatedAt)
+                    if let pi = LAAUsageCardModel.piGoogleSeat(seat: seat, item: account, items: items, now: evaluatedAt) {
+                        LAAPiGoogleNestedSection(display: pi, now: evaluatedAt)
+                    }
+                    let open = isBenefitsOpen(group)
+                    HStack {
+                        Text("Flow・音楽・ストレージ").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
+                        Spacer()
+                        chevron(open: open, id: group, name: "Ultra \(seat)", action: toggleBenefits)
+                    }
+                    if open {
+                        LAAUsageWindowGrid(windows: LAAUsageCardModel.benefits(items, now: evaluatedAt, group: group), now: evaluatedAt)
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("laa.usage.account.\(key)")
+            }
+        }
+    }
+
+    private func subscriptionCard(_ items: [LAAUsageItem]) -> some View {
+        LAAUsageProviderCard(provider: "codex", name: "ChatGPT", windows: [], note: nil, now: evaluatedAt) {
+            if pendingProvider == "openai" { ProgressView().controlSize(.small) }
+        } extra: {
+            ForEach(["pro", "plus"], id: \.self) { key in
+                let provider = key == "pro" ? "codex" : "codex-plus"
+                let item = LAAUsageCardModel.item(provider, in: items)
+                VStack(alignment: .leading, spacing: LAASpace.s8) {
+                    Divider()
+                    accountChoice("openai", key, key == "pro" ? "Pro" : "Plus", item: item)
+                    LAAUsageWindowGrid(windows: LAAUsageCardModel.windows(provider: provider, item: item, now: evaluatedAt), now: evaluatedAt)
+                }
+            }
+            Text("新規実行で利用可能なアカウントを優先します。").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
         }
     }
 
@@ -512,27 +561,6 @@ struct LAAUsageView: View {
     /// value, expiry and fetch time, then the account's Web Gemini 5h and 7d
     /// (2026-12-11); an unknown value names why (「規約同意待ち」…) and falls
     /// back to 「未取得」 only for a plain failed read; closed, the header.
-    @ViewBuilder private func benefitsCard(_ slot: LAAWidgetUsageBuilder.Slot, items: [LAAUsageItem]) -> some View {
-        benefitsCard(group: slot.provider, name: slot.name, items: items)
-        ForEach(LAAUsageCardModel.additionalBenefitSeats(items), id: \.self) { seat in
-            benefitsCard(group: LAAWidgetUsageBuilder.benefitsGroup(seat: seat),
-                         name: LAAWidgetUsageBuilder.benefitsDisplayName(seat: seat), items: items)
-        }
-    }
-
-    @ViewBuilder private func benefitsCard(group: String, name: String, items: [LAAUsageItem]) -> some View {
-        let id = "provider.\(group)"
-        let open = isBenefitsOpen(id)
-        let rows = LAAUsageCardModel.benefits(items, now: evaluatedAt, group: group)
-        let known = rows.filter(\.isKnown).count
-        let anyStale = rows.contains(where: \.isStale)
-        let summary = anyStale ? "\(known)/\(rows.count) · \(LAACopy.Usage.stale)" : "\(known)/\(rows.count)"
-        LAAUsageProviderCard(provider: group, name: name, windows: open ? rows : [],
-                             note: open ? nil : summary, noteIsStale: !open && anyStale, now: evaluatedAt) {
-            chevron(open: open, id: id, name: name, action: toggleBenefits)
-        }
-    }
-
     /// Magnific, Claude API and Refuseless: the amount, its meter, the
     /// expiry and, in the header, when it was fetched.
     @ViewBuilder private func amountCard(_ slot: LAAWidgetUsageBuilder.Slot, items: [LAAUsageItem]) -> some View {
