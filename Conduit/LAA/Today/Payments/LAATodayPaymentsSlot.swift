@@ -436,14 +436,9 @@ enum LAATodayPaymentsAccessibility {
         let locale = LAATodayMonthAccessibility.effectiveLocale(for: language)
         let isJapanese = locale.language.languageCode?.identifier == "ja"
         let dateText = monthDayLabel(year: year, month: month, day: day, language: language, timeZone: timeZone)
-        let todaySuffix: String
-        if isToday {
-            let todayWord = AppLocalization.string("Today", language: language)
-            todaySuffix = isJapanese ? "・\(todayWord)" : ", \(todayWord)"
-        } else {
-            todaySuffix = ""
-        }
-        let base = dateText + todaySuffix
+        let base = isToday
+            ? AppLocalization.string("\(dateText), Today", language: language)
+            : dateText
         if paymentNames.isEmpty {
             let none = AppLocalization.string("No payments", language: language)
             return isJapanese ? "\(base)、\(none)" : "\(base), \(none)"
