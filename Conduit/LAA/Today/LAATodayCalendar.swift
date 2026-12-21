@@ -110,6 +110,14 @@ enum LAATodayCalendarCopy {
         isJapanese(language) ? "設定からMacに接続してください" : "Connect to your Mac from Settings."
     }
 
+    static func connectAction(language: AppLanguage) -> String {
+        isJapanese(language) ? "Macに接続" : "Connect to Mac"
+    }
+
+    static func retryAction(language: AppLanguage) -> String {
+        isJapanese(language) ? "再試行" : "Retry"
+    }
+
     static func noEvents(language: AppLanguage = AppLanguage.current) -> String {
         isJapanese(language) ? "予定はありません" : "No Events"
     }
@@ -161,12 +169,17 @@ enum LAATodayCalendarCopy {
     private enum ErrorState {
         case unpaired
         case failure(Error)
+        #if DEBUG
+        case fixture(String)
+        #endif
     }
 
     @Published private(set) var events: [LAACalendarEvent] = []
     @Published private(set) var isLoading = false
-    @Published private(set) var errorMessage: String?
+    // Keep the cause, not a translation captured at fetch time.
     @Published private var lastErrorState: ErrorState?
+    var errorMessage: String? { displayErrorMessage() }
+    var canReportEmpty: Bool { loaded && !isLoading && lastErrorState == nil && skippedCount == 0 }
     @Published private(set) var loaded = false
     @Published private(set) var skippedCount = 0
     @Published private(set) var calendars: [LAAGoogleCalendar] = []
@@ -342,7 +355,7 @@ enum LAATodayCalendarCopy {
         let previewKey = Self.eventsRequestKey(range: previewRange, calendarIDs: selectedCalendarIDs)
         if !needCalendars,
            !selectedCalendarIDs.isEmpty,
-           errorMessage == nil,
+           lastErrorState == nil,
            !Self.shouldFetchEvents(
                requestKey: previewKey,
                lastRequestKey: lastEventsRequestKey,
@@ -355,7 +368,7 @@ enum LAATodayCalendarCopy {
            ) {
             return
         }
-        isLoading = true; errorMessage = nil; lastErrorState = nil
+        isLoading = true; lastErrorState = nil
         generation += 1; let current = generation
         defer { if current == generation { isLoading = false } }
         do {
@@ -412,7 +425,6 @@ enum LAATodayCalendarCopy {
         } catch {
             guard current == generation, !Task.isCancelled else { return }
             lastErrorState = .failure(error)
-            errorMessage = Self.message(for: error)
         }
     }
 
@@ -430,7 +442,6 @@ enum LAATodayCalendarCopy {
     func refresh(isPaired: Bool, now: Date = Date(), load: () async throws -> LAACalendarResponse) async {
         generation += 1
         let current = generation
-        errorMessage = nil
         lastErrorState = nil
         guard isPaired else {
             events = []; skippedCount = 0; loaded = false
@@ -438,7 +449,6 @@ enum LAATodayCalendarCopy {
             WidgetCenter.shared.reloadTimelines(ofKind: "LAANextEvent")
             isLoading = false
             lastErrorState = .unpaired
-            errorMessage = LAATodayCalendarCopy.connectMessage()
             return
         }
         isLoading = true
@@ -453,7 +463,6 @@ enum LAATodayCalendarCopy {
         } catch {
             guard current == generation, !Task.isCancelled else { return }
             lastErrorState = .failure(error)
-            errorMessage = Self.message(for: error)
         }
     }
 
@@ -463,8 +472,12 @@ enum LAATodayCalendarCopy {
             return LAATodayCalendarCopy.connectMessage(language: language)
         case .failure(let error):
             return Self.message(for: error, language: language)
+        #if DEBUG
+        case .fixture(let message):
+            return message
+        #endif
         case nil:
-            return errorMessage
+            return nil
         }
     }
 
@@ -478,7 +491,7 @@ enum LAATodayCalendarCopy {
         selectedCalendarIDs = Set(calendarsForTesting.map(\.id))
         events = eventsForTesting ?? []
         loaded = eventsForTesting != nil
-        errorMessage = errorForTesting
+        lastErrorState = errorForTesting.map(ErrorState.fixture)
     }
 
     /// Rich sample schedule for DEBUG-only visual capture (`-LAA_UI_TEST_TODAY_FIXTURE`).

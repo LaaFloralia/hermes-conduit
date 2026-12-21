@@ -1320,6 +1320,7 @@ struct LAATodayTimelineBlockView: View {
 struct LAATodayDayTimelineView: View {
     let day: Date
     let events: [LAACalendarEvent]
+    let canReportEmpty: Bool
     let calendars: [LAAGoogleCalendar]
     let selectedEventID: String?
     let onSelect: (LAACalendarEvent) -> Void
@@ -1391,22 +1392,17 @@ struct LAATodayDayTimelineView: View {
             focusHeaderSection(dayTimedEvents: dayTimedEvents, onSelect: onSelect)
             if !plan.allDay.isEmpty {
                 allDayStrip(plan.allDay, metrics: metrics)
+            } else if canReportEmpty && plan.timed.isEmpty {
+                // Keep the message visible when the grid scrolls to the current hour.
+                Text(verbatim: LAATodayCalendarCopy.noEvents(language: appLanguage.selection))
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .padding(.horizontal, LAASpace.s4)
+                    .padding(.vertical, LAASpace.s8)
             }
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if plan.allDay.isEmpty && plan.timed.isEmpty {
-                            HStack(spacing: LAASpace.s8) {
-                                Text(verbatim: LAATodayCalendarCopy.noEvents(language: appLanguage.selection))
-                                    .laaTextStyle(.secondary)
-                                    .foregroundStyle(LAAColor.secondaryText)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, LAASpace.s4)
-                            .padding(.vertical, LAASpace.s8)
-                        }
-                        timelineGrid(plan: plan, metrics: metrics, canvasWidth: canvasW)
-                    }
+                    timelineGrid(plan: plan, metrics: metrics, canvasWidth: canvasW)
                 }
                 .laaVerticalScrollOffsetChange { offset in
                     if baselineScrollOffset == nil {

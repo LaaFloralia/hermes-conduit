@@ -100,6 +100,23 @@ enum LAAPhoneCalendarSelection {
     }
 }
 
+/// The shared inline failure uses a verbatim English action outside Plan.
+struct LAATodayCalendarFailure: View {
+    let reason: String
+    let language: AppLanguage
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+            Text(verbatim: reason).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+            Spacer(minLength: 0)
+            Button(action: retry) { Text(verbatim: LAATodayCalendarCopy.retryAction(language: language)) }
+                .laaButton(.text).fixedSize()
+        }
+        .accessibilityIdentifier("laa.today.error")
+    }
+}
+
 struct LAATodayView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var scenePhase
@@ -470,13 +487,16 @@ struct LAATodayView: View {
             }
             if let message = calendar.displayErrorMessage(language: appLanguage.selection) {
                 VStack(alignment: .leading, spacing: LAASpace.s8) {
-                    LAAInlineFailure(reason: message) { Task { await refresh(forceCalendars: true, forceEvents: true) } }
-                        .accessibilityIdentifier("laa.today.error")
+                    LAATodayCalendarFailure(reason: message, language: appLanguage.selection) {
+                        Task { await refresh(forceCalendars: true, forceEvents: true) }
+                    }
                     if bridge.status != .paired {
                         Text(verbatim: LAATodayCalendarCopy.unpairedPromptDetail(language: appLanguage.selection))
                             .laaTextStyle(.secondary)
                             .foregroundStyle(LAAColor.secondaryText)
-                        Button { showPairing = true } label: { Text(verbatim: LAACopy.pairingTitle) }
+                        Button { showPairing = true } label: {
+                            Text(verbatim: LAATodayCalendarCopy.connectAction(language: appLanguage.selection))
+                        }
                             .laaButton(.secondary)
                     }
                 }
@@ -498,6 +518,7 @@ struct LAATodayView: View {
                     LAATodayDayTimelineView(
                         day: calendar.selectedDate,
                         events: calendar.events,
+                        canReportEmpty: calendar.canReportEmpty,
                         calendars: calendar.calendars,
                         selectedEventID: phoneSelection.event?.id,
                         onSelect: { phoneSelection.event = $0 }

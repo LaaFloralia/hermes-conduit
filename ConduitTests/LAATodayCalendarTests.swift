@@ -1288,6 +1288,10 @@ final class LAATodayCalendarTests: XCTestCase {
              LAATodayCalendarCopy.connectMessage(language: en), "Disconnected"),
             (LAATodayCalendarCopy.unpairedPromptDetail(language: ja), "設定からMacに接続してください",
              LAATodayCalendarCopy.unpairedPromptDetail(language: en), "Connect to your Mac from Settings."),
+            (LAATodayCalendarCopy.connectAction(language: ja), "Macに接続",
+             LAATodayCalendarCopy.connectAction(language: en), "Connect to Mac"),
+            (LAATodayCalendarCopy.retryAction(language: ja), "再試行",
+             LAATodayCalendarCopy.retryAction(language: en), "Retry"),
             (LAATodayCalendarCopy.noEvents(language: ja), "予定はありません",
              LAATodayCalendarCopy.noEvents(language: en), "No Events"),
             (LAATodayCalendarCopy.noEventSelected(language: ja), "予定を選んでください。",
@@ -1299,11 +1303,16 @@ final class LAATodayCalendarTests: XCTestCase {
             XCTAssertFalse(hasJapanese(actualEN), "Japanese leaked into EN copy: \(actualEN)")
         }
 
+        XCTAssertEqual(LAATodayDesktopView.emptyEventDetail(language: ja).title, "予定を選んでください。")
+        XCTAssertEqual(LAATodayDesktopView.emptyEventDetail(language: en).title, "Select an event.")
+
         // Dynamic displayErrorMessage(language:) follows language switches without re-fetching.
         let state = LAATodayCalendar()
+        XCTAssertFalse(state.canReportEmpty)
         await state.refresh(isPaired: false) { LAACalendarResponse(items: []) }
         XCTAssertEqual(state.displayErrorMessage(language: ja), "Macと未接続です")
         XCTAssertEqual(state.displayErrorMessage(language: en), "Disconnected")
+        XCTAssertFalse(state.canReportEmpty)
 
         let notConfigured = LAABridgeHTTPError(
             status: 503,
@@ -1318,7 +1327,16 @@ final class LAATodayCalendarTests: XCTestCase {
         XCTAssertEqual(state.displayErrorMessage(language: ja), "Googleカレンダーは未連携です")
         XCTAssertEqual(state.displayErrorMessage(language: en), "Google Calendar is not connected.")
 
-        // Explicit test error strings stay intact when no error state is recorded.
+        XCTAssertFalse(state.canReportEmpty)
+        await state.refresh(isPaired: true) { LAACalendarResponse(items: []) }
+        XCTAssertTrue(state.canReportEmpty)
+        XCTAssertNil(state.displayErrorMessage(language: ja))
+        XCTAssertNil(state.displayErrorMessage(language: en))
+        await state.refresh(isPaired: true) { throw notConfigured }
+        XCTAssertTrue(state.loaded)
+        XCTAssertFalse(state.canReportEmpty, "A stale empty cache cannot confirm an empty schedule after an error")
+
+        // Explicit test error strings stay intact.
         let manual = LAATodayCalendar(errorForTesting: "Custom test error")
         XCTAssertEqual(manual.displayErrorMessage(language: ja), "Custom test error")
         XCTAssertEqual(manual.displayErrorMessage(language: en), "Custom test error")
@@ -1415,15 +1433,21 @@ final class LAATodayCalendarTests: XCTestCase {
         let previous = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
         let scene = try XCTUnwrap(previous?.windowScene ?? scenes.first)
         let insets = previous?.safeAreaInsets ?? .zero
-        let glassTabs = LAATab.destinations.map { LAAGlassTab($0, title: $0.title, icon: $0.icon) }
         let outDir = ProcessInfo.processInfo.environment["LAA_SNAPSHOT_OUT_DIR"]
 
         for (langCode, localeID) in [("en", "en_US"), ("ja", "ja_JP")] {
-            AppLanguageStore.shared.select(.localization(langCode))
+            let language = AppLanguage.localization(langCode)
+            AppLanguageStore.shared.select(language)
+            XCTAssertEqual(AppLanguage.current, language)
+            XCTAssertEqual(errorCalendar.errorMessage, langCode == "ja" ? "Googleカレンダーは未連携です" : "Google Calendar is not connected.")
+            XCTAssertEqual(unpairedCalendar.errorMessage, langCode == "ja" ? "Macと未接続です" : "Disconnected")
+            XCTAssertTrue(emptyCalendar.canReportEmpty)
+            let glassTabs = LAATab.destinations.map { LAAGlassTab($0, title: $0.title, icon: $0.icon) }
             let views: [(String, Bool, LAABridgeSession.Status, AnyView)] = [
                 ("schedule-error", true, .paired, AnyView(LAATodayView(snapshot: errorCalendar, section: .schedule))),
                 ("schedule-unpaired", true, .unpaired, AnyView(LAATodayView(snapshot: unpairedCalendar, section: .schedule))),
                 ("schedule-empty", true, .paired, AnyView(LAATodayView(snapshot: emptyCalendar, section: .schedule))),
+                ("empty-detail", false, .paired, AnyView(LAATodayDesktopView.emptyEventDetail(language: language))),
                 ("calendar-detail", false, .paired, AnyView(LAACalendarDetail(event: sample, calendars: calendars, changed: {}))),
                 ("payments", true, .paired, AnyView(LAATodayView(snapshot: emptyCalendar, section: .payments, paymentsSnapshot: paymentsStore))),
                 ("goals", false, .paired, AnyView(LAATodayGoalsView(store: goalsStore, createID: 0, onCreateConsumed: {}, onConnect: {}))),
@@ -1455,7 +1479,7 @@ final class LAATodayCalendarTests: XCTestCase {
                 window.rootViewController = host
                 window.makeKeyAndVisible()
                 defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
-                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                try await Task.sleep(for: .milliseconds(300))
                 host.view.layoutIfNeeded()
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 3
