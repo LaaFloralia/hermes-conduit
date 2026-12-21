@@ -5,8 +5,9 @@ import SwiftUI
 /// Settings › Auto ME: the persisted Chat auto model/effort switch and a
 /// collapsed preview of the pure policy rules. The toggle writes the single
 /// `laa.chat.autoME.enabled` key; the examples are local policy fixtures, not
-/// chat history. Chat per-message auto-switch preflight is recommendation-only
-/// until it is wired to the Hermes runtime.
+/// chat history. When on, the composer shows a local suggestion for a normal
+/// 1:1 Chat draft; sending still uses the selected settings and the manual
+/// selection is never changed.
 struct LAAChatAutoMEView: View {
     @State private var store = LAAChatAutoMEStore.shared
     @State private var examplesExpanded = false
@@ -31,12 +32,12 @@ struct LAAChatAutoMEView: View {
                 .frame(minHeight: LAASpacing.minimumRowHeight)
                 .accessibilityIdentifier("settings.auto-me.enabled")
 
-                Text(verbatim: "依頼に合わせてモデルと推論の強さを選びます。手動の指定を優先します。")
+                Text(verbatim: LAAChatAutoMEPolicy.ComposerPreview.boundaryNote)
                     .laaTextStyle(.body)
                     .foregroundStyle(LAAColor.text)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text(verbatim: "現在は推奨の表示のみで、Chat の送信ごとの自動切替は Hermes ランタイム接続後に有効になります。")
+                Text(verbatim: LAAChatAutoMEPolicy.ComposerPreview.scopeNote)
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -53,11 +54,6 @@ struct LAAChatAutoMEView: View {
                 }
                 .tint(LAAColor.link)
                 .accessibilityIdentifier("settings.auto-me.examples")
-
-                Text(verbatim: LAAChatAutoMEPolicy.manualOverrideNote)
-                    .laaTextStyle(.secondary)
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, LAASpacing.horizontal)
             .padding(.vertical, LAASpace.s16)
@@ -143,13 +139,7 @@ struct LAAChatAutoMEView: View {
     }
 
     private func effortName(_ effort: String) -> String {
-        switch effort {
-        case "xhigh": return "XHigh"
-        case "high": return "High"
-        case "medium": return "Medium"
-        case "max": return "Max"
-        default: return effort
-        }
+        LAAChatAutoMEPolicy.ComposerPreview.effortName(effort)
     }
 }
 #endif

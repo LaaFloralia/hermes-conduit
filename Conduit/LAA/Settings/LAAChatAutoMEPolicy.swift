@@ -52,8 +52,9 @@ enum LAAChatAutoMEPolicy {
     /// Manual selection in the composer always wins over any auto recommendation.
     static let manualOverrideWins = true
 
-    /// Concise JP policy note shown beside the Settings preview table.
-    static let manualOverrideNote = "コンポーザーで手動選択したモデル・推論は常に自動推薦より優先されます（自動推薦は未選択時のみ適用）。"
+    /// Policy note for manual override semantics; the Settings screen shows
+    /// `ComposerPreview.scopeNote` as its only secondary note.
+    static let manualOverrideNote = "コンポーザーで手動選択したモデル・推論は常に送信に使われます。自動推薦は提案の表示のみで、選択や送信には適用されません。"
 
     enum TaskCategory: String, CaseIterable, Identifiable, Sendable {
         case design
@@ -313,6 +314,77 @@ enum LAAChatAutoMEPolicy {
     private static func isWordCharacter(_ character: Character?) -> Bool {
         guard let character else { return false }
         return character.isLetter || character.isNumber || character == "_"
+    }
+
+    /// Pure, bounded gate and copy for the opt-in composer preview. It only
+    /// suggests a model and effort; it never changes the manual selection,
+    /// the draft, or what is sent, and it performs no I/O, timers, logging or
+    /// telemetry.
+    enum ComposerPreview {
+        /// Input beyond this many characters is ignored so classification is
+        /// bounded even for very long drafts.
+        static let maxInputCharacters = 2000
+
+        /// Plain boundary copy shown once in Settings.
+        static let boundaryNote = "入力中の依頼からモデルと推論の強さを提案します。送信には選択中の設定を使います。"
+
+        /// Short secondary note shown once in Settings.
+        static let scopeNote = "グループ・音声・コマンド入力は対象外です。利用できないモデルが候補に含まれる場合があります。"
+
+        /// Prefix that marks the composer line as a suggestion, not a setting.
+        static let previewPrefix = "提案: "
+
+        /// Boundary sentence used in the composer's accessibility label.
+        static let accessibilityBoundary = "送信には選択中の設定を使います。"
+
+        struct Context: Equatable, Sendable {
+            let isEnabled: Bool
+            let isComposerEnabled: Bool
+            let isGroup: Bool
+            let isVoice: Bool
+            let isSessionCurrent: Bool
+        }
+
+        /// Returns the bounded, trimmed request text when the preview may run,
+        /// else nil. Skips disabled/unknown composer state, group, voice,
+        /// blank, command and stale session states.
+        static func candidateText(for text: String, context: Context) -> String? {
+            guard context.isEnabled, context.isComposerEnabled,
+                  !context.isGroup, !context.isVoice, context.isSessionCurrent else {
+                return nil
+            }
+            let bounded = String(text.prefix(maxInputCharacters))
+            let trimmed = bounded.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            guard !trimmed.hasPrefix("/") else { return nil }
+            return trimmed
+        }
+
+        /// Pure recommendation for the current composer text, or nil when the
+        /// preview must stay hidden.
+        static func recommendation(for text: String, context: Context) -> LAAChatAutoMEPolicy.Recommendation? {
+            guard let candidate = candidateText(for: text, context: context) else { return nil }
+            return LAAChatAutoMEPolicy.classify(candidate)
+        }
+
+        static func effortName(_ effort: String) -> String {
+            switch effort {
+            case "xhigh": return "XHigh"
+            case "high": return "High"
+            case "medium": return "Medium"
+            case "max": return "Max"
+            default: return effort
+            }
+        }
+
+        /// Concise suggestion line. It never says the model will be used.
+        static func previewText(modelName: String, effort: String) -> String {
+            "\(previewPrefix)\(modelName) · \(effortName(effort))"
+        }
+
+        static func accessibilityLabel(modelName: String, effort: String) -> String {
+            "モデルと推論の提案: \(modelName)、\(effortName(effort))。\(accessibilityBoundary)"
+        }
     }
 }
 #endif

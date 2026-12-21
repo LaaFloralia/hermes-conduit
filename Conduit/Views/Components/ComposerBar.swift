@@ -811,6 +811,16 @@ struct ComposerBar: View, Equatable {
                         stockTray(for: group)
                     }
                     composerField
+#if LAA_BUILD
+                    LAAChatAutoMEComposerPreview(
+                        text: text,
+                        isComposerEnabled: updates.inputs.isEnabled,
+                        isGroup: appState.laaActiveGroup != nil || updates.inputs.laaGroupDiscussionActive,
+                        isVoice: showsVoiceMessage || dictationHoldsSendSlot || dictation.isTranscribing
+                            || updates.inputs.isVoiceInUse || updates.inputs.isVoiceCallInProgress,
+                        isSessionCurrent: loadedDraftKey.map { $0 == updates.inputs.draftKeyOnScreen } ?? false
+                    )
+#endif
                     laaControlsRow
                 }
                 .onChange(of: activeStockGroup?.id) { _, _ in stockTrayExpanded = true }
