@@ -384,10 +384,9 @@ extension AppState {
             case .localLive:
                 return .localLive
             case .gptLive:
-                let client = laaBridgeGPTLiveClient(profile: profile)
-                if let status = try? await client.availability(billing: .api), status.isAvailable {
-                    return .gptLive
-                }
+                // Never silently route to paid OpenAI API billing (`billing: .api`).
+                // Subscription-first calls go through `laaStaffCallRoute` -> `.gptSubscription`.
+                continue
             case .qwenLive, .grokLive:
                 continue
             }
@@ -406,13 +405,20 @@ extension AppState {
         LiveCallTrace.shared.notePending("Engine read done (\(elapsedMs)ms, fresh=\(fresh))")
         // Only an explicit GPT phone selection can use this preflight. The
         // dashboard status is not a meter, and older Codex voice is not 1.2.
-        if fresh, config.mode == .gptLiveAPI, config.isEnabled(.gptLiveAPI),
-           config.gptLiveAPIModel == "gpt-live-1.2",
-           let staff = LAAStaff(profile: profile), staff.supportsCalls, staff != .monetUncensored,
-           let usage: LAAUsagePage = try? await LAABridgeSession().read("/v1/usage"),
-           LAAStaffGPTQuota.hasRoom(usage.items), !Task.isCancelled,
-           let status = try? await gptLiveClient.captured(profile: profile, billing: .subscription).availability(),
-           LAAStaffGPTQuota.supportsRequestedModel(status) {
+        // Never silently fall back to paid OpenAI API billing (`billing: .api`).
+        if config.mode == .gptLiveAPI {
+            if LAAStaff(profile: profile) == .monetUncensored {
+                return config.isEnabled(.localLive) ? .engine(.localLive) : nil
+            }
+            guard fresh, config.isEnabled(.gptLiveAPI),
+                  config.gptLiveAPIModel == "gpt-live-1.2",
+                  let staff = LAAStaff(profile: profile), staff.supportsCalls,
+                  let usage: LAAUsagePage = try? await LAABridgeSession().read("/v1/usage"),
+                  LAAStaffGPTQuota.hasRoom(usage.items), !Task.isCancelled,
+                  let status = try? await gptLiveClient.captured(profile: profile, billing: .subscription).availability(),
+                  LAAStaffGPTQuota.supportsRequestedModel(status) else {
+                return nil
+            }
             return .gptSubscription
         }
         guard !Task.isCancelled else { return nil }
@@ -433,11 +439,14 @@ enum LAAStaffGPTQuota {
               meter.source == "codexbar-usage-proxy", meter.availability == "available",
               meter.active != false, !meter.estimated, !meter.isExpired(now: now),
               !LAAUsageFreshness.isStale(meter, at: now),
-              meter.ordinaryWindow(minutes: 300) != nil, meter.weeklyWindow != nil else { return false }
+              meter.weeklyWindow != nil else { return false }
+        // ChatGPT Pro reports only the weekly window (no 300-minute window).
+        // Require a valid weekly window and positive remaining headroom on
+        // every ordinary window that is present.
         return meter.ordinaryWindows.allSatisfy { window in
-            guard let left = window.remainingPercent, left > 0, left <= 100,
+            guard let left = window.remainingPercent, left.isFinite, left > 0, left <= 100,
                   let reset = LAAUsageItem.date(window.resetsAt) else { return false }
-            return reset > now
+            return now < reset
         }
     }
 }

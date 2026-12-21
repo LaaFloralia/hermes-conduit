@@ -383,6 +383,57 @@ final class LAAEmployeeCallRecoveryTests: XCTestCase {
         XCTAssertTrue(plan.usesGPTSubscription)
         XCTAssertEqual(plan.route, .gptSubscription)
         XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", route: .gptSubscription, savedVoice: nil))
+
+        let now = try XCTUnwrap(LAAUsageItem.date("2026-12-21T04:15:00Z"))
+        let makeMeter: (
+            _ windows: [LAAUsageItem.Window],
+            _ availability: String,
+            _ stale: Bool,
+            _ estimated: Bool,
+            _ expired: Bool,
+            _ active: Bool?,
+            _ freshUntil: String?
+        ) -> LAAUsageItem = { windows, availability, stale, estimated, expired, active, freshUntil in
+            let detail = LAAUsageItem.Detail(
+                windows: windows, sourceKind: nil, freshUntil: freshUntil, credits: nil, components: nil,
+                currency: nil, creditUnit: nil, grantedAmount: nil, monthlyGrantedAmount: nil,
+                dailyRemaining: nil, dailyGrantedAmount: nil, fallbackAiCredits: nil, usd: nil,
+                monthlyRemainingPercent: nil, recordedCostUsd: nil, recordedRequestCount: nil,
+                lastRecordedAt: nil, models: nil, expiresOnUtc: nil, renewsAt: nil, sourceLag: nil,
+                periodTimezone: nil, totalBytes: nil, availableBytes: nil, status: nil,
+                warningFreeBytes: nil, criticalFreeBytes: nil, fableWeekly: nil, thirdPartyWindows: nil,
+                active3p: nil
+            )
+            return LAAUsageItem(
+                id: "provider.codex.quota", kind: "quota", label: "Codex", value: 79, unit: "percent",
+                source: "codexbar-usage-proxy", observedAt: "2026-12-21T04:14:00Z",
+                availability: availability, stale: stale, estimated: estimated, expired: expired,
+                nullReason: nil, detail: detail, group: "codex", groupName: "Codex", active: active
+            )
+        }
+        let weeklyOK = LAAUsageItem.Window(label: "Weekly", remainingPercent: 79, resetsAt: "2026-12-26T22:02:49Z", windowMinutes: 10_080)
+        let fiveHourOK = LAAUsageItem.Window(label: "Session", remainingPercent: 100, resetsAt: "2026-12-21T09:15:00Z", windowMinutes: 300)
+        let fiveHourEmpty = LAAUsageItem.Window(label: "Session", remainingPercent: 0, resetsAt: "2026-12-21T09:15:00Z", windowMinutes: 300)
+        let weeklyEmpty = LAAUsageItem.Window(label: "Weekly", remainingPercent: 0, resetsAt: "2026-12-26T22:02:49Z", windowMinutes: 10_080)
+        let weeklyPast = LAAUsageItem.Window(label: "Weekly", remainingPercent: 79, resetsAt: "2026-12-20T00:00:00Z", windowMinutes: 10_080)
+
+        // ChatGPT Pro reports only the weekly window (no 300-minute window).
+        XCTAssertTrue(LAAStaffGPTQuota.hasRoom([makeMeter([weeklyOK], "available", false, false, false, true, "2026-12-21T04:25:00Z")], at: now))
+        // Plus/standard with both windows remains allowed.
+        XCTAssertTrue(LAAStaffGPTQuota.hasRoom([makeMeter([fiveHourOK, weeklyOK], "available", false, false, false, true, "2026-12-21T04:25:00Z")], at: now))
+        // Exhausted 5h window or weekly window must be denied.
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([makeMeter([fiveHourEmpty, weeklyOK], "available", false, false, false, true, "2026-12-21T04:25:00Z")], at: now))
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([makeMeter([weeklyEmpty], "available", false, false, false, true, "2026-12-21T04:25:00Z")], at: now))
+        // Missing weekly window, empty windows, past reset, stale, expired, unavailable, estimated, inactive all denied.
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([makeMeter([fiveHourOK], "available", false, false, false, true, "2026-12-21T04:25:00Z")], at: now))
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([makeMeter([], "available", false, false, false, true, "2026-12-21T04:25:00Z")], at: now))
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([makeMeter([weeklyPast], "available", false, false, false, true, "2026-12-21T04:25:00Z")], at: now))
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([makeMeter([weeklyOK], "available", true, false, false, true, "2026-12-21T04:25:00Z")], at: now))
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([makeMeter([weeklyOK], "available", false, false, true, true, "2026-12-21T04:25:00Z")], at: now))
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([makeMeter([weeklyOK], "unavailable", false, false, false, true, "2026-12-21T04:25:00Z")], at: now))
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([makeMeter([weeklyOK], "available", false, true, false, true, "2026-12-21T04:25:00Z")], at: now))
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([makeMeter([weeklyOK], "available", false, false, false, false, "2026-12-21T04:25:00Z")], at: now))
+        XCTAssertFalse(LAAStaffGPTQuota.hasRoom([makeMeter([weeklyOK], "available", false, false, false, true, "2026-12-21T04:10:00Z")], at: now))
     }
 
     func testCoordinatorRetryWaitsForAvailabilityIgnoresOldEndedAndSkipsSecondConsent() async throws {

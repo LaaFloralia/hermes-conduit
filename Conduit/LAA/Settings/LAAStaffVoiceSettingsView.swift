@@ -98,7 +98,7 @@ struct LAAStaffVoiceSettingsView: View {
                 }
             }
             Text(verbatim: engineConfig.mode == .gptLiveAPI
-                 ? "ChatGPTの残量と1.2対応を確認できる場合はサブスク、それ以外は従量課金のAPIを使います。非公開固定チャンネルはLocal Liveのままです。"
+                 ? "ChatGPTサブスクの残量と1.2対応を確認して通話します。サブスクが利用できない時は従量課金のAPIへ自動切替しません。非公開固定チャンネルはLocal Liveのままです。"
                  : "Mac miniで認識・合成します。通話中の変更は次の通話から反映されます。")
                 .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
         }
