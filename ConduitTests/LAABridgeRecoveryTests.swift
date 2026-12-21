@@ -214,5 +214,12 @@ final class LAABridgeRecoveryTests: XCTestCase {
             behindSettingsCard: false, viewer: false, browser: false, drivePreview: true
         ))
     }
+
+    func testWorkColabInlineBadgeRelaxesFixedWidthAtAccessibilitySizes() {
+        XCTAssertTrue(LAAWorkColabInlineBadge.usesFixedHorizontalWidth(for: .large))
+        XCTAssertTrue(LAAWorkColabInlineBadge.usesFixedHorizontalWidth(for: .xxxLarge))
+        XCTAssertFalse(LAAWorkColabInlineBadge.usesFixedHorizontalWidth(for: .accessibility1))
+        XCTAssertFalse(LAAWorkColabInlineBadge.usesFixedHorizontalWidth(for: .accessibility5))
+    }
 }
 #endif

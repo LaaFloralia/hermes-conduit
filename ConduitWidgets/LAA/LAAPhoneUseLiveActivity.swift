@@ -4,6 +4,9 @@ import AppIntents
 import LAAKit
 import SwiftUI
 import WidgetKit
+#if LAA_WIDGET_TEST
+@testable import Conduit
+#endif
 
 /// An agent's request to operate the iPhone while it is in use, in the
 /// Dynamic Island and on the Lock Screen: who asks and why, with Allow and
@@ -66,26 +69,11 @@ struct LAAPhoneUseLiveActivity: Widget {
 }
 
 enum LAAPhoneUseView {
-    /// A question nobody answered goes stale at its answer time: it reads
-    /// as expired even before the Bridge's end push arrives.
-    static func effective(_ state: LAAPhoneUseAttributes.ContentState, isStale: Bool) -> LAAPhoneUseAttributes.ContentState {
-        guard isStale, state.usePhase == .ask else { return state }
-        return .init(phase: LAAPhoneUsePhase.expired.rawValue, since: nil, endedAt: nil)
-    }
-
     static func status(_ phase: LAAPhoneUsePhase) -> String {
         switch phase {
         case .ask: LAACopy.phoneUseAsk
         case .operating: LAACopy.phoneUseOperating
         default: LAACopy.phoneUseFinished(phase)
-        }
-    }
-
-    static func tint(_ phase: LAAPhoneUsePhase) -> Color {
-        switch phase {
-        case .ask: HermesTurnStyle.attention
-        case .operating: HermesTurnStyle.gold
-        default: .secondary
         }
     }
 

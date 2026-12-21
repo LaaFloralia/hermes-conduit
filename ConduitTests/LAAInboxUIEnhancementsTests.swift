@@ -192,6 +192,130 @@ final class LAAInboxUIEnhancementsTests: XCTestCase {
             XCTAssertNil(LAAPhoneUseService.operatingState(from: .init(phase: phase.rawValue), at: now))
         }
     }
+
+    func testSkyDiveDynamicIslandPhasesCopyAndSymbols() {
+        for phase in LAAPhoneUsePhase.allCases {
+            XCTAssertFalse(LAAPhoneUseView.status(phase).isEmpty, "status copy missing for \(phase)")
+            XCTAssertFalse(LAAPhoneUseView.symbol(phase).isEmpty, "symbol missing for \(phase)")
+        }
+        XCTAssertEqual(LAAPhoneUseView.symbol(.ask), "hand.raised.fill")
+        XCTAssertEqual(LAAPhoneUseView.symbol(.operating), "iphone.gen3.radiowaves.left.and.right")
+        XCTAssertEqual(LAAPhoneUseView.symbol(.denied), "xmark")
+        XCTAssertEqual(LAAPhoneUseView.symbol(.stopped), "xmark")
+        XCTAssertEqual(LAAPhoneUseView.symbol(.expired), "clock")
+        XCTAssertEqual(LAAPhoneUseView.symbol(.ended), "checkmark")
+    }
+
+    func testSkyDiveStepStateProgressAndStaleExpiry() {
+        // stepRatio bounds: missing, zero, negative, in-range, over-range.
+        XCTAssertEqual(LAASkyDiveStepState(phase: "operating").stepRatio, 0)
+        XCTAssertEqual(LAASkyDiveStepState(phase: "operating", stepIndex: 2, stepTotal: 0).stepRatio, 0)
+        XCTAssertEqual(LAASkyDiveStepState(phase: "operating", stepIndex: 2, stepTotal: -4).stepRatio, 0)
+        XCTAssertEqual(LAASkyDiveStepState(phase: "operating", stepIndex: 2, stepTotal: 4).stepRatio, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(LAASkyDiveStepState(phase: "operating", stepIndex: 9, stepTotal: 4).stepRatio, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(LAASkyDiveStepState(phase: "operating", stepIndex: -1, stepTotal: 4).stepRatio, 0.0, accuracy: 0.0001)
+
+        // formattedProgressLine: none, step only, verb only, both, empty verb.
+        XCTAssertNil(LAASkyDiveStepState(phase: "operating").formattedProgressLine)
+        XCTAssertEqual(
+            LAASkyDiveStepState(phase: "operating", stepIndex: 2, stepTotal: 4).formattedProgressLine,
+            "2/4"
+        )
+        XCTAssertEqual(
+            LAASkyDiveStepState(phase: "operating", actionVerb: "Cropping photo").formattedProgressLine,
+            "Cropping photo"
+        )
+        XCTAssertEqual(
+            LAASkyDiveStepState(phase: "operating", stepIndex: 2, stepTotal: 4, actionVerb: "Cropping photo").formattedProgressLine,
+            "2/4 · Cropping photo"
+        )
+        XCTAssertNil(LAASkyDiveStepState(phase: "operating", actionVerb: "").formattedProgressLine)
+
+        // effective: stale ask becomes expired; non-stale ask and operating stay untouched.
+        let ask = LAASkyDiveStepState(phase: "ask", stepIndex: 1, stepTotal: 3, actionVerb: "Opening")
+        let staleAsk = LAASkyDiveDynamicIslandContent.effective(ask, isStale: true)
+        XCTAssertEqual(staleAsk.usePhase, .expired)
+        XCTAssertNil(staleAsk.stepIndex)
+        XCTAssertNil(staleAsk.actionVerb)
+        XCTAssertEqual(LAASkyDiveDynamicIslandContent.effective(ask, isStale: false), ask)
+
+        let operating = LAASkyDiveStepState(
+            phase: "operating",
+            since: 1_766_200_000,
+            stepIndex: 2,
+            stepTotal: 4,
+            actionVerb: "Cropping photo",
+            activityLevel: 0.75
+        )
+        XCTAssertEqual(LAASkyDiveDynamicIslandContent.effective(operating, isStale: true), operating)
+    }
+
+    func testSkyDiveActivityThrottleCadenceAndUrgentBypass() {
+        var throttle = LAASkyDiveActivityThrottle()
+        let t0 = Date(timeIntervalSince1970: 1_766_200_000)
+        let step1 = LAASkyDiveStepState(phase: "operating", stepIndex: 1, stepTotal: 4, actionVerb: "Opening")
+        let step2 = LAASkyDiveStepState(phase: "operating", stepIndex: 2, stepTotal: 4, actionVerb: "Cropping photo")
+        let step3 = LAASkyDiveStepState(phase: "operating", stepIndex: 3, stepTotal: 4, actionVerb: "Saving")
+        let finished = LAASkyDiveStepState(phase: "ended")
+
+        // Immediate send on start.
+        XCTAssertEqual(throttle.offer(step1, for: "req-1", at: t0), .now)
+
+        // 2.0s throttle holds intermediate steps and reports the next slot.
+        XCTAssertEqual(throttle.offer(step2, for: "req-1", at: t0.addingTimeInterval(0.5)), .at(t0.addingTimeInterval(2.0)))
+        XCTAssertEqual(throttle.offer(step3, for: "req-1", at: t0.addingTimeInterval(1.0)), .at(t0.addingTimeInterval(2.0)))
+        XCTAssertEqual(throttle.due(for: "req-1", at: t0.addingTimeInterval(2.0)), step3)
+        XCTAssertNil(throttle.due(for: "req-1", at: t0.addingTimeInterval(2.1)))
+
+        // Urgent bypass on phase transition sends immediately.
+        XCTAssertEqual(throttle.offer(step2, for: "req-1", at: t0.addingTimeInterval(2.5)), .at(t0.addingTimeInterval(4.0)))
+        XCTAssertEqual(throttle.offer(finished, for: "req-1", at: t0.addingTimeInterval(2.6)), .now)
+
+        // Urgent bypass on a finished phase even when the phase string is unchanged.
+        XCTAssertEqual(throttle.offer(step1, for: "req-1", at: t0.addingTimeInterval(2.7)), .at(t0.addingTimeInterval(4.6)))
+        XCTAssertEqual(
+            throttle.offer(LAASkyDiveStepState(phase: "ended", endedAt: 1_766_200_003), for: "req-1", at: t0.addingTimeInterval(2.8)),
+            .now
+        )
+
+        // Overdue held step is dropped after interval + overdueAfter.
+        XCTAssertEqual(throttle.offer(step2, for: "req-1", at: t0.addingTimeInterval(2.9)), .at(t0.addingTimeInterval(4.8)))
+        XCTAssertNil(throttle.due(for: "req-1", at: t0.addingTimeInterval(2.8 + 2.0 + 4.0 + 0.1)))
+    }
+
+    func testSkyDiveDynamicTypeClampingBounds() {
+        let di = LAASkyDiveDynamicIslandContent.dynamicIslandMaxScale
+        let lock = LAASkyDiveDynamicIslandContent.lockScreenMaxScale
+        XCTAssertEqual(di, 1.15, accuracy: 0.0001)
+        XCTAssertEqual(lock, 1.35, accuracy: 0.0001)
+
+        let base: CGFloat = 12
+        // Below-base scaled values clamp up to base.
+        XCTAssertEqual(LAASkyDiveDynamicIslandContent.clampedFontSize(scaled: 8, base: base, maxScale: di), base)
+        // In-range scaled values pass through.
+        XCTAssertEqual(LAASkyDiveDynamicIslandContent.clampedFontSize(scaled: 13, base: base, maxScale: di), 13)
+        // Oversized scaled values clamp to base * maxScale.
+        XCTAssertEqual(
+            LAASkyDiveDynamicIslandContent.clampedFontSize(scaled: 40, base: base, maxScale: di),
+            base * di,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            LAASkyDiveDynamicIslandContent.clampedFontSize(scaled: 40, base: base, maxScale: lock),
+            base * lock,
+            accuracy: 0.0001
+        )
+        // Non-finite scaled values fall back to base.
+        XCTAssertEqual(LAASkyDiveDynamicIslandContent.clampedFontSize(scaled: .nan, base: base, maxScale: di), base)
+        XCTAssertEqual(LAASkyDiveDynamicIslandContent.clampedFontSize(scaled: .infinity, base: base, maxScale: di), base)
+        XCTAssertEqual(LAASkyDiveDynamicIslandContent.clampedFontSize(scaled: -.infinity, base: base, maxScale: di), base)
+        // Invalid base falls back to 12.
+        XCTAssertEqual(LAASkyDiveDynamicIslandContent.clampedFontSize(scaled: 20, base: 0, maxScale: di), 12)
+        XCTAssertEqual(LAASkyDiveDynamicIslandContent.clampedFontSize(scaled: 20, base: -4, maxScale: di), 12)
+        XCTAssertEqual(LAASkyDiveDynamicIslandContent.clampedFontSize(scaled: 20, base: .nan, maxScale: di), 12)
+        // maxScale below 1 never shrinks below base.
+        XCTAssertEqual(LAASkyDiveDynamicIslandContent.clampedFontSize(scaled: 20, base: base, maxScale: 0.5), base)
+    }
     #endif
 
     // MARK: - SwiftUI Visual Snapshot Export (440x956 Light & Dark)
