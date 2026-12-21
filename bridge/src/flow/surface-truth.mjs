@@ -49,8 +49,30 @@ export function stripQuotedReplyBlock(text) {
 // `laa-inc.com` / `www.laa-inc.com` require domain boundaries so non-HP subdomains
 // (`console.laa-inc.com`, `sub.www.laa-inc.com`), emails (`user@laa-inc.com`), and
 // trailing-extended domains (`laa-inc.com.jp`, `laa-inc.company`) never false-match.
-const HP_SITE_RE = /(?<![\w.@-])(?:www\.)?laa-inc\.com(?![\w-]|\.[\w-])|(?<![\w/.-])HP(?![\w/-]|\.\w)|HP本番|ホームページ|自社サイト|公式サイト|トップページ/iu;
-const HP_ROOT_INTENT_RE = /トップページ|トップ(?:画面|に|へ|の|本体)|ルート\s*\/|ホームページ|(?<![\w.@-])(?:www\.)?laa-inc\.com\/(?:\s|$|[)）」』`、。])|(?<![\w/-])HP本番|(?<![\w/-])HP(?:の|に|へ|を)?(?:ポストカード|3D|アート|ダークモード|更新|刷新|追加)/iu;
+// Reject katakana/ASCII/path compound words ending in トップ or ルート (e.g. デスクトップの月見出し,
+// デスクトップ画面, ラップトップ, カウンタートップ, ページトップ, ﾍﾞﾝﾁトップ, desktop-トップ,
+// サブルート /), while preserving standalone トップ*, middle-dot lists (HP・トップ画面),
+// and explicit HPトップ / HP/トップページ site-root references.
+const TOP_PREFIX_GUARD = '(?:(?<![\\p{Script=Katakana}\\u30FC\\uFF66-\\uFF9Fa-zA-Z0-9_/-])|(?<=(?<![\\w/.-])HP/?))';
+const ROUTE_PREFIX_GUARD = '(?<![\\p{Script=Katakana}\\u30FC\\uFF66-\\uFF9Fa-zA-Z0-9_/-])';
+const HP_SITE_RE = new RegExp([
+  '(?<![\\w.@-])(?:www\\.)?laa-inc\\.com(?![\\w-]|\\.[\\w-])',
+  '(?<![\\w/.-])HP(?![\\w/-]|\\.\\w)',
+  '(?<![\\w/.-])HP本番',
+  'ホームページ',
+  '自社サイト',
+  '公式サイト',
+  `${TOP_PREFIX_GUARD}トップページ`,
+].join('|'), 'iu');
+const HP_ROOT_INTENT_RE = new RegExp([
+  `${TOP_PREFIX_GUARD}トップページ`,
+  `${TOP_PREFIX_GUARD}トップ(?:画面|に|へ|の|本体)`,
+  `${ROUTE_PREFIX_GUARD}ルート\\s*\\/(?![a-zA-Z0-9_-])`,
+  'ホームページ',
+  '(?<![\\w.@-])(?:www\\.)?laa-inc\\.com\\/(?:\\s|$|[)）」』`、。])',
+  '(?<![\\w/-])HP本番',
+  '(?<![\\w/-])HP(?:の|に|へ|を)?(?:ポストカード|3D|アート|ダークモード|更新|刷新|追加)',
+].join('|'), 'iu');
 const EXPLICIT_SUBROUTE_RE = /(?:^|[\s(（「『`])(\/(?:design|about|work|works|projects|blog|news|contact|privacy|terms|pricing|journal|studio|preview|staging|lab)(?:\/[a-z0-9_-]+)*)(?=$|[\s)）」』`、。,.])/giu;
 const WEB_VISUAL_RE = /ポストカード|見本画像|実画像|3Dアート|3D(?:表示|表現|セクション|キャンバス)?|WebGL|Awwwards|awwards|ダークモード|ビジュアル|実画面|デザイン刷新|画像を?(?:更新|刷新|差し替え|追加)/iu;
 // `iOS` requires word/path/dot boundaries so substrings inside filenames (`ios-use-*.json`),
@@ -118,7 +140,7 @@ const LIVE_HP_DEPLOY_RE = new RegExp([
   'HP本番',
   '(?<![\\w.@-])(?:www\\.)?laa-inc\\.com(?![\\w-]|\\.[\\w-])',
   '本番(?:HP|サイト|トップ|環境)?(?:へ|に|の|を)\\s*.{0,10}?(?:反映|公開|デプロイ|差し替え|刷新|更新|リリース)',
-  '(?:(?<![\\w/.-])HP(?![\\w/-]|\\.\\w)|トップページ|ホームページ|自社サイト|公式サイト)(?:の|へ|に|を)\\s*.{0,16}?(?:本番)?(?:公開|デプロイ|反映|差し替え|刷新|更新)(?:して|する|を行う|まで完了|まで検証|まで完結)',
+  `(?:(?<![\\w/.-])HP(?![\\w/-]|\\.\\w)|${TOP_PREFIX_GUARD}トップページ|ホームページ|自社サイト|公式サイト)(?:の|へ|に|を)\\s*.{0,16}?(?:本番)?(?:公開|デプロイ|反映|差し替え|刷新|更新)(?:して|する|を行う|まで完了|まで検証|まで完結)`,
   '\\b(?:deploy|publish|ship|update|refresh|replace)\\s+(?:(?:the|live|production)\\s+)?(?:hp|homepage|top\\s*page|landing\\s*page|site|website|laa-inc\\.com)\\b',
   '\\b(?:deploy|publish)\\s+(?:to|on)\\s+(?:production|live)\\b',
 ].join('|'), 'iu');
@@ -207,7 +229,16 @@ const IOS_TESTFLIGHT_NON_DELIVERY_RE = new RegExp([
 // --- Evidence validation patterns ---
 
 const SUBPAGE_EVIDENCE_RE = /(?:^|[\s(（「『`/:])(\/(?:design|about|work|works|projects|blog|news|contact|studio|preview|staging|lab)(?:\/[a-z0-9_-]+)*)(?=$|[\s)）」』`、。,.])/giu;
-const ROOT_ROUTE_PROOF_RE = /(?:https?:\/\/(?:www\.)?laa-inc\.com\/(?:\s|$|[)）」』`、。,])|route\s*[:=]\s*['"`]?\/['"`]?(?:\s|$|[,;])|トップページ(?:本番|実画面|表示|上|に|で|を|確認)|本番トップ|ルート\s*\/|root\s*route\s*\/|homepage\s*\/|landing\s*page\s*\/)/iu;
+const ROOT_ROUTE_PROOF_RE = new RegExp([
+  'https?:\\/\\/(?:www\\.)?laa-inc\\.com\\/(?:\\s|$|[)）」』`、。,])',
+  'route\\s*[:=]\\s*[\'"`]?\\/[\'"`]?(?:\\s|$|[,;])',
+  `${TOP_PREFIX_GUARD}トップページ(?:本番|実画面|表示|上|に|で|を|確認)`,
+  '本番トップ',
+  `${ROUTE_PREFIX_GUARD}ルート\\s*\\/(?![a-zA-Z0-9_-])`,
+  'root\\s*route\\s*\\/',
+  'homepage\\s*\\/',
+  'landing\\s*page\\s*\\/',
+].join('|'), 'iu');
 
 // Evidence that indicates actual rendered/live-surface inspection rather than backend/code-only checks.
 const LIVE_RENDERED_VISUAL_PROOF_RE = /実画面|目視|スクリーンショット|screenshot|playwright|dom|canvas|webgl|img\s+src|image\s*(?:src|url|hash|sha|asset|render)|rendered|表示(?:を)?確認|描画(?:を)?確認|ピクセル|pixel|実画像|見本画像(?:を|の)?(?:差し替え|刷新|置換|更新)(?:確認|済み|反映)|新見本|viewport|390x|1440x|desktop.*mobile|pc.*iphone|封蝋を開け/iu;
@@ -313,8 +344,8 @@ const PACKAGE_MAC_DELIVERY_RE = new RegExp([
   '(?:配信|リリース|導入|配置|署名|公証|ビルド|\\b(?:deliver|release|ship|install|deploy|upload|build)\\b)[^\\n]{0,80}?(?:Mac(?:版|\\s*mini|\\s*Book|\\s*Catalyst)?|macOS|Developer\\s*ID|公証|notariz\\w*|laa-mac-place|mac-release\\.sh|verify_mac_release)',
 ].join('|'), 'iu');
 const PACKAGE_WEB_DELIVERY_RE = new RegExp([
-  '(?:(?<![\\w/.-])HP(?!\\w)|HP本番|ホームページ|トップページ|自社サイト|公式サイト|laa-inc\\.com|homepage|landing\\s*page|website)[^\\n]{0,80}?(?:更新|刷新|差し替え|公開|反映|デプロイ|リリース|\\b(?:deploy|publish|update|refresh|ship|release|replace)\\b)',
-  '(?:更新|刷新|差し替え|公開|反映|デプロイ|リリース|\\b(?:deploy|publish|update|refresh|ship|release|replace)\\b)[^\\n]{0,80}?(?:(?<![\\w/.-])HP(?!\\w)|HP本番|ホームページ|トップページ|自社サイト|公式サイト|laa-inc\\.com|homepage|landing\\s*page|website)',
+  `(?:(?<![\\w/.-])HP(?!\\w)|HP本番|ホームページ|${TOP_PREFIX_GUARD}トップページ|自社サイト|公式サイト|laa-inc\\.com|homepage|landing\\s*page|website)[^\\n]{0,80}?(?:更新|刷新|差し替え|公開|反映|デプロイ|リリース|\\b(?:deploy|publish|update|refresh|ship|release|replace)\\b)`,
+  `(?:更新|刷新|差し替え|公開|反映|デプロイ|リリース|\\b(?:deploy|publish|update|refresh|ship|release|replace)\\b)[^\\n]{0,80}?(?:(?<![\\w/.-])HP(?!\\w)|HP本番|ホームページ|${TOP_PREFIX_GUARD}トップページ|自社サイト|公式サイト|laa-inc\\.com|homepage|landing\\s*page|website)`,
 ].join('|'), 'iu');
 
 function packageScopeTexts(pkg) {

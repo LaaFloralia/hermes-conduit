@@ -2012,3 +2012,120 @@ test('Surface-Truth excludes iPhone Use / iphone-use / iphoneuse / laa-phone CLI
       .some((s) => s.surface === 'ios_testflight'),
   );
 });
+
+test('Surface-Truth rejects katakana/compound words ending in トップ or ルート while preserving genuine web root-route requests (req_478c6db105e2, req_5ec3662f53c8)', () => {
+  // Exact verbatim req_5ec3662f53c8 title, details, note, and saved TestFlight surfaceProof.
+  const req5ec = {
+    id: 'req_5ec3662f53c8',
+    title: 'Hortensia｜Todayの曜日・月見出し・超過件数の多言語化とMac Catalyst回帰検証',
+    details: 'TodayのiPhone月表示の固定Sun〜Satと+N、ヘッダー・年表示・デスクトップの月見出し、Paymentsの固定Mon〜Sunをアプリ言語に照らして点検し、未対応箇所を修正する。曜日の開始順を維持し、日英fixtureの表示・省略・読み上げと0/1/複数件を比較する。Mac Catalyst対象でLAAMacCatalystTests.testTodayMonthVoiceOverEventCountsFollowAppLanguageを実行し結果を記録する。iOS試験で代替しない。実行前にXcode Cloud無料枠を再確認し、枠不足時は承認済みのオフロード環境を使い、無承認の課金を行わない。',
+    note: '実物確認済（master dab004156・日英PNG8枚・実Mac Catalyst XCTest 3/3・TestFlight 2612211522 VALID・XCC 0分）。デスクトップ表記のsurface-truth誤判定修正待ち。',
+    surfaceProof: [
+      {
+        surface: 'ios_testflight',
+        observed: 'Hortensia iPhone版 TestFlight 0.1.15 build 2612211522 (commit dbb84909a864eb613d2f0329f5c00b354f2e328b containing dab004156bd75ea76643d79e4e678c5e57f28135, App Store Connect 0bc4a9d1-c033-43b6-973b-99c06c8d9737 VALID / APP_STORE_ELIGIBLE / IN_BETA_TESTING in LAA Internal)',
+        artifact: '/Users/laa/.local/state/laa-app-gate/hortensia/receipts/dbb84909a864eb613d2f0329f5c00b354f2e328b-ios.json',
+        device: 'iphone',
+        build: '2612211522',
+        verifiedBy: 'monet',
+      },
+    ],
+  };
+  const req5ecSurfaces = extractRequestedSurfaces([req5ec.title, req5ec.details]);
+  assert.ok(
+    !req5ecSurfaces.some((s) => s.surface === 'web_top_route'),
+    `req_5ec3662f53c8 must not trigger web_top_route: ${JSON.stringify(req5ecSurfaces)}`,
+  );
+  assert.ok(
+    req5ecSurfaces.some((s) => s.surface === 'ios_testflight'),
+    `req_5ec3662f53c8 must keep ios_testflight requirement: ${JSON.stringify(req5ecSurfaces)}`,
+  );
+  const req5ecEval = evaluateSurfaceTruth({
+    requirement: req5ec,
+    surfaceProof: req5ec.surfaceProof,
+  });
+  assert.equal(req5ecEval.ok, true, `req_5ec3662f53c8 must pass with saved TestFlight proof: ${JSON.stringify(req5ecEval)}`);
+  assert.deepEqual(req5ecEval.failures, []);
+  assert.deepEqual(req5ecEval.passed, [{ surface: 'ios_testflight', via: 'structured_proof' }]);
+
+  // Compound words ending in トップ / ルート and non-root path prefixes MUST NOT trigger web_top_route.
+  const negativeCases = [
+    'デスクトップの月見出しを多言語化する',
+    'デスクトップ画面のレイアウトを調整する',
+    'デスクトップに通知バナーを表示する',
+    'デスクトップへウィンドウを戻す',
+    'デスクトップ本体の設定を見直す',
+    'デスクトップページの表示を切り替える',
+    'ラップトップ',
+    'ラップトップのバッテリー表示を修正する',
+    'ラップトップ画面の余白を整える',
+    'カウンタートップの見た目を調整する',
+    'ｶｳﾝﾀｰトップの余白を確認する',
+    'ﾍﾞﾝﾁトップ画面を検証する',
+    'ノンストップに同期処理を実行する',
+    'ページトップへ戻るボタンを直す',
+    'desktop-トップの余白を修正する',
+    'desk_トップ画面を直す',
+    'サブルート / の応答を確認する',
+    'ルート /design のレイアウトを確認する',
+    'dev/HP本番の台帳を確認する',
+    'myHPトップの配色を確認する',
+    'dev/HPトップのレイアウトを直す',
+  ];
+  for (const text of negativeCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(
+      !surfaces.some((s) => s.surface === 'web_top_route'),
+      `unexpected web_top_route for compound/non-root case: ${text} -> ${JSON.stringify(surfaces)}`,
+    );
+  }
+  assert.ok(
+    extractRequestedSurfaces(['ルート /design のレイアウトを確認する'])
+      .some((s) => s.surface === 'web_explicit_route' && s.expectedRoute === '/design'),
+  );
+
+  // Genuine web root / top-page expressions MUST still require web_top_route.
+  const positiveCases = [
+    'トップページを更新して',
+    'トップ画面の余白を直す',
+    'トップに表示する文言を修正する',
+    'トップへ戻る導線を直す',
+    'トップの見出しを修正する',
+    'トップ本体を差し替える',
+    'HP・トップ画面を更新して',
+    'HP/トップページの見た目を直して',
+    'HPトップに3Dアートを追加する',
+    'HP本番のレイアウトを直す',
+    'HP本番トップの文言を更新する',
+    'ホームページを更新する',
+    'ルート / を確認する',
+    'ルート/の表示を実画面確認する',
+    'laa-inc.com/ を実画面確認する',
+    'https://www.laa-inc.com/ を確認する',
+    'デスクトップの月見出しを修正し、トップ画面の文言も更新する',
+  ];
+  for (const text of positiveCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(
+      surfaces.some((s) => s.surface === 'web_top_route'),
+      `expected web_top_route for web root case: ${text} -> ${JSON.stringify(surfaces)}`,
+    );
+    const ev = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['git commit abc123 pushed; unit tests passed'],
+    });
+    assert.equal(ev.ok, false, `expected ok=false for unverified web root case: ${text}`);
+    assert.ok(
+      ev.failures.some((f) => f.surface === 'web_top_route'),
+      `expected web_top_route failure for unverified web root case: ${text} -> ${JSON.stringify(ev)}`,
+    );
+  }
+
+  // Compound デスクトップページ表示確認 MUST NOT satisfy web_top_route proof either.
+  const fakeProofEval = evaluateSurfaceTruth({
+    originalTexts: ['トップページを更新して'],
+    evidenceTexts: ['デスクトップページ表示確認済み'],
+  });
+  assert.equal(fakeProofEval.ok, false, `fake compound proof must not satisfy web_top_route: ${JSON.stringify(fakeProofEval)}`);
+  assert.equal(fakeProofEval.failures[0]?.code, 'surface_truth_missing_proof');
+});
