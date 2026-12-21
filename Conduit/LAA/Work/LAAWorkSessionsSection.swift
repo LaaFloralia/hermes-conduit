@@ -1077,8 +1077,18 @@ enum LAAWorkSessionStyle {
         return name.replacingOccurrences(of: #"-\d{4}$"#, with: "", options: .regularExpression)
     }
 
+    /// A multi-model Orchestrator+Swarm preset label ("Standard: Helium + DS1214 (H)")
+    /// or its `preset:` wire id: never a single model name to rewrite.
+    static func isPresetWireOrLabel(_ raw: String) -> Bool {
+        let lower = raw.lowercased()
+        if lower.hasPrefix("preset:") { return true }
+        return raw.contains(":") && raw.contains("+") && !raw.contains("[") && !raw.hasPrefix("/") && !lower.hasPrefix("laa-")
+    }
+
     static func profileLabel(_ profile: LAAWorkSessionOptions.Profile, fast: Bool = false) -> String {
-        [displayModel(profile.label), effort(profile.effort)].compactMap { $0 }.joined(separator: " ") + (fast ? " · Fast" : "")
+        let base = (profile.preset == true || profile.model.lowercased().hasPrefix("preset:"))
+            ? profile.label : displayModel(profile.label)
+        return [base, effort(profile.effort)].compactMap { $0 }.joined(separator: " ") + (fast ? " · Fast" : "")
     }
 
     static func accountLabel(_ raw: String?) -> String? {
@@ -1119,6 +1129,7 @@ enum LAAWorkSessionStyle {
 
     static func displayModel(_ raw: String) -> String {
         let lower = raw.lowercased()
+        if Self.isPresetWireOrLabel(raw) { return shortLabel(raw) }
         if lower.contains("deepseek") {
             let name = (lower.contains("abliterated") || lower.contains("uncensored"))
                 ? "DeepSeek V4.1 Flash Abliterated" : "DeepSeek V4.1 Flash"
@@ -1183,8 +1194,11 @@ enum LAAWorkSessionStyle {
     static func appliedModel(_ session: LAAWorkSession, options: LAAWorkSessionOptions?) -> String? {
         guard let observed = session.observed, let model = observed.model, !model.isEmpty,
               let effort = effort(observed.effort), !effort.isEmpty else { return nil }
-        let label = options?.profiles.first { $0.provider == observed.provider && $0.model == model }?.label
-        return "\(displayModel(label ?? model)) · \(effort)"
+        let matched = options?.profiles.first { $0.provider == observed.provider && $0.model == model }
+        if let matched, matched.preset == true || model.lowercased().hasPrefix("preset:") {
+            return "\(matched.label) · \(effort)"
+        }
+        return "\(displayModel(matched?.label ?? model)) · \(effort)"
     }
 
     /// The efforts the owner can move a running session to: what Paseo lists
@@ -1218,9 +1232,12 @@ enum LAAWorkSessionStyle {
     /// label when it lists the model, else a name read from the wire id.
     static func modelName(_ model: String?, provider: String?, options: LAAWorkSessionOptions?) -> String? {
         guard let model, !model.isEmpty else { return nil }
-        let label = options?.profiles.first { $0.provider == provider && $0.model == model }?.label
-            ?? options?.profiles.first { $0.model == model }?.label
-        let name = displayModel(label ?? model)
+        let matched = options?.profiles.first { $0.provider == provider && $0.model == model }
+            ?? options?.profiles.first { $0.model == model }
+        if let matched, matched.preset == true || model.lowercased().hasPrefix("preset:") {
+            return matched.label
+        }
+        let name = displayModel(matched?.label ?? model)
         return name == "AI" ? nil : name
     }
 
@@ -1281,7 +1298,11 @@ enum LAAWorkSessionStyle {
         guard let options, let provider = session.observed?.provider ?? session.requested?.provider else { return [] }
         var seen = Set<String>()
         return options.profiles.filter { $0.provider == provider && seen.insert($0.model).inserted }
-            .map { ModelChoice(model: $0.model, label: displayModel(shortLabel($0.label))) }
+            .map { profile in
+                let isPreset = profile.preset == true || profile.model.lowercased().hasPrefix("preset:")
+                return ModelChoice(model: profile.model,
+                                   label: isPreset ? profile.label : displayModel(shortLabel(profile.label)))
+            }
     }
 
     /// The list mark's colour, so the detail heading names a phase in the

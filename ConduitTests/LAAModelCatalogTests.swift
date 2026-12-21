@@ -15,7 +15,8 @@ final class LAAModelCatalogTests: XCTestCase {
         available: Bool? = nil,
         manual: Bool? = nil,
         nonConfidential: Bool? = nil,
-        uncensored: Bool? = nil
+        uncensored: Bool? = nil,
+        preset: Bool? = nil
     ) -> LAAWorkSessionOptions.Profile {
         .init(
             id: id,
@@ -27,7 +28,8 @@ final class LAAModelCatalogTests: XCTestCase {
             available: available,
             manual: manual,
             nonConfidential: nonConfidential,
-            uncensored: uncensored
+            uncensored: uncensored,
+            preset: preset
         )
     }
 
@@ -194,6 +196,113 @@ final class LAAModelCatalogTests: XCTestCase {
         let json = #"{"id":"ses_0123456789abcdef","confidential":true}"#.data(using: .utf8)!
         let decoded = try JSONDecoder().decode(LAAWorkSession.self, from: json)
         XCTAssertEqual(decoded.confidential, true)
+    }
+
+    func testWorkSessionProfileDecodesPresetFlagAndDefaultsNil() throws {
+        let withPreset = Data(#"{"id":"preset-helium-ds1214","label":"Standard: Helium + DS1214 (H)","provider":"antigravity","model":"preset:helium-ds1214","effort":"high","fast":false,"preset":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(LAAWorkSessionOptions.Profile.self, from: withPreset)
+        XCTAssertEqual(decoded.preset, true)
+        XCTAssertEqual(decoded.model, "preset:helium-ds1214")
+        let withoutPreset = Data(#"{"id":"neon-high","label":"Gemini 4 Neon","provider":"antigravity","model":"gemini-4-neon","effort":"high","fast":false}"#.utf8)
+        let plain = try JSONDecoder().decode(LAAWorkSessionOptions.Profile.self, from: withoutPreset)
+        XCTAssertNil(plain.preset)
+    }
+
+    func testWorkModelSelectionPreservesOrchestratorSwarmPresetLabelsVerbatim() throws {
+        let legacyAntigravity = [
+            "Standard: Helium + DS1214 (H)",
+            "Design & Astra: Helium + Astra + DS1214",
+            "Pro: Neon + DS1214 (H)",
+            "Flagship: Neon + Astra + DS1214",
+            "Apex: Carbon + Astra + DS1214",
+        ]
+        let newAntigravity = [
+            "Standard: Helium + V4.1 Flash (H)",
+            "Design & Astra: Helium + Astra + V4.1 Flash",
+            "Pro: Neon + V4.1 Flash (H)",
+            "Flagship: Neon + Astra + V4.1 Flash",
+            "Apex: Carbon + Astra + V4.1 Flash",
+        ]
+        let legacyUncensored = [
+            "Uncensored Pro: Abliterated + DS1214 & Astra",
+            "Uncensored Pro Fast: Abliterated Fast + DS1214 & Astra",
+            "Uncensored Light: Abliterated + DS1214",
+            "Uncensored Light Fast: Abliterated Fast + DS1214",
+        ]
+        let newUncensored = [
+            "Uncensored Pro: Abliterated + V4.1 Flash & Astra",
+            "Uncensored Pro Fast: Abliterated Fast + V4.1 Flash & Astra",
+            "Uncensored Light: Abliterated + V4.1 Flash",
+            "Uncensored Light Fast: Abliterated Fast + V4.1 Flash",
+        ]
+        let groups: [(labels: [String], provider: String, prefix: String)] = [
+            (legacyAntigravity, "antigravity", "helium-ds1214"),
+            (newAntigravity, "antigravity", "helium-v41"),
+            (legacyUncensored, "pi-refuseless", "uncensored-ds1214"),
+            (newUncensored, "pi-refuseless", "uncensored-v41"),
+        ]
+        for group in groups {
+            let profiles = group.labels.enumerated().map { index, label in
+                profile("\(group.prefix)-\(index)", group.provider, "preset:\(group.prefix)-\(index)", label, "high", preset: true)
+            }
+            let opts = LAAWorkSessionOptions(profiles: profiles, defaultProfile: nil, defaultMode: "bypass")
+            let listed = LAAWorkModelSelection.models(opts)
+            XCTAssertEqual(listed.map(\.label), group.labels, "preset labels must stay verbatim and never collapse")
+            XCTAssertEqual(Set(listed.map(\.label)).count, group.labels.count)
+            XCTAssertEqual(listed.map(\.model), profiles.map(\.model))
+        }
+    }
+
+    func testDisplayModelPreservesMultiModelPresetLabelsAndNormalizesSingleModels() {
+        let labels = [
+            "Standard: Helium + DS1214 (H)",
+            "Design & Astra: Helium + Astra + DS1214",
+            "Pro: Neon + DS1214 (H)",
+            "Flagship: Neon + Astra + DS1214",
+            "Apex: Carbon + Astra + DS1214",
+            "Uncensored Pro: Abliterated + DS1214 & Astra",
+            "Uncensored Pro Fast: Abliterated Fast + DS1214 & Astra",
+            "Uncensored Light: Abliterated + DS1214",
+            "Uncensored Light Fast: Abliterated Fast + DS1214",
+            "Standard: Helium + V4.1 Flash (H)",
+            "Uncensored Pro: Abliterated + V4.1 Flash & Astra",
+        ]
+        for label in labels {
+            XCTAssertEqual(LAAWorkSessionStyle.displayModel(label), label)
+            XCTAssertTrue(LAAWorkSessionStyle.isPresetWireOrLabel(label))
+        }
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("preset:helium-ds1214"), "preset:helium-ds1214")
+        XCTAssertTrue(LAAWorkSessionStyle.isPresetWireOrLabel("preset:helium-ds1214"))
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("DS1214 — DeepSeek V4.1 Flash 1214 (DeepInfra Direct ZDR)"), "DeepSeek V4.1 Flash")
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("DS1214 Abliterated Fast — DeepSeek V4.1 Flash Abliterated Fast"), "DeepSeek V4.1 Flash Abliterated Fast")
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("[\"opencode-go\",\"deepseek-v4.1-flash\"]"), "DeepSeek V4.1 Flash")
+        XCTAssertFalse(LAAWorkSessionStyle.isPresetWireOrLabel("DS1214 — DeepSeek V4.1 Flash 1214 (DeepInfra Direct ZDR)"))
+        XCTAssertFalse(LAAWorkSessionStyle.isPresetWireOrLabel("[\"opencode-go\",\"deepseek-v4.1-flash\"]"))
+        XCTAssertFalse(LAAWorkSessionStyle.isPresetWireOrLabel("laa-foo: a+b"))
+        XCTAssertFalse(LAAWorkSessionStyle.isPresetWireOrLabel("/path: a+b"))
+        XCTAssertFalse(LAAWorkSessionStyle.isPresetWireOrLabel("foo: [a+b]"))
+    }
+
+    func testWorkSessionStylePreservesPresetLabelsAcrossProfileNameAppliedAndChoices() throws {
+        let presetLabel = "Standard: Helium + DS1214 (H)"
+        let preset = profile("preset-helium-ds1214", "antigravity", "preset:helium-ds1214", presetLabel, "high", preset: true)
+        let legacyBridgePreset = profile("preset-helium-ds1214", "antigravity", "preset:helium-ds1214", presetLabel, "high")
+        let neon = profile("neon-high", "antigravity", "gemini-4-neon", "Gemini 4 Neon", "high")
+        let options = LAAWorkSessionOptions(profiles: [preset, neon], defaultProfile: nil, defaultMode: "bypass")
+        let legacyOptions = LAAWorkSessionOptions(profiles: [legacyBridgePreset, neon], defaultProfile: nil, defaultMode: "bypass")
+
+        XCTAssertEqual(LAAWorkSessionStyle.profileLabel(preset), "\(presetLabel) High")
+        XCTAssertEqual(LAAWorkSessionStyle.profileLabel(preset, fast: true), "\(presetLabel) High · Fast")
+        XCTAssertEqual(LAAWorkSessionStyle.profileLabel(legacyBridgePreset), "\(presetLabel) High")
+        XCTAssertEqual(LAAWorkSessionStyle.modelName("preset:helium-ds1214", provider: "antigravity", options: options), presetLabel)
+        XCTAssertEqual(LAAWorkSessionStyle.modelName("preset:helium-ds1214", provider: "antigravity", options: legacyOptions), presetLabel)
+
+        let sessionData = Data(#"{"id":"s","name":"n","requestId":"s","workspaceId":"w","profile":"preset-helium-ds1214","observed":{"provider":"antigravity","model":"preset:helium-ds1214","effort":"high"},"phase":"running","createdAt":"2026-11-06T00:00:00Z","updatedAt":"2026-11-06T00:00:00Z","events":{"lastSeq":1,"oldestSeq":1,"cursor":"c"}}"#.utf8)
+        let session = try JSONDecoder().decode(LAAWorkSession.self, from: sessionData)
+        XCTAssertEqual(LAAWorkSessionStyle.appliedModel(session, options: options), "\(presetLabel) · High")
+        XCTAssertEqual(LAAWorkSessionStyle.appliedModel(session, options: legacyOptions), "\(presetLabel) · High")
+        XCTAssertEqual(LAAWorkSessionStyle.modelChoices(session, options: options).map(\.label), [presetLabel, "Gemini 4 Neon"])
+        XCTAssertEqual(LAAWorkSessionStyle.modelChoices(session, options: legacyOptions).map(\.label), [presetLabel, "Gemini 4 Neon"])
     }
 
     func testStaffModelSettingFiltersDedupesAndReportsExcludedFromCommon() throws {
