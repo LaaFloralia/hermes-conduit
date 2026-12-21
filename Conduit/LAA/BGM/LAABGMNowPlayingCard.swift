@@ -466,11 +466,11 @@ struct LAABGMNowPlayingCard: View {
 
     private var statusLabel: String {
         switch player.state {
-        case .playing: "Playing now"
-        case .pausedForVoice: "Paused"
-        case .loading: "Syncing"
-        case .idle: "Idle"
-        case .failed: "Unavailable"
+        case .playing: AppLocalization.string("Active")
+        case .pausedForVoice: AppLocalization.string("Paused")
+        case .loading: AppLocalization.string("Syncing")
+        case .idle: AppLocalization.string("Ready")
+        case .failed: AppLocalization.string("Unavailable")
         }
     }
 

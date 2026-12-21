@@ -24,14 +24,14 @@ enum LAAMotionTabKind: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    /// Short 1-word English display / VoiceOver label (never mixes JP + EN).
+    /// Localized tab label delegated to `LAATab.title`.
     var label: String {
         switch self {
-        case .chat: "Chat"
-        case .work: "Work"
-        case .today: "Today"
-        case .console: "Console"
-        case .usage: "Usage"
+        case .chat: LAATab.chats.title
+        case .work: LAATab.work.title
+        case .today: LAATab.today.title
+        case .console: LAATab.studio.title
+        case .usage: LAATab.usage.title
         }
     }
 
