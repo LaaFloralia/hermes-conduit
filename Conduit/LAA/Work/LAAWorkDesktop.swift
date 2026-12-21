@@ -80,7 +80,7 @@ enum LAAWorkDesktopList {
                 while let parent = current.parentId, seen.insert(parent).inserted, let found = byID[parent] {
                     current = found
                 }
-                if let rawID = current.projectId ?? row.projectId, projectsByID[rawID] != nil {
+                if let rawID = current.projectId, projectsByID[rawID] != nil {
                     groupProjectIDBySessionID[row.id] = rawID
                 }
             }
@@ -1042,15 +1042,14 @@ struct LAAWorkDesktopSessionsView: View {
         do {
             let result: LAAConditionalSessionPageResult<LAAWorkSession> = try await LAAWorkPaging.singlePageConditional(
                 bridge, "/v1/sessions",
-                query: [URLQueryItem(name: "archived", value: "only"),
-                        URLQueryItem(name: "limit", value: String(LAAWorkRecentArchive.recentLimit))],
+                query: LAAWorkRecentArchive.recentQuery,
                 ifNoneMatch: tag
             )
             guard !Task.isCancelled else { return }
             switch result {
             case .unchanged(let newTag):
                 if let newTag { LAAWorkSessionCache.saveETag(newTag, store: drafts, device: bridge.deviceID, target: target) }
-            case .updated(let loaded, _, let newTag, let total, let archivedTotal, _):
+            case .updated(let loaded, _, let newTag, _, _, _):
                 let bounded = LAAWorkRecentArchive.bounded(loaded)
                 if bounded != recentArchived { recentArchived = bounded }
                 #if targetEnvironment(macCatalyst)
@@ -1058,10 +1057,6 @@ struct LAAWorkDesktopSessionsView: View {
                 #endif
                 LAAWorkSessionCache.save(bounded, store: drafts, device: bridge.deviceID, target: target)
                 LAAWorkSessionCache.saveETag(newTag, store: drafts, device: bridge.deviceID, target: target)
-                if let count = total ?? archivedTotal {
-                    if archivedTotalCount != count { archivedTotalCount = count }
-                    LAAWorkSessionCache.save(count, store: drafts, device: bridge.deviceID, target: LAAWorkRecentArchive.countCacheTarget)
-                }
             }
         } catch {
             // Keep cached recent archived rows intact on transient errors.

@@ -870,8 +870,14 @@ export function createSessionService({
           ? { ...dirObs, effort: previous.observed.effort }
           : dirObs;
         const mergedRuntimeVerified = Boolean(state.modelCheck.runtimeVerified || keepVerified);
+        // A missing directory entry must not turn an archived child into a root.
+        // Prefer the stable Bridge ID, including after parent model switches.
+        const parentAgentId = a.labels?.['paseo.parent-agent-id'];
+        const parentId = ids.get(parentAgentId) ?? previous?.parentId
+          ?? ((a.archivedAt || previous?.archivedAt) && typeof parentAgentId === 'string' && parentAgentId
+            ? (known.get(parentAgentId)?.id ?? daemonSessionID(parentAgentId)) : null);
         return { id: ids.get(a.id), requestId: `paseo-${a.id}`, source: previous ? (previous.source ?? 'bridge') : 'paseo',
-          parentId: ids.get(a.labels?.['paseo.parent-agent-id']) ?? previous?.parentId ?? null,
+          parentId,
           routine: routines.get(a.id) ?? null,
           projectId: previous?.projectId ?? (projectIds.has(a.labels?.['laa.bridge.project-id']) ? a.labels['laa.bridge.project-id'] : fallbackId), workspaceId, cwd: a.cwd,
           name: paseoTitle || a.title || '名称未設定', nameSource: 'agent', profile: previous?.profile ?? a.provider,

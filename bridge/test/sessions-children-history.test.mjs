@@ -226,6 +226,14 @@ test('listSessions includeArchivedChildren retains archived descendants of activ
   assert.equal(rootOnly.status, 200);
   assert.deepEqual(rootOnly.body.data.items.map((item) => item.name), ['Gazania｜親']);
 
+  // The flat recent preview needs the latest archived roots, not the latest
+  // rows with children discarded after pagination.
+  const preview = await bridge.request('/v1/sessions?archived=only&parentId=root&limit=1', { token });
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.body.data.items.map((item) => item.name), ['保管済みの親']);
+  assert.equal(preview.body.data.total, 1);
+  assert.equal(preview.body.data.nextCursor, null);
+
   const archivedOnly = await bridge.request('/v1/sessions?archived=only&includeArchivedChildren=true', { token });
   assert.equal(archivedOnly.status, 200);
   assert.equal(archivedOnly.body.data.items.every((item) => item.archivedAt !== null), true);

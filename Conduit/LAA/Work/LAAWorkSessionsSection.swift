@@ -609,23 +609,18 @@ struct LAAWorkSessionsSection: View {
         do {
             let result: LAAConditionalSessionPageResult<LAAWorkSession> = try await LAAWorkPaging.singlePageConditional(
                 bridge, "/v1/sessions",
-                query: [URLQueryItem(name: "archived", value: "only"),
-                        URLQueryItem(name: "limit", value: String(LAAWorkRecentArchive.recentLimit))],
+                query: LAAWorkRecentArchive.recentQuery,
                 ifNoneMatch: tag
             )
             guard !Task.isCancelled else { return }
             switch result {
             case .unchanged(let newTag):
                 if let newTag { LAAWorkSessionCache.saveETag(newTag, store: drafts, device: bridge.deviceID, target: target) }
-            case .updated(let loaded, _, let newTag, let total, let archivedTotal, _):
+            case .updated(let loaded, _, let newTag, _, _, _):
                 let bounded = LAAWorkRecentArchive.bounded(loaded)
                 if bounded != recentArchived { recentArchived = bounded }
                 LAAWorkSessionCache.save(bounded, store: drafts, device: bridge.deviceID, target: target)
                 LAAWorkSessionCache.saveETag(newTag, store: drafts, device: bridge.deviceID, target: target)
-                if let count = total ?? archivedTotal {
-                    if archivedTotalCount != count { archivedTotalCount = count }
-                    LAAWorkSessionCache.save(count, store: drafts, device: bridge.deviceID, target: LAAWorkRecentArchive.countCacheTarget)
-                }
             }
         } catch {
             // Keep any cached recent archived rows intact on transient errors.
@@ -813,7 +808,8 @@ struct LAAWorkSessionsSection: View {
                     while let parent = current.parentId, seen.insert(parent).inserted, let found = matchByID[parent] {
                         current = found
                     }
-                    let resolvedProjectID = current.projectId ?? row.projectId
+                    // Never split a child from an unassigned parent across project sections.
+                    let resolvedProjectID = current.projectId
                     if let pid = resolvedProjectID, activeProjectIDs.contains(pid) {
                         rowsByProjectID[pid, default: []].append(row)
                     } else {
@@ -992,32 +988,22 @@ enum LAAWorkSessionOrder {
         !row.isArchived && (row.needsDecision || ["running", "created", "awaiting_decision"].contains(row.phase))
     }
 
-    /// Keeps rows matching `archived`, plus — in the active view — archived
-    /// descendants whose unbroken ancestor chain reaches an active session in
-    /// `sessions`. Archived roots, orphans, and cycles are excluded so archived
-    /// children never leak as top-level rows.
+    /// An archived row needs an unbroken path to an active session (active
+    /// list) or an archived root (archive page). Never promote a partial tree.
     static func retainForList(_ sessions: [LAAWorkSession], archived: Bool) -> [LAAWorkSession] {
-        if archived { return sessions.filter(\.isArchived) }
         let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var memo: [String: Bool] = [:]
         memo.reserveCapacity(sessions.count)
-        func hasActiveAncestor(_ row: LAAWorkSession) -> Bool {
+        func belongs(_ row: LAAWorkSession) -> Bool {
+            guard row.isArchived else { return !archived }
+            guard let parentID = row.parentId else { return archived }
             if let cached = memo[row.id] { return cached }
-            if !row.isArchived {
-                memo[row.id] = true
-                return true
-            }
-            memo[row.id] = false
-            let ok: Bool
-            if let parentID = row.parentId, let parent = byID[parentID] {
-                ok = hasActiveAncestor(parent)
-            } else {
-                ok = false
-            }
-            memo[row.id] = ok
-            return ok
+            memo[row.id] = false // Break cycles before following the parent.
+            let keep = byID[parentID].map(belongs) ?? false
+            memo[row.id] = keep
+            return keep
         }
-        return sessions.filter { hasActiveAncestor($0) }
+        return sessions.filter { belongs($0) }
     }
 
     static func projectID(_ row: LAAWorkSession, in rows: [LAAWorkSession]) -> String? {
@@ -1503,8 +1489,16 @@ enum LAAWorkRecentArchive {
     static let cacheTarget = "archived:recent10"
     static let countCacheTarget = "archived:total"
 
+    // This flat preview has no hierarchy. Filter before pagination and also
+    // on cache restore. Its root-only total is not the full archive count.
+    static let recentQuery = [
+        URLQueryItem(name: "archived", value: "only"),
+        URLQueryItem(name: "parentId", value: "root"),
+        URLQueryItem(name: "limit", value: String(recentLimit)),
+    ]
+
     static func bounded(_ rows: [LAAWorkSession]) -> [LAAWorkSession] {
-        Array(rows.filter(\.isArchived).prefix(recentLimit))
+        Array(rows.filter { $0.isArchived && $0.parentId == nil }.prefix(recentLimit))
     }
 
     static func resolvedTotal(reported: Int?, loadedCount: Int) -> Int? {

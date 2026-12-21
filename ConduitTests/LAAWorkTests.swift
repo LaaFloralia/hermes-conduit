@@ -1901,6 +1901,10 @@ final class LAAWorkTests: XCTestCase {
         let archivedView = LAAWorkSessionOrder.retainForList(payload, archived: true)
         XCTAssertFalse(archivedView.contains { $0.id == parent.id })
         XCTAssertTrue(archivedView.allSatisfy(\.isArchived))
+        XCTAssertEqual(archivedView.map(\.id), [archRoot.id, archChildOfArch.id])
+        XCTAssertEqual(LAAWorkSessionOrder.visible(archivedView, expanded: []).map(\.id), [archRoot.id])
+        XCTAssertEqual(LAAWorkRecentArchive.bounded(payload).map(\.id), [archRoot.id])
+        XCTAssertTrue(LAAWorkRecentArchive.recentQuery.contains(URLQueryItem(name: "parentId", value: "root")))
 
         // Default scope keeps Gazania + all 24 children (even worktree-cwd ones) and never leaks
         // an archived child whose parent was excluded by scope.
@@ -1920,6 +1924,13 @@ final class LAAWorkTests: XCTestCase {
             LAAWorkSessionOrder.retainForList([parent] + gazaniaKids + [excludedParent, homeArchivedChild], archived: false),
             projects: projects
         )
+        let unassigned = try makeSession("no_project", name: "Parent", project: nil)
+        let assigned = try makeSession("assigned", name: "Child", parent: unassigned.id, archivedAt: "2026-12-20T00:01:00Z")
+        let grouped = LAAWorkSessionsSection.RenderIndex.build(
+            sessions: [assigned, unassigned], projects: projects, query: "", projectOrder: true
+        )
+        XCTAssertEqual(grouped.ungroupedRows.map(\.id), [unassigned.id, assigned.id])
+        XCTAssertTrue(grouped.rowsByProjectID.isEmpty)
         XCTAssertEqual(scoped.count, 25)
         XCTAssertFalse(scoped.contains { $0.id == excludedParent.id })
         XCTAssertFalse(scoped.contains { $0.id == homeArchivedChild.id })

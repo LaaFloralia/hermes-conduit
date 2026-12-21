@@ -464,6 +464,15 @@ final class LAAWorkDesktopTests: XCTestCase {
         XCTAssertEqual(expanded.depthsByID[kidA.id], 1)
         XCTAssertEqual(expanded.depthsByID[kidB.id], 1)
 
+        let assigned = try decodeSession("assigned", projectId: "prj_a", parentId: parent.id,
+                                         archivedAt: "2026-12-21T09:41:00Z")
+        let grouped = LAAWorkDesktopList.SessionIndex.build(
+            sessions: [parent, assigned], projects: [LAAWorkProject(id: "prj_a", name: "A")],
+            search: "", projectOrder: true, expanded: [parent.id]
+        )
+        XCTAssertEqual(grouped.ordered.map(\.id), [parent.id, assigned.id])
+        XCTAssertNil(grouped.groupProjectIDBySessionID[assigned.id])
+
         // Searching for an archived child pulls in its active parent so the child never floats as depth 0.
         let searched = LAAWorkDesktopList.SessionIndex.build(
             sessions: retained, projects: [], search: "T32", projectOrder: false, expanded: []
