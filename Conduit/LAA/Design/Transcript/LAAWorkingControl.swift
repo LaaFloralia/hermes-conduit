@@ -511,7 +511,12 @@ struct LAAWorkingPill: View {
     }
 
     private func agentRow(_ child: LAAWorkingChild, index: Int) -> some View {
-        HStack(spacing: Metrics.itemGap) {
+        let hasMeta = child.meta.map { !$0.isEmpty } ?? false
+        return LAAWorkingAgentRowLayout(
+            itemGap: Metrics.itemGap,
+            minRowGap: Metrics.rowGap,
+            hasMeta: hasMeta
+        ) {
             Text(verbatim: child.shape)
                 .font(.system(size: detailSize, weight: .medium))
                 .foregroundStyle(child.color)
@@ -522,15 +527,13 @@ struct LAAWorkingPill: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             if let meta = child.meta, !meta.isEmpty {
-                Spacer(minLength: Metrics.rowGap)
                 Text(verbatim: meta)
                     .font(.system(size: detailSize, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(LAAColor.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                // Same priority as the name: on a narrow row both shorten,
-                // so neither the name nor the model shrinks to a letter.
+                // On a narrow row both shorten, so neither the name nor the model shrinks to a letter.
             }
         }
         .frame(height: LAAWorkingLayout.rowHeight(typeSize))
@@ -538,6 +541,91 @@ struct LAAWorkingPill: View {
         .accessibilityLabel(Text(verbatim: [child.word, child.displayTitle, child.meta].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityAction { openChildren() }
         .accessibilityIdentifier(identifier + ".child.\(index)")
+    }
+}
+
+/// Exact-width layout for a working agent row (`shape · title [gap] meta`).
+/// Avoids SwiftUI `HStack` + `Spacer` fractional pixel rounding that pushed
+/// short rows 1 px (`+0.3333 pt` at 3x) beyond their container width.
+private struct LAAWorkingAgentRowLayout: Layout {
+    let itemGap: CGFloat
+    let minRowGap: CGFloat
+    let hasMeta: Bool
+
+    private func allocations(limit: CGFloat?, subviews: Subviews) -> (shape: CGSize, title: CGSize, meta: CGSize, rowWidth: CGFloat) {
+        guard subviews.count >= 2 else { return (.zero, .zero, .zero, 0) }
+        let shapeSize = subviews[0].sizeThatFits(.unspecified)
+        let titleNatural = subviews[1].sizeThatFits(.unspecified)
+        let metaNatural = (hasMeta && subviews.count >= 3) ? subviews[2].sizeThatFits(.unspecified) : .zero
+        let gapTotal = itemGap + ((hasMeta && subviews.count >= 3) ? minRowGap : 0)
+        let naturalWidth = shapeSize.width + gapTotal + titleNatural.width + metaNatural.width
+
+        guard let limit, limit.isFinite else {
+            return (shapeSize, titleNatural, metaNatural, naturalWidth)
+        }
+        let clampedLimit = max(0, limit)
+        let avail = max(0, clampedLimit - shapeSize.width - gapTotal)
+        if !hasMeta || subviews.count < 3 {
+            let titleWidth = min(titleNatural.width, avail)
+            let titleSize = subviews[1].sizeThatFits(ProposedViewSize(width: titleWidth, height: nil))
+            let rowWidth = min(shapeSize.width + gapTotal + min(titleSize.width, avail), clampedLimit)
+            return (shapeSize, CGSize(width: min(titleSize.width, avail), height: titleSize.height), .zero, rowWidth)
+        }
+        let titleWidth: CGFloat
+        let metaWidth: CGFloat
+        if titleNatural.width + metaNatural.width <= avail {
+            titleWidth = titleNatural.width
+            metaWidth = metaNatural.width
+        } else {
+            let half = avail / 2
+            if metaNatural.width <= half {
+                metaWidth = metaNatural.width
+                titleWidth = avail - metaWidth
+            } else if titleNatural.width <= half {
+                titleWidth = titleNatural.width
+                metaWidth = avail - titleWidth
+            } else {
+                titleWidth = half
+                metaWidth = avail - half
+            }
+        }
+        let titleSize = subviews[1].sizeThatFits(ProposedViewSize(width: titleWidth, height: nil))
+        let metaSize = subviews[2].sizeThatFits(ProposedViewSize(width: metaWidth, height: nil))
+        return (
+            shapeSize,
+            CGSize(width: min(titleSize.width, titleWidth), height: titleSize.height),
+            CGSize(width: min(metaSize.width, metaWidth), height: metaSize.height),
+            clampedLimit
+        )
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let a = allocations(limit: proposal.width, subviews: subviews)
+        let height = max(a.shape.height, a.title.height, a.meta.height)
+        return CGSize(width: a.rowWidth, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count >= 2 else { return }
+        let a = allocations(limit: bounds.width, subviews: subviews)
+        let midY = bounds.midY
+        subviews[0].place(
+            at: CGPoint(x: bounds.minX, y: midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(a.shape)
+        )
+        subviews[1].place(
+            at: CGPoint(x: bounds.minX + a.shape.width + itemGap, y: midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(a.title)
+        )
+        if hasMeta && subviews.count >= 3 {
+            subviews[2].place(
+                at: CGPoint(x: bounds.maxX, y: midY),
+                anchor: .trailing,
+                proposal: ProposedViewSize(a.meta)
+            )
+        }
     }
 }
 

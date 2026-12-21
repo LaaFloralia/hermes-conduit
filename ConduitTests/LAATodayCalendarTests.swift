@@ -951,6 +951,72 @@ final class LAATodayCalendarTests: XCTestCase {
         ))
     }
 
+    func testTodayMonthVoiceOverDateCountsOverflowAndSkippedNoticesFollowAppLanguage() throws {
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let day = try XCTUnwrap(LAADateText.calendarDate("2026-12-21", timeZone: tokyo))
+
+        // LAADateText persistence and Japanese format remain unchanged.
+        XCTAssertEqual(LAADateText.string(day, .dateFile, timeZone: tokyo), "2026-12-21")
+        XCTAssertEqual(LAADateText.string(day, .day, timeZone: tokyo), "12月21日（月）")
+
+        let enDate = LAATodayMonthAccessibility.dayDateLabel(day, language: .localization("en"), timeZone: tokyo)
+        XCTAssertFalse(enDate.contains("月"), "Expected English date label, got: \(enDate)")
+        XCTAssertTrue(enDate.contains("Dec"), "Expected English month in date label, got: \(enDate)")
+        XCTAssertTrue(enDate.contains("21"), "Expected day 21 in date label, got: \(enDate)")
+
+        for (count, ja, en) in [(0, "0件", "0 events"), (1, "1件", "1 event"), (2, "2件", "2 events")] {
+            XCTAssertEqual(
+                LAATodayMonthAccessibility.dayLabel(day, eventCount: count, language: .localization("ja"), timeZone: tokyo),
+                "12月21日（月） · " + ja
+            )
+            XCTAssertEqual(
+                LAATodayMonthAccessibility.dayLabel(day, eventCount: count, language: .localization("en"), timeZone: tokyo),
+                enDate + " · " + en
+            )
+        }
+
+        // Date boundary preserves supplied timeZone (2026-12-14T16:00:00Z = Dec 15 JST / Dec 14 UTC).
+        let boundary = Date(timeIntervalSince1970: 1_797_264_000)
+        XCTAssertEqual(LAADateText.string(boundary, .dateFile, timeZone: tokyo), "2026-12-15")
+        XCTAssertEqual(LAADateText.string(boundary, .dateFile, timeZone: utc), "2026-12-14")
+        XCTAssertTrue(LAATodayMonthAccessibility.dayLabel(boundary, eventCount: 1, language: .localization("en"), timeZone: tokyo).contains("15"))
+        XCTAssertTrue(LAATodayMonthAccessibility.dayLabel(boundary, eventCount: 1, language: .localization("en"), timeZone: utc).contains("14"))
+
+        // Overflow indicators (with and without inline titles) and excluded-event notices.
+        XCTAssertEqual(LAATodayMonthAccessibility.overflowLabel(shown: 2, overflow: 0, language: .localization("ja")), "")
+        XCTAssertEqual(LAATodayMonthAccessibility.overflowLabel(shown: 2, overflow: 0, language: .localization("en")), "")
+        XCTAssertEqual(LAATodayMonthAccessibility.overflowLabel(shown: 2, overflow: 1, language: .localization("ja")), "+1件")
+        XCTAssertEqual(LAATodayMonthAccessibility.overflowLabel(shown: 2, overflow: 1, language: .localization("en")), "+1 more")
+        XCTAssertEqual(LAATodayMonthAccessibility.overflowLabel(shown: 2, overflow: 3, language: .localization("ja")), "+3件")
+        XCTAssertEqual(LAATodayMonthAccessibility.overflowLabel(shown: 2, overflow: 3, language: .localization("en")), "+3 more")
+        XCTAssertEqual(LAATodayMonthAccessibility.overflowLabel(shown: 0, overflow: 1, language: .localization("ja")), "1件")
+        XCTAssertEqual(LAATodayMonthAccessibility.overflowLabel(shown: 0, overflow: 1, language: .localization("en")), "1 event")
+        XCTAssertEqual(LAATodayMonthAccessibility.overflowLabel(shown: 0, overflow: 3, language: .localization("ja")), "3件")
+        XCTAssertEqual(LAATodayMonthAccessibility.overflowLabel(shown: 0, overflow: 3, language: .localization("en")), "3 events")
+
+        XCTAssertEqual(LAATodayMonthAccessibility.skippedEventsNotice(count: 0, language: .localization("ja")), "")
+        XCTAssertEqual(LAATodayMonthAccessibility.skippedEventsNotice(count: 0, language: .localization("en")), "")
+        XCTAssertEqual(LAATodayMonthAccessibility.skippedEventsNotice(count: 1, language: .localization("ja")), "読み取れない予定を1件除外しました。")
+        XCTAssertEqual(LAATodayMonthAccessibility.skippedEventsNotice(count: 1, language: .localization("en")), "Excluded 1 unreadable event.")
+        XCTAssertEqual(LAATodayMonthAccessibility.skippedEventsNotice(count: 2, language: .localization("ja")), "読み取れない予定を2件除外しました。")
+        XCTAssertEqual(LAATodayMonthAccessibility.skippedEventsNotice(count: 2, language: .localization("en")), "Excluded 2 unreadable events.")
+
+        XCTAssertEqual(LAATodayMonthAccessibility.weekdaySymbols(language: .localization("ja")), ["日", "月", "火", "水", "木", "金", "土"])
+        XCTAssertEqual(LAATodayMonthAccessibility.weekdaySymbols(language: .localization("en")), ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
+
+        for language in AppLanguage.selectable where language != .system {
+            let dayText = LAATodayMonthAccessibility.dayLabel(day, eventCount: 2, language: language, timeZone: tokyo)
+            let plusText = LAATodayMonthAccessibility.overflowLabel(shown: 1, overflow: 2, language: language)
+            let noticeText = LAATodayMonthAccessibility.skippedEventsNotice(count: 2, language: language)
+            for value in [dayText, plusText, noticeText] {
+                XCTAssertFalse(value.isEmpty, "Empty localization for \(language.rawValue)")
+                XCTAssertFalse(value.contains("%lld"), "Unformatted placeholder in \(language.rawValue): \(value)")
+                XCTAssertFalse(value.contains("%@"), "Unformatted placeholder in \(language.rawValue): \(value)")
+            }
+        }
+    }
+
     @MainActor func testTodaySnapshotsAtOwnerSize() throws {
         let today = Calendar.current.startOfDay(for: Date())
         var samples = [

@@ -17,6 +17,8 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
 
     // MARK: Copy
 
+    private static let japaneseScriptPattern = "\\p{sc=Han}|\\p{sc=Hiragana}|\\p{sc=Katakana}"
+
     func testCopyIsEnglish() {
         XCTAssertEqual(LAAWorkingCopy.agents(1), "Agent 1")
         XCTAssertEqual(LAAWorkingCopy.agents(3), "Agents 3")
@@ -28,7 +30,7 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
         XCTAssertEqual(words, ["Running", "Decision", "Waiting", "Failed", "Done"])
         for text in [LAAWorkingCopy.agents(1), LAAWorkingCopy.agents(4), LAAWorkingCopy.open(1), LAAWorkingCopy.open(2),
                      LAAWorkingCopy.jumpToLatest] + words {
-            XCTAssertNil(text.range(of: "\\p{Han}|\\p{Hiragana}|\\p{Katakana}", options: .regularExpression), text)
+            XCTAssertNil(text.range(of: Self.japaneseScriptPattern, options: .regularExpression), text)
         }
     }
 
@@ -66,8 +68,13 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
             child("a", .attention), child("b", .running), child("c", .failed), child("d", .done),
         ])
         XCTAssertEqual(every.statusSummary, "1 decision · 1 running · 1 failed · 1 done")
+        // Verify script check catches genuine Japanese glyphs while ignoring U+00B7 middle dot (Script=Common).
+        XCTAssertNil("·".range(of: Self.japaneseScriptPattern, options: .regularExpression))
+        for sample in ["漢", "あ", "ア"] {
+            XCTAssertNotNil(sample.range(of: Self.japaneseScriptPattern, options: .regularExpression), sample)
+        }
         for summary in [mixed.statusSummary, allDone.statusSummary, every.statusSummary].compactMap({ $0 }) {
-            XCTAssertNil(summary.range(of: "\\p{Han}|\\p{Hiragana}|\\p{Katakana}", options: .regularExpression), summary)
+            XCTAssertNil(summary.range(of: Self.japaneseScriptPattern, options: .regularExpression), summary)
         }
     }
 
@@ -195,10 +202,15 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
         // Verify Work's shared LAAGlassClusterScope hosting LAAWorkSectionSelector + LAASearchField(glass: true)
         // preserves compact track metrics and divider visibility contracts.
         let sections = LAAWorkSectionSelector.sections
+        XCTAssertEqual(sections.count, 3)
         XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 0, in: sections, selection: .projects))
         XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 1, in: sections, selection: .projects))
         XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 2, in: sections, selection: .projects))
-        XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 3, in: sections, selection: .projects))
+        XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 3, in: sections, selection: .projects))
+        XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 1, in: sections, selection: .sessions))
+        XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 2, in: sections, selection: .sessions))
+        XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 1, in: sections, selection: .decisions))
+        XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 2, in: sections, selection: .decisions))
 
         let workChrome = LAAGlassClusterScope(spacing: LAASpace.s12) {
             VStack(spacing: LAASpace.s12) {
@@ -226,11 +238,23 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
         XCTAssertEqual(small.height, LAAWorkingLayout(count: 0).hitExtent(), accuracy: 0.5)
         let names = ["子｜Hortensia｜Session下部の表示を直して撮影まで済ませる長い名前", "Check the build", "Write the notes"]
         let three = names.enumerated().map { child(String($0.offset), .running, title: $0.element) }
-        for (typeSize, width) in [(DynamicTypeSize.large, CGFloat(440)), (.accessibility5, 375)] {
+        for (typeSize, width) in [(DynamicTypeSize.large, CGFloat(440)), (.large, 408), (.large, 375), (.large, 343),
+                                  (.accessibility5, 440), (.accessibility5, 375)] {
             let size = try fittedSize(LAAWorkingStatus(word: "Thinking", startedAt: start, children: three), width: width,
                                       typeSize: typeSize)
-            XCTAssertLessThanOrEqual(size.width, width, "\(typeSize)")
+            XCTAssertLessThanOrEqual(size.width, width, "\(typeSize) width=\(width) statusSummary=nil")
             XCTAssertGreaterThan(size.width, small.width)
+            XCTAssertEqual(size.height, LAAWorkingLayout(count: 3).hitExtent(typeSize: typeSize), accuracy: 0.5, "\(typeSize)")
+        }
+        let mixed = [
+            child("0", .running, title: names[0]),
+            child("1", .done, title: names[1]),
+            child("2", .done, title: names[2]),
+        ]
+        for (typeSize, width) in [(DynamicTypeSize.large, CGFloat(440)), (.large, 375), (.accessibility5, 375)] {
+            let size = try fittedSize(LAAWorkingStatus(word: "Thinking", startedAt: start, children: mixed), width: width,
+                                      typeSize: typeSize)
+            XCTAssertLessThanOrEqual(size.width, width, "\(typeSize) width=\(width) statusSummary!=nil")
             XCTAssertEqual(size.height, LAAWorkingLayout(count: 3).hitExtent(typeSize: typeSize), accuracy: 0.5, "\(typeSize)")
         }
     }

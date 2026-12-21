@@ -25,6 +25,7 @@ struct LAATodayDesktopView: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.laaMacModalPresented) private var modalPresented
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @State private var scrollTargetID: String?
     @State private var detailModalEventID: String?
     @State private var focusController = ScheduleFocusController()
@@ -309,7 +310,10 @@ struct LAATodayDesktopView: View {
                                 .accessibilityIdentifier("laa.today.error")
                         }
                         if calendar.skippedCount > 0 {
-                            Text(verbatim: "読み取れない予定を\(calendar.skippedCount)件除外しました。")
+                            Text(verbatim: LAATodayMonthAccessibility.skippedEventsNotice(
+                                count: calendar.skippedCount,
+                                language: appLanguage.selection
+                            ))
                                 .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
                         }
                     }
@@ -583,7 +587,10 @@ struct LAATodayDesktopView: View {
                     .accessibilityIdentifier("laa.today.error")
             }
             if calendar.skippedCount > 0 {
-                Text(verbatim: "読み取れない予定を\(calendar.skippedCount)件除外しました。")
+                Text(verbatim: LAATodayMonthAccessibility.skippedEventsNotice(
+                    count: calendar.skippedCount,
+                    language: appLanguage.selection
+                ))
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
             }
         }
@@ -713,7 +720,7 @@ struct LAATodayDesktopView: View {
                 VStack(alignment: .leading, spacing: LAASpace.s16) {
                     Text(verbatim: month).font(LAAType.title(month)).foregroundStyle(LAAColor.text)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 1) {
-                        ForEach(["日", "月", "火", "水", "木", "金", "土"], id: \.self) { symbol in
+                        ForEach(Array(LAATodayMonthAccessibility.weekdaySymbols(language: appLanguage.selection).enumerated()), id: \.offset) { _, symbol in
                             Text(verbatim: symbol).laaTextStyle(.secondary).fontWeight(.semibold)
                                 .foregroundStyle(LAAColor.secondaryText)
                                 .frame(maxWidth: .infinity, minHeight: 28)
@@ -857,7 +864,11 @@ private struct LAATodayDesktopMonthCell: View {
                     }
                 }
                 if displayed.overflow > 0 {
-                    Text(verbatim: displayed.shown > 0 ? "+\(displayed.overflow)件" : "\(displayed.overflow)件")
+                    Text(verbatim: LAATodayMonthAccessibility.overflowLabel(
+                        shown: displayed.shown,
+                        overflow: displayed.overflow,
+                        language: appLanguage.selection
+                    ))
                         .laaTextStyle(.note)
                         .foregroundStyle(displayed.shown > 0 ? LAAColor.secondaryText : LAAColor.link)
                         .lineLimit(1)
@@ -1102,7 +1113,7 @@ enum LAATodayMonthLayout {
     }
 
     /// Splits `total` day events into inline titles and a remaining count.
-    /// Never shows "+N件" without at least one title above it.
+    /// Never shows an overflow indicator without at least one title above it.
     static func displayedEvents(total: Int, slots: Int) -> (shown: Int, overflow: Int) {
         guard total > 0 else { return (0, 0) }
         guard slots > 0 else { return (0, total) }

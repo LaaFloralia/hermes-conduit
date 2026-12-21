@@ -110,6 +110,7 @@ struct LAATodayView: View {
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @Environment(\.laaMacModalPresented) private var parentMacModalPresented
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
 
     @State private var section: LAATodaySection
     @StateObject private var calendar: LAATodayCalendar
@@ -479,7 +480,10 @@ struct LAATodayView: View {
                 .padding(.horizontal, LAASpacing.horizontal)
             }
             if calendar.skippedCount > 0 {
-                Text(verbatim: "読み取れない予定を\(calendar.skippedCount)件除外しました。")
+                Text(verbatim: LAATodayMonthAccessibility.skippedEventsNotice(
+                    count: calendar.skippedCount,
+                    language: appLanguage.selection
+                ))
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.attention)
                     .padding(.horizontal, LAASpacing.horizontal)

@@ -22,7 +22,33 @@ if ! command -v xcodegen >/dev/null 2>&1; then
   HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
 fi
 xcodegen --version
-xcodegen generate --spec project-cloud.yml
+spec="project-cloud.yml"
+tmp_spec=""
+if [ -n "${CI_BUILD_NUMBER:-}" ]; then
+  case "$CI_BUILD_NUMBER" in
+    ''|*[!0-9]*)
+      echo "error: CI_BUILD_NUMBER must contain digits only, got '$CI_BUILD_NUMBER'" >&2
+      exit 1
+      ;;
+  esac
+  # Inject Xcode Cloud's monotonic build number so non-distribution archives
+  # (archive-catalyst) carry a current CFBundleVersion instead of project.yml's
+  # static upstream value (162).
+  tmp_spec="project-cloud-ci.yml"
+  cat > "$tmp_spec" <<YAML
+include:
+  - path: project-cloud.yml
+settings:
+  base:
+    CURRENT_PROJECT_VERSION: "$CI_BUILD_NUMBER"
+YAML
+  spec="$tmp_spec"
+  echo "ci_post_clone: setting CURRENT_PROJECT_VERSION=$CI_BUILD_NUMBER"
+fi
+xcodegen generate --spec "$spec"
+if [ -n "$tmp_spec" ]; then
+  rm -f "$tmp_spec"
+fi
 
 scheme="Conduit.xcodeproj/xcshareddata/xcschemes/HortensiaCloud.xcscheme"
 [ -f "$scheme" ] || { echo "error: $scheme was not generated" >&2; exit 1; }
