@@ -159,7 +159,7 @@ final class LAAReplyCardTests: XCTestCase {
         XCTAssertEqual(model.items.count, 4)
         XCTAssertEqual(model.initialVisibleItemCount, 3)
         XCTAssertEqual(model.items[0].title, "1. 原因の切り分け")
-        XCTAssertEqual(model.trailMeta, "4 items")
+        XCTAssertNil(model.trailMeta)
         // Both the prose Drive link and the 4th (initially hidden) item's link are lifted for reachability.
         let linkURLs = Set(model.links.map(\.url.absoluteString))
         XCTAssertTrue(linkURLs.contains("https://example.com/design"))
@@ -202,7 +202,7 @@ final class LAAReplyCardTests: XCTestCase {
         }
         XCTAssertEqual(model.kind, .reply)
         XCTAssertEqual(model.headline, "スクリーンショットと再現コマンドを添付しました。")
-        XCTAssertEqual(model.trailMeta, "2 items · Code · 2 files")
+        XCTAssertNil(model.trailMeta)
         XCTAssertEqual(model.inlineMediaMarkdown, "@image:/tmp/card-light.png\n@file:/tmp/report.md")
         XCTAssertEqual(model.rawMarkdown, raw)
     }
@@ -244,11 +244,11 @@ final class LAAReplyCardTests: XCTestCase {
         }
     }
 
-    func testReplyCardsAlwaysShowDetailsExpandedWithoutCollapseFooter() {
+    func testReplyCardsDefaultToFullTextWithHeaderToggleAndNoFooter() {
         let raw = """
         結論として、返信は最初から全文を表示します。
 
-        - 要約カードではなく詳細を開いた状態
+        - 既定は全文表示で、ヘッダーから要約へ折りたためる
         - 社長の依頼文カードは従来どおり
         """
         guard case .card(let reply) = LAAChatDigest.presentation(
@@ -257,8 +257,20 @@ final class LAAReplyCardTests: XCTestCase {
             return XCTFail("Expected reply card")
         }
         XCTAssertEqual(reply.kind, .reply)
-        XCTAssertTrue(LAAChatDigestCard.forcesDetailsExpanded(reply))
+        XCTAssertNil(reply.trailMeta)
+        XCTAssertTrue(LAAChatDigestCard.defaultDetailsExpanded(reply))
+        XCTAssertTrue(LAAChatDigestCard.canToggleDetailsInHeader(reply))
         XCTAssertFalse(LAAChatDigestCard.showsFooter(reply))
+
+        // Header state/action/accessibility copy for both disclosure states.
+        XCTAssertEqual(LAAChatDigestCard.replyHeaderStateLabel(isExpanded: true), "FULL TEXT")
+        XCTAssertEqual(LAAChatDigestCard.replyHeaderStateLabel(isExpanded: false), "SUMMARY")
+        XCTAssertEqual(LAAChatDigestCard.replyHeaderActionLabel(isExpanded: true), "Collapse")
+        XCTAssertEqual(LAAChatDigestCard.replyHeaderActionLabel(isExpanded: false), "Expand")
+        XCTAssertEqual(LAAChatDigestCard.replyHeaderAccessibilityLabel(isExpanded: true), "Full reply")
+        XCTAssertEqual(LAAChatDigestCard.replyHeaderAccessibilityLabel(isExpanded: false), "Reply summary")
+        XCTAssertEqual(LAAChatDigestCard.replyHeaderAccessibilityHint(isExpanded: true), "Shows the summary.")
+        XCTAssertEqual(LAAChatDigestCard.replyHeaderAccessibilityHint(isExpanded: false), "Shows the full reply.")
 
         let owner = ChatMessage(id: "owner-card", role: .user, content: "依頼文", timestamp: "")
         XCTAssertEqual(LAAChatDigest.presentation(for: owner), .plain,
@@ -268,8 +280,11 @@ final class LAAReplyCardTests: XCTestCase {
         report.laaSourceKind = .workReport
         report.laaOwnerNote = true
         if case .card(let reportCard) = LAAChatDigest.presentation(for: report) {
-            XCTAssertFalse(LAAChatDigestCard.forcesDetailsExpanded(reportCard))
+            XCTAssertFalse(LAAChatDigestCard.defaultDetailsExpanded(reportCard))
+            XCTAssertFalse(LAAChatDigestCard.canToggleDetailsInHeader(reportCard))
             XCTAssertTrue(LAAChatDigestCard.showsFooter(reportCard))
+        } else {
+            XCTFail("Expected completion report card")
         }
     }
 
@@ -313,6 +328,47 @@ final class LAAReplyCardTests: XCTestCase {
         )
         XCTAssertFalse(disclosure.isExpanded("digest-details:m1", default: false))
         XCTAssertFalse(disclosure.isExpanded("cron-report:c1", default: false))
+    }
+
+    @MainActor
+    func testReplyDisclosureDefaultsExpandedAndExplicitSummaryWinsAcrossAliases() {
+        var current = ChatScrollSessionIdentity(
+            profile: "laa-cto",
+            canonicalSessionID: "ada-1",
+            equivalentSessionIDs: ["ada-1"],
+            isReconciling: false,
+            settledRevision: 1
+        )
+        let disclosure = ChatRowDisclosure()
+        disclosure.currentConversation = { current }
+
+        // Reply cards default to the full reply.
+        XCTAssertTrue(disclosure.isExpanded("digest-details:m-reply", default: true))
+
+        // An explicit collapse to summary wins over the default `true`.
+        disclosure.willToggle("digest-details:m-reply", to: false)
+        XCTAssertFalse(disclosure.isExpanded("digest-details:m-reply", default: true))
+
+        // Equivalent session alias (runtime ID added alongside durable ID) retains the choice.
+        current = ChatScrollSessionIdentity(
+            profile: "laa-cto",
+            canonicalSessionID: "ada-1",
+            equivalentSessionIDs: ["ada-1", "rt-ada-1"],
+            isReconciling: false,
+            settledRevision: 2
+        )
+        XCTAssertFalse(disclosure.isExpanded("digest-details:m-reply", default: true))
+
+        // Switching to another conversation resets back to the default `true`,
+        // even when the message ID is reused.
+        current = ChatScrollSessionIdentity(
+            profile: "laa-design",
+            canonicalSessionID: "iris-1",
+            equivalentSessionIDs: ["iris-1"],
+            isReconciling: false,
+            settledRevision: 3
+        )
+        XCTAssertTrue(disclosure.isExpanded("digest-details:m-reply", default: true))
     }
 
     // MARK: - Rendered 440x956 light & dark snapshots (collapsed, expanded, failure banner)
@@ -361,6 +417,8 @@ final class LAAReplyCardTests: XCTestCase {
         }
 
         let disclosure = ChatRowDisclosure()
+        // Reply cards default to the full reply, so seed an explicit collapse for the summary snapshot.
+        disclosure.willToggle("digest-details:reply-collapsed", to: false)
         disclosure.willToggle("digest-details:reply-expanded", to: true)
 
         let ada = LAASender.Author(

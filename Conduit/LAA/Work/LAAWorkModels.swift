@@ -423,6 +423,8 @@ struct LAAWorkSessionOptions: Decodable {
         var uncensored: Bool? = nil
         /// Held / pending-cancellation service (OpenCode, Refuseless, GPT): folded into bottom On Hold disclosure.
         var onHold: Bool? = nil
+        /// Orchestrator+Swarm preset row: its label is a multi-model name, never a wire id.
+        var preset: Bool? = nil
     }
     /// The efforts Paseo can apply to one model of a running session. More
     /// than the profiles: those name what a new session may start with.
@@ -454,6 +456,8 @@ struct LAAWorkSessionOptions: Decodable {
         var nonConfidential: Bool? = nil
         var nonCommercial: Bool? = nil
         var onHold: Bool? = nil
+        /// Orchestrator+Swarm preset row: its label is a multi-model name, never a wire id.
+        var preset: Bool? = nil
     }
     let profiles: [Profile]
     let defaultProfile: String?

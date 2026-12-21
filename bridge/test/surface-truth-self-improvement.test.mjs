@@ -1876,3 +1876,301 @@ test('Surface-Truth strips compound TestFlight non-delivery exclusions and pre-g
     assert.equal(ev.failures[0]?.code, 'surface_truth_ios_unverified', text);
   }
 });
+
+test('Surface-Truth excludes iPhone Use / iphone-use / iphoneuse / laa-phone CLI & workflow requests while preserving explicit and mixed iOS delivery (req_2b43ba076080, req_efd18a5cd3c3)', () => {
+  // Exact verbatim req_efd18a5cd3c3 requirement fields and session title.
+  const reqEfd = {
+    id: 'req_efd18a5cd3c3',
+    title: 'iPhone Use｜本日昼の携帯回線成功Sessionの経路解析・保存と携帯回線対応デフォルト化',
+    details: 'あ、あと今日12：30〜13：30の間に、\niphoneuse使ったSessionを特定して。\nなぜかというと、\nまさかの電話回線でそとにいたのですが、\nIphone Useできてました。\nやり方を保存してIphoneUseのデフォルトとして(電話回線でも使えるように)',
+    acceptance: [
+      {
+        id: 'ac_1',
+        text: 'あ、あと今日12：30〜13：30の間に、\niphoneuse使ったSessionを特定して。\nなぜかというと、\nまさかの電話回線でそとにいたのですが、\nIphone Useできてました。\nやり方を保存してIphoneUseのデフォルトとして(電話回線でも使える…',
+        status: 'passed',
+        note: '12:30-13:30携帯回線Session(01a296cf/pu_4a5fddd5856adcfc)特定・hq/logs保存、WAKE_PATHS/--fast既定化・laa-nav 526cf1d13cdfca4a配備・unittest 85件OKを確認。',
+      },
+    ],
+  };
+  assert.deepEqual(extractRequestedSurfaces([reqEfd.title, reqEfd.details, reqEfd.acceptance[0].text]), []);
+  assert.deepEqual(extractRequestedSurfaces(['iPhone Use｜携帯回線での成功経路保存と電話回線対応デフォルト化']), []);
+  const reqEfdEval = evaluateSurfaceTruth({
+    originalTexts: [reqEfd.acceptance[0].text],
+    requirement: reqEfd,
+    evidenceTexts: [
+      'hq/logs/2026-12-21-iphone-use-cellular-default.md records 01a296cf & pu_4a5fddd5856adcfc/pu_52462d6a4a15b4b8; laa-phone -> release 526cf1d13cdfca4a with WAKE_PATHS and --fast default; unittest 85 passed',
+    ],
+  });
+  assert.equal(reqEfdEval.ok, true, `req_efd18a5cd3c3 must not require ios_testflight: ${JSON.stringify(reqEfdEval)}`);
+  assert.deepEqual(reqEfdEval.required, []);
+
+  // Casing/spacing/punctuation variants of iPhone Use and laa-phone CLI/workflow-only mentions.
+  const cliOnlyCases = [
+    'iPhone Useのやり方を保存してデフォルト化する',
+    'Iphone Useで電話回線から接続できていたSessionを特定する',
+    'iphone use の設定を確認する',
+    'IPHONE USE ワークフローを更新する',
+    'iPhone  Use\tのデフォルト設定を保存する',
+    'iPhone　Use の携帯回線手順を整理する',
+    'iphoneuse使ったSessionを特定してやり方を保存',
+    'IphoneUseのデフォルトとして保存する',
+    'iPhoneUse の手順を更新する',
+    'iphone-useのCLI手順を保存する',
+    'iPhone-Use スキルを更新してドキュメントに記録する',
+    'iPhone_use の設定を確認する',
+    '.agents/skills/iphone-use の記述を携帯回線対応に更新する',
+    'my-iphone-use と iphone-use-20261221 の参照を整理する',
+    'iPhoneユースのデフォルト手順を保存する',
+    'laa-phone CLI で携帯回線接続の経路を確認して保存する',
+    'laa-phone で iPhone へ接続する手順をデフォルト化する',
+    'laa-phone の CLI から iPhone の画面操作手順を保存する',
+    'iPhone Use（laa-phone）で携帯回線でも使えるようにする',
+    'laa-phone unlock --device iPhone16-ProMax --fast の手順を保存する',
+  ];
+  for (const text of cliOnlyCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(
+      !surfaces.some((s) => s.surface === 'ios_testflight'),
+      `unexpected ios_testflight for CLI/workflow-only case: ${text} -> ${JSON.stringify(surfaces)}`,
+    );
+    const ev = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['hq/logs saved; laa-nav deployed; unittest 85 passed'],
+    });
+    assert.equal(ev.ok, true, `expected ok=true for CLI/workflow-only case: ${text} -> ${JSON.stringify(ev)}`);
+  }
+
+  // Standalone explicit iOS/iPhone app build & TestFlight delivery requests MUST remain enforced.
+  const explicitDeliveryCases = [
+    'TestFlightへ配信して',
+    'HortensiaをiPhone TestFlightへ配信して',
+    'iPhone版の通知バグを修正して配信する',
+    'iPhone最優先でビルドして配信する',
+    'iPhone実機で導入版を確認する',
+    'iOSビルド（261221）を作成してTestFlightへアップロードする',
+    'laa-xcc start hortensia --kind testflight',
+    'iPhone uses TestFlight for internal builds',
+    'iPhone user settings crash fix and build',
+  ];
+  for (const text of explicitDeliveryCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(
+      surfaces.some((s) => s.surface === 'ios_testflight'),
+      `expected ios_testflight for explicit delivery case: ${text} -> ${JSON.stringify(surfaces)}`,
+    );
+    const ev = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['hq/logs saved; laa-nav deployed; unittest 85 passed'],
+    });
+    assert.equal(ev.ok, false, `expected ok=false for unverified explicit delivery: ${text}`);
+    assert.equal(ev.failures[0]?.code, 'surface_truth_ios_unverified', text);
+  }
+
+  // Mixed CLI + explicit iOS/TestFlight delivery requests MUST keep ios_testflight enforcement.
+  const mixedCases = [
+    'iPhone Useの手順を保存して、HortensiaをTestFlightへ配信して',
+    'iphone-useとlaa-phoneのデフォルトを更新し、iOS版もビルドする',
+    'Iphone Useの携帯回線手順を保存。あわせてiPhoneアプリをTestFlightへアップロードする',
+    'iPhone Useで画面確認しつつ、iPhone版の修正を配信する',
+    'laa-phone CLIでiPhoneを解錠し、HortensiaをTestFlightへ配信する',
+    'laa-phoneでiPhoneへ接続する手順を保存する。iPhoneへ新しいビルドも配信する。',
+    'iPhone UseアプリをTestFlightへ配信して',
+    'iPhone Useの手順を保存して、iPhoneでビルドして配信して',
+    'iPhone Useは不要、TestFlightへ配信して',
+    'Update iphone-use workflow and ship the Hortensia build to TestFlight.',
+    'iPhone Useを使ってiPhoneのTestFlight配信を完了する',
+    'laa-phone の接続手順を保存して、iPhoneの修正版をビルドする',
+  ];
+  for (const text of mixedCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(
+      surfaces.some((s) => s.surface === 'ios_testflight'),
+      `expected ios_testflight for mixed CLI + delivery case: ${text} -> ${JSON.stringify(surfaces)}`,
+    );
+    const evUnverified = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['hq/logs saved; laa-nav deployed; unittest 85 passed'],
+    });
+    assert.equal(evUnverified.ok, false, `expected ok=false for unverified mixed case: ${text}`);
+    assert.equal(evUnverified.failures[0]?.code, 'surface_truth_ios_unverified', text);
+
+    const evVerified = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['iPhone TestFlight build 2612212030 を testflight.sh で配信し、ASC VALID を laa-app-gate post で確認済み'],
+    });
+    assert.equal(evVerified.ok, true, `expected ok=true for verified mixed case: ${text} -> ${JSON.stringify(evVerified)}`);
+  }
+
+  // Prototype-storage + iPhone Use mention must not trigger live ios_testflight deploy gate.
+  assert.deepEqual(
+    extractRequestedSurfaces(['iPhone Useの試作手順をDrive格納する']),
+    [],
+  );
+  // Mixed prototype-storage + explicit TestFlight deploy still requires ios_testflight.
+  assert.ok(
+    extractRequestedSurfaces(['iPhone Useの試作手順をDrive格納し、HortensiaをTestFlightへ配信する'])
+      .some((s) => s.surface === 'ios_testflight'),
+  );
+});
+
+test('Surface-Truth rejects katakana/compound words ending in トップ or ルート while preserving genuine web root-route requests (req_478c6db105e2, req_5ec3662f53c8)', () => {
+  // Exact verbatim req_5ec3662f53c8 title, details, note, and saved TestFlight surfaceProof.
+  const req5ec = {
+    id: 'req_5ec3662f53c8',
+    title: 'Hortensia｜Todayの曜日・月見出し・超過件数の多言語化とMac Catalyst回帰検証',
+    details: 'TodayのiPhone月表示の固定Sun〜Satと+N、ヘッダー・年表示・デスクトップの月見出し、Paymentsの固定Mon〜Sunをアプリ言語に照らして点検し、未対応箇所を修正する。曜日の開始順を維持し、日英fixtureの表示・省略・読み上げと0/1/複数件を比較する。Mac Catalyst対象でLAAMacCatalystTests.testTodayMonthVoiceOverEventCountsFollowAppLanguageを実行し結果を記録する。iOS試験で代替しない。実行前にXcode Cloud無料枠を再確認し、枠不足時は承認済みのオフロード環境を使い、無承認の課金を行わない。',
+    note: '実物確認済（master dab004156・日英PNG8枚・実Mac Catalyst XCTest 3/3・TestFlight 2612211522 VALID・XCC 0分）。デスクトップ表記のsurface-truth誤判定修正待ち。',
+    surfaceProof: [
+      {
+        surface: 'ios_testflight',
+        observed: 'Hortensia iPhone版 TestFlight 0.1.15 build 2612211522 (commit dbb84909a864eb613d2f0329f5c00b354f2e328b containing dab004156bd75ea76643d79e4e678c5e57f28135, App Store Connect 0bc4a9d1-c033-43b6-973b-99c06c8d9737 VALID / APP_STORE_ELIGIBLE / IN_BETA_TESTING in LAA Internal)',
+        artifact: '/Users/laa/.local/state/laa-app-gate/hortensia/receipts/dbb84909a864eb613d2f0329f5c00b354f2e328b-ios.json',
+        device: 'iphone',
+        build: '2612211522',
+        verifiedBy: 'monet',
+      },
+    ],
+  };
+  const req5ecSurfaces = extractRequestedSurfaces([req5ec.title, req5ec.details]);
+  assert.ok(
+    !req5ecSurfaces.some((s) => s.surface === 'web_top_route'),
+    `req_5ec3662f53c8 must not trigger web_top_route: ${JSON.stringify(req5ecSurfaces)}`,
+  );
+  assert.ok(
+    req5ecSurfaces.some((s) => s.surface === 'ios_testflight'),
+    `req_5ec3662f53c8 must keep ios_testflight requirement: ${JSON.stringify(req5ecSurfaces)}`,
+  );
+  const req5ecEval = evaluateSurfaceTruth({
+    requirement: req5ec,
+    surfaceProof: req5ec.surfaceProof,
+  });
+  assert.equal(req5ecEval.ok, true, `req_5ec3662f53c8 must pass with saved TestFlight proof: ${JSON.stringify(req5ecEval)}`);
+  assert.deepEqual(req5ecEval.failures, []);
+  assert.deepEqual(req5ecEval.passed, [{ surface: 'ios_testflight', via: 'structured_proof' }]);
+
+  // Compound words ending in トップ / ルート and non-root path prefixes MUST NOT trigger web_top_route.
+  const negativeCases = [
+    'デスクトップの月見出しを多言語化する',
+    'デスクトップ画面のレイアウトを調整する',
+    'デスクトップに通知バナーを表示する',
+    'デスクトップへウィンドウを戻す',
+    'デスクトップ本体の設定を見直す',
+    'デスクトップページの表示を切り替える',
+    'ラップトップ',
+    'ラップトップのバッテリー表示を修正する',
+    'ラップトップ画面の余白を整える',
+    'カウンタートップの見た目を調整する',
+    'ｶｳﾝﾀｰトップの余白を確認する',
+    'ﾍﾞﾝﾁトップ画面を検証する',
+    'ノンストップに同期処理を実行する',
+    'ページトップへ戻るボタンを直す',
+    'desktop-トップの余白を修正する',
+    'desk_トップ画面を直す',
+    'サブルート / の応答を確認する',
+    'ルート /design のレイアウトを確認する',
+    'dev/HP本番の台帳を確認する',
+    'myHPトップの配色を確認する',
+    'dev/HPトップのレイアウトを直す',
+  ];
+  for (const text of negativeCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(
+      !surfaces.some((s) => s.surface === 'web_top_route'),
+      `unexpected web_top_route for compound/non-root case: ${text} -> ${JSON.stringify(surfaces)}`,
+    );
+  }
+  assert.ok(
+    extractRequestedSurfaces(['ルート /design のレイアウトを確認する'])
+      .some((s) => s.surface === 'web_explicit_route' && s.expectedRoute === '/design'),
+  );
+
+  // Genuine web root / top-page expressions MUST still require web_top_route.
+  const positiveCases = [
+    'トップページを更新して',
+    'トップ画面の余白を直す',
+    'トップに表示する文言を修正する',
+    'トップへ戻る導線を直す',
+    'トップの見出しを修正する',
+    'トップ本体を差し替える',
+    'HP・トップ画面を更新して',
+    'HP/トップページの見た目を直して',
+    'HPトップに3Dアートを追加する',
+    'HP本番のレイアウトを直す',
+    'HP本番トップの文言を更新する',
+    'ホームページを更新する',
+    'ルート / を確認する',
+    'ルート/の表示を実画面確認する',
+    'laa-inc.com/ を実画面確認する',
+    'https://www.laa-inc.com/ を確認する',
+    'デスクトップの月見出しを修正し、トップ画面の文言も更新する',
+  ];
+  for (const text of positiveCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(
+      surfaces.some((s) => s.surface === 'web_top_route'),
+      `expected web_top_route for web root case: ${text} -> ${JSON.stringify(surfaces)}`,
+    );
+    const ev = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['git commit abc123 pushed; unit tests passed'],
+    });
+    assert.equal(ev.ok, false, `expected ok=false for unverified web root case: ${text}`);
+    assert.ok(
+      ev.failures.some((f) => f.surface === 'web_top_route'),
+      `expected web_top_route failure for unverified web root case: ${text} -> ${JSON.stringify(ev)}`,
+    );
+  }
+
+  // Compound デスクトップページ表示確認 MUST NOT satisfy web_top_route proof either.
+  const fakeProofEval = evaluateSurfaceTruth({
+    originalTexts: ['トップページを更新して'],
+    evidenceTexts: ['デスクトップページ表示確認済み'],
+  });
+  assert.equal(fakeProofEval.ok, false, `fake compound proof must not satisfy web_top_route: ${JSON.stringify(fakeProofEval)}`);
+  assert.equal(fakeProofEval.failures[0]?.code, 'surface_truth_missing_proof');
+});
+
+test('Surface-Truth does not self-deadlock on req_2b43ba076080 title/details (negated 誤認しない & meta spec) while preserving genuine and mixed delivery', () => {
+  const req2b = {
+    id: 'req_2b43ba076080',
+    title: 'Bridge検収｜iPhone UseのCLI作業をiOS配信と誤認しない',
+    details: 'surface-truth の判定を修正し、iPhone Use／iphone-use のCLI・手順のみの依頼で ios_testflight が発生せず、明示したiOSアプリ配信や混在依頼では配信証跡を要求することを回帰試験で確認する。req_efd18a5cd3c3 を元の依頼文で再判定し、実機操作・不要なビルドなしに検収結果を記録する。',
+  };
+  assert.deepEqual(extractRequestedSurfaces([req2b.title]), []);
+  assert.deepEqual(extractRequestedSurfaces([req2b.details]), []);
+  assert.deepEqual(extractRequestedSurfaces([req2b.title, req2b.details]), []);
+  const eval2b = evaluateSurfaceTruth({
+    originalTexts: [req2b.title],
+    requirement: req2b,
+    evidenceTexts: ['3c09f0a25 merged to master; 1885/1885 tests pass; laa-service-reload com.laa.bridge ok; smoke:stability 8/8 PASS'],
+  });
+  assert.equal(eval2b.ok, true, `req_2b43ba076080 must not self-trigger ios_testflight: ${JSON.stringify(eval2b)}`);
+  assert.deepEqual(eval2b.required, []);
+
+  // Other negated misclassification variants also return [].
+  for (const text of [
+    'iPhone UseのCLI作業をiOSアプリ配信と誤認しない',
+    'iOS配信と誤認せずCLI手順のみ完了する',
+    'TestFlight配信と誤判定しないようにする',
+    'iOSビルドと誤検知しない',
+    'iPhone版配信と誤検出しない',
+  ]) {
+    assert.deepEqual(extractRequestedSurfaces([text]), [], text);
+  }
+
+  // Genuine and mixed requests remain strictly enforced (no false negatives).
+  for (const text of [
+    'Bridge検収｜HortensiaをiPhone TestFlightへ配信して',
+    'Bridge検収｜HortensiaのiPhone版表示を一致確認する',
+    'Bridge検収｜iPhone UseのCLI作業をiOS配信と誤認しない。あわせてHortensiaをTestFlightへ配信して',
+    'iOS配信と誤認しない、ただしHortensiaをTestFlightへ配信して',
+    'iOS配信と誤認したため、iPhone TestFlightへ配信する',
+    'HortensiaのiOS配信を完了し、誤認しないことを確認する',
+    'iPhone UseのCLI作業をiOS配信と誤認しない。iOS配信は別途行う',
+  ]) {
+    assert.ok(
+      extractRequestedSurfaces([text]).some((s) => s.surface === 'ios_testflight'),
+      `expected ios_testflight for genuine/mixed case: ${text}`,
+    );
+  }
+});
