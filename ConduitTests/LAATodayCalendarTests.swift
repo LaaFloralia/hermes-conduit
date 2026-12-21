@@ -777,6 +777,55 @@ final class LAATodayCalendarTests: XCTestCase {
         XCTAssertFalse(keys.contains("2026-12-18"))
     }
 
+    func testYearOverviewEventDayKeysUsesSuppliedCalendarTimeZone() throws {
+        var tokyoCal = Calendar(identifier: .gregorian)
+        tokyoCal.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        var utcCal = Calendar(identifier: .gregorian)
+        utcCal.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+
+        // Single-day event at JST date boundary (00:00-01:00 JST == previous day 15:00-16:00 UTC).
+        let boundaryStart = try XCTUnwrap(tokyoCal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 0, minute: 0)))
+        let boundaryEnd = try XCTUnwrap(tokyoCal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 1, minute: 0)))
+        let boundaryEvent = LAACalendarEvent(
+            id: "jst-midnight", title: "Midnight Check", start: boundaryStart, end: boundaryEnd, allDay: false, location: nil
+        )
+        XCTAssertEqual(LAATodayYearOverviewView.eventDayKeys(events: [boundaryEvent], year: 2026, calendar: tokyoCal), ["2026-12-15"])
+        XCTAssertEqual(LAATodayYearOverviewView.eventDayKeys(events: [boundaryEvent], year: 2026, calendar: utcCal), ["2026-12-14"])
+
+        // Multi-day event spanning midnight and month boundary (2026-11-30 23:00 - 2026-12-02 01:00 JST).
+        let monthSpanStart = try XCTUnwrap(tokyoCal.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 23, minute: 0)))
+        let monthSpanEnd = try XCTUnwrap(tokyoCal.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 1, minute: 0)))
+        let monthSpanEvent = LAACalendarEvent(
+            id: "month-span", title: "Month End", start: monthSpanStart, end: monthSpanEnd, allDay: false, location: nil
+        )
+        XCTAssertEqual(
+            LAATodayYearOverviewView.eventDayKeys(events: [monthSpanEvent], year: 2026, calendar: tokyoCal),
+            ["2026-11-30", "2026-12-01", "2026-12-02"]
+        )
+        XCTAssertEqual(
+            LAATodayYearOverviewView.eventDayKeys(events: [monthSpanEvent], year: 2026, calendar: utcCal),
+            ["2026-11-30", "2026-12-01"]
+        )
+
+        // Year-boundary event (2026-12-31 23:00 - 2027-01-01 01:00 JST == 2026-12-31 14:00 - 16:00 UTC).
+        let yearSpanStart = try XCTUnwrap(tokyoCal.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23, minute: 0)))
+        let yearSpanEnd = try XCTUnwrap(tokyoCal.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 1, minute: 0)))
+        let yearSpanEvent = LAACalendarEvent(
+            id: "year-span", title: "New Year", start: yearSpanStart, end: yearSpanEnd, allDay: false, location: nil
+        )
+        XCTAssertEqual(LAATodayYearOverviewView.eventDayKeys(events: [yearSpanEvent], year: 2026, calendar: tokyoCal), ["2026-12-31"])
+        XCTAssertEqual(LAATodayYearOverviewView.eventDayKeys(events: [yearSpanEvent], year: 2027, calendar: tokyoCal), ["2027-01-01"])
+        XCTAssertEqual(LAATodayYearOverviewView.eventDayKeys(events: [yearSpanEvent], year: 2026, calendar: utcCal), ["2026-12-31"])
+        XCTAssertEqual(LAATodayYearOverviewView.eventDayKeys(events: [yearSpanEvent], year: 2027, calendar: utcCal), [])
+
+        // All-day Dec 31 event ending strictly at Jan 1 00:00 JST does not leak into 2027.
+        let nyeStart = try XCTUnwrap(tokyoCal.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 0)))
+        let nyeEnd = try XCTUnwrap(tokyoCal.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 0)))
+        let nyeEvent = LAACalendarEvent(id: "nye", title: "NYE", start: nyeStart, end: nyeEnd, allDay: true, location: nil)
+        XCTAssertEqual(LAATodayYearOverviewView.eventDayKeys(events: [nyeEvent], year: 2026, calendar: tokyoCal), ["2026-12-31"])
+        XCTAssertEqual(LAATodayYearOverviewView.eventDayKeys(events: [nyeEvent], year: 2027, calendar: tokyoCal), [])
+    }
+
     @MainActor func testToggleCalendarSelectionBumpsFilterRevisionWithoutProgrammaticChurn() {
         let calA = LAAGoogleCalendar(id: "work@example.com", title: "Work", color: "#00585E", selected: true, writable: true)
         let calB = LAAGoogleCalendar(id: "personal@example.com", title: "Personal", color: "#2E6B4A", selected: true, writable: true)

@@ -2075,7 +2075,10 @@ struct LAATodayYearOverviewView: View {
             var cursor = clampedStart
             var guardCount = 0
             while !(clampedEnd < cursor), guardCount < 370 {
-                keys.insert(LAADateText.string(cursor, .dateFile))
+                let components = cal.dateComponents([.year, .month, .day], from: cursor)
+                if let y = components.year, let m = components.month, let d = components.day {
+                    keys.insert(String(format: "%04d-%02d-%02d", y, m, d))
+                }
                 guard let next = cal.date(byAdding: .day, value: 1, to: cursor) else { break }
                 cursor = next
                 guardCount += 1
