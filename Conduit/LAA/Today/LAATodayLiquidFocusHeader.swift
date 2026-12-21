@@ -421,11 +421,9 @@ struct LAATodayLiquidDayScheduleView: View {
                 .padding(.horizontal, LAASpace.s16)
                 .padding(.bottom, LAASpace.s32)
             }
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                let offset = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
-                return min(1, max(0, offset / Self.collapseDistance))
-            } action: { _, nextProgress in
-                collapseProgress = nextProgress
+            .laaVerticalScrollOffsetChange { rawOffset in
+                let offset = max(0, rawOffset)
+                collapseProgress = min(1, max(0, offset / Self.collapseDistance))
             }
         }
         .padding(.horizontal, LAASpace.s16)
@@ -572,6 +570,22 @@ private enum LAATodayTimeFormatter {
     static func dayNumber(_ date: Date) -> String {
         let day = Calendar.current.component(.day, from: date)
         return "\(day)"
+    }
+}
+
+extension View {
+    /// Observes vertical scroll content offset on iOS 18+ / macOS 15+ while keeping iOS 17 builds clean.
+    @ViewBuilder
+    func laaVerticalScrollOffsetChange(_ action: @escaping (CGFloat) -> Void) -> some View {
+        if #available(iOS 18.0, macOS 15.0, *) {
+            self.onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, offset in
+                action(offset)
+            }
+        } else {
+            self
+        }
     }
 }
 #endif

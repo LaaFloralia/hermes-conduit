@@ -1428,9 +1428,7 @@ struct LAATodayDayTimelineView: View {
                         timelineGrid(plan: plan, metrics: metrics, canvasWidth: canvasW)
                     }
                 }
-                .onScrollGeometryChange(for: CGFloat.self) { geo in
-                    geo.contentOffset.y + geo.contentInsets.top
-                } action: { _, offset in
+                .laaVerticalScrollOffsetChange { offset in
                     if baselineScrollOffset == nil {
                         baselineScrollOffset = offset
                         return
