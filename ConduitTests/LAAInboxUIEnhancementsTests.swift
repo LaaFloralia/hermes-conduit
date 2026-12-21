@@ -1,6 +1,9 @@
 #if LAA_BUILD && DEBUG
 import LAAKit
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 import XCTest
 @testable import Conduit
 
@@ -174,9 +177,9 @@ final class LAAInboxUIEnhancementsTests: XCTestCase {
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
 
         let tracks = [
-            LAABGMOfficialTrack(id: "arc-01", title: "Quiet Arc No. 01", mood: "Deep Work · Ivory Pulse", bpm: 92, durationSec: 258),
-            LAABGMOfficialTrack(id: "bot-02", title: "Floralia Dusk", mood: "Reading · Plum Nocturne", bpm: 84, durationSec: 302),
-            LAABGMOfficialTrack(id: "zen-03", title: "Kyoto Hairline", mood: "Architecture · Ink Minimal", bpm: 98, durationSec: 226),
+            LAABGMOfficialTrack(id: "arc-01", title: "Quiet Arc No. 01", bpm: 92, mood: "Deep Work · Ivory Pulse", durationSec: 258),
+            LAABGMOfficialTrack(id: "bot-02", title: "Floralia Dusk", bpm: 84, mood: "Reading · Plum Nocturne", durationSec: 302),
+            LAABGMOfficialTrack(id: "zen-03", title: "Kyoto Hairline", bpm: 98, mood: "Architecture · Ink Minimal", durationSec: 226),
         ]
         let session = BGMFakeVoiceAudioSession()
         let coordinator = VoiceAudioSessionCoordinator(session: session)
