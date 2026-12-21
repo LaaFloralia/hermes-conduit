@@ -74,28 +74,28 @@ struct LAAMotionTabArtwork: View {
                     .stroke(style: strokeStyle)
             case .work:
                 let p = selected ? progress : 1
-                LAWorkRowsShape().stroke(style: strokeStyle)
-                LAWorkCheckSubpartShape()
+                LAAWorkRowsShape().stroke(style: strokeStyle)
+                LAAWorkCheckSubpartShape()
                     .trim(from: 0, to: max(0.15, p))
                     .stroke(style: strokeStyle)
                     .offset(x: (1 - p) * -1.8)
             case .today:
                 let p = selected ? progress : 1
-                LATodayFrameShape().stroke(style: strokeStyle)
-                LATodayTileSubpartShape()
+                LAATodayFrameShape().stroke(style: strokeStyle)
+                LAATodayTileSubpartShape()
                     .stroke(style: strokeStyle)
                     .rotationEffect(.degrees(Double(1 - p) * -12.0), anchor: .topLeading)
                     .offset(y: (1 - p) * -1.4)
             case .console:
                 let p = selected ? progress : 1
-                LAConsoleFrameShape().stroke(style: strokeStyle)
-                LAConsoleChevronSubpartShape()
+                LAAConsoleFrameShape().stroke(style: strokeStyle)
+                LAAConsoleChevronSubpartShape()
                     .stroke(style: strokeStyle)
                     .offset(x: sin(p * .pi) * 1.8)
             case .usage:
                 let p = progress
-                LAUsageArcShape().stroke(style: strokeStyle)
-                LAUsageNeedleSubpartShape()
+                LAAUsageArcShape().stroke(style: strokeStyle)
+                LAAUsageNeedleSubpartShape()
                     .stroke(style: strokeStyle)
                     .rotationEffect(.degrees(-8.0 + Double(p) * 30.0), anchor: UnitPoint(x: 0.5, y: 0.68))
             case .favorite:
