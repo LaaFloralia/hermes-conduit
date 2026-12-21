@@ -58,34 +58,48 @@ enum LAAMarkdownStyler {
 
     // MARK: Fonts
 
-    private static func bodyFont() -> UIFont {
-        UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: LAAType.bodySize))
+    /// The stored composer text size, resolved safely: an unset or
+    /// out-of-range value falls back to the default input size instead of
+    /// `UserDefaults.integer(forKey:)`'s 0 (`.smallest`).
+    nonisolated static func storedInputScale(in defaults: UserDefaults = .standard) -> CGFloat {
+        let raw = defaults.object(forKey: ChatTypography.inputPreferenceKey) as? Int
+        return raw.map(ChatTypography.inputSize(rawValue:))?.scale ?? ChatTypography.defaultInputSize.scale
     }
 
-    private static func bodyFont(weight: UIFont.Weight) -> UIFont {
-        UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: LAAType.bodySize, weight: weight))
+    /// Body point size for the Brain editor at `scale` (before Dynamic Type).
+    nonisolated static func inputBodySize(scale: CGFloat = storedInputScale()) -> CGFloat {
+        LAAType.bodySize * scale
     }
 
-    private static func italicBodyFont() -> UIFont {
-        UIFontMetrics(forTextStyle: .body).scaledFont(for: .italicSystemFont(ofSize: LAAType.bodySize))
+    private static func bodyFont(inputScale: CGFloat = storedInputScale()) -> UIFont {
+        UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: inputBodySize(scale: inputScale)))
     }
 
-    private static func headingFont(_ level: Int) -> UIFont {
+    private static func bodyFont(weight: UIFont.Weight, inputScale: CGFloat = storedInputScale()) -> UIFont {
+        UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: inputBodySize(scale: inputScale), weight: weight))
+    }
+
+    private static func italicBodyFont(inputScale: CGFloat = storedInputScale()) -> UIFont {
+        UIFontMetrics(forTextStyle: .body).scaledFont(for: .italicSystemFont(ofSize: inputBodySize(scale: inputScale)))
+    }
+
+    private static func headingFont(_ level: Int, inputScale: CGFloat = storedInputScale()) -> UIFont {
         switch level {
-        case 1: return UIFontMetrics(forTextStyle: .title1).scaledFont(for: .systemFont(ofSize: 24, weight: .bold))
-        case 2: return UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 20, weight: .bold))
-        default: return UIFontMetrics(forTextStyle: .title3).scaledFont(for: .systemFont(ofSize: 18, weight: .semibold))
+        case 1: return UIFontMetrics(forTextStyle: .title1).scaledFont(for: .systemFont(ofSize: 24 * inputScale, weight: .bold))
+        case 2: return UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 20 * inputScale, weight: .bold))
+        default: return UIFontMetrics(forTextStyle: .title3).scaledFont(for: .systemFont(ofSize: 18 * inputScale, weight: .semibold))
         }
     }
 
     /// Always-visible typing attributes for the paragraph at `location`, so the
     /// next typed or IME-composed character never inherits a hidden `0.1 pt` marker.
     static func baseTypingAttributes(for source: NSString, at location: Int,
-                                     literalKind: LAAMarkdownBlockKind?) -> [NSAttributedString.Key: Any] {
+                                     literalKind: LAAMarkdownBlockKind?,
+                                     inputScale: CGFloat = storedInputScale()) -> [NSAttributedString.Key: Any] {
         let clamped = min(max(0, location), source.length)
         let paraRange = LAAMarkdownFormat.paragraph(in: source, at: clamped)
         let output = paragraphOutput(in: source, range: paraRange, caretLocation: clamped,
-                                     literalKind: literalKind, detectsLinks: false)
+                                     literalKind: literalKind, detectsLinks: false, inputScale: inputScale)
         if let base = output.runs.first(where: { $0.reset }) {
             return base.attributes
         }
@@ -94,7 +108,7 @@ enum LAAMarkdownStyler {
         paragraph.paragraphSpacing = 0
         paragraph.lineBreakMode = .byWordWrapping
         return [
-            .font: bodyFont(),
+            .font: bodyFont(inputScale: inputScale),
             .foregroundColor: UIColor(LAAColor.text),
             .paragraphStyle: paragraph
         ]
@@ -113,15 +127,17 @@ enum LAAMarkdownStyler {
     /// `caretLocation` marks the line being edited: its inline markers stay
     /// visible so they can be typed or removed, while block markers are drawn
     /// as glyphs everywhere.
-    static func output(for text: String, caretLocation: Int?, limit: NSRange? = nil, detectsLinks: Bool = false) -> Output {
+    static func output(for text: String, caretLocation: Int?, limit: NSRange? = nil, detectsLinks: Bool = false,
+                       inputScale: CGFloat = storedInputScale()) -> Output {
         render(lines: LAAMarkdownParser.lines(in: text), textLength: (text as NSString).length,
-               caretLocation: caretLocation, limit: limit, detectsLinks: detectsLinks)
+               caretLocation: caretLocation, limit: limit, detectsLinks: detectsLinks, inputScale: inputScale)
     }
 
     /// Style a single paragraph using the literal context cached in text
     /// storage by the previous render. Delimiter edits rebuild that cache.
     static func paragraphOutput(in source: NSString, range: NSRange, caretLocation: Int?,
-                                literalKind: LAAMarkdownBlockKind?, detectsLinks: Bool) -> Output {
+                                literalKind: LAAMarkdownBlockKind?, detectsLinks: Bool,
+                                inputScale: CGFloat = storedInputScale()) -> Output {
         var contentsEnd = NSMaxRange(range)
         if contentsEnd > range.location && source.character(at: contentsEnd - 1) == 10 { contentsEnd -= 1 }
         let contents = source.substring(with: .init(location: range.location, length: contentsEnd - range.location))
@@ -131,11 +147,12 @@ enum LAAMarkdownStyler {
                                    markerRange: .init(location: 0, length: 0), contentRange: .init(location: 0, length: line.range.length), indent: 0)
         }
         return render(lines: lines, textLength: source.length, caretLocation: caretLocation,
-                      limit: nil, detectsLinks: detectsLinks, lastParagraphEnd: NSMaxRange(range))
+                      limit: nil, detectsLinks: detectsLinks, lastParagraphEnd: NSMaxRange(range), inputScale: inputScale)
     }
 
     private static func render(lines: [LAAMarkdownLine], textLength: Int, caretLocation: Int?,
-                               limit: NSRange?, detectsLinks: Bool, lastParagraphEnd: Int? = nil) -> Output {
+                               limit: NSRange?, detectsLinks: Bool, lastParagraphEnd: Int? = nil,
+                               inputScale: CGFloat = storedInputScale()) -> Output {
         var runs: [Run] = []
         runs.reserveCapacity(lines.count)
         var glyphs: [Glyph] = []
@@ -144,10 +161,10 @@ enum LAAMarkdownStyler {
         let link = UIColor(LAAColor.link)
         let paper = UIColor(LAAColor.subtleSurface)
         let rule = UIColor(LAAColor.separator)
-        let font = bodyFont()
-        let strongFont = bodyFont(weight: .semibold)
-        let italic = italicBodyFont()
-        let headings = [headingFont(1), headingFont(2), headingFont(3)]
+        let font = bodyFont(inputScale: inputScale)
+        let strongFont = bodyFont(weight: .semibold, inputScale: inputScale)
+        let italic = italicBodyFont(inputScale: inputScale)
+        let headings = [headingFont(1, inputScale: inputScale), headingFont(2, inputScale: inputScale), headingFont(3, inputScale: inputScale)]
         let monoSmall = monoFont(size: 13)
         let monoMedium = monoFont(size: 14)
         let monoInline = monoFont(size: 15)

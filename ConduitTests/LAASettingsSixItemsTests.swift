@@ -445,5 +445,28 @@ final class LAASettingsSixItemsTests: XCTestCase {
             XCTAssertGreaterThan(scales[index], scales[index - 1], "scales must be strictly monotonic")
         }
     }
+
+    func testMarkdownStylerInputScaleDefaultsAndScalesMonotonically() throws {
+        let suite = "laa.settings-test.markdowninputscale.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Unset must resolve to the default input size, never 0 (.smallest).
+        XCTAssertEqual(LAAMarkdownStyler.storedInputScale(in: defaults), ChatTypography.defaultInputSize.scale, accuracy: 0.0001)
+        XCTAssertEqual(LAAMarkdownStyler.storedInputScale(in: defaults), 1.125, accuracy: 0.0001)
+
+        var previous: CGFloat = 0
+        for size in ChatTextSize.allCases {
+            defaults.set(size.rawValue, forKey: ChatTypography.inputPreferenceKey)
+            let scale = LAAMarkdownStyler.storedInputScale(in: defaults)
+            XCTAssertEqual(scale, size.scale, accuracy: 0.0001)
+            XCTAssertGreaterThan(scale, previous, "scales must be strictly monotonic")
+            previous = scale
+        }
+
+        // Out-of-range stored values fall back to the default input size.
+        defaults.set(99, forKey: ChatTypography.inputPreferenceKey)
+        XCTAssertEqual(LAAMarkdownStyler.storedInputScale(in: defaults), ChatTypography.defaultInputSize.scale, accuracy: 0.0001)
+    }
 }
 #endif

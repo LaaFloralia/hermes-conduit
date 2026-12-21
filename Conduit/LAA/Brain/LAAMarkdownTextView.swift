@@ -22,8 +22,14 @@ struct LAAMarkdownTextView: UIViewRepresentable {
     let onTextChange: (String) -> Void
     let onSelectionChange: (NSRange) -> Void
 
+    @AppStorage(ChatTypography.inputPreferenceKey) private var inputTextSizeRaw = ChatTypography.defaultInputSize.rawValue
+
+    private var inputScale: CGFloat { ChatTypography.inputSize(rawValue: inputTextSizeRaw).scale }
+
     func makeUIView(context: Context) -> LAAMarkdownUITextView {
         let view = LAAMarkdownUITextView()
+        view.inputScale = inputScale
+        context.coordinator.lastInputScale = inputScale
         view.delegate = context.coordinator
         view.session = session
         view.segmentID = segmentID
@@ -77,6 +83,14 @@ struct LAAMarkdownTextView: UIViewRepresentable {
             context.coordinator.lastStyleToken = styleToken
         }
 
+        let scale = inputScale
+        let scaleChanged = abs(scale - context.coordinator.lastInputScale) > 0.0001
+        if scaleChanged {
+            context.coordinator.lastInputScale = scale
+            view.inputScale = scale
+            if !view.acceptsLiveStyling { view.needsFullRestyleAfterEdit = true }
+        }
+
         var didMutate = false
         if view.text != text, view.markedTextRange == nil {
             if view.isFirstResponder, !view.applying {
@@ -94,7 +108,7 @@ struct LAAMarkdownTextView: UIViewRepresentable {
                 context.coordinator.restyle(view, full: true)
                 didMutate = true
             }
-        } else if styleChanged, view.acceptsLiveStyling {
+        } else if (styleChanged || scaleChanged), view.acceptsLiveStyling {
             context.coordinator.restyle(view, full: true)
             didMutate = true
         }
@@ -132,9 +146,10 @@ struct LAAMarkdownTextView: UIViewRepresentable {
         var lastStyleToken = ""
         var lastFocusRequestID = 0
         var lastKnownWidth: CGFloat = 0
+        var lastInputScale: CGFloat = 0
         private var adoptGeneration = 0
         private var pendingHeight: CGFloat?
-        private var heightMeasure: (width: CGFloat, textSize: UIContentSizeCategory, height: CGFloat)?
+        private var heightMeasure: (width: CGFloat, textSize: UIContentSizeCategory, scale: CGFloat, height: CGFloat)?
 
         init(parent: LAAMarkdownTextView) {
             self.parent = parent
@@ -426,7 +441,8 @@ struct LAAMarkdownTextView: UIViewRepresentable {
                 let caret = view.selectedRange.location
                 let para = LAAMarkdownFormat.paragraph(in: source, at: caret)
                 view.typingAttributes = LAAMarkdownStyler.baseTypingAttributes(
-                    for: source, at: caret, literalKind: view.literalKind(at: para.location)
+                    for: source, at: caret, literalKind: view.literalKind(at: para.location),
+                    inputScale: view.inputScale
                 )
             }
         }
@@ -462,7 +478,9 @@ struct LAAMarkdownTextView: UIViewRepresentable {
             paragraphBeforeEdit = nil
             let text = textView.text ?? ""
             let range = NSRange(location: 0, length: (text as NSString).length)
-            let output = LAAMarkdownStyler.output(for: text, caretLocation: textView.selectedRange.location, detectsLinks: parent.onOpenLink != nil)
+            let scale = (textView as? LAAMarkdownUITextView)?.inputScale ?? parent.inputScale
+            let output = LAAMarkdownStyler.output(for: text, caretLocation: textView.selectedRange.location,
+                                                  detectsLinks: parent.onOpenLink != nil, inputScale: scale)
             apply(textView, target: range, output: output)
             if let view = textView as? LAAMarkdownUITextView {
                 view.emptyLastParagraphKind = output.emptyLastParagraphKind
@@ -473,7 +491,7 @@ struct LAAMarkdownTextView: UIViewRepresentable {
         private func applyParagraph(_ view: LAAMarkdownUITextView, range: NSRange, literal: LAAMarkdownBlockKind?) {
             let output = LAAMarkdownStyler.paragraphOutput(in: view.textStorage.string as NSString, range: range,
                                                            caretLocation: view.selectedRange.location, literalKind: literal,
-                                                           detectsLinks: parent.onOpenLink != nil)
+                                                           detectsLinks: parent.onOpenLink != nil, inputScale: view.inputScale)
             apply(view, target: range, output: output)
         }
 
@@ -510,7 +528,8 @@ struct LAAMarkdownTextView: UIViewRepresentable {
                     textView.typingAttributes = base.attributes
                 } else if let view = textView as? LAAMarkdownUITextView {
                     view.typingAttributes = LAAMarkdownStyler.baseTypingAttributes(
-                        for: source, at: caret, literalKind: view.literalKind(at: para.location)
+                        for: source, at: caret, literalKind: view.literalKind(at: para.location),
+                        inputScale: view.inputScale
                     )
                 }
             }
@@ -519,7 +538,9 @@ struct LAAMarkdownTextView: UIViewRepresentable {
 
         func measuredHeight(of textView: UITextView, width: CGFloat) -> CGFloat {
             let textSize = textView.traitCollection.preferredContentSizeCategory
-            if !textView.isFirstResponder, let measure = heightMeasure, abs(measure.width - width) < 0.5, measure.textSize == textSize {
+            let scale = (textView as? LAAMarkdownUITextView)?.inputScale ?? parent.inputScale
+            if !textView.isFirstResponder, let measure = heightMeasure, abs(measure.width - width) < 0.5,
+               measure.textSize == textSize, abs(measure.scale - scale) < 0.0001 {
                 return measure.height
             }
             let size = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
@@ -533,11 +554,11 @@ struct LAAMarkdownTextView: UIViewRepresentable {
                     return false
                 }
                 let insetY = textView.textContainerInset.top + textView.textContainerInset.bottom
-                let line = ceil(UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: LAAType.bodySize)).lineHeight * 1.7)
+                let line = ceil(UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: LAAMarkdownStyler.inputBodySize(scale: scale))).lineHeight * 1.7)
                 contentHeight = max(contentHeight, ceil(usedMaxY + insetY + line * 0.25))
             }
             let height = max(LAASpacing.minimumTouchTarget, contentHeight + 4)
-            heightMeasure = textView.isFirstResponder ? nil : (width, textSize, height)
+            heightMeasure = textView.isFirstResponder ? nil : (width, textSize, scale, height)
             return height
         }
 
@@ -768,6 +789,14 @@ final class LAAMarkdownUITextView: UITextView {
     var onOpenLink: ((String) -> Void)?
     var onPasteImage: ((NSItemProvider) -> Void)?
     var onTraitsChanged: (() -> Void)?
+    /// Composer text size scale for the Brain editor. Changing it updates the
+    /// view's fallback font; the coordinator restyles the text right after.
+    var inputScale: CGFloat = LAAMarkdownStyler.storedInputScale() {
+        didSet {
+            guard abs(inputScale - oldValue) > 0.0001, acceptsLiveStyling else { return }
+            font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: LAAMarkdownStyler.inputBodySize(scale: inputScale)))
+        }
+    }
     var segmentID: UUID?
     var onCheckboxTap: ((Int) -> Void)?
     var onTextSettled: (() -> Void)?
@@ -843,7 +872,7 @@ final class LAAMarkdownUITextView: UITextView {
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         adjustsFontForContentSizeCategory = true
         showsVerticalScrollIndicator = false
-        font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: LAAType.bodySize))
+        font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: LAAMarkdownStyler.inputBodySize(scale: inputScale)))
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.cancelsTouchesInView = true
         tap.delegate = self
@@ -935,7 +964,8 @@ final class LAAMarkdownUITextView: UITextView {
         let source = textStorage.string as NSString
         let para = LAAMarkdownFormat.paragraph(in: source, at: clampedSelection.location)
         typingAttributes = LAAMarkdownStyler.baseTypingAttributes(
-            for: source, at: clampedSelection.location, literalKind: literalKind(at: para.location)
+            for: source, at: clampedSelection.location, literalKind: literalKind(at: para.location),
+            inputScale: inputScale
         )
         if revealCaret { requestCaretReveal() }
         onTextSettled?()
@@ -1033,7 +1063,7 @@ final class LAAMarkdownUITextView: UITextView {
         // An item that holds only its hidden marker (UITextView's own font is
         // the first character's, often a hidden heading mark): the body size
         // its text will take.
-        return UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: LAAType.bodySize))
+        return UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: LAAMarkdownStyler.inputBodySize(scale: inputScale)))
     }
 
     /// The baseline and box, in this view's coordinates, of the line fragment
