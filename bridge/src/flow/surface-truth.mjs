@@ -156,15 +156,16 @@ const FOLLOWING_BUILD_DELIVERY = [
 const IOS_EXCLUSION_ITEM_GUARD = '(?!して|する|し[、。]|を行[いう]|行[いう]|上げ[てるた]|配信し|アップロードし|リリースし|提出し|(?:へ|に)(?:配信|アップロード|リリース|提出|上げ)|(?:が)?必須|ただし|だが|しかし|であり|ではなく|じゃなく)';
 const IOS_EXCLUSION_SEP = '(?:[ \\t]*(?:[・/／＋+]|、\\s*(?:および|及び)|および|及び|[とや]|、)[ \\t]*)';
 const IOS_EXCLUSION_ITEM = `(?:${IOS_EXCLUSION_ITEM_GUARD}[^・/／＋+、。！？\\n;；はをが（）()「」『』]){1,20}(?:[（(](?:${IOS_EXCLUSION_ITEM_GUARD}[^）)\\n。！？]){1,32}[）)])?`;
-// Pre-gate-scoped `iOSビルド` / `iOS build` checks (e.g. `laa-app-gate pre` or `CODE_SIGNING_ALLOWED=NO`)
-// do not request TestFlight delivery; phrases with `後`/`以降`/`なし`/`無し`/`抜き` or delivery verbs are preserved.
-const IOS_PRE_GATE_MARKER = '(?:pre[- ]?gate(?![ \\t]*(?:後|以降|なし|無し|抜き))|laa-app-gate\\s+pre(?:\\s+[\\w.-]+)?(?![ \\t]*(?:後|以降|なし|無し|抜き))|CODE_SIGNING_ALLOWED\\s*=\\s*NO)';
+// Pre-gate-scoped `iOSビルド` / `iOS build` checks (e.g. `preゲート`, `pre限定`, `pre全項目`,
+// `laa-app-gate pre`, or `CODE_SIGNING_ALLOWED=NO`) do not request TestFlight delivery;
+// phrases with `後`/`以降`/`なし`/`無し`/`抜き` or delivery verbs are preserved.
+const IOS_PRE_GATE_MARKER = '(?:(?<![\\w/.-])pre(?:[- ]?gate|ゲート|限定|全項目|のみ|範囲|項目)(?![ \\t]*(?:後|以降|なし|無し|抜き))|laa-app-gate\\s+pre(?:\\s+[\\w.-]+)?(?![ \\t]*(?:後|以降|なし|無し|抜き))|CODE_SIGNING_ALLOWED\\s*=\\s*NO)';
 const IOS_BUILD_TOKEN = '(?:(?<![\\w/.-])iOS[ \\t]*(?:(?:generic|Release|debug|unsigned|の)[ \\t]*)*ビルド(?:確認|チェック|検査|検証)?|(?<![\\w/.-])iOS[ \\t]+(?:(?:generic|release|debug|unsigned)[ \\t]+)*build(?:[ \\t]+check)?\\b)';
 const IOS_PRE_GATE_PAREN_GUARD = '(?!後|以降|させ|通過[し後]|完了[し後]|配信|リリース|アップロード|提出|post[- ]?gate|TestFlight|テストフライト|iPhone)';
 const IOS_PAREN_DELIVERY_GUARD = '(?!配信(?:して|する|を行)|リリース(?:して|する|を行)|アップロード(?:して|する|を行)|提出(?:して|する|を行)|(?:へ|に)(?:配信|アップロード|リリース|提出|上げ)|post[- ]?gate)';
 const IOS_PRE_GATE_BUILD_CHECK = [
-  `${IOS_PRE_GATE_MARKER}[ \\t]*(?:[（(](?:${IOS_PRE_GATE_PAREN_GUARD}[^）)\\n。！？]){0,48}[）)][ \\t]*(?:の|で|における|[・/／:：])?[ \\t]*|[（(](?:${IOS_PRE_GATE_PAREN_GUARD}[^）)\\n。！？]){0,48}|(?:(?:限定|のみ|だけ|範囲|内|専用|対象|[- ]?only)(?:の|で|[:：])?[ \\t]*|(?:の|で|における|[・/／:：])[ \\t]*|[ \\t]+)(?:${IOS_PRE_GATE_PAREN_GUARD}[^。！？\\n;；、]){0,32})${IOS_BUILD_TOKEN}`,
-  `${IOS_BUILD_TOKEN}(?:(?:確認|チェック|検査|検証|のみ|だけ|対象|の|は|を){0,3}[ \\t]*[（(](?:${IOS_PAREN_DELIVERY_GUARD}[^）)\\n。！？]){0,48}?${IOS_PRE_GATE_MARKER}(?:${IOS_PAREN_DELIVERY_GUARD}[^）)\\n。！？]){0,48}[）)]|[ \\t]*(?:の|は|が|を|における|[:：]|\\s+(?:in|for|via|under|during|within)\\s+(?:the\\s+)?)[ \\t]*${IOS_PRE_GATE_MARKER})`,
+  `${IOS_PRE_GATE_MARKER}[ \\t]*(?:[（(](?:${IOS_PRE_GATE_PAREN_GUARD}[^）)\\n。！？]){0,48}[）)][ \\t]*(?:の|で|における|[・/／:：])?[ \\t]*|[（(](?:${IOS_PRE_GATE_PAREN_GUARD}[^）)\\n。！？]){0,48}|(?:(?:限定|のみ|だけ|範囲|内|専用|対象|[- ]?only)(?:の|で|[:：])?[ \\t]*|(?:の|で|における|[・/／:：])[ \\t]*|[ \\t]+)(?:${IOS_PRE_GATE_PAREN_GUARD}[^。！？\\n;；、]){0,32})?[「『]?${IOS_BUILD_TOKEN}[」』]?`,
+  `[「『]?${IOS_BUILD_TOKEN}[」』]?(?:(?:確認|チェック|検査|検証|のみ|だけ|対象|の|は|を){0,3}[ \\t]*[（(](?:${IOS_PAREN_DELIVERY_GUARD}[^）)\\n。！？]){0,48}?${IOS_PRE_GATE_MARKER}(?:${IOS_PAREN_DELIVERY_GUARD}[^）)\\n。！？]){0,48}[）)]|[ \\t]*(?:の|は|が|を|を含む|における|[:：]|\\s+(?:in|for|via|under|during|within)\\s+(?:the\\s+)?)[ \\t]*${IOS_PRE_GATE_MARKER})`,
 ].join('|');
 // Non-delivery references to TestFlight/iOS in record checks, harness contracts, workflow
 // config, CLI flags, pre-gate-only iOS build checks, or deferred/negated clauses. Stripped
@@ -269,7 +270,8 @@ function stripFilesystemPaths(text) {
 // "deliver ... to Mac mini") is always preserved so mixed requests keep full Surface-Truth
 // enforcement.
 const SURFACE_TRUTH_META_ID_RE = /\b(?:surface-truth(?:\.mjs)?|surface_truth_[a-z_]+|(?:HP_SITE|HP_ROOT_INTENT|EXPLICIT_SUBROUTE|WEB_VISUAL|IOS_TESTFLIGHT|MAC_APP|DRIVE_VIDEO|VIDEO_REFERENCE_ONLY)_RE|extractRequestedSurfaces|extractRequiredSurfaces|evaluateSurfaceTruth|project_delivery(?:\.py)?|test_project_delivery(?:\.py)?|review_gap|_requires_native_delivery|native_delivery_evidence_missing)\b/i;
-const SURFACE_TRUTH_META_VERB_RE = /誤判定|誤検知|誤付与|誤ブロック|誤反応|誤爆|誤検出|厳格化|捕捉|一致|要求しない|分類|証明(?:不要|必須)|正規表現|None\s*を返す|を検出|検出維持|回帰(?:テスト|試験)|単体(?:テスト|試験)|既存テスト|テストケース|false[- ]?positive|regression\s+test|unit\s+test|\bunittest\b|matcher|regex|\bmatch(?:es|ing)?\b|\btighten(?:ed|ing)?\b|\breturns?\s+None\b|\bdetect(?:s|ing|ion)?\b/iu;
+const SURFACE_TRUTH_META_VERB_RE = /誤判定|誤検知|誤付与|誤ブロック|誤反応|誤爆|誤検出|厳格化|捕捉|一致|要求しない|要求する|を要求|判定対象外|分類|証明(?:不要|必須)|正規表現|None\s*を返す|を検出|検出維持|回帰(?:テスト|試験)|単体(?:テスト|試験)|既存テスト|テストケース|false[- ]?positive|regression\s+test|unit\s+test|\bunittest\b|matcher|regex|\bmatch(?:es|ing)?\b|\btighten(?:ed|ing)?\b|\breturns?\s+None\b|\bdetect(?:s|ing|ion)?\b/iu;
+const SURFACE_TRUTH_EXAMPLE_PAREN_RE = /(?:例|配信要求|要求例|表現|文言|ケース|テストケース|正規表現)\s*[（(][^）)\n]{1,120}(?:等|など)?[）)]|[「『][^」』\n]{1,80}[」』]/gu;
 const SURFACE_TRUTH_FOLLOWUP_TEST_SPEC_RE = /(?:捕捉(?:維持)?|検出維持|証明(?:必須|不要)(?:を維持)?|誤検知|誤判定|誤付与|誤ブロック|誤反応|誤爆|誤検出).{0,24}(?:回帰(?:テスト|試験)|単体(?:テスト|試験)|テスト|試験|確認|維持|する|しない)|(?:回帰(?:テスト|試験)|単体(?:テスト|試験)|テストケース)を(?:追加|実装|作成|実施|実行|行う|する)/iu;
 // Package-label and flow-governance references (e.g. "wp8（a12 iOS TestFlight・Mac配信）を開始可能にする")
 // describe sibling package scope/startability rather than requesting this session to deliver that surface.
@@ -374,7 +376,8 @@ function stripSurfaceTruthMetaSpecSentences(text) {
   return raw
     .split(/(?<=[。！？\n])|(?<=\.)(?=\s+[A-Z(（\d])/)
     .map((seg) => {
-      if (DIRECT_SURFACE_DELIVERY_IMPERATIVE_RE.test(seg)) return seg;
+      const segWithoutExamples = seg.replace(SURFACE_TRUTH_EXAMPLE_PAREN_RE, ' ');
+      if (DIRECT_SURFACE_DELIVERY_IMPERATIVE_RE.test(segWithoutExamples)) return seg;
       if (SURFACE_TRUTH_META_ID_RE.test(seg) && SURFACE_TRUTH_META_VERB_RE.test(seg)) return ' ';
       if (SURFACE_TRUTH_FOLLOWUP_TEST_SPEC_RE.test(seg)) return ' ';
       return seg;

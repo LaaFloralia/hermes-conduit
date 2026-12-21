@@ -1812,6 +1812,11 @@ test('Surface-Truth strips compound TestFlight non-delivery exclusions and pre-g
     'iOS build check (pre-gate only)',
     'Hortensia｜pre-gate（iOSビルド）のみ実施。TestFlight配信・実機依頼は対象外。',
     'laa-app-gate pre hortensia の generic iOS Release build を確認する。TestFlight配信・実機依頼は対象外。',
+    'preゲート限定の「iOSビルド」確認',
+    'preゲート限定のiOSビルド確認',
+    'pre限定iOSビルド確認',
+    '既存ログと対象リビジョン・実行順を照合し、免除や記録の手修正なしに正規手順でiOSビルドを含むpre全項目の合格と判定を確認する。TestFlight配信・実機依頼は対象外。',
+    'Bridge｜surface-truth.mjs のpre限定iOSビルド・複合除外語（TestFlight配信・実機依頼は対象外）誤判定修正と回帰試験\nbridge/src/flow/surface-truth.mjs の2箇所で、配信対象外・pre限定の要件（req_fb1161575a95）に対して surface_truth_ios_unverified が誤発火する。(1) 163行目 IOS_TESTFLIGHT_NON_DELIVERY_RE が「TestFlight配信・実機依頼は対象外」のように配信と対象外の間に「・実機依頼」等の複合語が入ると除去できない。(2) 68行目 IOS_TESTFLIGHT_RE がpreゲート限定の「iOSビルド」確認でも無条件に ios_testflight を要求する。修正要件：配信要求（TestFlightへ配信して / laa-xcc start --kind testflight 等）の証明必須を維持したまま、複合除外表現とpreゲート限定のiOSビルド確認だけを判定対象外とし、bridge/test/surface-truth-self-improvement.test.mjs に陽性（配信要求は引き続き拒否）・陰性（除外語・pre限定iOSビルド確認は非誤発火）の回帰試験を追加する。アプリ配信・post（req_051b9a76075f）は対象外。',
   ];
   for (const text of nonDeliveryCases) {
     const surfaces = extractRequestedSurfaces([text]);
@@ -1850,6 +1855,12 @@ test('Surface-Truth strips compound TestFlight non-delivery exclusions and pre-g
     'iOSビルド（261216）を作成する',
     'pre-gateのiOSビルド確認とiOS版261216の配信を完了する',
     'iOSビルド（pre-gate）の後、TestFlightへ配信して',
+    'preゲート後のiOSビルド（261216）を作成する',
+    'preゲートなしのiOSビルドを配信する',
+    'pre全項目合格後のiOSビルド（261216）を作成する',
+    'iOSビルドを含むpre全項目を通し、TestFlightへ配信して',
+    'surface-truth.mjs の回帰テスト（例：テストケース）を追加して、iPhone TestFlightへ配信して',
+    'surface-truth.mjsを直し、追加作業（TestFlightへ配信して）を完了する',
   ];
   for (const text of activeDeliveryCases) {
     const surfaces = extractRequestedSurfaces([text]);
