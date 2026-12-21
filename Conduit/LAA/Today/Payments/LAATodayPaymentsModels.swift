@@ -628,16 +628,31 @@ enum LAATodayPaymentsEngine {
         return String(format: "%@%.2f", currency.symbol, amount)
     }
 
-    static func weekdayLabel(year: Int, month: Int, day: Int, cal: Calendar = calendar) -> String {
+    static func weekdayLabel(
+        year: Int,
+        month: Int,
+        day: Int,
+        cal: Calendar = calendar,
+        language: AppLanguage = AppLanguage.current
+    ) -> String {
         var comps = DateComponents()
         comps.year = year
         comps.month = month
         comps.day = day
         guard let date = cal.date(from: comps) else { return "" }
-        let symbols = ["日", "月", "火", "水", "木", "金", "土"]
         let idx = cal.component(.weekday, from: date) - 1
+        let locale = LAATodayMonthAccessibility.effectiveLocale(for: language)
+        if locale.language.languageCode?.identifier == "ja" {
+            let symbols = ["日", "月", "火", "水", "木", "金", "土"]
+            guard symbols.indices.contains(idx) else { return "" }
+            return "\(symbols[idx])曜"
+        }
+        var localizedCalendar = Calendar(identifier: .gregorian)
+        localizedCalendar.locale = locale
+        localizedCalendar.timeZone = cal.timeZone
+        let symbols = localizedCalendar.shortWeekdaySymbols
         guard symbols.indices.contains(idx) else { return "" }
-        return "\(symbols[idx])曜"
+        return symbols[idx]
     }
 }
 #endif

@@ -823,7 +823,7 @@ struct LAATodayRoutineView: View {
                         .fontWeight(.semibold)
                         .monospacedDigit()
                         .foregroundStyle(LAAColor.text)
-                    Text(verbatim: LAATodayTimelineMetrics.compactWeekdayTitle(today))
+                    Text(verbatim: LAATodayTimelineMetrics.compactWeekdayTitle(today, language: appLanguage.selection))
                         .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.secondaryText)
                 }

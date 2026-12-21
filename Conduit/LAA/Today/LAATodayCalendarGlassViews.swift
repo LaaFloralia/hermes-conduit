@@ -22,6 +22,7 @@ struct LAATodayCalendarHeaderCard: View {
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @ScaledMetric(relativeTo: .title2) private var largeDateSize: CGFloat = 24
     @ScaledMetric(relativeTo: .body) private var stripNumberSize: CGFloat = 16
     @Namespace private var dayHighlight
@@ -61,40 +62,20 @@ struct LAATodayCalendarHeaderCard: View {
     }
 
     private var primaryDateTitle: String {
-        let cal = Calendar.current
-        switch calendar.mode {
-        case .day, .list:
-            return LAADateText.string(calendar.selectedDate, .monthDay)
-        case .week:
-            let days = weekDays
-            guard let first = days.first, let last = days.last else {
-                return LAADateText.string(calendar.selectedDate, .monthDay)
-            }
-            if cal.isDate(first, equalTo: last, toGranularity: .month) {
-                return "\(LAADateText.string(first, .monthDay)) – \(LAADateText.string(last, .dayNumber))日"
-            }
-            let m1 = cal.component(.month, from: first), d1 = cal.component(.day, from: first)
-            let m2 = cal.component(.month, from: last), d2 = cal.component(.day, from: last)
-            return "\(m1)/\(d1) – \(m2)/\(d2)"
-        case .month:
-            return LAADateText.string(calendar.selectedDate, .yearMonth)
-        case .year:
-            let year = cal.component(.year, from: calendar.selectedDate)
-            return "\(year)年"
-        }
+        LAATodayMonthAccessibility.headerPrimaryTitle(
+            mode: calendar.mode,
+            selectedDate: calendar.selectedDate,
+            weekDays: weekDays,
+            language: appLanguage.selection
+        )
     }
 
     private var secondaryDateSubtitle: String? {
-        let cal = Calendar.current
-        let year = cal.component(.year, from: calendar.selectedDate)
-        switch calendar.mode {
-        case .day, .list:
-            return "\(year)年 · \(LAADateText.string(calendar.selectedDate, .weekday))曜日"
-        case .week:
-            return "\(year)年"
-        case .month, .year:
-            return nil
-        }
+        LAATodayMonthAccessibility.headerSecondarySubtitle(
+            mode: calendar.mode,
+            selectedDate: calendar.selectedDate,
+            language: appLanguage.selection
+        )
     }
 
     var body: some View {
@@ -156,12 +137,14 @@ struct LAATodayCalendarHeaderCard: View {
             if desktop { todayIndicatorSlot }
 
             LAAGlassButtonGroup {
-                LAAChromeIconButton(icon: .back, label: "Previous", identifier: "laa.today.calendar.previous",
+                LAAChromeIconButton(icon: .back, label: AppLocalization.string("Previous", language: appLanguage.selection),
+                                    identifier: "laa.today.calendar.previous",
                                     tint: LAAColor.text, onGlass: true) {
                     stepPeriod(-1)
                 }
                 LAAGlassGroupDivider()
-                LAAChromeIconButton(systemName: "chevron.right", label: "Next", identifier: "laa.today.calendar.next",
+                LAAChromeIconButton(systemName: "chevron.right", label: AppLocalization.string("Next", language: appLanguage.selection),
+                                    identifier: "laa.today.calendar.next",
                                     tint: LAAColor.text, onGlass: true) {
                     stepPeriod(1)
                 }
@@ -324,21 +307,23 @@ struct LAATodayCalendarHeaderCard: View {
             VStack(spacing: 0) {
                 if today {
                     // Tear-off calendar top binding strip (Ref #03 @deslinz_)
-                    Text(verbatim: LAADateText.string(day, .weekday))
+                    Text(verbatim: LAATodayMonthAccessibility.weekdayShortTitle(day, language: appLanguage.selection))
                         .laaTextStyle(.note)
                         .fontWeight(.semibold)
                         .foregroundStyle(selected ? LAAColor.filledButtonText : LAAColor.filledButtonText)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 2)
                         .background(selected ? LAAColor.filledButtonText.opacity(0.18) : LAAColor.filledButton)
                 }
                 VStack(spacing: 3) {
                     if !today {
-                        Text(verbatim: LAADateText.string(day, .weekday))
+                        Text(verbatim: LAATodayMonthAccessibility.weekdayShortTitle(day, language: appLanguage.selection))
                             .laaTextStyle(.note)
                             .foregroundStyle(selected ? LAAColor.filledButtonText.opacity(0.85) : LAAColor.secondaryText)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                     }
                     Text(verbatim: LAADateText.string(day, .dayNumber))
                         .font(.system(size: desktop ? stripNumberSize * LAAType.platformScale : stripNumberSize,
@@ -389,7 +374,9 @@ struct LAATodayCalendarHeaderCard: View {
             }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityLabel(Text(verbatim: LAADateText.string(day, .day) + (today ? " · " + LAACopy.Today.todayBadge : "")))
+        .accessibilityLabel(Text(verbatim: today
+            ? LAATodayMonthAccessibility.todayDayLabel(day, language: appLanguage.selection)
+            : LAATodayMonthAccessibility.dayDateLabel(day, language: appLanguage.selection)))
         .accessibilityIdentifier("laa.today.weekstrip.day.\(dayID)")
     }
 
@@ -834,8 +821,8 @@ struct LAATodayTimelineMetrics {
         compactDateFormatter.string(from: date)
     }
 
-    static func compactWeekdayTitle(_ date: Date) -> String {
-        compactWeekdayFormatter.string(from: date)
+    static func compactWeekdayTitle(_ date: Date, language: AppLanguage = AppLanguage.current) -> String {
+        LAATodayMonthAccessibility.weekdayShortTitle(date, language: language)
     }
 
     private static let compactDateFormatter: DateFormatter = {
@@ -843,14 +830,6 @@ struct LAATodayTimelineMetrics {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.calendar = Calendar(identifier: .gregorian)
         f.dateFormat = "MM/dd"
-        return f
-    }()
-
-    private static let compactWeekdayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.calendar = Calendar(identifier: .gregorian)
-        f.dateFormat = "EEE"
         return f
     }()
 }
@@ -1696,6 +1675,7 @@ struct LAATodayWeekMatrixView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.laaDesktop) private var desktop
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
 
     private let ticks = [3, 6, 9, 12, 15, 18, 21]
     private var tileWidth: CGFloat { desktop ? 52 : 46 }
@@ -1743,10 +1723,12 @@ struct LAATodayWeekMatrixView: View {
         return HStack(spacing: LAASpace.s8) {
             Button { onSelectDay(day) } label: {
                 VStack(spacing: 2) {
-                    Text(verbatim: LAADateText.string(day, .weekday))
+                    Text(verbatim: LAATodayMonthAccessibility.weekdayShortTitle(day, language: appLanguage.selection))
                         .laaTextStyle(.note)
                         .foregroundStyle(selected ? LAAColor.filledButtonText.opacity(0.85)
                                          : (today ? LAAColor.link : LAAColor.secondaryText))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                     Text(verbatim: LAADateText.string(day, .dayNumber))
                         .laaTextStyle(.body)
                         .fontWeight(.semibold)
@@ -1767,7 +1749,9 @@ struct LAATodayWeekMatrixView: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityLabel(Text(verbatim: LAADateText.string(day, .day)))
+            .accessibilityLabel(Text(verbatim: today
+                ? LAATodayMonthAccessibility.todayDayLabel(day, language: appLanguage.selection)
+                : LAATodayMonthAccessibility.dayDateLabel(day, language: appLanguage.selection)))
 
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
@@ -1856,21 +1840,213 @@ enum LAATodayMonthAccessibility {
         return same ? .current : Locale(identifier: shown)
     }
 
+    enum MonthStyle {
+        case abbreviated
+        case full
+    }
+
+    private static func isJapanese(_ language: AppLanguage) -> Bool {
+        effectiveLocale(for: language).language.languageCode?.identifier == "ja"
+    }
+
+    private static func formattedDate(
+        _ date: Date,
+        template: String,
+        language: AppLanguage,
+        timeZone: TimeZone
+    ) -> String {
+        let locale = effectiveLocale(for: language)
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        return formatter.string(from: date)
+    }
+
     static func dayDateLabel(
         _ day: Date,
         language: AppLanguage = AppLanguage.current,
         timeZone: TimeZone = .autoupdatingCurrent
     ) -> String {
-        let locale = effectiveLocale(for: language)
-        if locale.language.languageCode?.identifier == "ja" {
+        if isJapanese(language) {
             return LAADateText.string(day, .day, timeZone: timeZone)
         }
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = timeZone
-        formatter.setLocalizedDateFormatFromTemplate("MMMEd")
-        return formatter.string(from: day)
+        return formattedDate(day, template: "MMMEd", language: language, timeZone: timeZone)
+    }
+
+    static func todayDayLabel(
+        _ day: Date,
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        let dateText = dayDateLabel(day, language: language, timeZone: timeZone)
+        return AppLocalization.string("\(dateText), Today", language: language)
+    }
+
+    static func monthDayTitle(
+        _ day: Date,
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        if isJapanese(language) {
+            return LAADateText.string(day, .monthDay, timeZone: timeZone)
+        }
+        return formattedDate(day, template: "MMMd", language: language, timeZone: timeZone)
+    }
+
+    static func yearMonthTitle(
+        _ date: Date,
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent,
+        style: MonthStyle = .full
+    ) -> String {
+        if isJapanese(language) {
+            return LAADateText.string(date, .yearMonth, timeZone: timeZone)
+        }
+        return formattedDate(date, template: style == .abbreviated ? "yMMM" : "yMMMM", language: language, timeZone: timeZone)
+    }
+
+    static func yearMonthTitle(
+        year: Int,
+        month: Int,
+        language: AppLanguage = AppLanguage.current
+    ) -> String {
+        let utc = TimeZone(secondsFromGMT: 0) ?? .gmt
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        var comps = DateComponents()
+        comps.year = year
+        comps.month = month
+        comps.day = 15
+        guard let date = calendar.date(from: comps) else {
+            return isJapanese(language) ? "\(year)年\(month)月" : "\(month)/\(year)"
+        }
+        return yearMonthTitle(date, language: language, timeZone: utc)
+    }
+
+    static func yearTitle(
+        _ year: Int,
+        language: AppLanguage = AppLanguage.current
+    ) -> String {
+        if isJapanese(language) {
+            return "\(year)年"
+        }
+        let utc = TimeZone(secondsFromGMT: 0) ?? .gmt
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        var comps = DateComponents()
+        comps.year = year
+        comps.month = 6
+        comps.day = 15
+        guard let date = calendar.date(from: comps) else {
+            return "\(year)"
+        }
+        return formattedDate(date, template: "y", language: language, timeZone: utc)
+    }
+
+    static func monthTitle(
+        month: Int,
+        language: AppLanguage = AppLanguage.current,
+        style: MonthStyle = .abbreviated
+    ) -> String {
+        guard (1...12).contains(month) else { return "\(month)" }
+        if isJapanese(language) {
+            return "\(month)月"
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = effectiveLocale(for: language)
+        let symbols = style == .abbreviated ? calendar.shortStandaloneMonthSymbols : calendar.standaloneMonthSymbols
+        let index = month - 1
+        guard symbols.indices.contains(index) else { return "\(month)" }
+        return symbols[index]
+    }
+
+    static func weekdayShortTitle(
+        _ day: Date,
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        if isJapanese(language) {
+            return LAADateText.string(day, .weekday, timeZone: timeZone)
+        }
+        return formattedDate(day, template: "EEE", language: language, timeZone: timeZone)
+    }
+
+    static func weekdayLongTitle(
+        _ day: Date,
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        if isJapanese(language) {
+            return "\(LAADateText.string(day, .weekday, timeZone: timeZone))曜日"
+        }
+        return formattedDate(day, template: "EEEE", language: language, timeZone: timeZone)
+    }
+
+    static func weekRangeTitle(
+        first: Date,
+        last: Date,
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        if calendar.isDate(first, equalTo: last, toGranularity: .month) {
+            if isJapanese(language) {
+                return "\(LAADateText.string(first, .monthDay, timeZone: timeZone)) – \(LAADateText.string(last, .dayNumber, timeZone: timeZone))日"
+            }
+            return "\(monthDayTitle(first, language: language, timeZone: timeZone)) – \(calendar.component(.day, from: last))"
+        }
+        if isJapanese(language) {
+            let m1 = calendar.component(.month, from: first), d1 = calendar.component(.day, from: first)
+            let m2 = calendar.component(.month, from: last), d2 = calendar.component(.day, from: last)
+            return "\(m1)/\(d1) – \(m2)/\(d2)"
+        }
+        return "\(monthDayTitle(first, language: language, timeZone: timeZone)) – \(monthDayTitle(last, language: language, timeZone: timeZone))"
+    }
+
+    static func headerPrimaryTitle(
+        mode: LAACalendarMode,
+        selectedDate: Date,
+        weekDays: [Date],
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        switch mode {
+        case .day, .list:
+            return monthDayTitle(selectedDate, language: language, timeZone: timeZone)
+        case .week:
+            guard let first = weekDays.first, let last = weekDays.last else {
+                return monthDayTitle(selectedDate, language: language, timeZone: timeZone)
+            }
+            return weekRangeTitle(first: first, last: last, language: language, timeZone: timeZone)
+        case .month:
+            return yearMonthTitle(selectedDate, language: language, timeZone: timeZone, style: .abbreviated)
+        case .year:
+            return yearTitle(calendar.component(.year, from: selectedDate), language: language)
+        }
+    }
+
+    static func headerSecondarySubtitle(
+        mode: LAACalendarMode,
+        selectedDate: Date,
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let year = calendar.component(.year, from: selectedDate)
+        switch mode {
+        case .day, .list:
+            return "\(yearTitle(year, language: language)) · \(weekdayLongTitle(selectedDate, language: language, timeZone: timeZone))"
+        case .week:
+            return yearTitle(year, language: language)
+        case .month, .year:
+            return nil
+        }
     }
 
     static func dayLabel(
@@ -1913,6 +2089,16 @@ enum LAATodayMonthAccessibility {
         calendar.locale = locale
         return calendar.shortWeekdaySymbols
     }
+
+    static func weekdayAccessibilitySymbols(language: AppLanguage = AppLanguage.current) -> [String] {
+        let locale = effectiveLocale(for: language)
+        if locale.language.languageCode?.identifier == "ja" {
+            return ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"]
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        return calendar.standaloneWeekdaySymbols
+    }
 }
 
 /// Full-width 6-week hairline calendar matching CollectUI `frame_05` & `frame_06`:
@@ -1943,13 +2129,18 @@ struct LAATodayMonthCalendarView: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: LAASpace.s24) {
                 VStack(spacing: 0) {
+                    let weekdayShort = LAATodayMonthAccessibility.weekdaySymbols(language: appLanguage.selection)
+                    let weekdayFull = LAATodayMonthAccessibility.weekdayAccessibilitySymbols(language: appLanguage.selection)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 0) {
-                        ForEach(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], id: \.self) { weekday in
+                        ForEach(Array(weekdayShort.enumerated()), id: \.offset) { index, weekday in
                             Text(verbatim: weekday)
                                 .laaTextStyle(.note)
                                 .foregroundStyle(LAAColor.secondaryText)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                                 .frame(maxWidth: .infinity)
                                 .padding(.bottom, LAASpace.s8)
+                                .accessibilityLabel(Text(verbatim: weekdayFull.indices.contains(index) ? weekdayFull[index] : weekday))
                         }
                     }
                     ForEach(0..<6, id: \.self) { weekIndex in
@@ -2015,11 +2206,16 @@ struct LAATodayMonthCalendarView: View {
                 }
 
                 if overflow > 0 {
-                    Text(verbatim: "+\(overflow)")
+                    Text(verbatim: LAATodayMonthAccessibility.overflowLabel(
+                        shown: shown.count,
+                        overflow: overflow,
+                        language: appLanguage.selection
+                    ))
                         .laaTextStyle(.note)
                         .monospacedDigit()
                         .foregroundStyle(LAAColor.secondaryText)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
 
                 Spacer(minLength: 0)
@@ -2047,6 +2243,7 @@ struct LAATodayYearOverviewView: View {
     let onSelectMonth: (Date) -> Void
 
     @Environment(\.laaDesktop) private var desktop
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
 
     var body: some View {
         let cal = Calendar.current
@@ -2080,9 +2277,15 @@ struct LAATodayYearOverviewView: View {
 
         return Button { onSelectMonth(monthStart) } label: {
             VStack(alignment: .leading, spacing: LAASpace.s8) {
-                Text(verbatim: "\(month)月")
+                Text(verbatim: LAATodayMonthAccessibility.monthTitle(
+                    month: month,
+                    language: appLanguage.selection,
+                    style: .abbreviated
+                ))
                     .laaTextStyle(.note)
                     .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                     .foregroundStyle(isSelectedMonth || isCurrentMonth ? LAAColor.link : LAAColor.text)
 
                 Canvas { context, size in
@@ -2128,7 +2331,11 @@ struct LAATodayYearOverviewView: View {
             }
         }
         .buttonStyle(LAATactilePressButtonStyle())
-        .accessibilityLabel(Text(verbatim: "\(cal.component(.year, from: monthStart))年\(month)月"))
+        .accessibilityLabel(Text(verbatim: LAATodayMonthAccessibility.yearMonthTitle(
+            year: cal.component(.year, from: monthStart),
+            month: month,
+            language: appLanguage.selection
+        )))
         .accessibilityAddTraits(isSelectedMonth ? .isSelected : [])
         .accessibilityIdentifier("laa.today.year.month.\(month)")
     }
@@ -2191,11 +2398,14 @@ struct LAATodayAgendaDaySection: View {
     let events: [LAACalendarEvent]
     let calendars: [LAAGoogleCalendar]
     let onSelect: (LAACalendarEvent) -> Void
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpace.s8) {
-            let label = LAADateText.string(date, .day)
-            LAASectionHeader(Calendar.current.isDateInToday(date) ? LAACopy.Today.todayBadge + " · " + label : label)
+            let label = Calendar.current.isDateInToday(date)
+                ? LAATodayMonthAccessibility.todayDayLabel(date, language: appLanguage.selection)
+                : LAATodayMonthAccessibility.dayDateLabel(date, language: appLanguage.selection)
+            LAASectionHeader(label)
             if events.isEmpty {
                 LAAEmptyState(message: LAACopy.Today.noEvents)
             } else {
