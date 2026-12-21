@@ -423,7 +423,8 @@ struct LAAWorkSessionDetail: View {
     /// The page with its bars. Apart from `body` so the compiler checks the
     /// two halves of the modifier chain separately (it timed out on one).
     private var chrome: some View {
-        ZStack {
+        let currentTurn = session.map { workTurn($0) }
+        return ZStack {
             LAAColor.background.ignoresSafeArea()
             if #available(iOS 18.0, *) {
                 LAAWorkPositionedScroll(request: scrollRequest, onGeometry: handleGeometry,
@@ -458,7 +459,7 @@ struct LAAWorkSessionDetail: View {
             if let session {
                 // Only active/relevant subagents float at bottom-center above the
                 // composer; the running turn's thinking indicator sits in the top header.
-                LAAWorkingCluster(status: workTurn(session).composer, showsJump: showsJump,
+                LAAWorkingCluster(status: currentTurn?.composer, showsJump: showsJump,
                                   jump: returnToEnd, openChildren: openChildren, identifier: "work.working") {
                     followUp(session)
                 }
@@ -471,7 +472,7 @@ struct LAAWorkSessionDetail: View {
                     .background(LAAColor.background)
             }
         }
-        .v2EdgeBar(.top) { sessionHeading }
+        .v2EdgeBar(.top) { sessionHeading(turn: currentTurn) }
         .navigationTitle(Text(verbatim: session == nil && onSession == nil ? LAACopy.WorkTab.sessions : ""))
         .tint(LAAColor.link)
         .navigationBarTitleDisplayMode(.inline)
@@ -497,16 +498,15 @@ struct LAAWorkSessionDetail: View {
     /// A principal toolbar item clips tall content. On iPhone only Ada's
     /// transparent frame overlaps the controls. Standalone desktop details
     /// share a compact inline row; a pane already has its own heading.
-    @ViewBuilder private var sessionHeading: some View {
+    @ViewBuilder private func sessionHeading(turn: LAAWorkTurn?) -> some View {
         let placement = heading(desktop: laaDesktop)
-        if let session, placement != .pane {
+        if let session, let turn, placement != .pane {
             let compact = typeSize.isAccessibilitySize
             let layout = LAAConversationHeaderLayout.self
             let size = compact ? layout.compactMascotSize : layout.mascotSize
             let overlap = placement == .inline ? 0 : layout.nameOverlap(compact: compact)
             let arrangement = placement == .inline ? AnyLayout(HStackLayout(spacing: LAASpace.s4))
                 : AnyLayout(VStackLayout(spacing: -overlap))
-            let turn = workTurn(session)
             arrangement {
                 Button { showingInitialInstruction = true } label: {
                     LAAWorkHeaderAvatar(session: session, size: placement == .inline ? 44 : size, obscured: avatarPaused)
@@ -1700,9 +1700,16 @@ struct LAAWorkColabInlineBadge: View {
     var now: Date = Date()
     var showsLeadingDivider: Bool = true
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    static func usesFixedHorizontalWidth(for typeSize: DynamicTypeSize) -> Bool {
+        !typeSize.isAccessibilitySize
+    }
+
     var body: some View {
         if let colab, let label = colab.inlineText(at: now) {
             let dotColor = colab.scope == .session ? LAAColor.positive : LAAColor.link
+            let fixedWidth = Self.usesFixedHorizontalWidth(for: dynamicTypeSize)
             HStack(spacing: LAASpace.s4) {
                 if showsLeadingDivider {
                     Rectangle()
@@ -1719,10 +1726,11 @@ struct LAAWorkColabInlineBadge: View {
                     .fontWeight(.semibold)
                     .monospacedDigit()
                     .foregroundStyle(LAAColor.link)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .lineLimit(fixedWidth ? 1 : 2)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: fixedWidth, vertical: false)
             }
-            .fixedSize(horizontal: true, vertical: false)
+            .fixedSize(horizontal: fixedWidth, vertical: false)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: colab.accessibilityDescription(at: now) ?? label))
             .accessibilityIdentifier("work.session.header.colab")

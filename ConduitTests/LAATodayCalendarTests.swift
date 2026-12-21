@@ -951,6 +951,54 @@ final class LAATodayCalendarTests: XCTestCase {
         ))
     }
 
+    func testDayTimelineFocusHeaderStateCountsDownAcrossMinuteTicksAndTransitionsToActive() throws {
+        let base = Date(timeIntervalSince1970: 1_766_200_000)
+        let focus = LAACalendarEvent(
+            id: "focus",
+            title: "Design Review",
+            start: base.addingTimeInterval(10 * 60),
+            end: base.addingTimeInterval(40 * 60),
+            allDay: false,
+            location: nil
+        )
+        let allDay = LAACalendarEvent(
+            id: "allday",
+            title: "展示会",
+            start: base,
+            end: base.addingTimeInterval(24 * 3600),
+            allDay: true,
+            location: nil
+        )
+        let events = [allDay, focus]
+
+        // 10 minutes before start: upcoming with 10m remaining.
+        let before = try XCTUnwrap(LAATodayDayTimelineView.focusHeaderState(events: events, at: base))
+        XCTAssertEqual(before.entry.id, "focus")
+        XCTAssertFalse(before.isNow)
+        XCTAssertEqual(before.remainingMinutes, 10)
+
+        // 60s ticks count down while upcoming.
+        let tick1 = try XCTUnwrap(LAATodayDayTimelineView.focusHeaderState(events: events, at: base.addingTimeInterval(60)))
+        XCTAssertFalse(tick1.isNow)
+        XCTAssertEqual(tick1.remainingMinutes, 9)
+        let tick2 = try XCTUnwrap(LAATodayDayTimelineView.focusHeaderState(events: events, at: base.addingTimeInterval(120)))
+        XCTAssertFalse(tick2.isNow)
+        XCTAssertEqual(tick2.remainingMinutes, 8)
+
+        // At start: transitions to active with 30m remaining.
+        let atStart = try XCTUnwrap(LAATodayDayTimelineView.focusHeaderState(events: events, at: base.addingTimeInterval(10 * 60)))
+        XCTAssertTrue(atStart.isNow)
+        XCTAssertEqual(atStart.remainingMinutes, 30)
+
+        // 60s tick while active counts down to 29m.
+        let activeTick = try XCTUnwrap(LAATodayDayTimelineView.focusHeaderState(events: events, at: base.addingTimeInterval(11 * 60)))
+        XCTAssertTrue(activeTick.isNow)
+        XCTAssertEqual(activeTick.remainingMinutes, 29)
+
+        // After end: no focus candidate.
+        XCTAssertNil(LAATodayDayTimelineView.focusHeaderState(events: events, at: base.addingTimeInterval(40 * 60)))
+    }
+
     func testTodayMonthVoiceOverDateCountsOverflowAndSkippedNoticesFollowAppLanguage() throws {
         let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
         let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))

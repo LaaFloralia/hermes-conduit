@@ -4,6 +4,9 @@ import AppIntents
 import LAAKit
 import SwiftUI
 import WidgetKit
+#if LAA_WIDGET_TEST
+@testable import Conduit
+#endif
 
 // MARK: - SkyDive Live Activity Step Payload & Throttle
 
@@ -136,7 +139,17 @@ struct LAASkyDiveActivityThrottle: Sendable {
 /// - Strictly built from `LAAThemeSets.laa.dark`, `LAASpace`, `LAARadius`, and `LAAStroke` tokens
 ///   (zero drop shadows, zero gradients, zero `.caption2`, zero `Capsule()` fills).
 struct LAASkyDiveDynamicIslandContent {
+    static let dynamicIslandMaxScale: CGFloat = 1.15
+    static let lockScreenMaxScale: CGFloat = 1.35
+
     static var darkTokens: LAAThemeColors { LAAThemeSets.laa.dark }
+
+    static func clampedFontSize(scaled: CGFloat, base: CGFloat, maxScale: CGFloat) -> CGFloat {
+        guard base.isFinite, base > 0 else { return 12 }
+        let cap = base * max(1.0, maxScale)
+        guard scaled.isFinite, scaled > 0 else { return base }
+        return min(cap, max(base, scaled))
+    }
 
     static func phaseTint(_ phase: LAAPhoneUsePhase) -> Color {
         switch phase {
@@ -160,26 +173,37 @@ struct LAASkyDiveLockScreenBannerView: View {
     private var tokens: LAAThemeColors { LAASkyDiveDynamicIslandContent.darkTokens }
 
     var body: some View {
-        let cardShape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: LAATokens.LAARadius.card, style: .continuous)
 
         VStack(alignment: .leading, spacing: LAASpace.s12) {
             HStack(alignment: .center, spacing: LAASpace.s12) {
                 LAASkyDiveAgentDisc(phase: state.usePhase, size: 40)
 
-                LAASkyDiveHeadlineView(attributes: attributes, state: state)
+                LAASkyDiveHeadlineView(
+                    attributes: attributes,
+                    state: state,
+                    maxFontScale: LAASkyDiveDynamicIslandContent.lockScreenMaxScale
+                )
                     .layoutPriority(1)
 
                 Spacer(minLength: LAASpace.s8)
 
                 // Spatially separated trailing slot holds Stop (never placed in the Allow row)
-                LAASkyDiveTrailingControlView(attributes: attributes, state: state)
+                LAASkyDiveTrailingControlView(
+                    attributes: attributes,
+                    state: state,
+                    maxFontScale: LAASkyDiveDynamicIslandContent.lockScreenMaxScale
+                )
                     .frame(maxWidth: 88, alignment: .trailing)
             }
 
             if state.usePhase == .operating {
                 LAASkyDiveStepProgressBar(state: state)
             } else if state.usePhase == .ask {
-                LAASkyDivePermissionRow(attributes: attributes)
+                LAASkyDivePermissionRow(
+                    attributes: attributes,
+                    maxFontScale: LAASkyDiveDynamicIslandContent.lockScreenMaxScale
+                )
             }
         }
         .padding(LAASpace.s16)
@@ -212,8 +236,17 @@ struct LAASkyDiveCompactTrailingView: View {
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @ScaledMetric(relativeTo: .caption) private var labelSize: CGFloat = CGFloat(LAACanvas.iphone.label)
 
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
+
+    private var labelFontSize: CGFloat {
+        LAASkyDiveDynamicIslandContent.clampedFontSize(
+            scaled: labelSize,
+            base: CGFloat(LAACanvas.iphone.label),
+            maxScale: LAASkyDiveDynamicIslandContent.dynamicIslandMaxScale
+        )
+    }
 
     var body: some View {
         switch state.usePhase {
@@ -227,12 +260,12 @@ struct LAASkyDiveCompactTrailingView: View {
             .frame(maxWidth: LAASpace.s48, alignment: .trailing)
         case .ask:
             LAASkyDiveClockView(attributes: attributes, state: state)
-                .font(.system(size: LAACanvas.iphone.label, weight: .semibold))
+                .font(.system(size: labelFontSize, weight: .semibold))
                 .monospacedDigit()
                 .frame(maxWidth: LAASpace.s48, alignment: .trailing)
         default:
             Image(systemName: LAAPhoneUseView.symbol(state.usePhase))
-                .font(.system(size: LAACanvas.iphone.label, weight: .semibold))
+                .font(.system(size: labelFontSize, weight: .semibold))
                 .foregroundStyle(LAASkyDiveDynamicIslandContent.phaseTint(state.usePhase))
                 .accessibilityHidden(true)
         }
@@ -243,24 +276,44 @@ struct LAASkyDiveCompactTrailingView: View {
 struct LAASkyDiveHeadlineView: View {
     let attributes: LAAPhoneUseAttributes
     let state: LAASkyDiveStepState
+    var maxFontScale: CGFloat = LAASkyDiveDynamicIslandContent.dynamicIslandMaxScale
+
+    @ScaledMetric(relativeTo: .caption) private var labelSize: CGFloat = CGFloat(LAACanvas.iphone.label)
+    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = CGFloat(LAACanvas.iphone.body)
 
     private var tokens: LAAThemeColors { LAASkyDiveDynamicIslandContent.darkTokens }
+
+    private var labelFontSize: CGFloat {
+        LAASkyDiveDynamicIslandContent.clampedFontSize(
+            scaled: labelSize,
+            base: CGFloat(LAACanvas.iphone.label),
+            maxScale: maxFontScale
+        )
+    }
+
+    private var bodyFontSize: CGFloat {
+        LAASkyDiveDynamicIslandContent.clampedFontSize(
+            scaled: bodySize,
+            base: CGFloat(LAACanvas.iphone.body),
+            maxScale: maxFontScale
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpace.s4) {
             Text(verbatim: attributes.who)
-                .font(.system(size: LAACanvas.iphone.label, weight: .semibold))
+                .font(.system(size: labelFontSize, weight: .semibold))
                 .foregroundStyle(Color(laa: tokens.textMuted))
                 .lineLimit(1)
 
             Text(verbatim: primaryLine)
-                .font(.system(size: LAACanvas.iphone.body, weight: .semibold))
+                .font(.system(size: bodyFontSize, weight: .semibold))
                 .foregroundStyle(Color(laa: tokens.text))
                 .lineLimit(1)
                 .truncationMode(.tail)
 
             Text(verbatim: attributes.purpose)
-                .font(.system(size: LAACanvas.iphone.label, weight: .regular))
+                .font(.system(size: labelFontSize, weight: .regular))
                 .foregroundStyle(Color(laa: tokens.textMuted))
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -280,25 +333,45 @@ struct LAASkyDiveHeadlineView: View {
 struct LAASkyDiveTrailingControlView: View {
     let attributes: LAAPhoneUseAttributes
     let state: LAASkyDiveStepState
+    var maxFontScale: CGFloat = LAASkyDiveDynamicIslandContent.dynamicIslandMaxScale
+
+    @ScaledMetric(relativeTo: .caption) private var labelSize: CGFloat = CGFloat(LAACanvas.iphone.label)
+    @ScaledMetric(relativeTo: .footnote) private var smallSize: CGFloat = CGFloat(LAACanvas.iphone.small)
 
     private var tokens: LAAThemeColors { LAASkyDiveDynamicIslandContent.darkTokens }
+
+    private var labelFontSize: CGFloat {
+        LAASkyDiveDynamicIslandContent.clampedFontSize(
+            scaled: labelSize,
+            base: CGFloat(LAACanvas.iphone.label),
+            maxScale: maxFontScale
+        )
+    }
+
+    private var smallFontSize: CGFloat {
+        LAASkyDiveDynamicIslandContent.clampedFontSize(
+            scaled: smallSize,
+            base: CGFloat(LAACanvas.iphone.small),
+            maxScale: maxFontScale
+        )
+    }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: state.usePhase == .operating ? 0 : LAASpace.s4) {
             if state.usePhase == .operating {
                 Button(intent: LAAPhoneUseAnswerIntent(requestID: attributes.requestID, answer: .stop)) {
                     Text(verbatim: LAACopy.phoneUseStop)
-                        .font(.system(size: LAACanvas.iphone.label, weight: .semibold))
+                        .font(Font.system(size: labelFontSize, weight: .semibold))
                         .lineLimit(1)
                         .foregroundStyle(Color(laa: tokens.text))
                         .padding(.horizontal, LAASpace.s12)
                         .padding(.vertical, LAASpace.s8)
                         .background(
-                            RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+                            RoundedRectangle(cornerRadius: LAATokens.LAARadius.button, style: .continuous)
                                 .fill(Color(laa: tokens.wash))
                         )
                         .overlay {
-                            RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+                            RoundedRectangle(cornerRadius: LAATokens.LAARadius.button, style: .continuous)
                                 .strokeBorder(Color(laa: LAASemantic.dark.critical), lineWidth: LAAStroke.rule)
                         }
                         .frame(minWidth: LAAControl.IPhone.hitArea, minHeight: LAAControl.IPhone.hitArea, alignment: .trailing)
@@ -309,7 +382,7 @@ struct LAASkyDiveTrailingControlView: View {
             }
 
             LAASkyDiveClockView(attributes: attributes, state: state)
-                .font(.system(size: LAACanvas.iphone.small, weight: .semibold))
+                .font(.system(size: smallFontSize, weight: .semibold))
                 .monospacedDigit()
         }
     }
@@ -319,8 +392,19 @@ struct LAASkyDiveTrailingControlView: View {
 /// Never shares layout coordinates with `Stop`.
 struct LAASkyDivePermissionRow: View {
     let attributes: LAAPhoneUseAttributes
+    var maxFontScale: CGFloat = LAASkyDiveDynamicIslandContent.dynamicIslandMaxScale
+
+    @ScaledMetric(relativeTo: .footnote) private var smallSize: CGFloat = CGFloat(LAACanvas.iphone.small)
 
     private var tokens: LAAThemeColors { LAASkyDiveDynamicIslandContent.darkTokens }
+
+    private var smallFontSize: CGFloat {
+        LAASkyDiveDynamicIslandContent.clampedFontSize(
+            scaled: smallSize,
+            base: CGFloat(LAACanvas.iphone.small),
+            maxScale: maxFontScale
+        )
+    }
 
     var body: some View {
         HStack(spacing: LAASpace.s8) {
@@ -331,10 +415,10 @@ struct LAASkyDivePermissionRow: View {
     }
 
     private func actionButton(title: String, answer: LAAPhoneUseAnswer, prominent: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: LAATokens.LAARadius.button, style: .continuous)
         return Button(intent: LAAPhoneUseAnswerIntent(requestID: attributes.requestID, answer: answer)) {
             Text(verbatim: title)
-                .font(.system(size: LAACanvas.iphone.small, weight: .semibold))
+                .font(.system(size: smallFontSize, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .foregroundStyle(prominent ? Color(laa: tokens.onAccent) : Color(laa: tokens.text))
@@ -371,11 +455,11 @@ struct LAASkyDiveStepProgressBar: View {
                 let width = proxy.size.width
                 let filled = width * CGFloat(max(0.08, state.stepRatio))
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
+                    RoundedRectangle(cornerRadius: LAATokens.LAARadius.small, style: .continuous)
                         .fill(Color(laa: tokens.wash))
                         .frame(height: LAASpace.s4)
 
-                    RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
+                    RoundedRectangle(cornerRadius: LAATokens.LAARadius.small, style: .continuous)
                         .fill(Color(laa: tokens.accent))
                         .frame(width: filled, height: LAASpace.s4)
                 }

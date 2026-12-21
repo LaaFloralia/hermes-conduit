@@ -1633,6 +1633,125 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(searched.depthsByID["grandchild_hit"], 2)
     }
 
+    func testWorkSessionsRenderIndexCacheReusesIndexForIdenticalInputs() throws {
+        func makeSession(_ id: String, name: String, parent: String? = nil, project: String? = nil,
+                         updated: String, phase: String = "idle", favorite: Bool = false) throws -> LAAWorkSession {
+            var json: [String: Any] = [
+                "id": id, "name": name, "nameSource": "owner", "requestId": id,
+                "parentId": parent as Any? ?? NSNull(), "workspaceId": "ws_test",
+                "profile": "test", "requested": [:], "observed": NSNull(),
+                "phase": phase, "createdAt": updated, "updatedAt": updated,
+                "favorite": favorite,
+                "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"]
+            ]
+            if let project { json["projectId"] = project }
+            return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let projects = try JSONDecoder().decode([LAAWorkProject].self, from: JSONSerialization.data(withJSONObject: [
+            ["id": "proj_a", "name": "Alpha"],
+            ["id": "proj_b", "name": "Beta"],
+        ]))
+        let sessions = try [
+            makeSession("root", name: "Root", project: "proj_a", updated: "2026-12-14T01:00:00Z"),
+            makeSession("child", name: "Child", parent: "root", updated: "2026-12-14T01:05:00Z", phase: "running"),
+            makeSession("pinned", name: "Pinned", project: "proj_b", updated: "2026-12-14T00:30:00Z", favorite: true),
+        ]
+
+        let cache = LAAWorkSessionsSection.RenderIndexCache()
+        XCTAssertEqual(cache.buildCount, 0)
+
+        let first = cache.index(sessions: sessions, projects: projects, query: "", projectOrder: false)
+        XCTAssertEqual(cache.buildCount, 1)
+        // Repeated identical calls (as on unrelated SwiftUI body re-renders) hit the cache.
+        for _ in 0..<5 {
+            let again = cache.index(sessions: sessions, projects: projects, query: "", projectOrder: false)
+            XCTAssertEqual(again.allOrdered.map(\.id), first.allOrdered.map(\.id))
+            XCTAssertEqual(again.active.map(\.id), first.active.map(\.id))
+            XCTAssertEqual(again.pinned.map(\.id), first.pinned.map(\.id))
+            XCTAssertEqual(again.recent.map(\.id), first.recent.map(\.id))
+        }
+        XCTAssertEqual(cache.buildCount, 1, "identical inputs must not rebuild the index")
+        XCTAssertEqual(first.active.map(\.id), ["root", "child"])
+        XCTAssertEqual(first.pinned.map(\.id), ["pinned"])
+    }
+
+    func testWorkSessionsRenderIndexCacheInvalidatesOnEveryInputChange() throws {
+        func makeSession(_ id: String, name: String, parent: String? = nil, project: String? = nil,
+                         updated: String, phase: String = "idle", favorite: Bool = false) throws -> LAAWorkSession {
+            var json: [String: Any] = [
+                "id": id, "name": name, "nameSource": "owner", "requestId": id,
+                "parentId": parent as Any? ?? NSNull(), "workspaceId": "ws_test",
+                "profile": "test", "requested": [:], "observed": NSNull(),
+                "phase": phase, "createdAt": updated, "updatedAt": updated,
+                "favorite": favorite,
+                "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"]
+            ]
+            if let project { json["projectId"] = project }
+            return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let projects = try JSONDecoder().decode([LAAWorkProject].self, from: JSONSerialization.data(withJSONObject: [
+            ["id": "proj_a", "name": "Alpha"],
+            ["id": "proj_b", "name": "Beta"],
+        ]))
+        let sessions = try [
+            makeSession("root", name: "Root", project: "proj_a", updated: "2026-12-14T01:00:00Z"),
+            makeSession("child", name: "Needle Child", parent: "root", updated: "2026-12-14T01:05:00Z", phase: "running"),
+            makeSession("pinned", name: "Pinned", project: "proj_b", updated: "2026-12-14T00:30:00Z", favorite: true),
+        ]
+
+        let cache = LAAWorkSessionsSection.RenderIndexCache()
+        let base = cache.index(sessions: sessions, projects: projects, query: "", projectOrder: false)
+        XCTAssertEqual(cache.buildCount, 1)
+
+        // 1. query change
+        let searched = cache.index(sessions: sessions, projects: projects, query: "Needle", projectOrder: false)
+        XCTAssertEqual(cache.buildCount, 2)
+        let expectedSearched = LAAWorkSessionsSection.RenderIndex.build(
+            sessions: sessions, projects: projects, query: "Needle", projectOrder: false)
+        XCTAssertEqual(searched.allOrdered.map(\.id), expectedSearched.allOrdered.map(\.id))
+        XCTAssertEqual(searched.allOrdered.map(\.id), ["root", "child"])
+        XCTAssertNotEqual(searched.allOrdered.map(\.id), base.allOrdered.map(\.id))
+
+        // 2. projectOrder change
+        let byProject = cache.index(sessions: sessions, projects: projects, query: "", projectOrder: true)
+        XCTAssertEqual(cache.buildCount, 3)
+        let expectedByProject = LAAWorkSessionsSection.RenderIndex.build(
+            sessions: sessions, projects: projects, query: "", projectOrder: true)
+        XCTAssertEqual(byProject.activeProjects.map(\.id), expectedByProject.activeProjects.map(\.id))
+        XCTAssertEqual(byProject.rowsByProjectID["proj_a"]?.map(\.id), expectedByProject.rowsByProjectID["proj_a"]?.map(\.id))
+        XCTAssertEqual(byProject.rowsByProjectID["proj_b"]?.map(\.id), expectedByProject.rowsByProjectID["proj_b"]?.map(\.id))
+        XCTAssertEqual(byProject.ungroupedRows.map(\.id), expectedByProject.ungroupedRows.map(\.id))
+
+        // 3. sessions change (renamed row)
+        var changedSessions = sessions
+        changedSessions[0] = try makeSession("root", name: "Root Renamed", project: "proj_a", updated: "2026-12-14T01:00:00Z")
+        let afterSessions = cache.index(sessions: changedSessions, projects: projects, query: "", projectOrder: false)
+        XCTAssertEqual(cache.buildCount, 4)
+        let expectedAfterSessions = LAAWorkSessionsSection.RenderIndex.build(
+            sessions: changedSessions, projects: projects, query: "", projectOrder: false)
+        XCTAssertEqual(afterSessions.allOrdered.map(\.id), expectedAfterSessions.allOrdered.map(\.id))
+        XCTAssertEqual(afterSessions.allOrdered.map(\.name), expectedAfterSessions.allOrdered.map(\.name))
+        XCTAssertTrue(afterSessions.allOrdered.contains { $0.name == "Root Renamed" })
+
+        // 4. projects change (renamed project)
+        let changedProjects = try JSONDecoder().decode([LAAWorkProject].self, from: JSONSerialization.data(withJSONObject: [
+            ["id": "proj_a", "name": "Alpha Renamed"],
+            ["id": "proj_b", "name": "Beta"],
+        ]))
+        let afterProjects = cache.index(sessions: sessions, projects: changedProjects, query: "", projectOrder: false)
+        XCTAssertEqual(cache.buildCount, 5)
+        let expectedAfterProjects = LAAWorkSessionsSection.RenderIndex.build(
+            sessions: sessions, projects: changedProjects, query: "", projectOrder: false)
+        XCTAssertEqual(afterProjects.projectNamesByID, expectedAfterProjects.projectNamesByID)
+        XCTAssertEqual(afterProjects.projectNamesByID["proj_a"], "Alpha Renamed")
+
+        // 5. returning to the original inputs rebuilds (cache holds only the last key)
+        let back = cache.index(sessions: sessions, projects: projects, query: "", projectOrder: false)
+        XCTAssertEqual(cache.buildCount, 6)
+        XCTAssertEqual(back.allOrdered.map(\.id), base.allOrdered.map(\.id))
+        XCTAssertEqual(back.projectNamesByID["proj_a"], "Alpha")
+    }
+
     /// A picked file's bytes as Photos hands them over: encoded at `pixels`, with an EXIF orientation.
     private func encodedPicture(pixels: CGSize, orientation: Int = 1, type: CFString = "public.jpeg" as CFString) throws -> Data {
         let picture = busyPicture(pixels: pixels, tile: 4, scale: 1)

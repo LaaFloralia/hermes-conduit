@@ -872,6 +872,71 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(LAABGMNowPlayingCard.toggleAccessibilityKey(playerState: .failed, isActive: false), "Play")
     }
 
+    func testBGMDeckTimelinesPauseWhenWindowOffScreenTabInactiveOrBehindSettingsCard() {
+        func check(
+            windowOnScreen: Bool = true,
+            tabActive: Bool = true,
+            behindSettingsCard: Bool = false,
+            expectAnimation: Bool,
+            line: UInt = #line
+        ) {
+            let eq = LAABGMNowPlayingCard.shouldAnimateEQ(
+                playerState: .playing, reduceMotion: false,
+                scenePhase: .active, visibleActive: true,
+                windowOnScreen: windowOnScreen, tabActive: tabActive,
+                behindSettingsCard: behindSettingsCard
+            )
+            XCTAssertEqual(eq, expectAnimation, "EQ", line: line)
+            let sweep = LAABGMNowPlayingCard.shouldSweepLED(
+                playerState: .playing, isLiveStream: true, reduceMotion: false,
+                scenePhase: .active, visibleActive: true,
+                windowOnScreen: windowOnScreen, tabActive: tabActive,
+                behindSettingsCard: behindSettingsCard
+            )
+            XCTAssertEqual(sweep, expectAnimation, "LED", line: line)
+        }
+
+        // Baseline: visible, active tab, uncovered window animates both timelines.
+        check(expectAnimation: true)
+        // Window off-screen stops both 20 Hz LED sweep and 24 Hz EQ animation.
+        check(windowOnScreen: false, expectAnimation: false)
+        // Inactive tab stops both.
+        check(tabActive: false, expectAnimation: false)
+        // Covered by the settings card stops both.
+        check(behindSettingsCard: true, expectAnimation: false)
+
+        // Occlusion -> resume cycle returns true once all visibility flags clear.
+        let cycle: [(windowOnScreen: Bool, tabActive: Bool, behindSettingsCard: Bool, expect: Bool)] = [
+            (true, true, false, true),
+            (false, true, false, false),
+            (true, true, false, true),
+            (true, false, false, false),
+            (true, true, false, true),
+            (true, true, true, false),
+            (true, true, false, true),
+        ]
+        for step in cycle {
+            XCTAssertEqual(
+                LAABGMNowPlayingCard.shouldAnimateEQ(
+                    playerState: .playing, reduceMotion: false,
+                    scenePhase: .active, visibleActive: true,
+                    windowOnScreen: step.windowOnScreen, tabActive: step.tabActive,
+                    behindSettingsCard: step.behindSettingsCard
+                ),
+                step.expect
+            )
+            XCTAssertEqual(
+                LAABGMNowPlayingCard.shouldSweepLED(
+                    playerState: .playing, isLiveStream: true, reduceMotion: false,
+                    scenePhase: .active, visibleActive: true,
+                    windowOnScreen: step.windowOnScreen, tabActive: step.tabActive,
+                    behindSettingsCard: step.behindSettingsCard
+                ),
+                step.expect
+            )
+        }
+    }
+
     func testSendUsesStaticGlassEvenInTheActiveWindow() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 120))
         func hasRotation(_ layer: CALayer) -> Bool {

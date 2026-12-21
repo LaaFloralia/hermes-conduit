@@ -49,6 +49,7 @@ struct LAAWorkSessionsSection: View {
     @State private var expanded = Set<String>()
     @State private var restoredCacheScope: String?
     @State private var dotsRefreshID = 0
+    @State private var renderIndexCache = RenderIndexCache()
 
     private var searchText: String { query ?? search }
     private var viewTitle: String {
@@ -189,7 +190,7 @@ struct LAAWorkSessionsSection: View {
     }
 
     private var listBody: some View {
-        let index = RenderIndex.build(sessions: sessions, projects: projects, query: searchText, projectOrder: projectOrder)
+        let index = renderIndexCache.index(sessions: sessions, projects: projects, query: searchText, projectOrder: projectOrder)
         return VStack(alignment: .leading, spacing: LAASpace.s12) {
             sessionsHeader
             if let failure { LAAWorkFailure(text: failure) { Task { await load(userInitiated: true) } } }
@@ -691,6 +692,40 @@ struct LAAWorkSessionsSection: View {
             failure = "変更を保存できませんでした。"
         }
     }
+    /// Memoizes `RenderIndex.build` across SwiftUI body re-evaluations so
+    /// unrelated state changes (open row, expansion, prompts, sheets) reuse the
+    /// last index instead of rebuilding it. The key compares every input with
+    /// exact equality, so a stale index can never be served. Reference-type
+    /// storage keeps the memo out of `@State` mutation (no view-update churn).
+    final class RenderIndexCache {
+        struct Key: Equatable {
+            let sessions: [LAAWorkSession]
+            let projects: [LAAWorkProject]
+            let query: String
+            let projectOrder: Bool
+        }
+
+        private var key: Key?
+        private var cached: RenderIndex?
+        /// Number of actual `RenderIndex.build` calls; unit tests assert hits.
+        private(set) var buildCount = 0
+
+        func index(
+            sessions: [LAAWorkSession],
+            projects: [LAAWorkProject],
+            query: String,
+            projectOrder: Bool
+        ) -> RenderIndex {
+            let next = Key(sessions: sessions, projects: projects, query: query, projectOrder: projectOrder)
+            if next == key, let cached { return cached }
+            let built = RenderIndex.build(sessions: sessions, projects: projects, query: query, projectOrder: projectOrder)
+            key = next
+            cached = built
+            buildCount += 1
+            return built
+        }
+    }
+
     /// Precomputed O(S log S + P) render index for iPhone Work › Sessions,
     /// eliminating duplicate rows/sections passes and O(S²)/O(P×S²) scans
     /// inside ForEach during redraws and search.

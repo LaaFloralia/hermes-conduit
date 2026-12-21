@@ -85,6 +85,9 @@ struct LAABGMNowPlayingCard: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var motionAnchor = Date()
 
@@ -111,9 +114,13 @@ struct LAABGMNowPlayingCard: View {
         playerState: LAABGMState,
         reduceMotion: Bool,
         scenePhase: ScenePhase,
-        visibleActive: Bool
+        visibleActive: Bool,
+        windowOnScreen: Bool = true,
+        tabActive: Bool = true,
+        behindSettingsCard: Bool = false
     ) -> Bool {
         playerState == .playing && !reduceMotion && scenePhase == .active && visibleActive
+            && windowOnScreen && tabActive && !behindSettingsCard
     }
 
     static func shouldSweepLED(
@@ -121,13 +128,19 @@ struct LAABGMNowPlayingCard: View {
         isLiveStream: Bool,
         reduceMotion: Bool,
         scenePhase: ScenePhase,
-        visibleActive: Bool
+        visibleActive: Bool,
+        windowOnScreen: Bool = true,
+        tabActive: Bool = true,
+        behindSettingsCard: Bool = false
     ) -> Bool {
         isLiveStream && shouldAnimateEQ(
             playerState: playerState,
             reduceMotion: reduceMotion,
             scenePhase: scenePhase,
-            visibleActive: visibleActive
+            visibleActive: visibleActive,
+            windowOnScreen: windowOnScreen,
+            tabActive: tabActive,
+            behindSettingsCard: behindSettingsCard
         )
     }
 
@@ -174,7 +187,10 @@ struct LAABGMNowPlayingCard: View {
             isLiveStream: currentItem?.isLiveStream == true,
             reduceMotion: reduceMotion,
             scenePhase: scenePhase,
-            visibleActive: appActivity.isVisibleActive
+            visibleActive: appActivity.isVisibleActive,
+            windowOnScreen: windowOnScreen,
+            tabActive: tabActive,
+            behindSettingsCard: behindSettingsCard
         )
         return TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !shouldSweep)) { context in
             let sweepTime = shouldSweep ? max(0, context.date.timeIntervalSince(motionAnchor)) : 0
@@ -326,7 +342,10 @@ struct LAABGMNowPlayingCard: View {
                         playerState: player.state,
                         reduceMotion: reduceMotion,
                         scenePhase: scenePhase,
-                        visibleActive: appActivity.isVisibleActive
+                        visibleActive: appActivity.isVisibleActive,
+                        windowOnScreen: windowOnScreen,
+                        tabActive: tabActive,
+                        behindSettingsCard: behindSettingsCard
                     ),
                     darkTokens: darkTokens
                 )

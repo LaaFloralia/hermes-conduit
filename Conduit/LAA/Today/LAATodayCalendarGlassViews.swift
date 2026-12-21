@@ -1348,6 +1348,23 @@ struct LAATodayDayTimelineView: View {
         )
     }
 
+    /// Resolves the focus header candidate and its minute countdown at a given instant.
+    /// Strictly uses `<` comparisons on `Date` (never `<=` or `>=`).
+    nonisolated static func focusHeaderState(
+        events: [LAACalendarEvent],
+        at now: Date
+    ) -> (entry: LAATodayFocusEntry, isNow: Bool, remainingMinutes: Int)? {
+        guard let candidate = LAATodayTimelineRow.focusCandidate(
+            in: events.map(LAATodayFocusEntry.init(event:)),
+            at: now
+        ) else { return nil }
+        return (
+            entry: candidate.entry,
+            isNow: candidate.isNow,
+            remainingMinutes: candidate.entry.remainingMinutes(at: now)
+        )
+    }
+
     var body: some View {
         let metrics = LAATodayTimelineMetrics(desktop: desktop, scaledMinBlockHeight: scaledMinBlockHeight)
         let canvasW = metrics.canvasWidth(for: measuredWidth)
@@ -1368,26 +1385,9 @@ struct LAATodayDayTimelineView: View {
 
         let referenceNow = LAATodayClock.now()
         let dayTimedEvents = plan.timed.map(\.event)
-        let focusCandidate = LAATodayTimelineRow.focusCandidate(
-            in: dayTimedEvents.map(LAATodayFocusEntry.init(event:)),
-            at: referenceNow
-        )
 
         VStack(alignment: .leading, spacing: 0) {
-            if let candidate = focusCandidate {
-                LAATodayLiquidFocusHeader(
-                    focus: candidate.entry,
-                    isNow: candidate.isNow,
-                    now: referenceNow,
-                    collapseProgress: focusCollapseProgress,
-                    onSelectFocus: { entry in
-                        if let matched = dayTimedEvents.first(where: { $0.id == entry.id }) {
-                            onSelect(matched)
-                        }
-                    }
-                )
-                .padding(.bottom, focusCollapseProgress < 0.96 ? LAASpace.s8 : 0)
-            }
+            focusHeaderSection(dayTimedEvents: dayTimedEvents, onSelect: onSelect)
             if !plan.allDay.isEmpty {
                 allDayStrip(plan.allDay, metrics: metrics)
             }
@@ -1447,6 +1447,55 @@ struct LAATodayDayTimelineView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.timeline")
+    }
+
+    @ViewBuilder
+    private func focusHeaderSection(
+        dayTimedEvents: [LAACalendarEvent],
+        onSelect: @escaping (LAACalendarEvent) -> Void
+    ) -> some View {
+        if Self.shouldTickTimeline(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: desktop,
+            tabActive: tabActive
+        ) {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                focusHeaderContent(
+                    dayTimedEvents: dayTimedEvents,
+                    now: LAATodayClock.now(fallback: context.date),
+                    onSelect: onSelect
+                )
+            }
+        } else {
+            focusHeaderContent(
+                dayTimedEvents: dayTimedEvents,
+                now: LAATodayClock.now(),
+                onSelect: onSelect
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func focusHeaderContent(
+        dayTimedEvents: [LAACalendarEvent],
+        now: Date,
+        onSelect: @escaping (LAACalendarEvent) -> Void
+    ) -> some View {
+        if let candidate = Self.focusHeaderState(events: dayTimedEvents, at: now) {
+            LAATodayLiquidFocusHeader(
+                focus: candidate.entry,
+                isNow: candidate.isNow,
+                now: now,
+                collapseProgress: focusCollapseProgress,
+                onSelectFocus: { entry in
+                    if let matched = dayTimedEvents.first(where: { $0.id == entry.id }) {
+                        onSelect(matched)
+                    }
+                }
+            )
+            .padding(.bottom, focusCollapseProgress < 0.96 ? LAASpace.s8 : 0)
+        }
     }
 
     private func allDayStrip(_ items: [LAACalendarEvent], metrics: LAATodayTimelineMetrics) -> some View {
