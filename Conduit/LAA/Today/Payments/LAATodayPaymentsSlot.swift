@@ -391,6 +391,69 @@ import SwiftUI
 
 // MARK: - Today › 支払い Main View
 
+enum LAATodayPaymentsAccessibility {
+    static func countLabel(_ count: Int, language: AppLanguage = AppLanguage.current) -> String {
+        AppLocalization.string("\(count) payments", language: language)
+    }
+
+    static func monthDayLabel(
+        year: Int,
+        month: Int,
+        day: Int,
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        let locale = LAATodayMonthAccessibility.effectiveLocale(for: language)
+        if locale.language.languageCode?.identifier == "ja" {
+            return "\(month)月\(day)日"
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        guard let date = calendar.date(from: components) else {
+            return "\(month)/\(day)"
+        }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate("MMMd")
+        return formatter.string(from: date)
+    }
+
+    static func dayLabel(
+        year: Int,
+        month: Int,
+        day: Int,
+        paymentNames: [String],
+        isToday: Bool,
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        let locale = LAATodayMonthAccessibility.effectiveLocale(for: language)
+        let isJapanese = locale.language.languageCode?.identifier == "ja"
+        let dateText = monthDayLabel(year: year, month: month, day: day, language: language, timeZone: timeZone)
+        let todaySuffix: String
+        if isToday {
+            let todayWord = AppLocalization.string("Today", language: language)
+            todaySuffix = isJapanese ? "・\(todayWord)" : ", \(todayWord)"
+        } else {
+            todaySuffix = ""
+        }
+        let base = dateText + todaySuffix
+        if paymentNames.isEmpty {
+            let none = AppLocalization.string("No payments", language: language)
+            return isJapanese ? "\(base)、\(none)" : "\(base), \(none)"
+        }
+        let count = countLabel(paymentNames.count, language: language)
+        let names = paymentNames.joined(separator: isJapanese ? "、" : ", ")
+        return isJapanese ? "\(base)、\(count)（\(names)）" : "\(base), \(count) (\(names))"
+    }
+}
+
 struct LAATodayPaymentsView: View {
     @ObservedObject var store: LAATodayPaymentsStore
     let createID: Int
@@ -398,6 +461,7 @@ struct LAATodayPaymentsView: View {
     let onConnect: () -> Void
 
     @EnvironmentObject private var bridge: LAABridgeSession
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title2) private var heroTotalSize: CGFloat = 32
@@ -754,7 +818,7 @@ struct LAATodayPaymentsView: View {
             let annualSum = store.showAnnualOverview ? annualTotals.reduce(0) { $0 + $1.totalYen } : 0
             HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
                 VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    Text(verbatim: store.showAnnualOverview ? LAACopy.Today.annualTotal : "\(summary.itemCount) \(summary.itemCount == 1 ? "item" : "items")")
+                    Text(verbatim: store.showAnnualOverview ? LAACopy.Today.annualTotal : LAATodayPaymentsAccessibility.countLabel(summary.itemCount, language: appLanguage.selection))
                         .laaTextStyle(.note)
                         .monospacedDigit()
                         .foregroundStyle(LAAColor.secondaryText)
@@ -922,10 +986,14 @@ struct LAATodayPaymentsView: View {
     }
 
     private func dayAccessibilityLabel(day: Int, occurrences: [LAAPaymentOccurrence], isToday: Bool) -> String {
-        let base = "\(store.displayMonth)月\(day)日" + (isToday ? "・今日" : "")
-        if occurrences.isEmpty { return "\(base)、支払いなし" }
-        let names = occurrences.map(\.payment.name).joined(separator: "、")
-        return "\(base)、\(occurrences.count)件（\(names)）"
+        LAATodayPaymentsAccessibility.dayLabel(
+            year: store.displayYear,
+            month: store.displayMonth,
+            day: day,
+            paymentNames: occurrences.map(\.payment.name),
+            isToday: isToday,
+            language: appLanguage.selection
+        )
     }
 
     // MARK: - Selected Day Detail Section
@@ -1046,7 +1114,7 @@ struct LAATodayPaymentsView: View {
                     .fontWeight(.semibold)
                     .foregroundStyle(LAAColor.text)
                 Spacer(minLength: LAASpace.s8)
-                Text(verbatim: "\(summary.itemCount) \(summary.itemCount == 1 ? "item" : "items")")
+                Text(verbatim: LAATodayPaymentsAccessibility.countLabel(summary.itemCount, language: appLanguage.selection))
                     .laaTextStyle(.note)
                     .monospacedDigit()
                     .foregroundStyle(LAAColor.secondaryText)

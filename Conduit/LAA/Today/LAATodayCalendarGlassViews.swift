@@ -1847,9 +1847,71 @@ struct LAATodayWeekMatrixView: View {
 // MARK: - CollectUI Month Grid (`M`)
 
 enum LAATodayMonthAccessibility {
-    static func dayLabel(_ day: Date, eventCount: Int, language: AppLanguage) -> String {
+    static func effectiveLocale(for language: AppLanguage) -> Locale {
+        if let locale = language.locale { return locale }
+        let shown = Bundle.main.preferredLocalizations.first ?? AppLocalizations.main.source
+        let device = Locale.Language(identifier: Locale.current.language.maximalIdentifier)
+        let ui = Locale.Language(identifier: Locale.Language(identifier: shown).maximalIdentifier)
+        let same = device.languageCode == ui.languageCode && device.script == ui.script
+        return same ? .current : Locale(identifier: shown)
+    }
+
+    static func dayDateLabel(
+        _ day: Date,
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        let locale = effectiveLocale(for: language)
+        if locale.language.languageCode?.identifier == "ja" {
+            return LAADateText.string(day, .day, timeZone: timeZone)
+        }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate("MMMEd")
+        return formatter.string(from: day)
+    }
+
+    static func dayLabel(
+        _ day: Date,
+        eventCount: Int,
+        language: AppLanguage = AppLanguage.current,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
         let count = AppLocalization.string("\(eventCount) events", language: language)
-        return LAADateText.string(day, .day) + " · " + count
+        return dayDateLabel(day, language: language, timeZone: timeZone) + " · " + count
+    }
+
+    static func overflowLabel(
+        shown: Int,
+        overflow: Int,
+        language: AppLanguage = AppLanguage.current
+    ) -> String {
+        guard overflow > 0 else { return "" }
+        let overflowCount = overflow
+        if shown > 0 {
+            return AppLocalization.string("+\(overflowCount) more", language: language)
+        }
+        return AppLocalization.string("\(overflowCount) events", language: language)
+    }
+
+    static func skippedEventsNotice(
+        count: Int,
+        language: AppLanguage = AppLanguage.current
+    ) -> String {
+        guard count > 0 else { return "" }
+        return AppLocalization.string("Excluded \(count) unreadable events.", language: language)
+    }
+
+    static func weekdaySymbols(language: AppLanguage = AppLanguage.current) -> [String] {
+        let locale = effectiveLocale(for: language)
+        if locale.language.languageCode?.identifier == "ja" {
+            return ["日", "月", "火", "水", "木", "金", "土"]
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        return calendar.shortWeekdaySymbols
     }
 }
 
