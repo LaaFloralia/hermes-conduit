@@ -1725,7 +1725,8 @@ struct ComposerBar: View, Equatable {
             }
         } label: {
         #if LAA_BUILD
-            LAAGlassActionFace(systemImage: "plus", role: .neutral, enabled: appState.composerIsEnabled)
+            LAAGlassActionFace(systemImage: "plus", role: .neutral, enabled: appState.composerIsEnabled,
+                               pressFeedback: true)
                 .laaComposerPhotoInk()
         #else
             Image(systemName: "plus")
@@ -1920,7 +1921,7 @@ struct ComposerBar: View, Equatable {
         // a 44 pt touch, one colour before and after typing (owner,
         // 2026-11-12). With nothing to send it is only disabled.
         LAAGlassActionFace(systemImage: symbol, role: isStop ? .stop : .send,
-                           enabled: currentAction != .unavailable)
+                           enabled: currentAction != .unavailable, pressFeedback: true)
             .laaComposerPhotoInk()
             .animation(ConduitMotion.transition, value: currentAction)
 #else

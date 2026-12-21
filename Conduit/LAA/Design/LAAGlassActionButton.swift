@@ -58,6 +58,7 @@ struct LAAGlassActionFace: View {
     var glassID: String? = nil
     var namespace: Namespace.ID? = nil
     var impulse: Int = 0
+    var pressFeedback: Bool = false
 
     private var ink: Color {
         switch role {
@@ -70,7 +71,8 @@ struct LAAGlassActionFace: View {
     var body: some View {
         LAAChromeIconSurface(systemName: systemImage, tint: ink, interactive: enabled,
                              tinted: role == .send, glassID: glassID, namespace: namespace,
-                             impulse: impulse, sendContext: role == .send)
+                             impulse: impulse, sendContext: role == .send,
+                             pressFeedback: pressFeedback)
     }
 }
 #endif

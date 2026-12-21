@@ -560,7 +560,8 @@ struct GroupRoomComposer: View {
         } label: {
         #if LAA_BUILD
             // A chat's +: 36 pt glass that answers a 44 pt touch.
-            LAAGlassActionFace(systemImage: "plus", role: .neutral, enabled: canAttach && !isUploading)
+            LAAGlassActionFace(systemImage: "plus", role: .neutral, enabled: canAttach && !isUploading,
+                               pressFeedback: true)
                 .laaComposerPhotoInk()
         #else
             Image(systemName: "plus")
@@ -683,7 +684,8 @@ struct GroupRoomComposer: View {
                     .laaInteractiveGlass(in: Circle(), interactive: false)
                     .frame(width: metrics.hit, height: metrics.hit)
             } else {
-                LAAGlassActionFace(systemImage: "arrow.up", role: .send, enabled: canSend)
+                LAAGlassActionFace(systemImage: "arrow.up", role: .send, enabled: canSend,
+                                   pressFeedback: true)
                     .laaComposerPhotoInk()
             }
 #else
