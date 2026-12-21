@@ -118,13 +118,23 @@ struct LAAWorkingLayout: Equatable {
     static let maxTypeSize: DynamicTypeSize = .accessibility2
 
     let count: Int
-    /// The rows drawn, most urgent first (▲, then ●, then ○).
+    let runningCount: Int
+    let attentionCount: Int
+    let waitingCount: Int
+    let failedCount: Int
+    let doneCount: Int
+    /// The rows drawn, most urgent first (▲, then ●, then ○, then ✓).
     let rows: [LAAWorkingChild]
     /// How many agents the `+N` line stands for.
     let overflow: Int
 
     init(children: [LAAWorkingChild]) {
         count = children.count
+        runningCount = children.filter { $0.state == .running }.count
+        attentionCount = children.filter { $0.state == .attention }.count
+        waitingCount = children.filter { $0.state == .waiting }.count
+        failedCount = children.filter { $0.state == .failed }.count
+        doneCount = children.filter { $0.state == .done }.count
         let ordered = children.enumerated().sorted { lhs, rhs in
             lhs.element.urgency == rhs.element.urgency ? lhs.offset < rhs.offset : lhs.element.urgency < rhs.element.urgency
         }.map(\.element)
@@ -135,6 +145,11 @@ struct LAAWorkingLayout: Equatable {
     /// Heights only: the count is all the transcript needs to know.
     init(count: Int) {
         self.count = max(0, count)
+        runningCount = self.count
+        attentionCount = 0
+        waitingCount = 0
+        failedCount = 0
+        doneCount = 0
         rows = (0..<min(self.count, Self.maxRows)).map { LAAWorkingChild(id: String($0), title: "", state: .running) }
         overflow = max(0, self.count - Self.maxRows)
     }
@@ -142,6 +157,20 @@ struct LAAWorkingLayout: Equatable {
     var size: Size { count == 0 ? .small : .large }
     var countText: String? { count == 0 ? nil : LAAWorkingCopy.agents(count) }
     var moreText: String? { overflow == 0 ? nil : LAAWorkingCopy.more(overflow) }
+    /// Running/done summary beside the count. Nil while every agent is still
+    /// active, so the active-only pill stays unchanged.
+    var statusSummary: String? {
+        guard doneCount > 0 || failedCount > 0 else { return nil }
+        let segments: [String?] = [
+            attentionCount > 0 ? "\(attentionCount) decision" : nil,
+            runningCount > 0 ? "\(runningCount) running" : nil,
+            waitingCount > 0 ? "\(waitingCount) waiting" : nil,
+            failedCount > 0 ? "\(failedCount) failed" : nil,
+            doneCount > 0 ? "\(doneCount) done" : nil,
+        ]
+        let parts = segments.compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
     /// Agent rows plus the `+N` line.
     var lines: Int { rows.count + (overflow > 0 ? 1 : 0) }
 
@@ -252,12 +281,13 @@ struct LAAWorkingChild: Identifiable, Equatable {
     /// The name on screen: without a leading `子｜`.
     var displayTitle: String { LAAWorkingCopy.displayName(title) }
 
-    /// ● running, ▲ needs attention or failed, ○ waiting.
+    /// ● running, ▲ needs attention or failed, ○ waiting, ✓ done.
     var shape: String {
         switch state {
         case .running: return "●"
         case .attention, .failed: return "▲"
-        case .waiting, .done: return "○"
+        case .waiting: return "○"
+        case .done: return "✓"
         }
     }
 
@@ -432,7 +462,8 @@ struct LAAWorkingPill: View {
     }
 
     private func topLine(_ layout: LAAWorkingLayout) -> some View {
-        HStack(spacing: Metrics.itemGap) {
+        let summary = layout.statusSummary
+        return HStack(spacing: Metrics.itemGap) {
             if !status.agentsOnly {
                 LAAOrbView(state: status.orb, diameter: Metrics.orb)
                 Text(verbatim: status.word)
@@ -460,11 +491,20 @@ struct LAAWorkingPill: View {
                     .fixedSize()
                     .layoutPriority(2)
                     .accessibilityElement()
-                    .accessibilityLabel(Text(verbatim: count))
+                    .accessibilityLabel(Text(verbatim: summary.map { "\(count) · \($0)" } ?? count))
                     .accessibilityHint(Text(verbatim: LAAWorkingCopy.open(layout.count)))
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { openChildren() }
                     .accessibilityIdentifier(identifier + ".children")
+                if let summary {
+                    Text(verbatim: "· " + summary)
+                        .font(.system(size: detailSize, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .accessibilityHidden(true)
+                }
             }
         }
         .frame(height: LAAWorkingLayout.topHeight(typeSize))

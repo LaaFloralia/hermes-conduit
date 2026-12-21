@@ -1087,7 +1087,14 @@ enum LAAWorkSessionStyle {
         if lower.contains("deepseek") {
             let name = (lower.contains("abliterated") || lower.contains("uncensored"))
                 ? "DeepSeek V4.1 Flash Abliterated" : "DeepSeek V4.1 Flash"
+            if lower.contains("ultrafast") { return name + " UltraFast" }
             // Refuseless serves Abliterated and Abliterated Fast side by side (2026-12-19): keep Fast visible.
+            return lower.contains("fast") ? name + " Fast" : name
+        }
+        if lower.contains("ds1214") {
+            let name = (lower.contains("abliterated") || lower.contains("uncensored"))
+                ? "DeepSeek V4.1 Flash Abliterated" : "DeepSeek V4.1 Flash"
+            if lower.contains("ultrafast") { return name + " UltraFast" }
             return lower.contains("fast") ? name + " Fast" : name
         }
         if lower == "gemini-pro-orchestrator-neon" { return LAAModelDisplay.neonOrchestrator }

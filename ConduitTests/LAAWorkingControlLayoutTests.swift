@@ -43,6 +43,34 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
         XCTAssertEqual(row.title, "子｜Read the folder", "The name itself is unchanged")
     }
 
+    func testDoneShapeAndStatusSummary() {
+        XCTAssertEqual(child("a", .done).shape, "✓")
+        XCTAssertEqual(child("a", .running).shape, "●")
+        XCTAssertEqual(child("a", .attention).shape, "▲")
+        XCTAssertEqual(child("a", .failed).shape, "▲")
+        XCTAssertEqual(child("a", .waiting).shape, "○")
+
+        let active = LAAWorkingLayout(children: [child("a", .running), child("b", .waiting), child("c", .attention)])
+        XCTAssertNil(active.statusSummary, "Active-only pill stays unchanged")
+
+        let mixed = LAAWorkingLayout(children: [
+            child("a", .running), child("b", .running),
+            child("c", .done), child("d", .done), child("e", .done),
+        ])
+        XCTAssertEqual(mixed.statusSummary, "2 running · 3 done")
+
+        let allDone = LAAWorkingLayout(children: [child("a", .done), child("b", .done), child("c", .done)])
+        XCTAssertEqual(allDone.statusSummary, "3 done")
+
+        let every = LAAWorkingLayout(children: [
+            child("a", .attention), child("b", .running), child("c", .failed), child("d", .done),
+        ])
+        XCTAssertEqual(every.statusSummary, "1 decision · 1 running · 1 failed · 1 done")
+        for summary in [mixed.statusSummary, allDone.statusSummary, every.statusSummary].compactMap({ $0 }) {
+            XCTAssertNil(summary.range(of: "\\p{Han}|\\p{Hiragana}|\\p{Katakana}", options: .regularExpression), summary)
+        }
+    }
+
     func testElapsedIsMinutesAndSeconds() {
         XCTAssertEqual(LAAWorkingCopy.elapsed(0), "0:00")
         XCTAssertEqual(LAAWorkingCopy.elapsed(42.9), "0:42")

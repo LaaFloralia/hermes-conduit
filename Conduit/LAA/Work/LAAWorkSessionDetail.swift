@@ -220,11 +220,8 @@ struct LAAWorkTurn: Equatable {
         options: LAAWorkSessionOptions?
     ) {
         let start = LAAWorkChildren.turnStart(messages)
-        let children = workChildren.filter { child in
-            ["running", "created", "awaiting_decision", "stop_unconfirmed", "error"].contains(child.phase)
-                || (start.map { start in (LAAWorkChildren.date(child.updatedAt)?.timeIntervalSince(start) ?? 0) > 0 } ?? false)
-        }
-        let mapped = children.map { LAAWorkChildren.child($0, options: options) }
+        let parentEnded = session.isArchived || ["closed", "retired"].contains(session.phase)
+        let mapped = parentEnded ? [] : workChildren.map { LAAWorkChildren.child($0, options: options) }
         let word = compacting ? LAAWorkPresentation.compacting : LAAWorkPresentation.phase(session.phase)
 
         if canStop {
@@ -917,7 +914,10 @@ struct LAAWorkSessionDetail: View {
     @MainActor private func refreshChildren() async {
         if let last = childrenReadAt, Date().timeIntervalSince(last) < Self.childrenInterval { return }
         childrenReadAt = Date()
-        let query = [URLQueryItem(name: "parentId", value: id)]
+        let query = [
+            URLQueryItem(name: "parentId", value: id),
+            URLQueryItem(name: "includeArchived", value: "true"),
+        ]
         if let loaded: [LAAWorkSession] = try? await LAAWorkPaging.all(bridge, "/v1/sessions", query: query) {
             // An older Bridge ignores the query and lists every session.
             workChildren = loaded.filter { $0.parentId == id }

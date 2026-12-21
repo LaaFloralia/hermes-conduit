@@ -105,10 +105,22 @@ struct LAASubagentSheet: View {
     let done: () -> Void
 
     var body: some View {
+        let summary = LAAWorkingLayout(children: children).statusSummary
         NavigationStack {
             ScrollView {
-                LAASubagentGroup(children: children, open: open, identifier: "transcript.subagents.sheet")
-                    .padding(LAASpacing.horizontal)
+                VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                    if let summary {
+                        Text(verbatim: summary)
+                            .laaTextStyle(.note)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("transcript.subagents.sheet.summary")
+                    }
+                    LAASubagentGroup(children: children, open: open, identifier: "transcript.subagents.sheet")
+                }
+                .padding(LAASpacing.horizontal)
             }
             .background(LAAColor.background)
             .navigationTitle(Text(verbatim: children.count == 1 ? "Agent 1" : "Agents \(children.count)"))

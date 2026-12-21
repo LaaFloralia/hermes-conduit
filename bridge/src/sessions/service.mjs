@@ -1043,6 +1043,7 @@ export function createSessionService({
     let parentId;
     if (query.parentId === 'root') parentId = null;
     else if (query.parentId !== undefined && query.parentId !== null && query.parentId !== '') parentId = parseSessionId(query.parentId);
+    const includeArchivedChildren = typeof parentId === 'string' && !archivedOnly && (query.includeArchived === 'true' || query.includeArchived === true);
 
     const baseFiltered = sessionStore.all()
       .filter((record) => (projectId ? record.projectId === projectId : true))
@@ -1058,7 +1059,7 @@ export function createSessionService({
     const filtered = baseFiltered
       .filter((record) => (phase ? record.phase === phase : true))
       .filter((record) => scopeAll || (isVisibleInScope(record)
-        && Boolean(record.archivedAt || record.daemonArchivedAt) === archivedOnly))
+        && (includeArchivedChildren || Boolean(record.archivedAt || record.daemonArchivedAt) === archivedOnly)))
       .sort((a, b) => sortStamp(b).localeCompare(sortStamp(a)) || a.id.localeCompare(b.id));
 
     const archivedTotal = scopeAll

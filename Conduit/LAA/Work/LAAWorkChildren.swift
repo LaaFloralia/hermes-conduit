@@ -10,17 +10,36 @@ enum LAAWorkChildren {
 
     static func child(_ session: LAAWorkSession, options: LAAWorkSessionOptions?) -> LAAWorkingChild {
         let state: LAAWorkingChild.State
-        switch session.phase {
-        case "running": state = .running
-        case "created", "awaiting_review", "idle": state = .waiting
-        case "awaiting_decision", "stop_unconfirmed": state = .attention
-        case "error": state = .failed
-        default: state = .done
+        let label: String
+        if session.isArchived {
+            // An archived child is finished whatever stale phase it still carries.
+            let failed = session.phase == "error"
+            state = failed ? .failed : .done
+            label = failed ? LAAWorkPresentation.phase("error") : LAAWorkPresentation.phase("closed")
+        } else {
+            switch session.phase {
+            case "running": state = .running
+            case "created", "awaiting_review", "idle": state = .waiting
+            case "awaiting_decision", "stop_unconfirmed": state = .attention
+            case "error": state = .failed
+            default: state = .done
+            }
+            label = LAAWorkPresentation.phase(session.phase)
         }
         let asked = LAAWorkSessionStyle.asked(session)
+        let observedModel = session.observed?.model
+        let modelName = LAAWorkSessionStyle.modelName(
+            observedModel,
+            provider: session.observed?.provider ?? session.requested?.provider,
+            options: options
+        ) ?? LAAWorkSessionStyle.modelName(
+            asked.model,
+            provider: session.requested?.provider,
+            options: options
+        )
         let model = LAAWorkSessionStyle.appliedModel(session, options: options)
-            ?? [LAAWorkSessionStyle.modelName(asked.model, provider: session.requested?.provider, options: options),
-                LAAWorkSessionStyle.effort(asked.effort)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            ?? [modelName, LAAWorkSessionStyle.effort(session.observed?.effort ?? asked.effort)]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return LAAWorkingChild(
             id: session.id,
             title: session.name,
@@ -29,7 +48,7 @@ enum LAAWorkChildren {
             preview: nil,
             startedAt: state == .running ? date(session.createdAt) : nil,
             resolvable: true,
-            label: LAAWorkPresentation.phase(session.phase)
+            label: label
         )
     }
 

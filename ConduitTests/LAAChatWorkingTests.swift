@@ -139,6 +139,9 @@ final class LAAChatWorkingTests: XCTestCase {
         let parent = try session("parent", created: "2026-11-25T01:00:00Z", phase: "idle")
         let running = try session("parent", created: "2026-11-25T01:00:00Z", phase: "running")
         let deciding = try session("parent", created: "2026-11-25T01:00:00Z", phase: "awaiting_decision")
+        let closed = try session("parent", created: "2026-11-25T01:00:00Z", phase: "closed")
+        let archived = try session("parent", created: "2026-11-25T01:00:00Z", phase: "idle",
+                                   archivedAt: "2026-11-25T02:00:00Z")
         let runningChild = try session("child-running", created: "2026-11-25T01:00:10Z", phase: "running")
         let doneChild = try session("child-done", created: "2026-11-25T00:50:00Z", phase: "closed")
         let messages = [
@@ -146,18 +149,44 @@ final class LAAChatWorkingTests: XCTestCase {
         ]
         let expectedStart = try XCTUnwrap(LAAWorkChildren.turnStart(messages))
 
-        // Idle without active subagents: both top header activity and bottom-center are absent.
-        let idleTurn = LAAWorkSessionDetail.workingTurn(
+        // Idle parent with no children: both top header activity and bottom-center are absent.
+        let idleSolo = LAAWorkSessionDetail.workingTurn(
+            session: parent, canStop: false, compacting: false, messages: messages,
+            workChildren: [], options: nil
+        )
+        XCTAssertNil(idleSolo.header)
+        XCTAssertNil(idleSolo.composer)
+        XCTAssertEqual(idleSolo.bottomRoom(typeSize: .large), 1)
+
+        // Idle parent with a completed child: the pill stays until the parent ends.
+        let idleWithDoneTurn = LAAWorkSessionDetail.workingTurn(
             session: parent, canStop: false, compacting: false, messages: messages,
             workChildren: [doneChild], options: nil
         )
-        XCTAssertNil(idleTurn.header)
-        XCTAssertNil(idleTurn.composer)
-        XCTAssertEqual(idleTurn.bottomRoom(typeSize: .large), 1)
-        XCTAssertNil(LAAWorkSessionDetail.workingStatus(
+        XCTAssertNil(idleWithDoneTurn.header)
+        let idleWithDone = try XCTUnwrap(idleWithDoneTurn.composer)
+        XCTAssertTrue(idleWithDone.agentsOnly)
+        XCTAssertNil(idleWithDone.startedAt)
+        XCTAssertEqual(idleWithDone.children.map(\.id), ["child-done"])
+        XCTAssertEqual(idleWithDone.children.map(\.state), [.done])
+        XCTAssertEqual(idleWithDone.children.map(\.word), ["Done"])
+        XCTAssertEqual(idleWithDoneTurn.bottomRoom(typeSize: .large),
+                       LAAWorkingControlMetrics.coverage(children: 1, typeSize: .large))
+        XCTAssertNotNil(LAAWorkSessionDetail.workingStatus(
             session: parent, canStop: false, compacting: false, messages: messages,
             workChildren: [doneChild], options: nil
         ))
+
+        // Closed or archived parent: the pill is gone even with completed children.
+        for ended in [closed, archived] {
+            let endedTurn = LAAWorkSessionDetail.workingTurn(
+                session: ended, canStop: false, compacting: false, messages: messages,
+                workChildren: [doneChild], options: nil
+            )
+            XCTAssertNil(endedTurn.header)
+            XCTAssertNil(endedTurn.composer)
+            XCTAssertEqual(endedTurn.bottomRoom(typeSize: .large), 1)
+        }
 
         // Idle parent with active subagent: top header stays compact; subagent pill remains at bottom-center.
         let idleWithActiveTurn = LAAWorkSessionDetail.workingTurn(
@@ -168,14 +197,27 @@ final class LAAChatWorkingTests: XCTestCase {
         let idleWithActive = try XCTUnwrap(idleWithActiveTurn.composer)
         XCTAssertTrue(idleWithActive.agentsOnly)
         XCTAssertNil(idleWithActive.startedAt)
-        XCTAssertEqual(idleWithActive.children.map(\.id), ["child-running"])
+        XCTAssertEqual(idleWithActive.children.map(\.id), ["child-done", "child-running"])
         XCTAssertEqual(idleWithActiveTurn.bottomRoom(typeSize: .large),
-                       LAAWorkingControlMetrics.coverage(children: 1, typeSize: .large))
+                       LAAWorkingControlMetrics.coverage(children: 2, typeSize: .large))
+
+        // Running parent with a completed child: the pill keeps the single turn clock.
+        let runningWithDone = LAAWorkSessionDetail.workingTurn(
+            session: running, canStop: true, compacting: false, messages: messages,
+            workChildren: [doneChild], options: nil
+        )
+        let doneHeader = try XCTUnwrap(runningWithDone.header)
+        XCTAssertEqual(doneHeader.word, "Running")
+        XCTAssertNil(doneHeader.startedAt, "Single clock belongs beside the subagent count at bottom-center")
+        let doneComposer = try XCTUnwrap(runningWithDone.composer)
+        XCTAssertTrue(doneComposer.agentsOnly)
+        XCTAssertEqual(doneComposer.startedAt, expectedStart)
+        XCTAssertEqual(doneComposer.children.map(\.id), ["child-done"])
 
         // Running parent without subagents: thinking indicator lives in top header only; bottom-center is empty.
         let runningSolo = LAAWorkSessionDetail.workingTurn(
             session: running, canStop: true, compacting: false, messages: messages,
-            workChildren: [doneChild], options: nil
+            workChildren: [], options: nil
         )
         let soloHeader = try XCTUnwrap(runningSolo.header)
         XCTAssertEqual(soloHeader.word, "Running")
@@ -221,6 +263,50 @@ final class LAAChatWorkingTests: XCTestCase {
         XCTAssertEqual(runningComposer.children.map(\.id), ["child-running"])
         XCTAssertEqual(runningWithSubagents.bottomRoom(typeSize: .accessibility3),
                        LAAWorkingControlMetrics.coverage(children: 1, typeSize: .accessibility3))
+    }
+
+    func testArchivedChildrenAndDS1214ModelLabels() throws {
+        for phase in ["running", "idle", "awaiting_review"] {
+            let child = LAAWorkChildren.child(
+                try session("archived-\(phase)", created: "2026-11-25T01:00:10Z", phase: phase,
+                            archivedAt: "2026-11-25T02:00:00Z"),
+                options: nil
+            )
+            XCTAssertEqual(child.state, .done, phase)
+            XCTAssertEqual(child.word, "Done", phase)
+            XCTAssertNil(child.startedAt, phase)
+        }
+        let failed = LAAWorkChildren.child(
+            try session("archived-error", created: "2026-11-25T01:00:10Z", phase: "error",
+                        archivedAt: "2026-11-25T02:00:00Z"),
+            options: nil
+        )
+        XCTAssertEqual(failed.state, .failed)
+        XCTAssertEqual(failed.word, "Failed")
+
+        let models: [(String, String)] = [
+            ("accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast", "DeepSeek V4.1 Flash UltraFast"),
+            ("accounts/fireworks/models/deepseek-v4p1-flash-1214", "DeepSeek V4.1 Flash"),
+            ("deepseek-ai/DeepSeek-V4.1-Flash-1214", "DeepSeek V4.1 Flash"),
+            ("ds1214-ultrafast", "DeepSeek V4.1 Flash UltraFast"),
+            ("DS1214 — DeepSeek V4.1 Flash 1214 (DeepInfra Direct ZDR)", "DeepSeek V4.1 Flash"),
+            ("DS1214 Abliterated Fast — DeepSeek V4.1 Flash Abliterated Fast", "DeepSeek V4.1 Flash Abliterated Fast"),
+        ]
+        for (raw, expected) in models {
+            let formatted = LAAWorkSessionStyle.displayModel(raw)
+            XCTAssertEqual(formatted, expected, raw)
+            XCTAssertFalse(formatted.contains("/"), raw)
+            XCTAssertFalse(formatted.contains("accounts/"), raw)
+            XCTAssertFalse(formatted.lowercased().contains("router"), raw)
+        }
+
+        // Observed model without observed effort still shows the model and the requested effort.
+        let observedChild = LAAWorkChildren.child(
+            try session("observed", created: "2026-11-25T01:00:10Z", phase: "running",
+                        observedModel: "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast"),
+            options: nil
+        )
+        XCTAssertEqual(observedChild.meta, "DeepSeek V4.1 Flash UltraFast · High")
     }
 
     func testAutonomousGroupClockAndSettledAgentCutoffNeverRewindWhenBusyArrives() {
@@ -360,13 +446,23 @@ final class LAAChatWorkingTests: XCTestCase {
 
     // MARK: Work children
 
-    private func session(_ id: String, created: String, phase: String = "running") throws -> LAAWorkSession {
-        let json: [String: Any] = [
+    private func session(_ id: String, created: String, phase: String = "running",
+                         archivedAt: String? = nil,
+                         observedModel: String? = nil, observedEffort: String? = nil) throws -> LAAWorkSession {
+        var observed: Any = NSNull()
+        if observedModel != nil || observedEffort != nil {
+            var dict: [String: Any] = [:]
+            if let observedModel { dict["model"] = observedModel }
+            if let observedEffort { dict["effort"] = observedEffort }
+            observed = dict
+        }
+        var json: [String: Any] = [
             "id": id, "name": "Child \(id)", "nameSource": "owner", "requestId": id, "parentId": "parent",
             "workspaceId": "ws_test", "profile": "test", "requested": ["model": "claude-opus-5-5", "effort": "high"],
-            "observed": NSNull(), "phase": phase, "createdAt": created, "updatedAt": created,
+            "observed": observed, "phase": phase, "createdAt": created, "updatedAt": created,
             "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "cursor"],
         ]
+        if let archivedAt { json["archivedAt"] = archivedAt }
         return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
