@@ -173,7 +173,7 @@ struct LAASkyDiveLockScreenBannerView: View {
     private var tokens: LAAThemeColors { LAASkyDiveDynamicIslandContent.darkTokens }
 
     var body: some View {
-        let cardShape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: LAATokens.LAARadius.card, style: .continuous)
 
         VStack(alignment: .leading, spacing: LAASpace.s12) {
             HStack(alignment: .center, spacing: LAASpace.s12) {
@@ -361,17 +361,17 @@ struct LAASkyDiveTrailingControlView: View {
             if state.usePhase == .operating {
                 Button(intent: LAAPhoneUseAnswerIntent(requestID: attributes.requestID, answer: .stop)) {
                     Text(verbatim: LAACopy.phoneUseStop)
-                        .font(.system(size: labelFontSize, weight: .semibold))
+                        .font(Font.system(size: labelFontSize, weight: .semibold))
                         .lineLimit(1)
                         .foregroundStyle(Color(laa: tokens.text))
                         .padding(.horizontal, LAASpace.s12)
                         .padding(.vertical, LAASpace.s8)
                         .background(
-                            RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+                            RoundedRectangle(cornerRadius: LAATokens.LAARadius.button, style: .continuous)
                                 .fill(Color(laa: tokens.wash))
                         )
                         .overlay {
-                            RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+                            RoundedRectangle(cornerRadius: LAATokens.LAARadius.button, style: .continuous)
                                 .strokeBorder(Color(laa: LAASemantic.dark.critical), lineWidth: LAAStroke.rule)
                         }
                         .frame(minWidth: LAAControl.IPhone.hitArea, minHeight: LAAControl.IPhone.hitArea, alignment: .trailing)
@@ -415,7 +415,7 @@ struct LAASkyDivePermissionRow: View {
     }
 
     private func actionButton(title: String, answer: LAAPhoneUseAnswer, prominent: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: LAATokens.LAARadius.button, style: .continuous)
         return Button(intent: LAAPhoneUseAnswerIntent(requestID: attributes.requestID, answer: answer)) {
             Text(verbatim: title)
                 .font(.system(size: smallFontSize, weight: .semibold))
@@ -455,11 +455,11 @@ struct LAASkyDiveStepProgressBar: View {
                 let width = proxy.size.width
                 let filled = width * CGFloat(max(0.08, state.stepRatio))
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
+                    RoundedRectangle(cornerRadius: LAATokens.LAARadius.small, style: .continuous)
                         .fill(Color(laa: tokens.wash))
                         .frame(height: LAASpace.s4)
 
-                    RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
+                    RoundedRectangle(cornerRadius: LAATokens.LAARadius.small, style: .continuous)
                         .fill(Color(laa: tokens.accent))
                         .frame(width: filled, height: LAASpace.s4)
                 }
