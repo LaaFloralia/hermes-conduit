@@ -4773,8 +4773,14 @@ enum MessageNormalizer {
     ) -> [ChatMessage] {
         var messages: [ChatMessage] = []
         var callsById = [String: ChatMessage]()
+        #if LAA_BUILD
+        var orderUnits: [LAAChronologicalUnit] = []
+        #endif
 
         for (index, item) in payload.enumerated() {
+            #if LAA_BUILD
+            let unitStartIndex = messages.count
+            #endif
             let envelope = item.objectValue ?? [:]
             // Session history can wrap the actual persisted message in a
             // `message`, `payload`, or (when it is itself a message) `data`
@@ -4975,6 +4981,16 @@ enum MessageNormalizer {
                         )
                     )
                     messages.append(m)
+                    #if LAA_BUILD
+                    orderUnits.append(LAAChronologicalUnit(
+                        role: .tool,
+                        epochSeconds: Self.laaParseEpochSeconds(m.timestamp),
+                        messageUid: nil,
+                        completionNoteKeys: [],
+                        primaryContent: nil,
+                        range: unitStartIndex..<messages.count
+                    ))
+                    #endif
                 }
                 continue
             }
@@ -5050,9 +5066,34 @@ enum MessageNormalizer {
                 messages.append(callRow)
                 if let toolId = tool.id { callsById[toolId] = callRow }
             }
+            #if LAA_BUILD
+            if messages.count > unitStartIndex {
+                let metaObj = Self.displayMetadataObject(obj["display_metadata"])
+                    ?? Self.displayMetadataObject(obj["metadata"])
+                    ?? [:]
+                let rawUid = (obj["message_uid"]?.stringValue ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let noteKeys = Self.laaCompletionNotes(in: metaObj)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                orderUnits.append(LAAChronologicalUnit(
+                    role: role,
+                    epochSeconds: Self.laaParseEpochSeconds(base.timestamp),
+                    messageUid: rawUid.isEmpty ? nil : rawUid,
+                    completionNoteKeys: noteKeys,
+                    primaryContent: role == .assistant ? base.content.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+                    range: unitStartIndex..<messages.count
+                ))
+            }
+            #endif
         }
 
+        #if LAA_BUILD
+        let ordered = Self.laaStabilizeChronologicalFeed(orderUnits, fallback: messages)
+        return collapseDuplicateInterruptCorrections(in: ordered)
+        #else
         return collapseDuplicateInterruptCorrections(in: messages)
+        #endif
     }
 
     /// `display_content` is the authoritative visible payload whenever the
@@ -5069,6 +5110,123 @@ enum MessageNormalizer {
     }
 
     #if LAA_BUILD
+    private struct LAAChronologicalUnit {
+        let role: MessageRole
+        let epochSeconds: Double?
+        let messageUid: String?
+        let completionNoteKeys: [String]
+        let primaryContent: String?
+        let range: Range<Int>
+    }
+
+    /// Parses numeric Unix seconds/milliseconds or ISO-8601 timestamps into epoch seconds.
+    /// Returns `nil` for synthetic or missing timestamps so relative order is untouched.
+    static func laaParseEpochSeconds(_ raw: String) -> Double? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let num = Double(trimmed), num.isFinite, num > 0 {
+            return num > 100_000_000_000 ? num / 1_000.0 : num
+        }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: trimmed) {
+            let secs = date.timeIntervalSince1970
+            return secs > 0 ? secs : nil
+        }
+        let basic = ISO8601DateFormatter()
+        basic.formatOptions = [.withInternetDateTime]
+        if let date = basic.date(from: trimmed) {
+            let secs = date.timeIntervalSince1970
+            return secs > 0 ? secs : nil
+        }
+        return nil
+    }
+
+    /// Enforces monotonic chronological ordering and suppresses duplicate/superseded stale assistant
+    /// rows (e.g. a compaction-cloned 18:54 reply appended after a 19:35 owner message).
+    /// Keeps tool/reasoning rows attached to their owning unit and is a no-op when timestamps are absent
+    /// or already monotonic. Uses `Double` `<` comparisons only (no Foundation `Date <=`/`>=`).
+    private static func laaStabilizeChronologicalFeed(
+        _ units: [LAAChronologicalUnit],
+        fallback: [ChatMessage]
+    ) -> [ChatMessage] {
+        let unitRowCount = units.reduce(0) { $0 + $1.range.count }
+        guard unitRowCount == fallback.count, !units.isEmpty else { return fallback }
+
+        var seenAssistantUids: Set<String> = []
+        var seenCompletionKeys: Set<String> = []
+        var deduped: [LAAChronologicalUnit] = []
+        deduped.reserveCapacity(units.count)
+
+        for unit in units {
+            if unit.role == .assistant {
+                if let uid = unit.messageUid {
+                    if seenAssistantUids.contains(uid) { continue }
+                    seenAssistantUids.insert(uid)
+                }
+                if !unit.completionNoteKeys.isEmpty {
+                    if unit.completionNoteKeys.contains(where: { seenCompletionKeys.contains($0) }) {
+                        continue
+                    }
+                    for key in unit.completionNoteKeys { seenCompletionKeys.insert(key) }
+                }
+            }
+            deduped.append(unit)
+        }
+
+        // Fast-path check: only reposition when an assistant unit has a valid timestamp strictly older
+        // (> 30s) than an earlier user message in the same feed.
+        let inversionSkewToleranceSeconds: Double = 30.0
+        var ordered: [LAAChronologicalUnit] = []
+        ordered.reserveCapacity(deduped.count)
+        var maxUserEpoch: Double? = nil
+
+        for unit in deduped {
+            if unit.role == .user, let ts = unit.epochSeconds {
+                if let currentMax = maxUserEpoch {
+                    if currentMax < ts { maxUserEpoch = ts }
+                } else {
+                    maxUserEpoch = ts
+                }
+                ordered.append(unit)
+                continue
+            }
+
+            if unit.role == .assistant,
+               let ts = unit.epochSeconds,
+               let latestUser = maxUserEpoch,
+               (ts + inversionSkewToleranceSeconds) < latestUser {
+                // Suppress exact duplicate stale reply if already present earlier at the same timestamp.
+                if let body = unit.primaryContent, !body.isEmpty {
+                    let duplicateEarlier = ordered.contains { existing in
+                        guard existing.role == .assistant,
+                              existing.primaryContent == body,
+                              let existingTs = existing.epochSeconds else { return false }
+                        return abs(existingTs - ts) < 2.0
+                    }
+                    if duplicateEarlier { continue }
+                }
+                // Reposition to its true chronological slot (before the first unit strictly newer than `ts`).
+                if let insertIdx = ordered.firstIndex(where: { existing in
+                    guard let existingTs = existing.epochSeconds else { return false }
+                    return ts < existingTs
+                }) {
+                    ordered.insert(unit, at: insertIdx)
+                    continue
+                }
+            }
+
+            ordered.append(unit)
+        }
+
+        var flattened: [ChatMessage] = []
+        flattened.reserveCapacity(fallback.count)
+        for unit in ordered {
+            flattened.append(contentsOf: fallback[unit.range])
+        }
+        return flattened
+    }
+
     private static let laaInternalDisplayKinds: Set<String> = [
         "internal",
         "session_return",
