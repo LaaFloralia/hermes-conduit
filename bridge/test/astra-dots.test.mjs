@@ -29,9 +29,9 @@ test('Parent sessions use 2026-12-20 5-preset difficulty tiers (S/M->Helium+DS12
     ['実装とデバッグ: bridge/src/a.mjs と bridge/src/b.mjs', 'helium-high', null, 'preset-helium-ds1214'],
     ['コードレビュー', 'helium-high', null, 'preset-helium-ds1214'],
     ['動画学習', 'helium-high', 'pi-gpt-6.3-astra-high', 'preset-helium-astra'],
-    ['3Dデザイン', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'preset-neon-astra-helium'],
-    ['Astrantia｜Iris強化とWeb・映像・iPhoneアプリのデザイン刷新 3D', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'preset-neon-astra-helium'],
-    ['トレード分析', 'carbon-high', 'pi-gpt-6.3-astra-high', 'preset-carbon-astra-helium'],
+    ['3Dデザイン', 'neon-xhigh', null, 'preset-neon-astra-helium'],
+    ['Astrantia｜Iris強化とWeb・映像・iPhoneアプリのデザイン刷新 3D', 'neon-xhigh', null, 'preset-neon-astra-helium'],
+    ['トレード分析', 'carbon-high', null, 'preset-carbon-astra-helium'],
     ['セキュリティ監査', 'neon-high', null, 'preset-neon-ds1214'],
     ['原稿の推敲', 'helium-high', null, 'preset-helium-ds1214'],
     ['全体の統括', 'helium-high', null, 'preset-helium-ds1214'],
@@ -44,14 +44,21 @@ test('Parent sessions use 2026-12-20 5-preset difficulty tiers (S/M->Helium+DS12
   }
   const withDsWorker = {
     ...registry,
-    profiles: { ...registry.profiles, 'pi-deepinfra-deepseek-flash-high': { pool: 'deepinfra-api', harness: 'pi', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', effort: 'high' } },
+    profiles: {
+      ...registry.profiles,
+      'pi-deepinfra-deepseek-flash-high': { pool: 'deepinfra-credit', harness: 'pi-deepinfra', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', effort: 'high' },
+      'pi-deepinfra-deepseek-flash-max': { pool: 'deepinfra-credit', harness: 'pi-deepinfra', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', effort: 'max' },
+    },
   };
   assert.equal(planRoute(gradeSession({ prompt: '実装とデバッグ' }), { registry: withDsWorker }).worker, 'pi-deepinfra-deepseek-flash-high');
+  assert.equal(planRoute(gradeSession({ prompt: '3Dデザイン' }), { registry: withDsWorker }).worker, 'pi-deepinfra-deepseek-flash-max');
   assert.equal(planRoute(gradeSession({ prompt: 'Astrantia｜3Dデザイン刷新' }), { registry }).advisor, 'pi-gpt-6.3-astra-max');
-  // Subagents under native Google/Pi parents use strictly 2-choice Astra High/Max (or independent Neon reviewer for Pi parents).
-  for (const [role, level] of [['advisor', 'max'], ['adviser', 'max'], ['worker', 'high']]) {
+  // Owner 2026-12-21: Astra is Design/Review/Adviser ONLY; implementation children use DS1214 High/Max.
+  for (const [role, level] of [['advisor', 'max'], ['adviser', 'max']]) {
     assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { registry, isChild: true, role, parentProvider: 'pi-google' }).profile, `pi-gpt-6.3-astra-${level}`);
   }
+  assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { registry: withDsWorker, isChild: true, role: 'worker', parentProvider: 'pi-google' }).profile, 'pi-deepinfra-deepseek-flash-high');
+  assert.equal(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: withDsWorker, isChild: true, role: 'worker', parentProvider: 'pi-google' }).profile, 'pi-deepinfra-deepseek-flash-max');
   assert.equal(planRoute(gradeSession({ prompt: 'Astrantiaで動画編集' }), { registry, isChild: true, role: 'worker', parentProvider: 'pi-google' }).profile, 'pi-gpt-6.3-astra-max');
   assert.equal(planRoute(gradeSession({ prompt: 'review' }), { registry, isChild: true, role: 'reviewer', parentProvider: 'pi-google' }).profile, profile);
   assert.equal(planRoute(gradeSession({ prompt: 'review' }), { registry, isChild: true, role: 'reviewer', parentProvider: 'pi' }).profile, 'neon-xhigh');

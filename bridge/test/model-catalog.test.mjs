@@ -50,18 +50,19 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(rec.valid, true);
   assert.equal(rec.sessionNewEqualsSwitch, true);
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
-  // Owner 2026-12-20: On Hold removed from Model Selection, Gemini Helium (API) + Fireworks Nexus DS1214 UltraFast/Standard
-  // + 9 Orchestrator+Swarm presets added (24 Session = 12 regular + 1 Orchestrator + 2 uncensored + 9 presets).
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 24);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 24);
+  // Owner 2026-12-21: Paid OpenAI API (gpt-6.3-astra-api-high) removed (-1); Muse Glimmer 1.5 30B
+  // Standard (+1 regular) & CHiPS-Abliterated (+1 uncensored) added to Session & Chat pickers
+  // (25 Session = 12 regular + 1 Orchestrator + 3 uncensored + 9 presets).
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 25);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 25);
   assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => id.includes(':preset:')).length, 9);
-  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 15);
+  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 16);
   assert.equal(rec.entrances.chatRegular.eligibleCount, 12);
-  assert.equal(rec.entrances.chatUncensored.eligibleCount, 2);
+  assert.equal(rec.entrances.chatUncensored.eligibleCount, 3);
   assert.equal(rec.entrances.staffBulkChat.eligibleCount, 12);
   assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 12);
   for (const entrance of ['chatRegular', 'chatUncensored', 'staffBulkChat', 'staffBulkVoice']) {
-    assert.ok(!rec.entrances[entrance].eligibleIds.some((id) => /colab|opencode-go/i.test(id)), `${entrance} must not offer Colab or On Hold`);
+    assert.ok(!rec.entrances[entrance].eligibleIds.some((id) => /opencode-go/i.test(id)), `${entrance} must not offer On Hold`);
   }
   assert.equal(rec.summary.supersededChatEntries, 0);
   assert.ok(rec.summary.localSpeechRetained.includes('haas-ja-v1.5'));
@@ -71,27 +72,34 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   const supersededIds = opts.catalog.entries.filter((e) => e.supersededBy).map((e) => [e.id, e.supersededBy]);
   assert.deepEqual(supersededIds, []);
 
-  // 2026-12-19 & 2026-12-20 owner directives: GPT-6.3 Astra API (explicit manual, metered) and Gemini Helium
-  // on Antigravity + Pi (API) are selectable in Session and Chat with `(API)` labels.
-  assert.ok(!opts.catalog.entries.some((e) => e.id === 'pi-openai-api:gpt-6.2-astra'));
-  const astraApi = opts.catalog.entries.find((e) => e.id === 'pi-openai-api:gpt-6.3-astra');
-  assert.ok(astraApi);
-  assert.deepEqual([astraApi.manual, astraApi.metered, astraApi.chatProvider, astraApi.restrictions.workParent, astraApi.label],
-    [true, true, 'laa-pi', 'manual', 'GPT-6.3 Astra (API)']);
-  assert.ok(astraApi.profiles.includes('gpt-6.3-astra-api-high'));
+  // 2026-12-21 owner directives: paid OpenAI API (gpt-6.3-astra-api-high) is excluded;
+  // Helium is Work Parent-only (workChild='forbidden'); Astra is Design/Review/Adviser only;
+  // Muse Glimmer 1.5 30B Standard & CHiPS-Abliterated are active in Session & Chat.
+  assert.ok(!opts.catalog.entries.some((e) => e.provider === 'pi-openai-api'));
+  const astraSub = opts.catalog.entries.find((e) => e.id === 'pi:gpt-6.3-astra');
+  assert.ok(astraSub);
+  assert.equal(astraSub.restrictions.workChild, 'design_review_adviser_only');
   const helium = opts.catalog.entries.find((e) => e.id === 'antigravity:gemini-helium');
   assert.ok(helium);
   assert.equal(helium.chatProvider, 'laa-agy');
+  assert.equal(helium.restrictions.workChild, 'forbidden');
   assert.ok(helium.profiles.includes('helium-high'));
   const heliumApi = opts.catalog.entries.find((e) => e.id === 'pi-gemini-api:gemini-helium');
   assert.ok(heliumApi);
   assert.equal(heliumApi.chatProvider, 'laa-pi');
+  assert.equal(heliumApi.restrictions.workChild, 'forbidden');
   assert.equal(heliumApi.label, 'Gemini 4 Helium (API)');
   assert.ok(!opts.catalog.entries.some((e) => e.modelId === 'gemini-4-helium'));
-  for (const id of [astraApi.id, helium.id, heliumApi.id]) {
+  const glimmerStd = opts.catalog.entries.find((e) => e.id === 'pi-colab-llm:laa-colab-open-llm-muse-glimmer-std');
+  const glimmerChips = opts.catalog.entries.find((e) => e.id === 'pi-colab-llm:laa-colab-open-llm-muse-glimmer-chips');
+  assert.ok(glimmerStd && glimmerStd.uncensored === false && glimmerStd.chatProvider === 'laa-pi');
+  assert.ok(glimmerChips && glimmerChips.uncensored === true && glimmerChips.chatProvider === 'laa-monet-uncensored');
+  for (const id of [helium.id, heliumApi.id, glimmerStd.id]) {
     assert.ok(rec.entrances.sessionNew.eligibleIds.includes(id), id);
     assert.ok(rec.entrances.chatRegular.eligibleIds.includes(id), id);
   }
+  assert.ok(rec.entrances.sessionNew.eligibleIds.includes(glimmerChips.id), glimmerChips.id);
+  assert.ok(rec.entrances.chatUncensored.eligibleIds.includes(glimmerChips.id), glimmerChips.id);
 
   // Refuseless DS1214 Abliterated is marked metered in catalog and isolated in Chat to laa-monet-uncensored.
   const ref = opts.catalog.entries.find((e) => e.id === 'pi-refuseless:deepseek-v4.1-flash-abliterated');

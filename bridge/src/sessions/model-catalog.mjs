@@ -254,6 +254,9 @@ function restrictionSummaryForPickerRow(row, { chatProvider, supersededBy, isOrc
   const ownerManualNonConf = provider === 'pi-refuseless'
     || (provider === 'pi-opencode-go' && OWNER_MANUAL_GO_SESSION_MODELS.has(model));
 
+  const isHelium = model === 'gemini-helium' || model === 'gemini-4-helium';
+  const isAstraSub = provider === 'pi' && model === 'gpt-6.3-astra';
+
   let workParent = 'allowed';
   let workChild = 'allowed';
   let reason = null;
@@ -269,12 +272,22 @@ function restrictionSummaryForPickerRow(row, { chatProvider, supersededBy, isOrc
     } else {
       reason = 'Chat専用です（Work Sessionでは使用不可）';
     }
+  } else if (isHelium) {
+    workParent = manual === true ? 'manual' : 'allowed';
+    workChild = 'forbidden';
+    reason = 'Work Session 親（Orchestrator）専用です（サブエージェント・ワーカー禁止）';
+  } else if (isAstraSub) {
+    workParent = 'design_review_adviser_only';
+    workChild = 'design_review_adviser_only';
+    reason = 'デザイン・レビュー（Veritas 3段階）・Adviser専用です（サブ実装ワーカー禁止）';
   } else if (provider === 'pi-deepinfra') {
-    workChild = 'manual_nonconfidential';
-    reason = 'Workspace直結 ZDR。社員Chat・親SessionはHighが標準、子は公開情報専用';
+    workParent = 'manual';
+    workChild = 'allowed';
+    reason = 'Workspace直結 ZDR（DS1214）。全サブ実装ワーカー第2経路（High標準・難所Max・Helium/Astraへフォールバック禁止）';
   } else if (provider === 'pi-fireworks') {
-    workChild = 'manual_nonconfidential';
-    reason = 'Fireworks Nexus Pro（ZDR・DS1214 UltraFast/Standard・12/27まで無料）。手動Session・社員Chat・サブエージェント子向け';
+    workParent = 'manual';
+    workChild = 'allowed';
+    reason = 'Fireworks Nexus Pro（ZDR・DS1214 UltraFast/Standard・12/27まで無料）。全サブ実装ワーカー主経路（High標準・難所Max・pi-deepinfraのみフェイルオーバー）';
   } else if (ownerManualNonConf) {
     workParent = 'manual_owner_nonconfidential';
     workChild = 'forbidden';
