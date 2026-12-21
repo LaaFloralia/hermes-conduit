@@ -160,7 +160,7 @@ final class LAAChatDigestTests: XCTestCase {
         XCTAssertTrue(monetCard.headline?.hasPrefix("是。個体名：Colab") == true,
                       "Brief acknowledgement opener should stay paired with the first conclusion sentence")
         XCTAssertEqual(monetCard.items.count, 2)
-        XCTAssertEqual(monetCard.trailMeta, "2 items · Table")
+        XCTAssertNil(monetCard.trailMeta)
         XCTAssertEqual(monetCard.rawMarkdown, tableReply, "Full Markdown including table must be preserved verbatim")
         XCTAssertNil(LAAChatDigest.listPreview(for: tableReply))
 
@@ -260,7 +260,7 @@ final class LAAChatDigestTests: XCTestCase {
         }
         XCTAssertEqual(discussionCard.kind, .reply)
         XCTAssertEqual(discussionCard.items.count, 3)
-        XCTAssertEqual(discussionCard.trailMeta, "3 items")
+        XCTAssertNil(discussionCard.trailMeta)
         XCTAssertEqual(discussionCard.rawMarkdown, discussionRaw)
 
         let codeRaw = """
@@ -282,7 +282,7 @@ final class LAAChatDigestTests: XCTestCase {
             return XCTFail("Expected expandable reply card for reply containing prose and fenced code")
         }
         XCTAssertEqual(codeCard.kind, .reply)
-        XCTAssertEqual(codeCard.trailMeta, "Code")
+        XCTAssertNil(codeCard.trailMeta)
         XCTAssertEqual(codeCard.rawMarkdown, codeRaw)
 
         let streamingPartial = ChatMessage(
@@ -389,10 +389,10 @@ final class LAAChatDigestTests: XCTestCase {
         }
 
         let replyRaw = """
-        結論として、Chatの返信はサマリーカードではなく、最初から詳細を開いた状態で表示します。
+        結論として、Chatの返信は最初から全文を表示し、ヘッダーから要約へ折りたためます。
 
-        - 返信カードはdetailsが常に展開される
-        - 折りたたみボタンは表示しない
+        - 返信カードは既定で全文を開いた状態
+        - ヘッダーのCollapseで要約に折りたためる
         - 社長の依頼文は従来のカード表示のまま
         """
         let replyMsg = ChatMessage(id: "snap-reply", role: .assistant, content: replyRaw, timestamp: "2026-12-14T03:10:00Z")
@@ -400,7 +400,9 @@ final class LAAChatDigestTests: XCTestCase {
             return XCTFail("Expected reply card")
         }
         XCTAssertEqual(replyModel.kind, .reply)
-        XCTAssertTrue(LAAChatDigestCard.forcesDetailsExpanded(replyModel))
+        XCTAssertNil(replyModel.trailMeta)
+        XCTAssertTrue(LAAChatDigestCard.defaultDetailsExpanded(replyModel))
+        XCTAssertTrue(LAAChatDigestCard.canToggleDetailsInHeader(replyModel))
         XCTAssertFalse(LAAChatDigestCard.showsFooter(replyModel))
 
         let author = LAASender.Author(

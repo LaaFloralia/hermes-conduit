@@ -5,11 +5,12 @@ import Foundation
 /// proactive alerts, and expandable ordinary replies.
 ///
 /// Short, flat replies stay native in `MarkdownText`. Multi-part, structured,
-/// or long settled assistant replies render as an expandable `SUMMARY` card
-/// (conclusion first, full formatted Markdown behind `Details`) without
-/// fabricating, altering, or truncating the underlying answer. Existing fixed
-/// reports (`DONE`, `IMPORTANT`, `RECOVERY`, and embedded completion reports)
-/// retain their dedicated parsing.
+/// or long settled assistant replies render as a reply card that opens on the
+/// full formatted Markdown by default and can be collapsed from its header to
+/// a `SUMMARY` view (conclusion first, first items, links, inline media)
+/// without fabricating, altering, or truncating the underlying answer. Existing
+/// fixed reports (`DONE`, `IMPORTANT`, `RECOVERY`, and embedded completion
+/// reports) retain their dedicated parsing and collapsed `Details` footer.
 ///
 /// Underlying message storage, copy/reply/quote, read-aloud, and search keep
 /// 100% of the original raw text.
@@ -26,6 +27,9 @@ struct LAAChatDigestCardModel: Equatable {
         case recoveryAlert
         case reply
 
+        /// Fallback header label. Reply cards derive their active state label
+        /// (`FULL TEXT` / `SUMMARY`) from the disclosure state in
+        /// `LAAChatDigestCard`; `SUMMARY` stays the collapsed reply label.
         var eyebrow: String {
             switch self {
             case .completionReport: "DONE"
@@ -51,7 +55,8 @@ struct LAAChatDigestCardModel: Equatable {
     let kind: Kind
     /// Optional concise top lead (single-sentence conclusion or report headline).
     let headline: String?
-    /// Right-aligned compact metadata in the card header (e.g. `5件`, `締切 12/17`, `3 items · Table`).
+    /// Right-aligned compact metadata in the card header (e.g. `5件`, `締切 12/17`).
+    /// Reply cards never carry trail metadata; their header is the disclosure toggle.
     let trailMeta: String?
     /// Structured scannable rows separated by 1px rules inside the single card.
     let items: [LAAChatDigestItem]
@@ -649,21 +654,10 @@ enum LAAChatDigest {
             return nil
         }
 
-        var metaParts: [String] = []
-        if items.count >= 2 {
-            metaParts.append("\(items.count) items")
-        }
-        if hasTable { metaParts.append("Table") }
-        if hasCodeFence { metaParts.append("Code") }
-        if !mediaLines.isEmpty {
-            metaParts.append(mediaLines.count == 1 ? "Attachment" : "\(mediaLines.count) files")
-        }
-        let trailMeta = metaParts.isEmpty ? nil : metaParts.joined(separator: " · ")
-
         return LAAChatDigestCardModel(
             kind: .reply,
             headline: headline,
-            trailMeta: trailMeta,
+            trailMeta: nil,
             items: items,
             initialVisibleItemCount: defaultInitialItems,
             links: cardLinks,
