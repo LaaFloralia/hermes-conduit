@@ -2129,3 +2129,48 @@ test('Surface-Truth rejects katakana/compound words ending in トップ or ル�
   assert.equal(fakeProofEval.ok, false, `fake compound proof must not satisfy web_top_route: ${JSON.stringify(fakeProofEval)}`);
   assert.equal(fakeProofEval.failures[0]?.code, 'surface_truth_missing_proof');
 });
+
+test('Surface-Truth does not self-deadlock on req_2b43ba076080 title/details (negated 誤認しない & meta spec) while preserving genuine and mixed delivery', () => {
+  const req2b = {
+    id: 'req_2b43ba076080',
+    title: 'Bridge検収｜iPhone UseのCLI作業をiOS配信と誤認しない',
+    details: 'surface-truth の判定を修正し、iPhone Use／iphone-use のCLI・手順のみの依頼で ios_testflight が発生せず、明示したiOSアプリ配信や混在依頼では配信証跡を要求することを回帰試験で確認する。req_efd18a5cd3c3 を元の依頼文で再判定し、実機操作・不要なビルドなしに検収結果を記録する。',
+  };
+  assert.deepEqual(extractRequestedSurfaces([req2b.title]), []);
+  assert.deepEqual(extractRequestedSurfaces([req2b.details]), []);
+  assert.deepEqual(extractRequestedSurfaces([req2b.title, req2b.details]), []);
+  const eval2b = evaluateSurfaceTruth({
+    originalTexts: [req2b.title],
+    requirement: req2b,
+    evidenceTexts: ['3c09f0a25 merged to master; 1885/1885 tests pass; laa-service-reload com.laa.bridge ok; smoke:stability 8/8 PASS'],
+  });
+  assert.equal(eval2b.ok, true, `req_2b43ba076080 must not self-trigger ios_testflight: ${JSON.stringify(eval2b)}`);
+  assert.deepEqual(eval2b.required, []);
+
+  // Other negated misclassification variants also return [].
+  for (const text of [
+    'iPhone UseのCLI作業をiOSアプリ配信と誤認しない',
+    'iOS配信と誤認せずCLI手順のみ完了する',
+    'TestFlight配信と誤判定しないようにする',
+    'iOSビルドと誤検知しない',
+    'iPhone版配信と誤検出しない',
+  ]) {
+    assert.deepEqual(extractRequestedSurfaces([text]), [], text);
+  }
+
+  // Genuine and mixed requests remain strictly enforced (no false negatives).
+  for (const text of [
+    'Bridge検収｜HortensiaをiPhone TestFlightへ配信して',
+    'Bridge検収｜HortensiaのiPhone版表示を一致確認する',
+    'Bridge検収｜iPhone UseのCLI作業をiOS配信と誤認しない。あわせてHortensiaをTestFlightへ配信して',
+    'iOS配信と誤認しない、ただしHortensiaをTestFlightへ配信して',
+    'iOS配信と誤認したため、iPhone TestFlightへ配信する',
+    'HortensiaのiOS配信を完了し、誤認しないことを確認する',
+    'iPhone UseのCLI作業をiOS配信と誤認しない。iOS配信は別途行う',
+  ]) {
+    assert.ok(
+      extractRequestedSurfaces([text]).some((s) => s.surface === 'ios_testflight'),
+      `expected ios_testflight for genuine/mixed case: ${text}`,
+    );
+  }
+});

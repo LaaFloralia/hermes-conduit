@@ -223,6 +223,7 @@ const IOS_TESTFLIGHT_NON_DELIVERY_RE = new RegExp([
   `(?:(?<![\\w/.-])TestFlight|テストフライト|(?<![\\w/.-])iOS|\\biPhone\\b)\\s*(?:の)?${IOS_CONTRACT_NOUN_JP}`,
   `(?:(?<![\\w/.-])TestFlight|(?<![\\w/.-])iOS|\\biPhone\\b)\\s+${IOS_CONTRACT_NOUN_EN}\\b`,
   '(?<![\\w/.-])iOS\\s*シミュレーター(?:は|を)?(?:不使用|不要|置かない|禁止|廃止)',
+  '(?<![\\w/.-])(?:iOS|iPhone|TestFlight|テストフライト)(?:版|アプリ|実機)?(?:配信|ビルド|リリース)?(?:と|を)?(?:誤認|誤判定|誤検知|誤検出)(?:しない|せず)',
   `(?:${IOS_PRE_GATE_BUILD_CHECK})`,
 ].join('|'), 'giu');
 
@@ -320,9 +321,9 @@ function stripFilesystemPaths(text) {
 // "deliver ... to Mac mini") is always preserved so mixed requests keep full Surface-Truth
 // enforcement.
 const SURFACE_TRUTH_META_ID_RE = /\b(?:surface-truth(?:\.mjs)?|surface_truth_[a-z_]+|(?:HP_SITE|HP_ROOT_INTENT|EXPLICIT_SUBROUTE|WEB_VISUAL|IOS_TESTFLIGHT|MAC_APP|DRIVE_VIDEO|VIDEO_REFERENCE_ONLY)_RE|extractRequestedSurfaces|extractRequiredSurfaces|evaluateSurfaceTruth|project_delivery(?:\.py)?|test_project_delivery(?:\.py)?|review_gap|_requires_native_delivery|native_delivery_evidence_missing)\b/i;
-const SURFACE_TRUTH_META_VERB_RE = /誤判定|誤検知|誤付与|誤ブロック|誤反応|誤爆|誤検出|厳格化|捕捉|一致|要求しない|要求する|を要求|判定対象外|分類|証明(?:不要|必須)|正規表現|None\s*を返す|を検出|検出維持|回帰(?:テスト|試験)|単体(?:テスト|試験)|既存テスト|テストケース|false[- ]?positive|regression\s+test|unit\s+test|\bunittest\b|matcher|regex|\bmatch(?:es|ing)?\b|\btighten(?:ed|ing)?\b|\breturns?\s+None\b|\bdetect(?:s|ing|ion)?\b/iu;
+const SURFACE_TRUTH_META_VERB_RE = /誤認|誤判定|誤検知|誤付与|誤ブロック|誤反応|誤爆|誤検出|厳格化|捕捉|一致|要求しない|要求する|を要求|判定対象外|分類|証明(?:不要|必須)|正規表現|None\s*を返す|を検出|検出維持|回帰(?:テスト|試験)|単体(?:テスト|試験)|既存テスト|テストケース|false[- ]?positive|regression\s+test|unit\s+test|\bunittest\b|matcher|regex|\bmatch(?:es|ing)?\b|\btighten(?:ed|ing)?\b|\breturns?\s+None\b|\bdetect(?:s|ing|ion)?\b/iu;
 const SURFACE_TRUTH_EXAMPLE_PAREN_RE = /(?:例|配信要求|要求例|表現|文言|ケース|テストケース|正規表現)\s*[（(][^）)\n]{1,120}(?:等|など)?[）)]|[「『][^」』\n]{1,80}[」』]/gu;
-const SURFACE_TRUTH_FOLLOWUP_TEST_SPEC_RE = /(?:捕捉(?:維持)?|検出維持|証明(?:必須|不要)(?:を維持)?|誤検知|誤判定|誤付与|誤ブロック|誤反応|誤爆|誤検出).{0,24}(?:回帰(?:テスト|試験)|単体(?:テスト|試験)|テスト|試験|確認|維持|する|しない)|(?:回帰(?:テスト|試験)|単体(?:テスト|試験)|テストケース)を(?:追加|実装|作成|実施|実行|行う|する)/iu;
+const SURFACE_TRUTH_FOLLOWUP_TEST_SPEC_RE = /(?:捕捉(?:維持)?|検出維持|証明(?:必須|不要)(?:を維持)?|誤認|誤検知|誤判定|誤付与|誤ブロック|誤反応|誤爆|誤検出).{0,24}(?:回帰(?:テスト|試験)|単体(?:テスト|試験)|テスト|試験|確認|維持|する|しない)|(?:回帰(?:テスト|試験)|単体(?:テスト|試験)|テストケース)を(?:追加|実装|作成|実施|実行|行う|する)/iu;
 // Package-label and flow-governance references (e.g. "wp8（a12 iOS TestFlight・Mac配信）を開始可能にする")
 // describe sibling package scope/startability rather than requesting this session to deliver that surface.
 // Direct delivery imperatives in the same sentence are always preserved.
