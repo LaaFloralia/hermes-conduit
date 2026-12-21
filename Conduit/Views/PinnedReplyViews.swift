@@ -420,6 +420,9 @@ struct PinnedReplyLabelEditor: ViewModifier {
                 presenting: pin
             ) { editing in
                 TextField(AppLocalization.string("Label"), text: $draft)
+                    #if LAA_BUILD
+                    .laaInputTextFont()
+                    #endif
                     .textInputAutocapitalization(.sentences)
                     .accessibilityIdentifier("pinnedReplies.labelField")
                 Button(AppLocalization.string("Save")) {

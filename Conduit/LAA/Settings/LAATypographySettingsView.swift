@@ -1,6 +1,7 @@
 #if LAA_BUILD
 import LAAKit
 import SwiftUI
+import UIKit
 
 /// Typography settings shared by the LAA Settings sheet: the composer's input
 /// text size and the transcript's display text size, each with a live preview.
@@ -161,18 +162,34 @@ extension View {
     /// Sets an editable field in the composer's input face at the owner's
     /// input text size. `compactClamped` keeps a fixed-height single-line
     /// control inside its capsule by limiting the step to ±12%.
-    func laaInputTextFont(compactClamped: Bool = false) -> some View {
-        modifier(LAAInputTextFont(compactClamped: compactClamped))
+    /// `monospaced` keeps a code-like field in the system monospaced face at
+    /// the same size step, based on `monospacedTextStyle`.
+    func laaInputTextFont(
+        compactClamped: Bool = false,
+        monospaced: Bool = false,
+        monospacedTextStyle: UIFont.TextStyle = .body
+    ) -> some View {
+        modifier(LAAInputTextFont(
+            compactClamped: compactClamped,
+            monospaced: monospaced,
+            monospacedTextStyle: monospacedTextStyle
+        ))
     }
 }
 
 private struct LAAInputTextFont: ViewModifier {
     let compactClamped: Bool
+    var monospaced: Bool = false
+    var monospacedTextStyle: UIFont.TextStyle = .body
     @AppStorage(ChatTypography.inputPreferenceKey) private var inputTextSizeRaw = ChatTypography.defaultInputSize.rawValue
 
     func body(content: Content) -> some View {
         let size = ChatTypography.inputSize(rawValue: inputTextSizeRaw)
-        if compactClamped {
+        if monospaced {
+            let base = UIFont.preferredFont(forTextStyle: monospacedTextStyle)
+            let scale = compactClamped ? min(1.12, max(0.88, size.scale)) : size.scale
+            content.font(Font(UIFont.monospacedSystemFont(ofSize: base.pointSize * scale, weight: .regular)))
+        } else if compactClamped {
             let base = ChatTypography.inputFont(for: nil, size: .default)
             let scale = min(1.12, max(0.88, size.scale))
             content.font(Font(base.withSize(base.pointSize * scale)))

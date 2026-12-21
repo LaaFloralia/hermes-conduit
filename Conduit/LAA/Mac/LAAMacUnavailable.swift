@@ -27,6 +27,7 @@ struct DashboardCodeScannerSheet: View {
                     .laaTextStyle(.body)
                     .foregroundStyle(LAAColor.text)
                 TextField(LAACopy.macScanField, text: $value)
+                    .laaInputTextFont()
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("scan.paste")
                     .onSubmit(submit)

@@ -1525,6 +1525,7 @@ private struct LAATodayRoutineEditorSheet: View {
             Form {
                 Section(header: Text(verbatim: "\(LAACopy.Today.sectionRoutine) · \(activeTagName)")) {
                     TextField(String("名前（例：朝のストレッチ）"), text: $name)
+                        .laaInputTextFont()
                         .accessibilityIdentifier("laa.today.routine.editor.name")
                     Toggle(String(LAACopy.Today.startTime), isOn: $hasTime)
                         .toggleStyle(.laaLiquidGlass)
@@ -1556,9 +1557,11 @@ private struct LAATodayRoutineEditorSheet: View {
 
                 Section(header: Text(verbatim: LAACopy.Today.detail)) {
                     TextField(String("やること（詳細）"), text: $action, axis: .vertical)
+                        .laaInputTextFont()
                         .lineLimit(2...5)
                         .accessibilityIdentifier("laa.today.routine.editor.action")
                     TextField(String("最初の一歩（任意）"), text: $firstStep)
+                        .laaInputTextFont()
                     Picker(String(LAACopy.Today.status), selection: $status) {
                         ForEach(LAAOwnerRoutineStatus.allCases) { st in
                             Text(verbatim: st.title).tag(st)
@@ -1676,6 +1679,7 @@ private struct LAATodayRoutineTagSheet: View {
             Form {
                 Section(header: Text(verbatim: LAACopy.Today.routineTags)) {
                     TextField(String("タグ名（例：出張日・集中日）"), text: $name)
+                        .laaInputTextFont()
                         .accessibilityIdentifier("laa.today.routine.tag.nameField")
                 }
                 if case .create = mode {

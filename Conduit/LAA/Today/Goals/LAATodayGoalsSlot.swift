@@ -1533,6 +1533,7 @@ private struct LAATodayGoalDetailView: View {
             NavigationStack {
                 Form {
                     TextField(LAACopy.Today.title, text: $newMilestoneTitle)
+                        .laaInputTextFont()
                     Toggle(LAACopy.Today.targetDate, isOn: $newMilestoneHasDate)
                         .toggleStyle(.laaLiquidGlass)
                     if newMilestoneHasDate {
@@ -1700,7 +1701,9 @@ private struct LAATodayGoalEditorSheet: View {
             Form {
                 Section {
                     TextField(LAACopy.Today.title, text: $title)
+                        .laaInputTextFont()
                     TextField(LAACopy.Today.successCriteria, text: $successCriteria, axis: .vertical)
+                        .laaInputTextFont()
                         .lineLimit(2...4)
                 }
                 Section {
@@ -1723,6 +1726,7 @@ private struct LAATodayGoalEditorSheet: View {
                 }
                 Section {
                     TextField(LAACopy.Today.note, text: $note, axis: .vertical)
+                        .laaInputTextFont()
                         .lineLimit(1...3)
                 }
             }
@@ -1821,6 +1825,7 @@ private struct LAATodayProfitTargetSheet: View {
                         TextField(text: $yenText, prompt: Text(verbatim: "0")) {
                             EmptyView()
                         }
+                            .laaInputTextFont()
                             .keyboardType(.numberPad)
                             .multilineTextAlignment(.trailing)
                             .monospacedDigit()

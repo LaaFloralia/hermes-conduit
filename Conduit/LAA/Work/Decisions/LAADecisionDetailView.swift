@@ -291,7 +291,7 @@ struct LAADecisionDetailView: View {
                 .accessibilityAddTraits(.isHeader)
             TextField("", text: $note, prompt: Text(verbatim: "どうするかを書く"), axis: .vertical)
                 .lineLimit(2...6)
-                .laaTextStyle(.body)
+                .laaInputTextFont()
                 .focused($noteFocused)
                 .padding(LAASpacing.x3)
                 .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.selectionChip))

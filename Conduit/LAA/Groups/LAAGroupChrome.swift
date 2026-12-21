@@ -616,7 +616,7 @@ struct LAAGroupEditor: View {
     private var nameSection: some View {
         Section {
             TextField(text: $draft.name) { Text(verbatim: LAACopy.Groups.name) }
-                .laaTextStyle(.body)
+                .laaInputTextFont()
                 .onChange(of: draft.name) { _, name in
                     if name.count > LAAGroup.nameLimit { draft.name = String(name.prefix(LAAGroup.nameLimit)) }
                 }
@@ -681,7 +681,7 @@ struct LAAGroupEditor: View {
     private var contextSection: some View {
         Section {
             TextEditor(text: $draft.context)
-                .laaTextStyle(.body)
+                .laaInputTextFont()
                 .frame(minHeight: LAASpace.s96)
                 .scrollContentBackground(.hidden)
                 .onChange(of: draft.context) { _, context in

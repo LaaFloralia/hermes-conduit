@@ -47,7 +47,7 @@ private struct LAAInstructionEditor: View {
             } else if editing {
                 TextEditor(text: $text)
                     .disabled(busy)
-                    .font(.body.monospaced())
+                    .laaInputTextFont(monospaced: true)
                     .accessibilityIdentifier("laa.instructions.editor")
             } else {
                 ScrollView {

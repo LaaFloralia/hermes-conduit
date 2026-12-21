@@ -1823,6 +1823,9 @@ struct GroupCreateSheet: View {
                 }
                 Section(LAAChatLabels.text("Name")) {
                     TextField(LAAChatLabels.text("Group name"), text: $name)
+                        #if LAA_BUILD
+                        .laaInputTextFont()
+                        #endif
                         .submitLabel(.done)
                 }
                 Section {

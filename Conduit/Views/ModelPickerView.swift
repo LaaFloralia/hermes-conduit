@@ -405,6 +405,9 @@ struct ModelPickerView: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             TextField(AppLocalization.string("Search providers or models"), text: $searchQuery)
+                #if LAA_BUILD
+                .laaInputTextFont()
+                #endif
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.done)
@@ -907,6 +910,9 @@ struct ModelPickerView: View {
         ModelPickerSection(title: AppLocalization.string("Model visibility"), symbol: "line.3.horizontal.decrease.circle", tint: .conduitAccent, flush: true) {
             VStack(alignment: .leading, spacing: 10) {
                 TextField("Search providers or models", text: $visibilityQuery)
+                    #if LAA_BUILD
+                    .laaInputTextFont()
+                    #endif
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .padding(11)

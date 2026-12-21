@@ -1066,15 +1066,18 @@ struct LAATodayAlignmentEditorSheet: View {
                     TextField(text: $draft.titleJa, prompt: Text(verbatim: "タイトル（日本語）")) {
                         Text(verbatim: "タイトル（日本語）")
                     }
+                    .laaInputTextFont()
                     .accessibilityIdentifier("laa.today.alignment.editor.title")
                     TextField(text: $draft.bodyJa, prompt: Text(verbatim: "内容・やること（日本語）"), axis: .vertical) {
                         Text(verbatim: "内容・やること（日本語）")
                     }
+                    .laaInputTextFont()
                     .lineLimit(3...6)
                     .accessibilityIdentifier("laa.today.alignment.editor.body")
                     TextField(text: $draft.detailJa, prompt: Text(verbatim: "補足・最初の一歩（任意）"), axis: .vertical) {
                         Text(verbatim: "補足・最初の一歩（任意）")
                     }
+                    .laaInputTextFont()
                     .lineLimit(2...4)
                 } header: {
                     Text(verbatim: "日本語表示（Hortensia）")
@@ -1084,9 +1087,11 @@ struct LAATodayAlignmentEditorSheet: View {
                     TextField(text: $draft.timeframeJa, prompt: Text(verbatim: "時期ラベル（例：2026年12月・平日・土台）")) {
                         Text(verbatim: "時期ラベル")
                     }
+                    .laaInputTextFont()
                     TextField(text: $draft.targetDate, prompt: Text(verbatim: "期日（YYYY-MM-DD）")) {
                         Text(verbatim: "期日")
                     }
+                    .laaInputTextFont()
                     .keyboardType(.numbersAndPunctuation)
                 } header: {
                     Text(verbatim: "時期・時系列（任意）")
@@ -1096,6 +1101,7 @@ struct LAATodayAlignmentEditorSheet: View {
                     TextField(text: $draft.summaryEn, prompt: Text(verbatim: "Optional concise English summary for Agents")) {
                         Text(verbatim: LAATodayAlignmentCopy.agentSummaryHeading)
                     }
+                    .laaInputTextFont()
                 } header: {
                     Text(verbatim: LAATodayAlignmentCopy.agentSummaryHeading)
                 }

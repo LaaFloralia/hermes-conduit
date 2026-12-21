@@ -207,6 +207,7 @@ struct LAAMessageActionBar: View {
     @ViewBuilder
     private func addStampAlert(_ onReact: @escaping (String) -> Void) -> some View {
         TextField(String("絵文字"), text: $stamp)
+            .laaInputTextFont()
         Button(String("Add")) {
             let emoji = stamp.trimmingCharacters(in: .whitespacesAndNewlines)
             if !emoji.isEmpty { onReact(String(emoji.prefix(1))) }

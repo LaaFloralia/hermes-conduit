@@ -4805,6 +4805,9 @@ struct ClarifyQuestionRow: View {
     private var formTextField: some View {
         TextField(AppLocalization.string("Type your answer…"), text: $customAnswer, axis: .vertical)
             .lineLimit(1...4)
+            #if LAA_BUILD
+            .laaInputTextFont()
+            #endif
             .disabled(!isAnswerable)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -4880,6 +4883,9 @@ struct ClarifyQuestionRow: View {
                 text: $customAnswer,
                 axis: .vertical
             )
+            #if LAA_BUILD
+            .laaInputTextFont()
+            #endif
             .accessibilityIdentifier("clarify.answer.\(question.id)")
             .lineLimit(1...4)
             .submitLabel(.send)
@@ -4960,6 +4966,9 @@ struct ClarifyQuestionRow: View {
                     text: $customAnswer,
                     axis: .vertical
                 )
+                #if LAA_BUILD
+                .laaInputTextFont()
+                #endif
                 .lineLimit(1...4)
                 .submitLabel(.send)
                 .onSubmit { submitCustomAnswer() }
@@ -5416,6 +5425,9 @@ struct InputPromptCard: View {
                 .autocorrectionDisabled()
                 .submitLabel(.next)
                 .onSubmit { fieldFocused = true }
+                #if LAA_BUILD
+                .laaInputTextFont()
+                #endif
                 .inputPromptField()
                 .disabled(!prompt.isAnswerable)
             SecureField(placeholder(for: prompt.kind), text: $value)
@@ -5425,6 +5437,9 @@ struct InputPromptCard: View {
                 .focused($fieldFocused)
                 .submitLabel(.send)
                 .onSubmit { submit(prompt) }
+                #if LAA_BUILD
+                .laaInputTextFont()
+                #endif
                 .inputPromptField()
                 .disabled(!prompt.isAnswerable)
         case .vaultCode:
@@ -5442,6 +5457,9 @@ struct InputPromptCard: View {
                 .focused($fieldFocused)
                 .submitLabel(.send)
                 .onSubmit { submit(prompt) }
+                #if LAA_BUILD
+                .laaInputTextFont()
+                #endif
                 .inputPromptField()
                 .disabled(!prompt.isAnswerable)
         case .sudo, .secret, .vaultUnlock:
@@ -5455,6 +5473,9 @@ struct InputPromptCard: View {
                 .focused($fieldFocused)
                 .submitLabel(.send)
                 .onSubmit { submit(prompt) }
+                #if LAA_BUILD
+                .laaInputTextFont()
+                #endif
                 .inputPromptField()
                 .disabled(!prompt.isAnswerable)
         }

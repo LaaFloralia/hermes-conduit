@@ -206,7 +206,7 @@ struct LAAMarkdownEditor: View {
         }
         .sheet(item: $attachmentSelection) { selected in
             NavigationStack {
-                TextEditor(text: $attachmentSource).font(.body.monospaced()).padding(LAASpacing.x4)
+                TextEditor(text: $attachmentSource).laaInputTextFont(monospaced: true).padding(LAASpacing.x4)
                     .navigationTitle(String("Attachment Link"))
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) { Button(String("Cancel")) { attachmentSelection = nil } }

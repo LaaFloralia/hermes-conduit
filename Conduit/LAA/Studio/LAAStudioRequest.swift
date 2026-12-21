@@ -356,6 +356,7 @@ private struct LAAStudioApprovalView: View {
                             }.frame(minHeight: LAASpacing.minimumTouchTarget)
                         } else {
                             TextField(field.title, text: binding(field.name)).studioInputField()
+                                .laaInputTextFont()
                                 .keyboardType(field.type == "number" || field.type == "integer" ? .decimalPad : .default)
                         }
                     }

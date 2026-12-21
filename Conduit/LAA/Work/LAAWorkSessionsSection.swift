@@ -199,6 +199,7 @@ struct LAAWorkSessionsSection: View {
 
             if query == nil {
                 TextField("", text: $search, prompt: Text(verbatim: LAACopy.WorkTab.searchSessions))
+                    .laaInputTextFont()
                     .textFieldStyle(.roundedBorder).accessibilityIdentifier("work.sessions.search")
             }
             if index.isEmpty && !loading && failure == nil {

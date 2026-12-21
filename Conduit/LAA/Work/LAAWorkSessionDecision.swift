@@ -59,6 +59,7 @@ struct LAAWorkSessionDecision: View {
                                 .accessibilityIdentifier("work.session.decision.note.\(index)")
                                 .padding(.vertical, LAASpacing.x2)
                                 .studioInputField()
+                                .laaInputTextFont()
                             Text(verbatim: "選ばずに書くと、その内容で答えます。")
                                 .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                         }

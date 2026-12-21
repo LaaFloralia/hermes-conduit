@@ -320,6 +320,9 @@ private struct DelegateAgentCard: View {
         .conduitGlassSurface(cornerRadius: 20, tint: statusColor.opacity(0.06))
         .alert("Steer this agent", isPresented: $steering) {
             TextField("What should it do differently?", text: $steerText, axis: .vertical)
+                #if LAA_BUILD
+                .laaInputTextFont()
+                #endif
             Button("Send") { sendSteer() }
                 .disabled(steerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancel", role: .cancel) { steerText = "" }

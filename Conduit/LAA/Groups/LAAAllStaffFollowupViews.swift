@@ -1398,7 +1398,7 @@ struct LAAAllStaffRequestDetailView: View {
             TextField(text: $reopenNote, axis: .vertical) {
                 Text(verbatim: LAACopy.AllStaffFollowups.reopenPlaceholder)
             }
-            .laaTextStyle(.body)
+            .laaInputTextFont()
             .lineLimit(2...5)
             .padding(LAASpacing.x3)
             .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.selectionChip))
@@ -1846,13 +1846,13 @@ struct LAAAllStaffFollowupEditorSheet: View {
                     TextField(text: $title) {
                         Text(verbatim: LAACopy.AllStaffFollowups.fieldTitlePlaceholder)
                     }
-                    .laaTextStyle(.body)
+                    .laaInputTextFont()
                     .accessibilityIdentifier("laa.allStaff.followup.editor.title")
 
                     TextField(text: $summary) {
                         Text(verbatim: LAACopy.AllStaffFollowups.fieldSummaryPlaceholder)
                     }
-                    .laaTextStyle(.secondary)
+                    .laaInputTextFont()
                     .accessibilityIdentifier("laa.allStaff.followup.editor.summary")
                 } header: {
                     Text(verbatim: LAACopy.AllStaffFollowups.fieldTitle)
@@ -1860,7 +1860,7 @@ struct LAAAllStaffFollowupEditorSheet: View {
 
                 Section {
                     TextEditor(text: $instruction)
-                        .laaTextStyle(.body)
+                        .laaInputTextFont()
                         .frame(minHeight: LAASpace.s96)
                         .scrollContentBackground(.hidden)
                         .accessibilityLabel(Text(verbatim: LAACopy.AllStaffFollowups.fieldInstruction))
@@ -1883,14 +1883,14 @@ struct LAAAllStaffFollowupEditorSheet: View {
                     TextField(text: $conditionText) {
                         Text(verbatim: LAACopy.AllStaffFollowups.fieldConditionPlaceholder)
                     }
-                    .laaTextStyle(.body)
+                    .laaInputTextFont()
                     .accessibilityIdentifier("laa.allStaff.followup.editor.conditionText")
 
                     if triggerType == .sessionCompleted {
                         TextField(text: $sessionIDsText) {
                             Text(verbatim: LAACopy.AllStaffFollowups.fieldSessions)
                         }
-                        .laaTextStyle(.secondary)
+                        .laaInputTextFont()
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("laa.allStaff.followup.editor.sessionIds")
@@ -1900,7 +1900,7 @@ struct LAAAllStaffFollowupEditorSheet: View {
                         TextField(text: $triggerProjectID) {
                             Text(verbatim: LAACopy.AllStaffFollowups.fieldProject)
                         }
-                        .laaTextStyle(.secondary)
+                        .laaInputTextFont()
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("laa.allStaff.followup.editor.triggerProject")
@@ -1908,7 +1908,7 @@ struct LAAAllStaffFollowupEditorSheet: View {
                         TextField(text: $requirementIDsText) {
                             Text(verbatim: LAACopy.AllStaffFollowups.fieldRequirements)
                         }
-                        .laaTextStyle(.secondary)
+                        .laaInputTextFont()
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("laa.allStaff.followup.editor.requirementIds")

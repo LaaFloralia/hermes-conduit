@@ -452,12 +452,13 @@ struct LAAWorkRequirementAddSheet: View {
                 }
                 Section {
                     TextField(LAACopy.WorkProject.requirementTitlePrompt, text: $title, axis: .vertical)
+                        .laaInputTextFont()
                         .lineLimit(1...6)
                         .focused($titleFocused)
                         .accessibilityIdentifier("laa.work.project.add.title")
                 } header: { Text(verbatim: LAACopy.WorkProject.requirementTitle) }
                 Section {
-                    TextEditor(text: $details).frame(minHeight: 120)
+                    TextEditor(text: $details).laaInputTextFont().frame(minHeight: 120)
                         .scrollContentBackground(.hidden).background(LAAColor.surface)
                         .accessibilityIdentifier("laa.work.project.add.details")
                 } header: { Text(verbatim: LAACopy.WorkProject.requirementDetails) }

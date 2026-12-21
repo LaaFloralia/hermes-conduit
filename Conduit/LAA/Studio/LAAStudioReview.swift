@@ -75,6 +75,7 @@ struct LAAStudioReviewView: View {
                     } label: { Text(verbatim: "Verdict") }.pickerStyle(.segmented).disabled(state.pending != nil || sending || storageError)
                     Text(verbatim: "Comment").laaTextStyle(.section).fontWeight(.semibold)
                     TextEditor(text: $state.comment)
+                        .laaInputTextFont()
                         .frame(minHeight: 140).padding(LAASpacing.x2)
                         .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.card))
                         .disabled(state.pending != nil || sending || storageError)

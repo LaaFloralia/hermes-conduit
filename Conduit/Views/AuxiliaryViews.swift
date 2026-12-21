@@ -1894,6 +1894,9 @@ private struct ProfileSettingsDetail: View {
                 ConduitSettingsSection(title: AppLocalization.string("On this device"), symbol: "pencil", tint: .conduitAccent) {
                     Text("Display name").font(.subheadline.weight(.semibold))
                     TextField("Hermes", text: $name)
+                        #if LAA_BUILD
+                        .laaInputTextFont()
+                        #endif
                         .textInputAutocapitalization(.words)
                         .padding(10)
                         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -3356,6 +3359,9 @@ struct ProfileConfigSettingsPage: View {
                 }
             ))
                 .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(keyboard)
+                #if LAA_BUILD
+                .laaInputTextFont()
+                #endif
                 .focused($focusedKey, equals: field.key)
                 .submitLabel(.done)
                 .onSubmit { saveDraft(field, defaultValue: defaultValue) }
@@ -3373,7 +3379,11 @@ struct ProfileConfigSettingsPage: View {
         VStack(alignment: .trailing, spacing: 8) {
             TextField(field.label, text: Binding(get: { drafts[field.key] ?? textValue(field.key, defaultValue: "") }, set: { drafts[field.key] = $0 }), axis: .vertical)
                 .lineLimit(3...8)
+                #if LAA_BUILD
+                .laaInputTextFont(monospaced: true, monospacedTextStyle: .subheadline)
+                #else
                 .font(.subheadline.monospaced())
+                #endif
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 42).conduitGlassSurface(cornerRadius: 14)
             Button("Save") {
@@ -3561,8 +3571,15 @@ private struct GatewaySettingsDetail: View {
                 .laaSwitchToggleStyle()
                 if cloudflareEnabled {
                     TextField("Client ID", text: $clientID).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        #if LAA_BUILD
+                        .laaInputTextFont()
+                        #endif
                         .textFieldStyle(.roundedBorder)
-                    SecureField("Client Secret", text: $clientSecret).textFieldStyle(.roundedBorder)
+                    SecureField("Client Secret", text: $clientSecret)
+                        #if LAA_BUILD
+                        .laaInputTextFont()
+                        #endif
+                        .textFieldStyle(.roundedBorder)
                     Button("Save token") { saveCloudflareAccess(clientID, clientSecret); clientSecret = "" }
                         .buttonStyle(.settingsPrimary)
                     Text("The secret is stored only in Keychain. Reconnect after changing it.")

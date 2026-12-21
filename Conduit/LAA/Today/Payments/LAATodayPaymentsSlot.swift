@@ -1731,8 +1731,10 @@ private struct LAATodayPaymentEditorSheet: View {
                 if !isLedger {
                     Section(header: Text(verbatim: LAACopy.Today.service)) {
                         TextField(String(LAATodayPaymentsCopy.serviceNamePlaceholder(language: appLanguage.selection)), text: $name)
+                            .laaInputTextFont()
                             .accessibilityIdentifier("laa.today.payments.editor.name")
                         TextField(String(LAATodayPaymentsCopy.planPlaceholder(language: appLanguage.selection)), text: $plan)
+                            .laaInputTextFont()
                         Picker(String(LAACopy.Today.category), selection: $category) {
                             ForEach(LAAPaymentCategory.allCases) { item in
                                 Text(verbatim: item.title).tag(item)
@@ -1748,6 +1750,7 @@ private struct LAATodayPaymentEditorSheet: View {
                 Section(header: Text(verbatim: "\(LAACopy.Today.amount) & \(LAACopy.Today.cycle)")) {
                     HStack {
                         TextField(String(LAACopy.Today.amount), text: $amountText)
+                            .laaInputTextFont()
                             .keyboardType(.decimalPad)
                             .accessibilityIdentifier("laa.today.payments.editor.amount")
                         Picker(String(LAACopy.Today.currency), selection: $currency) {
@@ -1813,6 +1816,7 @@ private struct LAATodayPaymentEditorSheet: View {
 
                 Section(header: Text(verbatim: LAACopy.Today.note)) {
                     TextField(String(LAATodayPaymentsCopy.notePlaceholder(language: appLanguage.selection)), text: $note)
+                        .laaInputTextFont()
                 }
             }
             .scrollIndicators(.hidden)

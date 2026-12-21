@@ -93,7 +93,7 @@ struct LAAStudioCreateView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.x6) {
                 TextField(String("何を作りますか"), text: $draft.prompt, axis: .vertical)
-                    .laaTextStyle(.body).lineLimit(6...14).focused($promptFocused)
+                    .laaInputTextFont().lineLimit(6...14).focused($promptFocused)
                     .disabled(draft.pending || sending || storageBlocked)
                     .accessibilityIdentifier("laa.studio.composer.field")
                 // One row while it fits; at large text the chips stack
@@ -184,7 +184,7 @@ struct LAAStudioCreateView: View {
             }
             TextField(initialProject == nil ? String("何を作りますか") : String("直してほしい点"),
                       text: $draft.prompt, axis: .vertical)
-                .laaTextStyle(.body).lineLimit(1...8).focused($promptFocused).disabled(editingBlocked)
+                .laaInputTextFont().lineLimit(1...8).focused($promptFocused).disabled(editingBlocked)
                 .padding(.horizontal, LAASpace.s16)
                 .padding(.vertical, LAASpace.s12)
                 .frame(minHeight: LAASpacing.minimumTouchTarget)
@@ -266,6 +266,7 @@ struct LAAStudioCreateView: View {
     private func reviewComposer(_ adoption: LAAStudioAdoptButton) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
             TextField(String("Revision Notes (Optional)"), text: $draft.prompt, axis: .vertical)
+                .laaInputTextFont()
                 .lineLimit(1...8).focused($promptFocused).disabled(editingBlocked)
                 .padding(.horizontal, LAASpacing.x4).frame(minHeight: 44)
                 .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.button))

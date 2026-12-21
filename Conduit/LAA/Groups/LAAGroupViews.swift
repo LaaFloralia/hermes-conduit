@@ -125,7 +125,7 @@ struct LAAGroupCreateView: View {
         let current = selection
         List {
             Section(LAACopy.groupName) {
-                TextField(text: $name) { Text(verbatim: LAACopy.groupNameField) }.accessibilityIdentifier("groups.create.name")
+                TextField(text: $name) { Text(verbatim: LAACopy.groupNameField) }.laaInputTextFont().accessibilityIdentifier("groups.create.name")
             }
             if capabilities?.supportsConfidentialRooms == true {
                 Toggle(isOn: $confidential) { Text(verbatim: LAACopy.groupConfidential) }
@@ -248,7 +248,7 @@ struct LAAGroupSettingsContent: View {
     var body: some View {
         Form {
             Section(LAACopy.groupName) {
-                TextField(text: $name) { Text(verbatim: LAACopy.groupNameField) }.accessibilityIdentifier("groups.rename.name")
+                TextField(text: $name) { Text(verbatim: LAACopy.groupNameField) }.laaInputTextFont().accessibilityIdentifier("groups.rename.name")
                 Button(LAACopy.groupRename) {
                     let next = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     if let attemptedName, attemptedName != next { eventID = UUID().uuidString.lowercased() }

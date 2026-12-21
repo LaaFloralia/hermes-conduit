@@ -512,6 +512,7 @@ struct LAAWorkProjectSpecificationEditor: View {
                 }
                 Section {
                     TextEditor(text: $text)
+                        .laaInputTextFont()
                         .frame(minHeight: 220)
                         .scrollContentBackground(.hidden)
                         .background(LAAColor.surface)

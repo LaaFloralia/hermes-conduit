@@ -111,6 +111,7 @@ struct LAAWorkProjectEditor: View {
                 }
                 Section("Name") {
                     TextField(LAACopy.WorkTab.projectName, text: $name)
+                        .laaInputTextFont()
                         .disabled(pending != nil)
                         .accessibilityIdentifier("work.projectEditor.name")
                 }
@@ -124,7 +125,7 @@ struct LAAWorkProjectEditor: View {
                         if clearLegacyRef { Text(verbatim: "保存時に旧参照を消去します。").laaTextStyle(.secondary) }
                     }
                     if canEditInstructions {
-                        TextEditor(text: $instructions).frame(minHeight: 180).disabled(pending != nil)
+                        TextEditor(text: $instructions).laaInputTextFont().frame(minHeight: 180).disabled(pending != nil)
                             .scrollContentBackground(.hidden).background(LAAColor.surface)
                             .accessibilityIdentifier("work.project.instructions")
                     } else {

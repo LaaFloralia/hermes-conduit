@@ -39,6 +39,7 @@ struct LAACalendarEditor: View {
             Form {
                 Section {
                     TextField(text: $title) { Text(verbatim: "Title") }
+                        .laaInputTextFont()
                     Picker(selection: $calendarId) {
                         ForEach(calendars.filter(\.writable)) { item in Text(verbatim: item.title).tag(item.id) }
                     } label: { Text(verbatim: "Calendar") }.disabled(event != nil)
@@ -47,9 +48,11 @@ struct LAACalendarEditor: View {
                     DatePicker(selection: $start, displayedComponents: allDay ? [.date] : [.date, .hourAndMinute]) { Text(verbatim: "Start") }
                     DatePicker(selection: $end, in: start..., displayedComponents: allDay ? [.date] : [.date, .hourAndMinute]) { Text(verbatim: "End") }
                     TextField(text: $location) { Text(verbatim: "Location") }
+                        .laaInputTextFont()
                     TextField(text: $attendees, axis: .vertical) { Text(verbatim: "Attendees") }
+                        .laaInputTextFont()
                         .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField(text: $notes, axis: .vertical) { Text(verbatim: "Notes") }.lineLimit(4...12)
+                    TextField(text: $notes, axis: .vertical) { Text(verbatim: "Notes") }.laaInputTextFont().lineLimit(4...12)
                 }
                 if event?.recurringEventId == nil {
                     Section {

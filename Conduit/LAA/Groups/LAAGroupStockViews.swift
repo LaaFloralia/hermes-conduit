@@ -518,7 +518,7 @@ private struct LAAGroupStockEditSheet: View {
                         .laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
                 }
                 TextEditor(text: $text)
-                    .font(.body)
+                    .laaInputTextFont()
                     .foregroundStyle(LAAColor.text)
                     .frame(minHeight: 132)
                     .accessibilityLabel(Text(verbatim: StockCopy.message))

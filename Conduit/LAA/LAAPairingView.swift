@@ -140,7 +140,7 @@ struct LAAPairingView: View {
 private struct LAAPairingInputStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .laaTextStyle(.body)
+            .laaInputTextFont()
             .foregroundStyle(LAAColor.text)
             .padding(.horizontal, LAASpacing.x4)
             .frame(minHeight: LAASpacing.minimumRowHeight)

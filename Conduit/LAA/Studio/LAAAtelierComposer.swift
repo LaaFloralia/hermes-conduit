@@ -345,7 +345,7 @@ struct LAAAtelierComposer: View {
         VStack(alignment: .trailing, spacing: LAASpacing.x1) {
             TextField(String("どんな作品を作りますか？"), text: limitedPrompt, axis: .vertical)
                 .lineLimit(desktop ? 2...6 : 1...5)
-                .laaTextStyle(.body)
+                .laaInputTextFont()
                 .foregroundStyle(LAAColor.text)
                 .focused(focused)
                 .accessibilityIdentifier("laa.atelier.prompt")
