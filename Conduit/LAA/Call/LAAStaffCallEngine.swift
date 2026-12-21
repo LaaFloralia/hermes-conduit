@@ -164,6 +164,11 @@ final class LAAStaffCallEngineStore {
             lastRefreshedAt = nil
         }
     }
+    /// One usage read from the Bridge (`/v1/usage`). Replaced in tests.
+    var readUsage: @MainActor () async throws -> LAAUsagePage = {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { throw CancellationError() }
+        return try await LAABridgeSession().read("/v1/usage")
+    }
     /// One mode update on the Bridge (`PUT /v1/calls/engine`). Replaced in tests.
     var writeMode: @MainActor (LAAStaffCallEngineName) async throws -> LAAStaffCallEngineConfig = { mode in
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { throw CancellationError() }
@@ -405,17 +410,21 @@ extension AppState {
         LiveCallTrace.shared.notePending("Engine read done (\(elapsedMs)ms, fresh=\(fresh))")
         // Only an explicit GPT phone selection can use this preflight. The
         // dashboard status is not a meter, and older Codex voice is not 1.2.
-        // Never silently fall back to paid OpenAI API billing (`billing: .api`).
+        // Do not require `gpt_live_api.enabled` (OpenAI API key reference) to
+        // use the ChatGPT subscription path, and never silently fall back to
+        // paid OpenAI API billing (`billing: .api`).
         if config.mode == .gptLiveAPI {
             if LAAStaff(profile: profile) == .monetUncensored {
                 return config.isEnabled(.localLive) ? .engine(.localLive) : nil
             }
-            guard fresh, config.isEnabled(.gptLiveAPI),
+            guard fresh,
                   config.gptLiveAPIModel == "gpt-live-1.2",
                   let staff = LAAStaff(profile: profile), staff.supportsCalls,
-                  let usage: LAAUsagePage = try? await LAABridgeSession().read("/v1/usage"),
-                  LAAStaffGPTQuota.hasRoom(usage.items), !Task.isCancelled,
+                  let usage = try? await LAAStaffCallEngineStore.shared.readUsage(),
+                  !Task.isCancelled,
+                  LAAStaffGPTQuota.hasRoom(usage.items),
                   let status = try? await gptLiveClient.captured(profile: profile, billing: .subscription).availability(),
+                  !Task.isCancelled,
                   LAAStaffGPTQuota.supportsRequestedModel(status) else {
                 return nil
             }

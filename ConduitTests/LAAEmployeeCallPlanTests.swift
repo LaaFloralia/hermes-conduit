@@ -10,6 +10,7 @@ import XCTest
 final class LAAEmployeeCallPlanTests: XCTestCase {
     private var savedConfig: LAAStaffCallEngineConfig!
     private var savedRead: (@MainActor () async throws -> LAAStaffCallEngineConfig)!
+    private var savedReadUsage: (@MainActor () async throws -> LAAUsagePage)!
 
     /// The Mac's answer in these tests, never the real Bridge.
     private static func config(gemini: Bool, local: Bool = true,
@@ -59,11 +60,13 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         try await super.setUp()
         savedConfig = LAAStaffCallEngineStore.shared.config
         savedRead = LAAStaffCallEngineStore.shared.read
+        savedReadUsage = LAAStaffCallEngineStore.shared.readUsage
         useEngines(gemini: false)
     }
 
     override func tearDown() async throws {
         LAAStaffCallEngineStore.shared.read = savedRead
+        LAAStaffCallEngineStore.shared.readUsage = savedReadUsage
         LAAStaffCallEngineStore.shared.adopt(savedConfig)
         LAAStaffCallEngineStore.shared.persists = true
         try await super.tearDown()
@@ -1012,6 +1015,128 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         app.closeLocalLiveConversation()
         XCTAssertNil(app.laaStaffCallPlan)
         kit.onPlacedCallEnded?(false)
+    }
+
+    func testGPTLiveModeRoutesGroupMenuAndWidgetCallsViaSubscriptionWithoutNoEngine() async throws {
+        let suite = "LAAEmployeeCallGPTWidget.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let dashboard = SavedDashboard(id: UUID(), label: "Test", normalizedURL: "https://example.com")
+        let app = AppState(defaults: defaults, loadSavedConnection: false,
+            dashboardRegistry: SavedDashboardRegistry(activeDashboardID: dashboard.id, dashboards: [dashboard]))
+        app.connection = HermesConnection(baseUrl: "https://example.com", ticket: "test-ticket")
+        app.isConnected = true
+        app.setActiveProfileForTesting("laa-cto")
+
+        let now = Date()
+        let iso = ISO8601DateFormatter()
+        let makeUsagePage: (Double) throws -> LAAUsagePage = { remaining in
+            let json = """
+            {
+              "items": [
+                {
+                  "id": "provider.codex.quota",
+                  "kind": "quota",
+                  "label": "ChatGPT Pro",
+                  "value": \(remaining),
+                  "unit": "percent",
+                  "source": "codexbar-usage-proxy",
+                  "observedAt": "\(iso.string(from: now))",
+                  "availability": "available",
+                  "stale": false,
+                  "estimated": false,
+                  "expired": false,
+                  "detail": {
+                    "freshUntil": "\(iso.string(from: now.addingTimeInterval(600)))",
+                    "windows": [
+                      {
+                        "label": "Weekly",
+                        "remainingPercent": \(remaining),
+                        "resetsAt": "\(iso.string(from: now.addingTimeInterval(86_400)))",
+                        "windowMinutes": 10080
+                      }
+                    ]
+                  }
+                }
+              ],
+              "nextCursor": null
+            }
+            """
+            return try JSONDecoder().decode(LAAUsagePage.self, from: Data(json.utf8))
+        }
+
+        // Even with `gpt_live_api.enabled == false` (no OpenAI API key),
+        // ChatGPT subscription routing succeeds when quota and 1.2 model match.
+        let gptModeNoAPIKey = LAAStaffCallEngineConfig(
+            order: [.gptLiveAPI, .localLive, .geminiLive],
+            engines: [
+                LAAStaffCallEngineName.localLive.rawValue: .init(enabled: true),
+                LAAStaffCallEngineName.geminiLive.rawValue: .init(enabled: false),
+                LAAStaffCallEngineName.gptLiveAPI.rawValue: .init(enabled: false, code: "key_reference_missing", model: "gpt-live-1.2"),
+            ],
+            mode: .gptLiveAPI
+        )
+        LAAStaffCallEngineStore.shared.persists = false
+        LAAStaffCallEngineStore.shared.read = { gptModeNoAPIKey }
+        LAAStaffCallEngineStore.shared.adopt(gptModeNoAPIKey)
+        LAAStaffCallEngineStore.shared.readUsage = { try makeUsagePage(78) }
+        app.gptLiveClient = GPTLiveClient(
+            profile: { "laa-cto" },
+            billing: { .subscription },
+            request: { _, _, _, _ in
+                ["ok": true, "auth": "subscription", "available": true, "model": "gpt-live-1.2", "voice": "marin"]
+            }
+        )
+
+        // All 12 regular staff resolve to .gptSubscription; monetUncensored stays pinned to .localLive.
+        let normalStaff: [LAAStaff] = [.monet, .cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro]
+        for staff in normalStaff {
+            let route = await app.laaStaffCallRoute(profile: "laa-\(staff.rawValue)", surface: .phone)
+            XCTAssertEqual(route, .gptSubscription, "Expected .gptSubscription for laa-\(staff.rawValue)")
+        }
+        let uncensoredRoute = await app.laaStaffCallRoute(profile: "laa-monet-uncensored", surface: .phone)
+        XCTAssertEqual(uncensoredRoute, .engine(.localLive))
+
+        // openWidgetVoice (used by All Staff LAAGroupCallMenu and Widgets) must open the call screen
+        // with a subscription-pinned plan rather than failing with .noEngine.
+        let kit = FakePlacedCallKit()
+        let placed = makePlacedCallsForTesting(appState: app, kit: kit)
+        let lease = WidgetLaunchLease(isCurrent: { true })
+        let workspace = WidgetWorkspaceID(dashboardID: dashboard.id, profile: "laa-cto")
+        let launch = Task { await app.openWidgetVoice(workspace: workspace, lease: lease) }
+        for _ in 0..<1_000 where !placed.isWaitingForCallAudio { await Task.yield() }
+        XCTAssertTrue(placed.isWaitingForCallAudio)
+        XCTAssertEqual(app.laaStaffCallPlan?.profile, "laa-cto")
+        XCTAssertEqual(app.laaStaffCallPlan?.engine, .gptLive)
+        XCTAssertEqual(app.laaStaffCallPlan?.route, .gptSubscription)
+        XCTAssertTrue(app.laaStaffCallPlan?.usesGPTSubscription == true)
+        kit.onPlacedCallStarted?()
+        kit.onPlacedCallAudioActivated?()
+        let outcome = await launch.value
+        XCTAssertEqual(outcome, .handled)
+        XCTAssertTrue(app.showGPTLiveSheet)
+        app.closeGPTLiveConversation()
+        XCTAssertNil(app.laaStaffCallPlan)
+        kit.onPlacedCallEnded?(false)
+
+        // When subscription quota is exhausted or host reports legacy model, fail closed with .noEngine
+        // (never silently fall back to paid OpenAI API billing).
+        LAAStaffCallEngineStore.shared.readUsage = { try makeUsagePage(0) }
+        let exhaustedOutcome = await app.openWidgetVoice(workspace: workspace, lease: WidgetLaunchLease(isCurrent: { true }))
+        XCTAssertEqual(exhaustedOutcome, .failed(LAAStaffCallError.noEngine.reason))
+        XCTAssertNil(app.laaStaffCallPlan)
+
+        LAAStaffCallEngineStore.shared.readUsage = { try makeUsagePage(78) }
+        app.gptLiveClient = GPTLiveClient(
+            profile: { "laa-cto" },
+            billing: { .subscription },
+            request: { _, _, _, _ in
+                ["ok": true, "auth": "subscription", "available": true, "model": "gpt-live-1-codex", "voice": "marin"]
+            }
+        )
+        let legacyOutcome = await app.openWidgetVoice(workspace: workspace, lease: WidgetLaunchLease(isCurrent: { true }))
+        XCTAssertEqual(legacyOutcome, .failed(LAAStaffCallError.noEngine.reason))
+        XCTAssertNil(app.laaStaffCallPlan)
     }
 
     func testPhoneOpenCannotTakeOrEndAPlanCreatedBeforeItsAsyncStart() async throws {

@@ -4919,6 +4919,14 @@ final class AppState: ObservableObject {
         voiceBackgroundJobSupervisor.detachLiveThread()
         dropGPTLiveHostContext()
         clearVoiceCallScope(engine: .gptLive)
+        #if LAA_BUILD
+        // The employee's plan ends with its own call, not with another
+        // engine's teardown at a call's start.
+        if laaStaffCallPlan?.activeVoiceEngine == .gptLive {
+            laaStaffCallPlan = nil
+            laaHaruFallbackNotice = nil
+        }
+        #endif
         if voiceCallRecorder?.engine == .gptLive { finishVoiceCallRecording() }
         #if LAA_BUILD
         LAAStaffCallActivityController.shared.reconcile(hasActiveCall: hasActiveVoiceCallEngine)
@@ -25961,15 +25969,16 @@ final class AppState: ObservableObject {
         let authorization = lease.initialCaptureAuthorization()
         let intent = PendingVoiceIntent(profile: workspace.profile, startsFreshConversation: true, source: .newCall)
         #if LAA_BUILD
-        // An employee's widget calls on the engine the Mac chose, asked now.
+        // Employee widget and group-menu calls share the same route resolution
+        // as 1:1 staff chat calls, including GPT Live 1.2 subscription routing.
         var employeePlan: LAAEmployeeCallPlan?
         if LAAStaff(profile: workspace.profile)?.supportsCalls == true {
-            guard let engine = await laaStaffCallEngine(profile: workspace.profile) else {
-                return .failed(LAAStaffCallError.noEngine.reason)
+            guard let route = await laaStaffCallRoute(profile: workspace.profile, surface: .phone) else {
+                return Task.isCancelled ? .deferred : .failed(LAAStaffCallError.noEngine.reason)
             }
             guard lease.isCurrent, activeDashboardID == workspace.dashboardID, activeProfile == workspace.profile,
                   !isVoiceCallInProgress, laaStaffCallPlan == nil else { return .deferred }
-            guard let plan = laaEmployeeCallPlan(profile: workspace.profile, engine: engine) else {
+            guard let plan = laaEmployeeCallPlan(profile: workspace.profile, route: route) else {
                 return .failed(LAAStaffCallError.noEngine.reason)
             }
             employeePlan = plan
