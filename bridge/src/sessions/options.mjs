@@ -214,7 +214,9 @@ function pickerOptions(table, availability) {
         || !table.models[model].effortPolicy?.allowed?.includes(effort) || profile.pool !== 'chatgpt-sub'
         || id !== `pi-${modelId}-${effort}`)) continue;
       const pool = table.pools?.[profile.pool];
+      // Owner 2026-12-21: paid OpenAI API (gpt-6.3-astra-api-high / pi-openai-api) must not appear as an active choice.
       if (RETIRED_PROVIDERS.has(provider) || disabledHarnesses.has(provider)
+        || provider === 'pi-openai-api'
         || isRetiredLocalOrFree(provider, modelId)
         || pool?.group === 'ended'
         || ['retired', 'stopped', 'on_hold'].includes(pool?.status)) continue;
@@ -400,8 +402,9 @@ export function sessionOptionsFrom(table, availability = null) {
   const choices = Object.entries(table?.profiles ?? {})
     .filter(([id, profile]) => profile && !Object.hasOwn(aliases, id)
       && !RETIRED_PROVIDERS.has(profile.harness)
+      && profile.harness !== 'pi-openai-api'
       && !disabledHarnesses.has(profile.harness)
-      && !['retired', 'stopped'].includes(table?.pools?.[profile.pool]?.status)
+      && !['retired', 'stopped', 'on_hold'].includes(table?.pools?.[profile.pool]?.status)
       && (profile.manual !== true || (!paidRoute(profile) && manualProfiles.has(id)) || entranceExists(table, profile, ['manual'])))
     .filter(([, profile]) => WORK_HARNESSES.includes(profile.harness) &&
       (!paidRoute(profile) || profile.manual === true) && typeof profile.effort === 'string');

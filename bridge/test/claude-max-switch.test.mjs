@@ -163,15 +163,18 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.ok(opts.profiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
   assert.ok(!opts.profiles.some((p) => p.id === 'dots-max' || p.provider === 'dots'), 'Dots is retired from Hortensia');
   assert.ok(!opts.switchProfiles.some((p) => p.id === 'dots-max'));
-  // Owner 2026-12-17 (fup_7867d9a48adc): ZERO Colab/local LLM profiles on Session picker;
-  // Refuseless DS1214 Abliterated is the sole uncensored Session profile.
-  assert.ok(!opts.profiles.some((p) => p.provider === 'pi-colab-llm' || /^pi-colab-/.test(p.id)), 'Colab models must be absent from Session picker');
-  assert.ok(!opts.switchProfiles.some((p) => p.provider === 'pi-colab-llm' || /^pi-colab-/.test(p.id)), 'Colab models must be absent from switchProfiles');
+  // Owner 2026-12-21 (uid=1eab3ec8a5a4493dbdfaea82a092371a): active Colab best-practice models
+  // (Muse Glimmer 1.5 30B Standard & CHiPS-Abliterated) are published on Session + Chat pickers;
+  // legacy Colab Qwen4/Gemma4/Huihui remain excluded from Session picker.
+  assert.ok(opts.profiles.some((p) => p.id === 'pi-colab-muse-glimmer-std-medium'), 'Muse Glimmer Standard must be present in Session picker');
+  assert.ok(opts.profiles.some((p) => p.id === 'pi-colab-muse-glimmer-chips-medium'), 'Muse Glimmer CHiPS-Abliterated must be present in Session picker');
   assert.ok(!opts.profiles.some((p) => p.id === 'pi-colab-qwen4-huihui-medium'), 'removed Huihui Colab profile must stay absent');
   const uncensoredSession = opts.profiles.filter((p) => p.uncensored === true);
   assert.deepEqual(uncensoredSession.map((p) => [p.id, p.provider, p.model, p.manual, p.nonConfidential]), [
     ['pi-deepseek-1214-abliterated-high', 'pi-refuseless', 'deepseek-v4.1-flash-abliterated', true, true],
     ['pi-deepseek-1214-abliterated-fast-high', 'pi-refuseless', 'deepseek-v4.1-flash-abliterated-fast', true, true],
+    ['pi-colab-muse-glimmer-chips-medium', 'pi-colab-llm', 'laa-colab-open-llm-muse-glimmer-chips', true, true],
+    ['pi-colab-muse-glimmer-chips-high', 'pi-colab-llm', 'laa-colab-open-llm-muse-glimmer-chips', true, true],
     ['preset-uncensored-pro', 'pi-refuseless', 'preset:uncensored-pro', true, true],
     ['preset-uncensored-fast-pro', 'pi-refuseless', 'preset:uncensored-fast-pro', true, true],
     ['preset-uncensored-light', 'pi-refuseless', 'preset:uncensored-light', true, true],
@@ -261,8 +264,8 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
       'only DeepInfra DS1214, On-Hold OpenCode Go DS1214 Fast/Ember 1.1, Refuseless DS1214 Abliterated, and Antigravity Orchestrator+Swarm presets may reference DS1214',
     );
     assert.ok(
-      !profiles.some(({ id, provider, model }) => /pi-local|pi-colab-llm|colab-|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i.test(`${id} ${provider} ${model}`)),
-      'zero local or Colab LLM entries may appear in Session profiles',
+      !profiles.some(({ id, provider, model }) => /pi-local|colab-qwen|colab-gemma|laa-colab-open-llm-(?:qwen|gemma)|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i.test(`${id} ${provider} ${model}`)),
+      'zero local or legacy Colab LLM entries may appear in Session profiles (Muse Glimmer 1.5 30B best-practice only)',
     );
   }
   assert.notEqual(cfg.verifier.fallbackRoute, 'neon-xhigh');
@@ -286,22 +289,25 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  // Owner 2026-12-20 Helium-first Orchestrator+Swarm routing + switchable DS1214 (Fireworks UltraFast primary):
-  // Almost all S, M, and routine L -> preset-helium-ds1214 (Helium High + Fireworks DS1214 UltraFast Medium),
-  // Design/UI (S/M/L) -> preset-helium-astra (Helium High + Astra High/Max, NO DS1214),
-  // Hard architecture L & security -> preset-neon-ds1214 (Neon High + Fireworks DS1214 UltraFast High),
-  // Hard/Critical / trading -> preset-neon-astra-helium (Neon XHigh + Astra + Helium, NO DS1214).
-  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-medium', advisor: null, preset: 'preset-helium-ds1214' });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'M' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-medium', advisor: null, preset: 'preset-helium-ds1214' });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'L' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-medium', advisor: null, preset: 'preset-helium-ds1214' });
+  // Owner 2026-12-21 policy: Astra = Design/Review/Adviser only; Helium = Work Parent only;
+  // all subagent implementation workers = DS1214 High default (Max for hard/critical/L/XL).
+  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-high', advisor: null, preset: 'preset-helium-ds1214' });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'M' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-high', advisor: null, preset: 'preset-helium-ds1214' });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'L' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-high', advisor: null, preset: 'preset-helium-ds1214' });
   assert.deepEqual(planRoute({ domain: 'design', tier: 'M' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: null, preset: 'preset-helium-astra' });
   assert.deepEqual(planRoute({ domain: 'design', tier: 'L' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: null, preset: 'preset-helium-astra' });
   assert.deepEqual(planRoute({ domain: 'architecture', tier: 'L' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-high', advisor: null, preset: 'preset-neon-ds1214' });
   assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-high', advisor: null, preset: 'preset-neon-ds1214' });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: liveTable }), { profile: 'neon-xhigh', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: 'pi-gpt-6.3-astra-max', preset: 'preset-neon-astra-helium' });
-  assert.deepEqual(planRoute({ domain: 'trading', tier: 'L' }, { registry: liveTable }), { profile: 'carbon-high', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: 'pi-gpt-6.3-astra-max', preset: 'preset-carbon-astra-helium' });
-  for (const [domain, tier, effort] of [['architecture', 'S', 'high'], ['security', 'S', 'high'], ['implementation', 'Hard', 'max']]) {
-    assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google' }), { profile: `pi-gpt-6.3-astra-${effort}`, fallback: null, worker: null, advisor: null });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: liveTable }), { profile: 'neon-xhigh', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-max', advisor: 'pi-gpt-6.3-astra-max', preset: 'preset-neon-astra-helium' });
+  assert.deepEqual(planRoute({ domain: 'trading', tier: 'L' }, { registry: liveTable }), { profile: 'carbon-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-max', advisor: 'pi-gpt-6.3-astra-max', preset: 'preset-carbon-astra-helium' });
+  for (const [domain, tier, expectedChild] of [
+    ['architecture', 'S', 'pi-fireworks-deepseek-flash-ultrafast-high'],
+    ['security', 'S', 'pi-fireworks-deepseek-flash-ultrafast-high'],
+    ['implementation', 'Hard', 'pi-fireworks-deepseek-flash-ultrafast-max'],
+    ['design', 'M', 'pi-gpt-6.3-astra-high'],
+    ['review', 'Hard', 'pi-gpt-6.3-astra-max'],
+  ]) {
+    assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google' }), { profile: expectedChild, fallback: null, worker: null, advisor: null });
   }
   assert.deepEqual(routePackageProfile({ title: 'Bridge｜テスト', profile: 'neon-xhigh' }, { allowedProfiles: ['neon-high','neon-xhigh'], claudeMax: true }), { profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh' });
 });

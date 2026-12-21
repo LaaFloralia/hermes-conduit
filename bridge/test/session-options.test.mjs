@@ -245,12 +245,13 @@ test('provider discovery coalesces cold calls, refreshes stale rows and backs of
   assert.equal(calls, 2);
 });
 
-test('new sessions forward explicit owner-manual Refuseless, DeepInfra DS1214, Astra API, and Pi Google profile keys unchanged while rejecting On Hold/Colab/retired profiles', async (t) => {
+test('new sessions forward explicit owner-manual Refuseless, DeepInfra DS1214, Muse Glimmer, and Pi Google profile keys unchanged while rejecting paid Astra API / On Hold / legacy Colab / retired profiles', async (t) => {
   const calls = [];
   const requested = {
     'pi-deepseek-1214-abliterated-high': { provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated', effort: 'high' },
     'pi-deepinfra-deepseek-flash-high': { provider: 'pi-deepinfra', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', effort: 'high' },
-    'gpt-6.3-astra-api-high': { provider: 'pi-openai-api', model: 'gpt-6.3-astra', effort: 'high' },
+    'pi-colab-muse-glimmer-std-medium': { provider: 'pi-colab-llm', model: 'laa-colab-open-llm-muse-glimmer-std', effort: 'medium' },
+    'pi-colab-muse-glimmer-chips-medium': { provider: 'pi-colab-llm', model: 'laa-colab-open-llm-muse-glimmer-chips', effort: 'medium' },
     'pi-neon-high': { provider: 'pi-google', model: 'gemini-4-neon', effort: 'high' },
   };
   const bridge = await startBridge({ sessions: { adapter: {
@@ -271,6 +272,7 @@ test('new sessions forward explicit owner-manual Refuseless, DeepInfra DS1214, A
   }
   assert.deepEqual(calls, Object.keys(requested));
   for (const rejected of [
+    'gpt-6.3-astra-api-high',
     'pi-deepseek-flash-fast-high', 'pi-muse-ember-1.1-go-high',
     'pi-colab-qwen4-ja-high', 'pi-colab-qwen4-std-high', 'pi-colab-llm-high',
     'pi-colab-qwen4-huihui-high', 'pi-kimi-abliterated-high', 'pi-local-uncensored-9b-high',
@@ -497,9 +499,8 @@ test('Claude Code and Pi API routes are manual, metered choices behind an exact 
   const byId = Object.fromEntries(options.profiles.map((p) => [p.id, p]));
   assert.deepEqual(byId['opus-api-high'], { id: 'opus-api-high', label: 'Claude Opus 5.5（API）', provider: 'claude-api',
     model: 'claude-opus-5-5', effort: 'high', fast: false, metered: true });
-  assert.equal(byId['sol-api-high'].provider, 'pi-openai-api');
-  assert.equal(byId['sol-api-high'].model, 'gpt-6.1-terra');
-  assert.equal(byId['sol-api-high'].metered, true);
+  // Owner 2026-12-21: pi-openai-api is permanently excluded from active choices (no paid OpenAI API).
+  assert.equal(byId['sol-api-high'], undefined);
   assert.equal(byId['opus-high'].metered, undefined, 'a subscription route is not marked');
   assert.equal(options.defaultProfile, 'opus-high');
   // Without its manual entrance a metered route is not offered.
@@ -521,12 +522,10 @@ test('only GPT-6.3 Astra via Pi is active for Session and Chat', async () => {
       ['pi', 'gpt-6.3-astra', 'GPT-6.3 Astra', undefined, false, false],
     ],
   );
-  // GPT-6.2 Astra is retired; GPT-6.3 Astra API carries `(API)` label directly.
-  assert.ok(!options.models.some((m) => m.provider === 'codex' || m.model === 'gpt-6-luna'
-    || m.model === 'gpt-6.2-astra'));
-  const astraApi = options.models.find((m) => m.provider === 'pi-openai-api' && m.model === 'gpt-6.3-astra');
-  assert.deepEqual([astraApi?.label, astraApi?.manual, astraApi?.metered, astraApi?.profiles],
-    ['GPT-6.3 Astra (API)', true, true, ['gpt-6.3-astra-api-high']]);
+  // GPT-6.2 Astra is retired; paid OpenAI API (gpt-6.3-astra-api-high / pi-openai-api) must NOT appear as an active choice.
+  assert.ok(!options.models.some((m) => m.provider === 'codex' || m.provider === 'pi-openai-api'
+    || m.model === 'gpt-6-luna' || m.model === 'gpt-6.2-astra'));
+  assert.ok(!options.profiles.some((p) => p.id === 'gpt-6.3-astra-api-high' || p.provider === 'pi-openai-api'));
   const chatPiGpt = options.chat.models.filter((m) => m.provider === 'pi');
   const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
   for (const row of [piGptModels[0], chatPiGpt[0]]) {
@@ -959,35 +958,42 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(data.chat.models.some((m) => m.provider === 'pi-opencode-go' || m.onHold === true), false, 'On Hold models must be absent from Chat picker');
   assert.equal(data.models.every((m) => m.billing === undefined), true, 'Session models carry no billing subtitle');
   assert.equal(data.chat.models.every((m) => m.billing === undefined), true, 'Chat models carry no billing subtitle');
-  assert.equal(data.models.length, 24);
+  assert.equal(data.models.length, 25);
   assert.equal(data.models.filter((m) => String(m.model).startsWith('preset:')).length, 9);
-  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 15);
-  assert.equal(data.chat.models.length, 14);
+  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 16);
+  assert.equal(data.chat.models.length, 15);
   assert.equal(data.chat.models.some((m) => m.chatModel === 'gemini-pro-orchestrator-neon'), false);
-  for (const apiProvider of ['pi-openai-api', 'pi-gemini-api']) {
-    const apiRows = data.models.filter((m) => m.provider === apiProvider);
-    assert.ok(apiRows.length > 0, `expected ${apiProvider} rows`);
-    assert.ok(apiRows.every((m) => m.label.endsWith(' (API)')), `${apiProvider} labels must end with (API)`);
-  }
+  assert.equal(data.models.some((m) => m.provider === 'pi-openai-api'), false, 'paid OpenAI API must be absent');
+  const geminiApiRows = data.models.filter((m) => m.provider === 'pi-gemini-api');
+  assert.ok(geminiApiRows.length > 0, 'expected pi-gemini-api rows');
+  assert.ok(geminiApiRows.every((m) => m.label.endsWith(' (API)')), 'pi-gemini-api labels must end with (API)');
 
-  // Zero local or Colab LLM entries on Session surface (owner 2026-12-17 fup_7867d9a48adc).
+  // Zero local LLMs on Session/Chat surfaces; legacy Colab Qwen4/Gemma4 stay off Session while
+  // Muse Glimmer 1.5 30B Standard & CHiPS-Abliterated appear cleanly on both Session and Chat (owner 2026-12-21).
   const localRe = /pi-local|ollama-local|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i;
   for (const list of [data.profiles, data.switchProfiles, data.models, data.harnesses, data.efforts, data.chat.models]) {
     assert.equal(list.some((item) => localRe.test(JSON.stringify(item))), false, `local LLM leaked into /v1/session-options: ${JSON.stringify(list)}`);
   }
-  const colabRe = /pi-colab-llm|laa-colab-open-llm|colab-qwen4|colab-gemma/i;
+  const legacyColabRe = /colab-qwen4|colab-gemma|laa-colab-open-llm-(?:qwen|gemma)/i;
   const sessionModels = data.models.filter((m) => Array.isArray(m.surfaces) && m.surfaces.includes('session'));
   for (const list of [data.profiles, data.switchProfiles, data.efforts, sessionModels]) {
-    assert.equal(list.some((item) => colabRe.test(JSON.stringify(item))), false, `Colab LLM leaked into Session surface: ${JSON.stringify(list)}`);
+    assert.equal(list.some((item) => legacyColabRe.test(JSON.stringify(item))), false, `legacy Colab LLM leaked into Session surface: ${JSON.stringify(list)}`);
   }
+  const glimmerStdSession = sessionModels.find((m) => m.model === 'laa-colab-open-llm-muse-glimmer-std');
+  const glimmerChipsSession = sessionModels.find((m) => m.model === 'laa-colab-open-llm-muse-glimmer-chips');
+  assert.ok(glimmerStdSession && glimmerStdSession.uncensored === false && glimmerStdSession.manual === true);
+  assert.ok(glimmerChipsSession && glimmerChipsSession.uncensored === true && glimmerChipsSession.manual === true);
+  assert.ok(data.chat.models.some((m) => m.chatProvider === 'laa-pi' && m.chatModel === 'laa-colab-open-llm-muse-glimmer-std' && m.uncensored === false));
+  assert.ok(data.chat.models.some((m) => m.chatProvider === 'laa-monet-uncensored' && m.chatModel === 'laa-colab-open-llm-muse-glimmer-chips' && m.uncensored === true));
 
-  // Refuseless DS1214 Abliterated is the SOLE uncensored model on Session surface.
+  // Uncensored models on Session surface: Refuseless DS1214 Abliterated (+Fast & 4 presets) + Muse Glimmer 1.5 30B CHiPS-Abliterated.
   const uncensoredSessionModels = sessionModels.filter((m) => m.uncensored === true);
   assert.deepEqual(
     uncensoredSessionModels.map((m) => [m.provider, m.model, m.manual, m.nonConfidential, m.efforts]),
     [
       ['pi-refuseless', 'deepseek-v4.1-flash-abliterated', true, true, ['high']],
       ['pi-refuseless', 'deepseek-v4.1-flash-abliterated-fast', true, true, ['high']],
+      ['pi-colab-llm', 'laa-colab-open-llm-muse-glimmer-chips', true, true, ['medium', 'high']],
       ['pi-refuseless', 'preset:uncensored-pro', true, true, ['high']],
       ['pi-refuseless', 'preset:uncensored-fast-pro', true, true, ['high']],
       ['pi-refuseless', 'preset:uncensored-light', true, true, ['high']],

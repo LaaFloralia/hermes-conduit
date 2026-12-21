@@ -155,7 +155,22 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
   const advising = role === 'advisor' || role === 'adviser';
   const astra = advising || hardTask || domain === 'trading' ? ASTRA_MAX : ASTRA;
   const astraActive = hasAstra(resolved.registry, ASTRA) || hasAstra(resolved.registry, ASTRA_MAX);
+  const dsRoute = resolved.registry?.dispatch?.deepseekRoute ?? {};
+  const dsPrimary = dsRoute.primary === 'pi-fireworks' ? 'pi-fireworks' : 'pi-deepinfra';
+  const dsPrimaryProfiles = dsRoute.profiles?.[dsPrimary] ?? {};
+  const pickDs = (effort) => {
+    const nativeEffort = effort === 'max' ? 'max' : 'high';
+    const preferred = dsPrimaryProfiles?.[nativeEffort];
+    if (preferred && resolved.registry?.profiles?.[preferred]) return preferred;
+    const fw = `pi-fireworks-deepseek-flash-ultrafast-${nativeEffort}`;
+    const di = `pi-deepinfra-deepseek-flash-${nativeEffort}`;
+    if (dsPrimary === 'pi-fireworks' && resolved.registry?.profiles?.[fw]) return fw;
+    if (resolved.registry?.profiles?.[di]) return di;
+    return resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high'] ? 'pi-deepinfra-deepseek-flash-high' : null;
+  };
   if (isChild) {
+    // Owner 2026-12-21: Astra is Design / Review (Veritas) / Adviser ONLY;
+    // Helium is Work Parent-only; all subagent implementation workers are fixed to DS1214 (high default, max hard).
     if (studio && nativeGoogleOrPi) {
       if (!hasAstra(resolved.registry, STUDIO_PROFILE)) return { hold: 'studio_route_unavailable' };
       if (!(['reviewer', 'review'].includes(role) && parentProvider === 'pi')) {
@@ -165,35 +180,27 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
     if (advising && hasAstra(resolved.registry, ASTRA) && !hasAstra(resolved.registry, ASTRA_MAX)) {
       return { hold: 'advisor_route_unavailable' };
     }
-    if (hasAstra(resolved.registry, astra) && nativeGoogleOrPi) {
+    const isDesignChild = domain === 'design' || studio;
+    const isReviewChild = ['reviewer', 'review'].includes(role) || domain === 'review';
+    const isAdviserChild = advising;
+    if (hasAstra(resolved.registry, astra) && nativeGoogleOrPi && (isDesignChild || isReviewChild || isAdviserChild)) {
       const independent = ['reviewer', 'review'].includes(role) && parentProvider === 'pi';
-      const selected = independent ? 'neon-xhigh'
-        : SPECIALIST.has(domain) || ['advisor', 'adviser', 'reviewer'].includes(role) ? astra
-          : ['writing', 'orchestration', 'japanese'].includes(domain) ? (hardTask ? 'neon-xhigh' : 'neon-high')
-            : domain === 'chore' && !hardTask ? 'hydrogen-high' : null;
-      if (selected) return { profile: selected, fallback: null, worker: null, advisor: null };
+      const selected = independent ? 'neon-xhigh' : astra;
+      return { profile: selected, fallback: null, worker: null, advisor: null };
+    }
+    const dsChild = nativeGoogleOrPi && !advising && !isDesignChild && !isReviewChild && astraActive
+      ? pickDs(hardTask ? 'max' : 'high')
+      : null;
+    if (dsChild) {
+      return { profile: dsChild, fallback: null, worker: null, advisor: null };
     }
   } else if (astraActive && domain !== 'routine') {
-    // Owner 2026-12-20 Helium-first Orchestrator+Swarm 5-standard-preset routing + Carbon Apex + switchable DS1214 API:
-    // - Almost all ordinary S, M, and routine L tasks -> preset-helium-ds1214 (Helium High + primary DS1214 Medium, Fireworks UltraFast primary / DeepInfra switchable)
-    // - Design / ordinary Studio (S/M/L, not Hard/Critical/majorDesign) -> preset-helium-astra (Helium High + Astra High/Max + DS1214 M non-visual)
-    // - Hard architecture L / security S-M-L -> preset-neon-ds1214 (Neon High + primary DS1214 High)
-    // - Hard/Critical / major studio -> preset-neon-astra-helium (Neon XHigh + Astra High/Max + DS1214 H + Helium High)
-    // - Trading / Gazania & ultra-abstract Apex -> preset-carbon-astra-helium (Carbon High + Astra High/Max + Helium High + DS1214 H)
+    // Owner 2026-12-21 routing:
+    // - Astra = Design / Review (Veritas) / Adviser ONLY
+    // - Helium = Work Session Parent ONLY (never a worker or fallback)
+    // - All sub-implementation workers = DS1214 fixed (High native default, Max for hard/critical)
     const lightSeat = resolved.registry?.profiles?.['helium-high'] ? 'helium-high' : 'hydrogen-high';
     const carbonSeat = resolved.registry?.profiles?.['carbon-high'] ? 'carbon-high' : 'neon-xhigh';
-    const dsRoute = resolved.registry?.dispatch?.deepseekRoute ?? {};
-    const dsPrimary = dsRoute.primary === 'pi-fireworks' ? 'pi-fireworks' : 'pi-deepinfra';
-    const dsPrimaryProfiles = dsRoute.profiles?.[dsPrimary] ?? {};
-    const pickDs = (effort) => {
-      const preferred = dsPrimaryProfiles?.[effort];
-      if (preferred && resolved.registry?.profiles?.[preferred]) return preferred;
-      const fw = `pi-fireworks-deepseek-flash-ultrafast-${effort}`;
-      const di = `pi-deepinfra-deepseek-flash-${effort}`;
-      if (dsPrimary === 'pi-fireworks' && resolved.registry?.profiles?.[fw]) return fw;
-      if (resolved.registry?.profiles?.[di]) return di;
-      return resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high'] ? 'pi-deepinfra-deepseek-flash-high' : null;
-    };
     const isApexTier = domain === 'trading';
     const isCriticalTier = !isApexTier && (hardTask || (studio && hardTask));
     const isDesignAstra = !isApexTier && !isCriticalTier && (domain === 'design' || studio);
@@ -206,10 +213,10 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
         : isCriticalTier
           ? 'neon-xhigh'
           : 'neon-high';
-    const worker = (isApexTier || isCriticalTier || isDesignAstra)
+    const worker = isDesignAstra
       ? ASTRA
-      : isStandardHelium
-        ? pickDs('medium')
+      : (isApexTier || isCriticalTier)
+        ? pickDs('max')
         : pickDs('high');
     const advisor = (isApexTier || isCriticalTier) && hasAstra(resolved.registry, ASTRA_MAX)
       ? ASTRA_MAX
