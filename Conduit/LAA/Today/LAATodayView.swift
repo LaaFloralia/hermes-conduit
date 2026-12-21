@@ -127,7 +127,7 @@ struct LAATodayView: View {
     private let initialEventID: String?
     private let initialCalendarID: String?
     private let onSectionChange: ((LAATodaySection) -> Void)?
-    @State private var deepLinkError: String?
+    @State private var deepLinkErrorSource: Error?
     private let automaticallyRefresh: Bool
     let openBrain: () -> Void
     let onRequestSettings: () -> Void
@@ -459,8 +459,8 @@ struct LAATodayView: View {
 
     private var phoneScheduleContent: some View {
         VStack(alignment: .leading, spacing: LAASpace.s8) {
-            if let deepLinkError {
-                Text(verbatim: deepLinkError)
+            if let deepLinkErrorSource {
+                Text(verbatim: LAATodayCalendar.message(for: deepLinkErrorSource, language: appLanguage.selection))
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.attention)
                     .padding(.horizontal, LAASpacing.horizontal)
@@ -468,11 +468,14 @@ struct LAATodayView: View {
             if calendar.isLoading && !calendar.loaded {
                 LAALoadingDots()
             }
-            if let message = calendar.errorMessage {
+            if let message = calendar.displayErrorMessage(language: appLanguage.selection) {
                 VStack(alignment: .leading, spacing: LAASpace.s8) {
                     LAAInlineFailure(reason: message) { Task { await refresh(forceCalendars: true, forceEvents: true) } }
                         .accessibilityIdentifier("laa.today.error")
                     if bridge.status != .paired {
+                        Text(verbatim: LAATodayCalendarCopy.unpairedPromptDetail(language: appLanguage.selection))
+                            .laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.secondaryText)
                         Button { showPairing = true } label: { Text(verbatim: LAACopy.pairingTitle) }
                             .laaButton(.secondary)
                     }
@@ -565,7 +568,7 @@ struct LAATodayView: View {
             openBrain: openBrain,
             linkedEvent: desktopSelection.linkedEvent,
             resolvingEventLink: desktopSelection.isResolving,
-            deepLinkError: deepLinkError
+            deepLinkError: deepLinkErrorSource.map { LAATodayCalendar.message(for: $0, language: appLanguage.selection) }
         )
         .onChange(of: section == .schedule && !showNewEvent) { _, browsing in
             if !browsing, desktopSelection.isResolving { desktopSelection.selectedID = nil }
@@ -609,7 +612,7 @@ struct LAATodayView: View {
                 guard !Task.isCancelled, generation == linkRequest.generation, revision == bridge.revision,
                       phoneSelection.finishLink(resolved) else { return }
             }
-            deepLinkError = nil
+            deepLinkErrorSource = nil
         } catch {
             if !laaDesktop {
                 guard !Task.isCancelled, generation == linkRequest.generation, revision == bridge.revision,
@@ -621,7 +624,7 @@ struct LAATodayView: View {
                 let live = calendar.events.first { $0.id == desktopSelection.selectedID }
                 guard desktopSelection.finishLink(live) else { return }
             }
-            deepLinkError = LAATodayCalendar.message(for: error)
+            deepLinkErrorSource = error
         }
     }
 

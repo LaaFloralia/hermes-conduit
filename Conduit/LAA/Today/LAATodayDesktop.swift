@@ -305,7 +305,7 @@ struct LAATodayDesktopView: View {
                             Text(verbatim: deepLinkError)
                                 .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
                         }
-                        if let message = calendar.errorMessage {
+                        if let message = calendar.displayErrorMessage(language: appLanguage.selection) {
                             LAAInlineFailure(reason: message) { Task { await calendar.refresh(bridge: bridge, forceCalendars: true, forceEvents: true) } }
                                 .accessibilityIdentifier("laa.today.error")
                         }
@@ -379,7 +379,7 @@ struct LAATodayDesktopView: View {
                         })
                         .id(eventID)
                     } else {
-                        LAAMacEmptyDetail(symbol: "calendar", title: LAACopy.macNoEventTitle)
+                        LAAMacEmptyDetail(symbol: "calendar", title: LAATodayCalendarCopy.noEventSelected(language: appLanguage.selection))
                             .background(LAAColor.background)
                     }
                 }
@@ -435,14 +435,16 @@ struct LAATodayDesktopView: View {
                     }
 
                     LAAGlassButtonGroup {
-                        LAAChromeIconButton(icon: .back, label: "Previous", identifier: "laa.today.calendar.previous",
+                        LAAChromeIconButton(icon: .back, label: AppLocalization.string("Previous", language: appLanguage.selection),
+                                            identifier: "laa.today.calendar.previous",
                                             tint: LAAColor.secondaryText, onGlass: true) {
                             LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
                                 moveDay(-1)
                             }
                         }
                         LAAGlassGroupDivider()
-                        LAAChromeIconButton(systemName: "chevron.right", label: "Next", identifier: "laa.today.calendar.next",
+                        LAAChromeIconButton(systemName: "chevron.right", label: AppLocalization.string("Next", language: appLanguage.selection),
+                                            identifier: "laa.today.calendar.next",
                                             tint: LAAColor.secondaryText, onGlass: true) {
                             LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
                                 moveDay(1)
@@ -582,7 +584,7 @@ struct LAATodayDesktopView: View {
                 Text(verbatim: deepLinkError)
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
             }
-            if let message = calendar.errorMessage {
+            if let message = calendar.displayErrorMessage(language: appLanguage.selection) {
                 LAAInlineFailure(reason: message) { Task { await calendar.refresh(bridge: bridge, forceCalendars: true, forceEvents: true) } }
                     .accessibilityIdentifier("laa.today.error")
             }
@@ -604,7 +606,7 @@ struct LAATodayDesktopView: View {
             Text(verbatim: LAACopy.macOffline)
                 .laaTextStyle(.heading)
                 .foregroundStyle(LAAColor.text)
-            Text(verbatim: "設定からMacに接続してください")
+            Text(verbatim: LAATodayCalendarCopy.unpairedPromptDetail(language: appLanguage.selection))
                 .laaTextStyle(.secondary)
                 .foregroundStyle(LAAColor.secondaryText)
             Button(action: onConnect) { Text(verbatim: LAACopy.WorkTab.connect) }
@@ -622,7 +624,7 @@ struct LAATodayDesktopView: View {
                  ? LAATodayMonthAccessibility.todayDayLabel(day, language: appLanguage.selection)
                  : LAATodayMonthAccessibility.dayDateLabel(day, language: appLanguage.selection))
             if events.isEmpty {
-                LAAEmptyState(message: LAACopy.Today.noEvents)
+                LAAEmptyState(message: LAATodayCalendarCopy.noEvents(language: appLanguage.selection))
             } else {
                 LAAListSurface {
                     ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
@@ -692,7 +694,7 @@ struct LAATodayDesktopView: View {
                 .padding(.vertical, LAASpace.s16)
                 .background(LAAColor.background)
             case .list:
-                if let message = calendar.errorMessage {
+                if let message = calendar.displayErrorMessage(language: appLanguage.selection) {
                     VStack(spacing: LAASpace.s12) {
                         Image(systemName: "calendar.badge.exclamationmark")
                             .font(.system(size: LAACanvas.mac.number, weight: .light)).foregroundStyle(LAAColor.secondaryText)
@@ -703,7 +705,7 @@ struct LAATodayDesktopView: View {
                     .padding(LAASpace.s32).frame(maxWidth: 560)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    LAAMacEmptyDetail(symbol: "calendar", title: LAACopy.macNoEventTitle)
+                    LAAMacEmptyDetail(symbol: "calendar", title: LAATodayCalendarCopy.noEventSelected(language: appLanguage.selection))
                 }
             }
         }

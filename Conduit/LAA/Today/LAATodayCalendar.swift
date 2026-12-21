@@ -97,10 +97,76 @@ struct LAACalendarResponse: Codable {
     var skippedCount: Int? = nil
 }
 
+enum LAATodayCalendarCopy {
+    private static func isJapanese(_ language: AppLanguage) -> Bool {
+        LAATodayMonthAccessibility.effectiveLocale(for: language).language.languageCode?.identifier == "ja"
+    }
+
+    static func connectMessage(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "Macと未接続です" : "Disconnected"
+    }
+
+    static func unpairedPromptDetail(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "設定からMacに接続してください" : "Connect to your Mac from Settings."
+    }
+
+    static func noEvents(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "予定はありません" : "No Events"
+    }
+
+    static func noEventSelected(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "予定を選んでください。" : "Select an event."
+    }
+
+    static func errorMessage(for error: Error, language: AppLanguage = AppLanguage.current) -> String {
+        let ja = isJapanese(language)
+        if let error = error as? LAABridgeHTTPError {
+            switch error.code {
+            case "calendar_not_configured":
+                return ja ? "Googleカレンダーは未連携です" : "Google Calendar is not connected."
+            case "calendar_auth_required":
+                return ja ? "Googleカレンダーの再認証が必要です" : "Google Calendar needs to be re-authenticated."
+            case "calendar_access_denied":
+                return ja ? "カレンダーの読み取り権限がありません" : "No permission to read this calendar."
+            case "calendar_unavailable":
+                return ja ? "Googleカレンダーに接続できません" : "Can't connect to Google Calendar."
+            case "calendar_not_found":
+                return ja ? "予定が見つかりません" : "Event not found."
+            case "calendar_conflict":
+                return ja ? "予定が別の場所で変更されました" : "This event was changed elsewhere."
+            case "calendar_too_many_events":
+                return ja ? "予定が多すぎます。表示するカレンダーを減らしてください。" : "Too many events. Reduce the number of visible calendars."
+            case "calendar_invalid_response":
+                return ja ? "カレンダーの応答を読み取れません" : "Couldn't read the calendar response."
+            default:
+                if error.status == 401 {
+                    return ja ? "Macへの再接続が必要です" : "Please reconnect to your Mac."
+                }
+                if error.status == 403 {
+                    return ja ? "この端末にはカレンダーの権限がありません" : "This device doesn't have permission for Calendar."
+                }
+                if error.status == 404 {
+                    return ja ? "Macのカレンダー連携の更新が必要です" : "Update the calendar integration on your Mac."
+                }
+            }
+        }
+        if let error = error as? LAABridgeError, error == .unauthorized || error == .revoked {
+            return ja ? "Macへの再接続が必要です" : "Please reconnect to your Mac."
+        }
+        return ja ? "予定を読み取れませんでした。再試行してください。" : "Couldn't load events. Please try again."
+    }
+}
+
 @MainActor final class LAATodayCalendar: ObservableObject {
+    private enum ErrorState {
+        case unpaired
+        case failure(Error)
+    }
+
     @Published private(set) var events: [LAACalendarEvent] = []
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
+    @Published private var lastErrorState: ErrorState?
     @Published private(set) var loaded = false
     @Published private(set) var skippedCount = 0
     @Published private(set) var calendars: [LAAGoogleCalendar] = []
@@ -127,8 +193,6 @@ struct LAACalendarResponse: Codable {
     private var eventsFetchedRevision: Int?
     private var generation = 0
     private var currentDay = Calendar.current.startOfDay(for: Date())
-    // LAA personal copy is rendered with Text(verbatim:).
-    private static let connectMessage = "Disconnected"
 
     private nonisolated static func formatQueryISO(_ date: Date) -> String {
         queryISOLock.lock()
@@ -291,7 +355,7 @@ struct LAACalendarResponse: Codable {
            ) {
             return
         }
-        isLoading = true; errorMessage = nil
+        isLoading = true; errorMessage = nil; lastErrorState = nil
         generation += 1; let current = generation
         defer { if current == generation { isLoading = false } }
         do {
@@ -347,6 +411,7 @@ struct LAACalendarResponse: Codable {
             }
         } catch {
             guard current == generation, !Task.isCancelled else { return }
+            lastErrorState = .failure(error)
             errorMessage = Self.message(for: error)
         }
     }
@@ -366,12 +431,14 @@ struct LAACalendarResponse: Codable {
         generation += 1
         let current = generation
         errorMessage = nil
+        lastErrorState = nil
         guard isPaired else {
             events = []; skippedCount = 0; loaded = false
             LAACalendarSnapshot.save(nil)
             WidgetCenter.shared.reloadTimelines(ofKind: "LAANextEvent")
             isLoading = false
-            errorMessage = Self.connectMessage
+            lastErrorState = .unpaired
+            errorMessage = LAATodayCalendarCopy.connectMessage()
             return
         }
         isLoading = true
@@ -385,31 +452,24 @@ struct LAACalendarResponse: Codable {
             WidgetCenter.shared.reloadTimelines(ofKind: "LAANextEvent")
         } catch {
             guard current == generation, !Task.isCancelled else { return }
+            lastErrorState = .failure(error)
             errorMessage = Self.message(for: error)
         }
     }
 
-    static func message(for error: Error) -> String {
-        if let error = error as? LAABridgeHTTPError {
-            switch error.code {
-            case "calendar_not_configured": return "Googleカレンダーは未連携です"
-            case "calendar_auth_required": return "Googleカレンダーの再認証が必要です"
-            case "calendar_access_denied": return "カレンダーの読み取り権限がありません"
-            case "calendar_unavailable": return "Googleカレンダーに接続できません"
-            case "calendar_not_found": return "予定が見つかりません"
-            case "calendar_conflict": return "予定が別の場所で変更されました"
-            case "calendar_too_many_events": return "予定が多すぎます。表示するカレンダーを減らしてください。"
-            case "calendar_invalid_response": return "カレンダーの応答を読み取れません"
-            default:
-                if error.status == 401 { return "Macへの再接続が必要です" }
-                if error.status == 403 { return "この端末にはカレンダーの権限がありません" }
-                if error.status == 404 { return "Macのカレンダー連携の更新が必要です" }
-            }
+    func displayErrorMessage(language: AppLanguage = AppLanguage.current) -> String? {
+        switch lastErrorState {
+        case .unpaired:
+            return LAATodayCalendarCopy.connectMessage(language: language)
+        case .failure(let error):
+            return Self.message(for: error, language: language)
+        case nil:
+            return errorMessage
         }
-        if let error = error as? LAABridgeError, error == .unauthorized || error == .revoked {
-            return "Macへの再接続が必要です"
-        }
-        return "予定を読み取れませんでした。再試行してください。"
+    }
+
+    static func message(for error: Error, language: AppLanguage = AppLanguage.current) -> String {
+        LAATodayCalendarCopy.errorMessage(for: error, language: language)
     }
 
     #if DEBUG

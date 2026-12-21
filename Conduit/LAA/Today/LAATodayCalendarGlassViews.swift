@@ -1329,6 +1329,7 @@ struct LAATodayDayTimelineView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabActive) private var tabActive
+    @ObservedObject private var appLanguage = AppLanguageStore.shared
     @ScaledMetric(relativeTo: .footnote) private var scaledMinBlockHeight: CGFloat = 44
     @State private var measuredWidth: CGFloat = 0
     @State private var focusCollapseProgress: CGFloat = 0
@@ -1396,7 +1397,7 @@ struct LAATodayDayTimelineView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         if plan.allDay.isEmpty && plan.timed.isEmpty {
                             HStack(spacing: LAASpace.s8) {
-                                Text(verbatim: LAACopy.Today.noEvents)
+                                Text(verbatim: LAATodayCalendarCopy.noEvents(language: appLanguage.selection))
                                     .laaTextStyle(.secondary)
                                     .foregroundStyle(LAAColor.secondaryText)
                                 Spacer(minLength: 0)
@@ -2456,7 +2457,7 @@ struct LAATodayAgendaDaySection: View {
                 : LAATodayMonthAccessibility.dayDateLabel(date, language: appLanguage.selection)
             LAASectionHeader(label)
             if events.isEmpty {
-                LAAEmptyState(message: LAACopy.Today.noEvents)
+                LAAEmptyState(message: LAATodayCalendarCopy.noEvents(language: appLanguage.selection))
             } else {
                 LAAListSurface {
                     ForEach(events) { event in

@@ -78,7 +78,7 @@ struct LAACalendarDetail: View {
     @State private var editing = false
     @State private var confirmDelete = false
     @State private var busy = false
-    @State private var message: String?
+    @State private var messageError: Error?
     @State private var series: LAACalendarEvent?
     private var hasModal: Bool { editing || confirmDelete || series != nil }
     private var writable: Bool { calendars.first(where: { $0.id == event.calendarId })?.writable == true && event.etag != nil && event.googleID != nil }
@@ -112,7 +112,10 @@ struct LAACalendarDetail: View {
                     Button { editing = true } label: { Text(verbatim: "Edit").foregroundStyle(LAAColor.link) }.disabled(busy)
                     Button(role: .destructive) { confirmDelete = true } label: { Text(verbatim: "Delete").foregroundStyle(LAAColor.end) }.disabled(busy)
                 }
-                    if let message { Text(verbatim: message).foregroundStyle(LAAColor.attention) }
+                    if let messageError {
+                        Text(verbatim: LAATodayCalendar.message(for: messageError, language: appLanguage.selection))
+                            .foregroundStyle(LAAColor.attention)
+                    }
                 }
                 .listRowBackground(LAAColor.surface)
                 .listRowSeparatorTint(LAAColor.separator)
@@ -166,7 +169,7 @@ struct LAACalendarDetail: View {
             let path = try LAACalendarRequest.eventPath(id: id, calendarID: calendarId)
             let response: LAABridgeResponse<LAACalendarResponse.Event> = try await bridge.request(method: "GET", path: path)
             series = try response.data.value()
-        } catch { message = LAATodayCalendar.message(for: error) }
+        } catch { messageError = error }
     }
     private func remove() async {
         guard let id = event.googleID, let calendarId = event.calendarId, let etag = event.etag else { return }
@@ -177,7 +180,7 @@ struct LAACalendarDetail: View {
             let _: LAABridgeResponse<Result> = try await bridge.request(method: "DELETE", path: try LAACalendarRequest.eventPath(id: id), jsonBody: body, idempotencyKey: LAABridgeIdempotencyKey())
             changed()
             if let onClose { onClose() } else { dismiss() }
-        } catch { message = LAATodayCalendar.message(for: error) }
+        } catch { messageError = error }
     }
 }
 #endif
