@@ -238,11 +238,23 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
         XCTAssertEqual(small.height, LAAWorkingLayout(count: 0).hitExtent(), accuracy: 0.5)
         let names = ["子｜Hortensia｜Session下部の表示を直して撮影まで済ませる長い名前", "Check the build", "Write the notes"]
         let three = names.enumerated().map { child(String($0.offset), .running, title: $0.element) }
-        for (typeSize, width) in [(DynamicTypeSize.large, CGFloat(440)), (.accessibility5, 375)] {
+        for (typeSize, width) in [(DynamicTypeSize.large, CGFloat(440)), (.large, 408), (.large, 375), (.large, 343),
+                                  (.accessibility5, 440), (.accessibility5, 375)] {
             let size = try fittedSize(LAAWorkingStatus(word: "Thinking", startedAt: start, children: three), width: width,
                                       typeSize: typeSize)
-            XCTAssertLessThanOrEqual(size.width, width, "\(typeSize)")
+            XCTAssertLessThanOrEqual(size.width, width, "\(typeSize) width=\(width) statusSummary=nil")
             XCTAssertGreaterThan(size.width, small.width)
+            XCTAssertEqual(size.height, LAAWorkingLayout(count: 3).hitExtent(typeSize: typeSize), accuracy: 0.5, "\(typeSize)")
+        }
+        let mixed = [
+            child("0", .running, title: names[0]),
+            child("1", .done, title: names[1]),
+            child("2", .done, title: names[2]),
+        ]
+        for (typeSize, width) in [(DynamicTypeSize.large, CGFloat(440)), (.large, 375), (.accessibility5, 375)] {
+            let size = try fittedSize(LAAWorkingStatus(word: "Thinking", startedAt: start, children: mixed), width: width,
+                                      typeSize: typeSize)
+            XCTAssertLessThanOrEqual(size.width, width, "\(typeSize) width=\(width) statusSummary!=nil")
             XCTAssertEqual(size.height, LAAWorkingLayout(count: 3).hitExtent(typeSize: typeSize), accuracy: 0.5, "\(typeSize)")
         }
     }
