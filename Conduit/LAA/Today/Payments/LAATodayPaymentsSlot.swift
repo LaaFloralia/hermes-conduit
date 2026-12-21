@@ -251,7 +251,11 @@ import SwiftUI
                 latestLoadID: loadsStarted,
                 isCancelled: Task.isCancelled
             ) else { return }
-            errorMessage = (error as? LAABridgeError)?.japaneseText ?? "定期支払いを読み込めませんでした。"
+            errorMessage = LAATodayPaymentsCopy.errorMessage(
+                error,
+                fallback: LAATodayPaymentsCopy.loadFailed(language: AppLanguage.current),
+                language: AppLanguage.current
+            )
         }
     }
 
@@ -278,7 +282,11 @@ import SwiftUI
             }
             return true
         } catch {
-            errorMessage = (error as? LAABridgeError)?.japaneseText ?? "定期支払いを保存できませんでした。"
+            errorMessage = LAATodayPaymentsCopy.errorMessage(
+                error,
+                fallback: LAATodayPaymentsCopy.saveFailed(language: AppLanguage.current),
+                language: AppLanguage.current
+            )
             return false
         }
     }
@@ -306,7 +314,11 @@ import SwiftUI
             saveLocal()
             return true
         } catch {
-            errorMessage = (error as? LAABridgeError)?.japaneseText ?? "定期支払いを更新できませんでした。"
+            errorMessage = LAATodayPaymentsCopy.errorMessage(
+                error,
+                fallback: LAATodayPaymentsCopy.updateFailed(language: AppLanguage.current),
+                language: AppLanguage.current
+            )
             return false
         }
     }
@@ -336,7 +348,11 @@ import SwiftUI
                 paidOverrides.removeValue(forKey: overrideKey)
             }
             invalidateProjectionCache()
-            errorMessage = (error as? LAABridgeError)?.japaneseText ?? "支払い状態を更新できませんでした。"
+            errorMessage = LAATodayPaymentsCopy.errorMessage(
+                error,
+                fallback: LAATodayPaymentsCopy.statusUpdateFailed(language: AppLanguage.current),
+                language: AppLanguage.current
+            )
         }
     }
 
@@ -357,7 +373,11 @@ import SwiftUI
             saveLocal()
             return true
         } catch {
-            errorMessage = (error as? LAABridgeError)?.japaneseText ?? "削除できませんでした。"
+            errorMessage = LAATodayPaymentsCopy.errorMessage(
+                error,
+                fallback: LAATodayPaymentsCopy.deleteFailed(language: AppLanguage.current),
+                language: AppLanguage.current
+            )
             return false
         }
     }
@@ -390,6 +410,126 @@ import SwiftUI
 }
 
 // MARK: - Today › 支払い Main View
+
+enum LAATodayPaymentsCopy {
+    private static func isJapanese(_ language: AppLanguage) -> Bool {
+        LAATodayMonthAccessibility.effectiveLocale(for: language).language.languageCode?.identifier == "ja"
+    }
+
+    static func pairingBanner(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language)
+            ? "Macへ接続すると会社台帳と個人の定期支払いを同期します。"
+            : "Connect to Mac to sync company ledger and personal recurring payments."
+    }
+
+    static func noPaymentsForDay(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "この日の定期支払いはありません。" : "No recurring payments on this day."
+    }
+
+    static func noPaymentsForMonth(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language)
+            ? "この月に予定された定期支払いはありません。"
+            : "No recurring payments scheduled this month."
+    }
+
+    static func desktopEmptyDetail(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language)
+            ? "左のカレンダーまたは一覧から定期支払いを選ぶと詳細を表示します。"
+            : "Select a recurring payment from the calendar or list to view details."
+    }
+
+    static func deleteConfirmTitle(name: String, language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "「\(name)」を削除しますか？" : "Delete “\(name)”?"
+    }
+
+    static func serviceNamePlaceholder(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language)
+            ? "サービス名（例：YouTube Premium）"
+            : "Service name (e.g., YouTube Premium)"
+    }
+
+    static func planPlaceholder(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "プラン（任意）" : "Plan (optional)"
+    }
+
+    static func ledgerReadOnlyFooter(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language)
+            ? "会社台帳（Alstroemeria）の契約です。引き落とし日・金額メモのみアプリ側で上書き記録できます。"
+            : "This contract is managed in the company ledger (Alstroemeria). Only the billing day, amount, and note can be overridden here."
+    }
+
+    static func billingDayPickerLabel(_ day: Int, language: AppLanguage = AppLanguage.current) -> String {
+        let locale = LAATodayMonthAccessibility.effectiveLocale(for: language)
+        if locale.language.languageCode?.identifier == "ja" {
+            return "\(day)日"
+        }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .ordinal
+        formatter.locale = locale
+        return formatter.string(from: NSNumber(value: day)) ?? "Day \(day)"
+    }
+
+    static func notePlaceholder(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "メモ（任意）" : "Note (optional)"
+    }
+
+    static func loadFailed(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "定期支払いを読み込めませんでした。" : "Couldn't load recurring payments."
+    }
+
+    static func saveFailed(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "定期支払いを保存できませんでした。" : "Couldn't save the recurring payment."
+    }
+
+    static func updateFailed(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "定期支払いを更新できませんでした。" : "Couldn't update the recurring payment."
+    }
+
+    static func statusUpdateFailed(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "支払い状態を更新できませんでした。" : "Couldn't update the payment status."
+    }
+
+    static func deleteFailed(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "削除できませんでした。" : "Couldn't delete it."
+    }
+
+    static func errorMessage(
+        _ error: Error,
+        fallback: String,
+        language: AppLanguage = AppLanguage.current
+    ) -> String {
+        if isJapanese(language) {
+            return (error as? LAABridgeError)?.japaneseText ?? fallback
+        }
+        if let bridgeError = error as? LAABridgeError {
+            return englishBridgeErrorText(bridgeError)
+        }
+        return fallback
+    }
+
+    private static func englishBridgeErrorText(_ error: LAABridgeError) -> String {
+        switch error {
+        case .invalidAddress: return "Enter the Tailscale HTTPS address."
+        case .networkUnreachable: return "Can't reach your Mac. Check Tailscale and the Mac connection."
+        case .timeout: return "Your Mac timed out. Try again in a moment."
+        case .tlsFailed: return "Couldn't verify a secure connection. Check the address and certificate."
+        case .invalidResponse: return "Your Mac's response format doesn't match. Update the Mac app and try again."
+        #if DEBUG
+        case .laneMismatch: return "Couldn't verify the test lane address."
+        #endif
+        case .keychain: return "Couldn't save or read the connection on this device."
+        case .revoked: return "This device's connection has expired. Connect again with a new code."
+        case .unauthorized: return "Couldn't authenticate. Check the code's expiry and entry."
+        case .forbidden: return "This device doesn't have the required permission."
+        case .conflict: return "The operation conflicted. Check the current state."
+        case .expired: return "The fetch position expired. Load again."
+        case .rateLimited: return "Too many attempts. Try again later."
+        case .unavailable: return "The Mac service is unavailable."
+        case .other(503, "paseo_unavailable"): return "Can't connect to Mac Work."
+        case .other: return "Your Mac didn't accept the request. Check the connection and try again."
+        }
+    }
+}
 
 enum LAATodayPaymentsAccessibility {
     static func countLabel(_ count: Int, language: AppLanguage = AppLanguage.current) -> String {
@@ -712,7 +852,7 @@ struct LAATodayPaymentsView: View {
 
     private var pairingBanner: some View {
         HStack(spacing: LAASpace.s12) {
-            Text(verbatim: "Macへ接続すると会社台帳と個人の定期支払いを同期します。")
+            Text(verbatim: LAATodayPaymentsCopy.pairingBanner(language: appLanguage.selection))
                 .laaTextStyle(.secondary)
                 .foregroundStyle(LAAColor.secondaryText)
             Spacer(minLength: LAASpace.s8)
@@ -1064,7 +1204,7 @@ struct LAATodayPaymentsView: View {
 
                 if dayItems.isEmpty {
                     HStack {
-                        Text(verbatim: "この日の定期支払いはありません。")
+                        Text(verbatim: LAATodayPaymentsCopy.noPaymentsForDay(language: appLanguage.selection))
                             .laaTextStyle(.secondary)
                             .foregroundStyle(LAAColor.secondaryText)
                         Spacer(minLength: LAASpace.s8)
@@ -1189,7 +1329,7 @@ struct LAATodayPaymentsView: View {
                     if store.isLoading {
                         LAALoadingDots()
                     } else {
-                        Text(verbatim: "この月に予定された定期支払いはありません。")
+                        Text(verbatim: LAATodayPaymentsCopy.noPaymentsForMonth(language: appLanguage.selection))
                             .laaTextStyle(.secondary)
                             .foregroundStyle(LAAColor.secondaryText)
                         Button {
@@ -1344,7 +1484,7 @@ struct LAATodayPaymentsView: View {
             LAAMacEmptyDetail(
                 symbol: "creditcard",
                 title: LAACopy.Today.sectionPayments,
-                message: "左のカレンダーまたは一覧から定期支払いを選ぶと詳細を表示します。"
+                message: LAATodayPaymentsCopy.desktopEmptyDetail(language: appLanguage.selection)
             )
             .background(LAAColor.background)
         }
@@ -1504,7 +1644,7 @@ private struct LAATodayPaymentDetailContent: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("laa.today.payments.detail.delete")
-                .confirmationDialog(Text(verbatim: "「\(item.name)」を削除しますか？"), isPresented: $confirmDelete, titleVisibility: .visible) {
+                .confirmationDialog(Text(verbatim: LAATodayPaymentsCopy.deleteConfirmTitle(name: item.name, language: appLanguage.selection)), isPresented: $confirmDelete, titleVisibility: .visible) {
                     Button(String(LAACopy.Today.delete), role: .destructive) { onDelete?() }
                     Button(String(LAACopy.cancel), role: .cancel) {}
                 }
@@ -1590,9 +1730,9 @@ private struct LAATodayPaymentEditorSheet: View {
             Form {
                 if !isLedger {
                     Section(header: Text(verbatim: LAACopy.Today.service)) {
-                        TextField(String("サービス名（例：YouTube Premium）"), text: $name)
+                        TextField(String(LAATodayPaymentsCopy.serviceNamePlaceholder(language: appLanguage.selection)), text: $name)
                             .accessibilityIdentifier("laa.today.payments.editor.name")
-                        TextField(String("プラン（任意）"), text: $plan)
+                        TextField(String(LAATodayPaymentsCopy.planPlaceholder(language: appLanguage.selection)), text: $plan)
                         Picker(String(LAACopy.Today.category), selection: $category) {
                             ForEach(LAAPaymentCategory.allCases) { item in
                                 Text(verbatim: item.title).tag(item)
@@ -1600,7 +1740,7 @@ private struct LAATodayPaymentEditorSheet: View {
                         }
                     }
                 } else {
-                    Section(footer: Text(verbatim: "会社台帳（Alstroemeria）の契約です。引き落とし日・金額メモのみアプリ側で上書き記録できます。")) {
+                    Section(footer: Text(verbatim: LAATodayPaymentsCopy.ledgerReadOnlyFooter(language: appLanguage.selection))) {
                         Text(verbatim: name).laaTextStyle(.body).fontWeight(.semibold)
                     }
                 }
@@ -1629,7 +1769,7 @@ private struct LAATodayPaymentEditorSheet: View {
                     if hasBillingDay {
                         Picker(String(LAACopy.Today.billingDay), selection: $billingDay) {
                             ForEach(1...31, id: \.self) { day in
-                                Text(verbatim: "\(day)日").tag(day)
+                                Text(verbatim: LAATodayPaymentsCopy.billingDayPickerLabel(day, language: appLanguage.selection)).tag(day)
                             }
                         }
                     }
@@ -1672,7 +1812,7 @@ private struct LAATodayPaymentEditorSheet: View {
                 }
 
                 Section(header: Text(verbatim: LAACopy.Today.note)) {
-                    TextField(String("メモ（任意）"), text: $note)
+                    TextField(String(LAATodayPaymentsCopy.notePlaceholder(language: appLanguage.selection)), text: $note)
                 }
             }
             .scrollIndicators(.hidden)

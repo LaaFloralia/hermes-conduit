@@ -76,6 +76,10 @@ enum LAATodayGoalsTimelineLayout {
         var monthDayLabel: String {
             LAATodayGoalsTimelineLayout.formatMonthDay(month: month, day: day)
         }
+
+        func monthDayLabel(locale: Locale?) -> String {
+            LAATodayGoalsTimelineLayout.formatMonthDay(month: month, day: day, locale: locale)
+        }
     }
 
     struct Metrics: Equatable, Sendable {
@@ -369,12 +373,31 @@ enum LAATodayGoalsTimelineLayout {
         "\(pad4(year))-\(pad2(month))-\(pad2(day))"
     }
 
-    static func formatMonthDay(month: Int, day: Int) -> String {
-        "\(pad2(month))/\(pad2(day))"
+    static func formatMonthDay(month: Int, day: Int, locale: Locale? = nil) -> String {
+        guard let locale else { return "\(pad2(month))/\(pad2(day))" }
+        if locale.language.languageCode?.identifier == "ja" {
+            return "\(month)月\(day)日"
+        }
+        let utc = TimeZone(secondsFromGMT: 0) ?? TimeZone.current
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = utc
+        formatter.setLocalizedDateFormatFromTemplate("MMMd")
+        var comps = DateComponents()
+        comps.calendar = Calendar(identifier: .gregorian)
+        comps.timeZone = utc
+        comps.year = 2024
+        comps.month = month
+        comps.day = day
+        if let date = comps.date {
+            return formatter.string(from: date)
+        }
+        return "\(pad2(month))/\(pad2(day))"
     }
 
-    static func formatMonthDay(_ iso: String?) -> String? {
-        parseISODate(iso)?.monthDayLabel
+    static func formatMonthDay(_ iso: String?, locale: Locale? = nil) -> String? {
+        parseISODate(iso)?.monthDayLabel(locale: locale)
     }
 
     private static func floorDiv(_ a: Int, _ b: Int) -> Int {
@@ -415,7 +438,8 @@ enum LAATodayGoalsTimelineLayout {
     static func layout(
         today: String,
         goals: [LAATodayGoalsTimelineGoalInput],
-        metrics: Metrics = .phone
+        metrics: Metrics = .phone,
+        locale: Locale? = nil
     ) -> Result {
         let todayDate = parseISODate(today) ?? CivilDate(
             year: 2026,
@@ -492,7 +516,8 @@ enum LAATodayGoalsTimelineLayout {
                     isOverdue: true,
                     y: cursorY,
                     showsTopRule: index > 0,
-                    metrics: metrics
+                    metrics: metrics,
+                    locale: locale
                 )
                 overdueRows.append(row)
                 axisRows.append(.goal(row))
@@ -502,7 +527,7 @@ enum LAATodayGoalsTimelineLayout {
 
         // 2. Now marker row
         axisRows.append(.nowMarker(
-            dateLabel: todayDate.monthDayLabel,
+            dateLabel: todayDate.monthDayLabel(locale: locale),
             dayNumber: todayDate.dayNumber,
             y: cursorY,
             height: metrics.nowRowHeight
@@ -514,12 +539,12 @@ enum LAATodayGoalsTimelineLayout {
 
         let shortTicks = [1, 2, 3].map { offset -> RawTick in
             let tickDate = monthStart(year: todayDate.year, month: todayDate.month + offset)
-            let label = tickLabel(for: tickDate, lastLabeledYear: &lastLabeledYear)
+            let label = tickLabel(for: tickDate, lastLabeledYear: &lastLabeledYear, locale: locale)
             return RawTick(startDay: tickDate.dayNumber, endDay: tickDate.dayNumber, label: label)
         }
         let midTicks = [6, 9, 12].map { offset -> RawTick in
             let tickDate = monthStart(year: todayDate.year, month: todayDate.month + offset)
-            let label = tickLabel(for: tickDate, lastLabeledYear: &lastLabeledYear)
+            let label = tickLabel(for: tickDate, lastLabeledYear: &lastLabeledYear, locale: locale)
             return RawTick(startDay: tickDate.dayNumber, endDay: tickDate.dayNumber, label: label)
         }
         let firstLongYear = midCutDate.year + 1
@@ -535,7 +560,8 @@ enum LAATodayGoalsTimelineLayout {
             cursorY: &cursorY,
             axisRows: &axisRows,
             allTicks: &allTicks,
-            metrics: metrics
+            metrics: metrics,
+            locale: locale
         )
         bands.append(shortSection)
         bandRanges.append(BandRange(
@@ -553,7 +579,8 @@ enum LAATodayGoalsTimelineLayout {
             cursorY: &cursorY,
             axisRows: &axisRows,
             allTicks: &allTicks,
-            metrics: metrics
+            metrics: metrics,
+            locale: locale
         )
         bands.append(midSection)
         bandRanges.append(BandRange(
@@ -570,7 +597,8 @@ enum LAATodayGoalsTimelineLayout {
             cursorY: &cursorY,
             axisRows: &axisRows,
             allTicks: &allTicks,
-            metrics: metrics
+            metrics: metrics,
+            locale: locale
         )
         bands.append(longSection)
         bandRanges.append(BandRange(
@@ -590,7 +618,8 @@ enum LAATodayGoalsTimelineLayout {
                 isOverdue: false,
                 y: 0,
                 showsTopRule: false,
-                metrics: metrics
+                metrics: metrics,
+                locale: locale
             )
         }
 
@@ -604,13 +633,14 @@ enum LAATodayGoalsTimelineLayout {
                 isOverdue: false,
                 y: 0,
                 showsTopRule: false,
-                metrics: metrics
+                metrics: metrics,
+                locale: locale
             )
         }
 
         return Result(
             todayISO: todayDate.isoString,
-            todayLabel: todayDate.monthDayLabel,
+            todayLabel: todayDate.monthDayLabel(locale: locale),
             todayDay: todayDate.dayNumber,
             overdue: overdueRows,
             anytime: anytimeRows,
@@ -625,10 +655,23 @@ enum LAATodayGoalsTimelineLayout {
 
     // MARK: - Band & Tick Helpers
 
-    private static func tickLabel(for date: CivilDate, lastLabeledYear: inout Int) -> String {
+    private static func tickLabel(for date: CivilDate, lastLabeledYear: inout Int, locale: Locale?) -> String {
+        let isJapanese = locale?.language.languageCode?.identifier == "ja"
         if date.year > lastLabeledYear {
             lastLabeledYear = date.year
-            return "\(date.year)"
+            return isJapanese ? "\(date.year)年" : "\(date.year)"
+        }
+        if let locale {
+            if isJapanese {
+                return "\(date.month)月"
+            }
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.calendar = Calendar(identifier: .gregorian)
+            let symbols = formatter.shortStandaloneMonthSymbols ?? []
+            if date.month >= 1, date.month <= symbols.count {
+                return symbols[date.month - 1]
+            }
         }
         return monthAbbreviations[date.month - 1]
     }
@@ -641,7 +684,8 @@ enum LAATodayGoalsTimelineLayout {
         cursorY: inout Double,
         axisRows: inout [AxisRow],
         allTicks: inout [TickRow],
-        metrics: Metrics
+        metrics: Metrics,
+        locale: Locale?
     ) -> BandSection {
         let minY = cursorY
         axisRows.append(.bandHeader(band: band, y: cursorY, height: metrics.bandHeaderHeight))
@@ -689,7 +733,8 @@ enum LAATodayGoalsTimelineLayout {
                 isOverdue: false,
                 y: cursorY,
                 showsTopRule: previousWasGoal,
-                metrics: metrics
+                metrics: metrics,
+                locale: locale
             )
             cursorY += row.height
             let item = AxisRow.goal(row)
@@ -722,7 +767,8 @@ enum LAATodayGoalsTimelineLayout {
         cursorY: inout Double,
         axisRows: inout [AxisRow],
         allTicks: inout [TickRow],
-        metrics: Metrics
+        metrics: Metrics,
+        locale: Locale?
     ) -> BandSection {
         let minY = cursorY
         axisRows.append(.bandHeader(band: .long, y: cursorY, height: metrics.bandHeaderHeight))
@@ -735,7 +781,12 @@ enum LAATodayGoalsTimelineLayout {
         func emitYearTick(from startYear: Int, to endYear: Int) {
             let startDay = daysFromCivil(year: startYear, month: 1, day: 1)
             let endDay = daysFromCivil(year: endYear, month: 1, day: 1)
-            let label = startYear == endYear ? "\(startYear)" : "\(startYear)–\(endYear)"
+            let label: String
+            if locale?.language.languageCode?.identifier == "ja" {
+                label = startYear == endYear ? "\(startYear)年" : "\(startYear)年–\(endYear)年"
+            } else {
+                label = startYear == endYear ? "\(startYear)" : "\(startYear)–\(endYear)"
+            }
             let row = TickRow(
                 id: "axis.tick.long.\(tickSeq)",
                 band: .long,
@@ -772,7 +823,8 @@ enum LAATodayGoalsTimelineLayout {
                     isOverdue: false,
                     y: cursorY,
                     showsTopRule: previousWasGoal,
-                    metrics: metrics
+                    metrics: metrics,
+                    locale: locale
                 )
                 cursorY += row.height
                 let item = AxisRow.goal(row)
@@ -802,7 +854,8 @@ enum LAATodayGoalsTimelineLayout {
         isOverdue: Bool,
         y: Double,
         showsTopRule: Bool,
-        metrics: Metrics
+        metrics: Metrics,
+        locale: Locale?
     ) -> GoalRow {
         let milestones = input.milestones
         let totalCount = milestones.count
@@ -842,7 +895,7 @@ enum LAATodayGoalsTimelineLayout {
                     id: item.input.id,
                     title: item.input.title,
                     targetDate: item.input.targetDate,
-                    shortDateLabel: item.date?.monthDayLabel,
+                    shortDateLabel: item.date?.monthDayLabel(locale: locale),
                     state: .done,
                     fraction: Double(index) / Double(totalCount)
                 ))
@@ -853,7 +906,7 @@ enum LAATodayGoalsTimelineLayout {
                     id: item.input.id,
                     title: item.input.title,
                     targetDate: item.input.targetDate,
-                    shortDateLabel: item.date?.monthDayLabel,
+                    shortDateLabel: item.date?.monthDayLabel(locale: locale),
                     state: item.overdue ? .overdue : .open,
                     fraction: Double(index) / Double(totalCount)
                 ))
@@ -865,7 +918,7 @@ enum LAATodayGoalsTimelineLayout {
                 id: first.input.id,
                 title: first.input.title,
                 targetDate: first.input.targetDate,
-                shortDateLabel: first.date?.monthDayLabel,
+                shortDateLabel: first.date?.monthDayLabel(locale: locale),
                 isOverdue: first.overdue
             )
         }
@@ -889,7 +942,7 @@ enum LAATodayGoalsTimelineLayout {
             title: input.title,
             targetDate: input.targetDate,
             targetDay: date?.dayNumber,
-            shortDateLabel: date?.monthDayLabel,
+            shortDateLabel: date?.monthDayLabel(locale: locale),
             status: input.status,
             band: band,
             explicitHorizonTag: explicitTag,

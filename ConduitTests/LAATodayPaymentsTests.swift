@@ -258,5 +258,84 @@ final class LAATodayPaymentsTests: XCTestCase {
             }
         }
     }
+
+    func testPaymentsCopyAndBillingDayFollowAppLanguage() {
+        let ja = AppLanguage.localization("ja")
+        let en = AppLanguage.localization("en")
+        let japanesePattern = "\\p{sc=Han}|\\p{sc=Hiragana}|\\p{sc=Katakana}"
+
+        func hasJapanese(_ value: String) -> Bool {
+            value.range(of: japanesePattern, options: .regularExpression) != nil
+        }
+
+        // Japanese output stays byte-for-byte identical to the previous hardcoded copy.
+        XCTAssertEqual(LAATodayPaymentsCopy.pairingBanner(language: ja), "Macへ接続すると会社台帳と個人の定期支払いを同期します。")
+        XCTAssertEqual(LAATodayPaymentsCopy.noPaymentsForDay(language: ja), "この日の定期支払いはありません。")
+        XCTAssertEqual(LAATodayPaymentsCopy.noPaymentsForMonth(language: ja), "この月に予定された定期支払いはありません。")
+        XCTAssertEqual(LAATodayPaymentsCopy.desktopEmptyDetail(language: ja), "左のカレンダーまたは一覧から定期支払いを選ぶと詳細を表示します。")
+        XCTAssertEqual(LAATodayPaymentsCopy.deleteConfirmTitle(name: "Claude", language: ja), "「Claude」を削除しますか？")
+        XCTAssertEqual(LAATodayPaymentsCopy.serviceNamePlaceholder(language: ja), "サービス名（例：YouTube Premium）")
+        XCTAssertEqual(LAATodayPaymentsCopy.planPlaceholder(language: ja), "プラン（任意）")
+        XCTAssertEqual(LAATodayPaymentsCopy.ledgerReadOnlyFooter(language: ja), "会社台帳（Alstroemeria）の契約です。引き落とし日・金額メモのみアプリ側で上書き記録できます。")
+        XCTAssertEqual(LAATodayPaymentsCopy.notePlaceholder(language: ja), "メモ（任意）")
+        XCTAssertEqual(LAATodayPaymentsCopy.loadFailed(language: ja), "定期支払いを読み込めませんでした。")
+        XCTAssertEqual(LAATodayPaymentsCopy.saveFailed(language: ja), "定期支払いを保存できませんでした。")
+        XCTAssertEqual(LAATodayPaymentsCopy.updateFailed(language: ja), "定期支払いを更新できませんでした。")
+        XCTAssertEqual(LAATodayPaymentsCopy.statusUpdateFailed(language: ja), "支払い状態を更新できませんでした。")
+        XCTAssertEqual(LAATodayPaymentsCopy.deleteFailed(language: ja), "削除できませんでした。")
+        for (day, expected) in [(1, "1日"), (2, "2日"), (3, "3日"), (21, "21日"), (31, "31日")] {
+            XCTAssertEqual(LAATodayPaymentsCopy.billingDayPickerLabel(day, language: ja), expected)
+        }
+
+        // English copy is natural English and never contains Japanese characters.
+        let englishValues: [(String, String)] = [
+            (LAATodayPaymentsCopy.pairingBanner(language: en), "Connect to Mac to sync company ledger and personal recurring payments."),
+            (LAATodayPaymentsCopy.noPaymentsForDay(language: en), "No recurring payments on this day."),
+            (LAATodayPaymentsCopy.noPaymentsForMonth(language: en), "No recurring payments scheduled this month."),
+            (LAATodayPaymentsCopy.desktopEmptyDetail(language: en), "Select a recurring payment from the calendar or list to view details."),
+            (LAATodayPaymentsCopy.deleteConfirmTitle(name: "Claude", language: en), "Delete “Claude”?"),
+            (LAATodayPaymentsCopy.serviceNamePlaceholder(language: en), "Service name (e.g., YouTube Premium)"),
+            (LAATodayPaymentsCopy.planPlaceholder(language: en), "Plan (optional)"),
+            (LAATodayPaymentsCopy.ledgerReadOnlyFooter(language: en), "This contract is managed in the company ledger (Alstroemeria). Only the billing day, amount, and note can be overridden here."),
+            (LAATodayPaymentsCopy.notePlaceholder(language: en), "Note (optional)"),
+            (LAATodayPaymentsCopy.loadFailed(language: en), "Couldn't load recurring payments."),
+            (LAATodayPaymentsCopy.saveFailed(language: en), "Couldn't save the recurring payment."),
+            (LAATodayPaymentsCopy.updateFailed(language: en), "Couldn't update the recurring payment."),
+            (LAATodayPaymentsCopy.statusUpdateFailed(language: en), "Couldn't update the payment status."),
+            (LAATodayPaymentsCopy.deleteFailed(language: en), "Couldn't delete it."),
+        ]
+        for (actual, expected) in englishValues {
+            XCTAssertEqual(actual, expected)
+            XCTAssertFalse(hasJapanese(actual), "Japanese characters leaked into English copy: \(actual)")
+        }
+        for (day, expected) in [(1, "1st"), (2, "2nd"), (3, "3rd"), (21, "21st"), (31, "31st")] {
+            let label = LAATodayPaymentsCopy.billingDayPickerLabel(day, language: en)
+            XCTAssertEqual(label, expected)
+            XCTAssertFalse(hasJapanese(label), "Japanese characters leaked into English ordinal: \(label)")
+        }
+
+        // Error copy follows the language and keeps the Japanese bridge text for JA.
+        XCTAssertEqual(
+            LAATodayPaymentsCopy.errorMessage(LAABridgeError.timeout, fallback: "fallback", language: ja),
+            LAABridgeError.timeout.japaneseText
+        )
+        XCTAssertEqual(
+            LAATodayPaymentsCopy.errorMessage(LAABridgeError.timeout, fallback: "fallback", language: en),
+            "Your Mac timed out. Try again in a moment."
+        )
+        XCTAssertEqual(
+            LAATodayPaymentsCopy.errorMessage(NSError(domain: "test", code: 1), fallback: "fallback", language: ja),
+            "fallback"
+        )
+        XCTAssertEqual(
+            LAATodayPaymentsCopy.errorMessage(NSError(domain: "test", code: 1), fallback: "fallback", language: en),
+            "fallback"
+        )
+        for error in [LAABridgeError.invalidAddress, .networkUnreachable, .timeout, .tlsFailed, .invalidResponse, .keychain, .revoked, .unauthorized, .forbidden, .conflict, .expired, .rateLimited, .unavailable, .other(status: 500, code: nil)] {
+            let text = LAATodayPaymentsCopy.errorMessage(error, fallback: "fallback", language: en)
+            XCTAssertFalse(text.isEmpty)
+            XCTAssertFalse(hasJapanese(text), "Japanese characters leaked into English error copy: \(text)")
+        }
+    }
 }
 #endif
