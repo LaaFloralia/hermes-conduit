@@ -44,8 +44,9 @@ enum LAAWorkModelSelection {
     ]
 
     private static func modelDisplayLabel(for first: LAAWorkSessionOptions.Profile) -> String {
-        var base = LAAWorkSessionStyle.displayModel(LAAWorkSessionStyle.shortLabel(first.label))
         let lowerModel = first.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if first.preset == true || lowerModel.hasPrefix("preset:") { return first.label }
+        var base = LAAWorkSessionStyle.displayModel(LAAWorkSessionStyle.shortLabel(first.label))
         if lowerModel == "deepseek-v4.1-flash-fast" && !base.lowercased().contains("fast") {
             base += " Fast"
         }
