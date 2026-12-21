@@ -135,9 +135,11 @@ struct LAASegmentedControl<Value: Hashable>: View {
     /// read as one word; the owner, 2026-11-11), and a hairline stands between
     /// two unselected neighbours, as in the system control.
     var body: some View {
-        let trackHeight: CGFloat = compact ? LAATabHeaderLayout.innerTabTrackHeightMac : LAATabHeaderLayout.innerTabTrackHeightIPhone
-        let innerMinHeight: CGFloat = compact ? (22 * LAAType.platformScale) : LAATabHeaderLayout.innerTabPillHeightIPhone
-        let tapPad: CGFloat = compact ? max(0, (LAASpacing.minimumTouchTarget - innerMinHeight) / 2) : LAASpace.s8
+        let isMac = LAAPlatform.current == .mac
+        let trackHeight: CGFloat = isMac ? LAATabHeaderLayout.innerTabTrackHeightMac : LAATabHeaderLayout.innerTabTrackHeightIPhone
+        let innerMinHeight: CGFloat = isMac ? (22 * LAAType.platformScale) : LAATabHeaderLayout.innerTabPillHeightIPhone
+        let hitHeight = LAASpacing.minimumTouchTarget
+        let tapPad: CGFloat = max(0, (hitHeight - innerMinHeight) / 2)
         let inset = CGFloat(LAASpace.s4)
         let itemWidth = max(1, (trackWidth - 2 * inset) / CGFloat(max(values.count, 1)))
         let activeValue = dragHoverIndex.flatMap { values.indices.contains($0) ? values[$0] : nil } ?? selection
@@ -198,7 +200,8 @@ struct LAASegmentedControl<Value: Hashable>: View {
             }
         }
         .padding(.horizontal, LAASpace.s4)
-        .frame(height: typeSize.isAccessibilitySize ? nil : trackHeight)
+        .frame(minHeight: hitHeight)
+        .frame(height: typeSize.isAccessibilitySize ? nil : hitHeight)
         .background(alignment: .leading) {
             if let x = dragX, values.count > 1, trackWidth > 2 * inset {
                 let geom = liftedLensGeometry(atX: x, itemWidth: itemWidth, inset: inset)
@@ -208,8 +211,12 @@ struct LAASegmentedControl<Value: Hashable>: View {
                     .animation(LAAGlassMotion.follow(reduceMotion: reduceMotion), value: dragX)
             }
         }
-        // laa-design:allow pill Interactive Liquid Glass segmented control follows OS capsule geometry.
-        .laaInteractiveGlass(in: Capsule(), interactive: true)
+        .background {
+            Color.clear
+                // laa-design:allow pill Interactive Liquid Glass segmented control follows OS capsule geometry.
+                .laaInteractiveGlass(in: Capsule(), interactive: true)
+                .padding(.vertical, max(0, (hitHeight - trackHeight) / 2))
+        }
         .coordinateSpace(.named(Self.trackSpace))
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if abs(width - trackWidth) >= 0.5 { trackWidth = width }
@@ -589,14 +596,15 @@ private struct LAAActionButtonLabel<Label: View>: View {
     }
 
     var body: some View {
+        let k = LAAType.platformScale
         let s = size
-        let hit = LAAPlatform.current == .mac ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea
-        let shape = RoundedRectangle(cornerRadius: s.radius, style: .continuous)
+        let hit = (LAAPlatform.current == .mac ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea) * k
+        let shape = RoundedRectangle(cornerRadius: s.radius * k, style: .continuous)
         label
-            .laaFont(s.label, weight: s.weight >= 600 ? .semibold : .medium)
+            .laaFont(s.label * k, weight: s.weight >= 600 ? .semibold : .medium)
             .lineLimit(1)
-            .padding(.horizontal, kind == .text ? 0 : s.paddingH)
-            .frame(minHeight: s.height)
+            .padding(.horizontal, kind == .text ? 0 : s.paddingH * k)
+            .frame(minHeight: s.height * k)
             .foregroundStyle(foreground)
             .background {
                 switch kind {

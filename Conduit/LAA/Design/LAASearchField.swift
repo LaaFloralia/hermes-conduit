@@ -27,6 +27,8 @@ struct LAASearchField: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @AppStorage(ChatTypography.inputPreferenceKey) private var inputTextSizeRaw = ChatTypography.defaultInputSize.rawValue
+    @ScaledMetric(relativeTo: .body) private var scaledBodySize = LAAType.bodySize
     @Namespace private var searchGlass
 
     private enum TrailingAction: Equatable {
@@ -46,6 +48,13 @@ struct LAASearchField: View {
         desktop ? LAATabHeaderLayout.innerTabTrackHeightMac : LAATabHeaderLayout.innerTabTrackHeightIPhone
     }
 
+    /// The input size step, clamped to ±12% so the search text stays inside
+    /// the compact 36pt/28pt glass capsule.
+    private var scaledFieldFontSize: CGFloat {
+        let scale = min(1.12, max(0.88, ChatTypography.inputSize(rawValue: inputTextSizeRaw).scale))
+        return scaledBodySize * scale
+    }
+
     private var dropletTransition: AnyTransition {
         if reduceMotion { return .opacity }
         return .scale(scale: 0.84).combined(with: .opacity)
@@ -62,19 +71,33 @@ struct LAASearchField: View {
     }
 
     private var bar: some View {
-        let hitPad: CGFloat = desktop ? 0 : max(0, (LAASpacing.minimumTouchTarget - visualHeight) / 2)
-        return HStack(spacing: LAASpacing.x2) {
+        let k = LAAType.platformScale
+        let hit = LAASpacing.minimumTouchTarget
+        let visual = visualHeight
+        let ax = typeSize.isAccessibilitySize
+        let faceInset = ax ? 0 : max(0, (hit - visual) / 2)
+        let searchSize: CGFloat = (desktop ? 16 : 18) * k
+        let closeSize: CGFloat = 16 * k
+        return HStack(spacing: LAASpace.s8 * k) {
             Image(systemName: "magnifyingglass")
-                .laaTextStyle(.secondary)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.regular)
+                .frame(width: searchSize, height: searchSize)
                 .foregroundStyle(LAAColor.secondaryText)
                 .accessibilityHidden(true)
             field
             if trailingAction == .clear {
                 Button(action: clear) {
-                    Image(systemName: "xmark.circle.fill")
-                        .laaTextStyle(.secondary)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .frame(minWidth: visualHeight, minHeight: visualHeight)
+                    Image(systemName: "xmark")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .frame(width: closeSize, height: closeSize)
+                        .foregroundStyle(LAAColor.link)
+                        .frame(minWidth: hit, minHeight: hit)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(LAATactilePressButtonStyle())
@@ -88,8 +111,8 @@ struct LAASearchField: View {
                         .laaTextStyle(.secondary)
                         .fontWeight(.medium)
                         .foregroundStyle(LAAColor.link)
-                        .padding(.horizontal, LAASpace.s8)
-                        .frame(minHeight: visualHeight)
+                        .padding(.horizontal, LAASpace.s8 * k)
+                        .frame(minWidth: hit, minHeight: hit)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(LAATactilePressButtonStyle())
@@ -99,14 +122,17 @@ struct LAASearchField: View {
             }
         }
         .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: trailingAction)
-        // Compact vertical profile matching Work's inner tab bar height; outer
-        // transparent vertical padding preserves a full 44pt iPhone touch target.
-        .padding(.leading, LAASpacing.x3)
-        .padding(.trailing, LAASpacing.x1)
-        .frame(minHeight: visualHeight)
-        .frame(height: typeSize.isAccessibilitySize ? nil : visualHeight)
-        .modifier(LAASearchFieldFace(glass: glass, namespace: searchGlass))
-        .padding(.vertical, hitPad)
+        // Hit-height stack (44/28) with a centred visual-height glass face.
+        .padding(.leading, LAASpace.s12 * k)
+        .padding(.trailing, LAASpace.s4 * k)
+        .padding(.vertical, ax ? LAASpace.s4 * k : 0)
+        .frame(minHeight: hit)
+        .frame(height: ax ? nil : hit)
+        .background {
+            Color.clear
+                .modifier(LAASearchFieldFace(glass: glass, namespace: searchGlass))
+                .padding(.vertical, faceInset)
+        }
         .contentShape(Rectangle())
     }
 
@@ -122,8 +148,9 @@ struct LAASearchField: View {
         TextField("", text: $text,
                   prompt: Text(verbatim: placeholder).foregroundStyle(LAAColor.secondaryText))
             .textFieldStyle(.plain)
-            .laaTextStyle(.body)
+            .font(.system(size: scaledFieldFontSize))
             .foregroundStyle(LAAColor.text)
+            .frame(minHeight: LAASpacing.minimumTouchTarget)
             .submitLabel(.search)
             .onSubmit { leaveField() }
             .accessibilityLabel(Text(verbatim: placeholder))
@@ -148,6 +175,7 @@ struct LAASearchField: View {
 private struct LAASearchFieldFace: ViewModifier {
     let glass: Bool
     let namespace: Namespace.ID
+    @Environment(\.pixelLength) private var pixelLength
 
     @ViewBuilder func body(content: Content) -> some View {
         if glass {
@@ -156,7 +184,7 @@ private struct LAASearchFieldFace: ViewModifier {
         } else {
             let shape = RoundedRectangle(cornerRadius: LAAKit.LAARadius.button, style: .continuous)
             content.background(LAAColor.surface, in: shape)
-                .overlay(shape.stroke(LAAColor.separator, lineWidth: LAAStroke.rule))
+                .overlay(shape.stroke(LAAColor.separator, lineWidth: pixelLength))
         }
     }
 }

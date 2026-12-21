@@ -378,6 +378,7 @@ struct LAABrainRenameView: View {
             Form {
                 Section {
                     TextField(target.isFolder ? AppLocalization.string("フォルダ名") : AppLocalization.string("ノート名"), text: $name)
+                        .laaInputTextFont()
                         .focused($focused)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)

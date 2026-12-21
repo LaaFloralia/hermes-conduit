@@ -448,8 +448,8 @@ struct LAAAppShell: View {
         // back navigation; they never switch the bottom tab bar (owner, 2026-12-02).
         // Kit 0.5.0's bar draws the owner's picture in the right capsule and the card's header
         // (owner name + Administration) itself; the host supplies only the rows.
-        .laaGlassTabBar(glassTabs, selection: $selectedTab, isExpanded: $settingsCardOpen,
-                        isHidden: barHidden, app: .owner(version: "")) {
+        .laaMotionGlassTabBar(glassTabs, selection: $selectedTab, isExpanded: $settingsCardOpen,
+                              isHidden: barHidden, app: .owner(version: "")) {
             LAAAppSettingsCard(openSettings: { settingsCardOpen = false; onRequestSettings() },
                                showsSettingsEntry: false)
             LAASettingsCardDivider()

@@ -136,7 +136,7 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
     private var expandedHitTarget: CGFloat? {
         // All phone menus need a full target, not only the staff settings opt-in.
         #if targetEnvironment(macCatalyst)
-        expandHitTargets ? max(44, LAASpacing.minimumTouchTarget) : nil
+        expandHitTargets ? LAAButtonMetrics.chromeSurfaceHit : nil
         #else
         LAASpacing.minimumTouchTarget
         #endif
@@ -276,8 +276,10 @@ struct LAAMenuReason: View {
 /// Both capsules share these, so their height, padding, chevron and glass
 /// match to the point.
 private enum LAAPickerMetrics {
-    static let height: CGFloat = 36
-    static let radius: CGFloat = 18
+    // Layout height follows the chrome visual circle (36 phone / 28 native Mac,
+    // 36.364 in Catalyst's scaled space) so the capsule never outgrows its row.
+    static let height: CGFloat = LAAButtonMetrics.chromeIcon.visual
+    static let radius: CGFloat = height / 2
     static let chevron = Image(systemName: "chevron.up.chevron.down")
 
     static func chevronView() -> some View {
@@ -753,16 +755,10 @@ struct LAAEffortCapsule: View {
 struct LAAWrapRow: Layout {
     /// A 36 pt face in a 44 pt phone target already contributes 4 pt on each
     /// side of the gap. Don't add the horizontal padding a second time.
-    static var capsuleLineSpacing: CGFloat {
-        #if targetEnvironment(macCatalyst)
-        LAASpacing.x2
-        #else
-        LAAButtonMetrics.clusterSpacing
-        #endif
-    }
+    static var capsuleLineSpacing: CGFloat { LAAButtonMetrics.clusterSpacing }
 
-    var spacing: CGFloat = LAASpacing.x2
-    var lineSpacing: CGFloat = LAASpacing.x2
+    var spacing: CGFloat = LAASpace.s8 * LAAType.platformScale
+    var lineSpacing: CGFloat = LAAWrapRow.capsuleLineSpacing
 
     /// The line each width falls on, for an `available` width (nil: one line).
     static func lines(_ widths: [CGFloat], available: CGFloat?, spacing: CGFloat) -> [Int] {

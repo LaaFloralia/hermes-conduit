@@ -143,7 +143,7 @@ struct LAABrainCreateView: View {
                     .foregroundStyle(LAAColor.secondaryText)
                     .lineLimit(1)
                 TextField(text: $name) { Text(verbatim: LAACopy.Brain.name) }
-                    .font(LAAKit.LAAType.display(size: desktop ? desktopTitleSize : phoneTitleSize))
+                    .laaInputTextFont()
                     .foregroundStyle(LAAColor.text)
                     .focused($nameFocused)
                     .accessibilityIdentifier("laa.brain.newName")

@@ -5,6 +5,7 @@
 //  Context and settings surfaces.
 //
 
+import LAAKit
 import SwiftUI
 
 private enum ConduitAppVersion {
@@ -524,6 +525,9 @@ private enum SettingsDestination: Hashable {
     #if LAA_BUILD
     case laaPredictive
     case laaWorkBGM
+    case laaDirectory
+    case laaAutoME
+    case laaSessionMatrix
     #endif
 
 #if LAA_BUILD && LAA_INSTRUCTION_EDITOR
@@ -1027,6 +1031,12 @@ struct SettingsView: View {
             PredictiveSettingsPage()
         case .laaWorkBGM:
             LAABGMSettingsView()
+        case .laaDirectory:
+            LAAStaffDirectoryView()
+        case .laaAutoME:
+            LAAChatAutoMEView()
+        case .laaSessionMatrix:
+            LAASessionMatrixView()
         #endif
         case .capabilities:
             CapabilitiesView()
@@ -1175,6 +1185,58 @@ struct SettingsView: View {
     }
 }
 
+#if LAA_BUILD
+/// A full-width hairline rule for LAA Settings rows and blocks.
+struct LAASettingsRule: View {
+    @Environment(\.pixelLength) private var pixelLength
+
+    var body: some View {
+        Rectangle()
+            .fill(LAAColor.separator)
+            .frame(height: pixelLength)
+            .accessibilityHidden(true)
+    }
+}
+
+/// One LAA Settings row: kit icon column, flexible title, optional muted
+/// trailing value, full-width hit, no chevron.
+struct LAASettingsRow: View {
+    let icon: LAAIcon
+    let title: String
+    var detail: String? = nil
+    var identifier: String = ""
+    let action: () -> Void
+
+    private var k: CGFloat { LAAType.platformScale }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: LAASpace.s8 * k) {
+                LAAIconImage(icon, size: LAAIconSize.row * k)
+                    .foregroundStyle(LAAColor.link)
+                    .frame(width: 24 * k, alignment: .center)
+                Text(verbatim: title)
+                    .laaTextStyle(.rowTitle)
+                    .foregroundStyle(LAAColor.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail {
+                    Text(verbatim: detail)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.secondaryText)
+                }
+            }
+            .padding(.horizontal, LAASpace.s16)
+            .padding(.vertical, LAASpace.s8 * k)
+            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LAAListRowStyle())
+        .accessibilityIdentifier(identifier)
+    }
+}
+#endif
+
 private struct SettingsHome: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
     /// Redraws when an inbox's key or waiting events change (showsShortcutInboxSettings).
@@ -1187,6 +1249,7 @@ private struct SettingsHome: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.v2Shell) private var shell
     @State private var showProfileManager = false
+    @State private var showingStaffModels = false
     /// Round 5: the Settings entry into the existing Connection Setup
     /// assistant, seeded from the current configuration.
     @State private var connectionSetupSeed: ConnectionSetupSeed?
@@ -1323,6 +1386,9 @@ private struct SettingsHome: View {
                 #endif
                 .environmentObject(appState)
         }
+        .sheet(isPresented: $showingStaffModels) {
+            LAAStaffModelSettings().environmentObject(appState)
+        }
         .sheet(item: $connectionSetupSeed, onDismiss: {
             if let owner = pendingAddressOwner {
                 pendingAddressOwner = nil
@@ -1428,6 +1494,42 @@ private struct SettingsHome: View {
             LAASectionHeader("Connection")
             LAAMacSettingsCard()
         }
+        VStack(alignment: .leading, spacing: 8) {
+            LAASectionHeader("Typography")
+            LAATypographySettingsView()
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            LAASectionHeader("Staff")
+            LAAListSurface {
+                LAASettingsRow(icon: .model, title: "Staff Models", identifier: "settings.staff-models") {
+                    showingStaffModels = true
+                }
+                LAASettingsRule().padding(.leading, 32 * LAAType.platformScale)
+                laaLink(.laaDirectory, icon: .staff, title: "Directory", identifier: "settings.staff-directory")
+            }
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            LAASectionHeader("Routing")
+            LAAListSurface {
+                laaLink(.laaAutoME, icon: .effort, title: "Auto ME", detail: LAAChatAutoMEStore.shared.enabled ? "On" : "Off", identifier: "settings.auto-me")
+                LAASettingsRule().padding(.leading, 32 * LAAType.platformScale)
+                laaLink(.laaSessionMatrix, icon: .session, title: "Session Matrix", identifier: "settings.session-matrix")
+            }
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            LAASectionHeader("Preferences")
+            LAAListSurface {
+                laaLink(.model, icon: "cpu", title: "Models", identifier: "settings.models")
+                LAASettingsRule().padding(.leading, 32 * LAAType.platformScale)
+                laaLink(.chat, icon: "bubble.left.and.bubble.right", title: "Chat", identifier: "settings.chat")
+                LAASettingsRule().padding(.leading, 32 * LAAType.platformScale)
+                laaLink(.voice, icon: "mic.and.signal.meter", title: "Voice", identifier: "settings.voice")
+                if appState.supportsHermesCalls {
+                    LAASettingsRule().padding(.leading, 32 * LAAType.platformScale)
+                    laaLink(.hermesCalls, icon: "phone.arrow.down.left", title: "Incoming Calls", identifier: "settings.hermes-calls")
+                }
+            }
+        }
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             LAASectionHeader("Employee Calls")
             LAAStaffVoiceSettingsView()
@@ -1437,32 +1539,18 @@ private struct SettingsHome: View {
             LAAOwnerAvatarSettingsCard()
         }
         VStack(alignment: .leading, spacing: 8) {
-            LAASectionHeader("Staff")
-            LAAListSurface {
-                laaLink(.model, icon: "cpu", title: "Models")
-                LAAListDivider()
-                laaLink(.chat, icon: "bubble.left.and.bubble.right", title: "Chat", identifier: "settings.chat")
-                LAAListDivider()
-                laaLink(.voice, icon: "mic.and.signal.meter", title: "Voice", identifier: "settings.voice")
-                if appState.supportsHermesCalls {
-                    LAAListDivider()
-                    laaLink(.hermesCalls, icon: "phone.arrow.down.left", title: "Incoming Calls", identifier: "settings.hermes-calls")
-                }
-            }
-        }
-        VStack(alignment: .leading, spacing: 8) {
             LAASectionHeader("App")
             LAAListSurface {
                 laaLink(.appearance, icon: "circle.lefthalf.filled", title: "Appearance", identifier: "settings.appearance")
-                LAAListDivider()
+                LAASettingsRule().padding(.leading, 32 * LAAType.platformScale)
                 laaLink(.laaWorkBGM, icon: "music.note", title: "Work BGM", identifier: "settings.work-bgm")
-                LAAListDivider()
+                LAASettingsRule().padding(.leading, 32 * LAAType.platformScale)
                 laaLink(.notifications, icon: "bell", title: "Notifications", identifier: "settings.notifications")
-                LAAListDivider()
+                LAASettingsRule().padding(.leading, 32 * LAAType.platformScale)
                 LAAListRow { LAASearchSettingsRow().frame(maxWidth: .infinity, alignment: .leading) }
-                LAAListDivider()
+                LAASettingsRule().padding(.leading, 32 * LAAType.platformScale)
                 laaLink(.laaPredictive, icon: "text.cursor", title: "Predictive Text", identifier: "settings.predictive")
-                LAAListDivider()
+                LAASettingsRule().padding(.leading, 32 * LAAType.platformScale)
                 laaLink(.about, icon: "shield", title: LAACopy.dataAndLicenses)
             }
         }
@@ -1477,6 +1565,11 @@ private struct SettingsHome: View {
                 Spacer(minLength: 0)
             }
         }.accessibilityIdentifier(identifier)
+    }
+    private func laaLink(_ destination: SettingsDestination, icon: LAAIcon, title: String, detail: String? = nil, identifier: String = "") -> some View {
+        LAASettingsRow(icon: icon, title: title, detail: detail, identifier: identifier) {
+            path.append(destination)
+        }
     }
     #endif
 
@@ -1860,8 +1953,12 @@ struct ChatSettingsDetail: View {
             ),
             trailingSection: AnyView(
                 VStack(spacing: 24) {
+                    #if LAA_BUILD
+                    LAATypographySettingsView()
+                    #else
                     ChatTextSizeSettings()
                     ComposerTextSizeSettings()
+                    #endif
                     ChatFontStyleSettings()
                     ReplyStartSettings()
                     ComposerReturnKeySettings()

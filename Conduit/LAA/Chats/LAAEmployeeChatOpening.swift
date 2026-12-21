@@ -29,6 +29,7 @@ struct LAAEmployeeChatOpeningView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(ChatTypography.inputPreferenceKey) private var inputTextSizeRaw = ChatTypography.defaultInputSize.rawValue
     @State private var draft = ""
     @State private var focused = false
     @State private var composing = false
@@ -109,7 +110,8 @@ struct LAAEmployeeChatOpeningView: View {
     private var previewComposer: some View {
         var field = ReturnKeyTextEditor(text: $draft, isFocused: $focused,
             accessibilityLabel: LAACopy.chatMessage, accessibilityIdentifier: "laa.chats.preview.composer",
-            maxLines: 8, canSubmitFromReturn: canQueue, onSubmitFromReturn: queueSend)
+            maxLines: 8, inputTextSize: ChatTypography.inputSize(rawValue: inputTextSizeRaw),
+            canSubmitFromReturn: canQueue, onSubmitFromReturn: queueSend)
         field.onCompositionChanged = { value in
             composing = value
             handoffIfReady()

@@ -20,6 +20,7 @@ struct LAABrainManageNoteView: View {
             Form {
                 Section {
                     TextField(text: $name) { Text(verbatim: "Name") }
+                        .laaInputTextFont()
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                         .accessibilityIdentifier("laa.brain.manage.name")
                     Picker(selection: $folder) {

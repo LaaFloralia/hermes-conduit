@@ -2,13 +2,15 @@
 import LAAKit
 import SwiftUI
 
-/// Hortensia's 5 primary navigation tabs eligible for surgical `1.5pt` stroke micro-motion.
+/// Hortensia's 5 primary navigation tabs eligible for surgical `1.5pt` stroke micro-motion,
+/// plus the iPhone Focus star artwork used by the glass tab bar adapter.
 enum LAAMotionTabKind: String, CaseIterable, Identifiable, Sendable {
     case chat
     case work
     case today
     case console
     case usage
+    case favorite
 
     /// Maps a Hortensia `LAATab` to its surgical 1.5pt motion glyph, when applicable.
     init?(tab: LAATab) {
@@ -32,6 +34,7 @@ enum LAAMotionTabKind: String, CaseIterable, Identifiable, Sendable {
         case .today: LAATab.today.title
         case .console: LAATab.studio.title
         case .usage: LAATab.usage.title
+        case .favorite: LAATab.focus.title
         }
     }
 
@@ -43,7 +46,68 @@ enum LAAMotionTabKind: String, CaseIterable, Identifiable, Sendable {
         case .today: 0.22
         case .console: 0.18
         case .usage: 0.24
+        case .favorite: 0.20
         }
+    }
+}
+
+/// Stateless drawing of one tab glyph at a given selection progress. Shared by
+/// the live `LAAMotionTabIcon` and the pre-rendered template strips.
+struct LAAMotionTabArtwork: View {
+    let kind: LAAMotionTabKind
+    let selected: Bool
+    let progress: CGFloat
+    let size: CGFloat
+
+    private var strokeStyle: StrokeStyle {
+        StrokeStyle(lineWidth: LAAStroke.icon, lineCap: .round, lineJoin: .round)
+    }
+
+    var body: some View {
+        ZStack {
+            switch kind {
+            case .chat:
+                let p = selected ? progress : 1
+                LAAChatFrameShape().stroke(style: strokeStyle)
+                LAAChatWriteLineShape()
+                    .trim(from: 0, to: max(0.20, p))
+                    .stroke(style: strokeStyle)
+            case .work:
+                let p = selected ? progress : 1
+                LAWorkRowsShape().stroke(style: strokeStyle)
+                LAWorkCheckSubpartShape()
+                    .trim(from: 0, to: max(0.15, p))
+                    .stroke(style: strokeStyle)
+                    .offset(x: (1 - p) * -1.8)
+            case .today:
+                let p = selected ? progress : 1
+                LATodayFrameShape().stroke(style: strokeStyle)
+                LATodayTileSubpartShape()
+                    .stroke(style: strokeStyle)
+                    .rotationEffect(.degrees(Double(1 - p) * -12.0), anchor: .topLeading)
+                    .offset(y: (1 - p) * -1.4)
+            case .console:
+                let p = selected ? progress : 1
+                LAConsoleFrameShape().stroke(style: strokeStyle)
+                LAConsoleChevronSubpartShape()
+                    .stroke(style: strokeStyle)
+                    .offset(x: sin(p * .pi) * 1.8)
+            case .usage:
+                let p = progress
+                LAUsageArcShape().stroke(style: strokeStyle)
+                LAUsageNeedleSubpartShape()
+                    .stroke(style: strokeStyle)
+                    .rotationEffect(.degrees(-8.0 + Double(p) * 30.0), anchor: UnitPoint(x: 0.5, y: 0.68))
+            case .favorite:
+                let p = selected ? progress : 0
+                LAAMotionActionShape(kind: .favorite, part: .detail, progress: p, open: false, direction: .engage)
+                    .fill(style: FillStyle(eoFill: false, antialiased: true))
+                    .opacity(p)
+                LAAMotionActionShape(kind: .favorite, part: .base, progress: p, open: false, direction: .engage)
+                    .stroke(style: strokeStyle)
+            }
+        }
+        .frame(width: size, height: size)
     }
 }
 
@@ -73,126 +137,30 @@ struct LAAMotionTabIcon: View {
         isSelected ? palette.accent : palette.textMuted
     }
 
-    private var strokeStyle: StrokeStyle {
-        StrokeStyle(lineWidth: LAAStroke.icon, lineCap: .round, lineJoin: .round)
-    }
-
     var body: some View {
-        ZStack {
-            switch kind {
-            case .chat:
-                chatGlyph
-            case .work:
-                workGlyph
-            case .today:
-                todayGlyph
-            case .console:
-                consoleGlyph
-            case .usage:
-                usageGlyph
+        LAAMotionTabArtwork(kind: kind, selected: isSelected, progress: motionProgress, size: size)
+            .foregroundStyle(strokeColor)
+            .onAppear {
+                motionProgress = isSelected ? 1 : 0
             }
-        }
-        .frame(width: size, height: size)
-        .foregroundStyle(strokeColor)
-        .onAppear {
-            motionProgress = isSelected ? 1 : 0
-        }
-        .onChange(of: isSelected) { _, selected in
-            if reduceMotion {
-                motionProgress = selected ? 1 : 0
-                return
-            }
-            if selected {
-                // Start slightly pre-settled so the single sub-part executes one crisp 180–240ms gesture.
-                motionProgress = 0
-                withAnimation(.timingCurve(0.25, 0.9, 0.3, 1.0, duration: kind.settleDuration)) {
-                    motionProgress = 1
+            .onChange(of: isSelected) { _, selected in
+                if reduceMotion {
+                    motionProgress = selected ? 1 : 0
+                    return
                 }
-            } else {
-                withAnimation(.easeOut(duration: LAAMotionToken.quick)) {
+                if selected {
+                    // Start slightly pre-settled so the single sub-part executes one crisp 180–240ms gesture.
                     motionProgress = 0
+                    withAnimation(.timingCurve(0.25, 0.9, 0.3, 1.0, duration: kind.settleDuration)) {
+                        motionProgress = 1
+                    }
+                } else {
+                    withAnimation(.easeOut(duration: LAAMotionToken.quick)) {
+                        motionProgress = 0
+                    }
                 }
             }
-        }
-        .accessibilityHidden(true)
-    }
-
-    // MARK: - 1. Chat (Speech bubble frame + surgical writing line sweep)
-
-    private var chatGlyph: some View {
-        let lineTrim: CGFloat = reduceMotion ? 1.0 : (isSelected ? max(0.2, motionProgress) : 1.0)
-        return ZStack {
-            LAAChatFrameShape()
-                .stroke(strokeColor, style: strokeStyle)
-
-            LAAChatWriteLineShape()
-                .trim(from: 0, to: lineTrim)
-                .stroke(strokeColor, style: strokeStyle)
-        }
-    }
-
-    // MARK: - 2. Work (Checklist frame + surgical top tick settle)
-
-    private var workGlyph: some View {
-        let tickTrim: CGFloat = reduceMotion ? 1.0 : (isSelected ? max(0.15, motionProgress) : 1.0)
-        let tickOffsetX: CGFloat = reduceMotion ? 0 : (isSelected ? (1.0 - motionProgress) * -1.8 : 0)
-        return ZStack {
-            LAAWorkRowsShape()
-                .stroke(strokeColor, style: strokeStyle)
-
-            LAAWorkCheckSubpartShape()
-                .trim(from: 0, to: tickTrim)
-                .stroke(strokeColor, style: strokeStyle)
-                .offset(x: tickOffsetX)
-        }
-    }
-
-    // MARK: - 3. Today (Calendar frame + surgical inner day square lift-and-settle)
-
-    private var todayGlyph: some View {
-        let liftAngle: Angle = reduceMotion
-            ? .zero
-            : .degrees(isSelected ? Double(1.0 - motionProgress) * -12.0 : 0)
-        let liftY: CGFloat = reduceMotion ? 0 : (isSelected ? (1.0 - motionProgress) * -1.4 : 0)
-        return ZStack {
-            LAATodayFrameShape()
-                .stroke(strokeColor, style: strokeStyle)
-
-            LAATodayTileSubpartShape()
-                .stroke(strokeColor, style: strokeStyle)
-                .rotationEffect(liftAngle, anchor: .topLeading)
-                .offset(y: liftY)
-        }
-    }
-
-    // MARK: - 4. Console (Terminal frame + surgical prompt chevron nudge)
-
-    private var consoleGlyph: some View {
-        let chevronOffsetX: CGFloat = reduceMotion ? 0 : (isSelected ? sin(motionProgress * .pi) * 1.8 : 0)
-        return ZStack {
-            LAAConsoleFrameShape()
-                .stroke(strokeColor, style: strokeStyle)
-
-            LAAConsoleChevronSubpartShape()
-                .stroke(strokeColor, style: strokeStyle)
-                .offset(x: chevronOffsetX)
-        }
-    }
-
-    // MARK: - 5. Usage (Precision gauge arc + surgical needle sweep to settled angle)
-
-    private var usageGlyph: some View {
-        let sweepDegrees: Double = reduceMotion
-            ? (isSelected ? 22.0 : -8.0)
-            : (-8.0 + Double(motionProgress) * 30.0)
-        return ZStack {
-            LAAUsageArcShape()
-                .stroke(strokeColor, style: strokeStyle)
-
-            LAAUsageNeedleSubpartShape()
-                .stroke(strokeColor, style: strokeStyle)
-                .rotationEffect(.degrees(sweepDegrees), anchor: UnitPoint(x: 0.5, y: 0.68))
-        }
+            .accessibilityHidden(true)
     }
 }
 

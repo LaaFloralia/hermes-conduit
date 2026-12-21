@@ -105,6 +105,9 @@ struct LAAChromeIconSurface: View {
     var probeIdentifier: String? = nil
     var glassID: String? = nil
     var namespace: Namespace.ID? = nil
+    var impulse: Int = 0
+    var sendContext: Bool = false
+    var pressFeedback: Bool = false
 
     private let metrics = LAAButtonMetrics.chromeIcon
 
@@ -122,16 +125,16 @@ struct LAAChromeIconSurface: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if badgeCount > 0, badgeDot {
-                LAAChromePresenceDot()
-                    .modifier(LAAOptionalIdentifier(identifier: badgeIdentifier))
-                    .laaChromeDotAnchor()
-            } else if badgeCount > 0 {
-                LAANotificationBadge(count: badgeCount, style: badgeStyle, size: .compact, separationRing: true)
-                    .modifier(LAAOptionalIdentifier(identifier: badgeIdentifier))
-                    .accessibilityHidden(true)
-                    .laaChromeBadgeAnchor()
-            }
+            LAAChromePresenceDot()
+                .opacity(badgeCount > 0 && badgeDot ? 1 : 0)
+                .modifier(LAAOptionalIdentifier(identifier: badgeIdentifier))
+                .laaChromeDotAnchor()
+        }
+        .overlay(alignment: .topTrailing) {
+            LAANotificationBadge(count: badgeDot ? 0 : badgeCount, style: badgeStyle, size: .compact, separationRing: true)
+                .modifier(LAAOptionalIdentifier(identifier: badgeIdentifier))
+                .accessibilityHidden(true)
+                .laaChromeBadgeAnchor()
         }
         .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
         .fixedSize()
@@ -139,9 +142,20 @@ struct LAAChromeIconSurface: View {
     }
 
     private var circle: some View {
-        Group {
-            if let icon { LAAIconImage(icon, size: metrics.glyph) }
-            else { Image(systemName: systemName).font(.system(size: metrics.glyph, weight: .regular)) }
+        let spec = LAAMotionActionSpec.resolve(icon: icon, systemName: systemName, sendContext: sendContext)
+        return Group {
+            if let spec {
+                LAAMotionActionIcon(spec: spec, size: metrics.glyph, impulse: impulse, pressFeedback: pressFeedback)
+            } else if let icon {
+                LAAIconImage(icon, size: metrics.glyph)
+            } else {
+                Image(systemName: systemName)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .frame(width: metrics.glyph, height: metrics.glyph)
+            }
         }
         .foregroundStyle(tint)
         .frame(width: metrics.glyph, height: metrics.glyph, alignment: .center)
@@ -175,11 +189,17 @@ struct LAAChromeIconButton: View {
     var namespace: Namespace.ID? = nil
     let action: () -> Void
 
+    @State private var impulse: Int = 0
+
     var body: some View {
-        Button(role: role, action: action) {
+        Button(role: role) {
+            guard enabled else { return }
+            impulse &+= 1
+            action()
+        } label: {
             LAAChromeIconSurface(icon: icon ?? LAAChromeIconSurface.phosphor(for: systemName), systemName: systemName,
                                  tint: tint, interactive: enabled, onGlass: onGlass, probeIdentifier: identifier,
-                                 glassID: glassID, namespace: namespace)
+                                 glassID: glassID, namespace: namespace, impulse: impulse)
         }
         .buttonStyle(LAATactilePressButtonStyle())
         .accessibilityLabel(Text(verbatim: label))
@@ -205,7 +225,7 @@ struct LAAChromeIconMenu<Items: View>: View {
         Menu(content: items) {
             LAAChromeIconSurface(icon: icon ?? LAAChromeIconSurface.phosphor(for: systemName), systemName: systemName,
                                  tint: tint, interactive: enabled, onGlass: onGlass, probeIdentifier: identifier,
-                                 glassID: glassID, namespace: namespace)
+                                 glassID: glassID, namespace: namespace, pressFeedback: true)
         }
         #if targetEnvironment(macCatalyst)
         .menuStyle(.borderlessButton)
@@ -213,7 +233,8 @@ struct LAAChromeIconMenu<Items: View>: View {
         #else
         // Borderless Menu asks the toolbar for 64×36 even with a 44×44 label.
         // Use the same button style and slot as its neighbor, not a larger glass circle.
-        .menuStyle(.button)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
         .contentShape([.interaction, .accessibility], Rectangle())
         #endif
@@ -257,6 +278,7 @@ struct LAATactilePressButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let pressedOpacity: Double = liveGlass ? 1 : (configuration.isPressed ? 0.88 : 1)
         configuration.label
+            .environment(\.laaChromePressActive, configuration.isPressed)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
             .opacity(enabled ? pressedOpacity : 0.45)
             .animation(LAAGlassMotion.spring(.tactilePress, reduceMotion: reduceMotion), value: configuration.isPressed)

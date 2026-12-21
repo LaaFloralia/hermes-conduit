@@ -2,6 +2,94 @@
 import LAAKit
 import SwiftUI
 
+/// Pure comparison helpers for the dual Now + Default staff model view.
+/// Kept outside the view so tests can exercise revision pairing and roster
+/// completeness without RPC.
+enum LAAStaffModelComparison {
+    /// The paired scope read for a given active scope.
+    static func siblingScope(for scope: String) -> String {
+        switch scope {
+        case "chat": return "default_chat"
+        case "default_chat": return "chat"
+        case "voice": return "default_voice"
+        case "default_voice": return "voice"
+        default: return scope
+        }
+    }
+
+    /// Scope revision shape check for a decoded listing.
+    static func revisionsValid(_ rows: [LAAStaffModelSetting], scope: String) -> Bool {
+        switch scope {
+        case "chat": return true
+        case "default_chat": return rows.allSatisfy { $0.revision.hasPrefix("default_chat:") }
+        case "voice": return rows.allSatisfy { $0.revision.hasPrefix("voice:") }
+        case "default_voice": return rows.allSatisfy { $0.revision.hasPrefix("default_voice:") }
+        default: return false
+        }
+    }
+
+    /// Common base revision test before asserting equality between a Now row
+    /// and its Default counterpart. Chat: `default_chat:<now.revision>`.
+    /// Voice: `now.revision` is `voice:<base>` and default is `default_voice:<base>`.
+    static func matchesSiblingRevision(now: LAAStaffModelSetting, defaultRow: LAAStaffModelSetting, channel: String) -> Bool {
+        switch channel {
+        case "chat":
+            return defaultRow.revision == "default_chat:" + now.revision
+        case "voice":
+            guard now.revision.hasPrefix("voice:") else { return false }
+            return defaultRow.revision == "default_voice:" + String(now.revision.dropFirst(6))
+        default:
+            return false
+        }
+    }
+
+    /// The verified counterpart for `row` in the active scope, or nil when the
+    /// sibling read is missing, stale, or its revision does not share the same
+    /// base as the active row.
+    static func verifiedCounterpart(
+        for row: LAAStaffModelSetting,
+        activeScope: String,
+        siblingByProfile: [String: LAAStaffModelSetting],
+        siblingAvailable: Bool
+    ) -> LAAStaffModelSetting? {
+        guard siblingAvailable, let counterpart = siblingByProfile[row.profile] else { return nil }
+        let channel = activeScope.hasSuffix("voice") ? "voice" : "chat"
+        let editingDefaults = activeScope.hasPrefix("default_")
+        let now = editingDefaults ? counterpart : row
+        let defaultRow = editingDefaults ? row : counterpart
+        guard matchesSiblingRevision(now: now, defaultRow: defaultRow, channel: channel) else { return nil }
+        return counterpart
+    }
+
+    /// True when `rows` contains every regular profile in `profileOrder` and
+    /// excludes the isolated profile (the last entry).
+    static func completeRoster(_ rows: [LAAStaffModelSetting], profileOrder: [String]) -> Bool {
+        guard let isolated = profileOrder.last else { return false }
+        let expected = Set(profileOrder.dropLast())
+        let present = Set(rows.filter { $0.profile != isolated }.map(\.profile))
+        return present == expected
+    }
+
+    /// Restore is available only for the current scope when both sides are
+    /// complete and every regular row has a revision-verified default.
+    static func restoreAvailable(
+        active: [LAAStaffModelSetting],
+        siblingByProfile: [String: LAAStaffModelSetting],
+        activeScope: String,
+        siblingAvailable: Bool,
+        profileOrder: [String]
+    ) -> Bool {
+        guard activeScope == "chat" || activeScope == "voice" else { return false }
+        guard siblingAvailable,
+              completeRoster(active, profileOrder: profileOrder),
+              completeRoster(Array(siblingByProfile.values), profileOrder: profileOrder) else { return false }
+        let isolated = profileOrder.last
+        return active.filter { $0.profile != isolated }.allSatisfy { row in
+            verifiedCounterpart(for: row, activeScope: activeScope, siblingByProfile: siblingByProfile, siblingAvailable: siblingAvailable) != nil
+        }
+    }
+}
+
 /// Shares the authenticated groups connection. Opening this sheet never opens a
 /// conversation, switches the active profile or sends a prompt.
 struct LAAStaffModelSettings: View {
@@ -22,12 +110,33 @@ struct LAAStaffModelSettings: View {
     @State private var defaults = false
     @State private var rows: [LAAStaffModelSetting] = []
     @State private var loadedScope = ""
+    @State private var siblingRows: [LAAStaffModelSetting] = []
+    @State private var siblingByProfile: [String: LAAStaffModelSetting] = [:]
+    @State private var siblingLoadedScope = ""
+    @State private var siblingUnavailable = false
     private var scope: String { (defaults ? "default_" : "") + (voice ? "voice" : "chat") }
+    private var isolatedProfile: String { "laa-\(LAAStaff.monetUncensored.rawValue)" }
     private var regular: [LAAStaffModelSetting] {
-        rows.filter { $0.profile != "laa-\(LAAStaff.monetUncensored.rawValue)" }
+        rows.filter { $0.profile != isolatedProfile }
     }
     private var completeRoster: Bool {
-        Set(regular.map(\.profile)) == Set(canonicalProfileOrder.dropLast())
+        LAAStaffModelComparison.completeRoster(rows, profileOrder: canonicalProfileOrder)
+    }
+    private var siblingReady: Bool {
+        siblingLoadedScope == scope && !siblingUnavailable && !siblingRows.isEmpty
+    }
+    private var restoreAvailable: Bool {
+        loadedScope == scope && !stale && siblingReady
+            && LAAStaffModelComparison.restoreAvailable(
+                active: rows,
+                siblingByProfile: siblingByProfile,
+                activeScope: scope,
+                siblingAvailable: siblingReady,
+                profileOrder: canonicalProfileOrder
+            )
+    }
+    private var siblingFailureMessage: String {
+        defaults ? "現在の設定を確認できません。比較を表示できません。" : "デフォルトの設定を確認できません。比較を表示できません。"
     }
     @State private var pendingWrite: PendingWrite?
     @State private var showingBulkSheet = false
@@ -60,7 +169,14 @@ struct LAAStaffModelSettings: View {
                             } label: { Text(verbatim: "対象") }
                             .pickerStyle(.segmented)
                             .accessibilityIdentifier("laa.staffModels.channel")
-                            bulkControls
+                            VStack(alignment: .leading, spacing: LAASpace.s8) {
+                                bulkControls
+                                Text(verbatim: defaults ? "デフォルトを変更しても、現在の設定は変わりません。" : "現在の設定を変更します。")
+                                    .laaTextStyle(.note)
+                                    .foregroundStyle(LAAColor.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("laa.staffModels.scope.caption")
+                            }
                         }
                         .disabled(pendingWrite != nil)
                         .padding(.horizontal, horizontalInset)
@@ -74,18 +190,40 @@ struct LAAStaffModelSettings: View {
                         if !rows.isEmpty && loadedScope == scope {
                             LAAGlassClusterScope(spacing: LAASpace.s4) {
                                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                                    if row.profile == isolatedProfile {
+                                        Rectangle()
+                                            .fill(LAAColor.separator)
+                                            .frame(height: pixelLength)
+                                            .padding(.horizontal, horizontalInset)
+                                            .accessibilityHidden(true)
+                                        Text(verbatim: "通常の社員とは別の会話です。一括変更の対象外です。Colab / Refuseless・公開情報のみ。")
+                                            .laaTextStyle(.note)
+                                            .foregroundStyle(LAAColor.secondaryText)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .padding(.horizontal, horizontalInset)
+                                            .padding(.vertical, LAASpace.s8)
+                                    }
                                     LAAStaffModelRow(
                                         row: row,
+                                        sibling: LAAStaffModelComparison.verifiedCounterpart(
+                                            for: row,
+                                            activeScope: scope,
+                                            siblingByProfile: siblingByProfile,
+                                            siblingAvailable: siblingReady
+                                        ),
+                                        siblingUnavailable: !siblingReady,
+                                        defaults: defaults,
                                         pendingField: pendingWrite?.profile == row.profile ? pendingWrite?.field : nil,
                                         stale: stale,
                                         locked: pendingWrite != nil || stale,
                                         desktop: laaDesktop,
                                         voice: voice,
                                         allowListRevision: allowListRevision,
+                                        availableWidth: max(0, contentWidth - horizontalInset * 2),
                                         change: { next, field in save(next, field: field) }
                                     )
                                     .padding(.horizontal, horizontalInset)
-                                    if index < rows.count - 1 {
+                                    if index < rows.count - 1 && rows[index + 1].profile != isolatedProfile {
                                         Rectangle()
                                             .fill(LAAColor.separator)
                                             .frame(height: pixelLength)
@@ -94,7 +232,7 @@ struct LAAStaffModelSettings: View {
                                     }
                                 }
                             }
-                            Text(verbatim: defaults ? "保存しても現在の設定は変わりません。「現在」でデフォルトに戻せます。" : (voice ? "次の通話手番から反映します。履歴やツールを扱えるモデルのみ表示します。" : "次の返信から反映します。一括変更の対象は通常社員のみです。Fastは優先処理のリクエストです。"))
+                            Text(verbatim: voice ? "次の通話手番から反映します。履歴やツールを扱えるモデルのみ表示します。" : "次の返信から反映します。一括変更の対象は通常社員のみです。Fastは優先処理のリクエストです。")
                                 .laaTextStyle(.note)
                                 .foregroundStyle(LAAColor.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -165,7 +303,7 @@ struct LAAStaffModelSettings: View {
             } label: {
                 Text(verbatim: "再読み込み")
             }
-            .laaGlassButton()
+            .laaButton(.secondary)
             .disabled(pendingWrite != nil)
             .accessibilityIdentifier("laa.staffModels.retry")
         }
@@ -243,11 +381,10 @@ struct LAAStaffModelSettings: View {
                 HStack(spacing: LAASpace.s4) {
                     Text(verbatim: defaults ? "デフォルト" : "現在")
                         .laaTextStyle(.secondary)
-                        .fontWeight(.semibold)
+                        .fontWeight(.medium)
                         .foregroundStyle(LAAColor.text)
                     Image(systemName: "chevron.up.chevron.down")
-                        .laaTextStyle(.note)
-                        .fontWeight(.semibold)
+                        .font(.system(size: 16 * LAAType.platformScale, weight: .regular))
                         .foregroundStyle(LAAColor.secondaryText)
                         .accessibilityHidden(true)
                 }
@@ -269,7 +406,7 @@ struct LAAStaffModelSettings: View {
             } label: {
                 Text(verbatim: "一括変更")
             }
-            .laaGlassButton()
+            .laaButton(.secondary)
             .disabled(bulkUnavailable)
             .accessibilityHint(Text(verbatim: choices.isEmpty ? "全員に共通するモデルと推論強度がありません。" : "通常社員（\(regular.count)名）のモデルと推論強度を一括変更します。"))
             .accessibilityIdentifier("laa.staffModels.bulk")
@@ -278,8 +415,8 @@ struct LAAStaffModelSettings: View {
                 Button { write(regular, field: .model, restore: true) } label: {
                     Text(verbatim: "デフォルトに戻す")
                 }
-                .laaGlassButton()
-                .disabled(!ready || stale || !completeRoster)
+                .laaButton(.secondary)
+                .disabled(!restoreAvailable)
                 .accessibilityIdentifier("laa.staffModels.restore")
             }
             if pendingWrite?.profile == "*" { ProgressView() }
@@ -292,6 +429,7 @@ struct LAAStaffModelSettings: View {
 
     private func write(_ targets: [LAAStaffModelSetting], field: PendingField, restore: Bool = false) {
         guard pendingWrite == nil, !stale, loadedScope == scope, !targets.isEmpty,
+              !restore || restoreAvailable,
               let client = appState.client, appState.isConnected, let dashboard = appState.activeDashboardID,
               targets.allSatisfy({ target in target.params != nil && rows.contains { $0.id == target.id && $0.revision == target.revision } }) else { return }
         let token = generation
@@ -307,7 +445,7 @@ struct LAAStaffModelSettings: View {
                     let saved = try LAAStaffModelSetting.decode(result.anyValue)
                     requested = try targets.map { row in
                         guard let saved = saved.first(where: { $0.id == row.id }),
-                              saved.revision == source + ":" + (channel == "voice" ? String(row.revision.dropFirst(6)) : row.revision),
+                              LAAStaffModelComparison.matchesSiblingRevision(now: row, defaultRow: saved, channel: channel),
                               let next = row.applying(model: saved.model, provider: saved.provider, effort: saved.effort, fast: saved.fast)
                         else { throw LAAGroupsFailure.unreadable }
                         return next
@@ -346,8 +484,15 @@ struct LAAStaffModelSettings: View {
     @MainActor private func refresh(checking requested: [LAAStaffModelSetting]? = nil) async {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-LAA_UI_TEST_STAFF_MODELS") {
-            loadedScope = scope
-            rows = Self.sanitized(LAAStaffModelSetting.ordered(Self.debugFixtureRows(), profileOrder: canonicalProfileOrder))
+            let channel = scope
+            loadedScope = channel
+            rows = Self.sanitized(LAAStaffModelSetting.ordered(Self.debugFixtureRows(scope: channel), profileOrder: canonicalProfileOrder))
+            let siblingScope = LAAStaffModelComparison.siblingScope(for: channel)
+            let sibling = Self.sanitized(LAAStaffModelSetting.ordered(Self.debugFixtureRows(scope: siblingScope), profileOrder: canonicalProfileOrder))
+            siblingRows = sibling
+            siblingByProfile = Dictionary(sibling.map { ($0.profile, $0) }, uniquingKeysWith: { first, _ in first })
+            siblingLoadedScope = channel
+            siblingUnavailable = sibling.isEmpty
             stale = false
             failure = nil
             pendingWrite = nil
@@ -361,12 +506,20 @@ struct LAAStaffModelSettings: View {
             rows = []
             stale = false
             pendingWrite = nil
+            siblingRows = []
+            siblingByProfile = [:]
+            siblingLoadedScope = ""
+            siblingUnavailable = false
         }
         defer { if generation == token { pendingWrite = nil } }
         guard let client = appState.client, appState.isConnected, let dashboard = appState.activeDashboardID else {
             let message = "接続後に設定を読み込みます。"
             failure = message
             if !rows.isEmpty { stale = true }
+            siblingRows = []
+            siblingByProfile = [:]
+            siblingLoadedScope = ""
+            siblingUnavailable = true
             return
         }
         do {
@@ -376,7 +529,7 @@ struct LAAStaffModelSettings: View {
             guard !Task.isCancelled, generation == token, client === appState.client,
                   dashboard == appState.activeDashboardID else { return }
             let fresh = try LAAStaffModelSetting.decode(result.anyValue)
-            guard channel == "chat" || fresh.allSatisfy({ $0.revision.hasPrefix(channel + ":") }) else {
+            guard LAAStaffModelComparison.revisionsValid(fresh, scope: channel) else {
                 throw LAAGroupsFailure.unreadable
             }
             loadedScope = channel
@@ -396,6 +549,7 @@ struct LAAStaffModelSettings: View {
                 failure = message
                 AccessibilityNotification.Announcement(message).post()
             }
+            await refreshSibling(client: client, dashboard: dashboard, channel: channel, token: token)
         } catch {
             guard !Task.isCancelled, generation == token else { return }
             if requested == nil {
@@ -404,31 +558,113 @@ struct LAAStaffModelSettings: View {
             } else {
                 stale = true
             }
+            siblingRows = []
+            siblingByProfile = [:]
+            siblingLoadedScope = ""
+            siblingUnavailable = true
             let message = "社員の設定を確認できません。接続とサーバーのバージョンを確認してください。"
             failure = message
             AccessibilityNotification.Announcement(message).post()
         }
     }
 
+    /// Reads the paired scope for comparison only. Never adopts or seeds caches,
+    /// and never erases verified active rows when the pair read fails.
+    @MainActor private func refreshSibling(client: HermesClient, dashboard: UUID, channel: String, token: UUID) async {
+        let siblingScope = LAAStaffModelComparison.siblingScope(for: channel)
+        do {
+            let result = try await client.laaGroupsRPC("laa.groups.list", params: ["staff_settings": true, "staff_scope": siblingScope])
+            guard !Task.isCancelled, generation == token, client === appState.client,
+                  dashboard == appState.activeDashboardID, channel == scope else { return }
+            let fresh = try LAAStaffModelSetting.decode(result.anyValue)
+            guard LAAStaffModelComparison.revisionsValid(fresh, scope: siblingScope) else {
+                throw LAAGroupsFailure.unreadable
+            }
+            let ordered = Self.sanitized(LAAStaffModelSetting.ordered(fresh, profileOrder: canonicalProfileOrder))
+            siblingRows = ordered
+            siblingByProfile = Dictionary(ordered.map { ($0.profile, $0) }, uniquingKeysWith: { first, _ in first })
+            siblingLoadedScope = channel
+            siblingUnavailable = ordered.isEmpty
+            let complete = LAAStaffModelComparison.completeRoster(ordered, profileOrder: canonicalProfileOrder)
+            let activeRegular = rows.filter { $0.profile != isolatedProfile }
+            let allVerified = activeRegular.allSatisfy { row in
+                LAAStaffModelComparison.verifiedCounterpart(
+                    for: row,
+                    activeScope: channel,
+                    siblingByProfile: siblingByProfile,
+                    siblingAvailable: true
+                ) != nil
+            }
+            if (!complete || !allVerified), failure == nil {
+                failure = siblingFailureMessage
+            }
+        } catch {
+            guard !Task.isCancelled, generation == token, channel == scope else { return }
+            siblingRows = []
+            siblingByProfile = [:]
+            siblingLoadedScope = channel
+            siblingUnavailable = true
+            if failure == nil {
+                failure = siblingFailureMessage
+            }
+        }
+    }
+
     #if DEBUG
-    private static func debugFixtureRows() -> [LAAStaffModelSetting] {
+    /// Complete 12 regular + isolated fixture for both channels and scopes.
+    /// Covers equal, model-only, effort-only, provider-only and Fast-only
+    /// differences so bulk and restore can be exercised end to end.
+    private static func debugFixtureRows(scope: String) -> [LAAStaffModelSetting] {
+        let isDefault = scope.hasPrefix("default_")
+        let isVoice = scope.hasSuffix("voice")
+        let revisionPrefix: String
+        switch scope {
+        case "default_chat": revisionPrefix = "default_chat:"
+        case "voice": revisionPrefix = "voice:"
+        case "default_voice": revisionPrefix = "default_voice:"
+        default: revisionPrefix = ""
+        }
         let standardChoices: [[String: Any]] = [
             ["provider": "laa-pi", "model": "gemini-4-neon", "efforts": ["medium", "high", "xhigh"], "supports_fast": false],
             ["provider": "laa-agy", "model": "gemini-4-carbon", "efforts": ["low", "medium", "high"], "supports_fast": false],
             ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": true],
+            ["provider": "laa-agy", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": true],
         ]
-        let designChoices = standardChoices
         let uncensoredChoices: [[String: Any]] = [
             ["provider": "laa-monet-uncensored", "model": "deepseek-v4.1-flash-abliterated", "efforts": ["high"], "supports_fast": false],
             ["provider": "laa-monet-uncensored", "model": "laa-colab-open-llm", "efforts": ["medium", "high"], "supports_fast": false],
         ]
-        let raw: [[String: Any]] = [
-            ["profile": "laa-monet", "revision": "1", "provider": "laa-pi", "model": "gemini-4-neon", "effort": "xhigh", "fast": false, "choices": standardChoices],
-            ["profile": "laa-cto", "revision": "1", "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "high", "fast": true, "choices": standardChoices],
-            ["profile": "laa-design", "revision": "1", "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "max", "fast": true, "choices": designChoices],
-            ["profile": "laa-argus", "revision": "1", "provider": "laa-pi", "model": "gpt-6.3-astra", "effort": "max", "fast": false, "choices": standardChoices],
-            ["profile": "laa-monet-uncensored", "revision": "1", "provider": "laa-monet-uncensored", "model": "deepseek-v4.1-flash-abliterated", "effort": "high", "fast": false, "choices": uncensoredChoices],
+        typealias V = (provider: String, model: String, effort: String, fast: Bool)
+        let equalNeon: (V, V) = (("laa-pi", "gemini-4-neon", "high", false), ("laa-pi", "gemini-4-neon", "high", false))
+        let entries: [(profile: String, now: V, def: V)] = [
+            ("laa-monet", isVoice ? ("laa-agy", "gemini-4-carbon", "high", false) : ("laa-pi", "gemini-4-neon", "xhigh", false),
+                          ("laa-pi", "gemini-4-neon", "xhigh", false)),
+            ("laa-cmo", ("laa-pi", "gpt-6.3-astra", "high", false), ("laa-pi", "gemini-4-neon", "high", false)),
+            ("laa-cfo", ("laa-pi", "gemini-4-neon", "high", false), ("laa-pi", "gemini-4-neon", "xhigh", false)),
+            ("laa-cpo", ("laa-pi", "gpt-6.3-astra", "high", true), ("laa-pi", "gpt-6.3-astra", "high", false)),
+            ("laa-cto", ("laa-pi", "gpt-6.3-astra", "high", false), ("laa-agy", "gpt-6.3-astra", "high", false)),
+            ("laa-clo", equalNeon.0, equalNeon.1),
+            ("laa-cso", equalNeon.0, equalNeon.1),
+            ("laa-design", ("laa-pi", "gpt-6.3-astra", "max", true), ("laa-pi", "gemini-4-neon", "high", false)),
+            ("laa-researcher", equalNeon.0, equalNeon.1),
+            ("laa-reviewer", equalNeon.0, equalNeon.1),
+            ("laa-argus", ("laa-pi", "gpt-6.3-astra", "max", false), ("laa-pi", "gpt-6.3-astra", "max", false)),
+            ("laa-cro", equalNeon.0, equalNeon.1),
+            ("laa-monet-uncensored", ("laa-monet-uncensored", "deepseek-v4.1-flash-abliterated", "high", false),
+                                     ("laa-monet-uncensored", "deepseek-v4.1-flash-abliterated", "high", false)),
         ]
+        let raw: [[String: Any]] = entries.map { entry in
+            let value = isDefault ? entry.def : entry.now
+            return [
+                "profile": entry.profile,
+                "revision": revisionPrefix + "1",
+                "provider": value.provider,
+                "model": value.model,
+                "effort": value.effort,
+                "fast": value.fast,
+                "choices": entry.profile == "laa-monet-uncensored" ? uncensoredChoices : standardChoices,
+            ]
+        }
         return (try? LAAStaffModelSetting.decode(["staff_settings": raw])) ?? []
     }
     #endif
@@ -436,15 +672,20 @@ struct LAAStaffModelSettings: View {
 
 private struct LAAStaffModelRow: View {
     let row: LAAStaffModelSetting
+    let sibling: LAAStaffModelSetting?
+    let siblingUnavailable: Bool
+    let defaults: Bool
     let pendingField: LAAStaffModelSettings.PendingField?
     let stale: Bool
     let locked: Bool
     let desktop: Bool
     let voice: Bool
     let allowListRevision: Int
+    let availableWidth: CGFloat
     let change: (LAAStaffModelSetting, LAAStaffModelSettings.PendingField) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.pixelLength) private var pixelLength
 
     private var staff: LAAStaff? { LAAStaff(profile: row.profile) }
     private var name: String { staff?.name ?? row.profile }
@@ -520,47 +761,42 @@ private struct LAAStaffModelRow: View {
     private var snapshotKey: String {
         let choicesKey = uniqueChoices.map { "\($0.provider):\($0.model):\($0.efforts.joined(separator: ","))" }.joined(separator: "|")
         return [row.profile, row.revision, row.provider, row.model, row.effort, "\(row.fast)",
+                "\(defaults)", "\(siblingUnavailable)", sibling?.revision ?? "-", sibling?.model ?? "-",
+                sibling?.effort ?? "-", "\(sibling?.fast ?? false)",
                 "\(stale)", "\(locked)", "\(voice)", "\(allowListRevision)", String(describing: pendingField), choicesKey].joined(separator: "\u{1E}")
     }
 
-    private var avatarSize: CGFloat { desktop ? 42 : 44 }
+    private var avatarSize: CGFloat { (desktop ? 28 : 36) * LAAType.platformScale }
+
+    private var usesHorizontalLayout: Bool {
+        desktop && !dynamicTypeSize.isAccessibilitySize && availableWidth >= 680 * LAAType.platformScale
+    }
 
     var body: some View {
         Group {
-            if desktop && !dynamicTypeSize.isAccessibilitySize {
-                ViewThatFits(in: .horizontal) {
-                    horizontalLayout
-                    stackedLayout
-                }
+            if usesHorizontalLayout {
+                horizontalLayout
             } else {
                 stackedLayout
             }
         }
-        .padding(.vertical, desktop ? LAASpace.s12 : LAASpace.s12)
+        .padding(.vertical, 12 * LAAType.platformScale)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(baseID + ".row")
     }
 
     private var horizontalLayout: some View {
-        HStack(alignment: .center, spacing: LAASpace.s16) {
+        HStack(alignment: .top, spacing: 16 * LAAType.platformScale) {
             identity
-                .frame(width: 172, alignment: .leading)
-            VStack(alignment: .leading, spacing: LAASpace.s4) {
-                controls
-                    .fixedSize(horizontal: true, vertical: false)
-                warningNote
-            }
-            Spacer(minLength: 0)
+                .frame(width: 172 * LAAType.platformScale, alignment: .leading)
+            comparisonColumn
         }
     }
 
     private var stackedLayout: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s8) {
+        VStack(alignment: .leading, spacing: 8 * LAAType.platformScale) {
             identity
-            VStack(alignment: .leading, spacing: LAASpace.s4) {
-                controls
-                warningNote
-            }
+            comparisonColumn
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -572,17 +808,150 @@ private struct LAAStaffModelRow: View {
                 Text(verbatim: name)
                     .laaTextStyle(.rowTitle)
                     .foregroundStyle(LAAColor.text)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 if !role.isEmpty {
                     Text(verbatim: role)
                         .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
         }
+    }
+
+    @ViewBuilder private var comparisonColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if defaults {
+                nowSummaryBlock
+                insetRule
+                editableBlock(caption: "デフォルト")
+            } else {
+                editableBlock(caption: "現在の設定")
+                insetRule
+                defaultSummaryBlock
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var insetRule: some View {
+        Rectangle()
+            .fill(LAAColor.separator)
+            .frame(height: pixelLength)
+            .padding(.vertical, 8 * LAAType.platformScale)
+            .accessibilityHidden(true)
+    }
+
+    private func editableBlock(caption: String) -> some View {
+        VStack(alignment: .leading, spacing: 4 * LAAType.platformScale) {
+            Text(verbatim: caption)
+                .laaTextStyle(.note)
+                .foregroundStyle(LAAColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            controls
+        }
+    }
+
+    private var nowSummaryBlock: some View {
+        VStack(alignment: .leading, spacing: 4 * LAAType.platformScale) {
+            Text(verbatim: "現在")
+                .laaTextStyle(.note)
+                .foregroundStyle(LAAColor.secondaryText)
+            nowSummary
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(baseID + ".now")
+    }
+
+    @ViewBuilder private var nowSummary: some View {
+        if let sibling {
+            VStack(alignment: .leading, spacing: 2 * LAAType.platformScale) {
+                Text(verbatim: summaryModel(sibling))
+                    .laaTextStyle(.rowTitle)
+                    .foregroundStyle(LAAColor.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = summaryDetail(sibling, counterpart: row) {
+                    Text(verbatim: detail)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } else {
+            Text(verbatim: "—")
+                .laaTextStyle(.rowTitle)
+                .foregroundStyle(LAAColor.secondaryText)
+                .accessibilityLabel(Text(verbatim: "現在の設定を確認できません。再読み込みしてください。"))
+        }
+    }
+
+    private var defaultSummaryBlock: some View {
+        VStack(alignment: .leading, spacing: 4 * LAAType.platformScale) {
+            Text(verbatim: "デフォルト")
+                .laaTextStyle(.note)
+                .foregroundStyle(LAAColor.secondaryText)
+            defaultSummary
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(baseID + ".default")
+    }
+
+    @ViewBuilder private var defaultSummary: some View {
+        if let sibling {
+            if row.confirms(sibling) {
+                Text(verbatim: "現在と同じ")
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+            } else {
+                VStack(alignment: .leading, spacing: 2 * LAAType.platformScale) {
+                    Text(verbatim: summaryModel(sibling))
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail = summaryDetail(sibling, counterpart: row) {
+                        Text(verbatim: detail)
+                            .laaTextStyle(.note)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        } else {
+            Text(verbatim: "—")
+                .laaTextStyle(.secondary)
+                .foregroundStyle(LAAColor.secondaryText)
+                .accessibilityLabel(Text(verbatim: "デフォルトを確認できません。再読み込みしてください。"))
+        }
+    }
+
+    private func summaryModel(_ setting: LAAStaffModelSetting) -> String {
+        if let fixedRuntime { return fixedRuntime.name }
+        let name = LAAModelCapsule.displayName(model: setting.model, provider: setting.provider) ?? setting.model
+        let collisions = setting.choices.filter {
+            (LAAModelCapsule.displayName(model: $0.model, provider: $0.provider) ?? $0.model) == name
+                && $0.provider != setting.provider
+        }
+        guard !collisions.isEmpty else { return name }
+        return "\(name)（\(providerLabel(setting.provider))）"
+    }
+
+    private func providerLabel(_ provider: String) -> String {
+        let clean = provider.lowercased().replacingOccurrences(of: "custom:", with: "")
+        return clean.hasPrefix("laa-") ? String(clean.dropFirst(4)) : clean
+    }
+
+    private func summaryDetail(_ setting: LAAStaffModelSetting, counterpart: LAAStaffModelSetting) -> String? {
+        var parts: [String] = []
+        if fixedRuntime == nil, !setting.effort.isEmpty {
+            parts.append(setting.effort)
+        }
+        let supportsFast = setting.current?.supportsFast == true || counterpart.current?.supportsFast == true
+        if supportsFast || setting.fast || counterpart.fast {
+            parts.append(setting.fast ? "Fast オン" : "Fast オフ")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var controls: some View {
@@ -638,7 +1007,7 @@ private struct LAAStaffModelRow: View {
                         changing: pendingField == .fast,
                         pressable: !locked
                     )
-                    .frame(minWidth: max(44, LAASpacing.minimumTouchTarget), minHeight: max(44, LAASpacing.minimumTouchTarget))
+                    .frame(minWidth: LAAButtonMetrics.chromeSurfaceHit, minHeight: LAAButtonMetrics.chromeSurfaceHit)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -649,15 +1018,6 @@ private struct LAAStaffModelRow: View {
                 .accessibilityAddTraits(row.fast ? .isSelected : [])
                 .accessibilityIdentifier(baseID + ".fast")
             }
-        }
-    }
-
-    @ViewBuilder private var warningNote: some View {
-        if staff == .monetUncensored {
-            Text(verbatim: "Colab / Refuseless・公開情報のみ")
-                .laaTextStyle(.note)
-                .foregroundStyle(LAAColor.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -914,7 +1274,7 @@ private struct LAAStaffBulkModelSheet: View {
                                     selectedFast.toggle()
                                 } label: {
                                     LAAFastCapsuleLabel(on: selectedFast, changing: false, pressable: true)
-                                        .frame(minWidth: max(44, LAASpacing.minimumTouchTarget), minHeight: max(44, LAASpacing.minimumTouchTarget))
+                                        .frame(minWidth: LAAButtonMetrics.chromeSurfaceHit, minHeight: LAAButtonMetrics.chromeSurfaceHit)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -932,17 +1292,19 @@ private struct LAAStaffBulkModelSheet: View {
 
                 Spacer(minLength: 0)
 
-                Button {
-                    guard let choice = selectedChoice, !selectedEffort.isEmpty else { return }
-                    onApply(choice.provider, choice.model, selectedEffort, choice.supportsFast ? selectedFast : nil)
-                    dismiss()
-                } label: {
-                    Text(verbatim: "全社員に適用（\(regular.count)名）")
-                        .frame(maxWidth: .infinity)
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Button {
+                        guard let choice = selectedChoice, !selectedEffort.isEmpty else { return }
+                        onApply(choice.provider, choice.model, selectedEffort, choice.supportsFast ? selectedFast : nil)
+                        dismiss()
+                    } label: {
+                        Text(verbatim: "全社員に適用（\(regular.count)名）")
+                    }
+                    .laaButton(.primary)
+                    .disabled(selectedChoice == nil || selectedEffort.isEmpty)
+                    .accessibilityIdentifier("laa.staffModels.bulk.apply")
                 }
-                .laaGlassButton(prominent: true)
-                .disabled(selectedChoice == nil || selectedEffort.isEmpty)
-                .accessibilityIdentifier("laa.staffModels.bulk.apply")
             }
             .padding(LAASpace.s24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

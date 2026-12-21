@@ -115,7 +115,7 @@ struct LAABrainLocalCreateView: View {
                     .foregroundStyle(LAAColor.secondaryText)
                     .lineLimit(1)
                 TextField(AppLocalization.string("ノート名"), text: $draft.name)
-                    .font(LAAKit.LAAType.display(size: desktop ? desktopTitleSize : phoneTitleSize))
+                    .laaInputTextFont()
                     .foregroundStyle(LAAColor.text)
                     .focused($nameFocused)
                     .accessibilityIdentifier("laa.brain.localCreate.name")
@@ -167,6 +167,7 @@ struct LAABrainLocalCreateView: View {
         Form {
             Section {
                 TextField(AppLocalization.string("フォルダ名"), text: $draft.name)
+                    .laaInputTextFont()
                     .focused($nameFocused)
                     .accessibilityIdentifier("laa.brain.localCreate.name")
                     .submitLabel(.done)

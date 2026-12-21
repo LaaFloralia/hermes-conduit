@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// What the chat composer's Fast capsule shows and offers. The value is the
@@ -91,16 +92,20 @@ struct LAAFastCapsuleLabel: View {
     var body: some View {
         HStack(spacing: LAASpacing.x1) {
             if changing { Text(verbatim: "Changing").laaTextStyle(.note) }
-            Image(systemName: on ? "bolt.fill" : "bolt")
-                .font(.system(size: 13, weight: .semibold))
+            LAAMotionActionIcon(
+                spec: LAAMotionActionSpec(kind: .fast, selected: on),
+                size: LAAIconSize.inline * LAAType.platformScale
+            )
             Text(verbatim: word)
         }
         .laaTextStyle(.secondary)
         .foregroundStyle(on ? LAAColor.link : LAAColor.secondaryText)
-        .padding(.horizontal, LAASpacing.x3).frame(minHeight: 36)
+        .padding(.horizontal, LAASpacing.x3)
+        .frame(minHeight: LAAButtonMetrics.chromeIcon.visual)
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
-        .conduitGlassControl(cornerRadius: 18, tint: pressable ? LAAColor.link.opacity(0.06) : .clear,
+        .conduitGlassControl(cornerRadius: LAAButtonMetrics.chromeIcon.visual / 2,
+                             tint: pressable ? LAAColor.link.opacity(0.06) : .clear,
                              interactive: pressable)
     }
 }

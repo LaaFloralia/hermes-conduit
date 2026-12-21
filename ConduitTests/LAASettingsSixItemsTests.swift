@@ -1,0 +1,449 @@
+#if LAA_BUILD && DEBUG
+import LAAKit
+import SwiftUI
+import XCTest
+@testable import Conduit
+
+/// Pure data-model tests for the Settings six items: auto ME policy/store,
+/// session MSA matrix, staff character catalog, and chat typography keys.
+@MainActor
+final class LAASettingsSixItemsTests: XCTestCase {
+
+    // MARK: - LAAChatAutoMEStore
+
+    func testAutoMEStoreDefaultsOffAndPersistsToggleInIsolatedSuite() throws {
+        let suite = "laa.settings-test.autome.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(LAAChatAutoMEStore.defaultsKey, "laa.chat.autoME.enabled")
+
+        let store = LAAChatAutoMEStore(defaults: defaults)
+        XCTAssertFalse(store.enabled)
+        XCTAssertFalse(LAAChatAutoMEStore.storedEnabled(in: defaults))
+
+        store.setEnabled(true)
+        XCTAssertTrue(store.enabled)
+        XCTAssertTrue(LAAChatAutoMEStore.storedEnabled(in: defaults))
+
+        let reloaded = LAAChatAutoMEStore(defaults: defaults)
+        XCTAssertTrue(reloaded.enabled)
+
+        reloaded.setEnabled(false)
+        XCTAssertFalse(reloaded.enabled)
+        XCTAssertFalse(LAAChatAutoMEStore.storedEnabled(in: defaults))
+
+        defaults.set(true, forKey: LAAChatAutoMEStore.defaultsKey)
+        reloaded.reload()
+        XCTAssertTrue(reloaded.enabled)
+    }
+
+    // MARK: - LAAChatAutoMEPolicy
+
+    func testAutoMEPolicyRulesCoverAllNineCategories() {
+        XCTAssertEqual(LAAChatAutoMEPolicy.policyRules.count, 9)
+        XCTAssertEqual(LAAChatAutoMEPolicy.policyRules.map(\.category), LAAChatAutoMEPolicy.TaskCategory.allCases)
+        XCTAssertTrue(LAAChatAutoMEPolicy.manualOverrideWins)
+        XCTAssertFalse(LAAChatAutoMEPolicy.manualOverrideNote.isEmpty)
+    }
+
+    func testAutoMEPolicyClassifiesDesignAndReviewToAstra() {
+        let design = LAAChatAutoMEPolicy.classify("ロゴと配色のデザインを直して")
+        XCTAssertEqual(design.category, .design)
+        XCTAssertEqual(design.model, "gpt-6.3-astra")
+        XCTAssertEqual(design.provider, "pi")
+        XCTAssertEqual(design.effort, "high")
+
+        let majorDesign = LAAChatAutoMEPolicy.classify("ブランドの3Dモデルを作って")
+        XCTAssertEqual(majorDesign.category, .design)
+        XCTAssertEqual(majorDesign.model, "gpt-6.3-astra")
+        XCTAssertEqual(majorDesign.effort, "max")
+
+        let review = LAAChatAutoMEPolicy.classify("この変更をレビューして監査して")
+        XCTAssertEqual(review.category, .review)
+        XCTAssertEqual(review.model, "gpt-6.3-astra")
+        XCTAssertEqual(review.provider, "pi")
+        XCTAssertEqual(review.effort, "high")
+    }
+
+    func testAutoMEPolicyClassifiesTradingToCarbon() {
+        let trading = LAAChatAutoMEPolicy.classify("Gazaniaの売買ロジックをbacktestして")
+        XCTAssertEqual(trading.category, .trading)
+        XCTAssertEqual(trading.model, "gemini-4-carbon")
+        XCTAssertEqual(trading.provider, "antigravity")
+        XCTAssertEqual(trading.effort, "high")
+    }
+
+    func testAutoMEPolicyClassifiesSecurityToNeon() {
+        let security = LAAChatAutoMEPolicy.classify("認証と権限の脆弱性を点検して")
+        XCTAssertEqual(security.category, .security)
+        XCTAssertEqual(security.model, "gemini-4-neon")
+        XCTAssertEqual(security.provider, "antigravity")
+        XCTAssertEqual(security.effort, "high")
+
+        let critical = LAAChatAutoMEPolicy.classify("secretの漏洩が重大か確認して")
+        XCTAssertEqual(critical.category, .security)
+        XCTAssertEqual(critical.model, "gemini-4-neon")
+        XCTAssertEqual(critical.effort, "xhigh")
+    }
+
+    func testAutoMEPolicyClassifiesImplementationToHeliumWithDS1214Note() {
+        let implementation = LAAChatAutoMEPolicy.classify("このバグを修正してテストを足して")
+        XCTAssertEqual(implementation.category, .implementation)
+        XCTAssertEqual(implementation.model, "gemini-helium")
+        XCTAssertEqual(implementation.provider, "antigravity")
+        XCTAssertEqual(implementation.effort, "high")
+        XCTAssertTrue(implementation.reason.contains("DS1214"))
+        XCTAssertTrue(implementation.reason.contains("Helium"))
+    }
+
+    func testAutoMEPolicyFallsBackToHeliumForJapaneseAndEmptyInput() {
+        let japanese = LAAChatAutoMEPolicy.classify("この原稿を推敲して翻訳もして")
+        XCTAssertEqual(japanese.category, .japanese)
+        XCTAssertEqual(japanese.model, "gemini-helium")
+        XCTAssertEqual(japanese.provider, "antigravity")
+        XCTAssertEqual(japanese.effort, "high")
+
+        let empty = LAAChatAutoMEPolicy.classify("   \n ")
+        XCTAssertEqual(empty.category, .quick)
+        XCTAssertEqual(empty.model, "gemini-helium")
+        XCTAssertEqual(empty.provider, "antigravity")
+        XCTAssertEqual(empty.effort, "high")
+
+        let quick = LAAChatAutoMEPolicy.classify("こんにちは")
+        XCTAssertEqual(quick.category, .quick)
+        XCTAssertEqual(quick.model, "gemini-helium")
+    }
+
+    // MARK: - LAASessionMSAMatrix
+
+    func testSessionMSAMatrixInvariantsAndSeats() {
+        XCTAssertEqual(LAASessionMSAMatrix.policyVersion, "bridge-subscriptions-v2 (2026-12-21)")
+        XCTAssertEqual(LAASessionMSAMatrix.invariants.count, 5)
+        XCTAssertEqual(LAASessionMSAMatrix.rows.map(\.id), ["standard", "design", "security", "critical", "trading"])
+
+        let byID = Dictionary(uniqueKeysWithValues: LAASessionMSAMatrix.rows.map { ($0.id, $0) })
+
+        XCTAssertEqual(byID["standard"]?.mainSeat, "Helium High")
+        XCTAssertTrue(byID["standard"]?.subSeat.contains("DS1214 High") ?? false)
+        XCTAssertEqual(byID["standard"]?.adviserSeat, "—")
+        XCTAssertEqual(byID["standard"]?.preset, "preset-helium-ds1214")
+
+        XCTAssertEqual(byID["design"]?.mainSeat, "Helium High")
+        XCTAssertTrue(byID["design"]?.subSeat.lowercased().contains("astra high") ?? false)
+        XCTAssertTrue(byID["design"]?.subSeat.lowercased().contains("design") ?? false)
+        XCTAssertEqual(byID["design"]?.adviserSeat, "—")
+        XCTAssertEqual(byID["design"]?.preset, "preset-helium-astra")
+
+        XCTAssertEqual(byID["security"]?.mainSeat, "Neon High")
+        XCTAssertTrue(byID["security"]?.subSeat.contains("DS1214 High") ?? false)
+        XCTAssertEqual(byID["security"]?.adviserSeat, "—")
+        XCTAssertEqual(byID["security"]?.preset, "preset-neon-ds1214")
+
+        XCTAssertEqual(byID["critical"]?.mainSeat, "Neon XHigh")
+        XCTAssertTrue(byID["critical"]?.subSeat.contains("DS1214 Max") ?? false)
+        XCTAssertEqual(byID["critical"]?.adviserSeat, "Astra Max")
+        XCTAssertEqual(byID["critical"]?.preset, "preset-neon-astra-helium")
+
+        XCTAssertEqual(byID["trading"]?.mainSeat, "Carbon High")
+        XCTAssertTrue(byID["trading"]?.subSeat.contains("DS1214 Max") ?? false)
+        XCTAssertEqual(byID["trading"]?.adviserSeat, "Astra Max")
+        XCTAssertEqual(byID["trading"]?.preset, "preset-carbon-astra-helium")
+
+        // Workers and Colab are separate notes, never a sixth automatic router row.
+        XCTAssertTrue(LAASessionMSAMatrix.workersNote.contains("DS1214"))
+        XCTAssertTrue(LAASessionMSAMatrix.workersNote.contains("High / Max"))
+        XCTAssertTrue(LAASessionMSAMatrix.workersNote.contains("pi-fireworks"))
+        XCTAssertTrue(LAASessionMSAMatrix.workersNote.contains("pi-deepinfra"))
+        XCTAssertTrue(LAASessionMSAMatrix.colabNote.contains("Muse Glimmer 1.5 30B"))
+        XCTAssertTrue(LAASessionMSAMatrix.colabNote.contains("Colab L4"))
+        XCTAssertTrue(LAASessionMSAMatrix.colabNote.contains("公開・合成データのみ"))
+        for legacy in ["public-synthetic", "review", "architecture-security", "hard-critical"] {
+            XCTAssertNil(byID[legacy], "legacy row must be gone: \(legacy)")
+        }
+
+        let invariants = LAASessionMSAMatrix.invariants.joined(separator: "\n")
+        XCTAssertTrue(invariants.contains("GPT-6.3 Astra"))
+        XCTAssertTrue(invariants.contains("サブ実装ワーカー禁止"))
+        XCTAssertTrue(invariants.contains("Gemini Helium"))
+        XCTAssertTrue(invariants.contains("サブワーカー・フォールバック禁止"))
+        XCTAssertTrue(invariants.contains("DS1214"))
+        XCTAssertTrue(invariants.contains("Muse Glimmer 1.5 30B"))
+        XCTAssertTrue(invariants.contains("Colab L4"))
+        XCTAssertTrue(invariants.contains("pi-openai-api"))
+        XCTAssertTrue(invariants.contains("無効"))
+
+        // Helium is never a sub seat; Astra is never a sub implementation worker except design.
+        for row in LAASessionMSAMatrix.rows {
+            XCTAssertFalse(row.subSeat.contains("Helium"), "Helium must not be a sub seat: \(row.id)")
+            if row.id != "design" {
+                XCTAssertFalse(row.subSeat.contains("Astra"), "Astra must not be an implementation worker: \(row.id)")
+            }
+        }
+
+        // DS1214 High and Max are present as sub implementation workers.
+        let subSeats = LAASessionMSAMatrix.rows.map(\.subSeat)
+        XCTAssertTrue(subSeats.contains { $0.contains("DS1214 High") })
+        XCTAssertTrue(subSeats.contains { $0.contains("DS1214 Max") })
+    }
+
+    // MARK: - LAAStaffModelComparison
+
+    private func staffSetting(
+        profile: String,
+        revision: String,
+        model: String = "gemini-4-neon",
+        provider: String = "laa-pi",
+        effort: String = "high",
+        fast: Bool = false
+    ) throws -> LAAStaffModelSetting {
+        let choices: [[String: Any]] = [
+            ["provider": "laa-pi", "model": "gemini-4-neon", "efforts": ["medium", "high", "xhigh"], "supports_fast": false],
+            ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": true],
+            ["provider": "laa-agy", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": true],
+        ]
+        let raw: [[String: Any]] = [[
+            "profile": profile,
+            "revision": revision,
+            "provider": provider,
+            "model": model,
+            "effort": effort,
+            "fast": fast,
+            "choices": choices,
+        ]]
+        return try XCTUnwrap(LAAStaffModelSetting.decode(["staff_settings": raw]).first)
+    }
+
+    private var staffProfileOrder: [String] {
+        ([LAAStaff.monet] + LAAStaff.members(of: .employee) + [.monetUncensored]).map { "laa-\($0.rawValue)" }
+    }
+
+    private func completeStaffRows(scope: String) throws -> [LAAStaffModelSetting] {
+        let prefix: String
+        switch scope {
+        case "default_chat": prefix = "default_chat:"
+        case "voice": prefix = "voice:"
+        case "default_voice": prefix = "default_voice:"
+        default: prefix = ""
+        }
+        let raw: [[String: Any]] = staffProfileOrder.map { profile in
+            [
+                "profile": profile,
+                "revision": prefix + "1",
+                "provider": "laa-pi",
+                "model": "gemini-4-neon",
+                "effort": "high",
+                "fast": false,
+                "choices": [
+                    ["provider": "laa-pi", "model": "gemini-4-neon", "efforts": ["medium", "high", "xhigh"], "supports_fast": false],
+                ],
+            ]
+        }
+        return try LAAStaffModelSetting.decode(["staff_settings": raw])
+    }
+
+    func testStaffModelComparisonSiblingScopes() {
+        XCTAssertEqual(LAAStaffModelComparison.siblingScope(for: "chat"), "default_chat")
+        XCTAssertEqual(LAAStaffModelComparison.siblingScope(for: "default_chat"), "chat")
+        XCTAssertEqual(LAAStaffModelComparison.siblingScope(for: "voice"), "default_voice")
+        XCTAssertEqual(LAAStaffModelComparison.siblingScope(for: "default_voice"), "voice")
+    }
+
+    func testStaffModelComparisonRevisionShapes() throws {
+        let chat = try staffSetting(profile: "laa-monet", revision: "7")
+        let defaultChat = try staffSetting(profile: "laa-monet", revision: "default_chat:7")
+        let voice = try staffSetting(profile: "laa-monet", revision: "voice:7")
+        let defaultVoice = try staffSetting(profile: "laa-monet", revision: "default_voice:7")
+
+        XCTAssertTrue(LAAStaffModelComparison.revisionsValid([chat], scope: "chat"))
+        XCTAssertTrue(LAAStaffModelComparison.revisionsValid([defaultChat], scope: "default_chat"))
+        XCTAssertFalse(LAAStaffModelComparison.revisionsValid([chat], scope: "default_chat"))
+        XCTAssertTrue(LAAStaffModelComparison.revisionsValid([voice], scope: "voice"))
+        XCTAssertFalse(LAAStaffModelComparison.revisionsValid([chat], scope: "voice"))
+        XCTAssertTrue(LAAStaffModelComparison.revisionsValid([defaultVoice], scope: "default_voice"))
+        XCTAssertFalse(LAAStaffModelComparison.revisionsValid([voice], scope: "default_voice"))
+        XCTAssertFalse(LAAStaffModelComparison.revisionsValid([chat], scope: "unknown"))
+    }
+
+    func testStaffModelComparisonMatchesSiblingRevision() throws {
+        let nowChat = try staffSetting(profile: "laa-monet", revision: "7")
+        let defaultChat = try staffSetting(profile: "laa-monet", revision: "default_chat:7")
+        let staleChat = try staffSetting(profile: "laa-monet", revision: "default_chat:6")
+        let bareChat = try staffSetting(profile: "laa-monet", revision: "7")
+
+        XCTAssertTrue(LAAStaffModelComparison.matchesSiblingRevision(now: nowChat, defaultRow: defaultChat, channel: "chat"))
+        XCTAssertFalse(LAAStaffModelComparison.matchesSiblingRevision(now: nowChat, defaultRow: staleChat, channel: "chat"))
+        XCTAssertFalse(LAAStaffModelComparison.matchesSiblingRevision(now: nowChat, defaultRow: bareChat, channel: "chat"))
+
+        let nowVoice = try staffSetting(profile: "laa-monet", revision: "voice:7")
+        let defaultVoice = try staffSetting(profile: "laa-monet", revision: "default_voice:7")
+        let staleVoice = try staffSetting(profile: "laa-monet", revision: "default_voice:6")
+        let unprefixedVoice = try staffSetting(profile: "laa-monet", revision: "7")
+
+        XCTAssertTrue(LAAStaffModelComparison.matchesSiblingRevision(now: nowVoice, defaultRow: defaultVoice, channel: "voice"))
+        XCTAssertFalse(LAAStaffModelComparison.matchesSiblingRevision(now: nowVoice, defaultRow: staleVoice, channel: "voice"))
+        XCTAssertFalse(LAAStaffModelComparison.matchesSiblingRevision(now: unprefixedVoice, defaultRow: defaultVoice, channel: "voice"))
+        XCTAssertFalse(LAAStaffModelComparison.matchesSiblingRevision(now: nowVoice, defaultRow: defaultChat, channel: "voice"))
+        XCTAssertFalse(LAAStaffModelComparison.matchesSiblingRevision(now: nowChat, defaultRow: defaultChat, channel: "unknown"))
+    }
+
+    func testStaffModelComparisonVerifiedCounterpartBothDirections() throws {
+        let nowChat = try staffSetting(profile: "laa-monet", revision: "3")
+        let defaultChat = try staffSetting(profile: "laa-monet", revision: "default_chat:3")
+        let staleDefault = try staffSetting(profile: "laa-monet", revision: "default_chat:2")
+
+        let chatMap = [defaultChat.profile: defaultChat]
+        XCTAssertEqual(
+            LAAStaffModelComparison.verifiedCounterpart(for: nowChat, activeScope: "chat", siblingByProfile: chatMap, siblingAvailable: true),
+            defaultChat
+        )
+        XCTAssertNil(
+            LAAStaffModelComparison.verifiedCounterpart(for: nowChat, activeScope: "chat", siblingByProfile: [staleDefault.profile: staleDefault], siblingAvailable: true)
+        )
+        XCTAssertNil(
+            LAAStaffModelComparison.verifiedCounterpart(for: nowChat, activeScope: "chat", siblingByProfile: chatMap, siblingAvailable: false)
+        )
+
+        let nowMap = [nowChat.profile: nowChat]
+        XCTAssertEqual(
+            LAAStaffModelComparison.verifiedCounterpart(for: defaultChat, activeScope: "default_chat", siblingByProfile: nowMap, siblingAvailable: true),
+            nowChat
+        )
+
+        let nowVoice = try staffSetting(profile: "laa-monet", revision: "voice:3")
+        let defaultVoice = try staffSetting(profile: "laa-monet", revision: "default_voice:3")
+        XCTAssertEqual(
+            LAAStaffModelComparison.verifiedCounterpart(for: nowVoice, activeScope: "voice", siblingByProfile: [defaultVoice.profile: defaultVoice], siblingAvailable: true),
+            defaultVoice
+        )
+        XCTAssertEqual(
+            LAAStaffModelComparison.verifiedCounterpart(for: defaultVoice, activeScope: "default_voice", siblingByProfile: [nowVoice.profile: nowVoice], siblingAvailable: true),
+            nowVoice
+        )
+    }
+
+    func testStaffModelSettingConfirmsEqualityAcrossFields() throws {
+        let base = try staffSetting(profile: "laa-monet", revision: "1", model: "gpt-6.3-astra", provider: "laa-pi", effort: "high", fast: true)
+        let same = try staffSetting(profile: "laa-monet", revision: "2", model: "gpt-6.3-astra", provider: "laa-pi", effort: "high", fast: true)
+        XCTAssertTrue(base.confirms(same), "revision alone must not break equality")
+
+        let modelDiff = try staffSetting(profile: "laa-monet", revision: "1", model: "gemini-4-neon", provider: "laa-pi", effort: "high", fast: true)
+        let providerDiff = try staffSetting(profile: "laa-monet", revision: "1", model: "gpt-6.3-astra", provider: "laa-agy", effort: "high", fast: true)
+        let effortDiff = try staffSetting(profile: "laa-monet", revision: "1", model: "gpt-6.3-astra", provider: "laa-pi", effort: "max", fast: true)
+        let fastDiff = try staffSetting(profile: "laa-monet", revision: "1", model: "gpt-6.3-astra", provider: "laa-pi", effort: "high", fast: false)
+        let profileDiff = try staffSetting(profile: "laa-cmo", revision: "1", model: "gpt-6.3-astra", provider: "laa-pi", effort: "high", fast: true)
+
+        XCTAssertFalse(base.confirms(modelDiff))
+        XCTAssertFalse(base.confirms(providerDiff))
+        XCTAssertFalse(base.confirms(effortDiff))
+        XCTAssertFalse(base.confirms(fastDiff))
+        XCTAssertFalse(base.confirms(profileDiff))
+    }
+
+    func testStaffModelComparisonRestoreRequiresCompleteMatchingDefaults() throws {
+        let order = staffProfileOrder
+        let active = try completeStaffRows(scope: "chat")
+        let defaults = try completeStaffRows(scope: "default_chat")
+        let defaultMap = Dictionary(uniqueKeysWithValues: defaults.map { ($0.profile, $0) })
+
+        XCTAssertTrue(LAAStaffModelComparison.completeRoster(active, profileOrder: order))
+        XCTAssertTrue(LAAStaffModelComparison.restoreAvailable(
+            active: active, siblingByProfile: defaultMap, activeScope: "chat", siblingAvailable: true, profileOrder: order
+        ))
+
+        // Partial sibling roster: restore stays disabled.
+        var partialMap = defaultMap
+        partialMap.removeValue(forKey: "laa-cro")
+        XCTAssertFalse(LAAStaffModelComparison.restoreAvailable(
+            active: active, siblingByProfile: partialMap, activeScope: "chat", siblingAvailable: true, profileOrder: order
+        ))
+
+        // Partial active roster: restore stays disabled.
+        let partialActive = active.filter { $0.profile != "laa-cro" }
+        XCTAssertFalse(LAAStaffModelComparison.completeRoster(partialActive, profileOrder: order))
+        XCTAssertFalse(LAAStaffModelComparison.restoreAvailable(
+            active: partialActive, siblingByProfile: defaultMap, activeScope: "chat", siblingAvailable: true, profileOrder: order
+        ))
+
+        // Stale revision on one regular default: restore stays disabled.
+        var staleMap = defaultMap
+        staleMap["laa-cro"] = try staffSetting(profile: "laa-cro", revision: "default_chat:2")
+        XCTAssertFalse(LAAStaffModelComparison.restoreAvailable(
+            active: active, siblingByProfile: staleMap, activeScope: "chat", siblingAvailable: true, profileOrder: order
+        ))
+
+        // Sibling unavailable: restore stays disabled.
+        XCTAssertFalse(LAAStaffModelComparison.restoreAvailable(
+            active: active, siblingByProfile: defaultMap, activeScope: "chat", siblingAvailable: false, profileOrder: order
+        ))
+
+        // Restore is only for the current scope.
+        XCTAssertFalse(LAAStaffModelComparison.restoreAvailable(
+            active: defaults,
+            siblingByProfile: Dictionary(uniqueKeysWithValues: active.map { ($0.profile, $0) }),
+            activeScope: "default_chat", siblingAvailable: true, profileOrder: order
+        ))
+
+        // Voice pair also restores when complete and matching.
+        let voice = try completeStaffRows(scope: "voice")
+        let defaultVoice = try completeStaffRows(scope: "default_voice")
+        XCTAssertTrue(LAAStaffModelComparison.restoreAvailable(
+            active: voice,
+            siblingByProfile: Dictionary(uniqueKeysWithValues: defaultVoice.map { ($0.profile, $0) }),
+            activeScope: "voice", siblingAvailable: true, profileOrder: order
+        ))
+    }
+
+    // MARK: - LAAStaffCharacterCatalog
+
+    func testStaffCharacterCatalogCoversTwelveRegularStaffAndOneIsolatedChannel() {
+        let regular = LAAStaffCharacterCatalog.regularStaff
+        let isolated = LAAStaffCharacterCatalog.isolatedStaff
+
+        XCTAssertEqual(regular.count, 12)
+        XCTAssertEqual(isolated.count, 1)
+        XCTAssertEqual(Set(regular.map(\.id)).count, 12, "no duplicate staff ids")
+        XCTAssertEqual(regular.map(\.staff), [
+            .monet, .cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro,
+        ])
+
+        for profile in regular {
+            XCTAssertFalse(profile.isIsolatedChannel, "\(profile.id) must not be isolated")
+            XCTAssertFalse(profile.voiceArchetype.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertFalse(profile.toneSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertEqual(profile.profileID, "laa-\(profile.staff.rawValue)")
+            XCTAssertTrue(profile.localLiveSlot.hasPrefix("laa-"))
+            XCTAssertEqual(profile.localLiveSlot, "laa-\(profile.staff.rawValue)")
+            XCTAssertEqual(profile.name, profile.staff.name)
+            XCTAssertEqual(profile.role, profile.staff.role)
+            XCTAssertEqual(profile.motto, LAACopy.staffMotto(profile.staff))
+            XCTAssertEqual(profile.duty, LAACopy.staffDuty(profile.staff))
+            XCTAssertEqual(profile.geminiDefaultVoice, profile.staff.defaultCallVoice(engine: .geminiLive))
+        }
+
+        XCTAssertEqual(isolated.map(\.staff), [.monetUncensored])
+        let isolatedProfile = isolated[0]
+        XCTAssertTrue(isolatedProfile.isIsolatedChannel)
+        XCTAssertEqual(isolatedProfile.profileID, "laa-\(LAAStaff.monetUncensored.rawValue)")
+        XCTAssertTrue(isolatedProfile.localLiveSlot.hasPrefix("laa-"))
+        XCTAssertFalse(isolatedProfile.voiceArchetype.isEmpty)
+        XCTAssertFalse(isolatedProfile.toneSummary.isEmpty)
+        XCTAssertNil(isolatedProfile.geminiDefaultVoice)
+    }
+
+    // MARK: - ChatTypography
+
+    func testChatTypographyKeysDefaultsAndMonotonicScales() {
+        XCTAssertEqual(ChatTypography.preferenceKey, "conduit.chatTextSize")
+        XCTAssertEqual(ChatTypography.inputPreferenceKey, "conduit.composerTextSize")
+        XCTAssertEqual(ChatTypography.resolve(rawValue: nil), .default)
+        XCTAssertEqual(ChatTypography.inputSize(rawValue: 99), .defaultInputSize)
+
+        let scales = ChatTextSize.allCases.map(\.scale)
+        XCTAssertEqual(scales.count, 5)
+        for index in 1..<scales.count {
+            XCTAssertGreaterThan(scales[index], scales[index - 1], "scales must be strictly monotonic")
+        }
+    }
+}
+#endif

@@ -32,10 +32,16 @@ struct LAAGlassActionButton: View {
         self.action = action
     }
 
+    @State private var impulse: Int = 0
+
     var body: some View {
-        Button(action: action) {
+        Button {
+            guard enabled else { return }
+            impulse &+= 1
+            action()
+        } label: {
             LAAGlassActionFace(systemImage: systemImage, role: role, enabled: enabled,
-                               glassID: glassID, namespace: namespace)
+                               glassID: glassID, namespace: namespace, impulse: impulse)
         }
         .buttonStyle(LAATactilePressButtonStyle())
         .disabled(!enabled)
@@ -51,10 +57,11 @@ struct LAAGlassActionFace: View {
     var enabled = true
     var glassID: String? = nil
     var namespace: Namespace.ID? = nil
+    var impulse: Int = 0
 
     private var ink: Color {
         switch role {
-        case .send: LAAColor.secondaryText
+        case .send: enabled ? LAAColor.link : LAAColor.secondaryText
         case .neutral: enabled ? LAAColor.text : LAAColor.secondaryText
         case .stop: enabled ? LAAColor.end : LAAColor.secondaryText
         }
@@ -62,7 +69,8 @@ struct LAAGlassActionFace: View {
 
     var body: some View {
         LAAChromeIconSurface(systemName: systemImage, tint: ink, interactive: enabled,
-                             tinted: role == .send, glassID: glassID, namespace: namespace)
+                             tinted: role == .send, glassID: glassID, namespace: namespace,
+                             impulse: impulse, sendContext: role == .send)
     }
 }
 #endif
