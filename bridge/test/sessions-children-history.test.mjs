@@ -129,3 +129,105 @@ test('parentId children history is opt-in and excludes deleted/routine/other-par
   assert.equal(archivedOnly.body.data.total, 2);
   assert.equal(archivedOnly.body.data.archivedTotal, 2);
 });
+
+test('listSessions includeArchivedChildren retains archived descendants of active parents without leaking archived roots or orphans', async (t) => {
+  const rows = [
+    agent('active-parent', 'Gazania｜親', { status: 'running', updatedAt: '2026-12-21T09:00:00Z' }),
+    child('kid-active', '子｜実行中', 'active-parent', { status: 'running', updatedAt: '2026-12-21T08:50:00Z' }),
+    child('kid-bridge-arch', '子｜ブリッジ保管', 'active-parent', { status: 'closed', updatedAt: '2026-12-21T08:40:00Z' }),
+    child('kid-daemon-arch', '子｜デーモン保管', 'active-parent', {
+      status: 'closed',
+      archivedAt: '2026-12-21T08:35:00Z',
+      updatedAt: '2026-12-21T08:35:00Z',
+      provider: 'pi-fireworks',
+      model: 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast',
+      thinkingOptionId: 'high',
+    }),
+    child('grandkid-arch', '孫｜保管済み', 'kid-daemon-arch', {
+      status: 'closed',
+      archivedAt: '2026-12-21T08:30:00Z',
+      updatedAt: '2026-12-21T08:30:00Z',
+    }),
+    child('kid-deleted-mid', '子｜削除済み中間', 'active-parent', { updatedAt: '2026-12-21T08:25:00Z' }),
+    child('grandkid-broken', '孫｜中間削除で孤立', 'kid-deleted-mid', {
+      status: 'closed',
+      archivedAt: '2026-12-21T08:20:00Z',
+      updatedAt: '2026-12-21T08:20:00Z',
+    }),
+    child('kid-routine-arch', '子｜定期保管', 'active-parent', {
+      status: 'closed',
+      archivedAt: '2026-12-21T08:15:00Z',
+      labels: { 'laa-cron': 'daily-20261221' },
+    }),
+    agent('arch-root', '保管済みの親', { status: 'closed', archivedAt: '2026-12-21T07:00:00Z' }),
+    child('arch-root-kid', '子｜保管済み親の子', 'arch-root', { status: 'closed', archivedAt: '2026-12-21T07:05:00Z' }),
+    child('arch-orphan', '子｜親不在の保管', 'missing-parent', { status: 'closed', archivedAt: '2026-12-21T07:10:00Z' }),
+    child('cycle-a', '子｜循環A', 'cycle-b', { status: 'closed', archivedAt: '2026-12-21T07:15:00Z' }),
+    child('cycle-b', '子｜循環B', 'cycle-a', { status: 'closed', archivedAt: '2026-12-21T07:16:00Z' }),
+  ];
+
+  const bridge = await startBridge({
+    sessions: { daemon: daemonFor(rows), notify: async () => {}, syncFreshMs: 0 },
+  });
+  t.after(() => bridge.close());
+  const token = await bridge.token();
+
+  // Warm the store, then delete `kid-deleted-mid` from Paseo and archive `kid-bridge-arch` via Bridge.
+  const warm = await bridge.request('/v1/sessions?scope=all', { token });
+  assert.equal(warm.status, 200);
+  rows.splice(rows.findIndex((a) => a.id === 'kid-deleted-mid'), 1);
+  rows.splice(rows.findIndex((a) => a.id === 'kid-bridge-arch'), 1);
+  const patched = await bridge.request(`/v1/sessions/${daemonSessionID('kid-bridge-arch')}`, {
+    method: 'PATCH',
+    token,
+    key: 'archive-kid-bridge-arch-2',
+    body: { archived: true },
+  });
+  assert.equal(patched.status, 200);
+
+  // Plain GET /v1/sessions remains active-only (backward compatible for Projects tab and older clients).
+  const plain = await bridge.request('/v1/sessions', { token });
+  assert.equal(plain.status, 200);
+  assert.deepEqual(plain.body.data.items.map((item) => item.name).sort(), ['Gazania｜親', '子｜実行中'].sort());
+  assert.equal(plain.body.data.total, 2);
+
+  // includeArchivedChildren=true retains active rows + archived descendants of active parents only.
+  const retained = await bridge.request('/v1/sessions?includeArchivedChildren=true&limit=100', { token });
+  assert.equal(retained.status, 200);
+  const names = retained.body.data.items.map((item) => item.name).sort();
+  assert.deepEqual(names, ['Gazania｜親', '子｜デーモン保管', '子｜ブリッジ保管', '子｜実行中', '孫｜保管済み'].sort());
+  assert.equal(retained.body.data.total, 5);
+  assert.equal(retained.body.data.nextCursor, null);
+  assert.equal(retained.body.data.archivedTotal, 9);
+
+  // Every archived item in the response has a parent present in the response (zero top-level archived leaks).
+  const returnedIds = new Set(retained.body.data.items.map((item) => item.id));
+  for (const item of retained.body.data.items) {
+    if (item.archivedAt !== null) {
+      assert.ok(item.parentId && returnedIds.has(item.parentId), `archived row ${item.name} must have parent in list`);
+    }
+  }
+  const dsKid = retained.body.data.items.find((item) => item.name === '子｜デーモン保管');
+  assert.equal(dsKid.phase, 'closed');
+  assert.equal(dsKid.observed.model, 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast');
+  assert.equal(dsKid.observed.effort, 'high');
+
+  // Conditional ETag returns 304 on unchanged single-page includeArchivedChildren list.
+  const etag = retained.headers.get('etag');
+  assert.ok(etag);
+  const cached = await bridge.request('/v1/sessions?includeArchivedChildren=true&limit=100', {
+    token,
+    headers: { 'if-none-match': etag },
+  });
+  assert.equal(cached.status, 304);
+
+  // parentId=root and archived=only never leak unintended rows even with includeArchivedChildren=true.
+  const rootOnly = await bridge.request('/v1/sessions?parentId=root&includeArchivedChildren=true', { token });
+  assert.equal(rootOnly.status, 200);
+  assert.deepEqual(rootOnly.body.data.items.map((item) => item.name), ['Gazania｜親']);
+
+  const archivedOnly = await bridge.request('/v1/sessions?archived=only&includeArchivedChildren=true', { token });
+  assert.equal(archivedOnly.status, 200);
+  assert.equal(archivedOnly.body.data.items.every((item) => item.archivedAt !== null), true);
+  assert.equal(archivedOnly.body.data.items.some((item) => item.name === 'Gazania｜親'), false);
+});

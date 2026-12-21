@@ -79,6 +79,11 @@ struct LAAWorkSessionsSection: View {
         )
     }
 
+    nonisolated static let activeListQuery: [URLQueryItem] = [
+        URLQueryItem(name: "includeArchivedChildren", value: "true"),
+        URLQueryItem(name: "limit", value: "100"),
+    ]
+
     nonisolated static func conditionalSessionsETag(
         restoredScope: String?,
         targetScope: String,
@@ -427,7 +432,7 @@ struct LAAWorkSessionsSection: View {
                             LAAWorkSessionRow(session: session,
                                               projectName: session.projectId.flatMap { projectNamesByID[$0] },
                                               options: options,
-                                              childNeedsDecision: !open && folded.contains(where: \.needsDecision),
+                                              childNeedsDecision: !open && folded.contains(where: { !$0.isArchived && $0.needsDecision }),
                                               lastMessage: sessionCache.lastMessage(device: bridge.deviceID, sessionID: session.id)?.snippet,
                                               trailingPadding: gutter ? 0 : LAASpacing.x4)
                                 .padding(.leading, CGFloat(depthsByID[session.id] ?? 0) * 16)
@@ -470,7 +475,7 @@ struct LAAWorkSessionsSection: View {
         let target = archived ? "archived" : "list"
         if let cached = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: target),
            !cached.isEmpty {
-            sessions = cached
+            sessions = LAAWorkSessionOrder.retainForList(cached, archived: archived)
             hasLoaded = true
         } else {
             sessions = []
@@ -534,7 +539,7 @@ struct LAAWorkSessionsSection: View {
                             URLQueryItem(name: "limit", value: String(LAAWorkRecentArchive.archivedViewLimit))],
                     ifNoneMatch: sessionTag)
                 : LAAWorkPaging.pagesConditionalWithMeta(
-                    bridge, "/v1/sessions", query: [], ifNoneMatch: sessionTag)
+                    bridge, "/v1/sessions", query: Self.activeListQuery, ifNoneMatch: sessionTag)
             async let projectPage: LAAConditionalPageResult<LAAWorkProject> = LAAWorkPaging.pagesConditional(
                 bridge, "/v1/projects", ifNoneMatch: projectTag)
             let (read, loadedProjectsResult) = try await (page, projectPage)
@@ -555,8 +560,9 @@ struct LAAWorkSessionsSection: View {
                 if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: sessionsTarget) }
             case .updated(let loaded, let down, let tag, let total, let archivedTotal, _):
                 if engineDown != down { engineDown = down }
-                // An older Bridge ignores the filters: keep worktree and archived rows out here too.
-                let visible = loaded.filter { $0.isArchived == archived }
+                // Keep archived descendants under their active parent while preventing
+                // archived roots or orphaned archived children from leaking at top level.
+                let visible = LAAWorkSessionOrder.retainForList(loaded, archived: archived)
                 let nextSessions = archived ? visible : LAAWorkSessionScope.default(visible, projects: effectiveProjects)
                 if nextSessions != sessions { sessions = nextSessions }
                 if let reportedArchived = archived ? (total ?? archivedTotal) : archivedTotal {
@@ -662,8 +668,10 @@ struct LAAWorkSessionsSection: View {
             let updated: LAAWorkSession = try await LAAWorkHTTP.write(bridge, path: "/v1/sessions/\(session.id)", body: body,
                                                                      key: LAABridgeIdempotencyKey(), method: "PATCH")
             withAnimation(.snappy) {
-                if updated.isArchived != showArchived { sessions.removeAll { $0.id == updated.id } }
-                else if let index = sessions.firstIndex(where: { $0.id == updated.id }) { sessions[index] = updated }
+                if let index = sessions.firstIndex(where: { $0.id == updated.id }) {
+                    sessions[index] = updated
+                }
+                sessions = LAAWorkSessionOrder.retainForList(sessions, archived: showArchived)
                 if !updated.isArchived {
                     recentArchived.removeAll { $0.id == updated.id }
                 }
@@ -851,7 +859,7 @@ enum LAAWorkSessionScope {
     static func `default`(_ sessions: [LAAWorkSession], projects: [LAAWorkProject]) -> [LAAWorkSession] {
         let laaProjects = Set(projects.filter { $0.name == "LAA" }.map(\.id))
         var keep = Set<String>()
-        for session in sessions {
+        for session in sessions where !session.isArchived {
             if session.isFavorite
                 || session.cwd == "/Users/laa"
                 || session.projectId.map(laaProjects.contains) == true { keep.insert(session.id) }
@@ -883,9 +891,18 @@ struct LAAWorkSessionRow: View {
     /// The phone list passes 0 when a children gutter follows the row.
     var trailingPadding: CGFloat = LAASpacing.x4
 
+    /// Effective status phase for a row: archived subagents are finished
+    /// ("error" if failed, otherwise "closed") regardless of any stale phase.
+    nonisolated static func statusPhase(for session: LAAWorkSession, childNeedsDecision: Bool = false) -> String {
+        if session.isArchived {
+            return session.phase == "error" ? "error" : "closed"
+        }
+        return (session.needsDecision || childNeedsDecision) ? "awaiting_decision" : session.phase
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: LAASpacing.x3) {
-            LAAWorkStatusMark(phase: session.needsDecision || childNeedsDecision ? "awaiting_decision" : session.phase)
+            LAAWorkStatusMark(phase: Self.statusPhase(for: session, childNeedsDecision: childNeedsDecision))
             LAAHarnessMark(harness: LAAHarness.sessionHarness(for: session), size: 20)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: LAASpacing.x1) {
@@ -972,7 +989,35 @@ struct LAAWorkChildDisclosure: View {
 
 enum LAAWorkSessionOrder {
     static func isActive(_ row: LAAWorkSession) -> Bool {
-        row.needsDecision || ["running", "created", "awaiting_decision"].contains(row.phase)
+        !row.isArchived && (row.needsDecision || ["running", "created", "awaiting_decision"].contains(row.phase))
+    }
+
+    /// Keeps rows matching `archived`, plus — in the active view — archived
+    /// descendants whose unbroken ancestor chain reaches an active session in
+    /// `sessions`. Archived roots, orphans, and cycles are excluded so archived
+    /// children never leak as top-level rows.
+    static func retainForList(_ sessions: [LAAWorkSession], archived: Bool) -> [LAAWorkSession] {
+        if archived { return sessions.filter(\.isArchived) }
+        let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var memo: [String: Bool] = [:]
+        memo.reserveCapacity(sessions.count)
+        func hasActiveAncestor(_ row: LAAWorkSession) -> Bool {
+            if let cached = memo[row.id] { return cached }
+            if !row.isArchived {
+                memo[row.id] = true
+                return true
+            }
+            memo[row.id] = false
+            let ok: Bool
+            if let parentID = row.parentId, let parent = byID[parentID] {
+                ok = hasActiveAncestor(parent)
+            } else {
+                ok = false
+            }
+            memo[row.id] = ok
+            return ok
+        }
+        return sessions.filter { hasActiveAncestor($0) }
     }
 
     static func projectID(_ row: LAAWorkSession, in rows: [LAAWorkSession]) -> String? {

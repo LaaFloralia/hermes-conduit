@@ -46,7 +46,7 @@ final class LAAWorkPrefetcher {
     /// then recent. Children stay in the position that ordering gives them.
     nonisolated static func topSessions(from sessions: [LAAWorkSession], count: Int) -> [LAAWorkSession] {
         guard count > 0 else { return [] }
-        let sections = LAAWorkSessionOrder.sections(sessions)
+        let sections = LAAWorkSessionOrder.sections(sessions.filter { !$0.isArchived })
         return Array((sections.active + sections.pinned + sections.recent).prefix(count))
     }
 

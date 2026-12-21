@@ -1043,7 +1043,10 @@ export function createSessionService({
     let parentId;
     if (query.parentId === 'root') parentId = null;
     else if (query.parentId !== undefined && query.parentId !== null && query.parentId !== '') parentId = parseSessionId(query.parentId);
-    const includeArchivedChildren = typeof parentId === 'string' && !archivedOnly && (query.includeArchived === 'true' || query.includeArchived === true);
+    const includeArchivedFlag = query.includeArchived === 'true' || query.includeArchived === true;
+    const includeArchivedChildrenFlag = query.includeArchivedChildren === 'true' || query.includeArchivedChildren === true;
+    const includeArchivedForParent = typeof parentId === 'string' && !archivedOnly && (includeArchivedFlag || includeArchivedChildrenFlag);
+    const retainArchivedDescendants = parentId === undefined && !archivedOnly && !scopeAll && !phase && includeArchivedChildrenFlag;
 
     const baseFiltered = sessionStore.all()
       .filter((record) => (projectId ? record.projectId === projectId : true))
@@ -1052,14 +1055,47 @@ export function createSessionService({
       .filter((record) => (parentId === undefined ? true : (record.parentId ?? null) === parentId));
 
     const isVisibleInScope = (record) => !record.daemonDeletedAt && !record.routine && (daemon || !isWorktree(record));
+    const isArchivedRecord = (record) => Boolean(record.archivedAt || record.daemonArchivedAt);
+
+    // When `includeArchivedChildren=true` is requested on the active list, retain
+    // visible archived descendants whose unbroken visible parent chain reaches an
+    // unarchived session in the same filtered scope. Archived roots, children of
+    // archived/deleted/routine parents, and archived cycles are never retained.
+    let retainedIds = null;
+    if (retainArchivedDescendants) {
+      const visibleById = new Map();
+      for (const record of baseFiltered) {
+        if (isVisibleInScope(record)) visibleById.set(record.id, record);
+      }
+      const memo = new Map();
+      const hasActiveAncestor = (record) => {
+        if (memo.has(record.id)) return memo.get(record.id);
+        if (!isArchivedRecord(record)) {
+          memo.set(record.id, true);
+          return true;
+        }
+        memo.set(record.id, false);
+        const parent = record.parentId ? visibleById.get(record.parentId) : null;
+        const ok = parent ? hasActiveAncestor(parent) : false;
+        memo.set(record.id, ok);
+        return ok;
+      };
+      retainedIds = new Set();
+      for (const record of visibleById.values()) {
+        if (hasActiveAncestor(record)) retainedIds.add(record.id);
+      }
+    }
+
     const sortStamp = (record) => (archivedOnly
       ? (record.archivedAt ?? record.daemonArchivedAt ?? record.sourceUpdatedAt ?? record.updatedAt ?? '')
       : (record.sourceUpdatedAt ?? record.updatedAt ?? ''));
 
     const filtered = baseFiltered
       .filter((record) => (phase ? record.phase === phase : true))
-      .filter((record) => scopeAll || (isVisibleInScope(record)
-        && (includeArchivedChildren || Boolean(record.archivedAt || record.daemonArchivedAt) === archivedOnly)))
+      .filter((record) => scopeAll || (retainedIds
+        ? retainedIds.has(record.id)
+        : (isVisibleInScope(record)
+          && (includeArchivedForParent || isArchivedRecord(record) === archivedOnly))))
       .sort((a, b) => sortStamp(b).localeCompare(sortStamp(a)) || a.id.localeCompare(b.id));
 
     const archivedTotal = scopeAll
@@ -1067,7 +1103,7 @@ export function createSessionService({
       : archivedOnly
         ? filtered.length
         : baseFiltered.reduce((count, record) => count + (
-          isVisibleInScope(record) && Boolean(record.archivedAt || record.daemonArchivedAt) ? 1 : 0
+          isVisibleInScope(record) && isArchivedRecord(record) ? 1 : 0
         ), 0);
 
     const page = filtered.slice(offset, offset + limit);
