@@ -851,8 +851,16 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertFalse(LAAWorkReviewer.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false,
             behindSettingsCard: false))
-        XCTAssertTrue(LAAWorkReviewer.shouldPoll(
+        // Canonical LAAAppActivityState.shouldPoll requires tabActive == true on both iOS and desktop
+        // (matching LAAMacCatalystTests and LAATodayCalendarTests); Mac Catalyst defaults laaTabActive to true.
+        XCTAssertFalse(LAAWorkReviewer.shouldPoll(
             scenePhase: .active, isOnScreen: true, desktop: true, tabActive: false,
+            behindSettingsCard: false))
+        XCTAssertTrue(LAAWorkReviewer.shouldPoll(
+            scenePhase: .inactive, isOnScreen: true, desktop: true, tabActive: true,
+            behindSettingsCard: false))
+        XCTAssertFalse(LAAWorkReviewer.shouldPoll(
+            scenePhase: .active, isOnScreen: false, desktop: true, tabActive: true,
             behindSettingsCard: false))
     }
 
