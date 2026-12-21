@@ -1779,3 +1779,100 @@ test('package-scoped Surface-Truth lets a host-only wp2 package verify without s
   assert.notEqual(verified.rejectedVerified, true);
   assert.equal(verified.reason, undefined);
 });
+
+test('Surface-Truth strips compound TestFlight non-delivery exclusions and pre-gate-only iOS build checks while keeping active delivery enforced (req_093f8991cc09)', () => {
+  // Negative regression cases: compound exclusions & pre-gate-scoped iOS build checks must NOT trigger ios_testflight.
+  const nonDeliveryCases = [
+    'TestFlight配信・実機依頼は対象外',
+    'TestFlight配信・実機確認は不要',
+    'TestFlight配信・実機テスト・署名確認は対象外',
+    'TestFlight配信や実機依頼は対象外',
+    'TestFlight配信と実機確認は不要',
+    'TestFlight配信および実機依頼は除く',
+    'TestFlight配信/実機依頼は対象外',
+    'TestFlight配信・実機依頼（req_051b9a76075f）は対象外',
+    'iPhone TestFlight配信・実機依頼は対象外',
+    'iPhone・TestFlight配信・実機依頼は対象外',
+    'TestFlightの配信・実機依頼は対象外',
+    'TestFlightバイナリ・ビルドは上げない',
+    'TestFlight配信・実機依頼も対象外',
+    'pre-gateのiOSビルド確認のみ',
+    'pre-gate限定のiOSビルド確認（CODE_SIGNING_ALLOWED=NO）',
+    'pre-gate（iOSビルド）を通過させる',
+    'pre-gate（laa-app-gate pre・iOSビルド・Macテスト）を通す',
+    'pre-gate（CODE_SIGNING_ALLOWED=NO）のiOSビルド確認',
+    'laa-app-gate pre hortensia --src /Users/laa/work/wt の iOSビルドを確認する',
+    'iOSビルド（pre-gateのみ）の検証',
+    'iOSビルド確認（pre-gate限定）',
+    'iOSビルド（CODE_SIGNING_ALLOWED=NO）の疎通確認',
+    'iOSビルドのpre-gate確認',
+    'iOSビルドはpre-gateのみ',
+    'iOSビルド（pre-gateのみ・TestFlight配信は対象外）',
+    'pre-gate-only iOS build check',
+    'iOS build check (pre-gate only)',
+    'Hortensia｜pre-gate（iOSビルド）のみ実施。TestFlight配信・実機依頼は対象外。',
+    'laa-app-gate pre hortensia の generic iOS Release build を確認する。TestFlight配信・実機依頼は対象外。',
+    'preゲート限定の「iOSビルド」確認',
+    'preゲート限定のiOSビルド確認',
+    'pre限定iOSビルド確認',
+    '既存ログと対象リビジョン・実行順を照合し、免除や記録の手修正なしに正規手順でiOSビルドを含むpre全項目の合格と判定を確認する。TestFlight配信・実機依頼は対象外。',
+    'Bridge｜surface-truth.mjs のpre限定iOSビルド・複合除外語（TestFlight配信・実機依頼は対象外）誤判定修正と回帰試験\nbridge/src/flow/surface-truth.mjs の2箇所で、配信対象外・pre限定の要件（req_fb1161575a95）に対して surface_truth_ios_unverified が誤発火する。(1) 163行目 IOS_TESTFLIGHT_NON_DELIVERY_RE が「TestFlight配信・実機依頼は対象外」のように配信と対象外の間に「・実機依頼」等の複合語が入ると除去できない。(2) 68行目 IOS_TESTFLIGHT_RE がpreゲート限定の「iOSビルド」確認でも無条件に ios_testflight を要求する。修正要件：配信要求（TestFlightへ配信して / laa-xcc start --kind testflight 等）の証明必須を維持したまま、複合除外表現とpreゲート限定のiOSビルド確認だけを判定対象外とし、bridge/test/surface-truth-self-improvement.test.mjs に陽性（配信要求は引き続き拒否）・陰性（除外語・pre限定iOSビルド確認は非誤発火）の回帰試験を追加する。アプリ配信・post（req_051b9a76075f）は対象外。',
+  ];
+  for (const text of nonDeliveryCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(
+      !surfaces.some((s) => s.surface === 'ios_testflight'),
+      `unexpected ios_testflight for non-delivery/pre-gate case: ${text} -> ${JSON.stringify(surfaces)}`,
+    );
+    const ev = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['laa-app-gate pre hortensia exited 0; unit tests passed'],
+    });
+    assert.equal(ev.ok, true, `expected ok=true for non-delivery/pre-gate case: ${text} -> ${JSON.stringify(ev)}`);
+  }
+
+  // Compound exclusion mentioning Mac delivery must still NOT trigger ios_testflight.
+  const macCompoundSurfaces = extractRequestedSurfaces(['TestFlight配信・実機テスト・Mac配信は対象外']);
+  assert.ok(!macCompoundSurfaces.some((s) => s.surface === 'ios_testflight'));
+
+  // Positive regression cases: real delivery requests (alone or paired with exclusions/pre-gate checks) MUST stay rejected when unverified.
+  const activeDeliveryCases = [
+    'TestFlightへ配信して',
+    'TestFlight配信を行う',
+    'laa-xcc start hortensia --kind testflight',
+    'TestFlight配信・実機依頼は対象外。TestFlightへ配信して',
+    'TestFlight配信・実機依頼は対象外だが、HortensiaをTestFlightへ配信する',
+    'TestFlight配信・実機依頼は対象外、ただしlaa-xcc start hortensia --kind testflightを実行する',
+    'TestFlightへ配信して、実機依頼は対象外',
+    'TestFlight配信を行い、実機依頼は対象外',
+    'TestFlight配信は不要、ではなくTestFlightへ配信して',
+    'TestFlight配信、別件は実施し、TestFlightへアップロードして、実機依頼は対象外',
+    'pre-gateのiOSビルドを通し、TestFlightへ配信して',
+    'pre-gate（iOSビルド）の後、laa-xcc start hortensia --kind testflight を実行する',
+    'pre-gate後のiOSビルド（261216）を作成する',
+    'pre-gateなしのiOSビルドを配信する',
+    'iOSビルド（pre-gate通過後にTestFlightへ配信する）',
+    'iOSビルド（261216）を作成する',
+    'pre-gateのiOSビルド確認とiOS版261216の配信を完了する',
+    'iOSビルド（pre-gate）の後、TestFlightへ配信して',
+    'preゲート後のiOSビルド（261216）を作成する',
+    'preゲートなしのiOSビルドを配信する',
+    'pre全項目合格後のiOSビルド（261216）を作成する',
+    'iOSビルドを含むpre全項目を通し、TestFlightへ配信して',
+    'surface-truth.mjs の回帰テスト（例：テストケース）を追加して、iPhone TestFlightへ配信して',
+    'surface-truth.mjsを直し、追加作業（TestFlightへ配信して）を完了する',
+  ];
+  for (const text of activeDeliveryCases) {
+    const surfaces = extractRequestedSurfaces([text]);
+    assert.ok(
+      surfaces.some((s) => s.surface === 'ios_testflight'),
+      `expected ios_testflight for active delivery case: ${text} -> ${JSON.stringify(surfaces)}`,
+    );
+    const ev = evaluateSurfaceTruth({
+      originalTexts: [text],
+      evidenceTexts: ['laa-app-gate pre hortensia exited 0; unit tests passed'],
+    });
+    assert.equal(ev.ok, false, `expected ok=false for unverified active delivery: ${text}`);
+    assert.equal(ev.failures[0]?.code, 'surface_truth_ios_unverified', text);
+  }
+});
