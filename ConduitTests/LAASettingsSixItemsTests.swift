@@ -437,7 +437,7 @@ final class LAASettingsSixItemsTests: XCTestCase {
         XCTAssertEqual(ChatTypography.preferenceKey, "conduit.chatTextSize")
         XCTAssertEqual(ChatTypography.inputPreferenceKey, "conduit.composerTextSize")
         XCTAssertEqual(ChatTypography.resolve(rawValue: nil), .default)
-        XCTAssertEqual(ChatTypography.inputSize(rawValue: 99), .defaultInputSize)
+        XCTAssertEqual(ChatTypography.inputSize(rawValue: 99), ChatTypography.defaultInputSize)
 
         let scales = ChatTextSize.allCases.map(\.scale)
         XCTAssertEqual(scales.count, 5)
