@@ -205,6 +205,8 @@ test('continuous directive filter avoids prose false positives while keeping rea
     '欠測、未来情報、二重集計、乾式試験と常駐稼働の混同がないこと。',
     'Target 2-3 essential entries/day from broad multi-asset + 24/7 crypto without loosening EV/cost gates.',
     'Verify all 3 accounts are covered by active periodic or continuous monitoring without spamming noise.',
+    'Read /Users/laa/work/dots-24x7-harvest-20261220/swarm_triage_report.md and summarize.',
+    'あとは当然のごとくD0TSとかWeb Geminiですね。D0TSは24時間365日、これからはもう常に裏側で稼働し続けるというところにある。',
   ]) {
     const disp = sessionDisposition({ ...base, initialInstruction: { text: initText } }, reviewed);
     assert.equal(disp.action, 'archive', `false positive on: ${initText}`);

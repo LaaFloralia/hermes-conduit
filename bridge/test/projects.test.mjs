@@ -868,3 +868,39 @@ test('projects req add CLI creates a not_started AI follow-up requirement with f
   assert.equal(detail.requirements.length, 1);
   assert.equal(detail.requirements[0].id, parsed.data.requirement.id);
 });
+
+test('project dotsSummary counts used Dots across completed requirements while keeping unused scoped to open work', async (t) => {
+  const { api, token } = await boot(t);
+  const p = (await createProject(api, token, { name: 'Studio Dots Summary' })).body.data;
+  const r1 = await api.request(`/v1/projects/${p.id}/requirements`, {
+    method: 'POST', token, key: 'dots-r1', headers: { 'if-match': p.etag },
+    body: { title: 'Completed with Dots', source: 'owner' },
+  });
+  const r2 = await api.request(`/v1/projects/${p.id}/requirements`, {
+    method: 'POST', token, key: 'dots-r2', headers: { 'if-match': r1.body.data.etag },
+    body: { title: 'Completed without Dots', source: 'owner' },
+  });
+  const r3 = await api.request(`/v1/projects/${p.id}/requirements`, {
+    method: 'POST', token, key: 'dots-r3', headers: { 'if-match': r2.body.data.etag },
+    body: { title: 'Open unused', source: 'owner' },
+  });
+  const [req1, req2] = r3.body.data.requirements;
+  const file = join(api.stateDir, 'projects.json');
+  const raw = JSON.parse(readFileSync(file, 'utf8'));
+  const target = raw.projects[p.id];
+  const row1 = target.requirements.find((r) => r.id === req1.id);
+  row1.status = 'completed';
+  row1.dotsUsage = { status: 'used', waveId: 'dots-auto-req1-abcd', tier: 'astra-6.2-ultra', subagents: 6, sequence: 1 };
+  const row2 = target.requirements.find((r) => r.id === req2.id);
+  row2.status = 'completed';
+  writeFileSync(file, JSON.stringify(raw), { mode: 0o600 });
+  await api.restart();
+
+  const detail = (await api.request(`/v1/projects/${p.id}`, { token })).body.data;
+  assert.deepEqual(detail.dotsSummary, {
+    unused: 1,
+    running: 0,
+    used: 1,
+    excluded_confidential: 0,
+  });
+});

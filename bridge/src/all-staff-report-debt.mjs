@@ -42,7 +42,7 @@ const NEGATED_ATTENTION_CUES_RE = new RegExp(
 );
 const NEEDS_OWNER_SUMMARY_RE = /社長(?:確認|判断|承認|選択|操作|決定)|ご(?:確認|判断|選択)ください|承認待ち|判断ボード|要確認|要判断|needs_owner/i;
 const RESIDUAL_SUMMARY_RE = /残件|未完了|一部(?:未|のみ|保留)|注意点|懸念|ブロック|ブロッカー|制約|未反映|未配信|保留|要フォロー|要対応|見送り|失敗|エラー|復旧待ち|\b(?:partial|blocked|residual|caveat)\b/i;
-const DELIVERABLE_LINK_RE = /hortensia:\/\/drive\?|drive\.google\.com\/|docs\.google\.com\//i;
+const DELIVERABLE_LINK_RE = /hortensia:\/\/drive\?|drive\.google\.com\/|docs\.google\.com\/|https:\/\/(?:(?:www\.)?laa-inc\.com|[a-z0-9-]+\.laa-inc\.com|[a-z0-9-]+\.vercel\.app|[a-z0-9-]+\.pages\.dev)(?:\/|$|[\s)\]>、"'])/i;
 
 function parseMs(value) {
   if (typeof value === 'number' && Number.isFinite(value)) return value;

@@ -1307,11 +1307,22 @@ function displayed(project) {
     ? { ...project, name: 'Alstroemeria' } : project;
 }
 
+function summarizeProjectDots(requirements) {
+  const openSummary = summarizeDotsStatuses(requirements.filter(isOpenRequirement));
+  const allSummary = summarizeDotsStatuses(requirements);
+  return {
+    unused: openSummary.unused,
+    running: allSummary.running,
+    used: allSummary.used,
+    excluded_confidential: allSummary.excluded_confidential,
+  };
+}
+
 function view(project, allProjects = null) {
   const requirements = projectRequirements(project);
   const completed = requirements.filter((item) => item.status === 'completed').length;
   const total = requirements.length;
-  const dotsSummary = summarizeDotsStatuses(requirements.filter(isOpenRequirement));
+  const dotsSummary = summarizeProjectDots(requirements);
   const seqProjects = allProjects ?? [project];
   const sequenceSummary = summarizeSequenceStates(requirements, seqProjects);
   const specificationSummary = summarizeProjectSpecification(project);

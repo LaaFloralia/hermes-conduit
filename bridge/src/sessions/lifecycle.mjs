@@ -67,9 +67,20 @@ export function isContinuousSessionRow(row, extras = []) {
   ) return true;
   const initText = typeof row.initialInstruction === 'string' ? row.initialInstruction : row.initialInstruction?.text;
   const fields = [row.name, row.workspaceTitle, row.requestId, initText, ...extras];
-  // Do not mistake the monitoring hours of a listed employee for a keep-open instruction.
+  // Do not mistake listed employee duty hours, file paths/slugs (e.g. dots-24x7-harvest), or background service uptime prose for a keep-open session directive.
   const dutyHours = /^(C[A-Z]{1,3}(?:\([^\n)]*\))?[:：][^\n]*?[（(][^\n）)]*)24時間(?=[^\n）)]*[）)]\s*$)/gmu;
-  return fields.some((value) => typeof value === 'string' && CONTINUOUS_DIRECTIVE_RE.test(value.replace(dutyHours, '$1')));
+  const pathOrUrl = /(?:https?:\/\/|file:\/\/|~\/|\/(?:Users|tmp|var|Volumes|opt|etc)\/)[^\s"'`<>)\]]+/giu;
+  const hyphenSlug24x7 = /[A-Za-z0-9_]+-24x7(?:-[A-Za-z0-9_]+)*/giu;
+  const serviceUptime = /(?:Dots|D0TS|Web\s*Gemini|Bridge|Hermes|サービス|システム|会社|裏側)[はがもでを、\s]{1,12}24時間(?:365日)?/giu;
+  return fields.some((value) => {
+    if (typeof value !== 'string') return false;
+    const cleaned = value
+      .replace(dutyHours, '$1')
+      .replace(pathOrUrl, ' ')
+      .replace(hyphenSlug24x7, ' ')
+      .replace(serviceUptime, ' ');
+    return CONTINUOUS_DIRECTIVE_RE.test(cleaned);
+  });
 }
 
 export function noteSignalsResidual(note) {

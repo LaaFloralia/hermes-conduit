@@ -669,3 +669,15 @@ test('unactioned_adoption auto-creates fast-track follow-up (5 min SLA) and is i
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('deriveAttentionLevel classifies both Hortensia Ultra Drive links and live LAA HTTPS URLs as deliverable', async () => {
+  const { deriveAttentionLevel } = await import('../src/all-staff-report-debt.mjs');
+  assert.equal(
+    deriveAttentionLevel({ completionSummary: 'Magnolia LPを公開しました。 https://magnolia.laa-inc.com/lp' }),
+    'deliverable',
+  );
+  assert.equal(
+    deriveAttentionLevel({ verifiedArtifacts: ['hortensia://drive?account=ultra&id=1AbCdEfGhIjKlMnOp&kind=file'] }),
+    'deliverable',
+  );
+});

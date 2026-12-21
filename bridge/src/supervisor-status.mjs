@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path';
 
 const MAX_BYTES = 256 * 1024;
 const counts = ['runningAll', 'readyPending', 'stalled', 'needsJudgement', 'reportedUnverified',
-  'memoryPending', 'boardDelegable', 'boardOwnerOnly'];
-const metrics = ['tickDurationMs', 'inspectP95Ms'];
+  'memoryPending', 'boardDelegable', 'boardOwnerOnly', 'notStartedEligible', 'staleInProgress'];
+const metrics = ['tickDurationMs', 'inspectP95Ms', 'swapUsedPct'];
 const reasonTokens = /^[a-z_]+(?:,[a-z_]+)*$/;
 const timestamp = /^((?!0000)\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?(?:Z|[+-]\d{2}:\d{2})$/;
 function parseTime(value) {
