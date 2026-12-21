@@ -31,8 +31,8 @@ case "${CI_XCODEBUILD_ACTION:-}" in
       echo "products: ok"
     fi
     weak_dates "$app"
-    if [ "${CI_PRODUCT_PLATFORM:-iOS}" = "iOS" ]; then
-      if [ -n "${LAA_RELAY_PUBLIC_URL:-}" ]; then
+    if [ "${CI_PRODUCT_PLATFORM:-iOS}" = "iOS" ] || [ -n "${LAA_RELAY_PUBLIC_URL:-}" ] || [ -n "${LAA_BRIDGE_URL:-}" ]; then
+      if [ -n "${LAA_RELAY_PUBLIC_URL:-}" ] || [ -n "${LAA_BRIDGE_URL:-}" ]; then
         python3 "$repo/scripts/laa/check-brand-bundle.py" "$app" --require-endpoints
       else
         python3 "$repo/scripts/laa/check-brand-bundle.py" "$app"
