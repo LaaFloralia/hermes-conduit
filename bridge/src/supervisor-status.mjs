@@ -105,6 +105,11 @@ export async function readSupervisorStatus(file, now) {
       || (deadline.ms === checked.ms && deadline.fraction < checked.fraction)) return missing;
     const reason = raw.reason;
     const safeReason = typeof reason === 'string' && reason.length <= 200 && reasonTokens.test(reason);
+    const rawCounts = {
+      ...(raw.counts && typeof raw.counts === 'object' ? raw.counts : {}),
+      ...(count(raw.counts?.notStartedEligible) ? {} : (count(raw.notStartedEligible) ? { notStartedEligible: raw.notStartedEligible } : {})),
+      ...(count(raw.counts?.staleInProgress) ? {} : (count(raw.staleAudit?.staleCount) ? { staleInProgress: raw.staleAudit.staleCount } : {})),
+    };
     return {
       status: now() > deadline.ms ? 'stale' : raw.status,
       ...(safeReason ? { reason } : {}),
@@ -112,7 +117,7 @@ export async function readSupervisorStatus(file, now) {
       nextCheckBy: new Date(deadline.ms).toISOString(),
       ...Object.fromEntries(metrics.filter((key) => metric(raw[key])).map((key) => [key, raw[key]])),
       ...(count(raw.vmPressureLevel) ? { vmPressureLevel: raw.vmPressureLevel } : {}),
-      counts: Object.fromEntries(counts.filter((key) => count(raw.counts?.[key])).map((key) => [key, raw.counts[key]])),
+      counts: Object.fromEntries(counts.filter((key) => count(rawCounts[key])).map((key) => [key, rawCounts[key]])),
       ...(Array.isArray(raw.sla?.breaches) ? { slaBreachCount: raw.sla.breaches.length } : {}),
       ...(Array.isArray(raw.cronLintWarnings) ? { cronLintWarningCount: raw.cronLintWarnings.length } : {}),
     };

@@ -187,6 +187,28 @@ test('status bounds supervisor precision and checks the normalized UTC year', as
     nextCheckBy: '9999-12-31T23:59:59Z' }), 'ok');
 });
 
+test('status projects swapUsedPct, notStartedEligible, and staleInProgress from counts or top-level fields', async (t) => {
+  const { api, path } = await rig(t);
+  const token = await api.token();
+  writeFileSync(path, JSON.stringify({
+    ...fixture('ok'),
+    swapUsedPct: 55.3,
+    notStartedEligible: 7,
+    staleAudit: { staleCount: 2, checkedInProgress: 40 },
+    counts: { runningAll: 4, stalled: 0, memoryPending: 0 },
+  }));
+  const res = await api.request('/v1/status', { token });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.supervisor.swapUsedPct, 55.3);
+  assert.deepEqual(res.body.data.supervisor.counts, {
+    runningAll: 4,
+    stalled: 0,
+    memoryPending: 0,
+    notStartedEligible: 7,
+    staleInProgress: 2,
+  });
+});
+
 test('missing, malformed, oversized or symlinked status is not reported as healthy', async (t) => {
   const { api, path } = await rig(t);
   const token = await api.token();
