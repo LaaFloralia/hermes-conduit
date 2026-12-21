@@ -961,6 +961,17 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(data.models.length, 25);
   assert.equal(data.models.filter((m) => String(m.model).startsWith('preset:')).length, 9);
   assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 16);
+  const presetModels = data.models.filter((m) => String(m.model).startsWith('preset:'));
+  assert.equal(new Set(presetModels.map((m) => m.label)).size, 9, 'all 9 preset labels must be unique');
+  for (const m of presetModels) {
+    const label = String(m.label);
+    assert.equal(/ds1214|deepseek/i.test(label), false, `preset label must not name DS1214/DeepSeek: ${label}`);
+    assert.equal(
+      /^(?:minimax-|gpt-oss-120b|gpt-6\.1-sol|gpt-6\.1-terra|claude-|opus|laa-colab-open-llm|colab-|\[|\/|laa-)/i.test(label),
+      false,
+      `preset label must not match legacy displayModel rewrite prefixes: ${label}`,
+    );
+  }
   assert.equal(data.chat.models.length, 15);
   assert.equal(data.chat.models.some((m) => m.chatModel === 'gemini-pro-orchestrator-neon'), false);
   assert.equal(data.models.some((m) => m.provider === 'pi-openai-api'), false, 'paid OpenAI API must be absent');
