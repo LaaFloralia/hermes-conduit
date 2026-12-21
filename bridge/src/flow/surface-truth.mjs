@@ -150,21 +150,38 @@ const FOLLOWING_BUILD_DELIVERY = [
   String.raw`(?:(?!Mac|Drive|HP|Web)[^！？]){0,64}(?:配信|アップロード|リリース|提出)(?:して(?!い?ない|は(?:いけない|ならない))|する(?!な|ことは禁止)|し[、。]|を行う|まで)`,
   String.raw`[\s,;.]+(?:(?:and|then)\s+)*(?:ship|deliver|upload|release|push)\s+(?:(?:the|a|new|latest)\s+){0,3}(?:build|app)\b`,
 ].join('|');
+// Compound non-delivery exclusion list items (e.g. `TestFlight配信・実機依頼は対象外`)
+// stay within a single noun list and refuse clause punctuation, subject/object particles,
+// and delivery verbs so a following affirmative request is never swallowed.
+const IOS_EXCLUSION_ITEM_GUARD = '(?!して|する|し[、。]|を行[いう]|行[いう]|上げ[てるた]|配信し|アップロードし|リリースし|提出し|(?:へ|に)(?:配信|アップロード|リリース|提出|上げ)|(?:が)?必須|ただし|だが|しかし|であり|ではなく|じゃなく)';
+const IOS_EXCLUSION_SEP = '(?:[ \\t]*(?:[・/／＋+]|、\\s*(?:および|及び)|および|及び|[とや]|、)[ \\t]*)';
+const IOS_EXCLUSION_ITEM = `(?:${IOS_EXCLUSION_ITEM_GUARD}[^・/／＋+、。！？\\n;；はをが（）()「」『』]){1,20}(?:[（(](?:${IOS_EXCLUSION_ITEM_GUARD}[^）)\\n。！？]){1,32}[）)])?`;
+// Pre-gate-scoped `iOSビルド` / `iOS build` checks (e.g. `laa-app-gate pre` or `CODE_SIGNING_ALLOWED=NO`)
+// do not request TestFlight delivery; phrases with `後`/`以降`/`なし`/`無し`/`抜き` or delivery verbs are preserved.
+const IOS_PRE_GATE_MARKER = '(?:pre[- ]?gate(?![ \\t]*(?:後|以降|なし|無し|抜き))|laa-app-gate\\s+pre(?:\\s+[\\w.-]+)?(?![ \\t]*(?:後|以降|なし|無し|抜き))|CODE_SIGNING_ALLOWED\\s*=\\s*NO)';
+const IOS_BUILD_TOKEN = '(?:(?<![\\w/.-])iOS[ \\t]*(?:(?:generic|Release|debug|unsigned|の)[ \\t]*)*ビルド(?:確認|チェック|検査|検証)?|(?<![\\w/.-])iOS[ \\t]+(?:(?:generic|release|debug|unsigned)[ \\t]+)*build(?:[ \\t]+check)?\\b)';
+const IOS_PRE_GATE_PAREN_GUARD = '(?!後|以降|させ|通過[し後]|完了[し後]|配信|リリース|アップロード|提出|post[- ]?gate|TestFlight|テストフライト|iPhone)';
+const IOS_PAREN_DELIVERY_GUARD = '(?!配信(?:して|する|を行)|リリース(?:して|する|を行)|アップロード(?:して|する|を行)|提出(?:して|する|を行)|(?:へ|に)(?:配信|アップロード|リリース|提出|上げ)|post[- ]?gate)';
+const IOS_PRE_GATE_BUILD_CHECK = [
+  `${IOS_PRE_GATE_MARKER}[ \\t]*(?:[（(](?:${IOS_PRE_GATE_PAREN_GUARD}[^）)\\n。！？]){0,48}[）)][ \\t]*(?:の|で|における|[・/／:：])?[ \\t]*|[（(](?:${IOS_PRE_GATE_PAREN_GUARD}[^）)\\n。！？]){0,48}|(?:(?:限定|のみ|だけ|範囲|内|専用|対象|[- ]?only)(?:の|で|[:：])?[ \\t]*|(?:の|で|における|[・/／:：])[ \\t]*|[ \\t]+)(?:${IOS_PRE_GATE_PAREN_GUARD}[^。！？\\n;；、]){0,32})${IOS_BUILD_TOKEN}`,
+  `${IOS_BUILD_TOKEN}(?:(?:確認|チェック|検査|検証|のみ|だけ|対象|の|は|を){0,3}[ \\t]*[（(](?:${IOS_PAREN_DELIVERY_GUARD}[^）)\\n。！？]){0,48}?${IOS_PRE_GATE_MARKER}(?:${IOS_PAREN_DELIVERY_GUARD}[^）)\\n。！？]){0,48}[）)]|[ \\t]*(?:の|は|が|を|における|[:：]|\\s+(?:in|for|via|under|during|within)\\s+(?:the\\s+)?)[ \\t]*${IOS_PRE_GATE_MARKER})`,
+].join('|');
 // Non-delivery references to TestFlight/iOS in record checks, harness contracts, workflow
-// config, CLI flags, or deferred/negated clauses. Stripped before IOS_TESTFLIGHT_RE so
-// hq-only requirements without app delivery do not falsely trigger `ios_testflight`, while
-// active delivery requests (e.g. `TestFlightへ配信して`, `laa-xcc start <app> --kind testflight`)
+// config, CLI flags, pre-gate-only iOS build checks, or deferred/negated clauses. Stripped
+// before IOS_TESTFLIGHT_RE so non-delivery requirements do not falsely trigger `ios_testflight`,
+// while active delivery requests (e.g. `TestFlightへ配信して`, `laa-xcc start <app> --kind testflight`)
 // remain strictly enforced.
 const IOS_TESTFLIGHT_NON_DELIVERY_RE = new RegExp([
   `(?:${TESTFLIGHT_RECORD_CHECK})(?!${FOLLOWING_BUILD_DELIVERY})`,
   '\\blaa-xcc\\s+(?:workflow\\s+(?:apply|show)(?:\\s+[\\w.-]+){0,2}\\s+)?--kind(?:=|\\s+)testflight\\b',
   '(?:次回(?:の)?|次の|今後(?:の)?)(?:実リリース時?|リリース時?|ビルド時?)?\\s*(?:laa-xcc(?:\\s+[\\w.-]+){0,3}\\s+--kind(?:=|\\s+)testflight|(?:TestFlight|テストフライト)(?:配信|リリース|ビルド)?(?:の)?(?:前|時|向け|で|に))',
   '\\b(?:before|prior\\s+to)\\s+(?:the\\s+)?next\\s+(?:`?laa-xcc(?:\\s+[\\w.-]+){0,3}\\s+--kind(?:=|\\s+)testflight`?|TestFlight(?:\\s+(?:release|build|delivery|upload))?)\\b',
-  '(?:TestFlight|テストフライト)(?:(?:向け|用)?(?:の)?(?:重複)?(?:バイナリ|ビルド|配信|アップロード))?(?:は|を|への?|には)?(?:上げず|上げない|アップロードせず|アップロードしない|配信せず|配信しない|不要|対象外|除く)',
+  `(?:(?<![\\w/.-])(?:iOS|iPhone)(?:版|実機(?:依頼|確認)?)?(?:[ \\t]*[・/／＋+][ \\t]*|[ \\t]+))?(?<![\\w/.-])(?:TestFlight|テストフライト)(?:(?:向け|用)?(?:の)?(?:重複)?(?:バイナリ|ビルド|配信|アップロード))?(?:${IOS_EXCLUSION_SEP}${IOS_EXCLUSION_ITEM}){0,4}(?:[ \\t]*[（(](?:${IOS_EXCLUSION_ITEM_GUARD}[^）)\\n。！？]){1,32}[）)])?(?:は|も|を|への?|には)?[ \\t]*(?:上げず|上げない|アップロードせず|アップロードしない|配信せず|配信しない|不要|対象外|除く)`,
   '\\b(?:do\\s+not|don\'t|never|without|no)\\s+(?:(?:upload|deliver|ship|release|push)(?:ing)?\\s+)?(?:(?:new|duplicate|extra)\\s+)?(?:(?:binar(?:y|ies)|builds?|releases?)\\s+to\\s+)?(?:TestFlight|iOS)(?:\\s+(?:binar(?:y|ies)|builds?|releases?|deliver(?:y|ies)|uploads?))?\\b',
   `(?:(?<![\\w/.-])TestFlight|テストフライト|(?<![\\w/.-])iOS|\\biPhone\\b)\\s*(?:の)?${IOS_CONTRACT_NOUN_JP}`,
   `(?:(?<![\\w/.-])TestFlight|(?<![\\w/.-])iOS|\\biPhone\\b)\\s+${IOS_CONTRACT_NOUN_EN}\\b`,
   '(?<![\\w/.-])iOS\\s*シミュレーター(?:は|を)?(?:不使用|不要|置かない|禁止|廃止)',
+  `(?:${IOS_PRE_GATE_BUILD_CHECK})`,
 ].join('|'), 'giu');
 
 // --- Evidence validation patterns ---
