@@ -359,13 +359,21 @@ private let phoneUseLog = Logger(subsystem: "com.laa.hortensia", category: "Phon
         await show(status: status, for: requestID)
     }
 
+    static func operatingState(from current: LAAPhoneUseAttributes.ContentState, at now: Date) -> LAAPhoneUseAttributes.ContentState? {
+        guard current.usePhase == .ask else { return nil }
+        var state = current
+        state.phase = LAAPhoneUsePhase.operating.rawValue
+        state.since = now.timeIntervalSince1970
+        state.endedAt = nil
+        return state
+    }
+
     private func show(status: String, for requestID: String) async {
         for activity in Activity<LAAPhoneUseAttributes>.activities where activity.attributes.requestID == requestID {
             let now = Date()
             switch status {
             case "allowed":
-                guard activity.content.state.usePhase == .ask else { continue }
-                let state = LAAPhoneUseAttributes.ContentState(phase: LAAPhoneUsePhase.operating.rawValue, since: now.timeIntervalSince1970)
+                guard let state = Self.operatingState(from: activity.content.state, at: now) else { continue }
                 await activity.update(ActivityContent(state: state, staleDate: now.addingTimeInterval(1800)))
             default:
                 let phase: LAAPhoneUsePhase = switch status {

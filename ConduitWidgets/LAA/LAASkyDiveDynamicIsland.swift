@@ -60,7 +60,7 @@ struct LAASkyDiveStepState: Codable, Hashable, Sendable {
     var formattedProgressLine: String? {
         var parts: [String] = []
         if let stepIndex, let stepTotal, stepTotal > 0 {
-            parts.append("Step \(stepIndex)/\(stepTotal)")
+            parts.append("\(stepIndex)/\(stepTotal)")
         }
         if let actionVerb, !actionVerb.isEmpty {
             parts.append(actionVerb)
@@ -131,8 +131,8 @@ struct LAASkyDiveActivityThrottle: Sendable {
 /// Safety & HIG guarantees:
 /// - 100% Apple ActivityKit-sanctioned (`DynamicIsland` + Lock Screen banner), zero private overlays.
 /// - Compact leading agent disc + compact trailing 5-bar voice/action waveform.
-/// - Expanded live step progress (`"Step 2/4 · Cropping photo"`) + hairline step rail.
-/// - Spatially separated `Stop` action in `.trailing` (never overlaps `Allow` / `Don't Allow` in `.bottom`).
+/// - Expanded live step progress (`"2/4 · Cropping photo"`) + hairline step rail.
+/// - Spatially separated `Stop` action in `.trailing` (never overlaps `Allow` / `Deny` in `.bottom`).
 /// - Strictly built from `LAAThemeSets.laa.dark`, `LAASpace`, `LAARadius`, and `LAAStroke` tokens
 ///   (zero drop shadows, zero gradients, zero `.caption2`, zero `Capsule()` fills).
 struct LAASkyDiveDynamicIslandContent {
@@ -146,17 +146,6 @@ struct LAASkyDiveDynamicIslandContent {
         }
     }
 
-    static func statusTitle(_ phase: LAAPhoneUsePhase) -> String {
-        switch phase {
-        case .ask: "Permission"
-        case .operating: "Operating"
-        case .ended: "Completed"
-        case .denied: "Declined"
-        case .stopped: "Stopped"
-        case .expired: "Expired"
-        }
-    }
-
     static func effective(_ state: LAASkyDiveStepState, isStale: Bool) -> LAASkyDiveStepState {
         guard isStale, state.usePhase == .ask else { return state }
         return LAASkyDiveStepState(phase: LAAPhoneUsePhase.expired.rawValue)
@@ -167,33 +156,29 @@ struct LAASkyDiveDynamicIslandContent {
 struct LAASkyDiveLockScreenBannerView: View {
     let attributes: LAAPhoneUseAttributes
     let state: LAASkyDiveStepState
-    let isStale: Bool
 
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
-
-    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
     private var tokens: LAAThemeColors { LAASkyDiveDynamicIslandContent.darkTokens }
 
     var body: some View {
-        let resolved = LAASkyDiveDynamicIslandContent.effective(state, isStale: isStale)
         let cardShape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
 
         VStack(alignment: .leading, spacing: LAASpace.s12) {
             HStack(alignment: .center, spacing: LAASpace.s12) {
-                LAASkyDiveAgentDisc(phase: resolved.usePhase, size: 40)
+                LAASkyDiveAgentDisc(phase: state.usePhase, size: 40)
 
-                LAASkyDiveHeadlineView(attributes: attributes, state: resolved)
+                LAASkyDiveHeadlineView(attributes: attributes, state: state)
+                    .layoutPriority(1)
 
                 Spacer(minLength: LAASpace.s8)
 
                 // Spatially separated trailing slot holds Stop (never placed in the Allow row)
-                LAASkyDiveTrailingControlView(attributes: attributes, state: resolved)
+                LAASkyDiveTrailingControlView(attributes: attributes, state: state)
+                    .frame(maxWidth: 88, alignment: .trailing)
             }
 
-            if resolved.usePhase == .operating {
-                LAASkyDiveStepProgressBar(state: resolved, reduceMotion: reduceMotion)
-            } else if resolved.usePhase == .ask {
+            if state.usePhase == .operating {
+                LAASkyDiveStepProgressBar(state: state)
+            } else if state.usePhase == .ask {
                 LAASkyDivePermissionRow(attributes: attributes)
             }
         }
@@ -215,7 +200,8 @@ struct LAASkyDiveCompactLeadingView: View {
 
     var body: some View {
         LAASkyDiveAgentDisc(phase: phase, size: LAASpace.s24)
-            .accessibilityLabel(Text(verbatim: LAASkyDiveDynamicIslandContent.statusTitle(phase)))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: LAAPhoneUseView.status(phase)))
     }
 }
 
@@ -245,14 +231,15 @@ struct LAASkyDiveCompactTrailingView: View {
                 .monospacedDigit()
                 .frame(maxWidth: LAASpace.s48, alignment: .trailing)
         default:
-            Text(verbatim: LAAShape.unknown)
+            Image(systemName: LAAPhoneUseView.symbol(state.usePhase))
                 .font(.system(size: LAACanvas.iphone.label, weight: .semibold))
-                .foregroundStyle(Color(laa: LAASkyDiveDynamicIslandContent.darkTokens.textMuted))
+                .foregroundStyle(LAASkyDiveDynamicIslandContent.phaseTint(state.usePhase))
+                .accessibilityHidden(true)
         }
     }
 }
 
-/// Expanded Dynamic Island Center: agent name, live step progress (`Step 2/4 · Cropping photo`), and purpose.
+/// Expanded Dynamic Island Center: agent name, live step progress (`2/4 · Cropping photo`), and purpose.
 struct LAASkyDiveHeadlineView: View {
     let attributes: LAAPhoneUseAttributes
     let state: LAASkyDiveStepState
@@ -285,7 +272,7 @@ struct LAASkyDiveHeadlineView: View {
         if state.usePhase == .operating, let progress = state.formattedProgressLine {
             return progress
         }
-        return LAASkyDiveDynamicIslandContent.statusTitle(state.usePhase)
+        return LAAPhoneUseView.status(state.usePhase)
     }
 }
 
@@ -297,11 +284,12 @@ struct LAASkyDiveTrailingControlView: View {
     private var tokens: LAAThemeColors { LAASkyDiveDynamicIslandContent.darkTokens }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: LAASpace.s4) {
+        VStack(alignment: .trailing, spacing: state.usePhase == .operating ? 0 : LAASpace.s4) {
             if state.usePhase == .operating {
                 Button(intent: LAAPhoneUseAnswerIntent(requestID: attributes.requestID, answer: .stop)) {
-                    Text(verbatim: "Stop")
+                    Text(verbatim: LAACopy.phoneUseStop)
                         .font(.system(size: LAACanvas.iphone.label, weight: .semibold))
+                        .lineLimit(1)
                         .foregroundStyle(Color(laa: tokens.text))
                         .padding(.horizontal, LAASpace.s12)
                         .padding(.vertical, LAASpace.s8)
@@ -313,6 +301,8 @@ struct LAASkyDiveTrailingControlView: View {
                             RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
                                 .strokeBorder(Color(laa: LAASemantic.dark.critical), lineWidth: LAAStroke.rule)
                         }
+                        .frame(minWidth: LAAControl.IPhone.hitArea, minHeight: LAAControl.IPhone.hitArea, alignment: .trailing)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("laa.phoneUse.stop")
@@ -325,7 +315,7 @@ struct LAASkyDiveTrailingControlView: View {
     }
 }
 
-/// Expanded Dynamic Island Bottom (`.ask` phase): `Don't Allow` + `Allow` pair.
+/// Expanded Dynamic Island Bottom (`.ask` phase): `Deny` + `Allow` pair.
 /// Never shares layout coordinates with `Stop`.
 struct LAASkyDivePermissionRow: View {
     let attributes: LAAPhoneUseAttributes
@@ -334,8 +324,8 @@ struct LAASkyDivePermissionRow: View {
 
     var body: some View {
         HStack(spacing: LAASpace.s8) {
-            actionButton(title: "Don't Allow", answer: .deny, prominent: false)
-            actionButton(title: "Allow", answer: .allow, prominent: true)
+            actionButton(title: LAACopy.phoneUseDeny, answer: .deny, prominent: false)
+            actionButton(title: LAACopy.phoneUseAllow, answer: .allow, prominent: true)
         }
         .accessibilityElement(children: .contain)
     }
@@ -345,6 +335,8 @@ struct LAASkyDivePermissionRow: View {
         return Button(intent: LAAPhoneUseAnswerIntent(requestID: attributes.requestID, answer: answer)) {
             Text(verbatim: title)
                 .font(.system(size: LAACanvas.iphone.small, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .foregroundStyle(prominent ? Color(laa: tokens.onAccent) : Color(laa: tokens.text))
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: LAAControl.IPhone.secondary.height)
@@ -355,6 +347,8 @@ struct LAASkyDivePermissionRow: View {
                         lineWidth: LAAStroke.rule
                     )
                 }
+                .frame(minWidth: LAAControl.IPhone.hitArea, minHeight: LAAControl.IPhone.hitArea)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("laa.phoneUse.\(answer.rawValue)")
@@ -364,8 +358,11 @@ struct LAASkyDivePermissionRow: View {
 /// Expanded Dynamic Island Bottom (`.operating` phase): hairline step rail + 5-bar waveform meter.
 struct LAASkyDiveStepProgressBar: View {
     let state: LAASkyDiveStepState
-    let reduceMotion: Bool
 
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
     private var tokens: LAAThemeColors { LAASkyDiveDynamicIslandContent.darkTokens }
 
     var body: some View {
@@ -394,7 +391,7 @@ struct LAASkyDiveStepProgressBar: View {
             )
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: state.formattedProgressLine ?? "Operating"))
+        .accessibilityLabel(Text(verbatim: state.formattedProgressLine ?? LAACopy.phoneUseOperating))
     }
 }
 
@@ -461,20 +458,28 @@ private struct LAASkyDiveClockView: View {
     var body: some View {
         let now = Date.now
         switch state.usePhase {
-        case .ask where now < attributes.answerDate:
+        case .ask where attributes.answerBy.isFinite && now < attributes.answerDate && attributes.answerDate < Date.distantFuture:
             Text(timerInterval: now...attributes.answerDate, countsDown: true)
                 .multilineTextAlignment(.trailing)
                 .lineLimit(1)
-                .foregroundStyle(Color(laa: tokens.second))
-        case .operating:
-            let start = Date(timeIntervalSince1970: state.since ?? now.timeIntervalSince1970)
+                .minimumScaleFactor(0.6)
+                .foregroundStyle(Color(laa: LAASemantic.dark.caution))
+        case .operating where now < Date.distantFuture:
+            let start = operatingStart(now: now)
             Text(timerInterval: start...Date.distantFuture, countsDown: false)
                 .multilineTextAlignment(.trailing)
                 .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .foregroundStyle(Color(laa: tokens.accent))
         default:
             EmptyView()
         }
+    }
+
+    private func operatingStart(now: Date) -> Date {
+        // Only past Unix seconds can start an elapsed timer; reject millisecond payloads too.
+        guard let since = state.since, since.isFinite, 0 < since, since < now.timeIntervalSince1970 else { return now }
+        return Date(timeIntervalSince1970: since)
     }
 }
 

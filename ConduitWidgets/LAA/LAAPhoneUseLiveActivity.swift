@@ -7,19 +7,18 @@ import WidgetKit
 
 /// An agent's request to operate the iPhone while it is in use, in the
 /// Dynamic Island and on the Lock Screen: who asks and why, with Allow and
-/// Don't Allow; once allowed, live step progress with a 5-bar activity waveform
+/// Deny; once allowed, live step progress with a 5-bar activity waveform
 /// and a spatially separated Stop control until the agent ends.
 struct LAAPhoneUseLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LAAPhoneUseAttributes.self) { context in
-            let stepState = LAASkyDiveStepState(contentState: context.state)
-            LAASkyDiveLockScreenBannerView(
-                attributes: context.attributes,
-                state: stepState,
+            let stepState = LAASkyDiveDynamicIslandContent.effective(
+                LAASkyDiveStepState(contentState: context.state),
                 isStale: context.isStale
             )
-            .activityBackgroundTint(Color(laa: LAASkyDiveDynamicIslandContent.darkTokens.surface))
-            .activitySystemActionForegroundColor(Color(laa: LAASkyDiveDynamicIslandContent.darkTokens.accent))
+            LAASkyDiveLockScreenBannerView(attributes: context.attributes, state: stepState)
+                .activityBackgroundTint(Color(laa: LAASkyDiveDynamicIslandContent.darkTokens.surface))
+                .activitySystemActionForegroundColor(Color(laa: LAASkyDiveDynamicIslandContent.darkTokens.accent))
         } dynamicIsland: { context in
             let attributes = context.attributes
             let stepState = LAASkyDiveDynamicIslandContent.effective(
@@ -46,10 +45,9 @@ struct LAAPhoneUseLiveActivity: Widget {
                     if stepState.usePhase == .ask {
                         LAASkyDivePermissionRow(attributes: attributes)
                             .padding(.horizontal, LAASpace.s4)
-                            .padding(.top, LAASpace.s4)
                             .environment(\.colorScheme, .dark)
                     } else if stepState.usePhase == .operating {
-                        LAASkyDiveStepProgressBar(state: stepState, reduceMotion: false)
+                        LAASkyDiveStepProgressBar(state: stepState)
                             .padding(.horizontal, LAASpace.s4)
                             .padding(.top, LAASpace.s4)
                             .environment(\.colorScheme, .dark)

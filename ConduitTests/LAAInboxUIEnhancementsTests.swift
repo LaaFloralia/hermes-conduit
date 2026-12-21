@@ -166,6 +166,32 @@ final class LAAInboxUIEnhancementsTests: XCTestCase {
         XCTAssertEqual(extended.actionVerb, "Cropping photo")
         XCTAssertEqual(extended.activityLevel, 0.75)
     }
+
+    func testPhoneUseAllowPreservesSkyDiveProgressWithoutRestarting() throws {
+        let ask = LAAPhoneUseAttributes.ContentState(
+            phase: "ask", stepIndex: 2, stepTotal: 4, actionVerb: "Cropping photo", activityLevel: 0.75
+        )
+        let now = Date(timeIntervalSince1970: 1_766_200_000)
+        let operating = try XCTUnwrap(LAAPhoneUseService.operatingState(from: ask, at: now))
+        XCTAssertEqual(operating.usePhase, .operating)
+        XCTAssertEqual(operating.since, now.timeIntervalSince1970)
+        XCTAssertNil(operating.endedAt)
+        XCTAssertEqual(operating.stepIndex, ask.stepIndex)
+        XCTAssertEqual(operating.stepTotal, ask.stepTotal)
+        XCTAssertEqual(operating.actionVerb, ask.actionVerb)
+        XCTAssertEqual(operating.activityLevel, ask.activityLevel)
+        XCTAssertNil(LAAPhoneUseService.operatingState(from: operating, at: now.addingTimeInterval(1)))
+    }
+
+    func testPhoneUseAllowAcceptsLegacyAskButNotFinishedPhases() {
+        let now = Date(timeIntervalSince1970: 1_766_200_000)
+        let legacy = LAAPhoneUseAttributes.ContentState(phase: "ask")
+        XCTAssertEqual(LAAPhoneUseService.operatingState(from: legacy, at: now),
+                       LAAPhoneUseAttributes.ContentState(phase: "operating", since: now.timeIntervalSince1970))
+        for phase in LAAPhoneUsePhase.allCases where phase.isFinished {
+            XCTAssertNil(LAAPhoneUseService.operatingState(from: .init(phase: phase.rawValue), at: now))
+        }
+    }
     #endif
 
     // MARK: - SwiftUI Visual Snapshot Export (440x956 Light & Dark)
