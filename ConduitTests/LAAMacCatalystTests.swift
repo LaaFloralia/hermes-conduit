@@ -623,6 +623,41 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertFalse(LAAWorkStatusMark.shouldAnimate(status: .waiting, reduceMotion: false, sceneActive: true, visibleActive: true))
     }
 
+    func testBGMDeckTimelinesRequireVisibleActivePlaybackAndOnlyLiveRadioSweeps() {
+        func check(
+            _ state: LAABGMState = .playing,
+            scenePhase: ScenePhase = .active,
+            visibleActive: Bool = true,
+            reduceMotion: Bool = false,
+            expectAnimation: Bool,
+            line: UInt = #line
+        ) {
+            let eq = LAABGMNowPlayingCard.shouldAnimateEQ(
+                playerState: state, reduceMotion: reduceMotion,
+                scenePhase: scenePhase, visibleActive: visibleActive
+            )
+            XCTAssertEqual(eq, expectAnimation, "EQ for either source", line: line)
+            for live in [true, false] {
+                let sweep = LAABGMNowPlayingCard.shouldSweepLED(
+                    playerState: state, isLiveStream: live, reduceMotion: reduceMotion,
+                    scenePhase: scenePhase, visibleActive: visibleActive
+                )
+                XCTAssertEqual(sweep, live && expectAnimation, "LED live=\(live)", line: line)
+            }
+        }
+
+        check(expectAnimation: true)
+        // Catalyst can keep the scene active while unfocused, hidden or fully occluded.
+        check(visibleActive: false, expectAnimation: false)
+        check(scenePhase: .inactive, expectAnimation: false)
+        check(scenePhase: .background, expectAnimation: false)
+        check(reduceMotion: true, expectAnimation: false)
+        check(.pausedForVoice, expectAnimation: false)
+        check(.loading, expectAnimation: false)
+        check(.idle, expectAnimation: false)
+        check(.failed, expectAnimation: false)
+    }
+
     func testSendUsesStaticGlassEvenInTheActiveWindow() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 120))
         func hasRotation(_ layer: CALayer) -> Bool {

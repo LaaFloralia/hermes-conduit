@@ -75,6 +75,7 @@ struct LAAMacSettingsScene: View {
         .frame(minWidth: LAAMacSettingsWindow.minimumWidth, minHeight: LAAMacSettingsWindow.minimumHeight)
         .background(LAAColor.background.ignoresSafeArea())
         .background(SceneReader { window.attach($0) })
+        .laaTrackWindowOnScreen()
         .onAppear { if window.content == nil { dismissWindow() } }
         .onDisappear { window.didClose() }
         .onChange(of: window.closeRequest) { _, _ in dismissWindow() }

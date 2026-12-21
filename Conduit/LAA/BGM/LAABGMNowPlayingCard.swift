@@ -85,6 +85,7 @@ struct LAABGMNowPlayingCard: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var motionAnchor = Date()
 
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
@@ -106,8 +107,28 @@ struct LAABGMNowPlayingCard: View {
         return items[clamped]
     }
 
-    private var isPlayingLive: Bool {
-        player.state == .playing && scenePhase == .active
+    static func shouldAnimateEQ(
+        playerState: LAABGMState,
+        reduceMotion: Bool,
+        scenePhase: ScenePhase,
+        visibleActive: Bool
+    ) -> Bool {
+        playerState == .playing && !reduceMotion && scenePhase == .active && visibleActive
+    }
+
+    static func shouldSweepLED(
+        playerState: LAABGMState,
+        isLiveStream: Bool,
+        reduceMotion: Bool,
+        scenePhase: ScenePhase,
+        visibleActive: Bool
+    ) -> Bool {
+        isLiveStream && shouldAnimateEQ(
+            playerState: playerState,
+            reduceMotion: reduceMotion,
+            scenePhase: scenePhase,
+            visibleActive: visibleActive
+        )
     }
 
     private var isPausedForVoice: Bool {
@@ -143,7 +164,13 @@ struct LAABGMNowPlayingCard: View {
     // MARK: - Top Stepped Notch (20-Segment LED Progress Rail)
 
     private var topLEDNotch: some View {
-        let shouldSweep = isPlayingLive && (currentItem?.isLiveStream ?? false) && !reduceMotion
+        let shouldSweep = Self.shouldSweepLED(
+            playerState: player.state,
+            isLiveStream: currentItem?.isLiveStream == true,
+            reduceMotion: reduceMotion,
+            scenePhase: scenePhase,
+            visibleActive: appActivity.isVisibleActive
+        )
         return TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !shouldSweep)) { context in
             let sweepTime = shouldSweep ? max(0, context.date.timeIntervalSince(motionAnchor)) : 0
             HStack(spacing: LAASpace.s4) {
@@ -167,6 +194,7 @@ struct LAABGMNowPlayingCard: View {
         .padding(.top, LAASpace.s8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: progressAccessibilityLabel))
+        .accessibilityValue(Text(verbatim: progressAccessibilityValue))
         .accessibilityIdentifier("laa.bgm.deck.led")
     }
 
@@ -289,8 +317,12 @@ struct LAABGMNowPlayingCard: View {
             if isHero {
                 LAABGMDeckEQBadge(
                     state: player.state,
-                    reduceMotion: reduceMotion,
-                    isActiveScene: scenePhase == .active,
+                    shouldAnimate: Self.shouldAnimateEQ(
+                        playerState: player.state,
+                        reduceMotion: reduceMotion,
+                        scenePhase: scenePhase,
+                        visibleActive: appActivity.isVisibleActive
+                    ),
                     darkTokens: darkTokens
                 )
                 .padding(LAASpace.s8)
@@ -303,6 +335,7 @@ struct LAABGMNowPlayingCard: View {
             )
             .allowsHitTesting(false)
         }
+        .modifier(LAABGMDeckHover(cornerRadius: LAARadius.selection, reduceMotion: reduceMotion, enabled: !isHero))
         .accessibilityHidden(!isHero)
     }
 
@@ -372,7 +405,7 @@ struct LAABGMNowPlayingCard: View {
 
         return HStack(spacing: LAASpace.s8) {
             hardwareKey(
-                label: "Previous",
+                label: AppLocalization.string("Previous"),
                 identifier: "laa.bgm.deck.prev",
                 prominent: false,
                 height: keyHeight,
@@ -384,7 +417,7 @@ struct LAABGMNowPlayingCard: View {
             }
 
             hardwareKey(
-                label: player.state == .playing ? "Pause" : "Play",
+                label: player.state == .playing ? AppLocalization.string("Pause") : AppLocalization.string("Play"),
                 identifier: "laa.bgm.deck.playPause",
                 prominent: true,
                 height: keyHeight,
@@ -399,7 +432,7 @@ struct LAABGMNowPlayingCard: View {
             }
 
             hardwareKey(
-                label: "Next",
+                label: AppLocalization.string("Next"),
                 identifier: "laa.bgm.deck.next",
                 prominent: false,
                 height: keyHeight,
@@ -483,11 +516,14 @@ struct LAABGMNowPlayingCard: View {
     }
 
     private var progressAccessibilityLabel: String {
-        if currentItem?.isLiveStream == true {
-            return isPausedForVoice ? "Live stream paused" : "Live stream active"
-        }
-        let percent = Int((determinateProgress * 100).rounded())
-        return "Track progress \(percent)%"
+        currentItem?.isLiveStream == true
+            ? AppLocalization.string("Live output")
+            : AppLocalization.string("Playback position")
+    }
+
+    private var progressAccessibilityValue: String {
+        if currentItem?.isLiveStream == true { return statusLabel }
+        return determinateProgress.formatted(.percent.precision(.fractionLength(0)).locale(AppLocalization.formattingLocale))
     }
 
     private func triggerRigidHaptic() {
@@ -495,6 +531,36 @@ struct LAABGMNowPlayingCard: View {
         let generator = UIImpactFeedbackGenerator(style: .rigid)
         generator.prepare()
         generator.impactOccurred(intensity: 0.85)
+        #endif
+    }
+}
+
+// Keep pointer updates local to the individual key or sleeve, not the whole deck.
+private struct LAABGMDeckHover: ViewModifier {
+    let cornerRadius: CGFloat
+    let reduceMotion: Bool
+    var enabled = true
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        #if targetEnvironment(macCatalyst)
+        content
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color(laa: LAAThemeSets.laa.dark.text), lineWidth: LAAStroke.ruleStrong)
+                    .opacity(enabled && hovered ? 0.55 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: LAAMotionToken.quick), value: hovered)
+                    .allowsHitTesting(false)
+            }
+            .onHover { inside in
+                let next = enabled && inside
+                if hovered != next { hovered = next }
+            }
+            .onChange(of: enabled) { _, isEnabled in
+                if !isEnabled && hovered { hovered = false }
+            }
+        #else
+        content
         #endif
     }
 }
@@ -527,6 +593,7 @@ private struct LAABGMHardwareKeyStyle: ButtonStyle {
                     shape.strokeBorder(borderColor, lineWidth: LAAStroke.rule)
                         .allowsHitTesting(false)
                 }
+                .modifier(LAABGMDeckHover(cornerRadius: LAARadius.button, reduceMotion: reduceMotion))
                 .offset(y: pressed ? (reduceMotion ? 0 : Self.travelPt) : 0)
                 .scaleEffect(pressed ? (reduceMotion ? 1.0 : 0.985) : 1.0)
                 .animation(
@@ -542,15 +609,10 @@ private struct LAABGMHardwareKeyStyle: ButtonStyle {
 
 private struct LAABGMDeckEQBadge: View {
     let state: LAABGMState
-    let reduceMotion: Bool
-    let isActiveScene: Bool
+    let shouldAnimate: Bool
     let darkTokens: LAAThemeColors
 
     @State private var anchor = Date()
-
-    private var shouldAnimate: Bool {
-        state == .playing && !reduceMotion && isActiveScene
-    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
@@ -591,7 +653,7 @@ private struct LAABGMDeckEQBadge: View {
             let frozen: [CGFloat] = [4, 7, 5, 3]
             return frozen[index]
         case .playing:
-            if reduceMotion {
+            if !shouldAnimate {
                 let calm: [CGFloat] = [5, 10, 7, 9]
                 return calm[index]
             }
