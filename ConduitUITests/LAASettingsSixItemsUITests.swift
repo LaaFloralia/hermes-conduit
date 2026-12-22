@@ -5,12 +5,12 @@ import XCTest
 final class LAASettingsSixItemsUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
-    private func launch() -> XCUIApplication {
+    private func launch(extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment = ["CONDUIT_UITEST": "1", "LAA_BRIDGE_DEFAULT_ADDRESS": "http://127.0.0.1:1"]
         app.launchArguments = ["-AppleLanguages", "(en)", "-conduit.appLanguage", "en", "-conduit.themePreference", "light",
             "-CONDUIT_UI_TEST_CONNECTED_DASHBOARD", "https://chats-ui-test.invalid", "-LAA_UI_TEST_ISOLATED_BRIDGE",
-            "-LAA_UI_TEST_CHATS", "-LAA_UI_TEST_STAFF_MODELS", "-laa-tab", "work"]
+            "-LAA_UI_TEST_CHATS", "-LAA_UI_TEST_STAFF_MODELS", "-laa-tab", "work"] + extra
         app.launchInLab()
         return app
     }
@@ -20,8 +20,8 @@ final class LAASettingsSixItemsUITests: XCTestCase {
         shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }
 
-    private func openSettings() -> XCUIApplication {
-        let app = launch(); app.openLAASettings()
+    private func openSettings(extra: [String] = []) -> XCUIApplication {
+        let app = launch(extra: extra); app.openLAASettings()
         XCTAssertTrue(app.buttons["settings.chat"].waitForExistence(timeout: 15)); return app
     }
 
@@ -160,6 +160,19 @@ final class LAASettingsSixItemsUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.6))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.6)))
         capture("settings-session-matrix-scrolled")
+    }
+
+    /// The table and its route conditions stay present and reachable at an accessibility text size.
+    func testSessionMatrixLargeText() {
+        let app = openSettings(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        let row = app.buttons["settings.session-matrix"]; check(reveal(row, in: app), "matrix row", app); row.tap()
+        check(any(app, "settings.session-matrix.detail").waitForExistence(timeout: 10), "matrix detail", app)
+        capture("settings-session-matrix-large-text")
+        let conditional = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Google枠切れ時", "通常時の代わり")).firstMatch
+        check(reveal(conditional, in: app, maxSwipes: 40), "conditional route at large text", app)
+        XCTAssertGreaterThanOrEqual(conditional.frame.minX, app.frame.minX)
+        XCTAssertLessThanOrEqual(conditional.frame.maxX, app.frame.maxX)
+        capture("settings-session-matrix-large-text-exhausted")
     }
 
     func testStaffDirectory() {
