@@ -2,11 +2,18 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
+## 2026-12-22｜Hortensia Settings・返信ヘッダー・アイコン 配信待ち（req_a6f50ced26d4）
+
+- Minimum release commit: `f8507891ea6ca9f2771909f761ba42c4b004f160` (includes Today). Grok VM `gvm-20261222T072218Z-c676ae7e46`: 117 unit + 8 UI passes; Release Catalyst arm64 and weak-Date checks passed. Preflight passed; not distributed. Auto ME now operates on authenticated, opted-in, ordinary Chat submissions; older clients omit consent.
+- Hold: Xcode Cloud December usage 1,503.24/1,500 free minutes. TestFlight `2612220446` and installed Mac `2612220506` predate the minimum. No paid capacity, local TestFlight archive or duplicate release. One pending release train for the combined changes; check its receipt before starting anything else.
+- Resume: first free-capacity window after the monthly reset (expected 2027-01-01 UTC). The single-use `hortensia-f8507891e` job enters `laa-queue` only for admission, rechecks `laa-xcc` effective free minutes for both archives, the clean pushed master, ancestry, preflight and existing runs. Start `testflight` first, then `archive-catalyst`, both pinned to the same SHA. If an equivalent run exists, reconcile it rather than resubmitting.
+- Acceptance: verify both observed SHAs, ASC `VALID` / `IN_BETA_TESTING` and installed TestFlight build separately. Use only the fetched Catalyst archive for Developer ID export, notarization and Mac mini installation. Confirm installed bundle/build, signature, staple, Gatekeeper and `laa-app-gate post hortensia`. Do not mark delivered from queue, upload or CI status alone.
+
 ## 2026-12-22｜Today予定 日英化 統合済み・配信収録は保留（req_1b0c5d6622d6）
 
 - **統合**: `b06fb64c1` を `master` へ fast-forward（祖先: `95db41b88`・`9492243dd`・`ca9fce227`・`e48859465`・`3241c1652`・`3f4c916d8`）。`laa-app-gate pre --release`（`20261222-140057-310407-b06fb64c-pre`）全8項目 PASS（Bridge `1888/1888`）。共有 Bridge 失敗 `google.test.mjs:495` は `36f3fa5aa` で解消済み。
 - **Fixture 日英回帰（Grok Build Mac VM）**: receipt `gvm-20261222T055241Z-854ecaa174`（`https://cursor.com/agents/bc-a8d6d89b-f4db-4f38-82bb-7bb029eab5e1`、`8052ae607`、iPhone 18 Pro iOS 27.2、Xcode 27.2、`0` Xcode Cloud min、Grok 週次 38%・追加課金 `$0`）。build / weak-date（12 bundles）/ brand / test すべて exit 0、`LAATodayCalendarTests 48/48`・`LAATodayGoalsTests 7/7`・`LAATodayPaymentsTests 8/8`（計 `63/63`）。EN/JA 28枚（エラー・HTTP 401/403/404/500・再読込失敗・未ペア・空・空詳細・予定詳細・Payments・Goals・Mac Payments/Goals）。証跡 `/Users/laa/work/hortensia-today-calendar-i18n-master-vm-20261222/`（zip SHA-256 `09bedd04a8bb8f1355ac669799eceffd0c1299846753938561aecccc775e28ff`）。
-- **保留（外部容量・社長判断不要）**: Xcode Cloud 2026-12 無料枠 `1503.24 / 1500` 分で枯渇、2027-01-01 の月次リセット待ち。再試行・有料枠・Mac mini 緊急署名は行わない。現行配信 TestFlight `2612220028` / Mac DMG `2612220014` は `9396f2850` のため上記修正を含まない。
+- **保留（外部容量・社長判断不要）**: Xcode Cloud 2026-12 無料枠 `1503.24 / 1500` 分で枯渇、2027-01-01 の月次リセット待ち。再試行・有料枠・Mac mini 緊急署名は行わない。See the combined Hortensia release hold above for the current baseline and queue.
 - **リセット後の残件**: 次の TestFlight と署名・公証済み Mac DMG で、①ビルド番号、②`observedSha` / 製品 SHA が `b06fb64c1` を祖先に持つこと（6コミットも `git merge-base --is-ancestor` で確認）、③TestFlight `VALID` / `IN_BETA_TESTING` と DMG 公証・Gatekeeper、④`laa-app-gate post hortensia` 合格、を照合する。重複アップロードと実機確認はしない。
 - **範囲外の所見**: JA 表示でも `Plan`・`Schedule` / `Payments` / `Routine`・`Day` / `W` / `M` / `Y` / `Today`・`Upcoming` / `Paid` / `Year` / `Add` は英語のまま（`3241c1652` 時点から不変で回帰ではない。`Schedule`・`Today` は xcstrings に JA 訳あり）。別要件で扱う。
 
