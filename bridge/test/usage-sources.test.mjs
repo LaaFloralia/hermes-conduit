@@ -545,6 +545,7 @@ test('Google AI Ultra keeps its windows and active mark; legacy Pro Sub2-4 rows 
     row('ultra', { available: true, active: true, windows: [
       { label: '5時間', remaining: 0, resetsAt: '2026-11-23T07:00:00Z', windowMinutes: 300 },
       { label: '週間', remaining: 64.5, resetsAt: '2026-11-27T00:00:00Z', windowMinutes: 10080 }] }),
+    row('sub4', { available: true, active: false, windows: [{ label: '5時間', remaining: 62, windowMinutes: 300 }] }),
     row('sub2', { available: true, active: false, windows: [{ label: '5時間', remaining: 50, windowMinutes: 300 }] }),
   ] };
   const items = usageItemsFromFeed(feed, { now, receivedAt: now });
@@ -558,9 +559,10 @@ test('Google AI Ultra keeps its windows and active mark; legacy Pro Sub2-4 rows 
   assert.equal(ultra.value, 0);
   assert.deepEqual(ultra.detail.windows.map(w => [w.label, w.remainingPercent, w.windowMinutes]), [['5時間', 0, 300], ['週間', 64.5, 10080]]);
   assert.equal(ultra.detail.freshUntil, '2026-11-23T05:03:00.000Z');
-  // Owner 2026-12-20: Google AI Pro accounts (sub2-4) are removed completely; Ultra only.
+  // The restored Pro account shares the Google card, with independent windows.
   assert.deepEqual(items.filter(item => item.group === 'google-ai-pro').map(item => item.id),
-    ['provider.google-ai-pro-ultra.quota']);
+    ['provider.google-ai-pro-ultra.quota', 'provider.google-ai-pro-sub4.quota']);
+  assert.equal(byId(items, 'provider.google-ai-pro-sub4.quota').value, 62);
   // A free-text reason never reaches the app.
   const reason = usageItemsFromFeed({ ...feed, providers: [row('ultra', { available: false, active: false, reason: 'サインインが切れています /Users/x' })] }, { now, receivedAt: now });
   assert.equal(byId(reason, 'provider.google-ai-pro-ultra.quota').nullReason, 'fetch_failed');

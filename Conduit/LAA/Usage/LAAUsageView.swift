@@ -497,8 +497,13 @@ struct LAAUsageView: View {
         let seats = Set(accounts.compactMap { LAAWidgetUsageBuilder.ultraSeatNumber(forItemID: $0.id) })
             .union(LAAUsageCardModel.additionalBenefitSeats(items))
             .union((priorities["google"]?.accounts ?? []).compactMap { LAAWidgetUsageBuilder.ultraSeatNumber(forAccountID: $0) })
-        let visible = seats.isEmpty ? [1] : seats.sorted()
-        return LAAUsageProviderCard(provider: slot.provider, name: "Google AI Ultra", windows: [],
+        let enabledSeats = priorities["google"]?.accounts.compactMap { LAAWidgetUsageBuilder.ultraSeatNumber(forAccountID: $0) }
+        let visible = enabledSeats?.sorted() ?? (seats.isEmpty ? [1] : seats.sorted())
+        let allAccounts = LAAUsageCardModel.accounts(items)
+        let proKeys = (priorities["google"]?.accounts ?? allAccounts.compactMap {
+            LAAWidgetUsageBuilder.googleAccountID(for: $0.id)
+        }).filter { $0.hasPrefix("sub") }
+        return LAAUsageProviderCard(provider: slot.provider, name: "Google AI", windows: [],
                                     note: nil, now: evaluatedAt) {
             if pendingProvider == "google" { ProgressView().controlSize(.small) }
         } extra: {
@@ -525,6 +530,18 @@ struct LAAUsageView: View {
                     }
                 }
                 .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("laa.usage.account.\(key)")
+            }
+            ForEach(proKeys, id: \.self) { key in
+                let account = allAccounts.first { LAAWidgetUsageBuilder.googleAccountID(for: $0.id) == key }
+                VStack(alignment: .leading, spacing: LAASpace.s8) {
+                    Divider()
+                    accountChoice("google", key, "Pro " + key.capitalized, item: account)
+                    if key == "sub4" {
+                        Text(verbatim: "2027/01/21 JST").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
+                    }
+                    LAAUsageWindowGrid(windows: LAAUsageCardModel.windows(provider: "google-ai-pro-" + key, item: account, now: evaluatedAt), now: evaluatedAt)
+                }
                 .accessibilityIdentifier("laa.usage.account.\(key)")
             }
         }
