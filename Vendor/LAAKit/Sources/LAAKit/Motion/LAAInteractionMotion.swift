@@ -4,10 +4,10 @@ import SwiftUI
 /// tab bar and the apps read their press, bar and week motion from here; change a value here,
 /// never at a call site.
 ///
-/// Simulated candidates (2026-12-22, Colab CPU `springs.json`, SHA-256
+/// Simulated values (2026-12-22, Colab CPU `springs.json`, SHA-256
 /// `9af31c2a709fa25bc4ce29fd80388595ae3102498605c2b4cc06d67e9da38106`): a synthetic, normalised
-/// underdamped step from rest, sampled at 60, 90 and 120 Hz. Nothing here is frame-measured on a
-/// device, and the owner has not adopted the values yet. The criterion is settling: the first
+/// underdamped step from rest, sampled at 60, 90 and 120 Hz. The owner adopted them on 2026-12-22
+/// from simulator recordings; nothing here is frame-measured on a device. The criterion is settling: the first
 /// frame after which the step stays within ±2 % of its target. Damping 0.85 keeps the overshoot
 /// near 0.63 %, so a control lands without a visible bounce; the responses step from a press
 /// (0.22 s, settled by 150 ms) to a bar (0.34 s, 233 ms) to the week (0.44 s, 300 ms).

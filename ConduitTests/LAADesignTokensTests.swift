@@ -233,8 +233,8 @@ final class LAADesignTokensTests: XCTestCase {
         XCTAssertEqual(LAAGlassMotion.soft, LAAGlassMotion.SpringSpec(LAAMotionToken.soft))
         XCTAssertEqual(LAAGlassMotion.soft.response, 0.42, accuracy: 0.0001)
         XCTAssertEqual(LAAGlassMotion.soft.damping, 0.82, accuracy: 0.0001)
-        // Press, bar and week read the kit's shared interaction springs (2026-12-22 simulated
-        // candidates: response 0.22 / 0.34 / 0.44, damping 0.85), the same source as the tab bar.
+        // Press, bar and week read the kit's shared interaction springs (simulated, owner-adopted
+        // 2026-12-22: response 0.22 / 0.34 / 0.44, damping 0.85), the same source as the tab bar.
         XCTAssertEqual(LAAGlassMotion.tactilePress, LAAGlassMotion.SpringSpec(LAAInteractionMotion.button))
         XCTAssertEqual(LAAGlassMotion.tactilePress.response, 0.22, accuracy: 0.0001)
         XCTAssertEqual(LAAGlassMotion.tactilePress.damping, 0.85, accuracy: 0.0001)

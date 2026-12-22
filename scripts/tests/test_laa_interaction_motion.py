@@ -1,9 +1,9 @@
 """The shared Liquid Glass interaction springs stay one source (stdlib only).
 
 `Vendor/LAAKit/Sources/LAAKit/Motion/LAAInteractionMotion.swift` holds the
-press, bar and week spring candidates simulated on 2026-12-22 (a synthetic step
-settling within 2 %; `docs/laa/motion/springs-20261222.json`), not frame-measured
-and not yet adopted by the owner. The tab bar, the week strip, the
+press, bar and week springs simulated on 2026-12-22 (a synthetic step settling
+within 2 %; `docs/laa/motion/springs-20261222.json`) and adopted by the owner the
+same day; they are not frame-measured on a device. The tab bar, the week strip, the
 floating bars and the composer read them from there; a literal spring or a
 `LAAMotionToken` spring at one of those call sites would split the source.
 """

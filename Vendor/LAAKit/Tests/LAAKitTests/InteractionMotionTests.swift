@@ -3,10 +3,10 @@ import SwiftUI
 import Testing
 @testable import LAAKit
 
-/// The shared interaction springs against the 2026-12-22 simulated candidates (`springs.json`,
+/// The shared interaction springs against the 2026-12-22 simulated values (`springs.json`,
 /// SHA-256 9af31c2a709fa25bc4ce29fd80388595ae3102498605c2b4cc06d67e9da38106), recomputed with
 /// SwiftUI's own `Spring` instead of the study's synthetic step. All of it is simulation: no
-/// device frames are measured here, and the owner has not adopted the values.
+/// device frames are measured here. The owner adopted the values on 2026-12-22.
 struct InteractionMotionTests {
     /// One row of the study: a role sampled at a display rate.
     struct Sample: Sendable {
@@ -104,7 +104,7 @@ struct InteractionMotionTests {
         return high
     }
 
-    /// Settling within ±2 % is the candidates' criterion. The first 90 % crossing comes much
+    /// Settling within ±2 % is the study's criterion. The first 90 % crossing comes much
     /// earlier (the comparison's 111.5 / 172.4 / 223.0 ms), and `response` is the undamped period,
     /// longer than either, so none of the three numbers stands in for another.
     @Test func settlingIsNotTheFirstNinetyPercentCrossing() throws {
