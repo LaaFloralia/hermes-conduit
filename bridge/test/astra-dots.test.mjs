@@ -19,28 +19,17 @@ const registry = {
   pools: { 'chatgpt-sub': { status: 'active' }, 'google-ai-ultra': { status: 'active' } }, availability: { claudeMax: { enabled: false } },
 };
 
-test('Parent sessions use 2026-12-20 5-preset difficulty tiers (S/M->Helium+DS1214, Design/Studio->Helium+Astra, Security/L->Neon, Hard->Neon XHigh, Trading->Carbon Apex); Astra High/XHigh reserved for subagents; no implicit Dots', () => {
-  // Owner 2026-12-20 final 5-standard-preset routing: S/M non-trading/security/studio/design -> Helium High;
-  // ordinary Design/Studio -> preset-helium-astra (Helium High + Astra worker); Security S-M / L -> Neon High;
-  // Hard/Critical and major 3D Studio -> preset-neon-astra-helium (Neon XHigh + Astra worker/advisor);
-  // Trading / Gazania -> preset-carbon-astra-helium (Carbon High + Astra worker/advisor).
-  for (const [prompt, expected, expectedWorker, expectedPreset] of [
-    ['実装とデバッグ', 'helium-high', null, 'preset-helium-ds1214'],
-    ['実装とデバッグ: bridge/src/a.mjs と bridge/src/b.mjs', 'helium-high', null, 'preset-helium-ds1214'],
-    ['コードレビュー', 'helium-high', null, 'preset-helium-ds1214'],
-    ['動画学習', 'helium-high', 'pi-gpt-6.3-astra-high', 'preset-helium-astra'],
-    ['3Dデザイン', 'neon-xhigh', null, 'preset-neon-astra-helium'],
-    ['Astrantia｜Iris強化とWeb・映像・iPhoneアプリのデザイン刷新 3D', 'neon-xhigh', null, 'preset-neon-astra-helium'],
-    ['トレード分析', 'carbon-high', null, 'preset-carbon-astra-helium'],
-    ['セキュリティ監査', 'neon-high', null, 'preset-neon-ds1214'],
-    ['原稿の推敲', 'helium-high', null, 'preset-helium-ds1214'],
-    ['全体の統括', 'helium-high', null, 'preset-helium-ds1214'],
-    ['台帳整理', 'helium-high', null, 'preset-helium-ds1214'],
-  ]) {
+test('Neon parents, Astra review and unavailable Iris subscription', () => {
+  for (const prompt of ['実装とデバッグ', '原稿の推敲', '全体の統括', '台帳整理']) {
     const route = planRoute(gradeSession({ prompt }), { registry });
-    assert.equal(route.profile, expected, prompt);
-    assert.equal(route.worker, expectedWorker, prompt);
-    assert.equal(route.preset, expectedPreset, prompt);
+    assert.equal(route.profile, 'neon-high', prompt);
+    assert.equal(route.preset, 'preset-neon-ds1214');
+    assert.equal(route.fallback, null);
+  }
+  assert.equal(planRoute(gradeSession({ prompt: 'コードレビュー' }), { registry }).profile, profile);
+  assert.equal(planRoute(gradeSession({ prompt: 'トレード分析' }), { registry }).profile, 'neon-xhigh');
+  for (const prompt of ['動画学習', '3Dデザイン', 'Astrantia｜Iris強化とデザイン刷新']) {
+    assert.equal(planRoute(gradeSession({ prompt }), { registry }).hold, 'studio_route_unavailable');
   }
   const withDsWorker = {
     ...registry,
@@ -51,22 +40,22 @@ test('Parent sessions use 2026-12-20 5-preset difficulty tiers (S/M->Helium+DS12
     },
   };
   assert.equal(planRoute(gradeSession({ prompt: '実装とデバッグ' }), { registry: withDsWorker }).worker, 'pi-deepinfra-deepseek-flash-high');
-  assert.equal(planRoute(gradeSession({ prompt: '3Dデザイン' }), { registry: withDsWorker }).worker, 'pi-deepinfra-deepseek-flash-max');
-  assert.equal(planRoute(gradeSession({ prompt: 'Astrantia｜3Dデザイン刷新' }), { registry }).advisor, 'pi-gpt-6.3-astra-xhigh');
+  assert.equal(planRoute(gradeSession({ prompt: '3Dデザイン' }), { registry: withDsWorker }).hold, 'studio_route_unavailable');
+  assert.equal(planRoute(gradeSession({ prompt: 'Astrantia｜3Dデザイン刷新' }), { registry }).hold, 'studio_route_unavailable');
   // Owner 2026-12-21: Astra is Design/Review/Adviser ONLY; implementation children use DS1214 High/Max.
   for (const [role, level] of [['advisor', 'xhigh'], ['adviser', 'xhigh']]) {
     assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { registry, isChild: true, role, parentProvider: 'pi-google' }).profile, `pi-gpt-6.3-astra-${level}`);
   }
   assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { registry: withDsWorker, isChild: true, role: 'worker', parentProvider: 'pi-google' }).profile, 'pi-deepinfra-deepseek-flash-high');
-  assert.equal(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: withDsWorker, isChild: true, role: 'worker', parentProvider: 'pi-google' }).profile, 'pi-deepinfra-deepseek-flash-max');
-  assert.equal(planRoute(gradeSession({ prompt: 'Astrantiaで動画編集' }), { registry, isChild: true, role: 'worker', parentProvider: 'pi-google' }).profile, 'pi-gpt-6.3-astra-xhigh');
+  assert.equal(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: withDsWorker, isChild: true, role: 'worker', parentProvider: 'pi-google' }).profile, 'pi-deepinfra-deepseek-flash-high');
+  assert.equal(planRoute(gradeSession({ prompt: 'Astrantiaで動画編集' }), { registry, isChild: true, role: 'worker', parentProvider: 'pi-google' }).hold, 'studio_route_unavailable');
   assert.equal(planRoute(gradeSession({ prompt: 'review' }), { registry, isChild: true, role: 'reviewer', parentProvider: 'pi-google' }).profile, profile);
-  assert.equal(planRoute(gradeSession({ prompt: 'review' }), { registry, isChild: true, role: 'reviewer', parentProvider: 'pi' }).profile, 'neon-xhigh');
+  assert.equal(planRoute(gradeSession({ prompt: 'review' }), { registry, isChild: true, role: 'reviewer', parentProvider: 'pi' }).profile, profile);
   assert.notEqual(planRoute(gradeSession({ prompt: 'review' }), { registry: { ...registry, pools: {} } }).profile, profile);
   assert.equal(typeof sessionOptionsFrom, 'function');
 });
 
-test('Parent Astrantia/Iris launches on Pi Neon while S launches on Pi Helium and Studio subagent holds when Astra Max is unavailable', async t => {
+test('Neon launches general work and Studio holds without an Opus subscription', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'astra-admission-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const profiles = [
@@ -99,9 +88,9 @@ test('Parent Astrantia/Iris launches on Pi Neon while S launches on Pi Helium an
   });
   const allowedProfiles = [...Object.keys(registry.profiles), 'neon-high', 'neon-xhigh'];
   for (const [prompt, expectedLaunch, expectedFlow] of [
-    ['実装とデバッグ', 'pi-helium-high', null],
+    ['実装とデバッグ', 'pi-neon-high', null],
     ['セキュリティ監査', 'pi-neon-high', 'neon-high'],
-    ['Astrantiaで3D動画編集', 'pi-neon-xhigh', 'neon-xhigh'],
+    ['トレード分析', 'pi-neon-xhigh', null],
   ]) {
     const result = await service.createSession({ deviceId: 'test-owner', owner: true,
       body: { requestId: `neon-parent-${launches.length}`, prompt } });
@@ -110,8 +99,8 @@ test('Parent Astrantia/Iris launches on Pi Neon while S launches on Pi Helium an
       assert.equal(routePackageProfile({ title: prompt, profile: 'neon-high' }, { allowedProfiles, claudeMax: false }).profile, expectedFlow);
     }
   }
-  assert.deepEqual(launches, ['pi-helium-high', 'pi-neon-high', 'pi-neon-xhigh']);
-  // Studio/Iris subagent still holds when Astra Max is unavailable.
+  assert.deepEqual(launches, ['pi-neon-high', 'pi-neon-high', 'pi-neon-xhigh']);
+  // Studio/Iris subagent still holds when Opus is unavailable.
   assert.equal(
     planRoute(gradeSession({ prompt: '動画編集' }), { registry: { ...registry, pools: {} }, isChild: true, parentProvider: 'pi-google' }).hold,
     'studio_route_unavailable',

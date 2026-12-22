@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { BridgeError } from '../errors.mjs';
-import { isFixedWorkProfile, isStudioProduction, STUDIO_PROFILE } from './assignment.mjs';
+import { isFixedWorkProfile, isStudioProduction, googleExhausted, is3D, important3D } from './assignment.mjs';
 import {
   claudeMaxEnabled,
   claudeMaxEnabledFromFile,
@@ -130,22 +130,23 @@ export function gradeSession({ prompt, purpose, completion, scope, requirement, 
   const migration = /\b(?:migrat\w+|cross[- ]repo|multi[- ]repo)\b|移行/iu.test(text);
   const ambiguous = /\b(?:ambiguous|unclear|investigate|end.to.end)\b|未確定|曖昧/iu.test(text);
   const risk = Object.keys(riskSignals).filter((key) => riskSignals[key].test(text));
-  const majorDesign = domain === 'design' && /ブランド刷新|全社リブランディング|キービジュアル|PR動画|受賞作品|\b(?:rebrand|3d|key[- ]?visual)\b/iu.test(text);
+  const majorDesign = domain === 'design' && /ブランド刷新|全社リブランディング|キービジュアル|PR動画|受賞作品|\b(?:rebrand|key[- ]?visual)\b/iu.test(text);
   const score = Math.min(4, Number(surfaces > 1) + Number(surfaces > 3) + Number(migration) + Number(ambiguous || risk.includes('delete')));
   // Risk words keep the Hard (3) floor for non-design domains (preserving A1 adviser + N3 on security/auth/money/delete
   // implementation), while ordinary design/UI tweaks stay at their scope score unless major-brand/3D markers apply.
   const riskFloor = risk.length
     ? (domain === 'design' ? 0 : (domain === 'security' || risk.includes('trade') || (risk.includes('delete') && surfaces > 1) || (risk.includes('auth') && surfaces > 2) ? 3 : 2))
     : 0;
-  const designFloor = majorDesign ? 3 : 0;
-  const criticalFloor = /multi[- ]system outage|全体障害/iu.test(text) || (risk.includes('delete') && surfaces > 3) ? 4 : 0;
+  const designFloor = majorDesign || /難所|難しい|複雑|全面刷新|\b(?:hard|complex)\b/iu.test(text) ? 3 : 0;
+  const criticalFloor = /multi[- ]system outage|全体障害|最難関|Gazania|Triteleia/iu.test(text) || (risk.includes('delete') && surfaces > 3) ? 4 : 0;
   const tier = TIERS[Math.max(score, riskFloor, designFloor, criticalFloor)];
   return { tier, domain, risk, surfaces: Math.min(surfaces, 9), migration, ambiguous,
-    ...(/(?:3[DＤ]|３[DＤ]|三次元|Blender|RealityKit|SceneKit|\.usdz\b|\.glb\b)/iu.test(text) ? { threeD: true } : {}),
-    ...(isStudioProduction(text) ? { studio: true } : {}) };
+    ...(is3D(text) ? { threeD: true } : {}),
+    ...(important3D(text) ? { important3D: true } : {}),
+    ...((isStudioProduction(text) || (domain !== 'design' && domainSignals.design.test(text))) ? { studio: true } : {}) };
 }
 
-export function planRoute({ tier, domain, threeD = false, studio = false }, { isChild = false, parentProvider, role, claudeMax, registry, modelsFile } = {}) {
+export function planRoute({ tier, domain, threeD = false, important3D: important = false, studio = false }, { isChild = false, parentProvider, role, claudeMax, registry, modelsFile } = {}) {
   const baseline = ({ trading: 'architecture', review: 'implementation', orchestration: 'japanese', writing: 'japanese', chore: 'japanese' })[domain] ?? domain;
   const cell = routes[baseline]?.[TIERS.indexOf(tier)];
   if (!cell) throw new TypeError('invalid auto-route grade');
@@ -154,7 +155,6 @@ export function planRoute({ tier, domain, threeD = false, studio = false }, { is
   const hardTask = TIERS.indexOf(tier) >= 3;
   const nativeGoogleOrPi = ['pi', 'antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider);
   const advising = role === 'advisor' || role === 'adviser';
-  const astra = advising || hardTask || domain === 'trading' ? ASTRA_XHIGH : ASTRA;
   const astraActive = hasAstra(resolved.registry, ASTRA) || hasAstra(resolved.registry, ASTRA_XHIGH);
   const dsRoute = resolved.registry?.dispatch?.deepseekRoute ?? {};
   const dsPrimary = dsRoute.primary === 'pi-fireworks' ? 'pi-fireworks' : 'pi-deepinfra';
@@ -170,114 +170,50 @@ export function planRoute({ tier, domain, threeD = false, studio = false }, { is
     return resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high'] ? 'pi-deepinfra-deepseek-flash-high' : null;
   };
   const maxWork = resolved.registry?.dispatch?.claudeWork;
-  if (resolved.claudeMax && maxWork?.enabled && domain !== 'routine') {
-    const small = tier === 'S' && domain === 'implementation' && !hardTask && !studio;
-    // Iris presets are opt-in per registry. A missing 5.6 parent must hold, never fall back to 5.5.
-    const iris = maxWork.design === 'preset-opus56-xhigh';
-    if (!isChild && iris && (studio || domain === 'design' || threeD)) {
-      const effort = threeD ? 'max' : 'xhigh';
-      const preset = threeD ? maxWork.designMax : maxWork.design;
-      const profile = `opus-56-${effort}`;
-      const spec = resolved.registry.orchestratorPresets?.find(p => p.id === preset);
-      const worker = pickDs('high');
-      if (preset !== `preset-opus56-${effort}` || !spec || !isStandingProfile(profile, resolved)
-        || spec.parentProfile !== profile || spec.harnessId !== 'claude' || !worker || spec.workers?.[0] !== worker) {
-        return { hold: 'studio_route_unavailable' };
-      }
-      return { profile, fallback: null, worker, advisor: spec.adviser, preset };
-    }
-    if (!iris && threeD && (!isChild || parentProvider === 'claude')) {
-      if (!hasAstra(resolved.registry, ASTRA_XHIGH)) return { hold: 'studio_route_unavailable' };
-      return { profile: ASTRA_XHIGH, fallback: null, worker: isChild ? null : pickDs('high'), advisor: null };
-    }
-    if (!isChild && maxWork.surge) {
-      const preset = domain === 'trading' ? maxWork.critical : studio || domain === 'design' ? maxWork.design
-        : hardTask || domain === 'security' ? maxWork.critical : small ? maxWork.normal : maxWork.work;
-      const spec = resolved.registry.orchestratorPresets?.find(p => p.id === preset);
-      const expected = preset === maxWork.normal ? 'opus-medium' : preset === maxWork.design ? 'opus-max' : preset === maxWork.critical ? 'opus-xhigh' : 'opus-high';
-      if (!spec || spec.parentProfile !== expected || spec.harnessId !== 'claude'
-        || !spec.workers?.[0] || spec.workers[0] !== pickDs(small ? 'medium' : 'high')) return { hold: 'claude_route_unavailable' };
-      return { profile: spec.parentProfile, fallback: null, worker: spec.workers[0], advisor: spec.adviser, preset };
-    }
-    const difficult = hardTask || tier === 'L' || studio || ['architecture', 'security', 'design', 'trading'].includes(domain);
-    const effort = difficult ? 'high' : 'medium';
-    if (isChild && parentProvider === 'claude') {
-      const visual = advising;
-      const profile = visual ? ASTRA_XHIGH : pickDs(maxWork.surge && !small ? 'high' : effort);
-      return profile && resolved.registry.profiles[profile] ? { profile, fallback: null, worker: null, advisor: null }
-        : { hold: 'child_transport_unavailable' };
-    }
-    if (!isChild) {
-      const preset = difficult ? maxWork.hard : maxWork.normal;
-      const spec = resolved.registry.orchestratorPresets?.find(p => p.id === preset);
-      if (!spec || spec.parentProfile !== `opus-${effort}` || spec.harnessId !== 'claude'
-        || spec.workers?.[0] !== `pi-fireworks-deepseek-flash-ultrafast-${effort}`) return { hold: 'claude_route_unavailable' };
-      return { profile: spec.parentProfile, fallback: null, worker: spec.workers[0], advisor: spec.adviser, preset };
-    }
+  const gateRole = advising || ['review', 'reviewer', 'critical_implementation', 'important_implementation'].includes(role)
+    || (domain === 'review' && !studio && !threeD);
+  const visual = !gateRole && (studio || domain === 'design' || threeD);
+  const critical = domain === 'trading' || tier === 'Critical';
+  const hard = hardTask || tier === 'L' || domain === 'security';
+  const exhausted = googleExhausted(maxWork);
+  if (visual && !maxWork && (astraActive || studio || threeD)) return { hold: 'studio_route_unavailable' };
+  if (maxWork && domain !== 'routine' && (visual || (!isChild && exhausted && !gateRole))) {
+    const hold = visual ? 'studio_route_unavailable' : 'claude_route_unavailable';
+    if (!resolved.claudeMax || !maxWork?.enabled) return { hold };
+    const effort = visual && threeD && important ? 'max' : critical ? 'xhigh' : hard ? 'high' : 'medium';
+    const special = visual && ['max', 'xhigh'].includes(effort);
+    const profile = special ? `opus-56-${effort}` : `opus-${effort}`;
+    const preset = special ? (effort === 'max' ? maxWork.designMax : maxWork.design)
+      : critical ? maxWork.critical : hard ? maxWork.hard : maxWork.normal;
+    const spec = resolved.registry.orchestratorPresets?.find(p => p.id === preset);
+    const worker = pickDs(effort === 'medium' ? 'medium' : 'high');
+    const seat = resolved.registry.profiles?.[profile];
+    if (!spec || !isStandingProfile(profile, resolved) || spec.parentProfile !== profile
+      || spec.harnessId !== 'claude' || !worker || spec.workers?.[0] !== worker
+      || seat?.model !== 'claude-opus-5-6' || seat.effort !== effort || seat.pool !== 'claude-ultra') return { hold };
+    return isChild ? { profile, fallback: null, worker: null, advisor: null }
+      : { profile, fallback: null, worker, advisor: spec.adviser, preset };
+  }
+  if (gateRole && astraActive) {
+    const profile = hard || advising || role === 'critical_implementation' ? ASTRA_XHIGH : ASTRA;
+    if (!hasAstra(resolved.registry, profile)) return { hold: 'advisor_route_unavailable' };
+    return { profile, fallback: null, worker: null, advisor: null };
   }
   if (isChild) {
-    // Owner 2026-12-21: Astra is Design / Review (Veritas) / Adviser ONLY;
-    // Helium is Work Parent-only; all subagent implementation workers are fixed to DS1214 (high default, max hard).
-    if (studio && nativeGoogleOrPi) {
-      if (!hasAstra(resolved.registry, STUDIO_PROFILE)) return { hold: 'studio_route_unavailable' };
-      if (!(['reviewer', 'review'].includes(role) && parentProvider === 'pi')) {
-        return { profile: STUDIO_PROFILE, fallback: null, worker: null, advisor: null };
-      }
+    if (parentProvider === 'claude' && resolved.claudeMax && maxWork?.enabled) {
+      const profile = pickDs(hard || critical ? 'high' : 'medium');
+      return profile ? { profile, fallback: null, worker: null, advisor: null } : { hold: 'child_transport_unavailable' };
     }
-    if (advising && hasAstra(resolved.registry, ASTRA) && !hasAstra(resolved.registry, ASTRA_XHIGH)) {
-      return { hold: 'advisor_route_unavailable' };
-    }
-    const isDesignChild = domain === 'design' || studio;
-    const isReviewChild = ['reviewer', 'review'].includes(role) || domain === 'review';
-    const isAdviserChild = advising;
-    if (hasAstra(resolved.registry, astra) && nativeGoogleOrPi && (isDesignChild || isReviewChild || isAdviserChild)) {
-      const independent = ['reviewer', 'review'].includes(role) && parentProvider === 'pi';
-      const selected = independent ? 'neon-xhigh' : astra;
-      return { profile: selected, fallback: null, worker: null, advisor: null };
-    }
-    const dsChild = nativeGoogleOrPi && !advising && !isDesignChild && !isReviewChild && astraActive
-      ? pickDs(hardTask ? 'max' : 'high')
-      : null;
+    if (gateRole && !astraActive && maxWork) return { hold: 'advisor_route_unavailable' };
+    const dsChild = nativeGoogleOrPi && !gateRole && !visual && astraActive ? pickDs('high') : null;
     if (dsChild) {
       return { profile: dsChild, fallback: null, worker: null, advisor: null };
     }
   } else if (astraActive && domain !== 'routine') {
-    // Owner 2026-12-21 routing:
-    // - Astra = Design / Review (Veritas) / Adviser ONLY
-    // - Helium = Work Session Parent ONLY (never a worker or fallback)
-    // - All sub-implementation workers = DS1214 fixed (High native default, Max for hard/critical)
-    const lightSeat = resolved.registry?.profiles?.['helium-high'] ? 'helium-high' : 'hydrogen-high';
-    const carbonSeat = resolved.registry?.profiles?.['carbon-high'] ? 'carbon-high' : 'neon-xhigh';
-    const isApexTier = domain === 'trading';
-    const isCriticalTier = !isApexTier && (hardTask || (studio && hardTask));
-    const isDesignAstra = !isApexTier && !isCriticalTier && (domain === 'design' || studio);
-    const isHardNeon = !isApexTier && !isCriticalTier && !isDesignAstra && (domain === 'security' || (tier === 'L' && domain === 'architecture'));
-    const isStandardHelium = !isApexTier && !isCriticalTier && !isDesignAstra && !isHardNeon;
-    const parentProfile = isApexTier
-      ? carbonSeat
-      : (isStandardHelium || isDesignAstra)
-        ? lightSeat
-        : isCriticalTier
-          ? 'neon-xhigh'
-          : 'neon-high';
-    const worker = isDesignAstra
-      ? ASTRA
-      : (isApexTier || isCriticalTier)
-        ? pickDs('max')
-        : pickDs('high');
-    const advisor = (isApexTier || isCriticalTier) && hasAstra(resolved.registry, ASTRA_XHIGH)
-      ? ASTRA_XHIGH
-      : null;
-    const preset = isApexTier
-      ? 'preset-carbon-astra-helium'
-      : isCriticalTier
-        ? 'preset-neon-astra-helium'
-        : isDesignAstra
-          ? 'preset-helium-astra'
-          : isStandardHelium
-            ? 'preset-helium-ds1214'
-            : 'preset-neon-ds1214';
-    return { profile: parentProfile, fallback: null, worker, advisor, preset };
+    const elevated = critical || hardTask;
+    return { profile: elevated ? 'neon-xhigh' : 'neon-high', fallback: null, worker: pickDs('high'),
+      advisor: elevated && hasAstra(resolved.registry, ASTRA_XHIGH) ? ASTRA_XHIGH : null,
+      preset: elevated ? 'preset-neon-astra-helium' : 'preset-neon-ds1214' };
   }
   const [parent, worker, advisor] = cell.split('/');
   if (domain === 'routine' && (parent === 'C' || TIERS.indexOf(tier) >= 3)) {

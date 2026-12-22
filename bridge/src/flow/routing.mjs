@@ -5,7 +5,7 @@
 // override and recorded dispatch fallbacks are preserved.
 
 import { claudeMaxEnabledFromFile, isClaudeSubscriptionProfile } from '../sessions/options.mjs';
-import { isStudioProduction, STUDIO_PROFILE } from '../sessions/assignment.mjs';
+import { isStudioProduction, is3D, important3D, googleExhausted } from '../sessions/assignment.mjs';
 
 export const XHIGH_REASONS = Object.freeze(['visual-design', 'hard-optimization', 'owner-explicit']);
 
@@ -65,11 +65,14 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
     : claudeMaxEnabledFromFile(modelsFile ? { file: modelsFile } : undefined);
   if (claudeMaxActive && !apiOverride && allowedProfiles?.includes('opus-high') && allowedProfiles.includes('opus-xhigh')) {
     const topic = text(pkg.title, pkg.purpose, request.title, request.details);
-    const profile = /3d|３Ｄ|Blender|RealityKit|立体造形/iu.test(topic) ? 'pi-gpt-6.3-astra-xhigh'
-      : /Gazania|Triteleia|トレード|自動売買|trading/iu.test(topic) ? 'opus-xhigh'
-      : /UI|UX|デザイン|design/iu.test(topic) || isStudioProduction(topic) ? 'opus-max'
-      : size === 'XL' || ownerAskedXhigh(request) || from === 'opus-xhigh' ? 'opus-xhigh' : 'opus-high';
-    if (allowedProfiles.includes(profile)) return profile === from ? keep : { profile, rule: 'claude_work', from };
+    const visual = is3D(topic) || /UI|UX|デザイン|visual design/iu.test(topic) || isStudioProduction(topic) || VISUAL.test(topic);
+    const critical = size === 'XL' || ownerAskedXhigh(request) || /Gazania|Triteleia|トレード|自動売買|trading/iu.test(topic);
+    const hard = size === 'L' || /難所|難しい|複雑|全面刷新|\bcomplex\b/iu.test(topic);
+    const interim = googleExhausted({ enabled: true, activation: 'google_exhausted' });
+    const profile = visual || interim
+      ? (important3D(topic) ? 'opus-max' : critical ? 'opus-xhigh' : hard ? 'opus-high' : 'opus-medium')
+      : (critical || hard ? 'neon-xhigh' : 'neon-high');
+    if (allowedProfiles.includes(profile)) return profile === from ? keep : { profile, rule: visual || interim ? 'claude_work' : 'neon_parent', from };
   }
   if (apiOverride || pkg.profileFallback) return keep;
   if (from === 'pi-gpt-6.3-astra-max' || from === 'pi-gpt-6.3-astra-high') {

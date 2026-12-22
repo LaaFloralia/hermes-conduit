@@ -239,7 +239,7 @@ test('Simple tasks route to Hydrogen High with Hydrogen Medium fallback; guard s
   const uiMajor = gradeSession({ prompt: 'LAA全社リブランディングと3Dキービジュアルの方向づけ' });
   assert.equal(uiMajor.domain, 'design');
   assert.equal(uiMajor.tier, 'Hard');
-  assert.equal(planRoute(uiMajor).profile, 'neon-xhigh');
+  assert.equal(planRoute(uiMajor).hold, 'studio_route_unavailable');
   const offered = (id) => ({ id, provider: 'antigravity' });
   const open = await admitRoute(planRoute({ tier: 'S', domain: 'implementation' }), { check: async () => ({ decision: 'allow' }), offered, quotaError: quotaBlockedError });
   assert.equal(open.offered.id, 'hydrogen-high');

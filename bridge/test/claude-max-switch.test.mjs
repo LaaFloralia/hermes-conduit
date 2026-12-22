@@ -158,12 +158,15 @@ test('Claude Max uses Pi for every Work model and preset, including cold and leg
   }
 });
 
-test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow config, routing, and picker invariants', () => {
+test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow config, routing, and picker invariants', (t) => {
+  const original = process.env.LAA_GOOGLE_STATE;
+  process.env.LAA_GOOGLE_STATE = 'exhausted';
+  t.after(() => { if (original === undefined) delete process.env.LAA_GOOGLE_STATE; else process.env.LAA_GOOGLE_STATE = original; });
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
   assert.equal(claudeMaxEnabled(liveTable), true);
   const opts = sessionOptionsFrom(liveTable);
   // req_521cef655654: DeepSeek/DS1214 is subagent-only and never the default Session parent.
-  assert.equal(opts.defaultProfile, 'opus-high');
+  assert.equal(opts.defaultProfile, 'opus-medium');
   assertIndependentPickerRoutes(opts);
   assert.deepEqual(opts.chat.models.filter(m => m.provider === 'claude').map(m => m.model), ['claude-opus-5-6', 'claude-sonnet-5-6']);
   assert.ok(opts.chat.models.filter(m => m.provider === 'claude').every(m => m.chatProvider === 'laa-pi'));
@@ -210,12 +213,12 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
   const direct = 'pi-deepinfra-deepseek-flash-high';
-  const parent = 'opus-high';
+  const parent = 'opus-medium';
   // Automatic implementation packages are parents, not attached workers.
   assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-xhigh');
   assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-xhigh' }), null);
   assert.deepEqual(cfg.problems, []);
-  assert.deepEqual(cfg.implementation.allowedProfiles, [parent, 'opus-xhigh', 'opus-max', 'pi-gpt-6.3-astra-xhigh']);
+  assert.deepEqual(cfg.implementation.allowedProfiles, [parent, 'opus-high', 'opus-xhigh', 'opus-max', 'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-xhigh']);
   assert.equal(cfg.implementation.defaultProfile, parent);
   assert.equal(cfg.verifier.route, direct);
   for (const profile of ['neon-high', direct, parent]) {
@@ -295,7 +298,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   const adv = advisorTask({ flow, config: cfg });
   const ruleLine = adv.prompt.split('\n').find((line) => line.startsWith('- "profile" is one of:'));
   assert.ok(ruleLine.includes(cfg.implementation.allowedProfiles.join(', ')));
-  assert.match(ruleLine, /Opus 5.6 High/);
+  assert.match(ruleLine, /Opus 5.6.*Medium normally.*Max only for important 3D/);
   assert.doesNotMatch(ruleLine, /default to Neon/i);
   assert.ok(!ruleLine.includes('mythos-high'));
 
@@ -309,14 +312,15 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  for (const [domain, tier, profile] of [['architecture','S','opus-high'],['implementation','M','opus-high'],['security','Hard','opus-xhigh'],['design','L',iris ? 'opus-56-xhigh' : 'opus-max'],['trading','L','opus-xhigh']]) {
+  for (const [domain, tier, profile] of [['architecture','S','opus-medium'],['implementation','M','opus-medium'],['security','Hard','opus-high'],['design','L','opus-high'],['trading','L','opus-xhigh']]) {
     const result = planRoute({ domain, tier }, { registry: liveTable });
     assert.equal(result.profile, profile);
-    assert.equal(result.worker, 'pi-fireworks-deepseek-flash-ultrafast-high');
+    assert.equal(result.worker, 'pi-fireworks-deepseek-flash-ultrafast-' + (profile === 'opus-medium' ? 'medium' : 'high'));
     assert.equal(result.fallback, null);
-    assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude' }).profile, result.worker);
+    assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude' }).profile, domain === 'design' ? profile : result.worker);
   }
-  assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable}).profile, iris ? 'opus-56-max' : 'pi-gpt-6.3-astra-xhigh');
+  assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable}).profile, 'opus-high');
+  assert.equal(planRoute({domain: 'design', threeD: true, important3D: true, tier: 'M'}, {registry: liveTable}).profile, 'opus-56-max');
   if (iris) {
     for (const effort of ['xhigh','max']) {
       const id = 'opus-56-' + effort;
@@ -325,7 +329,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
       }
       const missing = structuredClone(liveTable);
       delete missing.profiles[id];
-      assert.deepEqual(planRoute({domain:'design', threeD:effort === 'max', tier:'Hard'}, {registry:missing}), {hold:'studio_route_unavailable'});
+      assert.deepEqual(planRoute({domain:'design', threeD:effort === 'max', important3D:effort === 'max', tier:'Critical'}, {registry:missing}), {hold:'studio_route_unavailable'});
     }
   }
   const small = planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable});
@@ -343,8 +347,8 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   for (const [domain, tier, expectedChild] of [
     ['architecture', 'S', 'pi-fireworks-deepseek-flash-ultrafast-high'],
     ['security', 'S', 'pi-fireworks-deepseek-flash-ultrafast-high'],
-    ['implementation', 'Hard', 'pi-fireworks-deepseek-flash-ultrafast-max'],
-    ['design', 'M', 'pi-gpt-6.3-astra-high'],
+    ['implementation', 'Hard', 'pi-fireworks-deepseek-flash-ultrafast-high'],
+    ['design', 'M', 'opus-medium'],
     ['review', 'Hard', 'pi-gpt-6.3-astra-xhigh'],
   ]) {
     assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google' }), { profile: expectedChild, fallback: null, worker: null, advisor: null });

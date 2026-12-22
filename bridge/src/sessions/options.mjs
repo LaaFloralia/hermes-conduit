@@ -1,3 +1,4 @@
+import { googleExhausted } from './assignment.mjs';
 // /v1/session-options — the model/effort choices the app offers for a new
 // session, read from the HQ model table (hq/harness/models.json) that
 // laa-personal-agent resolves profiles against. Reading the same file keeps the
@@ -398,7 +399,7 @@ function pickerOptions(table, availability) {
   const effectiveDefault = validDefault
     ? (apiOverride && profiles.has('pi-api-neon-high') && profiles.get('pi-api-neon-high')?.available !== false
       ? 'pi-api-neon-high'
-      : (mandatoryPiGoogle && !(claudeMax && table.dispatch?.claudeWork?.enabled) && profiles.has('pi-neon-high') && profiles.get('pi-neon-high')?.available !== false
+      : (mandatoryPiGoogle && !(claudeMax && googleExhausted(table.dispatch?.claudeWork)) && profiles.has('pi-neon-high') && profiles.get('pi-neon-high')?.available !== false
         ? 'pi-neon-high'
         : defaultProfile))
     : null;

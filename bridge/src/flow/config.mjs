@@ -1,3 +1,4 @@
+import { googleExhausted } from '../sessions/assignment.mjs';
 // Reads the requirement flow's routing. The file next to this module is the
 // shipped default; an HQ file (hq/harness/requirement-flow.json, or the path in
 // LAA_BRIDGE_FLOW_CONFIG) overrides it key by key, so the adviser or an
@@ -109,7 +110,8 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
     : [...filteredAllowed];
   const baseDefault = (!claudeMaxActive && (isClaudeSubscriptionProfile(impl.defaultProfile) || !filteredAllowed.includes(impl.defaultProfile)))
     ? (filteredAllowed.includes('neon-high') ? 'neon-high' : filteredAllowed[0])
-    : impl.defaultProfile;
+    : (impl.defaultProfile === 'opus-medium' && filteredAllowed.includes('neon-high')
+      && !googleExhausted({ enabled: true, activation: 'google_exhausted' }) ? 'neon-high' : impl.defaultProfile);
   const defaultProfile = apiOverride
     ? mapGeminiApiProfile(baseDefault, { includeAgy3p: true })
     : baseDefault;
