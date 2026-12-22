@@ -36,7 +36,7 @@ async function syntheticGoogleModule(routing) {
   }
 }
 const ultraFixtureEmail = 'ultra-fixture@example.test';
-const { DRIVE_ACCOUNTS, createGoogleDrive, createUltraGoogleConnection } = await syntheticGoogleModule({
+const { createGoogleDrive, createUltraGoogleConnection } = await syntheticGoogleModule({
   primary: 'ultra2', expectedEmail: sha256Email(ultraFixtureEmail),
 });
 const draft = { calendarId: 'primary', title: '予定', start: '2026-11-02T10:00:00+09:00', end: '2026-11-02T11:00:00+09:00', timeZone: 'Asia/Tokyo', allDay: false };
@@ -449,11 +449,7 @@ test('Drive filters before pagination and returns video duration without assumin
   } finally { await bridge.close(); }
 });
 
-test('createUltraGoogleConnection isolates env/tokens from Workspace and guards account mismatch and quota', async (t) => {
-  // Keep the fixture independent of the owner's current Ultra2 identity.
-  const original = DRIVE_ACCOUNTS[1];
-  DRIVE_ACCOUNTS[1] = { ...original, expectedEmail: ultraFixtureEmail };
-  t.after(() => { DRIVE_ACCOUNTS[1] = original; });
+test('createUltraGoogleConnection isolates env/tokens from Workspace and guards account mismatch and quota', async () => {
   let wsRefreshes = 0;
   let ultraRefreshes = 0;
   let ultraReads = 0;

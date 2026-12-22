@@ -1186,6 +1186,360 @@ final class LAATodayCalendarTests: XCTestCase {
         }
     }
 
+    @MainActor func testCalendarErrorMessagesUnpairedAndEmptyCopyFollowAppLanguage() async {
+        let ja = AppLanguage.localization("ja")
+        let en = AppLanguage.localization("en")
+        let japanesePattern = "\\p{sc=Han}|\\p{sc=Hiragana}|\\p{sc=Katakana}"
+
+        func hasJapanese(_ value: String) -> Bool {
+            value.range(of: japanesePattern, options: .regularExpression) != nil
+        }
+
+        // All 8 LAABridgeHTTPError codes.
+        let codeCases: [(code: String, ja: String, en: String)] = [
+            ("calendar_not_configured", "Googleカレンダーは未連携です", "Google Calendar is not connected."),
+            ("calendar_auth_required", "Googleカレンダーの再認証が必要です", "Google Calendar needs to be re-authenticated."),
+            ("calendar_access_denied", "カレンダーの読み取り権限がありません", "No permission to read this calendar."),
+            ("calendar_unavailable", "Googleカレンダーに接続できません", "Can't connect to Google Calendar."),
+            ("calendar_not_found", "予定が見つかりません", "Event not found."),
+            ("calendar_conflict", "予定が別の場所で変更されました", "This event was changed elsewhere."),
+            ("calendar_too_many_events", "予定が多すぎます。表示するカレンダーを減らしてください。", "Too many events. Reduce the number of visible calendars."),
+            ("calendar_invalid_response", "カレンダーの応答を読み取れません", "Couldn't read the calendar response."),
+        ]
+        var jaMessages: [String] = []
+        var enMessages: [String] = []
+        for item in codeCases {
+            let err = LAABridgeHTTPError(
+                status: 503,
+                code: item.code,
+                message: "secret upstream detail",
+                retryable: false,
+                details: nil,
+                requestId: nil,
+                currentETag: nil
+            )
+            let actualJA = LAATodayCalendar.message(for: err, language: ja)
+            let actualEN = LAATodayCalendar.message(for: err, language: en)
+            XCTAssertEqual(actualJA, item.ja, "JA mismatch for \(item.code)")
+            XCTAssertEqual(actualEN, item.en, "EN mismatch for \(item.code)")
+            XCTAssertFalse(hasJapanese(actualEN), "Japanese leaked into EN for \(item.code): \(actualEN)")
+            XCTAssertFalse(actualJA.contains("secret") || actualEN.contains("secret"))
+            jaMessages.append(actualJA)
+            enMessages.append(actualEN)
+        }
+        XCTAssertEqual(Set(jaMessages).count, codeCases.count)
+        XCTAssertEqual(Set(enMessages).count, codeCases.count)
+
+        // HTTP status fallbacks (401 / 403 / 404).
+        let statusCases: [(status: Int, ja: String, en: String)] = [
+            (401, "Macへの再接続が必要です", "Please reconnect to your Mac."),
+            (403, "この端末にはカレンダーの権限がありません", "This device doesn't have permission for Calendar."),
+            (404, "Macのカレンダー連携の更新が必要です", "Update the calendar integration on your Mac."),
+        ]
+        for item in statusCases {
+            let err = LAABridgeHTTPError(
+                status: item.status,
+                code: "unknown_calendar_error",
+                message: "secret status detail",
+                retryable: false,
+                details: nil,
+                requestId: nil,
+                currentETag: nil
+            )
+            let actualJA = LAATodayCalendar.message(for: err, language: ja)
+            let actualEN = LAATodayCalendar.message(for: err, language: en)
+            XCTAssertEqual(actualJA, item.ja, "JA mismatch for HTTP \(item.status)")
+            XCTAssertEqual(actualEN, item.en, "EN mismatch for HTTP \(item.status)")
+            XCTAssertFalse(hasJapanese(actualEN), "Japanese leaked into EN for HTTP \(item.status): \(actualEN)")
+            XCTAssertFalse(actualJA.contains("secret") || actualEN.contains("secret"))
+        }
+
+        // LAABridgeError unauthorized / revoked.
+        for bridgeError in [LAABridgeError.unauthorized, LAABridgeError.revoked] {
+            let actualJA = LAATodayCalendar.message(for: bridgeError, language: ja)
+            let actualEN = LAATodayCalendar.message(for: bridgeError, language: en)
+            XCTAssertEqual(actualJA, "Macへの再接続が必要です")
+            XCTAssertEqual(actualEN, "Please reconnect to your Mac.")
+            XCTAssertFalse(hasJapanese(actualEN))
+        }
+
+        // Default fallbacks (URLError and unknown HTTP 500).
+        let unknownHTTP = LAABridgeHTTPError(
+            status: 500,
+            code: "something_else",
+            message: "secret 500",
+            retryable: true,
+            details: nil,
+            requestId: nil,
+            currentETag: nil
+        )
+        for fallbackError in [URLError(.notConnectedToInternet) as Error, unknownHTTP as Error] {
+            let actualJA = LAATodayCalendar.message(for: fallbackError, language: ja)
+            let actualEN = LAATodayCalendar.message(for: fallbackError, language: en)
+            XCTAssertEqual(actualJA, "予定を読み取れませんでした。再試行してください。")
+            XCTAssertEqual(actualEN, "Couldn't load events. Please try again.")
+            XCTAssertFalse(hasJapanese(actualEN))
+            XCTAssertFalse(actualEN.contains("secret"))
+        }
+
+        // Unpaired guidance and empty schedule / detail states.
+        let copyPairs: [(String, String, String, String)] = [
+            (LAATodayCalendarCopy.connectMessage(language: ja), "Macと未接続です",
+             LAATodayCalendarCopy.connectMessage(language: en), "Disconnected"),
+            (LAATodayCalendarCopy.unpairedPromptDetail(language: ja), "設定からMacに接続してください",
+             LAATodayCalendarCopy.unpairedPromptDetail(language: en), "Connect to your Mac from Settings."),
+            (LAATodayCalendarCopy.connectAction(language: ja), "Macに接続",
+             LAATodayCalendarCopy.connectAction(language: en), "Connect to Mac"),
+            (LAATodayCalendarCopy.retryAction(language: ja), "再試行",
+             LAATodayCalendarCopy.retryAction(language: en), "Retry"),
+            (LAATodayCalendarCopy.noEvents(language: ja), "予定はありません",
+             LAATodayCalendarCopy.noEvents(language: en), "No Events"),
+            (LAATodayCalendarCopy.noEventSelected(language: ja), "予定を選んでください。",
+             LAATodayCalendarCopy.noEventSelected(language: en), "Select an event."),
+        ]
+        for (actualJA, expectedJA, actualEN, expectedEN) in copyPairs {
+            XCTAssertEqual(actualJA, expectedJA)
+            XCTAssertEqual(actualEN, expectedEN)
+            XCTAssertFalse(hasJapanese(actualEN), "Japanese leaked into EN copy: \(actualEN)")
+        }
+
+        XCTAssertEqual(LAATodayDesktopView.emptyEventDetail(language: ja).title, "予定を選んでください。")
+        XCTAssertEqual(LAATodayDesktopView.emptyEventDetail(language: en).title, "Select an event.")
+
+        // Dynamic displayErrorMessage(language:) follows language switches without re-fetching.
+        let state = LAATodayCalendar()
+        XCTAssertFalse(state.canReportEmpty)
+        await state.refresh(isPaired: false) { LAACalendarResponse(items: []) }
+        XCTAssertEqual(state.displayErrorMessage(language: ja), "Macと未接続です")
+        XCTAssertEqual(state.displayErrorMessage(language: en), "Disconnected")
+        XCTAssertFalse(state.canReportEmpty)
+
+        let notConfigured = LAABridgeHTTPError(
+            status: 503,
+            code: "calendar_not_configured",
+            message: "detail",
+            retryable: false,
+            details: nil,
+            requestId: nil,
+            currentETag: nil
+        )
+        await state.refresh(isPaired: true) { throw notConfigured }
+        XCTAssertEqual(state.displayErrorMessage(language: ja), "Googleカレンダーは未連携です")
+        XCTAssertEqual(state.displayErrorMessage(language: en), "Google Calendar is not connected.")
+
+        XCTAssertFalse(state.canReportEmpty)
+        await state.refresh(isPaired: true) { LAACalendarResponse(items: []) }
+        XCTAssertTrue(state.canReportEmpty)
+        XCTAssertNil(state.displayErrorMessage(language: ja))
+        XCTAssertNil(state.displayErrorMessage(language: en))
+        await state.refresh(isPaired: true) { throw notConfigured }
+        XCTAssertTrue(state.loaded)
+        XCTAssertFalse(state.canReportEmpty, "A stale empty cache cannot confirm an empty schedule after an error")
+
+        // Explicit test error strings stay intact.
+        let manual = LAATodayCalendar(errorForTesting: "Custom test error")
+        XCTAssertEqual(manual.displayErrorMessage(language: ja), "Custom test error")
+        XCTAssertEqual(manual.displayErrorMessage(language: en), "Custom test error")
+
+        // All selectable non-system languages produce non-empty, placeholder-free copy.
+        for language in AppLanguage.selectable where language != .system {
+            let values = [
+                LAATodayCalendarCopy.connectMessage(language: language),
+                LAATodayCalendarCopy.unpairedPromptDetail(language: language),
+                LAATodayCalendarCopy.noEvents(language: language),
+                LAATodayCalendarCopy.noEventSelected(language: language),
+                LAATodayCalendar.message(for: notConfigured, language: language),
+                LAATodayCalendar.message(for: LAABridgeError.unauthorized, language: language),
+                LAATodayCalendar.message(for: URLError(.timedOut), language: language),
+            ]
+            for value in values {
+                XCTAssertFalse(value.isEmpty)
+                XCTAssertFalse(value.contains("%@"))
+                XCTAssertFalse(value.contains("%lld"))
+            }
+        }
+    }
+
+    @MainActor func testTodayENAndJAAbnormalAndRegressionSnapshots() async throws {
+        let previousLanguage = AppLanguageStore.shared.selection
+        defer { AppLanguageStore.shared.select(previousLanguage) }
+
+        let today = Calendar.current.startOfDay(for: Date())
+        var sample = LAACalendarEvent(
+            id: "meeting",
+            title: "Design Sync",
+            start: today.addingTimeInterval(10 * 3600),
+            end: today.addingTimeInterval(11 * 3600),
+            allDay: false,
+            location: "Studio"
+        )
+        sample.googleID = "meeting"
+        sample.calendarId = "work@example.com"
+        sample.etag = "version"
+        sample.notes = "Agenda notes"
+        sample.recurringEventId = "series-1"
+        sample.recurrence = ["RRULE:FREQ=WEEKLY"]
+        let calendars = [LAAGoogleCalendar(id: "work@example.com", title: "Work", color: "#00585E", selected: true, writable: true)]
+
+        let errorCalendar = LAATodayCalendar(eventsForTesting: [], calendarsForTesting: calendars)
+        await errorCalendar.refresh(isPaired: true) {
+            throw LAABridgeHTTPError(
+                status: 503,
+                code: "calendar_not_configured",
+                message: "not configured",
+                retryable: false,
+                details: nil,
+                requestId: nil,
+                currentETag: nil
+            )
+        }
+
+        let unpairedCalendar = LAATodayCalendar()
+        await unpairedCalendar.refresh(isPaired: false) { LAACalendarResponse(items: []) }
+
+        let emptyCalendar = LAATodayCalendar(calendarsForTesting: calendars)
+        await emptyCalendar.refresh(isPaired: true) { LAACalendarResponse(items: []) }
+
+        var failures: [(String, LAATodayCalendar)] = []
+        for status in [401, 403, 404, 500] {
+            let model = LAATodayCalendar(calendarsForTesting: calendars)
+            await model.refresh(isPaired: true) {
+                throw LAABridgeHTTPError(status: status, code: nil, message: nil, retryable: nil,
+                                         details: nil, requestId: nil, currentETag: nil)
+            }
+            failures.append(("schedule-http-\(status)", model))
+        }
+        let reload = LAATodayCalendar(calendarsForTesting: calendars)
+        await reload.refresh(isPaired: true) { LAACalendarResponse(items: []) }
+        XCTAssertTrue(reload.canReportEmpty)
+        await reload.refresh(isPaired: true) { throw URLError(.timedOut) }
+        failures.append(("schedule-reload-failed", reload))
+
+        let paymentsStore = LAATodayPaymentsStore()
+        paymentsStore.setForTesting(items: [], selectedDay: 21)
+        let detailStore = LAATodayPaymentsStore()
+        detailStore.setForTesting(items: [LAARecurringPayment(
+            id: "fixture", source: .personal, editable: true, name: "Studio", plan: "Basic",
+            category: "other", iconKey: "creditcard", amount: 1000, currency: "JPY",
+            billingYen: 1000, monthlyYen: 1000, cadence: "monthly", billingDay: 21,
+            billingMonth: nil, nextDate: nil, status: "active", note: "", attention: []
+        )], year: 2026, month: 12, selectedDay: 21)
+
+        let goalsStore = LAATodayGoalsStore()
+        goalsStore.setForTesting(
+            LAATodayGoalsPayload(
+                revision: "rev-i18n",
+                profitTarget: .init(month: "2026-12", targetYen: 300_000, realizedYen: 128_400, realizedState: "provisional"),
+                goals: [
+                    LAATodayGoal(
+                        id: "g-1",
+                        title: "Ship Hortensia",
+                        successCriteria: "Release EN/JA Today localization",
+                        targetDate: "2027-01-31",
+                        status: .adopted,
+                        horizon: .short,
+                        horizonSource: "explicit",
+                        overdue: false,
+                        progress: .init(done: 1, total: 2),
+                        milestones: [
+                            .init(id: "m-1", title: "Localize copy", targetDate: "2026-12-21", done: true, overdue: false),
+                            .init(id: "m-2", title: "Verify release", targetDate: "2026-12-22", done: false, overdue: false),
+                        ]
+                    ),
+                ],
+                capabilities: .init(writable: true, reason: nil)
+            ),
+            phase: .loaded
+        )
+
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let previous = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+        let scene = try XCTUnwrap(previous?.windowScene ?? scenes.first)
+        let insets = previous?.safeAreaInsets ?? .zero
+        let outDir = ProcessInfo.processInfo.environment["LAA_SNAPSHOT_OUT_DIR"]
+
+        for (langCode, localeID) in [("en", "en_US"), ("ja", "ja_JP")] {
+            let language = AppLanguage.localization(langCode)
+            AppLanguageStore.shared.select(language)
+            XCTAssertEqual(AppLanguage.current, language)
+            XCTAssertEqual(errorCalendar.errorMessage, langCode == "ja" ? "Googleカレンダーは未連携です" : "Google Calendar is not connected.")
+            XCTAssertEqual(unpairedCalendar.errorMessage, langCode == "ja" ? "Macと未接続です" : "Disconnected")
+            XCTAssertTrue(emptyCalendar.canReportEmpty)
+            let glassTabs = LAATab.destinations.map { LAAGlassTab($0, title: $0.title, icon: $0.icon) }
+            var views: [(String, Bool, LAABridgeSession.Status, AnyView)] = [
+                ("schedule-error", true, .paired, AnyView(LAATodayView(snapshot: errorCalendar, section: .schedule))),
+                ("schedule-unpaired", true, .unpaired, AnyView(LAATodayView(snapshot: unpairedCalendar, section: .schedule))),
+                ("schedule-empty", true, .paired, AnyView(LAATodayView(snapshot: emptyCalendar, section: .schedule))),
+                ("empty-detail", false, .paired, AnyView(LAATodayDesktopView.emptyEventDetail(language: language))),
+                ("calendar-detail", false, .paired, AnyView(LAACalendarDetail(event: sample, calendars: calendars, changed: {}))),
+                ("payments", true, .paired, AnyView(LAATodayView(snapshot: emptyCalendar, section: .payments, paymentsSnapshot: paymentsStore))),
+                ("goals", false, .paired, AnyView(LAATodayGoalsView(store: goalsStore, createID: 0, onCreateConsumed: {}, onConnect: {}))),
+                ("desktop-payment", false, .paired, AnyView(LAATodayPaymentsView(store: detailStore, createID: 0, onCreateConsumed: {}, onConnect: {}))),
+                ("desktop-goal", false, .paired, AnyView(LAATodayGoalsView(store: goalsStore, createID: 0, onCreateConsumed: {}, onConnect: {}))),
+            ]
+            for (name, model) in failures {
+                XCTAssertNotNil(model.displayErrorMessage(language: language))
+                XCTAssertFalse(model.canReportEmpty)
+                views.append((name, true, .paired, AnyView(LAATodayView(snapshot: model, section: .schedule))))
+            }
+            for (name, showsTabBar, status, view) in views {
+                let desktop = name.hasPrefix("desktop-")
+                let size = CGSize(width: desktop ? 1280 : 440, height: 956)
+                let scale: CGFloat = desktop ? 2 : 3
+                let root: AnyView
+                if showsTabBar {
+                    root = AnyView(
+                        NavigationStack { view }
+                            .environment(\.laaTabBarVisible, true)
+                            .laaGlassTabBar(glassTabs, selection: .constant(.today), isExpanded: .constant(false),
+                                            isHidden: false, app: .owner(version: "")) {
+                                EmptyView()
+                            }
+                    )
+                } else {
+                    // Standalone panes normally inherit the Plan container's background.
+                    root = AnyView(NavigationStack {
+                        view.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(LAAColor.background.ignoresSafeArea())
+                    })
+                }
+                let host = UIHostingController(rootView: root
+                    .environmentObject(LAABridgeSession(statusForTesting: status))
+                    .environment(\.laaDesktop, desktop)
+                    .environment(\.locale, Locale(identifier: localeID))
+                    .environment(\.laaPalette, LAAPalette(theme: LAAThemeSets.set(id: nil), dark: false, increasedContrast: false))
+                    .preferredColorScheme(.light))
+                let window = UIWindow(windowScene: scene)
+                window.frame = CGRect(x: 0, y: 0, width: size.width + insets.left + insets.right, height: size.height)
+                window.traitOverrides.horizontalSizeClass = desktop ? .regular : .compact
+                window.traitOverrides.userInterfaceStyle = .light
+                window.rootViewController = host
+                window.makeKeyAndVisible()
+                defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
+                try await Task.sleep(for: .milliseconds(300))
+                host.view.layoutIfNeeded()
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = scale
+                format.opaque = true
+                let rendered = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                    XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+                }
+                let crop = CGRect(x: host.view.safeAreaInsets.left * scale, y: 0, width: size.width * scale, height: size.height * scale)
+                let cgImage = try XCTUnwrap(rendered.cgImage?.cropping(to: crop))
+                let image = UIImage(cgImage: cgImage, scale: scale, orientation: .up)
+                XCTAssertEqual(image.size, size)
+                if let outDir, !outDir.isEmpty, let png = image.pngData() {
+                    let url = URL(fileURLWithPath: outDir).appendingPathComponent("after-i18n-\(langCode)-\(name).png")
+                    try png.write(to: url, options: .atomic)
+                }
+                let attachment = XCTAttachment(image: image)
+                attachment.name = "today-i18n-\(langCode)-\(name)-\(Int(size.width))x\(Int(size.height))"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+        }
+    }
+
     @MainActor func testTodaySnapshotsAtOwnerSize() throws {
         let today = Calendar.current.startOfDay(for: Date())
         var samples = [
