@@ -163,7 +163,7 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
     const nativeEffort = ['max', 'medium'].includes(effort) ? effort : 'high';
     const preferred = dsPrimaryProfiles?.[nativeEffort];
     if (preferred && resolved.registry?.profiles?.[preferred]) return preferred;
-    const fw = `pi-fireworks-deepseek-flash-ultrafast-${nativeEffort}`;
+    const fw = `pi-fireworks-deepseek-flash-${nativeEffort}`;
     const di = `pi-deepinfra-deepseek-flash-${nativeEffort}`;
     if (dsPrimary === 'pi-fireworks' && resolved.registry?.profiles?.[fw]) return fw;
     if (resolved.registry?.profiles?.[di]) return di;

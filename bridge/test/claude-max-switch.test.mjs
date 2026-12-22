@@ -315,7 +315,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   for (const [domain, tier, profile] of [['architecture','S','opus-medium'],['implementation','M','opus-medium'],['security','Hard','opus-high'],['design','L','opus-high'],['trading','L','opus-xhigh']]) {
     const result = planRoute({ domain, tier }, { registry: liveTable });
     assert.equal(result.profile, profile);
-    assert.equal(result.worker, 'pi-fireworks-deepseek-flash-ultrafast-' + (profile === 'opus-medium' ? 'medium' : 'high'));
+    assert.equal(result.worker, 'pi-fireworks-deepseek-flash-' + (profile === 'opus-medium' ? 'medium' : 'high'));
     assert.equal(result.fallback, null);
     assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude' }).profile, domain === 'design' ? profile : result.worker);
   }
@@ -337,7 +337,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   const small = planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable});
   assert.equal(small.profile, 'opus-medium');
   assert.equal(small.preset, 'preset-opus-ds1214-medium');
-  assert.equal(small.worker, 'pi-fireworks-deepseek-flash-ultrafast-medium');
+  assert.equal(small.worker, 'pi-fireworks-deepseek-flash-medium');
   assert.equal(planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable, isChild: true, parentProvider: 'claude'}).profile, small.worker);
   const normal = structuredClone(liveTable);
   normal.dispatch.claudeWork.surge = false;
@@ -347,9 +347,9 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     assert.ok(pair.worker.endsWith('-' + effort));
   }
   for (const [domain, tier, expectedChild] of [
-    ['architecture', 'S', 'pi-fireworks-deepseek-flash-ultrafast-high'],
-    ['security', 'S', 'pi-fireworks-deepseek-flash-ultrafast-high'],
-    ['implementation', 'Hard', 'pi-fireworks-deepseek-flash-ultrafast-high'],
+    ['architecture', 'S', 'pi-fireworks-deepseek-flash-high'],
+    ['security', 'S', 'pi-fireworks-deepseek-flash-high'],
+    ['implementation', 'Hard', 'pi-fireworks-deepseek-flash-high'],
     ['design', 'M', 'opus-medium'],
     ['review', 'Hard', 'pi-gpt-6.3-astra-xhigh'],
   ]) {
