@@ -216,7 +216,9 @@ final class LAAMotionPreviewUITests: XCTestCase {
         // Settings card: the profile circle opens on the bar spring and closes again.
         let entry = app.laaSettingsEntry
         XCTAssertTrue(entry.waitForExistence(timeout: 10), variant)
-        XCTAssertEqual(entry.label, "Settings", variant)
+        // VoiceOver reads "<owner name>, Settings" (LAAGlassTabBar.settingsAccessibilityLabel);
+        // the springs leave that wording to the Settings work.
+        XCTAssertTrue(entry.label.contains("Settings"), "\(variant): \(entry.label)")
         entry.tap()
         let close = app.buttons["laa.tabbar.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10), variant)
