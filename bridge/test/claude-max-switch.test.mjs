@@ -297,6 +297,11 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude' }).profile, result.worker);
   }
   assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable}).profile, 'pi-gpt-6.3-astra-xhigh');
+  const small = planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable});
+  assert.equal(small.profile, 'opus-medium');
+  assert.equal(small.preset, 'preset-opus-ds1214-medium');
+  assert.equal(small.worker, 'pi-fireworks-deepseek-flash-ultrafast-medium');
+  assert.equal(planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable, isChild: true, parentProvider: 'claude'}).profile, small.worker);
   const normal = structuredClone(liveTable);
   normal.dispatch.claudeWork.surge = false;
   for (const [tier, effort] of [['S','medium'],['Hard','high']]) {
