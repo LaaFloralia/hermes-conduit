@@ -181,8 +181,8 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
     ['preset-uncensored-fast-light', 'pi-refuseless', 'preset:uncensored-fast-light', true, true],
   ]);
   const allPresets = opts.profiles.filter((p) => p.preset === true);
-  assert.equal(allPresets.length, 9);
-  assert.equal(opts.switchProfiles.filter((p) => p.preset === true).length, 9, 'all 9 presets are also available in mid-session switchProfiles');
+  assert.equal(allPresets.length, 10);
+  assert.equal(opts.switchProfiles.filter((p) => p.preset === true).length, 10, 'all 10 presets are also available in mid-session switchProfiles');
   assert.ok(allPresets.some((p) => p.id === 'preset-helium-astra' && p.provider === 'antigravity'), 'Design & Astra preset present under Antigravity');
   assert.ok(!opts.chat.models.some((m) => String(m.model).startsWith('preset:')), 'presets never leak into Staff Chat');
 
@@ -260,8 +260,8 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
     assert.equal(refHit.uncensored, true);
     assert.notEqual(refHit.id, opts.defaultProfile);
     assert.ok(
-      !profiles.some(({ id, model, preset, provider }) => !allowedManualSessionDeepSeekEmber.has(id) && !(preset === true && provider === 'antigravity') && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
-      'only DeepInfra DS1214, On-Hold OpenCode Go DS1214 Fast/Ember 1.1, Refuseless DS1214 Abliterated, and Antigravity Orchestrator+Swarm presets may reference DS1214',
+      !profiles.some(({ id, model, preset, provider }) => !allowedManualSessionDeepSeekEmber.has(id) && !(preset === true && (provider === 'antigravity' || (provider === 'pi' && id === 'preset-astra-ds1214' && model === 'preset:astra-ds1214'))) && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
+      'only DeepInfra DS1214, On-Hold OpenCode Go DS1214 Fast/Ember 1.1, Refuseless DS1214 Abliterated, and approved Antigravity or Astra Orchestrator+Swarm presets may reference DS1214',
     );
     assert.ok(
       !profiles.some(({ id, provider, model }) => /pi-local|colab-qwen|colab-gemma|laa-colab-open-llm-(?:qwen|gemma)|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i.test(`${id} ${provider} ${model}`)),
