@@ -23,7 +23,17 @@ final class LAAMotionFixtureRenderTests: XCTestCase {
                 let mid = try render(canvas(LAAMotionActionArtwork(kind: kind, selected: active.selected, open: active.open, progress: 0.5, size: size, direction: .engage, strokeWidth: stroke).foregroundStyle(palette.text)), size: cell)
                 let reduced = try render(canvas(LAAMotionActionIcon(spec: active, size: size).foregroundStyle(palette.text), reduceMotion: true), size: cell)
                 let settled = try render(canvas(LAAMotionActionArtwork(kind: kind, selected: active.selected, open: active.open, progress: 1, size: size, direction: .engage, strokeWidth: stroke).foregroundStyle(palette.text)), size: cell)
-                XCTAssertGreaterThan(diff(idle, mid), 0, "action \(kind.rawValue) \(name) mid-impulse must differ from idle")
+                if kind == .lock {
+                    // Lock's p=0.5 leg retraction is hidden by the same-color body edge at 20pt; p=0.85 shows the gap.
+                    let late = try render(canvas(LAAMotionActionArtwork(kind: kind, selected: active.selected, open: active.open, progress: 0.85, size: size, direction: .engage, strokeWidth: stroke).foregroundStyle(palette.text)), size: cell)
+                    XCTAssertTrue(diff(idle, mid) > 0 || diff(idle, late) > 0, "action lock \(name) must show visible motion at 0.5 or 0.85")
+                    XCTAssertGreaterThan(diff(idle, settled), 0, "action lock \(name) settled state must differ from idle")
+                } else {
+                    XCTAssertGreaterThan(diff(idle, mid), 0, "action \(kind.rawValue) \(name) mid-impulse 0.5 must differ from idle")
+                    if kind == .fast || kind == .favorite {
+                        XCTAssertGreaterThan(diff(idle, settled), 0, "action \(kind.rawValue) \(name) settled state must differ from idle")
+                    }
+                }
                 XCTAssertEqual(diff(reduced, settled), 0, "action \(kind.rawValue) \(name) reduced motion must equal settled active")
             }
             let sheet = VStack(spacing: 4) { ForEach(LAAMotionActionKind.allCases) { self.actionRow($0, size: size, stroke: stroke) } }
@@ -95,9 +105,11 @@ final class LAAMotionFixtureRenderTests: XCTestCase {
 
     private func actionRow(_ kind: LAAMotionActionKind, size: CGFloat, stroke: CGFloat) -> some View {
         let active = activeSpec(for: kind)
+        // Lock's p=0.5 leg retraction is hidden by the same-color body edge at 20pt; p=0.85 shows the gap.
+        let sample: CGFloat = kind == .lock ? 0.85 : 0.5
         return HStack(spacing: 4) {
             LAAMotionActionIcon(spec: LAAMotionActionSpec(kind: kind), size: size).foregroundStyle(palette.text)
-            LAAMotionActionArtwork(kind: kind, selected: active.selected, open: active.open, progress: 0.5, size: size, direction: .engage, strokeWidth: stroke).foregroundStyle(palette.text)
+            LAAMotionActionArtwork(kind: kind, selected: active.selected, open: active.open, progress: sample, size: size, direction: .engage, strokeWidth: stroke).foregroundStyle(palette.text)
             LAAMotionActionIcon(spec: active, size: size).foregroundStyle(palette.text).environment(\.laaForceReduceMotion, true)
         }.frame(width: 132, height: 44)
     }
