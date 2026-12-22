@@ -32,7 +32,7 @@ const table = {
 test('options expose explicit manual Work entrances, skip other manual profiles and aliases, and mark fast', () => {
   const options = sessionOptionsFrom(table);
   assert.deepEqual(options.profiles.map((item) => [item.id, item.fast]), [
-    ['opus-high', true], ['sonnet-high', false], ['sol-high', true], ['fable-high', false], ['deepseek-flash-high', false],
+    ['opus-high', false], ['sonnet-high', false], ['sol-high', true], ['fable-high', false], ['deepseek-flash-high', false],
   ]);
   assert.equal(options.profiles[0].label, 'Claude Opus 5.5');
   assert.equal(options.defaultProfile, 'opus-high');
@@ -468,8 +468,8 @@ test('profiles name the harness the engine starts them on, and where Fast runs',
   };
   const options = sessionOptionsFrom(table, (provider) => engine[provider] ?? null);
   const byId = Object.fromEntries(options.profiles.map((p) => [p.id, p]));
-  assert.equal(byId['opus-high'].harness, 'claude');
-  assert.equal(byId['opus-high'].fastHarness, undefined, 'a provider that is not moved has no separate Fast harness');
+  assert.equal(byId['opus-high'].harness, 'pi');
+  assert.equal(byId['opus-high'].fastHarness, undefined, 'Claude Max has no separate Fast harness');
   assert.equal(byId['sol-high'].harness, 'pi');
   assert.equal(byId['sol-high'].fastHarness, 'codex', 'Fast keeps a moved Codex session on Codex');
   assert.equal(byId['sol-high'].provider, 'codex', 'the launch body still names the provider');

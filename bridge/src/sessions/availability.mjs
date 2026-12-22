@@ -85,7 +85,11 @@ export function providerAvailability({ bin, ttlMs = 30_000, timeoutMs = 10_000, 
 // other cannot do; Fast is the one a profile carries, so `fastHarness` names where Fast runs
 // (LAA Work agents.mjs #plan: Pi has no Fast tier).
 export function withAvailability(profile, state) {
-  if (state && typeof state.harness === 'string' && state.harness) {
+  // Claude Max keeps its subscription key even when the engine reports the
+  // provider as its harness. Pi is also the route before the first probe.
+  if (profile.provider === 'claude') {
+    profile = { ...profile, harness: 'pi' };
+  } else if (state && typeof state.harness === 'string' && state.harness) {
     profile = { ...profile, harness: state.harness,
       ...(profile.fast && state.harness !== profile.provider ? { fastHarness: profile.provider } : {}) };
   }

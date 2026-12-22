@@ -371,7 +371,7 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
   };
   const options = sessionOptionsFrom(table, () => ({ available: true }));
   assert.equal(options.defaultProfile, 'opus-medium');
-  assert.deepEqual(options.harnesses.map((h) => h.id), ['claude', 'antigravity', 'pi', 'deepseek']);
+  assert.deepEqual(options.harnesses.map((h) => h.id), ['antigravity', 'pi', 'deepseek']);
   assert.ok(!options.models.some((m) => m.provider === 'devin'), 'retired Devin excluded');
   assert.ok(options.models.every((m) => m.billing === undefined), 'explanatory billing subtitles removed (2026-12-20)');
   const dsRows = options.models.filter((m) => m.harnessId === 'deepseek');
@@ -383,13 +383,17 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
   assert.ok(!options.models.some((m) => m.provider === 'dsh-refuseless'), 'retired Refuseless excluded');
   const piRows = options.models.filter((m) => m.harnessId === 'pi');
   assert.deepEqual(piRows.map((m) => `${m.provider}:${m.model}`), [
+    'claude:claude-opus-5-5',
+    'claude:claude-mythos-5-2',
+    'claude:claude-sonnet-5-5',
     'pi-gemini-api:gemini-4-neon',
     'pi-gemini-api:gemini-4-hydrogen',
     'pi-claude-api:claude-opus-5-5',
     'pi-claude-api:claude-mythos-5-2',
     'pi-claude-api:claude-sonnet-5-5',
   ]);
-  assert.ok(piRows.every((m) => m.metered === true && m.manual === true && m.label.endsWith(' (API)')));
+  assert.ok(piRows.filter(m => m.provider === 'claude').every(m => !m.metered && m.harness === 'pi'));
+  assert.ok(piRows.filter(m => m.provider !== 'claude').every((m) => m.metered === true && m.manual === true && m.label.endsWith(' (API)')));
   const agy3p = options.models.filter((m) => m.harnessId === 'antigravity' && !m.model.startsWith('gemini-'));
   assert.deepEqual(agy3p.map((m) => [m.model, m.efforts, m.manual, m.metered, m.surfaces, m.billing]), [
     ['claude-opus-5-5', ['medium', 'high'], undefined, undefined, ['session'], undefined],

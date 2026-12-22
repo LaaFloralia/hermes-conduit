@@ -100,3 +100,28 @@ test('GET /v1/sessions exposes uncapped archivedTotal and supports lightweight a
   assert.equal(refreshed.status, 200);
   assert.equal(refreshed.body.data.archivedTotal, 16);
 });
+
+test('Claude Max sessions use Pi in list, detail and archive without changing provider history', async (t) => {
+  const rows = [
+    agent('running-max', 'Running Max', { provider: 'claude', harness: 'claude', status: 'running' }),
+    agent('idle-max', 'Idle Max', { provider: 'claude' }),
+    agent('other', 'Other', { provider: 'antigravity', harness: 'antigravity', model: 'claude-opus-5-5' }),
+    agent('past', 'Past Max', { provider: 'claude', status: 'closed', archivedAt: '2026-12-20T00:00:00Z' }),
+  ];
+  const bridge = await startBridge({ sessions: { daemon: daemonFor(rows), notify: async () => {}, syncFreshMs: 0 } });
+  t.after(() => bridge.close());
+  const token = await bridge.token();
+  const list = async path => (await bridge.request(path, { token })).body.data.items;
+  const active = await list('/v1/sessions');
+  assert.equal(active.find(s => s.name === 'Other').harness, 'antigravity');
+  const past = await list('/v1/sessions?archived=only');
+  const max = [...active, ...past].filter(s => s.name.endsWith(' Max'));
+  assert.equal(max.length, 3);
+  for (const s of max) {
+    assert.equal(s.harness, 'pi');
+    assert.equal(s.requested.provider, 'claude');
+    assert.equal(s.observed.provider, 'claude');
+    const detail = await bridge.request('/v1/sessions/' + s.id, { token });
+    assert.equal(detail.body.data.harness, 'pi');
+  }
+});

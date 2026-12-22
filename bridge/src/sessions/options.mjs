@@ -141,10 +141,9 @@ export function resolveModelsFile(env = process.env) {
   return env.LAA_BRIDGE_MODELS_FILE || join(homedir(), 'hq', 'harness', 'models.json');
 }
 
-// Mirrors the wrapper's fast mapping: Claude Opus, Codex, and ChatGPT Pro GPT on Pi have a fast tier.
+// Mirrors the wrapper's fast mapping: Codex and ChatGPT Pro GPT on Pi have a fast tier.
 export function fastSupported(harness, modelId) {
-  return (harness === 'claude' && typeof modelId === 'string' && modelId.startsWith('claude-opus'))
-    || harness === 'codex'
+  return harness === 'codex'
     || (harness === 'pi' && typeof modelId === 'string' && modelId.startsWith('gpt-'));
 }
 
@@ -182,6 +181,8 @@ function pickerOptions(table, availability) {
     .map(({ id, name, order, kind }) => ({ id, name, order, kind: kind ?? id }))
     .sort((a, b) => a.order - b.order);
   const knownHarnesses = new Set(harnesses.map((row) => row.id));
+  const pickerHarness = (choice, fallback) => choice.harness && choice.harness !== choice.provider && knownHarnesses.has(choice.harness)
+    ? choice.harness : fallback;
   const chatHarness = harnesses.find(({ id }) => id === 'hermes');
   const profiles = new Map();
   const models = [];
@@ -259,8 +260,7 @@ function pickerOptions(table, availability) {
       validDefault ||= !isOrchestratorRow && choices.some(({ id, effort, provider }) => id === defaultProfile && effort === defaultEffort
         && table.profiles[id].manual !== true && !NON_DEFAULT_PROVIDERS.has(provider));
     }
-    const effectiveHarnessId = first.harness && first.harness !== first.provider && knownHarnesses.has(first.harness)
-      ? first.harness : harnessId;
+    const effectiveHarnessId = pickerHarness(first, harnessId);
     const allManual = choices.every((choice) => choice.manual === true);
     const anyMetered = choices.some((choice) => choice.metered === true);
     const anyUncensored = choices.some((choice) => choice.uncensored === true);
@@ -366,7 +366,8 @@ function pickerOptions(table, availability) {
     }
     profiles.set(choice.id, choice);
     presetModels.push({
-      harnessId: preset.harnessId,
+      harnessId: pickerHarness(choice, preset.harnessId),
+      ...(choice.harness ? { harness: choice.harness } : {}),
       provider,
       model: wire,
       label: preset.label,

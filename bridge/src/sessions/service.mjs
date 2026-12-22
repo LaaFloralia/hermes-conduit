@@ -2449,6 +2449,11 @@ export function createSessionService({
     const seq = (seqs ?? sessionStore.seqInfo([record.id])).get(record.id)
       ?? { lastSeq: 0, oldestSeq: 1 };
     const lastSeq = seq.lastSeq;
+    // The Work engine stores the subscription key even on Pi. Older sessions
+    // have no harness. Prefer the current route over the launch provider and
+    // leave the stored request and observations intact.
+    const harness = typeof record.harness === 'string' ? record.harness.trim() || null : null;
+    const claudeMax = (harness || record.observed?.provider || record.requested?.provider) === 'claude';
     return {
       id: record.id,
       name: record.name,
@@ -2482,8 +2487,7 @@ export function createSessionService({
       // Only the provider's own toggle value is exposed; the Bridge's request
       // (`fast`) is not proof that Fast is on now.
       observedFast: typeof record.observedFast === 'boolean' ? record.observedFast : null,
-      // The harness the daemon reports the session runs on; null until it has said.
-      harness: typeof record.harness === 'string' ? record.harness : null,
+      harness: claudeMax ? 'pi' : harness,
       // The subscription account chosen at Session start (e.g. Antigravity ultra/sub2-4).
       account: typeof record.account === 'string' ? record.account : null,
       dotsStatus: dotsStatusOf(record),
@@ -2495,7 +2499,7 @@ export function createSessionService({
           && daemon.capabilities?.().effortUpdate === true,
         // The provider must have said it has a Fast setting; a session without
         // one is offered no switch rather than a 409 on tap.
-        fast: !record.persistent && daemon !== null && typeof record.delegate?.sessionId === 'string' && record.fastAvailable === true,
+        fast: !claudeMax && !record.persistent && daemon !== null && typeof record.delegate?.sessionId === 'string' && record.fastAvailable === true,
         // Same-provider and continuation capabilities are advertised separately.
         model: !record.persistent && daemon !== null && typeof record.delegate?.sessionId === 'string'
           && daemon.capabilities?.().modelUpdate === true,
