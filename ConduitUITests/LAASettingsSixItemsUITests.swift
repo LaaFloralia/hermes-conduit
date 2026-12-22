@@ -42,6 +42,14 @@ final class LAASettingsSixItemsUITests: XCTestCase {
         return value == "1" || (value == nil && (element.value as? Bool) == true)
     }
 
+    private func check(_ condition: Bool, _ message: String, _ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        if !condition {
+            let attachment = XCTAttachment(string: app.debugDescription)
+            attachment.name = "debug-\(message)"; attachment.lifetime = .keepAlways; add(attachment)
+        }
+        XCTAssertTrue(condition, message, file: file, line: line)
+    }
+
     /// Baseline-compatible Settings root capture with a neutral name.
     func testSettingsRootScreenshot() {
         _ = openSettings(); capture("settings-root")
@@ -80,29 +88,39 @@ final class LAASettingsSixItemsUITests: XCTestCase {
 
     func testAutoMEToggleAndExamples() {
         let app = openSettings()
-        let row = app.buttons["settings.auto-me"]; XCTAssertTrue(reveal(row, in: app)); row.tap()
-        XCTAssertTrue(any(app, "settings.auto-me.detail").waitForExistence(timeout: 10))
-        let toggle = app.switches["settings.auto-me.enabled"]; XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        let row = app.buttons["settings.auto-me"]; check(reveal(row, in: app), "auto-me row", app); row.tap()
+        check(any(app, "settings.auto-me.detail").waitForExistence(timeout: 10), "auto-me detail", app)
+        let toggle = app.switches["settings.auto-me.enabled"]; check(toggle.waitForExistence(timeout: 10), "auto-me toggle", app)
         let initial = switchIsOn(toggle)
         defer { if switchIsOn(toggle) != initial { toggle.tap() } }
         toggle.tap()
-        XCTAssertNotEqual(switchIsOn(toggle), initial, "Auto ME toggle flips")
+        check(switchIsOn(toggle) != initial, "Auto ME toggle flips", app)
         capture("settings-auto-me")
-        let examples = any(app, "settings.auto-me.examples"); XCTAssertTrue(reveal(examples, in: app)); examples.tap()
-        XCTAssertTrue(reveal(any(app, "settings.auto-me.example.design"), in: app))
+        let examples = app.buttons["settings.auto-me.examples"].exists ? app.buttons["settings.auto-me.examples"] : app.buttons["Examples"]
+        check(reveal(examples, in: app), "examples disclosure", app); examples.tap()
+        let design = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "デザイン・UI・3D", "GPT 6.3 Astra")).firstMatch
+        check(design.waitForExistence(timeout: 10), "design example label", app)
+        check(design.label.contains("High"), "design effort: \(design.label)", app)
         capture("settings-auto-me-examples")
     }
 
     func testSessionMatrixRows() {
         let app = openSettings()
-        let row = app.buttons["settings.session-matrix"]; XCTAssertTrue(reveal(row, in: app)); row.tap()
-        XCTAssertTrue(any(app, "settings.session-matrix.detail").waitForExistence(timeout: 10))
-        XCTAssertTrue(any(app, "settings.session-matrix.table").exists)
-        let expected: [(String, String)] = [("standard", "Helium High"), ("design", "Astra High (design)"),
-            ("security", "Neon High"), ("critical", "Neon XHigh"), ("trading", "Carbon High")]
-        for (id, needle) in expected {
-            let row = any(app, "settings.session-matrix.row.\(id)")
-            XCTAssertTrue(row.waitForExistence(timeout: 5), id); XCTAssertTrue(row.label.contains(needle), "\(id): \(row.label)")
+        let row = app.buttons["settings.session-matrix"]; check(reveal(row, in: app), "matrix row", app); row.tap()
+        check(any(app, "settings.session-matrix.detail").waitForExistence(timeout: 10), "matrix detail", app)
+        check(any(app, "settings.session-matrix.table").exists, "matrix table", app)
+        let expected: [(String, String, String, String, String)] = [
+            ("標準（実装・調査・日本語）", "Helium High", "DS1214 High", "Standard", "preset-helium-ds1214"),
+            ("デザイン・UI・3D・Studio", "Helium High", "Astra High (design)", "Design & Astra", "preset-helium-astra"),
+            ("セキュリティ・設計（L）", "Neon High", "DS1214 High", "Pro Eco", "preset-neon-ds1214"),
+            ("難所・重大（Hard / Critical）", "Neon XHigh", "DS1214 Max", "Flagship", "preset-neon-astra-helium"),
+            ("トレード・Gazania（Apex）", "Carbon High", "DS1214 Max", "Carbon", "preset-carbon-astra-helium")
+        ]
+        for (title, main, sub, presetTitle, preset) in expected {
+            for text in [title, main, sub, presetTitle, preset] {
+                let match = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label CONTAINS %@", text, text)).firstMatch
+                check(match.exists, "matrix \(text)", app)
+            }
         }
         capture("settings-session-matrix")
     }
@@ -130,20 +148,44 @@ final class LAASettingsSixItemsUITests: XCTestCase {
 
     func testStaffModels() {
         let app = openSettings()
-        let row = app.buttons["settings.staff-models"]; XCTAssertTrue(reveal(row, in: app)); row.tap()
-        XCTAssertTrue(any(app, "laa.staffModels").waitForExistence(timeout: 10)); let picker = app.segmentedControls["laa.staffModels.channel"]; XCTAssertTrue(picker.waitForExistence(timeout: 10))
-        XCTAssertEqual(picker.buttons.count, 2); for label in ["チャット", "電話"] { XCTAssertTrue(picker.buttons[label].exists, label) }
-        XCTAssertTrue(picker.buttons["チャット"].isSelected)
-        XCTAssertTrue(any(app, "laa.staffModels.scope").exists); XCTAssertTrue(any(app, "laa.staffModels.laa-monet.row").waitForExistence(timeout: 10))
-        for suffix in ["now", "default"] { XCTAssertTrue(any(app, "laa.staffModels.laa-monet.\(suffix)").exists, suffix) }
+        let row = app.buttons["settings.staff-models"]; check(reveal(row, in: app), "staff-models row", app); row.tap()
+        check(any(app, "laa.staffModels").waitForExistence(timeout: 10), "staff-models sheet", app)
+        let picker = app.segmentedControls["laa.staffModels.channel"]; check(picker.waitForExistence(timeout: 10), "channel picker", app)
+        check(picker.buttons.count == 2, "two channels", app)
+        for label in ["チャット", "電話"] { check(picker.buttons[label].exists, "channel \(label)", app) }
+        check(picker.buttons["チャット"].isSelected, "chat selected", app)
+        check(any(app, "laa.staffModels.scope").exists, "scope menu", app)
+        check(any(app, "laa.staffModels.laa-monet.row").waitForExistence(timeout: 10), "monet row", app)
+        checkActiveScope(app, model: "Gemini 4 Neon", effort: "XHigh", defaultContains: ["現在と同じ"], defaultExcludes: [])
         capture("settings-staff-models-chat")
         picker.buttons["電話"].tap()
         let callSelected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: picker.buttons["電話"])
-        XCTAssertEqual(XCTWaiter.wait(for: [callSelected], timeout: 10), .completed)
-        XCTAssertTrue(any(app, "laa.staffModels.laa-monet.now").waitForExistence(timeout: 10)); XCTAssertTrue(any(app, "laa.staffModels.laa-monet.default").exists)
-        XCTAssertEqual(any(app, "laa.staffModels.scope").value as? String, "現在")
+        check(XCTWaiter.wait(for: [callSelected], timeout: 10) == .completed, "call selected", app)
+        checkActiveScope(app, model: "Gemini 4 Carbon", effort: "High", defaultContains: ["Gemini 4 Neon", "xhigh"], defaultExcludes: ["現在と同じ"])
+        check((any(app, "laa.staffModels.scope").value as? String) == "現在", "scope value 現在", app)
         capture("settings-staff-models-call")
         app.buttons["laa.staffModels.close"].tap()
+    }
+
+    private func checkActiveScope(_ app: XCUIApplication, model: String, effort: String, defaultContains: [String], defaultExcludes: [String]) {
+        check(app.staticTexts["現在の設定"].exists, "now caption", app)
+        let modelPicker = any(app, "laa.staffModels.laa-monet.model")
+        check(modelPicker.waitForExistence(timeout: 10), "model picker", app)
+        let modelValue = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", model), object: modelPicker)
+        check(XCTWaiter.wait(for: [modelValue], timeout: 10) == .completed, "model value \(model): \(String(describing: modelPicker.value))", app)
+        let effortPicker = any(app, "laa.staffModels.laa-monet.effort")
+        check(effortPicker.waitForExistence(timeout: 10), "effort picker", app)
+        let effortValue = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", effort), object: effortPicker)
+        check(XCTWaiter.wait(for: [effortValue], timeout: 10) == .completed, "effort value \(effort): \(String(describing: effortPicker.value))", app)
+        let def = any(app, "laa.staffModels.laa-monet.default")
+        check(def.waitForExistence(timeout: 10), "default block", app)
+        if let first = defaultContains.first {
+            let defReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", first), object: def)
+            check(XCTWaiter.wait(for: [defReady], timeout: 10) == .completed, "default contains \(first): \(def.label)", app)
+        }
+        check(def.label.contains("デフォルト"), "default caption: \(def.label)", app)
+        for text in defaultContains { check(def.label.contains(text), "default contains \(text): \(def.label)", app) }
+        for text in defaultExcludes { check(!def.label.contains(text), "default excludes \(text): \(def.label)", app) }
     }
 }
 #endif
