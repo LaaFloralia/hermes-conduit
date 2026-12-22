@@ -98,7 +98,7 @@ final class LAASettingsSixItemsUITests: XCTestCase {
         capture("settings-auto-me")
         let examples = app.buttons["settings.auto-me.examples"].exists ? app.buttons["settings.auto-me.examples"] : app.buttons["Examples"]
         check(reveal(examples, in: app), "examples disclosure", app); examples.tap()
-        let design = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "デザイン・UI・3D", "GPT 6.3 Astra")).firstMatch
+        let design = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Design · UI · 3D", "GPT 6.3 Astra")).firstMatch
         check(design.waitForExistence(timeout: 10), "design example label", app)
         check(design.label.contains("High"), "design effort: \(design.label)", app)
         capture("settings-auto-me-examples")

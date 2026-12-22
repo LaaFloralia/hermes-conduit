@@ -71,15 +71,15 @@ enum LAAChatAutoMEPolicy {
 
         var title: String {
             switch self {
-            case .design: return "デザイン・UI・3D"
-            case .review: return "レビュー・監査"
-            case .trading: return "トレード・検証"
-            case .security: return "セキュリティ・権限"
-            case .architecture: return "設計・アーキテクチャ"
-            case .implementation: return "実装・バグ修正"
-            case .research: return "調査・比較"
-            case .japanese: return "翻訳・文章"
-            case .quick: return "短い雑談・既定"
+            case .design: return AppLocalization.string("Design · UI · 3D")
+            case .review: return AppLocalization.string("Review · Audit")
+            case .trading: return AppLocalization.string("Trading · Verification")
+            case .security: return AppLocalization.string("Security · Permissions")
+            case .architecture: return AppLocalization.string("System Design · Architecture")
+            case .implementation: return AppLocalization.string("Implementation · Bug Fixes")
+            case .research: return AppLocalization.string("Research · Comparison")
+            case .japanese: return AppLocalization.string("Translation · Writing")
+            case .quick: return AppLocalization.string("Small Talk · Default")
             }
         }
     }
