@@ -108,8 +108,14 @@ const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 const DSH_ROUTES = { dsh: 'opencode-go' };
 const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'pi', 'codex', 'antigravity', 'dsh']);
 const API_DISPLAY_PROVIDERS = new Set(['pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'claude-api', 'hermes-claude-api', 'hermes-openai-api']);
-function apiDisplayLabel(provider, label) {
+function pickerDisplayLabel(provider, modelId, label) {
   if (typeof label !== 'string' || !label) return label;
+  // The same Ultra account has independent Antigravity and third-party
+  // allowances. Keep the distinction in the title used by installed clients.
+  if (modelId === 'gemini-4-neon' || modelId === 'gemini-helium') {
+    if (provider === 'antigravity') return `${label}（通常枠）`;
+    if (provider === 'pi-google') return `${label}（Pi月間枠）`;
+  }
   if (API_DISPLAY_PROVIDERS.has(provider) && !/\(API\)\s*$/i.test(label)) {
     return `${label} (API)`;
   }
@@ -237,7 +243,7 @@ function pickerOptions(table, availability) {
       if (agy3p && !entranceExists(table, profile, profile.manual === true ? ['manual', 'active'] : ['active'])) continue;
       const billing = billingLabel(provider, model, { mandatoryPiGoogle });
       const nonConfidential = NON_CONFIDENTIAL_ROUTES.has(provider) && !(mandatoryPiGoogle && provider === 'pi-google');
-      choices.push(withAvailability({ id, label: apiDisplayLabel(provider, table.models[model].label ?? modelId), provider,
+      choices.push(withAvailability({ id, label: pickerDisplayLabel(provider, modelId, table.models[model].label ?? modelId), provider,
         model: wire, effort, fast: fastSupported(provider, modelId),
         ...(supportsPersistent(provider, wire) ? { persistent: true } : {}),
         ...(billing ? { billing } : {}),
@@ -300,7 +306,7 @@ function pickerOptions(table, availability) {
         : modelId;
       const key = JSON.stringify([chatProvider, chatModel]);
       const candidate = { harnessId: chatHarness.id,
-        provider, model: first.model, chatProvider, chatModel, label: apiDisplayLabel(provider, table.models[model].label ?? modelId),
+        provider, model: first.model, chatProvider, chatModel, label: pickerDisplayLabel(provider, modelId, table.models[model].label ?? modelId),
         efforts: chatEfforts, defaultEffort,
         ...(first.billing ? { billing: first.billing } : {}),
         ...(anyUncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),

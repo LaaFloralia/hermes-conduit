@@ -1023,3 +1023,32 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(data.catalog.entries.some((e) => localRe.test(JSON.stringify(e))), false);
   assert.equal(data.catalog.entries.some((e) => /muse-ember-1\.1-free|pi-opencode-free/i.test(JSON.stringify(e))), false);
 });
+
+test('Gemini picker separates regular Ultra, Pi monthly and API labels without changing the route', () => {
+  const fixture = {
+    models: {}, profiles: {}, entrances: [],
+    employees: { providers: { antigravity: 'laa-agy', 'pi-google': 'laa-pi', 'pi-gemini-api': 'laa-pi' } },
+    picker: { defaultProfile: 'antigravity-gemini-4-neon', models: [],
+      harnesses: ['antigravity', 'pi', 'hermes'].map((id, order) => ({ id, name: id, order })) },
+  };
+  const cases = [];
+  for (const [key, modelId, label] of [['gemini-4-neon', 'gemini-4-neon', 'Gemini 4 Neon'], ['gemini-4-helium', 'gemini-helium', 'Gemini 4 Helium']]) {
+    fixture.models[key] = { modelId, label };
+    for (const [provider, suffix] of [['antigravity', '（通常枠）'], ['pi-google', '（Pi月間枠）'], ['pi-gemini-api', ' (API)']]) {
+      const id = provider + '-' + key;
+      const harnessId = provider === 'antigravity' ? provider : 'pi';
+      fixture.profiles[id] = { model: key, harness: provider, effort: 'high', manual: harnessId === 'pi' };
+      fixture.entrances.push({ kind: 'work', status: 'manual', work: { provider, model: modelId, thinking: 'high' } });
+      fixture.picker.models.push({ harnessId, model: key, profiles: [id], defaultEffort: 'high', surfaces: ['session', 'chat'] });
+      cases.push({ id, provider, modelId, harnessId, title: label + suffix });
+    }
+  }
+  const opts = sessionOptionsFrom(fixture);
+  assert.equal(opts.defaultProfile, fixture.picker.defaultProfile);
+  for (const { id, provider, modelId, harnessId, title } of cases) {
+    for (const rows of [opts.profiles, opts.switchProfiles, opts.models, opts.chat.models]) {
+      assert.equal(rows.find(r => r.model === modelId && r.provider === provider)?.label, title, id);
+    }
+    assert.equal(opts.models.find(r => r.profiles.includes(id)).harnessId, harnessId);
+  }
+});
