@@ -518,5 +518,64 @@ final class LAAWorkDesktopTests: XCTestCase {
         XCTAssertEqual(searched.depthsByID[parent.id], 0)
         XCTAssertEqual(searched.depthsByID[closed.id], 1)
     }
+
+    #if targetEnvironment(macCatalyst)
+    func testSessionIndexCacheHitsAndInvalidatesOnEachInput() throws {
+        var projects = [LAAWorkProject(id: "prj_a", name: "Alpha"), LAAWorkProject(id: "prj_b", name: "Beta")]
+        var sessions = try [
+            decodeSession("root", name: "Root", projectId: "prj_a", updatedAt: "2026-12-14T01:00:00Z"),
+            decodeSession("child", name: "Child", parentId: "root", updatedAt: "2026-12-14T01:05:00Z"),
+            decodeSession("leaf", name: "Leaf", parentId: "child", updatedAt: "2026-12-14T01:06:00Z"),
+            decodeSession("pinned", name: "Pinned", projectId: "prj_b", updatedAt: "2026-12-14T00:30:00Z", favorite: true),
+            decodeSession("other", name: "Other", updatedAt: "2026-12-14T00:10:00Z")
+        ]
+        var search = ""
+        var projectOrder = false
+        var expanded: Set<String> = []
+        var revealID: String? = nil
+        let cache = LAAWorkDesktopList.SessionIndexCache()
+        func index() -> LAAWorkDesktopList.SessionIndex {
+            cache.index(sessions: sessions, projects: projects, search: search,
+                        projectOrder: projectOrder, expanded: expanded, revealID: revealID)
+        }
+        XCTAssertEqual(index().ordered.map(\.id), ["pinned", "root", "other"])
+        for _ in 0..<20 { XCTAssertEqual(index().ordered.map(\.id), ["pinned", "root", "other"]) }
+        XCTAssertEqual(cache.buildCount, 1, "stable inputs must hit the cache")
+        revealID = "leaf"
+        let revealed = index()
+        XCTAssertEqual(cache.buildCount, 2)
+        XCTAssertEqual(revealed.reveal?.ancestors, ["root", "child"])
+        XCTAssertEqual(revealed.ordered.map(\.id), ["pinned", "root", "child", "leaf", "other"])
+        XCTAssertEqual(revealed.depthsByID["leaf"], 2)
+        revealID = nil
+        XCTAssertNil(index().reveal)
+        XCTAssertEqual(index().ordered.map(\.id), ["pinned", "root", "other"])
+        XCTAssertEqual(cache.buildCount, 3)
+        expanded = ["root"]
+        let expanding = index()
+        XCTAssertEqual(cache.buildCount, 4)
+        XCTAssertEqual(expanding.ordered.map(\.id), ["pinned", "root", "child", "other"])
+        XCTAssertEqual(expanding.depthsByID["child"], 1)
+        search = "Leaf"
+        let searched = index()
+        XCTAssertEqual(searched.ordered.map(\.id), ["root", "child", "leaf"])
+        XCTAssertEqual(searched.depthsByID["leaf"], 2)
+        XCTAssertEqual(cache.buildCount, 5)
+        search = ""
+        XCTAssertEqual(index().ordered.map(\.id), ["pinned", "root", "child", "other"])
+        XCTAssertEqual(cache.buildCount, 6)
+        projectOrder = true
+        XCTAssertEqual(index().ordered.map(\.id), ["root", "child", "pinned", "other"])
+        XCTAssertEqual(cache.buildCount, 7)
+        sessions[0] = try decodeSession("root", name: "Root Renamed", projectId: "prj_a", updatedAt: "2026-12-14T01:00:00Z")
+        XCTAssertEqual(index().ordered.map(\.name), ["Root Renamed", "Child", "Pinned", "Other"])
+        XCTAssertEqual(cache.buildCount, 8)
+        projects[0] = LAAWorkProject(id: "prj_a", name: "Alpha Renamed")
+        let renamedProject = index()
+        XCTAssertEqual(cache.buildCount, 9)
+        XCTAssertEqual(renamedProject.projectsByID["prj_a"]?.name, "Alpha Renamed")
+        XCTAssertEqual(renamedProject.projectBySessionID["root"]?.name, "Alpha Renamed")
+    }
+    #endif
 }
 #endif
