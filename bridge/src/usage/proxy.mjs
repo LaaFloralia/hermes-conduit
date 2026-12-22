@@ -797,6 +797,12 @@ function validateFeed(raw, now, receivedAt) {
 
 function ultraPeerSpec(id) {
   if (typeof id !== 'string') return null;
+  if (id === 'google-ai-pro-sub4') {
+    return { index: Number.MAX_SAFE_INTEGER, provider: {
+      id, label: 'Google AI Pro Sub4', kind: 'quota', group: GOOGLE_AI_PRO.id,
+      groupName: GOOGLE_AI_PRO.name, optional: true,
+    } };
+  }
   const match = ULTRA_PEER_RE.exec(id);
   if (!match) return null;
   const index = Number(match[1]);
