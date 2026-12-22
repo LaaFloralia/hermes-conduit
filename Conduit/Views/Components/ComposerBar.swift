@@ -517,7 +517,7 @@ struct ComposerBar: View, Equatable {
                 composerTextHeight = ComposerPasteTextView.minimumHeight
             }
             // Show suggestions when actively typing a slash command prefix
-            withAnimation(ConduitMotion.response) {
+            withAnimation(suggestionMotion) {
                 isShowingSlashSuggestions = Self.shouldShowSlashSuggestions(
                     for: newValue,
                     isProgrammaticDraftRestore: isProgrammaticDraftRestore
@@ -782,7 +782,7 @@ struct ComposerBar: View, Equatable {
                 )
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(trayTransition)
             }
 
             if (!isShowingSlashSuggestions || filteredSlashCommands.isEmpty) && !mentionCandidates.isEmpty {
@@ -791,7 +791,7 @@ struct ComposerBar: View, Equatable {
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(trayTransition)
             }
 
             // A voice message being recorded or previewed takes the field's
@@ -877,7 +877,7 @@ struct ComposerBar: View, Equatable {
         }
 #endif
         .opacity(appState.turnState == .unsupportedGateway ? 0.7 : 1)
-        .animation(ConduitMotion.transition, value: action)
+        .animation(actionMotion, value: action)
         // Send and the mic give way to dictation's Stop, and come back.
         .animation(ConduitMotion.ease(reduceMotion: reduceMotion), value: dictationHoldsSendSlot)
         .preferredColorScheme(appState.themePreference.colorScheme)
@@ -986,7 +986,7 @@ struct ComposerBar: View, Equatable {
         .laaComposerPhotoInk()
         .laaComposerGlass(in: LAAComposerShape.field, interactive: false)
 #endif
-        .animation(reduceMotion ? nil : ConduitMotion.response, value: showsFullEditorButton)
+        .animation(trayMotion, value: showsFullEditorButton)
         .sheet(isPresented: $isShowingFullEditor, onDismiss: {
             // The inline editor only takes programmatic changes, so hand it
             // what was written in the sheet, cursor at the end. An unchanged
@@ -1922,7 +1922,9 @@ struct ComposerBar: View, Equatable {
         LAAGlassActionFace(systemImage: symbol, role: isStop ? .stop : .send,
                            enabled: currentAction != .unavailable)
             .laaComposerPhotoInk()
-            .animation(ConduitMotion.transition, value: currentAction)
+            // The glyph changes in place on the same 36 pt glass: the press
+            // spring, or a 150 ms cross-fade under Reduce Motion.
+            .animation(LAAGlassMotion.crossFade(.tactilePress, reduceMotion: composerReducesMotion), value: currentAction)
 #else
         HStack(spacing: 6) {
             Image(systemName: symbol)
@@ -2583,6 +2585,51 @@ struct ComposerBar: View, Equatable {
         }
     }
 
+#if LAA_BUILD
+    /// The system setting or LAA's own override (previews, captures).
+    private var composerReducesMotion: Bool { reduceMotion || laaForceReduceMotion }
+#endif
+
+    /// The composer's rows and trays coming and going (slash list, reply,
+    /// expand control, the draft collapsing). LAA: the shared bar spring
+    /// (LAAInteractionMotion.bar); nothing travels under Reduce Motion.
+    private var trayMotion: Animation? {
+#if LAA_BUILD
+        LAAGlassMotion.spring(.bar, reduceMotion: composerReducesMotion)
+#else
+        reduceMotion ? nil : ConduitMotion.response
+#endif
+    }
+
+    /// The slash list following the text. LAA: the tray's bar spring; the
+    /// upstream build keeps its response spring.
+    private var suggestionMotion: Animation? {
+#if LAA_BUILD
+        trayMotion
+#else
+        ConduitMotion.response
+#endif
+    }
+
+    /// A list rising from the field. Under Reduce Motion it only fades.
+    private var trayTransition: AnyTransition {
+#if LAA_BUILD
+        LAAGlassMotion.transition(.move(edge: .bottom).combined(with: .opacity), reduceMotion: composerReducesMotion)
+#else
+        .move(edge: .bottom).combined(with: .opacity)
+#endif
+    }
+
+    /// The composer's layout following its action (mic, Send, Stop). LAA: the
+    /// bar spring; at once under Reduce Motion.
+    private var actionMotion: Animation? {
+#if LAA_BUILD
+        LAAGlassMotion.spring(.bar, reduceMotion: composerReducesMotion)
+#else
+        ConduitMotion.transition
+#endif
+    }
+
     /// Collapse the draft in the same transaction that dismisses the keyboard.
     /// Waiting for the gateway RPC leaves the side controls aligned to the old
     /// multiline field while the keyboard's safe area is already animating.
@@ -2594,12 +2641,12 @@ struct ComposerBar: View, Equatable {
             if clearingReply { replyReference = nil }
             composerTextHeight = ComposerPasteTextView.minimumHeight
         }
-        if reduceMotion {
-            updates()
-        } else {
-            withAnimation(ConduitMotion.response) {
+        if let trayMotion {
+            withAnimation(trayMotion) {
                 updates()
             }
+        } else {
+            updates()
         }
     }
 
@@ -2767,7 +2814,7 @@ struct ComposerBar: View, Equatable {
             isShowingSlashSuggestions = false
             announcement = LAAChatLabels.text("Quoted in your message")
         case .reply(let reference):
-            withAnimation(reduceMotion ? nil : ConduitMotion.response) {
+            withAnimation(trayMotion) {
                 replyReference = reference
             }
             announcement = AppLocalization.string("Replying to \(reference.authorName)")
@@ -2789,7 +2836,7 @@ struct ComposerBar: View, Equatable {
 #if LAA_BUILD
         LAAComposerReplyReference(reference: reference) {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : ConduitMotion.response) { replyReference = nil }
+            withAnimation(trayMotion) { replyReference = nil }
         }
 #else
         HStack(spacing: 8) {

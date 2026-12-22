@@ -564,6 +564,13 @@ struct ConduitApp: App {
                     LAAPerfFrameProbeControl()
                 }
             }
+            // Motion captures (LAAMotionPreviewUITests): every LAA control as
+            // under Reduce Motion or Reduce Transparency, whatever the
+            // simulator's own setting.
+            .environment(\.laaForceReduceMotion,
+                         ProcessInfo.processInfo.arguments.contains(LAAMotionCapture.forceReduceMotionArgument))
+            .environment(\.laaForceReduceTransparency,
+                         ProcessInfo.processInfo.arguments.contains(LAAMotionCapture.forceReduceTransparencyArgument))
             #endif
             #if LAA_BUILD && targetEnvironment(macCatalyst)
             // Height is left to the window: the scene's size restriction

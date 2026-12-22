@@ -362,8 +362,8 @@ struct LAAGlassTabBarOverlay<ID: Hashable, Card: View>: View {
                         .scaleEffect(x: arrived || reduceMotion ? 1 : 0.94,
                                      y: arrived || reduceMotion ? 1 : 0.82, anchor: .bottom)
                         .offset(y: arrived || reduceMotion ? 0 : LAASpace.s16)
-                        .animation(reduceMotion ? nil : .spring(response: LAAMotionToken.soft.response,
-                                                               dampingFraction: LAAMotionToken.soft.damping), value: arrived)
+                        // Lands on the shared bar spring (LAAInteractionMotion); Reduce Motion: already in place.
+                        .animation(LAAInteractionMotion.animation(.bar, reduceMotion: reduceMotion), value: arrived)
                         .padding(.bottom, LAAGlassTabBarLayout.bottomPadding(safeBottom: proxy.safeAreaInsets.bottom))
                         .frame(maxWidth: .infinity)
                         .transition(.opacity)
@@ -471,13 +471,14 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
     // Even a cross-fade animation on this stack interpolates its height, moving both controls.
     // For Reduce Motion switch layouts immediately; the actions and drag thresholds stay identical.
     private var morph: Animation? {
-        reduceMotion ? nil : .spring(response: LAAMotionToken.soft.response, dampingFraction: LAAMotionToken.soft.damping)
+        LAAInteractionMotion.animation(.bar, reduceMotion: reduceMotion)
     }
 
     private var swap: AnyTransition { reduceMotion ? .identity : AnyTransition(.blurReplace) }
 
+    /// The lens landing on a tab, on the shared bar spring. Reduce Motion: the pill jumps.
     private var press: Animation? {
-        reduceMotion ? nil : .spring(response: LAAMotionToken.snappy.response, dampingFraction: LAAMotionToken.snappy.damping)
+        LAAInteractionMotion.animation(.bar, reduceMotion: reduceMotion)
     }
 
     /// The mark under a finger: a tight spring that keeps up with it and never jumps (the landing is `press`).

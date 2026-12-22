@@ -388,15 +388,17 @@ struct LAAWorkingCluster<Composer: View>: View {
                 .frame(maxWidth: .infinity)
                 // The row's bottom sits 8 above the composer whatever its height.
                 .alignmentGuide(.top) { $0[.bottom] + LAAWorkingControlMetrics.gapAboveComposer }
-                .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: status == nil)
-                .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: showsJump)
+                // The floating row is an overlay that takes no room, so under Reduce Motion its pill
+                // and jump button can cross-fade in place; otherwise they arrive on the bar spring.
+                .animation(LAAGlassMotion.crossFade(.bar, reduceMotion: reduceMotion), value: status == nil)
+                .animation(LAAGlassMotion.crossFade(.bar, reduceMotion: reduceMotion), value: showsJump)
             }
     }
 
-    /// Snappy spring morph; Reduce Motion fades only.
+    /// Bar spring morph (LAAInteractionMotion.bar); Reduce Motion fades only.
     private var transition: AnyTransition {
         if reduceMotion { return .opacity }
-        let spring = LAAGlassMotion.spring(.snappy, reduceMotion: false)
+        let spring = LAAGlassMotion.spring(.bar, reduceMotion: false)
         return .asymmetric(
             insertion: .opacity.combined(with: .scale(scale: 0.92)).animation(spring),
             removal: .opacity.animation(spring)
@@ -456,7 +458,8 @@ struct LAAWorkingPill: View {
         .onTapGesture { if layout.count > 0 { openChildren() } }
         .padding(.vertical, Metrics.hitInset)
         .contentShape(Rectangle())
-        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: layout)
+        // Growing and shrinking is travel: the bar spring, or at once under Reduce Motion.
+        .animation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion), value: layout)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
     }

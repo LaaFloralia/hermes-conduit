@@ -14,6 +14,7 @@ public struct LAAButtonStyle: ButtonStyle {
     let kind: Kind
     @Environment(\.laaPalette) private var palette
     @Environment(\.isEnabled) private var enabled
+    @LAAReduceMotion private var reduceMotion
 
     public init(_ kind: Kind) { self.kind = kind }
 
@@ -48,7 +49,8 @@ public struct LAAButtonStyle: ButtonStyle {
             .frame(minWidth: LAAPlatform.current.controlHitArea, minHeight: LAAPlatform.current.controlHitArea)
             .contentShape(Rectangle())
             .opacity(enabled ? 1 : 0.45)
-            .animation(.spring(response: LAAMotionToken.snappy.response, dampingFraction: LAAMotionToken.snappy.damping),
+            // Only the fill changes on a press, so Reduce Motion keeps it as a short cross-fade.
+            .animation(LAAInteractionMotion.animation(.button, reduceMotion: reduceMotion, reduced: .crossFade),
                        value: configuration.isPressed)
     }
 
@@ -118,6 +120,7 @@ public struct LAASegmentedBar<ID: Hashable>: View {
     let items: [Item]
     @Namespace private var namespace
     @Environment(\.laaPalette) private var palette
+    @LAAReduceMotion private var reduceMotion
 
     public init(selection: Binding<ID>, items: [Item]) {
         _selection = selection
@@ -131,7 +134,9 @@ public struct LAASegmentedBar<ID: Hashable>: View {
             ForEach(items) { item in
                 let on = item.id == selection
                 Button {
-                    withAnimation(.spring(response: LAAMotionToken.snappy.response, dampingFraction: LAAMotionToken.snappy.damping)) {
+                    // The selection travels on the bar spring; under Reduce Motion it does not travel
+                    // (no matched geometry) and the two segments cross-fade in place.
+                    withAnimation(LAAInteractionMotion.animation(.bar, reduceMotion: reduceMotion, reduced: .crossFade)) {
                         selection = item.id
                     }
                 } label: {
@@ -144,7 +149,12 @@ public struct LAASegmentedBar<ID: Hashable>: View {
                     .background {
                         if on {
                             // laa-design:allow pill Selection inside the glass segmented bar follows the OS shape.
-                            Capsule().fill(palette.selection).matchedGeometryEffect(id: "selection", in: namespace)
+                            let pill = Capsule().fill(palette.selection)
+                            if reduceMotion {
+                                pill
+                            } else {
+                                pill.matchedGeometryEffect(id: "selection", in: namespace)
+                            }
                         }
                     }
                     .frame(minWidth: platform.controlHitArea, minHeight: platform.controlHitArea)

@@ -233,12 +233,30 @@ final class LAADesignTokensTests: XCTestCase {
         XCTAssertEqual(LAAGlassMotion.soft, LAAGlassMotion.SpringSpec(LAAMotionToken.soft))
         XCTAssertEqual(LAAGlassMotion.soft.response, 0.42, accuracy: 0.0001)
         XCTAssertEqual(LAAGlassMotion.soft.damping, 0.82, accuracy: 0.0001)
+        // Press, bar and week read the kit's shared interaction springs (2026-12-22 simulated
+        // candidates: response 0.22 / 0.34 / 0.44, damping 0.85), the same source as the tab bar.
+        XCTAssertEqual(LAAGlassMotion.tactilePress, LAAGlassMotion.SpringSpec(LAAInteractionMotion.button))
         XCTAssertEqual(LAAGlassMotion.tactilePress.response, 0.22, accuracy: 0.0001)
-        XCTAssertEqual(LAAGlassMotion.tactilePress.damping, 0.82, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.tactilePress.damping, 0.85, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.bar, LAAGlassMotion.SpringSpec(LAAInteractionMotion.bar))
+        XCTAssertEqual(LAAGlassMotion.bar.response, 0.34, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.bar.damping, 0.85, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.week, LAAGlassMotion.SpringSpec(LAAInteractionMotion.week))
+        XCTAssertEqual(LAAGlassMotion.week.response, 0.44, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.week.damping, 0.85, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.spec(for: .tactilePress), LAAGlassMotion.tactilePress)
+        XCTAssertEqual(LAAGlassMotion.spec(for: .bar), LAAGlassMotion.bar)
+        XCTAssertEqual(LAAGlassMotion.spec(for: .week), LAAGlassMotion.week)
 
-        for preset in [LAAGlassMotion.Preset.snappy, .soft, .tactilePress] {
-            XCTAssertNotNil(LAAGlassMotion.spring(preset, reduceMotion: false))
+        for preset in [LAAGlassMotion.Preset.snappy, .soft, .tactilePress, .bar, .week] {
+            let spec = LAAGlassMotion.spec(for: preset)
+            XCTAssertEqual(LAAGlassMotion.spring(preset, reduceMotion: false),
+                           .spring(response: spec.response, dampingFraction: spec.damping))
             XCTAssertNil(LAAGlassMotion.spring(preset, reduceMotion: true))
+            // Reduce Motion: no spring travel. The cross-fade variant is a 150 ms fade only.
+            XCTAssertEqual(LAAGlassMotion.crossFade(preset, reduceMotion: false),
+                           LAAGlassMotion.spring(preset, reduceMotion: false))
+            XCTAssertEqual(LAAGlassMotion.crossFade(preset, reduceMotion: true), .easeInOut(duration: 0.15))
         }
         XCTAssertNotNil(LAAGlassMotion.follow(reduceMotion: false))
         XCTAssertNil(LAAGlassMotion.follow(reduceMotion: true))

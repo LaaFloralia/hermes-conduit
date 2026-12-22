@@ -185,6 +185,10 @@ private struct LiveVoiceBarRow: View {
     let onEnd: () -> Void
     @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 24
     @AppStorage(V2ShellPreference.key) private var usesV2 = V2ShellPreference.defaultValue
+#if LAA_BUILD
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var laaForceReduceMotion
+#endif
     /// How far the bar has risen under the finger; it springs back on release.
     @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.3, dampingFraction: 0.8)))
     private var lift: CGFloat = 0
@@ -264,7 +268,17 @@ private struct LiveVoiceBarRow: View {
         .offset(y: lift)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .transition(barTransition)
+    }
+
+    /// Up from the bottom with a fade; a fade alone under Reduce Motion (LAA).
+    private var barTransition: AnyTransition {
+#if LAA_BUILD
+        LAAGlassMotion.transition(.move(edge: .bottom).combined(with: .opacity),
+                                  reduceMotion: reduceMotion || laaForceReduceMotion)
+#else
+        .move(edge: .bottom).combined(with: .opacity)
+#endif
     }
 
     /// Swiping up brings the call back, the way swiping the sheet down put
