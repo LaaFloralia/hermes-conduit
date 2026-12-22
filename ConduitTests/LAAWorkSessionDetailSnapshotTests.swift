@@ -35,6 +35,21 @@ final class LAAWorkSessionDetailSnapshotTests: XCTestCase {
         }
     }
 
+    func testRecoveryTextActionsKeepTheTouchTarget() {
+        let minimum = LAASpacing.minimumTouchTarget - 0.5
+        for role in [LAAType.TextRole.note, .secondary, .body] {
+            for title in ["Resend", "Withdraw to Draft", "Reconnect", "OK"] {
+                let view = LAAWorkTextAction(title: title) {}
+                    .laaTextStyle(role)
+                    .environment(\.locale, Locale(identifier: "ja_JP"))
+                let size = UIHostingController(rootView: view)
+                    .sizeThatFits(in: CGSize(width: 440 - 2 * LAASpacing.horizontal, height: 1_000))
+                XCTAssertGreaterThanOrEqual(size.width, minimum, "\(role) \(title) width")
+                XCTAssertGreaterThanOrEqual(size.height, minimum, "\(role) \(title) height")
+            }
+        }
+    }
+
     private func tempFile() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("laa-work-detail-snapshot-\(UUID().uuidString).json")

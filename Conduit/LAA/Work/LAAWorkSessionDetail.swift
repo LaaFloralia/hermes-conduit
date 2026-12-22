@@ -715,7 +715,7 @@ struct LAAWorkSessionDetail: View {
                     if let failure {
                         VStack(alignment: .leading) {
                             Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(LAAColor.attention)
-                            Button(LAACopy.WorkTab.reconnect) { observationEpoch += 1 }
+                            LAAWorkTextAction(title: LAACopy.WorkTab.reconnect) { observationEpoch += 1 }
                         }.workCard()
                     }
                     if session.needsDecision { LAAWorkSessionDecision(sessionID: id, drafts: drafts) { observationEpoch += 1 }.id("decision-start") }
@@ -798,7 +798,7 @@ struct LAAWorkSessionDetail: View {
                         VStack(alignment: .leading, spacing: LAASpacing.x2) {
                             Text(verbatim: LAACopy.WorkTab.heldWithdrawnCopy).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
                             Text(verbatim: withdrawnText).textSelection(.enabled)
-                            Button(LAACopy.WorkTab.cancel) { self.withdrawnText = nil }.foregroundStyle(LAAColor.link)
+                            LAAWorkTextAction(title: LAACopy.WorkTab.cancel) { self.withdrawnText = nil }.foregroundStyle(LAAColor.link)
                         }.workCard()
                     }
                     // One line while the turn runs, in place of the tool
@@ -807,7 +807,7 @@ struct LAAWorkSessionDetail: View {
                     if unknownPendingStop != nil || session.phase == "stop_unconfirmed" { actions(session) }
                 } else if let failure {
                     Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(LAAColor.attention)
-                    Button(LAACopy.WorkTab.retry) { observationEpoch += 1 }
+                    LAAWorkTextAction(title: LAACopy.WorkTab.retry) { observationEpoch += 1 }
                 } else { LAALoadingDots() }
             }
             .accessibilityIdentifier(historyReady ? "work.session.history.ready" : "work.session.history.loading")
@@ -1111,7 +1111,7 @@ struct LAAWorkSessionDetail: View {
                 Label(LAAWorkPresentation.japanese("中断要求の結果は未確認です。通知を閉じても中断要求は再送されません。"), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(LAAColor.attention)
                 // A later turn may now be running. Never replay a lost stop response.
-                Button(LAACopy.WorkTab.dismissStopNotice) {
+                LAAWorkTextAction(title: LAACopy.WorkTab.dismissStopNotice) {
                     if !drafts.finishSubmission(unknownStop.id, restoring: false) {
                         failure = "中断要求の記録を更新できませんでした。"
                     }
