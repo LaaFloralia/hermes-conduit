@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createGoogleConnection } from '../src/google/connection.mjs';
-import { createGoogleDrive, createUltraGoogleConnection } from '../src/drive/google.mjs';
 import { createGoogleCalendar } from '../src/calendar/google.mjs';
 import { createCalendarReminders } from '../src/calendar/reminders.mjs';
 import { startBridge } from './helpers.mjs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { DEFAULT_SCOPES } from '../src/config.mjs';
 
 const credential = { client_id: 'fixture', client_secret: 'fixture-secret', refresh_token: 'fixture-refresh' };
@@ -19,6 +19,23 @@ function mockConnection(handler) {
     calls.push({ url: new URL(url), options, area }); return handler(new URL(url), options, calls.length);
   } };
 }
+const sha256Email = email => 'sha256:' + createHash('sha256').update(email.toLowerCase()).digest('hex');
+async function syntheticGoogleModule(routing) {
+  const dir = await mkdtemp(join(tmpdir(), 'laa-google-routing-'));
+  const previousHome = process.env.HOME;
+  try {
+    if (routing !== null) {
+      await mkdir(join(dir, '.config', 'laa'), { recursive: true });
+      await writeFile(join(dir, '.config', 'laa', 'ultra-drive-routing.json'), JSON.stringify(routing));
+    }
+    process.env.HOME = dir;
+    return await import(`../src/drive/google.mjs?synthetic=${encodeURIComponent(dir)}`);
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+const { createGoogleDrive, createUltraGoogleConnection } = await syntheticGoogleModule({ primary: 'ultra2', expectedEmail: sha256Email('laalabx@gmail.com') });
 const draft = { calendarId: 'primary', title: '予定', start: '2026-11-02T10:00:00+09:00', end: '2026-11-02T11:00:00+09:00', timeZone: 'Asia/Tokyo', allDay: false };
 
 test('one OAuth refresh is shared across concurrent Drive and Calendar reads; targets and errors do not leak credentials', async () => {
@@ -516,6 +533,56 @@ test('createUltraGoogleConnection isolates env/tokens from Workspace and guards 
   const mismatchSummary = await mismatchDrive.quota('ultra');
   assert.equal(mismatchSummary.available, false);
   assert.equal(mismatchSummary.reason, 'drive_account_mismatch');
+});
+
+test('Ultra account identity guard accepts matching email, rejects missing and mismatched emails, and reports quota', async () => {
+  const expectedEmail = 'ultra-fixture@example.com';
+  for (const [label, routingExpectedEmail] of [
+    ['plain', expectedEmail],
+    ['sha256', sha256Email(expectedEmail)],
+  ]) {
+    const { createGoogleDrive } = await syntheticGoogleModule({ primary: 'ultra2', expectedEmail: routingExpectedEmail });
+    const about = email => ({
+      ...(email === undefined ? {} : { user: { emailAddress: email } }),
+      storageQuota: { limit: '1000', usage: '250', usageInDrive: '200', usageInDriveTrash: '50' },
+    });
+    const driveFor = email => createGoogleDrive({
+      connection: mockConnection(() => json({})),
+      ultraConnection: mockConnection(() => json(about(email))),
+    });
+
+    // Correct account: matching email (case-insensitive) is accepted and quota is computed.
+    const correctDrive = driveFor(expectedEmail.toUpperCase());
+    const correctQuota = await correctDrive.forAccount('ultra').quota();
+    assert.equal(correctQuota.available, true, label);
+    assert.equal(correctQuota.email, expectedEmail.toUpperCase(), label);
+    assert.equal(correctQuota.limitBytes, 1000, label);
+    assert.equal(correctQuota.usageBytes, 250, label);
+    assert.equal(correctQuota.usageInDriveBytes, 200, label);
+    assert.equal(correctQuota.usageInDriveTrashBytes, 50, label);
+    assert.equal(correctQuota.freeBytes, 750, label);
+    const correctSummary = await correctDrive.quota('ultra');
+    assert.equal(correctSummary.available, true, label);
+    assert.equal(correctSummary.freeBytes, 750, label);
+
+    // Missing account email: rejected for Ultra under ultra2 routing.
+    const missingDrive = driveFor(undefined);
+    await assert.rejects(missingDrive.forAccount('ultra').quota(), e => e.code === 'drive_account_mismatch', label);
+    const missingSummary = await missingDrive.quota('ultra');
+    assert.equal(missingSummary.available, false, label);
+    assert.equal(missingSummary.reason, 'drive_account_mismatch', label);
+    assert.equal(missingSummary.limitBytes, null, label);
+    assert.equal(missingSummary.freeBytes, null, label);
+
+    // Mismatched account email: rejected.
+    const mismatchDrive = driveFor('other@example.com');
+    await assert.rejects(mismatchDrive.forAccount('ultra').quota(), e => e.code === 'drive_account_mismatch', label);
+    const mismatchSummary = await mismatchDrive.quota('ultra');
+    assert.equal(mismatchSummary.available, false, label);
+    assert.equal(mismatchSummary.reason, 'drive_account_mismatch', label);
+    assert.equal(mismatchSummary.limitBytes, null, label);
+    assert.equal(mismatchSummary.freeBytes, null, label);
+  }
 });
 
 test('createGoogleConnection isolates disk token cache for non-default credential helpers without explicit cacheKey', async () => {
