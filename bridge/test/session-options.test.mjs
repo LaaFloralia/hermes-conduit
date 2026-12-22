@@ -959,11 +959,11 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(data.chat.models.some((m) => m.provider === 'pi-opencode-go' || m.onHold === true), false, 'On Hold models must be absent from Chat picker');
   assert.equal(data.models.every((m) => m.billing === undefined), true, 'Session models carry no billing subtitle');
   assert.equal(data.chat.models.every((m) => m.billing === undefined), true, 'Chat models carry no billing subtitle');
-  assert.equal(data.models.length, 26);
-  assert.equal(data.models.filter((m) => String(m.model).startsWith('preset:')).length, 10);
-  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 16);
+  assert.equal(data.models.length, 34);
+  assert.equal(data.models.filter((m) => String(m.model).startsWith('preset:')).length, 15);
+  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 19);
   const presetModels = data.models.filter((m) => String(m.model).startsWith('preset:'));
-  assert.equal(new Set(presetModels.map((m) => m.label)).size, 10, 'all 10 preset labels must be unique');
+  assert.equal(new Set(presetModels.map((m) => m.label)).size, 15, 'all 15 preset labels must be unique');
   for (const m of presetModels) {
     const label = String(m.label);
     assert.equal(/ds1214|deepseek/i.test(label), false, `preset label must not name DS1214/DeepSeek: ${label}`);
@@ -973,7 +973,7 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
       `preset label must not match legacy displayModel rewrite prefixes: ${label}`,
     );
   }
-  assert.equal(data.chat.models.length, 15);
+  assert.equal(data.chat.models.length, 18);
   assert.equal(data.chat.models.some((m) => m.chatModel === 'gemini-pro-orchestrator-neon'), false);
   assert.equal(data.models.some((m) => m.provider === 'pi-openai-api'), false, 'paid OpenAI API must be absent');
   const geminiApiRows = data.models.filter((m) => m.provider === 'pi-gemini-api');

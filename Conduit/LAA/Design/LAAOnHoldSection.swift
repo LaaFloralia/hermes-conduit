@@ -10,13 +10,12 @@ enum LAAHeldServicesCopy {
 }
 
 /// Canonical held-service classification shared across Usage and Chat/Session
-/// model pickers (Claude Ultra, Claude API; OpenCode Go restored 2026-12-14;
+/// model pickers (Claude API; OpenCode Go restored 2026-12-14;
 /// Refuseless API / DS1214 Abliterated restored to Session and Monet(無検閲)
 /// pickers on 2026-12-15).
 enum LAAOnHoldPolicy {
     /// Usage card provider IDs placed inside the bottom collapsed `On Hold` section.
     static let heldUsageProviders: Set<String> = [
-        "claude",
         "claude-api",
     ]
 

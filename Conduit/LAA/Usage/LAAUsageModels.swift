@@ -6,7 +6,7 @@ import Foundation
 enum LAAUsageGauge {
     /// The smallest weekly share left (0...100) among the active quotas, from
     /// the last readings the app holds; nil before any reading. On Hold
-    /// services (Claude Ultra since 2026-12-09) never move the needle. The AI
+    /// services never move the needle. The AI
     /// Ultra accounts are one pool used in order (Ultra1 → Ultra2), so the
     /// pool reads what its fullest account has left for the week.
     static func lowestWeeklyRemaining(_ items: [LAAUsageItem]) -> Double? {

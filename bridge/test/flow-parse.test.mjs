@@ -114,7 +114,7 @@ test('config: Astra and Neon advise, only eligible subscription profiles can imp
 test('config: retired/R1/R2 routes and unexplained switches are refused; a broken override keeps the defaults', () => {
   const base = JSON.parse(JSON.stringify(loadFlowConfig({ file: '/nonexistent', apiOverride: false })));
   const raw = (over) => ({ ...base, advisorProfiles: base.advisorProfiles.map((item) => ({ ...item })), ...over });
-  for (const profile of ['pi-gpt-6.3-astra-xhigh', 'pi-gpt-6.3-astra-medium', 'pi-gpt-6.3-astra-low', 'swe-high', 'sol-high', 'astra-xhigh', 'gpt-6.2-sol-api-high', 'devin-neon-high', 'terra-fast', 'luna-high', 'deepseek-flash-high', 'deepseek-flash-max', 'pi-api-neon-high', 'pi-gemini-api-neon', 'pi-claude-api-opus', 'pi-astra-xhigh', 'pi-sol-high', 'pi-terra-low', 'pi-kimi-abliterated-high', 'pi-colab-llm', 'pi-refuseless', 'pi-opencode-go', 'other-uncensored']) {
+  for (const profile of ['pi-gpt-6.3-astra-maxx', 'pi-gpt-6.3-astra-medium', 'pi-gpt-6.3-astra-low', 'swe-high', 'sol-high', 'astra-xhigh', 'gpt-6.2-sol-api-high', 'devin-neon-high', 'terra-fast', 'luna-high', 'deepseek-flash-high', 'deepseek-flash-max', 'pi-api-neon-high', 'pi-gemini-api-neon', 'pi-claude-api-opus', 'pi-astra-xhigh', 'pi-sol-high', 'pi-terra-low', 'pi-kimi-abliterated-high', 'pi-colab-llm', 'pi-refuseless', 'pi-opencode-go', 'other-uncensored']) {
     assert.throws(() => validateFlowConfig(raw({ implementation: { defaultProfile: profile, allowedProfiles: [profile] } }), { apiOverride: false }), /allowedProfiles_invalid/);
     assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile, enabled: true }] }), { apiOverride: false }), /advisorProfile_invalid/);
   }

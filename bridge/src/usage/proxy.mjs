@@ -87,7 +87,7 @@ const DEFAULT_MAX_BYTES = 512 * 1024;
 // publishes no balance, so the item is the billing-page reading the proxy passes
 // as `balance`, marked verified; the cost item stays an amount used.
 export const USAGE_PROVIDERS = Object.freeze([
-  { id: 'claude', label: 'Claude', kind: 'quota' },
+  { id: 'claude', label: 'Claude Max', kind: 'quota' },
   // ChatGPT Pro subscription via Pi / CodexBar OAuth (2026-12-12 owner restored to active Usage & Widget).
   { id: 'codex', label: 'ChatGPT Pro', kind: 'quota' },
   { id: 'codex-plus', label: 'ChatGPT Plus', kind: 'quota', optional: true },
@@ -336,8 +336,8 @@ function normalizeWindows(row) {
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
     // Also keep explicitly scoped entries from older feeds out of the ordinary quota.
-    // Claude Ultra has no 5h limit (2026-12-07 owner); omit synthetic 300-minute Session windows.
-    if (row.id === 'claude' && (entry.id === FABLE_ID || entry.scoped === true || entry.scope === 'model' || finiteNumber(entry.windowMinutes, { min: 1 }) === 300)) continue;
+    // Claude Max reports real session and weekly windows. Keep scoped limits separate.
+    if (row.id === 'claude' && (entry.id === FABLE_ID || entry.scoped === true || entry.scope === 'model')) continue;
     const remaining = finiteNumber(entry.remaining, { max: 100 });
     if (remaining === null) return null;
     const window = {

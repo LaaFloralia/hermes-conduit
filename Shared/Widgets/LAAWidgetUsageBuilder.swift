@@ -6,12 +6,7 @@ import WidgetKit
 
 enum LAAWidgetUsageBuilder {
     /// One ordered list for the app's Usage screen: every service is a card
-    /// in this order (owner, 2026-11-29: no folded 「Others」 any more), then
-    /// Storage, then the On Hold disclosure. Only AI Ultra's two accounts
-    /// (Ultra1 and Ultra2) reach the widget (owner, 2026-12-09); Claude Ultra
-    /// moved to On Hold and off the widget the same day. Codex and GPT API
-    /// left on 2026-11-28 (D-42); DeepSeek API and Liquid AI left the screen
-    /// on 2026-11-29.
+    /// in this order, followed by storage and the On Hold disclosure.
     struct Slot {
         /// `accountGroup`: the rows whose `group` is `provider`, one per
         /// account, shown together. `benefits`: the AI Ultra subscription's
@@ -42,6 +37,7 @@ enum LAAWidgetUsageBuilder {
         // ChatGPT Pro subscription (owner, 2026-12-12): restored to active Usage & Widget
         // alongside AI Ultra, reading weekly Pro quota via CodexBar OAuth.
         Slot(provider: "codex", name: chatGPTName, reading: .weeklyQuota, showsInWidget: true, isOnHold: false),
+        Slot(provider: "claude", name: claudeName, reading: .weeklyQuota, showsInWidget: true),
         Slot(provider: "codex-plus", name: "ChatGPT Plus", reading: .weeklyQuota, showsInWidget: false),
         // The subscription's extras with a meter: the API development
         // credit, Flow, Flow Music and storage (hq/harness/benefits.json through the feed),
@@ -56,15 +52,13 @@ enum LAAWidgetUsageBuilder {
         // Refuseless /v1/credits balance (owner, 2026-12-14): restored to active Usage;
         // renders an honest unconfigured state when no API key is configured.
         Slot(provider: "refuseless", name: "Refuseless", reading: .balance, showsInWidget: false, isOnHold: false),
-        // Claude Ultra (owner, 2026-12-09): On Hold and off the widget.
-        Slot(provider: "claude", name: claudeName, reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
         // Claude API moved to On Hold (owner, 2026-12-07).
         Slot(provider: "claude-api", name: "Claude API", reading: .balance, showsInWidget: false, isOnHold: true),
     ]
 
     /// The subscription meters' names (owner, 2026-11-29): no account name
     /// and no 「Gemini」 anywhere on the screen or the widget.
-    static let claudeName = "Claude Ultra"
+    static let claudeName = "Claude Max"
     static let chatGPTName = "ChatGPT Pro"
     static let aiUltraName = "AI Ultra"
     static let aiUltraOthersName = "AI Ultra (Others)"
@@ -216,14 +210,16 @@ enum LAAWidgetUsageBuilder {
     /// (`ultra3`, ...) is added after them.
     static let widgetUltraSeats = [1, 2]
 
-    /// ChatGPT Pro's weekly reading on the widget (owner, 2026-12-12).
-    static let chatGPTRows: [Row] = [
+    /// Subscription readings following the Google accounts.
+    static let subscriptionRows: [Row] = [
         Row(provider: "codex", name: chatGPTName, period: .weekly),
+        Row(provider: "claude", name: claudeName, period: .fiveHour),
+        Row(provider: "claude", name: claudeName, period: .weekly),
     ]
 
     /// The widget's rows in the owner's order (2026-12-12): AI Ultra 5h / 7d,
-    /// AI Ultra 2 5h / 7d, ChatGPT Pro 7d. Claude Ultra stays On Hold.
-    static let widgetRows: [Row] = ultraRows(seats: widgetUltraSeats) + chatGPTRows
+    /// AI Ultra 2 5h / 7d, ChatGPT Pro 7d. Claude Max 5h / 7d.
+    static let widgetRows: [Row] = ultraRows(seats: widgetUltraSeats) + subscriptionRows
 
     /// Which rows give way when the column has no room for all: the five-hour
     /// readings, all at once so both accounts keep the same rows. The weekly
@@ -253,9 +249,9 @@ enum LAAWidgetUsageBuilder {
     }
 
     /// Snapshot-aware widget rows: `widgetRows`, plus 5h / 7d for each later
-    /// seat (`ultra3`, ...) the snapshot holds, followed by ChatGPT Pro 7d.
+    /// seat (`ultra3`, ...) the snapshot holds, followed by ChatGPT and Claude.
     static func widgetRows(for snapshot: WidgetUsageSnapshot?) -> [Row] {
-        ultraRows(seats: widgetSeats(adding: additionalUltraSeats(in: snapshot))) + chatGPTRows
+        ultraRows(seats: widgetSeats(adding: additionalUltraSeats(in: snapshot))) + subscriptionRows
     }
 
     /// Snapshot-aware drop order: every drawn five-hour row, together.
@@ -284,7 +280,7 @@ enum LAAWidgetUsageBuilder {
     }
 
     private static func snapshotRows(extraUltraSeats: [Int]) -> [Row] {
-        weeklyFirst(ultraRows(seats: widgetSeats(adding: extraUltraSeats)) + chatGPTRows)
+        weeklyFirst(ultraRows(seats: widgetSeats(adding: extraUltraSeats)) + subscriptionRows)
     }
 
     /// The snapshot's meters the widget draws, in widget order. Rows saved by
