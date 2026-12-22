@@ -26,7 +26,7 @@ final class LAAMotionFixtureRenderTests: XCTestCase {
                 XCTAssertGreaterThan(diff(idle, mid), 0, "action \(kind.rawValue) \(name) mid-impulse must differ from idle")
                 XCTAssertEqual(diff(reduced, settled), 0, "action \(kind.rawValue) \(name) reduced motion must equal settled active")
             }
-            let sheet = VStack(spacing: 4) { ForEach(LAAMotionActionKind.allCases) { actionRow($0, size: size, stroke: stroke) } }
+            let sheet = VStack(spacing: 4) { ForEach(LAAMotionActionKind.allCases) { self.actionRow($0, size: size, stroke: stroke) } }
             let sheetSize = CGSize(width: 148, height: CGFloat(LAAMotionActionKind.allCases.count) * 48 + 16)
             attach(try render(canvas(sheet, size: sheetSize), size: sheetSize, scale: 1), name: "action-sheet-\(name)")
         }
@@ -43,7 +43,7 @@ final class LAAMotionFixtureRenderTests: XCTestCase {
                 XCTAssertEqual(diff(idle, idleArt), 0, "tab \(kind.rawValue) \(name) idle must equal production artwork at rest")
                 XCTAssertGreaterThan(diff(mid, settled), 0, "tab \(kind.rawValue) \(name) mid-impulse must differ from settled")
             }
-            let sheet = VStack(spacing: 4) { ForEach(LAAMotionTabKind.allCases) { tabRow($0, size: size) } }
+            let sheet = VStack(spacing: 4) { ForEach(LAAMotionTabKind.allCases) { self.tabRow($0, size: size) } }
             let sheetSize = CGSize(width: 148, height: CGFloat(LAAMotionTabKind.allCases.count) * 48 + 16)
             attach(try render(canvas(sheet, size: sheetSize), size: sheetSize, scale: 1), name: "tab-sheet-\(name)")
         }
