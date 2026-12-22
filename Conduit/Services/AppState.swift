@@ -3112,6 +3112,11 @@ final class AppState: ObservableObject {
         }
     }
     var newChatOpenedDurableSessionID: String?
+    /// The latest chat created here in each workspace that Hermes doesn't
+    /// list yet: it stores a new chat only at its first message. Without
+    /// its row, every catalog read dropped the new chat, and the next tap
+    /// on the employee opened their previous chat instead.
+    private var unlistedCreatedChats: [WidgetWorkspaceID: SessionSummary] = [:]
     var pendingComposerSendCheckScheduled = false
     /// A waiting message whose chat is ready but still settling is looked
     /// at again shortly: not all of that settling is published.
@@ -17747,7 +17752,8 @@ final class AppState: ObservableObject {
             }
             let loadedSessions = catalogLoad.sessions
             let allSessions = uniqueSessions(
-                [retainedActiveTurn].compactMap { $0 } + loadedSessions
+                [retainedActiveTurn].compactMap { $0 }
+                    + keepingUnlistedCreatedChat(in: loadedSessions, dashboardID: dashboardID, profile: profile)
             )
             guard automaticChatResumeWorkIsCurrent(
                     automaticWorkToken,
@@ -19493,6 +19499,7 @@ final class AppState: ObservableObject {
             replayBufferedDecisionPrompts(for: token)
             turnState = .reconnecting
             reconciliationSessionWasNotFound = resumeRPCFailedSessionNotFound
+            if resumeRPCFailedSessionNotFound { forgetUnlistedCreatedChat(sessionId) }
             switch error {
             case is LegacyTranscriptOversizedError, DashboardTicketBridgeError.oversizedResponse:
                 // Oversized history responses carry their own user-facing
@@ -19835,6 +19842,10 @@ final class AppState: ObservableObject {
                 isArchived: false,
                 lineageRootId: nil
             )
+            // Only a stored id can be resumed once its runtime is gone.
+            if let dashboardID = activeDashboardID, created.storedSessionId?.isEmpty == false {
+                unlistedCreatedChats[WidgetWorkspaceID(dashboardID: dashboardID, profile: profile)] = summary
+            }
             sessions = [summary] + sessions.map { existing in
                 var updated = existing
                 updated.isActive = false
@@ -23643,7 +23654,8 @@ final class AppState: ObservableObject {
             // older than the one shown.
             guard claimSessionListListing(readTicket) else { return true }
             let allSessions = uniqueSessions(
-                [retainedActiveTurn].compactMap { $0 } + loadedSessions
+                [retainedActiveTurn].compactMap { $0 }
+                    + keepingUnlistedCreatedChat(in: loadedSessions, dashboardID: dashboardID, profile: profile)
             )
             let listedSessions = allSessions.filter { $0.source != .cron }
             let listedCron = allSessions.filter { $0.source == .cron }
@@ -24713,6 +24725,7 @@ final class AppState: ObservableObject {
     func removeSessionFromLiveCatalog(_ session: SessionSummary) {
         sessions.removeAll { sessionMatches($0, session) }
         cronSessions.removeAll { sessionMatches($0, session) }
+        unlistedCreatedChats = unlistedCreatedChats.filter { !sessionMatches($0.value, session) }
         // A row deleted or archived while the saved list still shows goes
         // from it too, not only once the live list lands without it.
         if var saved = savedChatList {
@@ -34436,6 +34449,32 @@ final class AppState: ObservableObject {
             sessionBelongsToProfile(session, profile: activeProfile)
                 && (session.id == activeSessionId || session.alternateIds.contains(activeSessionId))
         }
+    }
+
+    /// A catalog read, with the chat created here that Hermes doesn't list
+    /// yet in front. Once a read lists it, Hermes' own row speaks for it.
+    private func keepingUnlistedCreatedChat(
+        in loaded: [SessionSummary],
+        dashboardID: UUID?,
+        profile: String
+    ) -> [SessionSummary] {
+        guard let dashboardID else { return loaded }
+        let workspace = WidgetWorkspaceID(dashboardID: dashboardID, profile: profile)
+        guard var created = unlistedCreatedChats[workspace] else { return loaded }
+        guard !loaded.contains(where: { sessionMatches($0, created) || $0.storedSessionId == created.id }) else {
+            unlistedCreatedChats[workspace] = nil
+            return loaded
+        }
+        created.isActive = sessionMatchesActiveSession(created)
+        return [created] + loaded
+    }
+
+    /// Hermes no longer has the chat created here: nothing would ever list
+    /// it, so its row must not stay to be opened again.
+    private func forgetUnlistedCreatedChat(_ sessionID: String) {
+        guard let gone = unlistedCreatedChats.first(where: { $0.value.id == sessionID }) else { return }
+        unlistedCreatedChats[gone.key] = nil
+        sessions.removeAll { $0.id == sessionID }
     }
 
     private func uniqueSessions(_ values: [SessionSummary]) -> [SessionSummary] {
