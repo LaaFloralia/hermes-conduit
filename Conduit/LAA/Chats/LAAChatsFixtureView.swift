@@ -81,7 +81,48 @@ struct LAAChatsFixtureView: View {
                                 unreadByProfile: ["laa-monet": 1, "laa-cto": 3], groups: groups)
     }
 
+    private static let replyCardText = """
+        結果をまとめました。
+
+        - **確認**: 表の内容を確認しました
+        - **次**: 追加の作業はありません
+
+        | 項目 | 値 |
+        | --- | --- |
+        | 状態 | 正常 |
+
+        末尾の確認行 TAILMARKER-7F3A
+        """
+    private var replyCardFixture: some View {
+        let model: LAAChatDigestCardModel? = switch LAAChatDigest.presentation(text: Self.replyCardText, role: .assistant) {
+        case .card(let model): model
+        case .proseWithEmbeddedCard(_, let model): model
+        case .plain: nil
+        }
+        return Group {
+            if let model {
+                ScrollView {
+                    LAAChatDigestCard(messageID: "fixture-reply-card", model: model)
+                        .padding()
+                }
+            } else {
+                Text(verbatim: "fixture reply card unavailable")
+                    .accessibilityIdentifier("laa.chats.fixture.replyCard.missing")
+            }
+        }
+    }
+
     var body: some View {
+        Group {
+            if ProcessInfo.processInfo.arguments.contains("-LAA_UI_TEST_REPLY_CARD") {
+                replyCardFixture
+            } else {
+                chatsContent
+            }
+        }
+    }
+
+    private var chatsContent: some View {
         LAAChatsContent(snapshot: snapshot, settingsAvailable: true,
                         usageState: usageState, openUsage: { _ in open("usage") },
                         openUnifiedSearch: { open("search") },
