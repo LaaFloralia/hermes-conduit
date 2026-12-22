@@ -144,6 +144,34 @@ final class WidgetLaunchUITests: XCTestCase {
         XCTAssertFalse(app.otherElements["widgetUITestVoicePath"].exists)
     }
 
+    /// A new chat Hermes doesn't list yet stays the employee's chat: back on
+    /// the list, a tap on the employee opens it, not their previous one.
+    func testNewChatIsReopenedFromTheListBeforeHermesListsIt() throws {
+        for profile in ["laa-monet-uncensored", "laa-monet"] {
+            let app = launchApp(warmURL: employeeURL(action: "newChat", profile: profile),
+                                extra: ["-CONDUIT_UI_TEST_UNLISTED_CREATE"])
+            let deliver = app.buttons[Identity.deliverWidgetURL]
+            XCTAssertTrue(deliver.waitForExistence(timeout: 15), "\(profile): \(tree(app))")
+            deliver.tap()
+            let fresh = app.otherElements[Identity.freshConversationOutcome]
+            XCTAssertTrue(fresh.waitForExistence(timeout: 15), "\(profile): \(tree(app))")
+            XCTAssertEqual(app.otherElements[Identity.workspaceOutcome].value as? String, profile)
+            let created = fresh.value as? String
+
+            let employee = app.buttons["laa.chats.person.\(profile)"]
+            app.returnToV2Tabs(revealing: employee)
+            XCTAssertTrue(employee.waitForExistence(timeout: 15), "\(profile): \(tree(app))")
+            employee.tap()
+
+            XCTAssertTrue(app.descendants(matching: .any)["composer.field"].firstMatch.waitForExistence(timeout: 20),
+                          "\(profile): \(tree(app))")
+            XCTAssertTrue(fresh.waitForExistence(timeout: 10), "\(profile): \(tree(app))")
+            XCTAssertEqual(fresh.value as? String, created, profile)
+            XCTAssertFalse(app.otherElements[Identity.conversationOutcome].exists, "\(profile): the previous chat opened")
+            app.terminate()
+        }
+    }
+
     private func employeeURL(action: String, profile: String) -> URL {
         var components = URLComponents()
         components.scheme = "conduit"
@@ -313,7 +341,8 @@ final class WidgetLaunchUITests: XCTestCase {
 
     private func launchApp(coldURL: URL? = nil, warmURL: URL? = nil, holdReadiness: Bool = false,
                            sourceProfile: String? = nil,
-                           persistentDraftID: UUID? = nil, unknownDelivery: Bool = false) -> XCUIApplication {
+                           persistentDraftID: UUID? = nil, unknownDelivery: Bool = false,
+                           extra: [String] = []) -> XCUIApplication {
         precondition(coldURL == nil || warmURL == nil, "Choose cold or warm fixture delivery")
         let app = XCUIApplication()
         app.launchEnvironment["CONDUIT_UITEST"] = "1"
@@ -336,6 +365,7 @@ final class WidgetLaunchUITests: XCTestCase {
             app.launchArguments += [Identity.persistentDraft, persistentDraftID.uuidString]
         }
         if unknownDelivery { app.launchArguments.append("-CONDUIT_UI_TEST_UNKNOWN_DELIVERY") }
+        app.launchArguments += extra
         app.launchInLab()
         return app
     }
