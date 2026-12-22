@@ -70,9 +70,13 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
     const hard = size === 'L' || /難所|難しい|複雑|全面刷新|\bcomplex\b/iu.test(topic);
     const interim = googleExhausted({ enabled: true, activation: 'google_exhausted' });
     const profile = visual || interim
-      ? (important3D(topic) ? 'opus-max' : critical ? 'opus-xhigh' : hard ? 'opus-high' : 'opus-medium')
+      ? (important3D(topic) || critical ? 'opus-xhigh' : hard ? 'opus-high' : 'opus-medium')
       : (critical || hard ? 'neon-xhigh' : 'neon-high');
     if (allowedProfiles.includes(profile)) return profile === from ? keep : { profile, rule: visual || interim ? 'claude_work' : 'neon_parent', from };
+  }
+  // Flow packages can contain saved or agent-proposed seats from before the manual-only cap.
+  if (claudeMaxActive && ['opus-max', 'opus-56-max'].includes(from) && allowedProfiles?.includes('opus-xhigh')) {
+    return { profile: 'opus-xhigh', rule: 'opus_max_manual_only', from };
   }
   if (apiOverride || pkg.profileFallback) return keep;
   if (from === 'pi-gpt-6.3-astra-max' || from === 'pi-gpt-6.3-astra-high') {

@@ -180,10 +180,10 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
   if (maxWork && domain !== 'routine' && (visual || (!isChild && exhausted && !gateRole))) {
     const hold = visual ? 'studio_route_unavailable' : 'claude_route_unavailable';
     if (!resolved.claudeMax || !maxWork?.enabled) return { hold };
-    const effort = visual && threeD && important ? 'max' : critical ? 'xhigh' : hard ? 'high' : 'medium';
-    const special = visual && ['max', 'xhigh'].includes(effort);
+    const effort = (visual && threeD && important) || critical ? 'xhigh' : hard ? 'high' : 'medium';
+    const special = visual && effort === 'xhigh';
     const profile = special ? `opus-56-${effort}` : `opus-${effort}`;
-    const preset = special ? (effort === 'max' ? maxWork.designMax : maxWork.design)
+    const preset = special ? maxWork.design
       : critical ? maxWork.critical : hard ? maxWork.hard : maxWork.normal;
     const spec = resolved.registry.orchestratorPresets?.find(p => p.id === preset);
     const worker = pickDs(effort === 'medium' ? 'medium' : 'high');
@@ -342,12 +342,13 @@ export function isStandingProfile(id, opts = {}) {
   if (typeof id !== 'string') return false;
   const { claudeMax, registry } = resolveRegistryAndSwitch(opts);
   if ([ASTRA, ASTRA_XHIGH].includes(id)) return hasAstra(registry, id);
-  if (claudeMax && registry?.dispatch?.claudeWork?.enabled && /^opus-56-(xhigh|max)$/.test(id)) {
+  if (id === 'opus-max' || id === 'opus-56-max') return false;
+  if (claudeMax && registry?.dispatch?.claudeWork?.enabled && id === 'opus-56-xhigh') {
     const seat = registry.profiles?.[id];
     return seat?.harness === 'claude' && seat.model === 'claude-opus-5-6'
       && seat.pool === 'claude-ultra' && !seat.manual && id === `opus-56-${seat.effort}`;
   }
-  if (claudeMax && registry?.dispatch?.claudeWork?.enabled && /^opus-(medium|high|55-high|xhigh|max)$/.test(id)) return true;
+  if (claudeMax && registry?.dispatch?.claudeWork?.enabled && /^opus-(medium|high|55-high|xhigh)$/.test(id)) return true;
   if ((claudeMax ? STANDING_ALL_RE : STANDING_CLAUDE_OFF_RE).test(id)) return true;
   return isPiGooglePrimary(registry) && STANDING_PI_GOOGLE_RE.test(id);
 }

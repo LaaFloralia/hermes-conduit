@@ -218,7 +218,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-xhigh');
   assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-xhigh' }), null);
   assert.deepEqual(cfg.problems, []);
-  assert.deepEqual(cfg.implementation.allowedProfiles, [parent, 'opus-high', 'opus-xhigh', 'opus-max', 'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-xhigh']);
+  assert.deepEqual(cfg.implementation.allowedProfiles, [parent, 'opus-high', 'opus-xhigh', 'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-xhigh']);
   assert.equal(cfg.implementation.defaultProfile, parent);
   assert.equal(cfg.verifier.route, direct);
   for (const profile of ['neon-high', direct, parent]) {
@@ -298,7 +298,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   const adv = advisorTask({ flow, config: cfg });
   const ruleLine = adv.prompt.split('\n').find((line) => line.startsWith('- "profile" is one of:'));
   assert.ok(ruleLine.includes(cfg.implementation.allowedProfiles.join(', ')));
-  assert.match(ruleLine, /Opus 5.6.*Medium normally.*Max only for important 3D/);
+  assert.match(ruleLine, /Opus 5.6.*Medium normally.*XHigh.*important 3D.*Max is manual only/);
   assert.doesNotMatch(ruleLine, /default to Neon/i);
   assert.ok(!ruleLine.includes('mythos-high'));
 
@@ -320,7 +320,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude' }).profile, domain === 'design' ? profile : result.worker);
   }
   assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable}).profile, 'opus-high');
-  assert.equal(planRoute({domain: 'design', threeD: true, important3D: true, tier: 'M'}, {registry: liveTable}).profile, 'opus-56-max');
+  assert.equal(planRoute({domain: 'design', threeD: true, important3D: true, tier: 'M'}, {registry: liveTable}).profile, 'opus-56-xhigh');
   if (iris) {
     for (const effort of ['xhigh','max']) {
       const id = 'opus-56-' + effort;
@@ -329,7 +329,9 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
       }
       const missing = structuredClone(liveTable);
       delete missing.profiles[id];
-      assert.deepEqual(planRoute({domain:'design', threeD:effort === 'max', important3D:effort === 'max', tier:'Critical'}, {registry:missing}), {hold:'studio_route_unavailable'});
+      const planned = planRoute({domain:'design', threeD:true, important3D:true, tier:'Critical'}, {registry:missing});
+      if (effort === 'max') assert.equal(planned.profile, 'opus-56-xhigh');
+      else assert.deepEqual(planned, {hold:'studio_route_unavailable'});
     }
   }
   const small = planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable});

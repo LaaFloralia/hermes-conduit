@@ -485,6 +485,9 @@ export function createSessionService({
       throw badRequest('model_choice_invalid', 'DeepInfra/Fireworks DS1214 requires an explicit owner manual pick, a High advisor, or an attached public worker');
     }
 
+    if (offered.model === 'claude-opus-5-6' && offered.effort === 'max' && !isOwnerManualPick) {
+      throw badRequest('model_choice_invalid', 'Opus Max requires an explicit manual owner selection');
+    }
     let effectiveProfile = automatic ? offered.id : profile;
     let quotaSubstitution = admission?.substitution ?? null;
     // Difficulty seat-gate for agent-initiated, non-flow, unpinned launches (parents AND children) that ask for

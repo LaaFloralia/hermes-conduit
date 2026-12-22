@@ -102,7 +102,7 @@ const designExample = (profiles, roles) => JSON.stringify({
 
 function buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }) {
   if (claudeMaxActive && ['neon-high', 'opus-medium', 'opus-high'].includes(defaultProfile) && profiles.includes('opus-xhigh'))
-    return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Use Neon for orchestration when available. Use Opus 5.6 for all design including 3D and during Google exhaustion. Medium normally, High for hard work, XHigh for Gazania-level work, Max only for important 3D. DS1214 works on eligible subtasks only.`;
+    return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Use Neon for orchestration when available. Use Opus 5.6 for all design including 3D and during Google exhaustion. Medium normally, High for hard work, XHigh for Gazania-level work and important 3D. Max is manual only. DS1214 works on eligible subtasks only.`;
   if (profiles.length === 1 && defaultProfile === 'pi-gpt-6.3-astra-high' && profiles[0] === defaultProfile)
     return `- "profile" is one of: ${defaultProfile}. Default ${defaultProfile}. Use an Astra High parent. DS1214 is for attached public workers only. Require evidence of the actual outcome, not just file presence.`;
   const simpleSeat = profiles.includes('hydrogen-high') ? 'hydrogen-high' : (profiles.includes('hydrogen-medium') ? 'hydrogen-medium' : defaultProfile);

@@ -20,7 +20,7 @@ for (const state of ['healthy', 'exhausted']) {
     for (const [prompt, expected] of [
       ['通常の実装', normal], ['カレンダーのUIデザイン', 'opus-medium'],
       ['3D制作', 'opus-medium'], ['重要ではない3D制作', 'opus-medium'],
-      ['難しい3D制作', 'opus-high'], ['重要な3D制作', 'opus-max'],
+      ['難しい3D制作', 'opus-high'], ['重要な3D制作', 'opus-xhigh'], ['最重要3D制作 Max', 'opus-xhigh'],
       ['GazaniaのUIデザイン', 'opus-xhigh'], ['Gazania', state === 'healthy' ? 'neon-xhigh' : 'opus-xhigh'],
     ]) {
       const grade = gradeSession({ prompt });
