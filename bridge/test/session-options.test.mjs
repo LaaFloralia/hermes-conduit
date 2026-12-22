@@ -960,8 +960,8 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(data.models.every((m) => m.billing === undefined), true, 'Session models carry no billing subtitle');
   assert.equal(data.chat.models.every((m) => m.billing === undefined), true, 'Chat models carry no billing subtitle');
   const { orchestratorPresets } = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
-  assert.equal(data.models.length, 19 + orchestratorPresets.length);
-  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 19);
+  assert.equal(data.models.length, 17 + orchestratorPresets.length);
+  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 17);
   const presetModels = data.models.filter((m) => String(m.model).startsWith('preset:'));
   assert.deepEqual(presetModels.map(m => m.model).sort(), orchestratorPresets.map(p => p.id.replace(/^preset-/, 'preset:')).sort());
   assert.equal(new Set(presetModels.map((m) => m.label)).size, presetModels.length, 'all preset labels must be unique');
@@ -974,7 +974,7 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
       `preset label must not match legacy displayModel rewrite prefixes: ${label}`,
     );
   }
-  assert.equal(data.chat.models.length, 18);
+  assert.equal(data.chat.models.length, 16);
   assert.equal(data.chat.models.some((m) => m.chatModel === 'gemini-pro-orchestrator-neon'), false);
   assert.equal(data.models.some((m) => m.provider === 'pi-openai-api'), false, 'paid OpenAI API must be absent');
   const geminiApiRows = data.models.filter((m) => m.provider === 'pi-gemini-api');

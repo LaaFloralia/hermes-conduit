@@ -549,9 +549,7 @@ export function createSessionService({
         profile = effectiveProfile;
       }
     }
-    const isOwnerManualAgyOpus = owner && body.profile != null && !parent && !flow
-      && offered.provider === 'antigravity' && offered.model === 'claude-opus-5-5' && offered.manual === true;
-    if (!automatic && !isColabLlm && !isRefuseless && !isOwnerManualAgyOpus) {
+    if (!automatic && !isColabLlm && !isRefuseless) {
       // Bridge pre-flight on pi-opencode-go must use preview=true so it does not consume the 3s
       // pacing timestamp before laa-work commits authoritative admission on the same create call.
       const verdict = await check(profile, { preview: offered.provider === 'pi-opencode-go' });
@@ -1814,8 +1812,6 @@ export function createSessionService({
       let target = requestedTarget;
       const currentProvider = existing.observed?.provider ?? existing.requested?.provider;
       const isColabTarget = target.provider === 'pi-colab-llm';
-      const isOwnerManualAgyOpus = owner && !existing.parentId
-        && target.provider === 'antigravity' && target.model === 'claude-opus-5-5' && target.manual === true;
       if (target.provider !== currentProvider) {
         if (Object.keys(body).some((key) => !['provider', 'model', 'effort'].includes(key))) {
           throw badRequest('payload_invalid', 'a provider change must be saved separately');
@@ -1823,7 +1819,7 @@ export function createSessionService({
         if (decisions?.hasOpen(existing)) throw conflict('pending_decision_requires_reply', 'answer the pending decision before switching provider');
         const releaseSwitchLock = switcher.acquire(id);
         try {
-          if (typeof quotaGate === 'function' && !isColabTarget && !isRefuselessTarget && !isOwnerManualAgyOpus) {
+          if (typeof quotaGate === 'function' && !isColabTarget && !isRefuselessTarget) {
             const parent = existing.parentId ? sessionStore.get(existing.parentId) : null;
             const parentProvider = parent?.observed?.provider ?? parent?.requested?.provider ?? null;
             const parentAgentId = parent?.delegate?.sessionId ?? null;

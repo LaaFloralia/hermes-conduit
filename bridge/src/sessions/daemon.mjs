@@ -604,6 +604,8 @@ function fallbackPermissionLevel(a) {
   // stored creation mode, so a switch cannot widen what a session may do unasked.
   const isPiHarness = typeof harness === 'string' && (harness === 'pi' || harness.startsWith('pi-'));
   if ((['claude', 'claude-api', 'codex'].includes(harness) || isPiHarness) && mode == null) return null;
+  if (harness === 'claude' && mode === 'full-access') return 2;
+  if (harness === 'claude' && mode === 'read-only') return 0;
   if (['claude', 'claude-api'].includes(harness)) return mode === 'plan' ? 0 : mode === 'bypassPermissions' ? 2 : 1;
   if (harness === 'codex') return mode === 'read-only' ? 0 : mode === 'full-access' ? 2 : 1;
   if (isPiHarness) return mode === 'read-only' ? 0 : 2;

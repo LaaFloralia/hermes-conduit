@@ -131,18 +131,8 @@ function makeRegistry({ claudeMax = true, keepPickerClaudeRows = false, includeA
 function assertIndependentPickerRoutes(opts) {
   assert.ok(!opts.profiles.some(p => p.provider === 'devin' || p.provider === 'pi-local' || p.provider === 'local'));
   assert.ok(!opts.harnesses.some(h => h.id === 'devin' || h.id === 'pi-local' || h.id === 'local'));
-  const manual = opts.profiles.filter(p => p.id.startsWith('agy-opus-'));
-  assert.deepEqual(manual.map(p => p.id).sort(), [
-    'agy-opus-high', 'agy-opus-medium',
-  ]);
-  for (const p of manual) {
-    assert.equal(p.manual, true);
-    assert.equal(p.provider, 'antigravity');
-    assert.notEqual(p.id, opts.defaultProfile);
-  }
-  assert.ok(!opts.chat.models.some(m => m.provider === 'devin' || m.provider === 'pi-local'));
-  const chatAgyOpus = opts.chat.models.find(m => m.provider === 'antigravity' && m.chatModel === 'claude-opus-5-5');
-  assert.ok(chatAgyOpus && chatAgyOpus.chatProvider === 'laa-agy', 'Antigravity Claude Opus 5.5 is exposed in Chat for Session/Chat parity');
+  assert.ok(!opts.profiles.some(p => p.model === 'claude-opus-5-5' || p.id.startsWith('agy-opus-')));
+  assert.ok(!opts.chat.models.some(m => m.model === 'claude-opus-5-5' || m.provider === 'devin' || m.provider === 'pi-local'));
   assert.deepEqual(opts.profiles.filter(p => p.id.startsWith('carbon-')).map(p => p.id), ['carbon-high']);
   const chatCarbon = opts.chat.models.find(m => m.provider === 'antigravity' && m.model === 'gemini-4-carbon');
   assert.ok(chatCarbon);
@@ -154,9 +144,10 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   assert.equal(claudeMaxEnabled(liveTable), true);
   const opts = sessionOptionsFrom(liveTable);
   // req_521cef655654: DeepSeek/DS1214 is subagent-only and never the default Session parent.
-  assert.equal(opts.defaultProfile, 'opus-55-high');
+  assert.equal(opts.defaultProfile, 'opus-high');
   assertIndependentPickerRoutes(opts);
-  assert.deepEqual(opts.chat.models.filter(m => m.provider === 'claude').map(m => m.model), ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5']);
+  assert.deepEqual(opts.chat.models.filter(m => m.provider === 'claude').map(m => m.model), ['claude-opus-5-6', 'claude-sonnet-5-6']);
+  assert.ok(opts.chat.models.filter(m => m.provider === 'claude').every(m => m.chatProvider === 'laa-pi'));
   assert.ok(!opts.harnesses.some((h) => h.id === 'devin'));
   assert.ok(opts.harnesses.some((h) => h.id === 'claude'));
   assert.ok(!opts.profiles.some((p) => p.provider === 'pi-claude-api'));
@@ -185,7 +176,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   // HQ can publish the Iris presets independently of the Bridge rollout.
   const iris = liveTable.orchestratorPresets.some(p => p.id === 'preset-opus56-xhigh');
   const expected = [
-    'preset-opus55-high', 'preset-opus55-xhigh', 'preset-opus55-max',
+    'preset-opus-work-xhigh', 'preset-opus-work-max',
     'preset-opus-ds1214-medium', 'preset-opus-ds1214-high',
     'preset-helium-ds1214', 'preset-helium-astra', 'preset-neon-ds1214',
     'preset-neon-astra-helium', 'preset-astra-ds1214',
@@ -200,7 +191,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
   const direct = 'pi-deepinfra-deepseek-flash-high';
-  const parent = 'opus-55-high';
+  const parent = 'opus-high';
   // Automatic implementation packages are parents, not attached workers.
   assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-xhigh');
   assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-xhigh' }), null);
@@ -285,7 +276,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   const adv = advisorTask({ flow, config: cfg });
   const ruleLine = adv.prompt.split('\n').find((line) => line.startsWith('- "profile" is one of:'));
   assert.ok(ruleLine.includes(cfg.implementation.allowedProfiles.join(', ')));
-  assert.match(ruleLine, /Opus 5.5 High/);
+  assert.match(ruleLine, /Opus 5.6 High/);
   assert.doesNotMatch(ruleLine, /default to Neon/i);
   assert.ok(!ruleLine.includes('mythos-high'));
 
@@ -299,7 +290,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  for (const [domain, tier, profile] of [['architecture','S','opus-55-high'],['implementation','M','opus-55-high'],['security','Hard','opus-xhigh'],['design','L',iris ? 'opus-56-xhigh' : 'opus-max'],['trading','L','opus-xhigh']]) {
+  for (const [domain, tier, profile] of [['architecture','S','opus-high'],['implementation','M','opus-high'],['security','Hard','opus-xhigh'],['design','L',iris ? 'opus-56-xhigh' : 'opus-max'],['trading','L','opus-xhigh']]) {
     const result = planRoute({ domain, tier }, { registry: liveTable });
     assert.equal(result.profile, profile);
     assert.equal(result.worker, 'pi-fireworks-deepseek-flash-ultrafast-high');

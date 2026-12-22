@@ -53,14 +53,14 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   // Owner 2026-12-21: Paid OpenAI API (gpt-6.3-astra-api-high) removed (-1); Muse Glimmer 1.5 30B
   // Standard (+1 regular) & CHiPS-Abliterated (+1 uncensored) added to Session & Chat pickers
   const presetCount = table.orchestratorPresets.length;
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 19 + presetCount);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 19 + presetCount);
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 17 + presetCount);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 17 + presetCount);
   assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => id.includes(':preset:')).length, presetCount);
-  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 19);
-  assert.equal(rec.entrances.chatRegular.eligibleCount, 15);
+  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 17);
+  assert.equal(rec.entrances.chatRegular.eligibleCount, 13);
   assert.equal(rec.entrances.chatUncensored.eligibleCount, 3);
-  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 15);
-  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 15);
+  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 13);
+  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 13);
   for (const entrance of ['chatRegular', 'chatUncensored', 'staffBulkChat', 'staffBulkVoice']) {
     assert.ok(!rec.entrances[entrance].eligibleIds.some((id) => /opencode-go/i.test(id)), `${entrance} must not offer On Hold`);
   }

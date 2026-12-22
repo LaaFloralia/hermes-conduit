@@ -194,7 +194,7 @@ export function planRoute({ tier, domain, threeD = false, studio = false }, { is
       const preset = domain === 'trading' ? maxWork.critical : studio || domain === 'design' ? maxWork.design
         : hardTask || domain === 'security' ? maxWork.critical : small ? maxWork.normal : maxWork.work;
       const spec = resolved.registry.orchestratorPresets?.find(p => p.id === preset);
-      const expected = preset === maxWork.normal ? 'opus-medium' : preset === maxWork.design ? 'opus-max' : preset === maxWork.critical ? 'opus-xhigh' : 'opus-55-high';
+      const expected = preset === maxWork.normal ? 'opus-medium' : preset === maxWork.design ? 'opus-max' : preset === maxWork.critical ? 'opus-xhigh' : 'opus-high';
       if (!spec || spec.parentProfile !== expected || spec.harnessId !== 'claude'
         || !spec.workers?.[0] || spec.workers[0] !== pickDs(small ? 'medium' : 'high')) return { hold: 'claude_route_unavailable' };
       return { profile: spec.parentProfile, fallback: null, worker: spec.workers[0], advisor: spec.adviser, preset };

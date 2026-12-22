@@ -63,12 +63,12 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
   const claudeMaxActive = typeof claudeMax === 'boolean'
     ? claudeMax
     : claudeMaxEnabledFromFile(modelsFile ? { file: modelsFile } : undefined);
-  if (claudeMaxActive && !apiOverride && allowedProfiles?.includes('opus-55-high')) {
+  if (claudeMaxActive && !apiOverride && allowedProfiles?.includes('opus-high') && allowedProfiles.includes('opus-xhigh')) {
     const topic = text(pkg.title, pkg.purpose, request.title, request.details);
     const profile = /3d|３Ｄ|Blender|RealityKit|立体造形/iu.test(topic) ? 'pi-gpt-6.3-astra-xhigh'
       : /Gazania|Triteleia|トレード|自動売買|trading/iu.test(topic) ? 'opus-xhigh'
       : /UI|UX|デザイン|design/iu.test(topic) || isStudioProduction(topic) ? 'opus-max'
-      : size === 'XL' || ownerAskedXhigh(request) || from === 'opus-xhigh' ? 'opus-xhigh' : 'opus-55-high';
+      : size === 'XL' || ownerAskedXhigh(request) || from === 'opus-xhigh' ? 'opus-xhigh' : 'opus-high';
     if (allowedProfiles.includes(profile)) return profile === from ? keep : { profile, rule: 'claude_work', from };
   }
   if (apiOverride || pkg.profileFallback) return keep;
