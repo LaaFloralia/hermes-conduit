@@ -45,8 +45,25 @@ enum LAAWorkDesktopList {
             revealID: String? = nil
         ) -> SessionIndex {
             let searching = !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            let filtered = sessions.filter {
-                LAAWorkRef.matches(search, ref: $0.ref, text: [$0.name, $0.observed?.model ?? $0.requested?.model ?? ""])
+            let filtered: [LAAWorkSession]
+            if searching {
+                let allByID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                var keepIDs = Set(sessions.filter {
+                    LAAWorkRef.matches(search, ref: $0.ref, text: [$0.name, $0.observed?.model ?? $0.requested?.model ?? ""])
+                }.map(\.id))
+                // Keep the ancestor chain of any matched archived child so archived
+                // subagents never float as top-level rows in search results.
+                for session in sessions where session.isArchived && keepIDs.contains(session.id) {
+                    var parent = session.parentId
+                    var seen = Set([session.id])
+                    while let id = parent, seen.insert(id).inserted, let row = allByID[id] {
+                        keepIDs.insert(id)
+                        parent = row.parentId
+                    }
+                }
+                filtered = sessions.filter { keepIDs.contains($0.id) }
+            } else {
+                filtered = sessions
             }
             let groups = LAAWorkSessionOrder.sections(filtered)
             var rows = groups.active + groups.pinned + groups.recent
@@ -63,7 +80,7 @@ enum LAAWorkDesktopList {
                 while let parent = current.parentId, seen.insert(parent).inserted, let found = byID[parent] {
                     current = found
                 }
-                if let rawID = current.projectId ?? row.projectId, projectsByID[rawID] != nil {
+                if let rawID = current.projectId, projectsByID[rawID] != nil {
                     groupProjectIDBySessionID[row.id] = rawID
                 }
             }
@@ -663,7 +680,7 @@ struct LAAWorkDesktopSessionsView: View {
                     device: bridge.deviceID,
                     target: LAAWorkDesktopList.sessionsCacheTarget(archived: targetArchived)
                 )
-                sessions = cached ?? []
+                sessions = cached.map { LAAWorkSessionOrder.retainForList($0, archived: targetArchived) } ?? []
                 LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: targetArchived)
                 hasLoaded = cached != nil
                 loadedArchived = targetArchived
@@ -767,7 +784,7 @@ struct LAAWorkDesktopSessionsView: View {
             select(session.id)
         } label: {
             LAAWorkSessionRow(session: session, projectName: projectName, options: options,
-                              childNeedsDecision: !open && children.contains(where: \.needsDecision),
+                              childNeedsDecision: !open && children.contains(where: { !$0.isArchived && $0.needsDecision }),
                               lastMessage: sessionCache.lastMessage(device: bridge.deviceID, sessionID: session.id)?.snippet,
                               pane: paneBadge(session.id))
                 .padding(.leading, CGFloat(depth) * 16)
@@ -929,7 +946,7 @@ struct LAAWorkDesktopSessionsView: View {
                             URLQueryItem(name: "limit", value: String(LAAWorkRecentArchive.archivedViewLimit))],
                     ifNoneMatch: sessionTag)
                 : LAAWorkPaging.pagesConditionalWithMeta(
-                    bridge, "/v1/sessions", query: [], ifNoneMatch: sessionTag)
+                    bridge, "/v1/sessions", query: LAAWorkSessionsSection.activeListQuery, ifNoneMatch: sessionTag)
             async let projectPage: LAAConditionalPageResult<LAAWorkProject> = LAAWorkPaging.pagesConditional(
                 bridge, "/v1/projects", ifNoneMatch: projectTag)
             let (read, loadedProjectsResult) = try await (page, projectPage)
@@ -949,7 +966,7 @@ struct LAAWorkDesktopSessionsView: View {
                 if loadedArchived != archived { loadedArchived = archived }
             case .updated(let loaded, let down, let tag, let total, let archivedTotal, _):
                 if engineDown != down { engineDown = down }
-                let nextSessions = loaded.filter { $0.isArchived == archived }
+                let nextSessions = LAAWorkSessionOrder.retainForList(loaded, archived: archived)
                 if nextSessions != sessions { sessions = nextSessions }
                 if let reportedArchived = archived ? (total ?? archivedTotal) : archivedTotal {
                     if archivedTotalCount != reportedArchived { archivedTotalCount = reportedArchived }
@@ -982,14 +999,17 @@ struct LAAWorkDesktopSessionsView: View {
             if let first = LAAWorkDesktopList.autoSelectSessionID(
                 allPanesEmpty: panes.panes.allSatisfy({ $0.sessionID == nil }),
                 userCleared: userClearedSelection,
-                firstSessionID: sessions.first?.id
+                firstSessionID: archived ? sessions.first?.id : (sessions.first(where: { !$0.isArchived })?.id ?? sessions.first?.id)
             ) {
                 panes.open(first)
             }
             #else
+            let orderedSelectionIDs = archived
+                ? sessions.map(\.id)
+                : (sessions.filter { !$0.isArchived }.map(\.id) + sessions.filter(\.isArchived).map(\.id))
             let nextSelection = LAAWorkDesktopList.reconciledSelection(
                 current: selectedID,
-                availableIDs: sessions.map(\.id),
+                availableIDs: orderedSelectionIDs,
                 userCleared: userClearedSelection
             )
             if selectedID != nextSelection { selectedID = nextSelection }
@@ -1022,15 +1042,14 @@ struct LAAWorkDesktopSessionsView: View {
         do {
             let result: LAAConditionalSessionPageResult<LAAWorkSession> = try await LAAWorkPaging.singlePageConditional(
                 bridge, "/v1/sessions",
-                query: [URLQueryItem(name: "archived", value: "only"),
-                        URLQueryItem(name: "limit", value: String(LAAWorkRecentArchive.recentLimit))],
+                query: LAAWorkRecentArchive.recentQuery,
                 ifNoneMatch: tag
             )
             guard !Task.isCancelled else { return }
             switch result {
             case .unchanged(let newTag):
                 if let newTag { LAAWorkSessionCache.saveETag(newTag, store: drafts, device: bridge.deviceID, target: target) }
-            case .updated(let loaded, _, let newTag, let total, let archivedTotal, _):
+            case .updated(let loaded, _, let newTag, _, _, _):
                 let bounded = LAAWorkRecentArchive.bounded(loaded)
                 if bounded != recentArchived { recentArchived = bounded }
                 #if targetEnvironment(macCatalyst)
@@ -1038,10 +1057,6 @@ struct LAAWorkDesktopSessionsView: View {
                 #endif
                 LAAWorkSessionCache.save(bounded, store: drafts, device: bridge.deviceID, target: target)
                 LAAWorkSessionCache.saveETag(newTag, store: drafts, device: bridge.deviceID, target: target)
-                if let count = total ?? archivedTotal {
-                    if archivedTotalCount != count { archivedTotalCount = count }
-                    LAAWorkSessionCache.save(count, store: drafts, device: bridge.deviceID, target: LAAWorkRecentArchive.countCacheTarget)
-                }
             }
         } catch {
             // Keep cached recent archived rows intact on transient errors.
@@ -1066,8 +1081,8 @@ struct LAAWorkDesktopSessionsView: View {
         do {
             let updated: LAAWorkSession = try await LAAWorkHTTP.write(bridge, path: "/v1/sessions/\(session.id)", body: body,
                                                                      key: LAABridgeIdempotencyKey(), method: "PATCH")
-            if updated.isArchived != showArchived { sessions.removeAll { $0.id == updated.id } }
-            else if let index = sessions.firstIndex(where: { $0.id == updated.id }) { sessions[index] = updated }
+            if let index = sessions.firstIndex(where: { $0.id == updated.id }) { sessions[index] = updated }
+            sessions = LAAWorkSessionOrder.retainForList(sessions, archived: showArchived)
             if !updated.isArchived {
                 recentArchived.removeAll { $0.id == updated.id }
             }

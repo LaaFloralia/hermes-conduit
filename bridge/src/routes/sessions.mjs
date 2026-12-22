@@ -107,6 +107,7 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
       phase: url.searchParams.get('phase'),
       archived: url.searchParams.get('archived'),
       includeArchived: url.searchParams.get('includeArchived'),
+      includeArchivedChildren: url.searchParams.get('includeArchivedChildren'),
       scope: url.searchParams.get('scope'),
     });
     observeVisible();

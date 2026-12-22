@@ -26,6 +26,27 @@ final class LAAWorkPrefetcherTests: XCTestCase {
         XCTAssertTrue(LAAWorkPrefetcher.topSessions(from: [active], count: 0).isEmpty)
     }
 
+    func testTopSessionsSkipArchivedSubagents() throws {
+        let parent = try session("parent", updated: "2026-12-21T10:00:00Z", phase: "running")
+        let other = try session("other", updated: "2026-12-21T09:00:00Z", phase: "idle")
+        var childJSON: [String: Any] = [
+            "id": "child_arch", "name": "子｜完了", "requestId": "child_arch",
+            "parentId": "parent", "workspaceId": "ws", "profile": "test",
+            "phase": "closed", "archivedAt": "2026-12-21T09:50:00Z",
+            "createdAt": "2026-12-21T09:50:00Z", "updatedAt": "2026-12-21T09:50:00Z",
+            "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"],
+        ]
+        let childArch = try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: childJSON))
+        childJSON["id"] = "child_arch_2"
+        childJSON["requestId"] = "child_arch_2"
+        let childArch2 = try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: childJSON))
+
+        XCTAssertEqual(
+            LAAWorkPrefetcher.topSessions(from: [parent, childArch, childArch2, other], count: 2).map(\.id),
+            ["parent", "other"]
+        )
+    }
+
     func testLastMessageSnippetExtractionCollapsesWhitespace() {
         let preview = LAAWorkLastMessagePreview(
             id: "m", role: "assistant", text: "  one\n\n two   three  ", timestamp: nil, model: nil)

@@ -435,5 +435,51 @@ final class LAAWorkDesktopTests: XCTestCase {
         XCTAssertFalse(projectsModal.canSearch)
         XCTAssertFalse(projectsModal.canReload)
     }
+
+    func testDesktopSessionIndexRetainsArchivedSubagentsUnderParentAndNeverOrphansInSearch() throws {
+        let parent = try decodeSession("ses_parent", name: "Gazania｜親", phase: "running", updatedAt: "2026-12-21T10:00:00Z")
+        let kidA = try decodeSession("ses_kid_a", name: "子｜T32 検証", parentId: parent.id, phase: "closed",
+                                     updatedAt: "2026-12-21T09:50:00Z", archivedAt: "2026-12-21T09:51:00Z")
+        let kidB = try decodeSession("ses_kid_b", name: "子｜T33 検証", parentId: parent.id, phase: "closed",
+                                     updatedAt: "2026-12-21T09:40:00Z", archivedAt: "2026-12-21T09:41:00Z")
+        let archRoot = try decodeSession("ses_arch_root", name: "過去の親", phase: "closed",
+                                         updatedAt: "2026-12-20T00:00:00Z", archivedAt: "2026-12-20T01:00:00Z")
+
+        let retained = LAAWorkSessionOrder.retainForList([parent, kidA, kidB, archRoot], archived: false)
+        XCTAssertEqual(retained.map(\.id), [parent.id, kidA.id, kidB.id])
+
+        // Collapsed: parent only at top level, disclosure badge count is 2.
+        let collapsed = LAAWorkDesktopList.SessionIndex.build(
+            sessions: retained, projects: [], search: "", projectOrder: false, expanded: []
+        )
+        XCTAssertEqual(collapsed.ordered.map(\.id), [parent.id])
+        XCTAssertEqual(collapsed.childrenByID[parent.id]?.count, 2)
+
+        // Expanded: parent at depth 0, both archived children at depth 1.
+        let expanded = LAAWorkDesktopList.SessionIndex.build(
+            sessions: retained, projects: [], search: "", projectOrder: false, expanded: [parent.id]
+        )
+        XCTAssertEqual(expanded.ordered.map(\.id), [parent.id, kidA.id, kidB.id])
+        XCTAssertEqual(expanded.depthsByID[parent.id], 0)
+        XCTAssertEqual(expanded.depthsByID[kidA.id], 1)
+        XCTAssertEqual(expanded.depthsByID[kidB.id], 1)
+
+        let assigned = try decodeSession("assigned", projectId: "prj_a", parentId: parent.id,
+                                         archivedAt: "2026-12-21T09:41:00Z")
+        let grouped = LAAWorkDesktopList.SessionIndex.build(
+            sessions: [parent, assigned], projects: [LAAWorkProject(id: "prj_a", name: "A")],
+            search: "", projectOrder: true, expanded: [parent.id]
+        )
+        XCTAssertEqual(grouped.ordered.map(\.id), [parent.id, assigned.id])
+        XCTAssertNil(grouped.groupProjectIDBySessionID[assigned.id])
+
+        // Searching for an archived child pulls in its active parent so the child never floats as depth 0.
+        let searched = LAAWorkDesktopList.SessionIndex.build(
+            sessions: retained, projects: [], search: "T32", projectOrder: false, expanded: []
+        )
+        XCTAssertEqual(searched.ordered.map(\.id), [parent.id, kidA.id])
+        XCTAssertEqual(searched.depthsByID[parent.id], 0)
+        XCTAssertEqual(searched.depthsByID[kidA.id], 1)
+    }
 }
 #endif

@@ -1805,5 +1805,166 @@ final class LAAWorkTests: XCTestCase {
         // Four fit the Bridge's 4 MiB image budget.
         XCTAssertLessThanOrEqual(LAAWorkImageAttachment.maxPictures * LAAWorkImageAttachment.maxBytes, 4 * 1024 * 1024)
     }
+
+    func testRetainForListKeepsArchivedDescendantsUnderActiveParentAndBlocksTopLevelLeaks() throws {
+        func makeSession(
+            _ id: String,
+            name: String,
+            parent: String? = nil,
+            phase: String = "closed",
+            updated: String = "2026-12-21T09:00:00Z",
+            archivedAt: String? = nil,
+            cwd: String? = "/Users/laa",
+            project: String? = "prj_laa",
+            favorite: Bool = false,
+            provider: String? = nil,
+            model: String? = nil,
+            effort: String? = nil
+        ) throws -> LAAWorkSession {
+            var json: [String: Any] = [
+                "id": id, "name": name, "nameSource": "agent", "requestId": id,
+                "parentId": parent as Any? ?? NSNull(), "workspaceId": "ws_test",
+                "profile": provider ?? "test", "phase": phase,
+                "createdAt": updated, "updatedAt": updated,
+                "favorite": favorite,
+                "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"],
+            ]
+            if let archivedAt { json["archivedAt"] = archivedAt }
+            if let cwd { json["cwd"] = cwd }
+            if let project { json["projectId"] = project }
+            if let model {
+                var obs: [String: Any] = ["model": model]
+                if let provider { obs["provider"] = provider }
+                if let effort { obs["effort"] = effort }
+                json["requested"] = obs
+                json["observed"] = obs
+            }
+            return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+
+        let parent = try makeSession("ses_gazania", name: "Gazania｜親", phase: "running", updated: "2026-12-21T10:00:00Z")
+        var gazaniaKids: [LAAWorkSession] = []
+        for i in 1...24 {
+            let spec: (String, String, String) = switch i % 3 {
+            case 0: ("pi-fireworks", "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast", "high")
+            case 1: ("pi", "gpt-6.3-astra", "max")
+            default: ("antigravity", "gemini-helium", "high")
+            }
+            let minute = String(format: "%02d", i)
+            gazaniaKids.append(try makeSession(
+                "ses_kid_\(minute)",
+                name: "子｜Gazania \(minute)",
+                parent: parent.id,
+                phase: "closed",
+                updated: "2026-12-21T09:\(minute):00Z",
+                archivedAt: "2026-12-21T09:\(minute):30Z",
+                cwd: i.isMultiple(of: 2) ? "/Users/laa" : "/Users/laa/dev/trading-bot",
+                provider: spec.0,
+                model: spec.1,
+                effort: spec.2
+            ))
+        }
+        let grandkid = try makeSession(
+            "ses_grandkid", name: "孫｜保管済み", parent: "ses_kid_01",
+            phase: "idle", updated: "2026-12-21T09:00:30Z", archivedAt: "2026-12-21T09:00:45Z"
+        )
+        let archRoot = try makeSession(
+            "ses_arch_root", name: "保管済みルート", archivedAt: "2026-12-20T00:00:00Z"
+        )
+        let archChildOfArch = try makeSession(
+            "ses_arch_child", name: "子｜保管済みルートの子", parent: archRoot.id, archivedAt: "2026-12-20T00:01:00Z"
+        )
+        let archOrphan = try makeSession(
+            "ses_arch_orphan", name: "子｜親不在", parent: "ses_missing", archivedAt: "2026-12-20T00:02:00Z"
+        )
+        let cycleA = try makeSession(
+            "ses_cycle_a", name: "子｜循環A", parent: "ses_cycle_b", archivedAt: "2026-12-20T00:03:00Z"
+        )
+        let cycleB = try makeSession(
+            "ses_cycle_b", name: "子｜循環B", parent: "ses_cycle_a", archivedAt: "2026-12-20T00:04:00Z"
+        )
+
+        let payload = [parent] + gazaniaKids + [grandkid, archRoot, archChildOfArch, archOrphan, cycleA, cycleB]
+        let retained = LAAWorkSessionOrder.retainForList(payload, archived: false)
+        let retainedIDs = Set(retained.map(\.id))
+
+        XCTAssertTrue(retainedIDs.contains(parent.id))
+        for kid in gazaniaKids { XCTAssertTrue(retainedIDs.contains(kid.id), "missing \(kid.id)") }
+        XCTAssertTrue(retainedIDs.contains(grandkid.id))
+        XCTAssertFalse(retainedIDs.contains(archRoot.id))
+        XCTAssertFalse(retainedIDs.contains(archChildOfArch.id))
+        XCTAssertFalse(retainedIDs.contains(archOrphan.id))
+        XCTAssertFalse(retainedIDs.contains(cycleA.id))
+        XCTAssertFalse(retainedIDs.contains(cycleB.id))
+
+        // Archived view keeps only archived rows.
+        let archivedView = LAAWorkSessionOrder.retainForList(payload, archived: true)
+        XCTAssertFalse(archivedView.contains { $0.id == parent.id })
+        XCTAssertTrue(archivedView.allSatisfy(\.isArchived))
+        XCTAssertEqual(archivedView.map(\.id), [archRoot.id, archChildOfArch.id])
+        XCTAssertEqual(LAAWorkSessionOrder.visible(archivedView, expanded: []).map(\.id), [archRoot.id])
+        XCTAssertEqual(LAAWorkRecentArchive.bounded(payload).map(\.id), [archRoot.id])
+        XCTAssertTrue(LAAWorkRecentArchive.recentQuery.contains(URLQueryItem(name: "parentId", value: "root")))
+
+        // Default scope keeps Gazania + all 24 children (even worktree-cwd ones) and never leaks
+        // an archived child whose parent was excluded by scope.
+        let projects = try JSONDecoder().decode([LAAWorkProject].self, from: JSONSerialization.data(withJSONObject: [
+            ["id": "prj_laa", "name": "LAA"],
+            ["id": "prj_other", "name": "Other"],
+        ]))
+        let excludedParent = try makeSession(
+            "ses_worktree_parent", name: "Worktree親", phase: "idle",
+            cwd: "/Users/laa/work/old-wt", project: "prj_other"
+        )
+        let homeArchivedChild = try makeSession(
+            "ses_leaked_child", name: "子｜除外親の保管子", parent: excludedParent.id,
+            archivedAt: "2026-12-21T08:00:00Z", cwd: "/Users/laa", project: "prj_laa", favorite: true
+        )
+        let scoped = LAAWorkSessionScope.default(
+            LAAWorkSessionOrder.retainForList([parent] + gazaniaKids + [excludedParent, homeArchivedChild], archived: false),
+            projects: projects
+        )
+        let unassigned = try makeSession("no_project", name: "Parent", project: nil)
+        let assigned = try makeSession("assigned", name: "Child", parent: unassigned.id, archivedAt: "2026-12-20T00:01:00Z")
+        let grouped = LAAWorkSessionsSection.RenderIndex.build(
+            sessions: [assigned, unassigned], projects: projects, query: "", projectOrder: true
+        )
+        XCTAssertEqual(grouped.ungroupedRows.map(\.id), [unassigned.id, assigned.id])
+        XCTAssertTrue(grouped.rowsByProjectID.isEmpty)
+        XCTAssertEqual(scoped.count, 25)
+        XCTAssertFalse(scoped.contains { $0.id == excludedParent.id })
+        XCTAssertFalse(scoped.contains { $0.id == homeArchivedChild.id })
+
+        // RenderIndex disclosure badge counts all 24 subagents, collapses them by default,
+        // and expands all 24 at depth 1 with resolved status and model labels.
+        let index = LAAWorkSessionsSection.RenderIndex.build(
+            sessions: scoped, projects: projects, query: "", projectOrder: false
+        )
+        XCTAssertEqual(index.descendants[parent.id]?.count, 24)
+        XCTAssertEqual(LAAWorkSessionOrder.visible(index.active, expanded: []).map(\.id), [parent.id])
+        let expandedRows = LAAWorkSessionOrder.visible(index.active, expanded: [parent.id])
+        XCTAssertEqual(expandedRows.count, 25)
+        XCTAssertEqual(expandedRows.first?.id, parent.id)
+        for child in expandedRows.dropFirst() {
+            XCTAssertEqual(index.depthsByID[child.id], 1)
+            XCTAssertEqual(LAAWorkSessionRow.statusPhase(for: child), "closed")
+            XCTAssertNotNil(LAAWorkSessionStyle.model(child, options: nil))
+        }
+        let dsChild = try XCTUnwrap(gazaniaKids.first { $0.observed?.provider == "pi-fireworks" })
+        XCTAssertEqual(LAAWorkSessionStyle.model(dsChild, options: nil), "DeepSeek V4.1 Flash UltraFast · High")
+
+        // Stale phase on an archived child never marks it active or running, while errors stay "error".
+        let staleRunning = try makeSession("ses_stale", name: "子｜古い実行中", parent: parent.id, phase: "running", archivedAt: "2026-12-21T08:00:00Z")
+        let failedArchived = try makeSession("ses_failed", name: "子｜失敗", parent: parent.id, phase: "error", archivedAt: "2026-12-21T08:00:00Z")
+        XCTAssertFalse(LAAWorkSessionOrder.isActive(staleRunning))
+        XCTAssertEqual(LAAWorkSessionRow.statusPhase(for: staleRunning), "closed")
+        XCTAssertEqual(LAAWorkSessionRow.statusPhase(for: failedArchived), "error")
+        let tally = LAAWorkSessionTally(sessions: [parent] + gazaniaKids + [staleRunning])
+        XCTAssertEqual(tally, LAAWorkSessionTally(running: 1, decision: 0, waiting: 0))
+
+        // Active list request carries opt-in archived-child retention and single-page limit.
+        XCTAssertTrue(LAAWorkSessionsSection.activeListQuery.contains(URLQueryItem(name: "includeArchivedChildren", value: "true")))
+        XCTAssertTrue(LAAWorkSessionsSection.activeListQuery.contains(URLQueryItem(name: "limit", value: "100")))
+    }
 }
 #endif
