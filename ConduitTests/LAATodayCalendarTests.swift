@@ -1397,10 +1397,33 @@ final class LAATodayCalendarTests: XCTestCase {
         let unpairedCalendar = LAATodayCalendar()
         await unpairedCalendar.refresh(isPaired: false) { LAACalendarResponse(items: []) }
 
-        let emptyCalendar = LAATodayCalendar(eventsForTesting: [], calendarsForTesting: calendars)
+        let emptyCalendar = LAATodayCalendar(calendarsForTesting: calendars)
+        await emptyCalendar.refresh(isPaired: true) { LAACalendarResponse(items: []) }
+
+        var failures: [(String, LAATodayCalendar)] = []
+        for status in [401, 403, 404, 500] {
+            let model = LAATodayCalendar(calendarsForTesting: calendars)
+            await model.refresh(isPaired: true) {
+                throw LAABridgeHTTPError(status: status, code: nil, message: nil, retryable: nil,
+                                         details: nil, requestId: nil, currentETag: nil)
+            }
+            failures.append(("schedule-http-\(status)", model))
+        }
+        let reload = LAATodayCalendar(calendarsForTesting: calendars)
+        await reload.refresh(isPaired: true) { LAACalendarResponse(items: []) }
+        XCTAssertTrue(reload.canReportEmpty)
+        await reload.refresh(isPaired: true) { throw URLError(.timedOut) }
+        failures.append(("schedule-reload-failed", reload))
 
         let paymentsStore = LAATodayPaymentsStore()
         paymentsStore.setForTesting(items: [], selectedDay: 21)
+        let detailStore = LAATodayPaymentsStore()
+        detailStore.setForTesting(items: [LAARecurringPayment(
+            id: "fixture", source: .personal, editable: true, name: "Studio", plan: "Basic",
+            category: "other", iconKey: "creditcard", amount: 1000, currency: "JPY",
+            billingYen: 1000, monthlyYen: 1000, cadence: "monthly", billingDay: 21,
+            billingMonth: nil, nextDate: nil, status: "active", note: "", attention: []
+        )], year: 2026, month: 12, selectedDay: 21)
 
         let goalsStore = LAATodayGoalsStore()
         goalsStore.setForTesting(
@@ -1443,7 +1466,7 @@ final class LAATodayCalendarTests: XCTestCase {
             XCTAssertEqual(unpairedCalendar.errorMessage, langCode == "ja" ? "Macと未接続です" : "Disconnected")
             XCTAssertTrue(emptyCalendar.canReportEmpty)
             let glassTabs = LAATab.destinations.map { LAAGlassTab($0, title: $0.title, icon: $0.icon) }
-            let views: [(String, Bool, LAABridgeSession.Status, AnyView)] = [
+            var views: [(String, Bool, LAABridgeSession.Status, AnyView)] = [
                 ("schedule-error", true, .paired, AnyView(LAATodayView(snapshot: errorCalendar, section: .schedule))),
                 ("schedule-unpaired", true, .unpaired, AnyView(LAATodayView(snapshot: unpairedCalendar, section: .schedule))),
                 ("schedule-empty", true, .paired, AnyView(LAATodayView(snapshot: emptyCalendar, section: .schedule))),
@@ -1451,8 +1474,18 @@ final class LAATodayCalendarTests: XCTestCase {
                 ("calendar-detail", false, .paired, AnyView(LAACalendarDetail(event: sample, calendars: calendars, changed: {}))),
                 ("payments", true, .paired, AnyView(LAATodayView(snapshot: emptyCalendar, section: .payments, paymentsSnapshot: paymentsStore))),
                 ("goals", false, .paired, AnyView(LAATodayGoalsView(store: goalsStore, createID: 0, onCreateConsumed: {}, onConnect: {}))),
+                ("desktop-payment", false, .paired, AnyView(LAATodayPaymentsView(store: detailStore, createID: 0, onCreateConsumed: {}, onConnect: {}))),
+                ("desktop-goal", false, .paired, AnyView(LAATodayGoalsView(store: goalsStore, createID: 0, onCreateConsumed: {}, onConnect: {}))),
             ]
+            for (name, model) in failures {
+                XCTAssertNotNil(model.displayErrorMessage(language: language))
+                XCTAssertFalse(model.canReportEmpty)
+                views.append((name, true, .paired, AnyView(LAATodayView(snapshot: model, section: .schedule))))
+            }
             for (name, showsTabBar, status, view) in views {
+                let desktop = name.hasPrefix("desktop-")
+                let size = CGSize(width: desktop ? 1280 : 440, height: 956)
+                let scale: CGFloat = desktop ? 2 : 3
                 let root: AnyView
                 if showsTabBar {
                     root = AnyView(
@@ -1468,13 +1501,13 @@ final class LAATodayCalendarTests: XCTestCase {
                 }
                 let host = UIHostingController(rootView: root
                     .environmentObject(LAABridgeSession(statusForTesting: status))
-                    .environment(\.laaDesktop, false)
+                    .environment(\.laaDesktop, desktop)
                     .environment(\.locale, Locale(identifier: localeID))
                     .environment(\.laaPalette, LAAPalette(theme: LAAThemeSets.set(id: nil), dark: false, increasedContrast: false))
                     .preferredColorScheme(.light))
                 let window = UIWindow(windowScene: scene)
-                window.frame = CGRect(x: 0, y: 0, width: 440 + insets.left + insets.right, height: 956)
-                window.traitOverrides.horizontalSizeClass = .compact
+                window.frame = CGRect(x: 0, y: 0, width: size.width + insets.left + insets.right, height: size.height)
+                window.traitOverrides.horizontalSizeClass = desktop ? .regular : .compact
                 window.traitOverrides.userInterfaceStyle = .light
                 window.rootViewController = host
                 window.makeKeyAndVisible()
@@ -1482,15 +1515,15 @@ final class LAATodayCalendarTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(300))
                 host.view.layoutIfNeeded()
                 let format = UIGraphicsImageRendererFormat()
-                format.scale = 3
+                format.scale = scale
                 format.opaque = true
                 let rendered = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
                     XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
                 }
-                let crop = CGRect(x: host.view.safeAreaInsets.left * 3, y: 0, width: 1320, height: 2868)
+                let crop = CGRect(x: host.view.safeAreaInsets.left * scale, y: 0, width: size.width * scale, height: size.height * scale)
                 let cgImage = try XCTUnwrap(rendered.cgImage?.cropping(to: crop))
-                let image = UIImage(cgImage: cgImage, scale: 3, orientation: .up)
-                XCTAssertEqual(image.size, CGSize(width: 440, height: 956))
+                let image = UIImage(cgImage: cgImage, scale: scale, orientation: .up)
+                XCTAssertEqual(image.size, size)
                 if let outDir, !outDir.isEmpty, let png = image.pngData() {
                     let url = URL(fileURLWithPath: outDir).appendingPathComponent("after-i18n-\(langCode)-\(name).png")
                     try png.write(to: url, options: .atomic)
