@@ -5,7 +5,9 @@
 // signed-in account), so choosing it is never a silent wait.
 
 import { execFile } from 'node:child_process';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
 
 const ENGINE_RELOAD_WAIT_SHORT = 'エンジン反映待ち';
 const ENGINE_RELOAD_WAIT_REASON = '稼働中のWorkエンジンに未反映のため、エンジン再起動後に利用できます';
@@ -84,7 +86,19 @@ export function providerAvailability({ bin, ttlMs = 30_000, timeoutMs = 10_000, 
 // work-engine.json move: codex -> pi). A moved provider stays on its own harness for what the
 // other cannot do; Fast is the one a profile carries, so `fastHarness` names where Fast runs
 // (LAA Work agents.mjs #plan: Pi has no Fast tier).
-export function withAvailability(profile, state) {
+export function withAvailability(profile, state, readUltraCatalog = readFileSync) {
+  if (profile.provider === 'antigravity' && profile.model === 'claude-opus-5-6') {
+    let ready = false;
+    try {
+      const data = JSON.parse(readUltraCatalog(join(homedir(), '.local/state/laa-agy/opus56.json'), 'utf8'));
+      const age = Date.now() - Date.parse(data.checkedAt);
+      ready = data.available === true && Array.isArray(data.accounts) && data.accounts.length > 0
+        && age >= 0 && age < 12 * 3600_000;
+    } catch { /* No current offer from the installed agy. */ }
+    if (!ready) return { ...profile, available: false,
+      ...(profile.label ? { label: profile.label + '・提供待ち' } : {}),
+      unavailableReason: 'Google AI UltraのAntigravityでOpus 5.6の提供を確認できていません。' };
+  }
   // Claude Max keeps its subscription key even when the engine reports the
   // provider as its harness. Pi is also the route before the first probe.
   if (profile.provider === 'claude') {
