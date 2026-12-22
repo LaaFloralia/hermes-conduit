@@ -120,6 +120,10 @@ case "$internal_free_gib" in
     ''|*[!0-9]*) ;;
     *) if [ "$internal_free_gib" -lt 100 ]; then default_jobs=2; fi ;;
 esac
+# Recheck inside the serialized build slot. Preserve an explicit job count.
+if [ -z "${LAA_XCODE_JOBS:-}" ] && [ "${LAA_MAC_BUILD_PHASE:-}" = 1 ] && [ -f "$repo/scripts/laa/release_jobs.py" ]; then
+    default_jobs="$(/usr/bin/python3 "$repo/scripts/laa/release_jobs.py" "$default_jobs")"
+fi
 jobs="${LAA_XCODE_JOBS:-$default_jobs}"
 case "$jobs" in [1-9]) ;; *) printf 'error: LAA_XCODE_JOBS must be 1-9\n' >&2; exit 2;; esac
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -590,7 +594,7 @@ LAA_BUILD_PRIORITY="$slot_priority" LAA_BUILD_LABEL="$slot_label" \
         LAA_MAC_TREE_STATUS="$tree_status" \
         LAA_RELEASE_CLEAN="$clean_dd" \
         LAA_RELEASE_DERIVED_DATA="$derived_data" \
-        LAA_XCODE_JOBS="$jobs" \
+        LAA_XCODE_JOBS="${LAA_XCODE_JOBS:-}" \
         LAA_MAC_ARCHS="$mac_archs" \
         LAA_MAC_FROM_ARCHIVE="$from_archive" \
         /bin/bash "$repo/scripts/laa/mac-release.sh" ${orig_args[@]+"${orig_args[@]}"}

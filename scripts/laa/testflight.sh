@@ -38,7 +38,12 @@ cd "$(dirname "$0")/../.."
 repo="$PWD"
 storage=/Users/laa/hq/harness/build_storage.py
 slot=/Users/laa/hq/harness/build-slot.sh
-jobs="${LAA_XCODE_JOBS:-4}"
+default_jobs=4
+# Recheck inside the serialized build slot. Preserve an explicit job count.
+if [ -z "${LAA_XCODE_JOBS:-}" ] && [ "${LAA_TF_BUILD_PHASE:-}" = 1 ] && [ -f "$repo/scripts/laa/release_jobs.py" ]; then
+    default_jobs="$(/usr/bin/python3 "$repo/scripts/laa/release_jobs.py" "$default_jobs")"
+fi
+jobs="${LAA_XCODE_JOBS:-$default_jobs}"
 case "$jobs" in [1-9]) ;; *) printf 'error: LAA_XCODE_JOBS must be 1-9\n' >&2; exit 2;; esac
 clean_dd="${LAA_RELEASE_CLEAN:-0}"
 for arg in "$@"; do
