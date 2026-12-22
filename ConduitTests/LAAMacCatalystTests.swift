@@ -1631,7 +1631,7 @@ final class LAAMacCatalystTests: XCTestCase {
     }
 
     func testWorkReviewerConditionalPollingSendsIfNoneMatchAndPreservesSnapshotOn304() async {
-        let bodyV1 = Data(#"{"data":{"state":"queued","open":2,"deferred":0,"checkedAt":"2026-12-14T04:00:00.000Z","events":[]},"requestId":"req_1"}"#.utf8)
+        let bodyV1 = Data(#"{"data":{"state":"queued","open":2,"deferred":0,"checkedAt":"2026-12-14T04:00:00.000Z","ultra2":{"active":3,"limit":5,"balance":2342.71,"rate":1.84,"observedAt":1797933822840},"events":[]},"requestId":"req_1"}"#.utf8)
         let bodyV2 = Data(#"{"data":{"state":"idle","open":0,"deferred":0,"checkedAt":"2026-12-14T04:05:00.000Z","events":[{"at":"2026-12-14T04:04:00.000Z","kind":"archived","count":2}]},"requestId":"req_2"}"#.utf8)
         ReviewerPollTestProtocol.paths = []
         ReviewerPollTestProtocol.ifNoneMatchValues = []
@@ -1657,6 +1657,10 @@ final class LAAMacCatalystTests: XCTestCase {
         state.apply(r1)
         XCTAssertEqual(state.snapshot?.state, "queued")
         XCTAssertEqual(state.snapshot?.open, 2)
+        XCTAssertEqual(state.snapshot?.ultra2?.active, 3)
+        XCTAssertEqual(state.snapshot?.ultra2?.limit, 5)
+        XCTAssertEqual(state.snapshot?.ultra2?.balance, 2342.71)
+        XCTAssertEqual(state.snapshot?.ultra2?.rate, 1.84)
         XCTAssertEqual(state.etag, #"W/"rev-v1""#)
         XCTAssertEqual(state.requestETag, #"W/"rev-v1""#)
 

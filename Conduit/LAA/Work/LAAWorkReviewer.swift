@@ -137,22 +137,21 @@ struct LAAWorkReviewer: View {
         LAASpacing.minimumRowHeight
     }
 
-    var body: some View {
+    private var reviewerButton: some View {
         Button { showingActivity = true } label: {
-            HStack(spacing: compact ? LAASpace.s4 : LAASpace.s8) {
+            HStack(spacing: LAASpace.s8) {
                 LAAStaffThinkingBadge(profile: "laa-reviewer", size: compact ? 20 : 24)
-                Text(verbatim: LAAStaff.reviewer.name)
-                    .laaTextStyle(compact ? .secondary : .body)
-                    .fontWeight(compact ? .medium : .regular)
-                    .foregroundStyle(LAAColor.text)
-                    .fixedSize(horizontal: true, vertical: false)
-                if !inline { Spacer(minLength: LAASpace.s4) }
-                LAAWorkStatusMark(status: mark).accessibilityHidden(true)
-                Text(verbatim: summary).laaTextStyle(.secondary).monospacedDigit()
-                    .foregroundStyle(LAAColor.link).lineLimit(1).multilineTextAlignment(.trailing)
-                    .fixedSize(horizontal: inline, vertical: false)
+                VStack(alignment: .leading, spacing: LAASpace.s4) {
+                    Text(verbatim: LAAStaff.reviewer.name)
+                        .laaTextStyle(.secondary).fontWeight(.medium).foregroundStyle(LAAColor.text)
+                    HStack(spacing: LAASpace.s4) {
+                        LAAWorkStatusMark(status: mark).accessibilityHidden(true)
+                        Text(verbatim: summary).laaTextStyle(.secondary).monospacedDigit()
+                            .foregroundStyle(LAAColor.link).lineLimit(2)
+                    }
+                }
             }
-            .frame(maxWidth: inline ? nil : .infinity, minHeight: Self.minimumTapHeight(compact: compact))
+            .frame(maxWidth: .infinity, minHeight: Self.minimumTapHeight(compact: compact), alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -162,6 +161,38 @@ struct LAAWorkReviewer: View {
         .sheet(isPresented: $showingActivity) {
             LAAReviewerActivity(snapshot: snapshot, summary: summary, tally: tally).laaSheetSize(.form)
         }
+    }
+
+    private var colabMeter: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s4) {
+            HStack(spacing: LAASpace.s4) {
+                Text(verbatim: "Colab · Ultra 2").fontWeight(.medium)
+                if let usage = snapshot?.ultra2 {
+                    Text(verbatim: "\(usage.active)/\(usage.limit)").foregroundStyle(LAAColor.link)
+                }
+            }
+            if let usage = snapshot?.ultra2 {
+                let balance = usage.balance.formatted(.number.precision(.fractionLength(0...1)))
+                let rate = usage.rate.formatted(.number.precision(.fractionLength(0...2)))
+                Text(verbatim: "\(balance) CU · \(rate)/h")
+                    .foregroundStyle(LAAColor.link).lineLimit(2)
+            } else {
+                Text(verbatim: "—").foregroundStyle(LAAColor.text)
+            }
+        }
+        .laaTextStyle(.secondary).monospacedDigit()
+        .frame(maxWidth: .infinity, minHeight: Self.minimumTapHeight(compact: compact), alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("work.sessions.colab.ultra2")
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: LAASpace.s8) {
+            reviewerButton
+            Divider().frame(height: LAASpacing.minimumRowHeight)
+            colabMeter
+        }
+        .frame(minWidth: inline ? 340 : nil)
         .task(id: "\(bridge.revision)-\(visible)") {
             let paired = bridge.status == .paired
             var synced = poll

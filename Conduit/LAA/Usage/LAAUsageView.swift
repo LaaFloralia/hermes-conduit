@@ -616,7 +616,7 @@ struct LAAUsageView: View {
                     let note = reading.map {
                         "Used " + LAACapacity.bytes($0.usedBytes, locale: locale) + " / " + LAACapacity.bytes($0.totalBytes, locale: locale)
                     }
-                    readingRow(name: LAACapacity.name(item.id), result: result, age: age(item),
+                    readingRow(name: item.id == "capacity.google-drive.ultra" ? item.label : LAACapacity.name(item.id), result: result, age: age(item),
                                fraction: reading?.usedFraction, level: reading.map {
                                    switch $0.level {
                                    case .critical: .critical

@@ -908,6 +908,8 @@ const api = createLaneFixtureServer(async (req, res) => {
       capacity('capacity.mac-mini.memory', 18 * gib, 6 * gib, 24 * gib, 'unknown', null, null),
       capacity('capacity.mac-mini.ssd', 360 * gib, 100 * gib, 460 * gib, 'normal', 80 * gib, 40 * gib),
       capacity('capacity.google-drive', 2 * gib, 28 * gib, 30 * gib, 'normal', 3 * gib, 0.6 * gib),
+      { ...capacity('capacity.google-drive.ultra', 266 * gib, 30454 * gib, 30720 * gib, 'normal', 2048 * gib, 1024 * gib),
+        label: 'Google Drive · Ultra 2' },
       capacity('capacity.macbook.memory', 12 * gib, 4 * gib, 16 * gib, 'unknown', null, null),
       capacity('capacity.macbook.ssd', 148 * gib, 312 * gib, 460 * gib, 'normal', 80 * gib, 40 * gib),
       { id: 'capacity.icloud', kind: 'capacity', label: 'iCloud', value: null, unit: 'bytes',
@@ -916,6 +918,7 @@ const api = createLaneFixtureServer(async (req, res) => {
     ], nextCursor: null, fetchedAt: at(1) });
   }
   if (path === '/v1/sessions/reviewer') return send(res, 200, {
+    ultra2: { active: 3, limit: 5, balance: 2342.71, rate: 1.84, observedAt: Date.now() },
     state: 'running', open: 3, deferred: 1, batchSize: 1, checkedAt: at(1), lastArchivedAt: at(8),
     events: [{ kind: 'started', at: at(1), count: 1 }, { kind: 'finished', at: at(7), count: 1 },
       { kind: 'archived', at: at(8), count: 1 }, { kind: 'started', at: at(9), count: 1 }],

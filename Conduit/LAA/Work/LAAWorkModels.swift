@@ -1086,6 +1086,16 @@ struct LAAWorkTask: Decodable, Identifiable, Hashable {
 }
 /// A worker exit is activity, not proof that a Session was accepted or archived.
 struct LAAReviewerSnapshot: Decodable, Equatable {
+    struct ColabUsage: Decodable, Equatable {
+        let active: Int
+        let limit: Int
+        let balance: Double
+        let rate: Double
+        let observedAt: Double
+    }
+
+    var ultra2: ColabUsage? = nil
+
     struct Event: Decodable, Equatable, Identifiable {
         let at: String
         let kind: String
