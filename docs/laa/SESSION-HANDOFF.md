@@ -2,6 +2,13 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
+## 2026-12-22｜Mac Work一覧インデックスキャッシュ（`76bfc3629`）Catalyst検証（req_d606439a6862）
+
+- **Catalyst XCTest**: Grok Build Mac VM receipt `gvm-20261222T103756Z-8c51885db8`（`https://cursor.com/agents/bc-c5018546-d7b0-4522-9199-ec64f4b3110b`、clean `origin/master` `46153f1bc`、`CONTAINS_76bfc3629=true`、`DIRTY_FILES=0`、macOS 26.6.2 arm64・Xcode 27.2、destination `platform=macOS,variant=Mac Catalyst`／xcresult `My Mac`、`$0` extra・0 Xcode Cloud min）。`CAT_BUILD_EXIT=0`・`CAT_TARGET_EXIT=0`・`CAT_CLASS_EXIT=0`。`testSessionIndexCacheHitsAndInvalidatesOnEachInput` PASS、`LAAWorkDesktopTests` **19/19 PASS**（デスクトップ深いリンク3件含む、skip 0）。時間は VM の合成値で実機性能ではない。証跡 `/Users/laa/work/hortensia-catalyst-index-cache-20261222/`。
+- **試験の網羅**: 6入力（sessions・projects・search・projectOrder・expanded・revealID）それぞれに変更行と `buildCount` 検証あり、同一入力20回で再構築1回・再構築後も再利用。展開行の順序・深さと reveal の祖先展開を検証。未検証は view 配線（`revealID` の `scrollTargetID == selectedID` 導出）、先頭以外の要素変更、非 nil 同士の `revealID` 変更、`expanded` の縮小。
+- **実アプリ確認**: 導入版 `2612220506`（`36f3fa5aa`、`76bfc3629` を含み `LAAWorkDesktop.swift` は `46153f1bc` と同一）で、実 Bridge の自分の子セッションへ `laa://work/sessions/<delegate>` を開くと親行が `1 >`→`1 ⌄` に展開し、子が字下げ・選択・スクロール表示された（作成・送信なし）。キャッシュ命中回数は UI から観測できないため試験側で判定。
+- **署名版と導入版**: `76bfc3629` を含む最初の Mac 配信 `0.1.15 (2612220506)` は、署名済み成果物と Mac mini 導入版で build・CDHash `5cb3a2a1…`・実行ファイル SHA-256 `6a76b1f6…`・Team `PAW258GB42` が一致し、公証・staple・Gatekeeper 合格。`laa-app-gate post` は `pass`（2026-12-22T05:30:55Z）。次の承認済み Mac 配信（`hortensia-f8507891e`、2027-01-01 UTC 以降の無料枠回復後）でも同じ照合と post ゲートを記録する（未実施）。
+
 ## 2026-12-22｜Hortensia Settings・返信ヘッダー・アイコン 配信待ち（req_a6f50ced26d4）
 
 - Minimum release commit: `f8507891ea6ca9f2771909f761ba42c4b004f160` (includes Today). Grok VM `gvm-20261222T072218Z-c676ae7e46`: 117 unit + 8 UI passes; Release Catalyst arm64 and weak-Date checks passed. Preflight passed; not distributed. Auto ME now operates on authenticated, opted-in, ordinary Chat submissions; older clients omit consent.
