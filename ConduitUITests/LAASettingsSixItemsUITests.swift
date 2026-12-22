@@ -120,20 +120,46 @@ final class LAASettingsSixItemsUITests: XCTestCase {
         let row = app.buttons["settings.session-matrix"]; check(reveal(row, in: app), "matrix row", app); row.tap()
         check(any(app, "settings.session-matrix.detail").waitForExistence(timeout: 10), "matrix detail", app)
         check(any(app, "settings.session-matrix.table").exists, "matrix table", app)
-        let expected: [(String, String, String, String, String)] = [
-            ("標準（実装・調査・日本語）", "Helium High", "DS1214 High", "Standard", "preset-helium-ds1214"),
-            ("デザイン・UI・3D・Studio", "Helium High", "Astra High (design)", "Design & Astra", "preset-helium-astra"),
-            ("セキュリティ・設計（L）", "Neon High", "DS1214 High", "Pro Eco", "preset-neon-ds1214"),
-            ("難所・重大（Hard / Critical）", "Neon XHigh", "DS1214 Max", "Flagship", "preset-neon-astra-helium"),
-            ("トレード・Gazania（Apex）", "Carbon High", "DS1214 Max", "Carbon", "preset-carbon-astra-helium")
+        // One combined label per row, so a seat can only match on its own row and route.
+        let rows = [
+            "通常時、標準（実装・調査・日本語・設計）、S / M / L、Main Neon High、Sub DS1214 High、Adviser —、Preset Pro: Neon + V4.1 Flash (H) preset-neon-ds1214",
+            "通常時、セキュリティ、S / M / L、Main Neon High、Sub DS1214 High、Adviser —、Preset Pro: Neon + V4.1 Flash (H) preset-neon-ds1214",
+            "通常時、難所・重大、Hard / Critical、Main Neon XHigh、Sub DS1214 High、Adviser Astra XHigh、Preset Flagship: Neon + Astra + V4.1 Flash preset-neon-astra-helium",
+            "通常時、トレード・Gazania、全Tier、Main Neon XHigh、Sub DS1214 High、Adviser Astra XHigh、Preset Flagship: Neon + Astra + V4.1 Flash preset-neon-astra-helium",
+            "Google枠切れ時、標準（実装・調査・日本語・設計）、S / M、Main Opus 5.6 Medium、Sub DS1214 Medium、Adviser Astra XHigh、Preset Claude · Opus 5.6 + V4.1 Flash (M) preset-opus-ds1214-medium",
+            "Google枠切れ時、難所・セキュリティ、L / Hard（セキュリティは S から）、Main Opus 5.6 High、Sub DS1214 High、Adviser Astra XHigh、Preset Claude · Opus 5.6 + V4.1 Flash (H) preset-opus-ds1214-high",
+            "Google枠切れ時、重大・トレード・Gazania、Critical（トレードは全Tier）、Main Opus 5.6 XHigh、Sub DS1214 High、Adviser Astra XHigh、Preset Claude · Opus 5.6 XHigh + V4.1 Flash (H) preset-opus-work-xhigh",
+            "共通、デザイン・UI・3D・Studio、S / M、Main Opus 5.6 Medium、Sub DS1214 Medium、Adviser Astra XHigh、Preset Claude · Opus 5.6 + V4.1 Flash (M) preset-opus-ds1214-medium",
+            "共通、デザインの難所、L / Hard（セキュリティを含めば S から）、Main Opus 5.6 High、Sub DS1214 High、Adviser Astra XHigh、Preset Claude · Opus 5.6 + V4.1 Flash (H) preset-opus-ds1214-high",
+            "共通、重大なデザイン・重要な3D、Critical（重要な3D・トレードを含めば全Tier）、Main Opus 5.6 XHigh、Sub DS1214 High、Adviser Astra XHigh、Preset Claude · Opus 5.6 XHigh + V4.1 Flash (Iris design) preset-opus56-xhigh",
+            "共通、レビュー・検収、S / M、Main Astra High、Sub —、Adviser —、Preset —",
+            "共通、難所のレビュー・検収、L / Hard / Critical、Main Astra XHigh、Sub —、Adviser —、Preset —",
+            "共通、定期作業、M、Main Hydrogen Medium、Sub —、Adviser —、Preset —",
+            "共通、定期作業、L、Main Hydrogen High、Sub —、Adviser —、Preset —",
         ]
-        for (title, main, sub, presetTitle, preset) in expected {
-            for text in [title, main, sub, presetTitle, preset] {
-                let match = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label CONTAINS %@", text, text)).firstMatch
-                check(match.exists, "matrix \(text)", app)
-            }
+        for label in rows {
+            let match = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+            check(match.exists, "matrix \(label)", app)
+        }
+        for title in ["通常時", "Google枠切れ時", "共通"] {
+            let header = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", title, "選定です")).firstMatch
+            let conditional = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", title, "通常時の代わり")).firstMatch
+            check(header.exists || conditional.exists, "route \(title)", app)
         }
         capture("settings-session-matrix")
+        for (name, label) in [("exhausted", rows[6]), ("common", rows[13])] {
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+            check(reveal(row, in: app), "matrix reveal \(name)", app)
+            capture("settings-session-matrix-\(name)")
+        }
+        let policy = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "bridge-subscriptions-v2 (2026-12-22)")).firstMatch
+        check(reveal(policy, in: app), "matrix policy version", app)
+        capture("settings-session-matrix-notes")
+        let table = any(app, "settings.session-matrix.table")
+        for _ in 0..<20 where !table.isHittable { app.swipeDown() }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.6))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.6)))
+        capture("settings-session-matrix-scrolled")
     }
 
     func testStaffDirectory() {

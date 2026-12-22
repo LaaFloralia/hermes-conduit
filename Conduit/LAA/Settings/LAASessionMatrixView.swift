@@ -2,15 +2,16 @@
 import LAAKit
 import SwiftUI
 
-/// Settings › Session Matrix: read-only reference of the five automatic
-/// router outcomes (`planRoute` at `ed8787fbf`). No dispatch, no live capacity.
+/// Settings › Session Matrix: read-only reference of the automatic router
+/// outcomes in `LAASessionMSAMatrix`, grouped by the condition they depend on.
+/// No dispatch, no live capacity.
 struct LAASessionMatrixView: View {
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var viewportWidth: CGFloat = 0
 
     private var k: CGFloat { LAAType.platformScale }
-    private var columnWidths: [CGFloat] { [112, 88, 88, 88, 136].map { $0 * k } }
+    private var columnWidths: [CGFloat] { [136, 88, 88, 88, 168].map { $0 * k } }
     private var columnGap: CGFloat { LAASpace.s12 * k }
     private var tableWidth: CGFloat {
         columnWidths.reduce(0, +) + columnGap * CGFloat(columnWidths.count - 1)
@@ -25,7 +26,7 @@ struct LAASessionMatrixView: View {
                     .foregroundStyle(LAAColor.text)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text(verbatim: "上位の判定を優先。補助担当は実行時の役割で変わります。")
+                Text(verbatim: "Googleの利用枠の有無で親が切り替わります。今どちらが有効かはここには表示しません。")
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -50,20 +51,28 @@ struct LAASessionMatrixView: View {
                         GridRow {
                             LAASettingsRule().gridCellColumns(5)
                         }
-                        ForEach(LAASessionMSAMatrix.rows) { row in
+                        ForEach(LAASessionMSARoute.allCases) { route in
                             GridRow {
-                                bodyCell(row.caseTitle, width: columnWidths[0])
-                                bodyCell(row.mainSeat, width: columnWidths[1])
-                                bodyCell(row.subSeat, width: columnWidths[2])
-                                bodyCell(row.adviserSeat, width: columnWidths[3])
-                                presetCell(row, width: columnWidths[4])
+                                routeHeader(route).gridCellColumns(5)
                             }
-                            .frame(minHeight: 60 * k, alignment: .leading)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(Text(verbatim: accessibilityText(row)))
-                            .accessibilityIdentifier("settings.session-matrix.row.\(row.id)")
                             GridRow {
                                 LAASettingsRule().gridCellColumns(5)
+                            }
+                            ForEach(LAASessionMSAMatrix.rows(for: route)) { row in
+                                GridRow {
+                                    caseCell(row, width: columnWidths[0])
+                                    bodyCell(row.mainSeat, width: columnWidths[1])
+                                    bodyCell(row.subSeat, width: columnWidths[2])
+                                    bodyCell(row.adviserSeat, width: columnWidths[3])
+                                    presetCell(row, width: columnWidths[4])
+                                }
+                                .frame(minHeight: 60 * k, alignment: .leading)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(Text(verbatim: accessibilityText(row)))
+                                .accessibilityIdentifier("settings.session-matrix.row.\(row.id)")
+                                GridRow {
+                                    LAASettingsRule().gridCellColumns(5)
+                                }
                             }
                         }
                     }
@@ -98,6 +107,41 @@ struct LAASessionMatrixView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
+    /// Kept inside the visible width so the condition reads without scrolling sideways.
+    private func routeHeader(_ route: LAASessionMSARoute) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s4) {
+            Text(verbatim: route.title)
+                .laaTextStyle(.section)
+                .foregroundStyle(LAAColor.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: route.condition)
+                .laaTextStyle(.secondary)
+                .foregroundStyle(LAAColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: viewportWidth > 0 ? min(viewportWidth, tableWidth) : tableWidth, alignment: .leading)
+        .padding(.top, LAASpace.s24)
+        .padding(.bottom, LAASpace.s8)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("settings.session-matrix.route.\(route.id)")
+    }
+
+    private func caseCell(_ row: LAASessionMSARow, width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s4) {
+            Text(verbatim: row.caseTitle)
+                .laaTextStyle(.body)
+                .foregroundStyle(LAAColor.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: row.tier)
+                .laaTextStyle(.note)
+                .foregroundStyle(LAAColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: width, alignment: .leading)
+        .padding(.vertical, LAASpace.s8)
+    }
+
     private func bodyCell(_ text: String, width: CGFloat) -> some View {
         Text(verbatim: text)
             .laaTextStyle(.body)
@@ -113,34 +157,32 @@ struct LAASessionMatrixView: View {
                 .laaTextStyle(.body)
                 .foregroundStyle(LAAColor.text)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: row.preset)
-                .laaTextStyle(.note)
-                .foregroundStyle(LAAColor.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            if row.preset != LAASessionMSARow.none {
+                Text(verbatim: row.preset)
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(width: width, alignment: .leading)
         .padding(.vertical, LAASpace.s8)
     }
 
     private func presetTitle(_ id: String) -> String {
-        switch id {
-        case "preset-helium-ds1214": return "Standard"
-        case "preset-helium-astra": return "Design & Astra"
-        case "preset-neon-ds1214": return "Pro Eco"
-        case "preset-neon-astra-helium": return "Flagship"
-        case "preset-carbon-astra-helium": return "Carbon"
-        default: return id
-        }
+        LAASessionMSAMatrix.presetTitles[id] ?? id
     }
 
     private func accessibilityText(_ row: LAASessionMSARow) -> String {
         [
+            row.route.title,
             row.caseTitle,
             row.tier,
             "Main \(row.mainSeat)",
             "Sub \(row.subSeat)",
             "Adviser \(row.adviserSeat)",
-            "Preset \(presetTitle(row.preset)) \(row.preset)",
+            row.preset == LAASessionMSARow.none
+                ? "Preset \(LAASessionMSARow.none)"
+                : "Preset \(presetTitle(row.preset)) \(row.preset)",
         ].joined(separator: "、")
     }
 
@@ -164,6 +206,11 @@ struct LAASessionMatrixView: View {
                     }
                 }
             }
+            Text(verbatim: "基準 \(LAASessionMSAMatrix.policyVersion)")
+                .laaTextStyle(.note)
+                .foregroundStyle(LAAColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("settings.session-matrix.policy")
         }
     }
 

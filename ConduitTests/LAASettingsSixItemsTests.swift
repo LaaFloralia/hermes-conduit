@@ -117,74 +117,82 @@ final class LAASettingsSixItemsTests: XCTestCase {
 
     // MARK: - LAASessionMSAMatrix
 
-    func testSessionMSAMatrixInvariantsAndSeats() {
-        XCTAssertEqual(LAASessionMSAMatrix.policyVersion, "bridge-subscriptions-v2 (2026-12-21)")
+    /// Values are the `planRoute` outcomes for each grade, with Google available and exhausted.
+    func testSessionMSAMatrixSeatsMatchAutomaticRouter() {
+        typealias Seat = (id: String, route: LAASessionMSARoute, tier: String, main: String, sub: String, adviser: String, preset: String)
+        let expected: [Seat] = [
+            ("standard", .normal, "S / M / L", "Neon High", "DS1214 High", "—", "preset-neon-ds1214"),
+            ("security", .normal, "S / M / L", "Neon High", "DS1214 High", "—", "preset-neon-ds1214"),
+            ("critical", .normal, "Hard / Critical", "Neon XHigh", "DS1214 High", "Astra XHigh", "preset-neon-astra-helium"),
+            ("trading", .normal, "全Tier", "Neon XHigh", "DS1214 High", "Astra XHigh", "preset-neon-astra-helium"),
+            ("exhausted-standard", .googleExhausted, "S / M", "Opus 5.6 Medium", "DS1214 Medium", "Astra XHigh", "preset-opus-ds1214-medium"),
+            ("exhausted-hard", .googleExhausted, "L / Hard（セキュリティは S から）", "Opus 5.6 High", "DS1214 High", "Astra XHigh", "preset-opus-ds1214-high"),
+            ("exhausted-critical", .googleExhausted, "Critical（トレードは全Tier）", "Opus 5.6 XHigh", "DS1214 High", "Astra XHigh", "preset-opus-work-xhigh"),
+            ("design", .common, "S / M", "Opus 5.6 Medium", "DS1214 Medium", "Astra XHigh", "preset-opus-ds1214-medium"),
+            ("design-hard", .common, "L / Hard（セキュリティを含めば S から）", "Opus 5.6 High", "DS1214 High", "Astra XHigh", "preset-opus-ds1214-high"),
+            ("design-critical", .common, "Critical（重要な3D・トレードを含めば全Tier）", "Opus 5.6 XHigh", "DS1214 High", "Astra XHigh", "preset-opus56-xhigh"),
+            ("review", .common, "S / M", "Astra High", "—", "—", "—"),
+            ("review-hard", .common, "L / Hard / Critical", "Astra XHigh", "—", "—", "—"),
+            ("routine", .common, "M", "Hydrogen Medium", "—", "—", "—"),
+            ("routine-large", .common, "L", "Hydrogen High", "—", "—", "—"),
+        ]
+        XCTAssertEqual(LAASessionMSAMatrix.rows.map(\.id), expected.map(\.id))
+        for (row, seat) in zip(LAASessionMSAMatrix.rows, expected) {
+            XCTAssertEqual(row.route, seat.route, seat.id)
+            XCTAssertEqual(row.tier, seat.tier, seat.id)
+            XCTAssertEqual(row.mainSeat, seat.main, seat.id)
+            XCTAssertEqual(row.subSeat, seat.sub, seat.id)
+            XCTAssertEqual(row.adviserSeat, seat.adviser, seat.id)
+            XCTAssertEqual(row.preset, seat.preset, seat.id)
+        }
+        // The screen lists rows route by route; no row may be dropped or reordered by the grouping.
+        XCTAssertEqual(LAASessionMSARoute.allCases.flatMap { LAASessionMSAMatrix.rows(for: $0) }, LAASessionMSAMatrix.rows)
+    }
+
+    func testSessionMSAMatrixPresetTitlesMatchRegistryLabels() {
+        XCTAssertEqual(LAASessionMSAMatrix.presetTitles, [
+            "preset-neon-ds1214": "Pro: Neon + V4.1 Flash (H)",
+            "preset-neon-astra-helium": "Flagship: Neon + Astra + V4.1 Flash",
+            "preset-opus-ds1214-medium": "Claude · Opus 5.6 + V4.1 Flash (M)",
+            "preset-opus-ds1214-high": "Claude · Opus 5.6 + V4.1 Flash (H)",
+            "preset-opus-work-xhigh": "Claude · Opus 5.6 XHigh + V4.1 Flash (H)",
+            "preset-opus56-xhigh": "Claude · Opus 5.6 XHigh + V4.1 Flash (Iris design)",
+        ])
+        let used = Set(LAASessionMSAMatrix.rows.map(\.preset)).subtracting([LAASessionMSARow.none])
+        XCTAssertEqual(used, Set(LAASessionMSAMatrix.presetTitles.keys))
+    }
+
+    func testSessionMSAMatrixNotesAndInvariants() {
+        XCTAssertEqual(LAASessionMSAMatrix.policyVersion, "bridge-subscriptions-v2 (2026-12-22)")
+
+        // The Opus route must read as conditional, and the fixed rows as shared.
+        XCTAssertEqual(LAASessionMSARoute.googleExhausted.title, "Google枠切れ時")
+        XCTAssertTrue(LAASessionMSARoute.googleExhausted.condition.contains("切れている間だけ"))
+        XCTAssertTrue(LAASessionMSARoute.common.condition.contains("枠に関係なく"))
+
+        let workers = LAASessionMSAMatrix.workersNote
+        for text in ["DS1214", "通常版", "Medium / High", "pi-fireworks", "pi-deepinfra", "UltraFast は手動専用"] {
+            XCTAssertTrue(workers.contains(text), text)
+        }
+        let colab = LAASessionMSAMatrix.colabNote
+        for text in ["Muse Glimmer 1.5 30B", "Colab L4", "公開・合成データのみ", "CHiPS-Abliterated は手動専用"] {
+            XCTAssertTrue(colab.contains(text), text)
+        }
         XCTAssertEqual(LAASessionMSAMatrix.invariants.count, 5)
-        XCTAssertEqual(LAASessionMSAMatrix.rows.map(\.id), ["standard", "design", "security", "critical", "trading"])
-
-        let byID = Dictionary(uniqueKeysWithValues: LAASessionMSAMatrix.rows.map { ($0.id, $0) })
-
-        XCTAssertEqual(byID["standard"]?.mainSeat, "Helium High")
-        XCTAssertTrue(byID["standard"]?.subSeat.contains("DS1214 High") ?? false)
-        XCTAssertEqual(byID["standard"]?.adviserSeat, "—")
-        XCTAssertEqual(byID["standard"]?.preset, "preset-helium-ds1214")
-
-        XCTAssertEqual(byID["design"]?.mainSeat, "Helium High")
-        XCTAssertTrue(byID["design"]?.subSeat.lowercased().contains("astra high") ?? false)
-        XCTAssertTrue(byID["design"]?.subSeat.lowercased().contains("design") ?? false)
-        XCTAssertEqual(byID["design"]?.adviserSeat, "—")
-        XCTAssertEqual(byID["design"]?.preset, "preset-helium-astra")
-
-        XCTAssertEqual(byID["security"]?.mainSeat, "Neon High")
-        XCTAssertTrue(byID["security"]?.subSeat.contains("DS1214 High") ?? false)
-        XCTAssertEqual(byID["security"]?.adviserSeat, "—")
-        XCTAssertEqual(byID["security"]?.preset, "preset-neon-ds1214")
-
-        XCTAssertEqual(byID["critical"]?.mainSeat, "Neon XHigh")
-        XCTAssertTrue(byID["critical"]?.subSeat.contains("DS1214 Max") ?? false)
-        XCTAssertEqual(byID["critical"]?.adviserSeat, "Astra Max")
-        XCTAssertEqual(byID["critical"]?.preset, "preset-neon-astra-helium")
-
-        XCTAssertEqual(byID["trading"]?.mainSeat, "Carbon High")
-        XCTAssertTrue(byID["trading"]?.subSeat.contains("DS1214 Max") ?? false)
-        XCTAssertEqual(byID["trading"]?.adviserSeat, "Astra Max")
-        XCTAssertEqual(byID["trading"]?.preset, "preset-carbon-astra-helium")
-
-        // Workers and Colab are separate notes, never a sixth automatic router row.
-        XCTAssertTrue(LAASessionMSAMatrix.workersNote.contains("DS1214"))
-        XCTAssertTrue(LAASessionMSAMatrix.workersNote.contains("High / Max"))
-        XCTAssertTrue(LAASessionMSAMatrix.workersNote.contains("pi-fireworks"))
-        XCTAssertTrue(LAASessionMSAMatrix.workersNote.contains("pi-deepinfra"))
-        XCTAssertTrue(LAASessionMSAMatrix.colabNote.contains("Muse Glimmer 1.5 30B"))
-        XCTAssertTrue(LAASessionMSAMatrix.colabNote.contains("Colab L4"))
-        XCTAssertTrue(LAASessionMSAMatrix.colabNote.contains("公開・合成データのみ"))
-        for legacy in ["public-synthetic", "review", "architecture-security", "hard-critical"] {
-            XCTAssertNil(byID[legacy], "legacy row must be gone: \(legacy)")
-        }
-
         let invariants = LAASessionMSAMatrix.invariants.joined(separator: "\n")
-        XCTAssertTrue(invariants.contains("GPT-6.3 Astra"))
-        XCTAssertTrue(invariants.contains("サブ実装ワーカー禁止"))
-        XCTAssertTrue(invariants.contains("Gemini Helium"))
-        XCTAssertTrue(invariants.contains("サブワーカー・フォールバック禁止"))
-        XCTAssertTrue(invariants.contains("DS1214"))
-        XCTAssertTrue(invariants.contains("Muse Glimmer 1.5 30B"))
-        XCTAssertTrue(invariants.contains("Colab L4"))
-        XCTAssertTrue(invariants.contains("pi-openai-api"))
-        XCTAssertTrue(invariants.contains("無効"))
-
-        // Helium is never a sub seat; Astra is never a sub implementation worker except design.
-        for row in LAASessionMSAMatrix.rows {
-            XCTAssertFalse(row.subSeat.contains("Helium"), "Helium must not be a sub seat: \(row.id)")
-            if row.id != "design" {
-                XCTAssertFalse(row.subSeat.contains("Astra"), "Astra must not be an implementation worker: \(row.id)")
-            }
+        for text in ["Claude Opus 5.6", "Google枠切れ時だけ", "Maxは手動のみ", "GPT-6.3 Astra", "Gemini Helium / Carbon",
+                     "自動選定では使わない", "定期作業", "pi-openai-api", "停止中"] {
+            XCTAssertTrue(invariants.contains(text), text)
         }
 
-        // DS1214 High and Max are present as sub implementation workers.
-        let subSeats = LAASessionMSAMatrix.rows.map(\.subSeat)
-        XCTAssertTrue(subSeats.contains { $0.contains("DS1214 High") })
-        XCTAssertTrue(subSeats.contains { $0.contains("DS1214 Max") })
+        for row in LAASessionMSAMatrix.rows {
+            for seat in [row.mainSeat, row.subSeat, row.adviserSeat] {
+                XCTAssertFalse(seat.contains("Helium") || seat.contains("Carbon"), "retired automatic seat: \(row.id)")
+                XCTAssertFalse(seat.contains(" Max"), "Max is never automatic: \(row.id)")
+            }
+            XCTAssertFalse(row.mainSeat.contains("DS1214"), "DS1214 is never an automatic parent: \(row.id)")
+            XCTAssertFalse(row.subSeat.contains("Astra"), "Astra is not an implementation worker: \(row.id)")
+        }
     }
 
     // MARK: - LAAStaffModelComparison
