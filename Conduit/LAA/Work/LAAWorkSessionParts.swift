@@ -191,16 +191,37 @@ struct LAAWorkHeldMessageRow: View {
                     .accessibilityIdentifier("work.session.held")
                 HStack(spacing: LAASpacing.x3) {
                     if item.isFailed, item.text != nil {
-                        Button(LAACopy.WorkTab.heldResend, action: resend)
+                        LAAWorkTextAction(title: LAACopy.WorkTab.heldResend, action: resend)
                             .accessibilityIdentifier("work.session.held.resend")
                     }
-                    Button(LAACopy.WorkTab.heldWithdraw, action: withdraw)
+                    LAAWorkTextAction(title: LAACopy.WorkTab.heldWithdraw, action: withdraw)
                         .accessibilityIdentifier("work.session.held.withdraw")
                 }
                 .laaTextStyle(.note)
                 .foregroundStyle(LAAColor.link)
                 .disabled(busy)
             }
+        }
+    }
+}
+
+/// A text-only action in a session's recovery paths (resend, withdraw,
+/// reconnect, retry, check delivery…). The words keep their style; on iPhone
+/// the label's hit area grows to the 44 pt touch target (DESIGN: タップ領域は
+/// 44×44pt以上), where a bare text button was only as tall as its line
+/// (about 16 pt in the note style). The Mac keeps its pointer-sized controls.
+struct LAAWorkTextAction: View {
+    let title: String
+    var role: ButtonRole? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(role: role, action: action) {
+            #if targetEnvironment(macCatalyst)
+            Text(verbatim: title)
+            #else
+            Text(verbatim: title).laaControlHitTarget()
+            #endif
         }
     }
 }

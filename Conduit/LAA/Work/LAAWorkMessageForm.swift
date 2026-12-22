@@ -276,14 +276,14 @@ extension LAAWorkMessageForm {
                                           : LAACopy.WorkTab.unknownFollowUp)
                     Text(verbatim: pending.draft.text).laaTextStyle(.secondary).lineLimit(4)
                     if resume {
-                        Button(LAACopy.WorkTab.checkSuccessor) { Task { await reconcileOrRetry(pending, allowResend: false) } }.disabled(sending)
+                        LAAWorkTextAction(title: LAACopy.WorkTab.checkSuccessor) { Task { await reconcileOrRetry(pending, allowResend: false) } }.disabled(sending)
                     } else {
                         // Read-only check first, then replay the exact same body
                         // and idempotency key only if absent on the Bridge.
-                        Button(LAACopy.WorkTab.resendSameID) { Task { await reconcileOrRetry(pending, allowResend: true) } }
+                        LAAWorkTextAction(title: LAACopy.WorkTab.resendSameID) { Task { await reconcileOrRetry(pending, allowResend: true) } }
                             .disabled(sending || !LAAWorkDrafts.canRepeat(pending))
                             .accessibilityIdentifier("work.composer.resendSameID")
-                        Button(LAACopy.WorkTab.resolveSend) { showResolution = true }.disabled(sending)
+                        LAAWorkTextAction(title: LAACopy.WorkTab.resolveSend) { showResolution = true }.disabled(sending)
                     }
                 }.workCard()
             }
@@ -293,9 +293,9 @@ extension LAAWorkMessageForm {
                     .accessibilityIdentifier("work.composer.queued")
             }
             if refusedForDecision {
-                Button(LAACopy.WorkTab.openPendingDecision, action: onDecision).foregroundStyle(LAAColor.link)
+                LAAWorkTextAction(title: LAACopy.WorkTab.openPendingDecision, action: onDecision).foregroundStyle(LAAColor.link)
             } else if readiness == .refresh || readiness == .confirmStop {
-                Button(LAACopy.WorkTab.refreshStatus, action: onCheckState).foregroundStyle(LAAColor.link)
+                LAAWorkTextAction(title: LAACopy.WorkTab.refreshStatus, action: onCheckState).foregroundStyle(LAAColor.link)
             }
             if !attachments.isEmpty { chips }
             if mode == .resume && !attachments.isEmpty {
