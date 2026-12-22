@@ -36,7 +36,7 @@ test('sessionOptionsFrom selects pi-api-neon-high as defaultProfile during tempo
     assert.equal(opts.defaultProfile, 'pi-api-neon-high');
     process.env.LAA_GEMINI_API_OVERRIDE = '0';
     const normal = sessionOptionsFrom(table);
-    assert.equal(normal.defaultProfile, piGoogleMandatory(table) ? 'pi-neon-high' : table.picker.defaultProfile);
+    assert.equal(normal.defaultProfile, table.picker.defaultProfile);
   } finally {
     if (prev === undefined) delete process.env.LAA_GEMINI_API_OVERRIDE;
     else process.env.LAA_GEMINI_API_OVERRIDE = prev;
