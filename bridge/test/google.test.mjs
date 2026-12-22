@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createGoogleConnection } from '../src/google/connection.mjs';
-import { createGoogleDrive, createUltraGoogleConnection } from '../src/drive/google.mjs';
+import { DRIVE_ACCOUNTS, createGoogleDrive, createUltraGoogleConnection } from '../src/drive/google.mjs';
 import { createGoogleCalendar } from '../src/calendar/google.mjs';
 import { createCalendarReminders } from '../src/calendar/reminders.mjs';
 import { startBridge } from './helpers.mjs';
@@ -429,7 +429,11 @@ test('Drive filters before pagination and returns video duration without assumin
   } finally { await bridge.close(); }
 });
 
-test('createUltraGoogleConnection isolates env/tokens from Workspace and guards account mismatch and quota', async () => {
+test('createUltraGoogleConnection isolates env/tokens from Workspace and guards account mismatch and quota', async (t) => {
+  // Keep the fixture independent of the owner's current Ultra2 identity.
+  const original = DRIVE_ACCOUNTS[1];
+  DRIVE_ACCOUNTS[1] = { ...original, expectedEmail: 'ultra-fixture@example.test' };
+  t.after(() => { DRIVE_ACCOUNTS[1] = original; });
   let wsRefreshes = 0;
   let ultraRefreshes = 0;
   let ultraReads = 0;
@@ -468,7 +472,7 @@ test('createUltraGoogleConnection isolates env/tokens from Workspace and guards 
       }
       if (u.pathname === '/drive/v3/about') {
         return json({
-          user: { emailAddress: 'laalabx@gmail.com', displayName: 'Ultra' },
+          user: { emailAddress: 'ultra-fixture@example.test', displayName: 'Ultra' },
           storageQuota: { limit: '30000000000000', usage: '1000000000000', usageInDrive: '900000000000', usageInDriveTrash: '0' },
         });
       }

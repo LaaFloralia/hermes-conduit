@@ -153,8 +153,7 @@ enum LAAUsageCardModel {
             LAAUsageCardWindow(id: period.rawValue, label: period.abbreviation, remainingPercent: nil, resetsAt: nil)
         }
         if provider == "claude" {
-            // Claude Ultra has no 5h limit (owner, 2026-12-07): show 7d and Mythos only.
-            return [LAAWidgetUsageBuilder.Period.weekly, .fable].map { window($0) ?? unknown($0) }
+            return [LAAWidgetUsageBuilder.Period.fiveHour, .weekly].map { window($0) ?? unknown($0) }
         }
         if provider == "muse" { return [window(.weekly) ?? unknown(.weekly)] }
         if provider == "opencode-go" {

@@ -12,14 +12,14 @@ import { join } from 'node:path';
 const profile = 'pi-gpt-6.3-astra-high';
 const registry = {
   profiles: {
-    ...Object.fromEntries(['high', 'max'].map(e => [`pi-gpt-6.3-astra-${e}`, { pool: 'chatgpt-sub', harness: 'pi', model: 'gpt-6.3-astra', effort: e }])),
+    ...Object.fromEntries(['high', 'xhigh'].map(e => [`pi-gpt-6.3-astra-${e}`, { pool: 'chatgpt-sub', harness: 'pi', model: 'gpt-6.3-astra', effort: e }])),
     'helium-high': { pool: 'google-ai-ultra', harness: 'antigravity', model: 'gemini-4-helium', effort: 'high' },
     'carbon-high': { pool: 'google-ai-ultra', harness: 'antigravity', model: 'gemini-4-carbon', effort: 'high' },
   },
   pools: { 'chatgpt-sub': { status: 'active' }, 'google-ai-ultra': { status: 'active' } }, availability: { claudeMax: { enabled: false } },
 };
 
-test('Parent sessions use 2026-12-20 5-preset difficulty tiers (S/M->Helium+DS1214, Design/Studio->Helium+Astra, Security/L->Neon, Hard->Neon XHigh, Trading->Carbon Apex); Astra High/Max reserved for subagents; no implicit Dots', () => {
+test('Parent sessions use 2026-12-20 5-preset difficulty tiers (S/M->Helium+DS1214, Design/Studio->Helium+Astra, Security/L->Neon, Hard->Neon XHigh, Trading->Carbon Apex); Astra High/XHigh reserved for subagents; no implicit Dots', () => {
   // Owner 2026-12-20 final 5-standard-preset routing: S/M non-trading/security/studio/design -> Helium High;
   // ordinary Design/Studio -> preset-helium-astra (Helium High + Astra worker); Security S-M / L -> Neon High;
   // Hard/Critical and major 3D Studio -> preset-neon-astra-helium (Neon XHigh + Astra worker/advisor);
@@ -52,14 +52,14 @@ test('Parent sessions use 2026-12-20 5-preset difficulty tiers (S/M->Helium+DS12
   };
   assert.equal(planRoute(gradeSession({ prompt: '実装とデバッグ' }), { registry: withDsWorker }).worker, 'pi-deepinfra-deepseek-flash-high');
   assert.equal(planRoute(gradeSession({ prompt: '3Dデザイン' }), { registry: withDsWorker }).worker, 'pi-deepinfra-deepseek-flash-max');
-  assert.equal(planRoute(gradeSession({ prompt: 'Astrantia｜3Dデザイン刷新' }), { registry }).advisor, 'pi-gpt-6.3-astra-max');
+  assert.equal(planRoute(gradeSession({ prompt: 'Astrantia｜3Dデザイン刷新' }), { registry }).advisor, 'pi-gpt-6.3-astra-xhigh');
   // Owner 2026-12-21: Astra is Design/Review/Adviser ONLY; implementation children use DS1214 High/Max.
-  for (const [role, level] of [['advisor', 'max'], ['adviser', 'max']]) {
+  for (const [role, level] of [['advisor', 'xhigh'], ['adviser', 'xhigh']]) {
     assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { registry, isChild: true, role, parentProvider: 'pi-google' }).profile, `pi-gpt-6.3-astra-${level}`);
   }
   assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { registry: withDsWorker, isChild: true, role: 'worker', parentProvider: 'pi-google' }).profile, 'pi-deepinfra-deepseek-flash-high');
   assert.equal(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: withDsWorker, isChild: true, role: 'worker', parentProvider: 'pi-google' }).profile, 'pi-deepinfra-deepseek-flash-max');
-  assert.equal(planRoute(gradeSession({ prompt: 'Astrantiaで動画編集' }), { registry, isChild: true, role: 'worker', parentProvider: 'pi-google' }).profile, 'pi-gpt-6.3-astra-max');
+  assert.equal(planRoute(gradeSession({ prompt: 'Astrantiaで動画編集' }), { registry, isChild: true, role: 'worker', parentProvider: 'pi-google' }).profile, 'pi-gpt-6.3-astra-xhigh');
   assert.equal(planRoute(gradeSession({ prompt: 'review' }), { registry, isChild: true, role: 'reviewer', parentProvider: 'pi-google' }).profile, profile);
   assert.equal(planRoute(gradeSession({ prompt: 'review' }), { registry, isChild: true, role: 'reviewer', parentProvider: 'pi' }).profile, 'neon-xhigh');
   assert.notEqual(planRoute(gradeSession({ prompt: 'review' }), { registry: { ...registry, pools: {} } }).profile, profile);

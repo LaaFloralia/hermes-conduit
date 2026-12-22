@@ -144,6 +144,42 @@ enum LAAWorkDesktopList {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    /// Keep one index per list across pane, focus and modal changes. Rows are
+    /// part of the key, not just their IDs: the index holds their displayed values.
+    final class SessionIndexCache {
+        private struct Key: Equatable {
+            let sessions: [LAAWorkSession]
+            let projects: [LAAWorkProject]
+            let search: String
+            let projectOrder: Bool
+            let expanded: Set<String>
+            let revealID: String?
+        }
+
+        private var last: (key: Key, index: SessionIndex)?
+        private(set) var buildCount = 0
+
+        func index(
+            sessions: [LAAWorkSession],
+            projects: [LAAWorkProject],
+            search: String,
+            projectOrder: Bool,
+            expanded: Set<String>,
+            revealID: String? = nil
+        ) -> SessionIndex {
+            let next = Key(sessions: sessions, projects: projects, search: search,
+                           projectOrder: projectOrder, expanded: expanded, revealID: revealID)
+            if let last, last.key == next { return last.index }
+            let built = SessionIndex.build(sessions: sessions, projects: projects, search: search,
+                                           projectOrder: projectOrder, expanded: expanded, revealID: revealID)
+            last = (next, built)
+            buildCount += 1
+            return built
+        }
+    }
+    #endif
+
     static func next(current: Int?, count: Int, delta: Int) -> Int? {
         guard count > 0 else { return nil }
         guard let current else { return delta < 0 ? count - 1 : 0 }
@@ -382,6 +418,7 @@ struct LAAWorkDesktopSessionsView: View {
     /// Every session a successful read has listed, active or archived: a pane
     /// keeps what it shows while that session still exists somewhere.
     @State private var knownIDs = Set<String>()
+    @State private var sessionIndexCache = LAAWorkDesktopList.SessionIndexCache()
     private var selectedID: String? { panes.focused?.sessionID }
     #else
     @State private var selectedID: String?
@@ -413,6 +450,13 @@ struct LAAWorkDesktopSessionsView: View {
     private var searching: Bool { !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var sessionIndex: LAAWorkDesktopList.SessionIndex {
+        #if targetEnvironment(macCatalyst)
+        sessionIndexCache.index(
+            sessions: sessions, projects: projects, search: search,
+            projectOrder: projectOrder, expanded: expanded,
+            revealID: scrollTargetID == selectedID ? scrollTargetID : nil
+        )
+        #else
         LAAWorkDesktopList.SessionIndex.build(
             sessions: sessions,
             projects: projects,
@@ -421,6 +465,7 @@ struct LAAWorkDesktopSessionsView: View {
             expanded: expanded,
             revealID: scrollTargetID == selectedID ? scrollTargetID : nil
         )
+        #endif
     }
 
     private var allKnownSessions: [LAAWorkSession] {
