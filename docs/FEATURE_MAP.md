@@ -5111,7 +5111,7 @@ The press, bar and week springs every LAA glass control shares, and what each be
 - App presets (`.tactilePress` = button, `.bar`, `.week`, `crossFade`, `transition`): `Conduit/LAA/Design/LAAGlass.swift`.
 - Call sites: `Vendor/LAAKit/Sources/LAAKit/TabBar/LAAGlassTabBar.swift`, `Vendor/LAAKit/Sources/LAAKit/Controls/LAAButtons.swift`, `Conduit/LAA/Today/LAATodayCalendarGlassViews.swift`, `Conduit/LAA/Design/Transcript/LAAWorkingControl.swift`, `Conduit/Views/Components/ComposerBar.swift`, `Conduit/Views/Components/GroupRoomComposer.swift`, `Conduit/Views/ReadAloudPlayerBar.swift`, `Conduit/Views/MinimisedLiveVoiceBar.swift`.
 - Capture switches (simulator Debug only, `-LAA_FORCE_REDUCE_MOTION`, `-LAA_FORCE_REDUCE_TRANSPARENCY`): `Conduit/LAA/Design/LAAMotionCapture.swift`, `Conduit/ConduitApp.swift`.
-- Tests: `Vendor/LAAKit/Tests/LAAKitTests/InteractionMotionTests.swift`, `ConduitTests/LAADesignTokensTests.swift`, `scripts/tests/test_laa_interaction_motion.py`, `ConduitUITests/LAAMotionPreviewUITests.swift`.
+- Tests: `Vendor/LAAKit/Tests/LAAKitTests/InteractionMotionTests.swift`, `ConduitTests/LAADesignTokensTests.swift`, `scripts/tests/test_laa_interaction_motion.py`, `ConduitUITests/LAAMotionPreviewUITests.swift`; the `HortensiaMotion` scheme in `project-cloud.yml` runs them with the UI classes they touch and keeps screen recordings (no Xcode Cloud workflow uses it).
 
 **Rulings**
 - One source: the three springs live in `LAAInteractionMotion` and the app reads them through `LAAGlassMotion`; a glass control does not write its own `.spring(...)` (`scripts/tests/test_laa_interaction_motion.py` guards the call sites). Finger tracking (`interactiveSpring`, `LAAGlassMotion.follow`) is not a landing and keeps its own tight spring.

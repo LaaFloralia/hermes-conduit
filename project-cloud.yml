@@ -74,6 +74,34 @@ schemes:
         - name: ConduitUITests
           selectedTests:
             - LAACloudScreensUITests/testTabScreens()
+  # The shared Liquid Glass springs (2026-12-22): their unit tests, the UI
+  # classes they touch, and the owner preview (stills and kept screen
+  # recordings). Run on the Grok Build Mac VM with -only-testing; no Xcode
+  # Cloud workflow uses this scheme.
+  HortensiaMotion:
+    build:
+      targets:
+        Conduit: all
+        ConduitTests: [test]
+        ConduitUITests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: false
+      captureScreenshotsAutomatically: true
+      deleteScreenshotsWhenEachTestSucceeds: false
+      targets:
+        - name: ConduitTests
+          selectedTests:
+            - LAADesignTokensTests
+            - LAAWorkingControlLayoutTests
+            - LAATodayCalendarTests
+        - name: ConduitUITests
+          selectedTests:
+            - LAAMotionPreviewUITests
+            - LAATodayUITests
+            - LAAGlassTabBarUITests
+            - LAAChatComposerUITests
+            - LAAWorkingControlCaptureUITests
   # Apple Watch screen captures on the Watch app's fixture lab mode.
   HortensiaWatchCapture:
     build:
