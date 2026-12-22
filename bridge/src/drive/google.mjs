@@ -1,5 +1,8 @@
 import { Readable } from 'node:stream';
-import { randomUUID } from 'node:crypto';
+import { readFileSync, existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import { BridgeError } from '../errors.mjs';
 import { createGoogleConnection, googleConnection, readCredentialViaHelper } from '../google/connection.mjs';
 
@@ -10,7 +13,11 @@ export const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.reado
 const folderType = 'application/vnd.google-apps.folder';
 const rulesByteLimit = 256 * 1024;
 const accountStatusTtlMs = 30_000;
-export const ULTRA_CREDENTIAL_HELPER = '/Users/laa/.config/laa/google-ultra-drive-credential.sh';
+const routingFile = join(homedir(), '.config/laa/ultra-drive-routing.json');
+const routing = existsSync(routingFile) ? JSON.parse(readFileSync(routingFile, 'utf8')) : {};
+const ultra2 = routing.primary === 'ultra2';
+export const ULTRA_CREDENTIAL_HELPER = join(homedir(), '.config/laa',
+  ultra2 ? 'google-ultra2-drive-credential.sh' : 'google-ultra-drive-credential.sh');
 export const DRIVE_ACCOUNTS = [
   {
     id: 'workspace',
@@ -24,7 +31,7 @@ export const DRIVE_ACCOUNTS = [
     id: 'ultra',
     name: 'Ultra',
     role: 'personal',
-    expectedEmail: 'laalabx@gmail.com',
+    expectedEmail: routing.expectedEmail ?? 'laalabx@gmail.com',
     ruleFolder: ['LAA-Ultra', '00-Rules'],
     ruleNames: ['Ultra運用ルール', 'Ultra運用ルール.md'],
   },
@@ -55,7 +62,7 @@ export function createUltraGoogleConnection({
     helper,
     readCredential: readCredential ?? (() => readCredentialViaHelper(helper)),
     now,
-    cacheKey: 'ultra',
+    cacheKey: ultra2 ? 'ultra2' : 'ultra',
   });
 }
 
@@ -134,7 +141,9 @@ function createAccountDrive({ connection, now = Date.now, studioRuleName, accoun
       }
       const email = typeof about.user?.emailAddress === 'string' && about.user.emailAddress.trim() !== ''
         ? about.user.emailAddress.trim() : null;
-      if (accountMeta.expectedEmail && email && email.toLowerCase() !== accountMeta.expectedEmail.toLowerCase()) {
+      const identity = email && accountMeta.expectedEmail?.startsWith('sha256:')
+        ? 'sha256:' + createHash('sha256').update(email.toLowerCase()).digest('hex') : email?.toLowerCase();
+      if (accountMeta.expectedEmail && (email || ultra2 && accountMeta.id === 'ultra') && identity !== accountMeta.expectedEmail.toLowerCase()) {
         throw fail('drive_account_mismatch', 'Google Drive account does not match the configured account', 503);
       }
       const storage = about.storageQuota && typeof about.storageQuota === 'object' ? about.storageQuota : {};
