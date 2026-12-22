@@ -52,7 +52,7 @@ test('the quota value is the window with the least remaining, extras included', 
   const item = byId(items, 'provider.claude.quota');
   assert.equal(item.value, 41);
   assert.equal(item.unit, 'percent');
-  assert.equal(item.detail.windows.length, 2);
+  assert.equal(item.detail.windows.length, 3);
   assert.equal(item.expired, false);
 });
 
@@ -689,7 +689,7 @@ test('multi-Ultra peers project in numeric order with independent active, 3p, fr
   assert.deepEqual(single.filter((i) => i.group === 'google-ai-pro').map((i) => i.id), ['provider.google-ai-pro-ultra.quota']);
 });
 
-test('Claude Ultra omits 5h window (300m) while preserving weekly and Fable windows', () => {
+test('Claude Max keeps both 5h and weekly limits', () => {
   const items = projection([{
     id: 'claude',
     kind: 'quota',
@@ -702,7 +702,7 @@ test('Claude Ultra omits 5h window (300m) while preserving weekly and Fable wind
   }]);
   const claude = byId(items, 'provider.claude.quota');
   assert.equal(claude.value, 49);
-  assert.deepEqual(claude.detail.windows.map(w => [w.label, w.windowMinutes]), [['Weekly', 10080]]);
+  assert.deepEqual(claude.detail.windows.map(w => [w.label, w.windowMinutes]), [['Session', 300], ['Weekly', 10080]]);
 });
 
 test('Muse accounts consolidate into a single unified Muse entry preferring the active available account', () => {

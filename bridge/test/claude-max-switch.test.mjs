@@ -140,7 +140,7 @@ function assertIndependentPickerRoutes(opts) {
     assert.equal(p.provider, 'antigravity');
     assert.notEqual(p.id, opts.defaultProfile);
   }
-  assert.ok(!opts.chat.models.some(m => m.provider === 'devin' || m.provider === 'pi-local' || m.provider === 'claude' || /sonnet/i.test(m.model)));
+  assert.ok(!opts.chat.models.some(m => m.provider === 'devin' || m.provider === 'pi-local'));
   const chatAgyOpus = opts.chat.models.find(m => m.provider === 'antigravity' && m.chatModel === 'claude-opus-5-5');
   assert.ok(chatAgyOpus && chatAgyOpus.chatProvider === 'laa-agy', 'Antigravity Claude Opus 5.5 is exposed in Chat for Session/Chat parity');
   assert.deepEqual(opts.profiles.filter(p => p.id.startsWith('carbon-')).map(p => p.id), ['carbon-high']);
@@ -149,16 +149,17 @@ function assertIndependentPickerRoutes(opts) {
   assert.deepEqual(chatCarbon.efforts, ['low', 'medium', 'high']);
 }
 
-test('live HQ models.json (manual parents separate from Claude Max, Pi Google first, 3 Colab models): flow config, routing, and picker invariants', () => {
+test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow config, routing, and picker invariants', () => {
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
-  assert.equal(claudeMaxEnabled(liveTable), false);
+  assert.equal(claudeMaxEnabled(liveTable), true);
   const opts = sessionOptionsFrom(liveTable);
   // req_521cef655654: DeepSeek/DS1214 is subagent-only and never the default Session parent.
-  assert.equal(opts.defaultProfile, piGoogleMandatory(liveTable) ? 'pi-neon-high' : liveTable.picker.defaultProfile);
+  assert.equal(opts.defaultProfile, 'opus-55-high');
   assertIndependentPickerRoutes(opts);
+  assert.deepEqual(opts.chat.models.filter(m => m.provider === 'claude').map(m => m.model), ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5']);
   assert.ok(!opts.harnesses.some((h) => h.id === 'devin'));
-  assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
-  assert.ok(!opts.profiles.some((p) => p.provider === 'claude' || p.provider === 'pi-claude-api'));
+  assert.ok(opts.harnesses.some((h) => h.id === 'claude'));
+  assert.ok(!opts.profiles.some((p) => p.provider === 'pi-claude-api'));
   assert.ok(!opts.profiles.some((p) => p.id.startsWith('agy-sonnet-')));
   assert.ok(opts.profiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
   assert.ok(!opts.profiles.some((p) => p.id === 'dots-max' || p.provider === 'dots'), 'Dots is retired from Hortensia');
@@ -181,20 +182,20 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
     ['preset-uncensored-fast-light', 'pi-refuseless', 'preset:uncensored-fast-light', true, true],
   ]);
   const allPresets = opts.profiles.filter((p) => p.preset === true);
-  assert.equal(allPresets.length, 10);
-  assert.equal(opts.switchProfiles.filter((p) => p.preset === true).length, 10, 'all 10 presets are also available in mid-session switchProfiles');
+  assert.equal(allPresets.length, 15);
+  assert.equal(opts.switchProfiles.filter((p) => p.preset === true).length, 15, 'all 15 presets are also available in mid-session switchProfiles');
   assert.ok(allPresets.some((p) => p.id === 'preset-helium-astra' && p.provider === 'antigravity'), 'Design & Astra preset present under Antigravity');
   assert.ok(!opts.chat.models.some((m) => String(m.model).startsWith('preset:')), 'presets never leak into Staff Chat');
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
   const direct = 'pi-deepinfra-deepseek-flash-high';
-  const parent = 'pi-gpt-6.3-astra-high';
+  const parent = 'opus-55-high';
   // Automatic implementation packages are parents, not attached workers.
-  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-high');
-  assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-high' }), null);
+  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-xhigh');
+  assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-xhigh' }), null);
   assert.deepEqual(cfg.problems, []);
-  assert.deepEqual(cfg.implementation.allowedProfiles, [parent]);
+  assert.deepEqual(cfg.implementation.allowedProfiles, [parent, 'opus-xhigh', 'opus-max', 'pi-gpt-6.3-astra-xhigh']);
   assert.equal(cfg.implementation.defaultProfile, parent);
   assert.equal(cfg.verifier.route, direct);
   for (const profile of ['neon-high', direct, parent]) {
@@ -260,8 +261,8 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
     assert.equal(refHit.uncensored, true);
     assert.notEqual(refHit.id, opts.defaultProfile);
     assert.ok(
-      !profiles.some(({ id, model, preset, provider }) => !allowedManualSessionDeepSeekEmber.has(id) && !(preset === true && (provider === 'antigravity' || (provider === 'pi' && id === 'preset-astra-ds1214' && model === 'preset:astra-ds1214'))) && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
-      'only DeepInfra DS1214, On-Hold OpenCode Go DS1214 Fast/Ember 1.1, Refuseless DS1214 Abliterated, and approved Antigravity or Astra Orchestrator+Swarm presets may reference DS1214',
+      !profiles.some(({ id, model, preset, provider }) => !allowedManualSessionDeepSeekEmber.has(id) && !(preset === true && (provider === 'antigravity' || (provider === 'claude' && /^preset-opus-ds1214-(medium|high)$/.test(id)) || (provider === 'pi' && id === 'preset-astra-ds1214' && model === 'preset:astra-ds1214'))) && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
+      'only DeepInfra DS1214, On-Hold OpenCode Go DS1214 Fast/Ember 1.1, Refuseless DS1214 Abliterated, and approved Antigravity, Claude or Astra Orchestrator+Swarm presets may reference DS1214',
     );
     assert.ok(
       !profiles.some(({ id, provider, model }) => /pi-local|colab-qwen|colab-gemma|laa-colab-open-llm-(?:qwen|gemma)|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i.test(`${id} ${provider} ${model}`)),
@@ -274,9 +275,8 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   const adv = advisorTask({ flow, config: cfg });
   const ruleLine = adv.prompt.split('\n').find((line) => line.startsWith('- "profile" is one of:'));
   assert.ok(ruleLine.includes(cfg.implementation.allowedProfiles.join(', ')));
-  assert.match(ruleLine, /Astra High parent/);
+  assert.match(ruleLine, /Opus 5.5 High/);
   assert.doesNotMatch(ruleLine, /default to Neon/i);
-  assert.ok(!/\b(?:agy-)?opus-(?:low|medium|high|xhigh|max)\b/.test(ruleLine));
   assert.ok(!ruleLine.includes('mythos-high'));
 
   const brief = packageTask({
@@ -289,23 +289,27 @@ test('live HQ models.json (manual parents separate from Claude Max, Pi Google fi
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  // Owner 2026-12-21 policy: Astra = Design/Review/Adviser only; Helium = Work Parent only;
-  // all subagent implementation workers = DS1214 High default (Max for hard/critical/L/XL).
-  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-high', advisor: null, preset: 'preset-helium-ds1214' });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'M' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-high', advisor: null, preset: 'preset-helium-ds1214' });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'L' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-high', advisor: null, preset: 'preset-helium-ds1214' });
-  assert.deepEqual(planRoute({ domain: 'design', tier: 'M' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: null, preset: 'preset-helium-astra' });
-  assert.deepEqual(planRoute({ domain: 'design', tier: 'L' }, { registry: liveTable }), { profile: 'helium-high', fallback: null, worker: 'pi-gpt-6.3-astra-high', advisor: null, preset: 'preset-helium-astra' });
-  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'L' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-high', advisor: null, preset: 'preset-neon-ds1214' });
-  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { registry: liveTable }), { profile: 'neon-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-high', advisor: null, preset: 'preset-neon-ds1214' });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { registry: liveTable }), { profile: 'neon-xhigh', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-max', advisor: 'pi-gpt-6.3-astra-max', preset: 'preset-neon-astra-helium' });
-  assert.deepEqual(planRoute({ domain: 'trading', tier: 'L' }, { registry: liveTable }), { profile: 'carbon-high', fallback: null, worker: 'pi-fireworks-deepseek-flash-ultrafast-max', advisor: 'pi-gpt-6.3-astra-max', preset: 'preset-carbon-astra-helium' });
+  for (const [domain, tier, profile] of [['architecture','S','opus-55-high'],['implementation','M','opus-55-high'],['security','Hard','opus-xhigh'],['design','L','opus-max'],['trading','L','opus-xhigh']]) {
+    const result = planRoute({ domain, tier }, { registry: liveTable });
+    assert.equal(result.profile, profile);
+    assert.equal(result.worker, 'pi-fireworks-deepseek-flash-ultrafast-high');
+    assert.equal(result.fallback, null);
+    assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude' }).profile, result.worker);
+  }
+  assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable}).profile, 'pi-gpt-6.3-astra-xhigh');
+  const normal = structuredClone(liveTable);
+  normal.dispatch.claudeWork.surge = false;
+  for (const [tier, effort] of [['S','medium'],['Hard','high']]) {
+    const pair = planRoute({domain:'implementation', tier}, {registry:normal});
+    assert.equal(pair.profile, 'opus-' + effort);
+    assert.ok(pair.worker.endsWith('-' + effort));
+  }
   for (const [domain, tier, expectedChild] of [
     ['architecture', 'S', 'pi-fireworks-deepseek-flash-ultrafast-high'],
     ['security', 'S', 'pi-fireworks-deepseek-flash-ultrafast-high'],
     ['implementation', 'Hard', 'pi-fireworks-deepseek-flash-ultrafast-max'],
     ['design', 'M', 'pi-gpt-6.3-astra-high'],
-    ['review', 'Hard', 'pi-gpt-6.3-astra-max'],
+    ['review', 'Hard', 'pi-gpt-6.3-astra-xhigh'],
   ]) {
     assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google' }), { profile: expectedChild, fallback: null, worker: null, advisor: null });
   }
@@ -579,7 +583,7 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
   assert.equal(opts.defaultProfile, 'pi-neon-high');
   const offNoPiMandatory = structuredClone(off);
   offNoPiMandatory.dispatch.googleRoute.mandatoryAllRoutes = false;
-  assert.equal(sessionOptionsFrom(offNoPiMandatory).defaultProfile, off.picker.defaultProfile);
+  assert.equal(sessionOptionsFrom(offNoPiMandatory).defaultProfile, 'neon-high');
   assert.doesNotMatch(sessionOptionsFrom(offNoPiMandatory).defaultProfile, /deepseek|deepinfra/);
   assert.ok(!opts.profiles.some((p) => p.provider === 'claude' || isClaudeSubscriptionProfile(p.id, off)));
   assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
@@ -590,7 +594,7 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', modelsFile, apiOverride: false });
   assert.equal(cfg.claudeMax, false);
   // req_521cef655654: the flow design adviser is Astra High; DeepSeek stays subagent-only.
-  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-high');
+  assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-xhigh');
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(cfg)), false);
   const adv = advisorTask({
     flow: { id: 'flw_live_clone', size: 'M', risk: [], request: { title: 'テスト', details: '詳細', repo: null }, staff: [] },

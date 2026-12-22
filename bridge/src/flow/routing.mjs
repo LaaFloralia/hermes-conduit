@@ -63,6 +63,14 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
   const claudeMaxActive = typeof claudeMax === 'boolean'
     ? claudeMax
     : claudeMaxEnabledFromFile(modelsFile ? { file: modelsFile } : undefined);
+  if (claudeMaxActive && !apiOverride && allowedProfiles?.includes('opus-55-high')) {
+    const topic = text(pkg.title, pkg.purpose, request.title, request.details);
+    const profile = /3d|３Ｄ|Blender|RealityKit|立体造形/iu.test(topic) ? 'pi-gpt-6.3-astra-xhigh'
+      : /Gazania|Triteleia|トレード|自動売買|trading/iu.test(topic) ? 'opus-xhigh'
+      : /UI|UX|デザイン|design/iu.test(topic) || isStudioProduction(topic) ? 'opus-max'
+      : size === 'XL' || ownerAskedXhigh(request) || from === 'opus-xhigh' ? 'opus-xhigh' : 'opus-55-high';
+    if (allowedProfiles.includes(profile)) return profile === from ? keep : { profile, rule: 'claude_work', from };
+  }
   if (apiOverride || pkg.profileFallback) return keep;
   if (from === 'pi-gpt-6.3-astra-max' || from === 'pi-gpt-6.3-astra-high') {
     const allowedAstraSub = (id) => !RETIRED_OPUS_OR_SONNET_RE.test(id)

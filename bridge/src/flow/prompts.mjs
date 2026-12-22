@@ -101,6 +101,8 @@ const designExample = (profiles, roles) => JSON.stringify({
 }, null, 1);
 
 function buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }) {
+  if (claudeMaxActive && defaultProfile === 'opus-55-high')
+    return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Use Opus 5.5 High for ordinary work, XHigh for critical work including Gazania, Max for UI/UX, and Astra XHigh for 3D. DS1214 works on eligible subtasks only.`;
   if (profiles.length === 1 && defaultProfile === 'pi-gpt-6.3-astra-high' && profiles[0] === defaultProfile)
     return `- "profile" is one of: ${defaultProfile}. Default ${defaultProfile}. Use an Astra High parent. DS1214 is for attached public workers only. Require evidence of the actual outcome, not just file presence.`;
   const simpleSeat = profiles.includes('hydrogen-high') ? 'hydrogen-high' : (profiles.includes('hydrogen-medium') ? 'hydrogen-medium' : defaultProfile);

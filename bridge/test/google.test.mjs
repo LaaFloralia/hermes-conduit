@@ -35,7 +35,10 @@ async function syntheticGoogleModule(routing) {
     await rm(dir, { recursive: true, force: true });
   }
 }
-const { createGoogleDrive, createUltraGoogleConnection } = await syntheticGoogleModule({ primary: 'ultra2', expectedEmail: sha256Email('laalabx@gmail.com') });
+const ultraFixtureEmail = 'ultra-fixture@example.test';
+const { createGoogleDrive, createUltraGoogleConnection } = await syntheticGoogleModule({
+  primary: 'ultra2', expectedEmail: sha256Email(ultraFixtureEmail),
+});
 const draft = { calendarId: 'primary', title: '予定', start: '2026-11-02T10:00:00+09:00', end: '2026-11-02T11:00:00+09:00', timeZone: 'Asia/Tokyo', allDay: false };
 
 test('one OAuth refresh is shared across concurrent Drive and Calendar reads; targets and errors do not leak credentials', async () => {
@@ -485,7 +488,7 @@ test('createUltraGoogleConnection isolates env/tokens from Workspace and guards 
       }
       if (u.pathname === '/drive/v3/about') {
         return json({
-          user: { emailAddress: 'laalabx@gmail.com', displayName: 'Ultra' },
+          user: { emailAddress: ultraFixtureEmail, displayName: 'Ultra' },
           storageQuota: { limit: '30000000000000', usage: '1000000000000', usageInDrive: '900000000000', usageInDriveTrash: '0' },
         });
       }

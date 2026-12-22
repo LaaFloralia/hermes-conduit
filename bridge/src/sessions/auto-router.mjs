@@ -15,7 +15,7 @@ import {
 export const TIERS = Object.freeze(['S', 'M', 'L', 'Hard', 'Critical']);
 export const ROUTE_POLICY = 'bridge-subscriptions-v2';
 const ASTRA = 'pi-gpt-6.3-astra-high';
-const ASTRA_MAX = 'pi-gpt-6.3-astra-max';
+const ASTRA_XHIGH = 'pi-gpt-6.3-astra-xhigh';
 const SPECIALIST = new Set(['design', 'implementation', 'architecture', 'security', 'review', 'trading']);
 function hasAstra(registry, id) {
   const entry = registry?.profiles?.[id];
@@ -141,10 +141,11 @@ export function gradeSession({ prompt, purpose, completion, scope, requirement, 
   const criticalFloor = /multi[- ]system outage|全体障害/iu.test(text) || (risk.includes('delete') && surfaces > 3) ? 4 : 0;
   const tier = TIERS[Math.max(score, riskFloor, designFloor, criticalFloor)];
   return { tier, domain, risk, surfaces: Math.min(surfaces, 9), migration, ambiguous,
+    ...(/(?:3[DＤ]|３[DＤ]|三次元|Blender|RealityKit|SceneKit|\.usdz\b|\.glb\b)/iu.test(text) ? { threeD: true } : {}),
     ...(isStudioProduction(text) ? { studio: true } : {}) };
 }
 
-export function planRoute({ tier, domain, studio = false }, { isChild = false, parentProvider, role, claudeMax, registry, modelsFile } = {}) {
+export function planRoute({ tier, domain, threeD = false, studio = false }, { isChild = false, parentProvider, role, claudeMax, registry, modelsFile } = {}) {
   const baseline = ({ trading: 'architecture', review: 'implementation', orchestration: 'japanese', writing: 'japanese', chore: 'japanese' })[domain] ?? domain;
   const cell = routes[baseline]?.[TIERS.indexOf(tier)];
   if (!cell) throw new TypeError('invalid auto-route grade');
@@ -153,13 +154,13 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
   const hardTask = TIERS.indexOf(tier) >= 3;
   const nativeGoogleOrPi = ['pi', 'antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider);
   const advising = role === 'advisor' || role === 'adviser';
-  const astra = advising || hardTask || domain === 'trading' ? ASTRA_MAX : ASTRA;
-  const astraActive = hasAstra(resolved.registry, ASTRA) || hasAstra(resolved.registry, ASTRA_MAX);
+  const astra = advising || hardTask || domain === 'trading' ? ASTRA_XHIGH : ASTRA;
+  const astraActive = hasAstra(resolved.registry, ASTRA) || hasAstra(resolved.registry, ASTRA_XHIGH);
   const dsRoute = resolved.registry?.dispatch?.deepseekRoute ?? {};
   const dsPrimary = dsRoute.primary === 'pi-fireworks' ? 'pi-fireworks' : 'pi-deepinfra';
   const dsPrimaryProfiles = dsRoute.profiles?.[dsPrimary] ?? {};
   const pickDs = (effort) => {
-    const nativeEffort = effort === 'max' ? 'max' : 'high';
+    const nativeEffort = ['max', 'medium'].includes(effort) ? effort : 'high';
     const preferred = dsPrimaryProfiles?.[nativeEffort];
     if (preferred && resolved.registry?.profiles?.[preferred]) return preferred;
     const fw = `pi-fireworks-deepseek-flash-ultrafast-${nativeEffort}`;
@@ -168,6 +169,37 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
     if (resolved.registry?.profiles?.[di]) return di;
     return resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high'] ? 'pi-deepinfra-deepseek-flash-high' : null;
   };
+  const maxWork = resolved.registry?.dispatch?.claudeWork;
+  if (resolved.claudeMax && maxWork?.enabled && domain !== 'routine') {
+    if (threeD && (!isChild || parentProvider === 'claude')) {
+      if (!hasAstra(resolved.registry, ASTRA_XHIGH)) return { hold: 'studio_route_unavailable' };
+      return { profile: ASTRA_XHIGH, fallback: null, worker: isChild ? null : pickDs('high'), advisor: null };
+    }
+    if (!isChild && maxWork.surge) {
+      const preset = domain === 'trading' ? maxWork.critical : studio || domain === 'design' ? maxWork.design
+        : hardTask || domain === 'security' ? maxWork.critical : maxWork.work;
+      const spec = resolved.registry.orchestratorPresets?.find(p => p.id === preset);
+      const expected = preset === maxWork.design ? 'opus-max' : preset === maxWork.critical ? 'opus-xhigh' : 'opus-55-high';
+      if (!spec || spec.parentProfile !== expected || spec.harnessId !== 'claude'
+        || spec.workers?.[0] !== 'pi-fireworks-deepseek-flash-ultrafast-high') return { hold: 'claude_route_unavailable' };
+      return { profile: spec.parentProfile, fallback: null, worker: spec.workers[0], advisor: spec.adviser, preset };
+    }
+    const difficult = hardTask || tier === 'L' || studio || ['architecture', 'security', 'design', 'trading'].includes(domain);
+    const effort = difficult ? 'high' : 'medium';
+    if (isChild && parentProvider === 'claude') {
+      const visual = advising;
+      const profile = visual ? ASTRA_XHIGH : pickDs(maxWork.surge ? 'high' : effort);
+      return profile && resolved.registry.profiles[profile] ? { profile, fallback: null, worker: null, advisor: null }
+        : { hold: 'child_transport_unavailable' };
+    }
+    if (!isChild) {
+      const preset = difficult ? maxWork.hard : maxWork.normal;
+      const spec = resolved.registry.orchestratorPresets?.find(p => p.id === preset);
+      if (!spec || spec.parentProfile !== `opus-${effort}` || spec.harnessId !== 'claude'
+        || spec.workers?.[0] !== `pi-fireworks-deepseek-flash-ultrafast-${effort}`) return { hold: 'claude_route_unavailable' };
+      return { profile: spec.parentProfile, fallback: null, worker: spec.workers[0], advisor: spec.adviser, preset };
+    }
+  }
   if (isChild) {
     // Owner 2026-12-21: Astra is Design / Review (Veritas) / Adviser ONLY;
     // Helium is Work Parent-only; all subagent implementation workers are fixed to DS1214 (high default, max hard).
@@ -177,7 +209,7 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
         return { profile: STUDIO_PROFILE, fallback: null, worker: null, advisor: null };
       }
     }
-    if (advising && hasAstra(resolved.registry, ASTRA) && !hasAstra(resolved.registry, ASTRA_MAX)) {
+    if (advising && hasAstra(resolved.registry, ASTRA) && !hasAstra(resolved.registry, ASTRA_XHIGH)) {
       return { hold: 'advisor_route_unavailable' };
     }
     const isDesignChild = domain === 'design' || studio;
@@ -218,8 +250,8 @@ export function planRoute({ tier, domain, studio = false }, { isChild = false, p
       : (isApexTier || isCriticalTier)
         ? pickDs('max')
         : pickDs('high');
-    const advisor = (isApexTier || isCriticalTier) && hasAstra(resolved.registry, ASTRA_MAX)
-      ? ASTRA_MAX
+    const advisor = (isApexTier || isCriticalTier) && hasAstra(resolved.registry, ASTRA_XHIGH)
+      ? ASTRA_XHIGH
       : null;
     const preset = isApexTier
       ? 'preset-carbon-astra-helium'
@@ -358,7 +390,8 @@ export function isConfidentialSession({ body = {}, prompt = '', purpose = '', sc
 export function isStandingProfile(id, opts = {}) {
   if (typeof id !== 'string') return false;
   const { claudeMax, registry } = resolveRegistryAndSwitch(opts);
-  if ([ASTRA, ASTRA_MAX].includes(id)) return hasAstra(registry, id);
+  if ([ASTRA, ASTRA_XHIGH].includes(id)) return hasAstra(registry, id);
+  if (claudeMax && registry?.dispatch?.claudeWork?.enabled && /^opus-(medium|high|55-high|xhigh|max)$/.test(id)) return true;
   if ((claudeMax ? STANDING_ALL_RE : STANDING_CLAUDE_OFF_RE).test(id)) return true;
   return isPiGooglePrimary(registry) && STANDING_PI_GOOGLE_RE.test(id);
 }
