@@ -1497,7 +1497,11 @@ final class LAATodayCalendarTests: XCTestCase {
                             }
                     )
                 } else {
-                    root = AnyView(NavigationStack { view })
+                    // Standalone panes normally inherit the Plan container's background.
+                    root = AnyView(NavigationStack {
+                        view.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(LAAColor.background.ignoresSafeArea())
+                    })
                 }
                 let host = UIHostingController(rootView: root
                     .environmentObject(LAABridgeSession(statusForTesting: status))
@@ -1529,7 +1533,7 @@ final class LAATodayCalendarTests: XCTestCase {
                     try png.write(to: url, options: .atomic)
                 }
                 let attachment = XCTAttachment(image: image)
-                attachment.name = "today-i18n-\(langCode)-\(name)-440x956"
+                attachment.name = "today-i18n-\(langCode)-\(name)-\(Int(size.width))x\(Int(size.height))"
                 attachment.lifetime = .keepAlways
                 add(attachment)
             }
