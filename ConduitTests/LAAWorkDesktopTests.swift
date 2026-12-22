@@ -481,5 +481,42 @@ final class LAAWorkDesktopTests: XCTestCase {
         XCTAssertEqual(searched.depthsByID[parent.id], 0)
         XCTAssertEqual(searched.depthsByID[kidA.id], 1)
     }
+
+    func testDesktopListRetainsClosedChildrenOnceAndKeepsParentInSearch() throws {
+        let parent = try decodeSession("ses_parent", name: "親｜実行中", phase: "running", updatedAt: "2026-12-21T10:00:00Z")
+        let closed = try decodeSession("ses_closed", name: "子｜完了検証", parentId: parent.id, phase: "closed",
+                                       updatedAt: "2026-12-21T09:50:00Z")
+        let archived = try decodeSession("ses_archived", name: "子｜保管検証", parentId: parent.id, phase: "closed",
+                                         updatedAt: "2026-12-21T09:40:00Z", archivedAt: "2026-12-21T09:41:00Z")
+        let orphan = try decodeSession("ses_orphan", name: "子｜親不在", parentId: "ses_missing", phase: "closed",
+                                       updatedAt: "2026-12-21T09:30:00Z")
+        let archRoot = try decodeSession("ses_arch_root", name: "過去の親", phase: "closed",
+                                         updatedAt: "2026-12-20T00:00:00Z", archivedAt: "2026-12-20T01:00:00Z")
+        let archChild = try decodeSession("ses_arch_child", name: "子｜過去の子", parentId: archRoot.id, phase: "closed",
+                                          updatedAt: "2026-12-20T00:10:00Z")
+
+        let retained = LAAWorkSessionOrder.retainForList(
+            [parent, closed, archived, closed, parent, orphan, archRoot, archChild, archived], archived: false)
+        XCTAssertEqual(retained.map(\.id), [parent.id, closed.id, archived.id])
+        XCTAssertEqual(Set(retained.map(\.id)).count, 3)
+
+        let collapsed = LAAWorkDesktopList.SessionIndex.build(
+            sessions: retained, projects: [], search: "", projectOrder: false, expanded: [])
+        XCTAssertEqual(collapsed.ordered.map(\.id), [parent.id])
+        XCTAssertEqual(collapsed.childrenByID[parent.id]?.count, 2)
+
+        let expanded = LAAWorkDesktopList.SessionIndex.build(
+            sessions: retained, projects: [], search: "", projectOrder: false, expanded: [parent.id])
+        XCTAssertEqual(expanded.ordered.map(\.id), [parent.id, closed.id, archived.id])
+        XCTAssertEqual(expanded.depthsByID[parent.id], 0)
+        XCTAssertEqual(expanded.depthsByID[closed.id], 1)
+        XCTAssertEqual(expanded.depthsByID[archived.id], 1)
+
+        let searched = LAAWorkDesktopList.SessionIndex.build(
+            sessions: retained, projects: [], search: "完了検証", projectOrder: false, expanded: [])
+        XCTAssertEqual(searched.ordered.map(\.id), [parent.id, closed.id])
+        XCTAssertEqual(searched.depthsByID[parent.id], 0)
+        XCTAssertEqual(searched.depthsByID[closed.id], 1)
+    }
 }
 #endif

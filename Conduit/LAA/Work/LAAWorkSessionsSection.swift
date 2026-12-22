@@ -756,11 +756,12 @@ struct LAAWorkSessionsSection: View {
             }.map(\.id))
             for session in sessions where ids.contains(session.id) {
                 var parent = session.parentId
-                var seen = Set<String>()
+                var seen = Set([session.id])
                 while let id = parent, seen.insert(id).inserted, let row = byID[id] {
-                    ids.insert(id)
                     parent = row.parentId
                 }
+                // Do not turn a cyclic reference into a second search match.
+                if parent == nil { ids.formUnion(seen) }
             }
             return sessions.filter { ids.contains($0.id) }
         }
@@ -855,10 +856,15 @@ enum LAAWorkSessionScope {
     static func `default`(_ sessions: [LAAWorkSession], projects: [LAAWorkProject]) -> [LAAWorkSession] {
         let laaProjects = Set(projects.filter { $0.name == "LAA" }.map(\.id))
         var keep = Set<String>()
+        let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for session in sessions where !session.isArchived {
-            if session.isFavorite
-                || session.cwd == "/Users/laa"
-                || session.projectId.map(laaProjects.contains) == true { keep.insert(session.id) }
+            guard session.isFavorite || session.cwd == "/Users/laa"
+                || session.projectId.map(laaProjects.contains) == true else { continue }
+            // A scoped or pinned child needs its ancestors in the same section.
+            var current: LAAWorkSession? = session
+            while let row = current, keep.insert(row.id).inserted {
+                current = row.parentId.flatMap { byID[$0] }
+            }
         }
         var changed = true
         while changed {
@@ -988,22 +994,23 @@ enum LAAWorkSessionOrder {
         !row.isArchived && (row.needsDecision || ["running", "created", "awaiting_decision"].contains(row.phase))
     }
 
-    /// An archived row needs an unbroken path to an active session (active
-    /// list) or an archived root (archive page). Never promote a partial tree.
+    /// A child, even one finished but not yet archived, must reach a root
+    /// in this list. Overlapping cursor pages must not inflate disclosures.
     static func retainForList(_ sessions: [LAAWorkSession], archived: Bool) -> [LAAWorkSession] {
         let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var memo: [String: Bool] = [:]
         memo.reserveCapacity(sessions.count)
         func belongs(_ row: LAAWorkSession) -> Bool {
-            guard row.isArchived else { return !archived }
-            guard let parentID = row.parentId else { return archived }
+            guard let parentID = row.parentId else { return row.isArchived == archived }
+            if archived && !row.isArchived { return false }
             if let cached = memo[row.id] { return cached }
             memo[row.id] = false // Break cycles before following the parent.
             let keep = byID[parentID].map(belongs) ?? false
             memo[row.id] = keep
             return keep
         }
-        return sessions.filter { belongs($0) }
+        var seen = Set<String>()
+        return sessions.filter { seen.insert($0.id).inserted && belongs($0) }
     }
 
     static func projectID(_ row: LAAWorkSession, in rows: [LAAWorkSession]) -> String? {
@@ -1058,7 +1065,7 @@ enum LAAWorkSessionOrder {
             let rows = tree(root)
             if rows.contains(where: \.isFavorite) { pinned += rows } else { recent += rows }
         }
-        recent += sorted.filter { !visited.contains($0.id) }
+        recent += sorted.filter { visited.insert($0.id).inserted }
         return (pinned, recent)
     }
     /// Everything under each session that has children, however deep.

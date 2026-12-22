@@ -45,26 +45,7 @@ enum LAAWorkDesktopList {
             revealID: String? = nil
         ) -> SessionIndex {
             let searching = !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            let filtered: [LAAWorkSession]
-            if searching {
-                let allByID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                var keepIDs = Set(sessions.filter {
-                    LAAWorkRef.matches(search, ref: $0.ref, text: [$0.name, $0.observed?.model ?? $0.requested?.model ?? ""])
-                }.map(\.id))
-                // Keep the ancestor chain of any matched archived child so archived
-                // subagents never float as top-level rows in search results.
-                for session in sessions where session.isArchived && keepIDs.contains(session.id) {
-                    var parent = session.parentId
-                    var seen = Set([session.id])
-                    while let id = parent, seen.insert(id).inserted, let row = allByID[id] {
-                        keepIDs.insert(id)
-                        parent = row.parentId
-                    }
-                }
-                filtered = sessions.filter { keepIDs.contains($0.id) }
-            } else {
-                filtered = sessions
-            }
+            let filtered = LAAWorkSessionsSection.RenderIndex.filter(sessions: sessions, query: search)
             let groups = LAAWorkSessionOrder.sections(filtered)
             var rows = groups.active + groups.pinned + groups.recent
             let byID = Dictionary(filtered.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -144,7 +125,7 @@ enum LAAWorkDesktopList {
             return SessionIndex(
                 reveal: reveal,
                 ordered: ordered,
-                childrenByID: LAAWorkSessionOrder.descendants(filtered),
+                childrenByID: LAAWorkSessionOrder.descendants(rows),
                 depthsByID: depthsByID,
                 projectsByID: projectsByID,
                 projectBySessionID: projectBySessionID,

@@ -870,11 +870,11 @@ export function createSessionService({
           ? { ...dirObs, effort: previous.observed.effort }
           : dirObs;
         const mergedRuntimeVerified = Boolean(state.modelCheck.runtimeVerified || keepVerified);
-        // A missing directory entry must not turn an archived child into a root.
+        // A missing directory entry must not turn a child into a root.
         // Prefer the stable Bridge ID, including after parent model switches.
         const parentAgentId = a.labels?.['paseo.parent-agent-id'];
         const parentId = ids.get(parentAgentId) ?? previous?.parentId
-          ?? ((a.archivedAt || previous?.archivedAt) && typeof parentAgentId === 'string' && parentAgentId
+          ?? (typeof parentAgentId === 'string' && parentAgentId
             ? (known.get(parentAgentId)?.id ?? daemonSessionID(parentAgentId)) : null);
         return { id: ids.get(a.id), requestId: `paseo-${a.id}`, source: previous ? (previous.source ?? 'bridge') : 'paseo',
           parentId,
@@ -1063,10 +1063,8 @@ export function createSessionService({
     const isVisibleInScope = (record) => !record.daemonDeletedAt && !record.routine && (daemon || !isWorktree(record));
     const isArchivedRecord = (record) => Boolean(record.archivedAt || record.daemonArchivedAt);
 
-    // When `includeArchivedChildren=true` is requested on the active list, retain
-    // visible archived descendants whose unbroken visible parent chain reaches an
-    // unarchived session in the same filtered scope. Archived roots, children of
-    // archived/deleted/routine parents, and archived cycles are never retained.
+    // Only the opt-in tree list requires an unbroken path to a visible,
+    // unarchived root. A child can finish before its archive flag arrives.
     let retainedIds = null;
     if (retainArchivedDescendants) {
       const visibleById = new Map();
@@ -1074,21 +1072,18 @@ export function createSessionService({
         if (isVisibleInScope(record)) visibleById.set(record.id, record);
       }
       const memo = new Map();
-      const hasActiveAncestor = (record) => {
+      const hasActiveRoot = (record) => {
+        if (!record.parentId) return !isArchivedRecord(record);
         if (memo.has(record.id)) return memo.get(record.id);
-        if (!isArchivedRecord(record)) {
-          memo.set(record.id, true);
-          return true;
-        }
-        memo.set(record.id, false);
-        const parent = record.parentId ? visibleById.get(record.parentId) : null;
-        const ok = parent ? hasActiveAncestor(parent) : false;
-        memo.set(record.id, ok);
-        return ok;
+        memo.set(record.id, false); // Break cycles.
+        const parent = visibleById.get(record.parentId);
+        const keep = !!parent && hasActiveRoot(parent);
+        memo.set(record.id, keep);
+        return keep;
       };
       retainedIds = new Set();
       for (const record of visibleById.values()) {
-        if (hasActiveAncestor(record)) retainedIds.add(record.id);
+        if (hasActiveRoot(record)) retainedIds.add(record.id);
       }
     }
 

@@ -239,3 +239,146 @@ test('listSessions includeArchivedChildren retains archived descendants of activ
   assert.equal(archivedOnly.body.data.items.every((item) => item.archivedAt !== null), true);
   assert.equal(archivedOnly.body.data.items.some((item) => item.name === 'Gazania｜親'), false);
 });
+
+test('includeArchivedChildren pagination, parentId and scope=all keep the same retention boundary', async (t) => {
+  const rows = [
+    agent('p1', '親A', { status: 'running', updatedAt: '2026-12-21T10:00:00Z' }),
+    child('c1', '子A｜実行中', 'p1', { status: 'running', updatedAt: '2026-12-21T09:59:00Z' }),
+    child('c2', '子A｜ブリッジ保管', 'p1', { status: 'closed', updatedAt: '2026-12-21T09:58:00Z' }),
+    child('c3', '子A｜デーモン保管', 'p1', {
+      status: 'closed',
+      archivedAt: '2026-12-21T09:57:00Z',
+      updatedAt: '2026-12-21T09:57:00Z',
+    }),
+    child('g1', '孫A｜保管済み', 'c3', {
+      status: 'closed',
+      archivedAt: '2026-12-21T09:56:00Z',
+      updatedAt: '2026-12-21T09:56:00Z',
+    }),
+    child('d1', '削除された親', 'p1', { updatedAt: '2026-12-21T09:54:00Z' }),
+    child('c4', '子A｜削除親の保管', 'd1', {
+      status: 'closed',
+      archivedAt: '2026-12-21T09:55:00Z',
+      updatedAt: '2026-12-21T09:55:00Z',
+    }),
+    child('rc', '子A｜定期保管', 'p1', {
+      status: 'closed',
+      archivedAt: '2026-12-21T09:53:00Z',
+      updatedAt: '2026-12-21T09:53:00Z',
+      labels: { 'laa-cron': 'daily-20261221' },
+    }),
+    agent('ar', '保管済みの親', { status: 'closed', archivedAt: '2026-12-21T09:00:00Z' }),
+    child('ark', '子｜保管済み親の子', 'ar', {
+      status: 'closed',
+      archivedAt: '2026-12-21T09:01:00Z',
+      updatedAt: '2026-12-21T09:01:00Z',
+    }),
+    child('orphan', '子｜親不在の保管', 'missing', {
+      status: 'closed',
+      archivedAt: '2026-12-21T09:02:00Z',
+      updatedAt: '2026-12-21T09:02:00Z',
+    }),
+    child('cyc-a', '子｜循環A', 'cyc-b', {
+      status: 'closed',
+      archivedAt: '2026-12-21T09:03:00Z',
+      updatedAt: '2026-12-21T09:03:00Z',
+    }),
+    child('cyc-b', '子｜循環B', 'cyc-a', {
+      status: 'closed',
+      archivedAt: '2026-12-21T09:04:00Z',
+      updatedAt: '2026-12-21T09:04:00Z',
+    }),
+    agent('p2', '親B', { status: 'running', updatedAt: '2026-12-21T08:00:00Z' }),
+    child('closed-orphan', 'Closed without parent', 'missing', { status: 'closed' }),
+    child('closed-under-archive', 'Closed under archive', 'ar', { status: 'closed' }),
+    child('c6', 'Closed pending archive', 'p2', { status: 'closed', updatedAt: '2026-12-21T07:59:00Z' }),
+    child('c7', '子B｜保管', 'p2', {
+      status: 'closed',
+      archivedAt: '2026-12-21T07:58:00Z',
+      updatedAt: '2026-12-21T07:58:00Z',
+    }),
+  ];
+
+  const bridge = await startBridge({
+    sessions: { daemon: daemonFor(rows), notify: async () => {}, syncFreshMs: 0 },
+  });
+  t.after(() => bridge.close());
+  const token = await bridge.token();
+
+  const warm = await bridge.request('/v1/sessions?scope=all', { token });
+  assert.equal(warm.status, 200);
+  assert.equal(warm.body.data.items.length, 18);
+  rows.splice(rows.findIndex((a) => a.id === 'd1'), 1);
+  rows.splice(rows.findIndex((a) => a.id === 'c2'), 1);
+  const patched = await bridge.request(`/v1/sessions/${daemonSessionID('c2')}`, {
+    method: 'PATCH',
+    token,
+    key: 'archive-c2-pagination',
+    body: { archived: true },
+  });
+  assert.equal(patched.status, 200);
+
+  const expected = ['親A', '子A｜実行中', '子A｜ブリッジ保管', '子A｜デーモン保管', '孫A｜保管済み', '親B', 'Closed pending archive', '子B｜保管'].sort();
+
+  // Pagination applies after retention: every page keeps the same total and
+  // archivedTotal, and walking the cursor yields the retained set exactly once.
+  const collected = [];
+  let cursor = null;
+  let pages = 0;
+  do {
+    const query = `/v1/sessions?includeArchivedChildren=true&limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+    const page = await bridge.request(query, { token });
+    assert.equal(page.status, 200);
+    assert.equal(page.body.data.total, 8);
+    assert.equal(page.body.data.archivedTotal, 10);
+    assert.ok(page.body.data.items.length <= 2);
+    collected.push(...page.body.data.items);
+    cursor = page.body.data.nextCursor;
+    pages += 1;
+    assert.ok(pages <= 5, 'cursor must terminate');
+  } while (cursor);
+  assert.equal(pages, 4);
+  assert.deepEqual(collected.map((item) => item.name).sort(), expected);
+  assert.equal(new Set(collected.map((item) => item.id)).size, collected.length);
+  const collectedIds = new Set(collected.map((item) => item.id));
+  for (const item of collected) {
+    if (item.archivedAt !== null) {
+      assert.ok(item.parentId && collectedIds.has(item.parentId), `archived row ${item.name} must have parent in retained set`);
+    }
+  }
+
+  // Explicit parentId with includeArchivedChildren returns that parent's active
+  // and archived children, still excluding deleted and routine rows.
+  const parentHistory = await bridge.request(`/v1/sessions?parentId=${daemonSessionID('p1')}&includeArchivedChildren=true`, { token });
+  assert.equal(parentHistory.status, 200);
+  assert.deepEqual(parentHistory.body.data.items.map((item) => item.name).sort(), ['子A｜ブリッジ保管', '子A｜デーモン保管', '子A｜実行中'].sort());
+  assert.equal(parentHistory.body.data.total, 3);
+  assert.equal(parentHistory.body.data.archivedTotal, 2);
+
+  // Root list with includeArchivedChildren still returns active roots only.
+  const rootOnly = await bridge.request('/v1/sessions?parentId=root&includeArchivedChildren=true', { token });
+  assert.equal(rootOnly.status, 200);
+  assert.deepEqual(rootOnly.body.data.items.map((item) => item.name).sort(), ['親A', '親B'].sort());
+  assert.equal(rootOnly.body.data.total, 2);
+  assert.equal(rootOnly.body.data.archivedTotal, 1);
+
+  // scope=all keeps its existing meaning even with includeArchivedChildren=true.
+  const all = await bridge.request('/v1/sessions?scope=all&includeArchivedChildren=true', { token });
+  assert.equal(all.status, 200);
+  assert.equal(all.body.data.total, 18);
+  assert.equal(all.body.data.archivedTotal, undefined);
+  const allNames = all.body.data.items.map((item) => item.name);
+  for (const name of ['保管済みの親', '子｜保管済み親の子', '子｜親不在の保管', '子A｜削除親の保管', '子A｜定期保管', '削除された親']) {
+    assert.ok(allNames.includes(name), `scope=all must keep ${name}`);
+  }
+
+  // archived=only with includeArchivedChildren=true still returns archived rows only.
+  const archivedOnly = await bridge.request('/v1/sessions?archived=only&includeArchivedChildren=true', { token });
+  assert.equal(archivedOnly.status, 200);
+  assert.equal(archivedOnly.body.data.total, 10);
+  assert.equal(archivedOnly.body.data.items.every((item) => item.archivedAt !== null), true);
+  assert.deepEqual(archivedOnly.body.data.items.map((item) => item.name).sort(), [
+    '子A｜ブリッジ保管', '子A｜デーモン保管', '孫A｜保管済み', '子A｜削除親の保管',
+    '保管済みの親', '子｜保管済み親の子', '子｜親不在の保管', '子｜循環A', '子｜循環B', '子B｜保管',
+  ].sort());
+});
