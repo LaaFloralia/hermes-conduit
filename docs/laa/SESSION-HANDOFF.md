@@ -2,6 +2,12 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
+## 2026-12-23｜New employee chat lost before its first message: fixed on master, awaiting release (req_588bf216896a, req_d03bc47bce8d)
+
+- Cause: Hermes stores a new chat only at its first message, so the next list read dropped its row and a tap on the employee opened the previous chat (or none). It affected every employee, Monet (uncensored) and Monet alike. `AppState.unlistedCreatedChats` keeps the row per dashboard and profile until Hermes lists it, the chat is deleted or archived, or a resume answers 4007. It is in memory only: an unsent chat is not kept across an app restart.
+- Evidence (Grok VM, synthetic data, $0): offload `d0d4045442e2` before/after: `LAANewChatRetentionTests` 1/5 then 5/5; 12 surrounding unit classes 449/466 on both, the same 17 failures. Offload `a1f0b32fe20d` on `895fe51cb`: unit 5/5, `WidgetLaunchUITests` 10/13, including the new-chat and Monet (uncensored) tests. The three failures also fail before the fix (see `findings/2026-11-iphone.md`, 2026-12-23). Gate `pre --release` passed, Bridge 1897/1897.
+- Release: include in the first TestFlight and Mac build after the Xcode Cloud reset, in the combined release train below; verify that `observedSha` contains `895fe51cb`.
+
 ## 2026-12-22｜Liquid Glass shared springs: adopted, on master, awaiting release
 
 - The owner adopted the simulated springs on the decision board (button / bar / week: response 0.22 / 0.34 / 0.44 s, damping 0.85; Reduce Motion becomes an instant change or a 150 ms cross-fade). Source `Vendor/LAAKit/Sources/LAAKit/Motion/LAAInteractionMotion.swift`, record `docs/laa/motion/springs-20261222.json`. Device frame timing is not measured.
