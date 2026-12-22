@@ -84,6 +84,22 @@ enum LAAPaymentCurrency: String, CaseIterable, Codable, Hashable, Identifiable, 
     }
 }
 
+struct LAAPaymentPriceChange: Codable, Hashable, Sendable {
+    struct Price: Codable, Hashable, Sendable {
+        let name: String
+        let plan: String
+        let amount: Double?
+        let currency: String
+        let billingYen: Int?
+        let monthlyYen: Int?
+        let note: String
+    }
+
+    let effectiveMonth: String
+    let before: Price
+    let after: Price
+}
+
 struct LAARecurringPayment: Codable, Hashable, Identifiable, Sendable {
     let id: String
     let source: LAAPaymentSource
@@ -103,6 +119,19 @@ struct LAARecurringPayment: Codable, Hashable, Identifiable, Sendable {
     let status: String
     let note: String
     let attention: [String]
+    var priceChange: LAAPaymentPriceChange? = nil
+
+    func priced(in monthKey: String) -> Self {
+        guard let priceChange else { return self }
+        let price = monthKey < priceChange.effectiveMonth ? priceChange.before : priceChange.after
+        return Self(
+            id: id, source: source, editable: editable, name: price.name, plan: price.plan,
+            category: category, iconKey: iconKey, amount: price.amount, currency: price.currency,
+            billingYen: price.billingYen, monthlyYen: price.monthlyYen, cadence: cadence,
+            billingDay: billingDay, billingMonth: billingMonth, nextDate: nextDate, status: status,
+            note: price.note, attention: attention, priceChange: priceChange
+        )
+    }
 
     var parsedCadence: LAAPaymentCadence { LAAPaymentCadence(rawValue: cadence) ?? .monthly }
     var parsedCategory: LAAPaymentCategory { LAAPaymentCategory(rawValue: category) ?? .other }
@@ -457,7 +486,8 @@ enum LAATodayPaymentsEngine {
 
         var occurrences: [LAAPaymentOccurrence] = []
 
-        for item in items where item.status == "active" && !isHiddenCancellingService(item) {
+        for base in items where base.status == "active" && !isHiddenCancellingService(base) {
+            let item = base.priced(in: key)
             let cadence = item.parsedCadence
             let matchesMonth: Bool
             switch cadence {

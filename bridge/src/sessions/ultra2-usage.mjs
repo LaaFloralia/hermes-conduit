@@ -23,14 +23,18 @@ export function createUltra2Usage({ now = Date.now, read = probe } = {}) {
         || ![balance, rate].every(n => Number.isFinite(n) && n >= 0)) return;
     sample = { active, limit, balance, rate, observedAt: now() };
   }
-  return async () => {
+  return async ({ waitMs = 300 } = {}) => {
     const time = now();
     if (!pending && time >= next) {
       next = time + 30_000;
       pending = refresh().catch(() => {}).finally(() => { pending = null; });
     }
     // A cold read gets a short head start, never wait on a slow Colab command.
-    if (!sample && pending) await Promise.race([pending, new Promise(resolve => setTimeout(resolve, 300))]);
+    if (pending && (!sample || time - sample.observedAt >= 60_000)) {
+      let timer;
+      await Promise.race([pending, new Promise(resolve => { timer = setTimeout(resolve, waitMs); })]);
+      clearTimeout(timer);
+    }
     const age = now() - sample?.observedAt;
     return age >= 0 && age < 60_000 ? sample : null;
   };

@@ -108,6 +108,29 @@ final class LAATodayPaymentsTests: XCTestCase {
         XCTAssertEqual(feb.cells.count % 7, 0)
     }
 
+    func testCachedRenewalPricingFollowsCalendarInBothDirections() throws {
+        var item = makePayment(id: "contract:chatgpt", name: "ChatGPT", source: .ledger, billingDay: 12)
+        item.priceChange = LAAPaymentPriceChange(
+            effectiveMonth: "2027-01",
+            before: .init(name: "Old", plan: "", amount: 30000, currency: "JPY",
+                          billingYen: 30000, monthlyYen: 30000, note: "Scheduled"),
+            after: .init(name: "New", plan: "", amount: 100, currency: "USD",
+                         billingYen: 15500, monthlyYen: 15500, note: "")
+        )
+        let cached = try JSONDecoder().decode(LAARecurringPayment.self, from: JSONEncoder().encode(item))
+        for (year, month, yen) in [(2027, 1, 15500), (2027, 2, 15500), (2026, 12, 30000)] {
+            let summary = LAATodayPaymentsEngine.project(
+                items: [cached], paidOverrides: [:], year: year, month: month
+            )
+            let occurrence = try XCTUnwrap(summary.scheduledByDay[12]?.first)
+            XCTAssertEqual(occurrence.amountYen, yen)
+            XCTAssertEqual(occurrence.payment.currency, year == 2026 ? "JPY" : "USD")
+            XCTAssertEqual(occurrence.payment.name, year == 2026 ? "Old" : "New")
+        }
+        let totals = LAATodayPaymentsEngine.annualTotals(items: [cached], paidOverrides: [:], year: 2027)
+        XCTAssertEqual(totals.map(\.totalYen), Array(repeating: 15500, count: 12))
+    }
+
     func testAnnualTotalsAndFormatting() {
         let items = [
             makePayment(id: "m", name: "Monthly", billingYen: 1000, billingDay: 5),

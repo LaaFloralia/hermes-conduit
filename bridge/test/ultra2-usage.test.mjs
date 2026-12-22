@@ -19,3 +19,22 @@ test('Ultra 2 usage shares a read, strips private fields, expires and never subs
   assert.equal(await missing(), null);
   assert.equal(await createUltra2Usage({ read: async () => { throw Error(); } })(), null);
 });
+
+test('Usage overlays only older retained Colab CU; daily data survives a missed probe', async () => {
+  const { applyUltra2Usage } = await import('../src/routes/usage.mjs');
+  const sample = { balance: 2336.2, observedAt: 10000 };
+  const rows = ['ultra', 'ultra2', 'ultra3'].map(id => ({
+    id: 'provider.google-ai-' + id + '-others.colab', kind: 'balance', unit: 'count', value: 2366,
+    detail: { sourceKind: 'daily', creditUnit: 'CU', grantedAmount: 4000 }, observedAt: new Date(5000).toISOString(),
+  }));
+  const initial = structuredClone(rows);
+  applyUltra2Usage(rows, null);
+  assert.deepEqual(rows, initial);
+  applyUltra2Usage(rows, sample);
+  assert.deepEqual(rows.map(r => r.value), [2366, 2336.2, 2366]);
+  assert.equal(rows[1].detail.grantedAmount, 4000);
+  assert.equal(rows[1].detail.creditUnit, 'CU');
+  assert.equal(rows[1].observedAt, new Date(10000).toISOString());
+  applyUltra2Usage(rows, { balance: 100, observedAt: 6000 });
+  assert.equal(rows[1].value, 2336.2);
+});

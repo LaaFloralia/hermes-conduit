@@ -62,6 +62,7 @@ import { calendarRoutes } from './calendar.mjs';
 import { routineRoutes } from './routines.mjs';
 import { staffRoutes } from './staff.mjs';
 import { callEngineRoutes, localPrewarmRoute } from './calls.mjs';
+import { createUltra2Usage } from '../sessions/ultra2-usage.mjs';
 import { createColabUsageProbe } from './calls-haru.mjs';
 import { staffVoiceSettingsRoutes } from './calls-voice-settings.mjs';
 import { instructionRoutes } from './instructions.mjs';
@@ -489,6 +490,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   });
   sessionOptions.registerCleanup?.(() => searchService.close());
 
+  const retainedUsage = options.supervisorFile && !process.env.NODE_TEST_CONTEXT ? createUltra2Usage({ now }) : null;
   const colabUsage = lane ? null : (options.haruCalls?.adapter ?? createColabUsageProbe(options.haruCalls));
   const paymentService = options.payments?.service ?? createPaymentService({
     dir: store.dir,
@@ -498,6 +500,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   const builtStaffRoutes = staffRoutes({ ...options.staff, log: options.log, lane });
   const builtUsageRoutes = !lane
     ? usageRoutes({
+      retainedUsage,
       haruAdapter: sessionOptions.live === true ? colabUsage : null,
       collectMacBook: sessionOptions.live === true,
       routineFile: `${store.dir}/usage-routine.json`,
@@ -703,6 +706,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...createSessionRoutes({
       sessions: sessionService,
       supervisorFile: options.supervisorFile,
+      retainedUsage,
       buildEnv: options.buildEnv ?? null,
       colabStatus: options.colabStatus ?? null,
       refs,

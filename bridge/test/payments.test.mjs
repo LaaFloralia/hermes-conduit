@@ -309,6 +309,14 @@ test('ChatGPT preserves December invoice and prices January onward from the sche
   for (const month of ['2027-01', '2027-02', '2026-12']) {
     const { items: [item], usdJpyRate } = await api.list({ month });
     assert.equal(item.billingDay, 12);
+    const { effectiveMonth, before, after } = item.priceChange;
+    assert.equal(effectiveMonth, '2027-01');
+    assert.equal(before.billingYen, 30000);
+    assert.equal(before.currency, 'JPY');
+    assert.equal(after.amount, 100);
+    assert.equal(after.billingYen, Math.round(100 * usdJpyRate));
+    assert.equal(after.currency, 'USD');
+    assert.equal(after.note, '');
     if (month === '2026-12') {
       assert.equal(item.billingYen, 30000);
       assert.match(item.note, /100 USD/);
@@ -319,4 +327,8 @@ test('ChatGPT preserves December invoice and prices January onward from the sche
       assert.equal(item.name, 'ChatGPT Pro');
     }
   }
+  const updated = await api.update({ id: contract.id, body: { billingDay: 10 } });
+  assert.equal(updated.billingDay, 10);
+  assert.equal(updated.priceChange.after.amount, 100);
+  assert.equal(updated.priceChange.before.billingYen, 30000);
 });

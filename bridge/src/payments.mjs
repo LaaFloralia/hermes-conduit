@@ -368,6 +368,11 @@ export function createPaymentService({
     };
   }
 
+  function renewalDate(price) {
+    return Number.isFinite(price?.amount) && price.amount >= 0 && VALID_CURRENCIES.has(price.currency)
+      ? parseYMD(price.effectiveDate)?.iso : null;
+  }
+
   function mapLedgerContract(c, month) {
     if (!c || typeof c !== 'object') return null;
     if (c.status && c.status !== 'active') return null;
@@ -376,9 +381,8 @@ export function createPaymentService({
     const nextDate = parseYMD(c.next?.date ?? c.renewalAt ?? c.periodEnd)?.iso ?? null;
     // Keep the current invoice intact. A scheduled price belongs to its first billing month.
     const price = c.renewalPrice;
-    const effective = parseYMD(price?.effectiveDate)?.iso;
-    if (effective && month >= effective.slice(0, 7) && Number.isFinite(price.amount)
-        && price.amount >= 0 && VALID_CURRENCIES.has(price.currency)) {
+    const effective = renewalDate(price);
+    if (effective && month >= effective.slice(0, 7)) {
       const name = c.id === 'contract:chatgpt' ? 'ChatGPT Pro' : c.name;
       c = { ...c, amount: price.amount, currency: price.currency, monthlyYen: null, name,
         plan: `${name} · ${price.amount} ${price.currency}` };
@@ -403,6 +407,23 @@ export function createPaymentService({
     };
   }
 
+  function normalizedLedgerItem(c, month, usdRate, override) {
+    const raw = mapLedgerContract(c, month);
+    if (!raw) return null;
+    const options = { source: 'ledger', usdRate, override };
+    const item = normalizeItem(raw, options);
+    // Calendar navigation and the annual view project one cached response across months.
+    const effectiveMonth = renewalDate(c.renewalPrice)?.slice(0, 7);
+    if (effectiveMonth) {
+      const fields = ({ name, plan, amount, currency, billingYen, monthlyYen, note }) =>
+        ({ name, plan, amount, currency, billingYen, monthlyYen, note });
+      const before = normalizeItem(mapLedgerContract(c, ''), options);
+      const after = normalizeItem(mapLedgerContract(c, effectiveMonth), options);
+      item.priceChange = { effectiveMonth, before: fields(before), after: fields(after) };
+    }
+    return item;
+  }
+
   return {
     file,
 
@@ -422,10 +443,9 @@ export function createPaymentService({
       const ledger = await loadLedger();
       const usdRate = deriveUsdRate(ledger.contracts);
       const overrides = doc.ledgerOverrides && typeof doc.ledgerOverrides === 'object' ? doc.ledgerOverrides : {};
-      const ledgerItems = ledger.contracts
-        .map(c => mapLedgerContract(c, targetMonth))
-        .filter(Boolean)
-        .map((raw) => normalizeItem(raw, { source: 'ledger', usdRate, override: overrides[raw.id] ?? null }));
+      const ledgerItems = ledger.contracts.map(c => normalizedLedgerItem(
+        c, targetMonth, usdRate, overrides[c?.id] ?? null
+      )).filter(Boolean);
       const personalRows = Array.isArray(doc.personal) ? doc.personal : [];
       const personalItems = personalRows
         .filter((row) => row && typeof row === 'object' && row.status !== 'archived' && !isHiddenCancellingPayment(row))
@@ -483,7 +503,7 @@ export function createPaymentService({
       const usdRate = deriveUsdRate(ledger.contracts);
 
       if (id.startsWith('contract:')) {
-        const ledgerContract = ledger.contracts.map(mapLedgerContract).find((c) => c && c.id === id);
+        const ledgerContract = ledger.contracts.find(c => c?.id === id && mapLedgerContract(c, currentJstMonth()));
         if (!ledgerContract) throw notFound('subscription not found');
         const patch = {};
         if (body.billingDay !== undefined) patch.billingDay = normalizeIntRange(body.billingDay, 1, 31, 'billingDay');
@@ -510,7 +530,7 @@ export function createPaymentService({
           doc.ledgerOverrides[id] = next;
           return next;
         });
-        return normalizeItem(ledgerContract, { source: 'ledger', usdRate, override: mergedOverride });
+        return normalizedLedgerItem(ledgerContract, currentJstMonth(), usdRate, mergedOverride);
       }
 
       const fields = validatePersonalPayload(body, { partial: true });

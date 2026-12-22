@@ -11,7 +11,6 @@
 // expires with the 24-hour journal; expiry or a pruned gap is a 410 so the
 // client re-reads instead of assuming it saw everything.
 
-import { createUltra2Usage } from '../sessions/ultra2-usage.mjs';
 import { sessionRefItem } from '../refs/items.mjs';
 import { buildEnvEtag, createBuildEnvReader } from '../sessions/build-env.mjs';
 import { colabStatusEtag, createColabStatusReader, sessionColabView } from '../sessions/colab-status.mjs';
@@ -53,14 +52,13 @@ export function sessionsEtag(data, nowMs) {
   return etagForJson({ body: stable, bucket: Math.floor(nowMs / SESSION_ETAG_BUCKET_MS) });
 }
 
-export function createSessionRoutes({ sessions, sessionOptions, refreshProviders, supervisorFile, refs = null, daemon = null, reviewerState = null, dotsActivity = null, buildEnv = null, colabStatus = null, now = () => Date.now() }) {
+export function createSessionRoutes({ sessions, sessionOptions, refreshProviders, supervisorFile, retainedUsage = null, refs = null, daemon = null, reviewerState = null, dotsActivity = null, buildEnv = null, colabStatus = null, now = () => Date.now() }) {
   const readDotsActivity = typeof dotsActivity === 'function'
     ? dotsActivity
     : createDotsActivityReader({ supervisorFile, sessions, refs, now, ...(dotsActivity && typeof dotsActivity === 'object' ? dotsActivity : {}) });
   const readBuildEnv = typeof buildEnv === 'function'
     ? buildEnv
     : createBuildEnvReader({ supervisorFile, now, ...(buildEnv && typeof buildEnv === 'object' ? buildEnv : {}) });
-  const retainedUsage = supervisorFile && !process.env.NODE_TEST_CONTEXT ? createUltra2Usage({ now }) : null;
   const readColabStatus = typeof colabStatus === 'function'
     ? colabStatus
     : createColabStatusReader({ supervisorFile, now, ...(colabStatus && typeof colabStatus === 'object' ? colabStatus : {}) });
