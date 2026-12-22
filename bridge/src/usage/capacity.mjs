@@ -9,7 +9,7 @@ import { resolveStateDir } from '../config.mjs';
 import { assertTestStateDir, laneEnabled } from '../lane/guard.mjs';
 import { availableMemoryBytes } from './host.mjs';
 import { googleConnection } from '../google/connection.mjs';
-import { createUltraGoogleConnection, DRIVE_ACCOUNTS } from '../drive/google.mjs';
+import { createUltraGoogleConnection, DRIVE_ACCOUNTS, matchesDriveAccount } from '../drive/google.mjs';
 import { availableItem, unavailableItem, isoFromMs } from './items.mjs';
 
 const CACHE_MS = 10_000;
@@ -18,11 +18,12 @@ const FRESH_MS = 10 * 60_000;
 const MACBOOK_FRESH_MS = 24 * 60 * 60_000;
 const GIB = 1024 ** 3;
 const TIB = 1024 ** 4;
+const ultraName = DRIVE_ACCOUNTS.find(a => a.id === 'ultra').name;
 const definitions = [
   ['capacity.mac-mini.memory', 'Mac mini · Memory', 'Mac mini', 'memory', 'bridge-host-sampler'],
   ['capacity.mac-mini.ssd', 'Mac mini · SSD', 'Mac mini', 'ssd', 'filesystem'],
   ['capacity.google-drive', 'Google Drive', 'Google Drive', 'google-storage', 'google-drive'],
-  ['capacity.google-drive.ultra', 'Google Drive · Ultra', 'Google Drive Ultra', 'google-storage', 'google-drive-ultra'],
+  ['capacity.google-drive.ultra', `Google Drive · ${ultraName}`, `Google Drive ${ultraName}`, 'google-storage', 'google-drive-ultra'],
   ['capacity.macbook.memory', 'MacBook · Memory', 'MacBook', 'memory', 'macbook-ssh'],
   ['capacity.macbook.ssd', 'MacBook · SSD', 'MacBook', 'ssd', 'macbook-ssh'],
   ['capacity.icloud', 'iCloud', 'iCloud', 'cloud', 'unsupported'],
@@ -150,7 +151,7 @@ export async function readGoogleCapacity({
   }
   const data = await connection.json(response, 'drive');
   const actual = data?.user?.emailAddress;
-  if (typeof actual !== 'string' || actual.toLowerCase() !== expected) throw new Error('account mismatch');
+  if (!matchesDriveAccount(actual, expected)) throw new Error('account mismatch');
   const totalBytes = bytes(data.storageQuota?.limit), usedBytes = bytes(data.storageQuota?.usage);
   if (totalBytes === null || usedBytes === null) throw new Error('invalid quota');
   const result = { totalBytes, usedBytes, availableBytes: Math.max(0, totalBytes - usedBytes), driveUsageBytes: bytes(data.storageQuota?.usageInDrive) };

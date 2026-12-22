@@ -11,6 +11,7 @@
 // expires with the 24-hour journal; expiry or a pruned gap is a 410 so the
 // client re-reads instead of assuming it saw everything.
 
+import { createUltra2Usage } from '../sessions/ultra2-usage.mjs';
 import { sessionRefItem } from '../refs/items.mjs';
 import { buildEnvEtag, createBuildEnvReader } from '../sessions/build-env.mjs';
 import { colabStatusEtag, createColabStatusReader, sessionColabView } from '../sessions/colab-status.mjs';
@@ -59,6 +60,7 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
   const readBuildEnv = typeof buildEnv === 'function'
     ? buildEnv
     : createBuildEnvReader({ supervisorFile, now, ...(buildEnv && typeof buildEnv === 'object' ? buildEnv : {}) });
+  const retainedUsage = supervisorFile && !process.env.NODE_TEST_CONTEXT ? createUltra2Usage({ now }) : null;
   const readColabStatus = typeof colabStatus === 'function'
     ? colabStatus
     : createColabStatusReader({ supervisorFile, now, ...(colabStatus && typeof colabStatus === 'object' ? colabStatus : {}) });
@@ -277,7 +279,10 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
     { method: 'GET', path: '/v1/sessions', auth: true, scope: 'sessions:read', handler: list },
     // Separate from list ETags: a review can start/finish without a row change.
     { method: 'GET', path: '/v1/sessions/reviewer', auth: true, scope: 'sessions:read',
-      handler: async ({ req }) => conditionalJson(req, await readReviewerStatus(supervisorFile, now)) },
+      handler: async ({ req }) => {
+        const [reviewer, ultra2] = await Promise.all([readReviewerStatus(supervisorFile, now), retainedUsage?.()]);
+        return conditionalJson(req, ultra2 ? { ...reviewer, ultra2 } : reviewer);
+      } },
     // Separate from list ETags: Dots seat activity changes independently of session rows.
     { method: 'GET', path: '/v1/sessions/dots', auth: true, scope: 'sessions:read',
       handler: async ({ req }) => {

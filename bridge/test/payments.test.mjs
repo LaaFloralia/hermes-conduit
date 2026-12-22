@@ -300,3 +300,23 @@ test('payments: coalesces concurrent ledger reads, recovers quickly after transi
   assert.equal(recovered.ledgerError, null);
   assert.equal(recovered.items.length, 3);
 });
+
+test('ChatGPT preserves December invoice and prices January onward from the scheduled USD rate', async t => {
+  const contract = { id: 'contract:chatgpt', name: 'ChatGPT Pro（20x）', amount: 30000, currency: 'JPY',
+    monthlyYen: 30000, cadence: 'monthly', next: { date: '2027-01-12' },
+    renewalPrice: { effectiveDate: '2027-01-12', amount: 100, currency: 'USD' } };
+  const api = createPaymentService({ dir: dirFor(t), readLedgerContracts: async () => ({ contracts: [contract] }) });
+  for (const month of ['2027-01', '2027-02', '2026-12']) {
+    const { items: [item], usdJpyRate } = await api.list({ month });
+    assert.equal(item.billingDay, 12);
+    if (month === '2026-12') {
+      assert.equal(item.billingYen, 30000);
+      assert.match(item.note, /100 USD/);
+    } else {
+      assert.equal(item.amount, 100);
+      assert.equal(item.currency, 'USD');
+      assert.equal(item.monthlyYen, Math.round(100 * usdJpyRate));
+      assert.equal(item.name, 'ChatGPT Pro');
+    }
+  }
+});

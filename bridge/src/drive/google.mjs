@@ -29,7 +29,7 @@ export const DRIVE_ACCOUNTS = [
   },
   {
     id: 'ultra',
-    name: 'Ultra',
+    name: ultra2 ? 'Ultra 2' : 'Ultra',
     role: 'personal',
     expectedEmail: routing.expectedEmail ?? 'laalabx@gmail.com',
     ruleFolder: ['LAA-Ultra', '00-Rules'],
@@ -43,6 +43,14 @@ const parseQuotaInt = value => {
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
 };
+
+export function matchesDriveAccount(email, expected) {
+  if (typeof email !== 'string' || !email.trim() || typeof expected !== 'string') return false;
+  const value = email.trim().toLowerCase();
+  const target = expected.trim().toLowerCase();
+  return target === (target.startsWith('sha256:')
+    ? 'sha256:' + createHash('sha256').update(value).digest('hex') : value);
+}
 
 export function createUltraGoogleConnection({
   env = process.env,
@@ -141,9 +149,7 @@ function createAccountDrive({ connection, now = Date.now, studioRuleName, accoun
       }
       const email = typeof about.user?.emailAddress === 'string' && about.user.emailAddress.trim() !== ''
         ? about.user.emailAddress.trim() : null;
-      const identity = email && accountMeta.expectedEmail?.startsWith('sha256:')
-        ? 'sha256:' + createHash('sha256').update(email.toLowerCase()).digest('hex') : email?.toLowerCase();
-      if (accountMeta.expectedEmail && (email || ultra2 && accountMeta.id === 'ultra') && identity !== accountMeta.expectedEmail.toLowerCase()) {
+      if (accountMeta.expectedEmail && (email || ultra2 && accountMeta.id === 'ultra') && !matchesDriveAccount(email, accountMeta.expectedEmail)) {
         throw fail('drive_account_mismatch', 'Google Drive account does not match the configured account', 503);
       }
       const storage = about.storageQuota && typeof about.storageQuota === 'object' ? about.storageQuota : {};

@@ -368,12 +368,21 @@ export function createPaymentService({
     };
   }
 
-  function mapLedgerContract(c) {
+  function mapLedgerContract(c, month) {
     if (!c || typeof c !== 'object') return null;
     if (c.status && c.status !== 'active') return null;
     if (isHiddenCancellingPayment(c)) return null;
     if (!RECURRING_CADENCES.has(c.cadence)) return null;
     const nextDate = parseYMD(c.next?.date ?? c.renewalAt ?? c.periodEnd)?.iso ?? null;
+    // Keep the current invoice intact. A scheduled price belongs to its first billing month.
+    const price = c.renewalPrice;
+    const effective = parseYMD(price?.effectiveDate)?.iso;
+    if (effective && month >= effective.slice(0, 7) && Number.isFinite(price.amount)
+        && price.amount >= 0 && VALID_CURRENCIES.has(price.currency)) {
+      const name = c.id === 'contract:chatgpt' ? 'ChatGPT Pro' : c.name;
+      c = { ...c, amount: price.amount, currency: price.currency, monthlyYen: null, name,
+        plan: `${name} · ${price.amount} ${price.currency}` };
+    }
     return {
       id: String(c.id),
       name: String(c.name ?? c.id),
@@ -388,7 +397,8 @@ export function createPaymentService({
       billingMonth: nextDate && (c.cadence === 'yearly' || c.cadence === 'quarterly') ? parseYMD(nextDate).month : null,
       nextDate,
       status: 'active',
-      note: '',
+      note: effective && month < effective.slice(0, 7)
+        ? `${effective} から ${price.amount} ${price.currency}` : '',
       attention: Array.isArray(c.attention) ? c.attention : [],
     };
   }
@@ -413,7 +423,7 @@ export function createPaymentService({
       const usdRate = deriveUsdRate(ledger.contracts);
       const overrides = doc.ledgerOverrides && typeof doc.ledgerOverrides === 'object' ? doc.ledgerOverrides : {};
       const ledgerItems = ledger.contracts
-        .map(mapLedgerContract)
+        .map(c => mapLedgerContract(c, targetMonth))
         .filter(Boolean)
         .map((raw) => normalizeItem(raw, { source: 'ledger', usdRate, override: overrides[raw.id] ?? null }));
       const personalRows = Array.isArray(doc.personal) ? doc.personal : [];

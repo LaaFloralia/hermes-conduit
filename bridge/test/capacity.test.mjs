@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { DRIVE_ACCOUNTS } from '../src/drive/google.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -178,7 +180,7 @@ test('Ultra Drive capacity is its own row with 2 TiB / 1 TiB free thresholds', a
   assert.equal(item.value, 300 * G);
   assert.equal(item.detail.totalBytes, 30 * T);
   assert.equal(item.detail.resourceType, 'google-storage');
-  assert.equal(item.detail.deviceLabel, 'Google Drive Ultra');
+  assert.equal(item.detail.deviceLabel, 'Google Drive ' + DRIVE_ACCOUNTS[1].name);
   assert.equal(item.detail.driveUsageBytes, 200 * G);
   assert.equal(item.detail.warningFreeBytes, 2 * T);
   assert.equal(item.detail.criticalFreeBytes, T);
@@ -210,6 +212,9 @@ test('readUltraCapacity checks the Ultra account email', async () => {
   const connection = { request: async () => ({}), json: async () => ({ user: { emailAddress: 'someone@example.test' }, storageQuota: { limit: '100', usage: '1' } }) };
   await assert.rejects(readUltraCapacity({ connection }), /account mismatch/);
   connection.json = async () => ({ user: { emailAddress: 'ULTRA@example.test' }, storageQuota: { limit: '100', usage: '1', usageInDrive: '1' } });
+  const hash = 'sha256:' + createHash('sha256').update('ultra@example.test').digest('hex');
+  assert.equal((await readUltraCapacity({ connection, expectedEmail: hash })).totalBytes, 100);
+  await assert.rejects(readUltraCapacity({ connection, expectedEmail: hash + '0' }), /account mismatch/);
   assert.deepEqual(await readUltraCapacity({ connection, expectedEmail: 'ultra@example.test' }), { totalBytes: 100, usedBytes: 1, availableBytes: 99, driveUsageBytes: 1 });
 });
 
