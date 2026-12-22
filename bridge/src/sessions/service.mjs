@@ -490,7 +490,8 @@ export function createSessionService({
     // Difficulty seat-gate for agent-initiated, non-flow, unpinned launches (parents AND children) that ask for
     // top-tier seats (neon-xhigh / opus-max): downgrade S/M (and ordinary non-Hard design L) unless the owner's own
     // requirement text explicitly asked for XHigh/Max (never trust agent-authored body.name / prompt).
-    if (!automatic && !owner && !flow && !pinned && (effectiveProfile === 'neon-xhigh' || effectiveProfile === 'opus-max')) {
+    const maxWork = claudeMax && registry?.dispatch?.claudeWork?.enabled && registry.dispatch.claudeWork.surge;
+    if (!automatic && !owner && !flow && !pinned && (effectiveProfile === 'neon-xhigh' || (effectiveProfile === 'opus-max' && !maxWork))) {
       const ownerAuthoredText = requirement?.source === 'owner'
         ? `${requirement?.title ?? ''}\n${requirement?.details ?? ''}`
         : '';
@@ -526,6 +527,7 @@ export function createSessionService({
     // Gemini 4 Neon (pi-google primary via quotaGate, antigravity fallback), reserving GPT-6.3 Astra
     // strictly for subagents, advisers, and Veritas review.
     if (!automatic && !owner && !parent && role === 'parent'
+      && !(maxWork && offered.effort === 'xhigh')
       && offered.provider === 'pi' && offered.model === 'gpt-6.3-astra') {
       if (persistent) {
         throw conflict('persistent_unsupported', 'Persistent cannot substitute another route');
@@ -569,7 +571,10 @@ export function createSessionService({
           && (parentAstraToNeon || (!isFixedWorkProfile(profile) && (piRouteSub || piGoogleToAgy || (!pinned && !parent))))
           && verdict.profile !== profile
           ? standingOffered(verdict.profile) : null;
-        if (!subOffered) throw quotaBlockedError(verdict ?? { reason: 'invalid_verdict' });
+        // Never cross a subscription boundary through a generic preflight substitution.
+        if (!subOffered || (subOffered.provider === 'claude' && offered.provider !== 'claude')) {
+          throw quotaBlockedError(verdict ?? { reason: 'invalid_verdict' });
+        }
         effectiveProfile = subOffered.id;
         offered = subOffered;
         quotaSubstitution = quotaSubstitution
