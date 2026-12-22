@@ -2,9 +2,13 @@
 import Foundation
 import Observation
 
-/// Persisted switch for automatic model/effort (ME) recommendation in Chat.
+/// Persisted opt-in switch for automatic model/effort (ME) routing in Chat.
 /// Defaults to `false` so an existing manual selection is never changed until
-/// the owner turns it on.
+/// the owner turns it on. The switch is a local preference only: it writes no
+/// global or server settings. On compatible gateways, Chat `prompt.submit`
+/// carries this boolean opt-in and the server chooses within the eligible
+/// already-approved route for each turn; a manual selection always wins.
+/// Unsupported gateways keep using the current settings.
 @Observable
 @MainActor
 final class LAAChatAutoMEStore {
@@ -48,13 +52,17 @@ final class LAAChatAutoMEStore {
 /// Pure, deterministic classifier that maps a request to the LAA seat policy
 /// (commit `ed8787fbf` / `bridge/src/sessions/auto-router.mjs`).
 /// It never performs I/O and never overrides a manual composer selection.
+/// The composer and Settings examples show only the derived request tier, not
+/// a model or effort prediction: the server makes the per-turn route choice.
 enum LAAChatAutoMEPolicy {
     /// Manual selection in the composer always wins over any auto recommendation.
     static let manualOverrideWins = true
 
     /// Policy note for manual override semantics; the Settings screen shows
-    /// `ComposerPreview.scopeNote` as its only secondary note.
-    static let manualOverrideNote = "コンポーザーで手動選択したモデル・推論は常に送信に使われます。自動推薦は提案の表示のみで、選択や送信には適用されません。"
+    /// `ComposerPreview.boundaryNote` and `scopeNote`.
+    static var manualOverrideNote: String {
+        AppLocalization.string("Your manual model and effort selection always wins over Auto ME.")
+    }
 
     enum TaskCategory: String, CaseIterable, Identifiable, Sendable {
         case design
@@ -84,6 +92,20 @@ enum LAAChatAutoMEPolicy {
         }
     }
 
+    /// Request tier shown to the owner. It is derived from the pure local
+    /// policy's existing tier, not from a model or effort claim.
+    enum RequestTier: String, CaseIterable, Sendable {
+        case standard
+        case thorough
+
+        var title: String {
+            switch self {
+            case .standard: return AppLocalization.string("Standard")
+            case .thorough: return AppLocalization.string("Thorough")
+            }
+        }
+    }
+
     struct Recommendation: Equatable, Sendable {
         let category: TaskCategory
         let model: String
@@ -92,6 +114,12 @@ enum LAAChatAutoMEPolicy {
         let tier: String
         let presetLabel: String
         let reason: String
+
+        /// S/M requests are standard; L, Hard, Design, Review and Trading are
+        /// thorough. This is a local request tier, not a model prediction.
+        var requestTier: RequestTier {
+            tier == "S / M" ? .standard : .thorough
+        }
     }
 
     // MARK: - Rules (one row per category, in priority order)
@@ -317,7 +345,7 @@ enum LAAChatAutoMEPolicy {
     }
 
     /// Pure, bounded gate and copy for the opt-in composer preview. It only
-    /// suggests a model and effort; it never changes the manual selection,
+    /// shows the local request tier; it never changes the manual selection,
     /// the draft, or what is sent, and it performs no I/O, timers, logging or
     /// telemetry.
     enum ComposerPreview {
@@ -326,16 +354,19 @@ enum LAAChatAutoMEPolicy {
         static let maxInputCharacters = 2000
 
         /// Plain boundary copy shown once in Settings.
-        static let boundaryNote = "入力中の依頼からモデルと推論の強さを提案します。送信には選択中の設定を使います。"
+        static var boundaryNote: String {
+            AppLocalization.string("Auto ME is opt-in. On compatible gateways, each Chat message carries this opt-in and the server chooses an eligible approved route for that request. Your manual model and effort selection always wins.")
+        }
 
         /// Short secondary note shown once in Settings.
-        static let scopeNote = "グループ・音声・コマンド入力は対象外です。利用できないモデルが候補に含まれる場合があります。"
-
-        /// Prefix that marks the composer line as a suggestion, not a setting.
-        static let previewPrefix = "提案: "
+        static var scopeNote: String {
+            AppLocalization.string("Unsupported gateways keep using your current settings. This switch is a local preference and changes no global settings. Group, voice and command input are not covered.")
+        }
 
         /// Boundary sentence used in the composer's accessibility label.
-        static let accessibilityBoundary = "送信には選択中の設定を使います。"
+        static var accessibilityBoundary: String {
+            AppLocalization.string("Your manual selection wins. Unsupported gateways use your current settings.")
+        }
 
         struct Context: Equatable, Sendable {
             let isEnabled: Bool
@@ -367,23 +398,16 @@ enum LAAChatAutoMEPolicy {
             return LAAChatAutoMEPolicy.classify(candidate)
         }
 
-        static func effortName(_ effort: String) -> String {
-            switch effort {
-            case "xhigh": return "XHigh"
-            case "high": return "High"
-            case "medium": return "Medium"
-            case "max": return "Max"
-            default: return effort
+        /// Concise request-tier line. It never names a model or effort.
+        static func previewText(for tier: RequestTier) -> String {
+            switch tier {
+            case .standard: return AppLocalization.string("Auto ME: standard request")
+            case .thorough: return AppLocalization.string("Auto ME: thorough request")
             }
         }
 
-        /// Concise suggestion line. It never says the model will be used.
-        static func previewText(modelName: String, effort: String) -> String {
-            "\(previewPrefix)\(modelName) · \(effortName(effort))"
-        }
-
-        static func accessibilityLabel(modelName: String, effort: String) -> String {
-            "モデルと推論の提案: \(modelName)、\(effortName(effort))。\(accessibilityBoundary)"
+        static func accessibilityLabel(for tier: RequestTier) -> String {
+            "\(previewText(for: tier)) \(accessibilityBoundary)"
         }
     }
 }

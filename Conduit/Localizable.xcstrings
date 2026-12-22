@@ -382746,6 +382746,990 @@
           }
         }
       }
+    },
+    "Unsupported gateways keep using your current settings. This switch is a local preference and changes no global settings. Group, voice and command input are not covered.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht unterstützte Gateways verwenden weiterhin Ihre aktuellen Einstellungen. Dieser Schalter ist eine lokale Einstellung und ändert keine globalen Einstellungen. Gruppen-, Sprach- und Befehlseingaben sind nicht abgedeckt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las pasarelas no compatibles siguen usando tu configuración actual. Este interruptor es una preferencia local y no cambia ninguna configuración global. La entrada de grupo, voz y comandos no está incluida."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les passerelles non compatibles continuent d'utiliser vos paramètres actuels. Cet interrupteur est une préférence locale et ne modifie aucun paramètre global. La saisie de groupe, vocale et par commande n'est pas prise en charge."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gateway yang tidak kompatibel tetap menggunakan pengaturan Anda saat ini. Sakelar ini adalah preferensi lokal dan tidak mengubah pengaturan global apa pun. Input grup, suara, dan perintah tidak tercakup."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I gateway non compatibili continuano a usare le impostazioni attuali. Questo interruttore è una preferenza locale e non modifica alcuna impostazione globale. L'input di gruppo, vocale e da comando non è incluso."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未対応のゲートウェイでは現在の設定を使い続けます。このスイッチは端末内の設定で、グローバル設定は変更しません。グループ・音声・コマンド入力は対象外です。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지원되지 않는 게이트웨이는 현재 설정을 계속 사용합니다. 이 스위치는 로컬 환경설정이며 전역 설정을 변경하지 않습니다. 그룹, 음성, 명령 입력은 대상이 아닙니다."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nieobsługiwane bramy nadal używają bieżących ustawień. Ten przełącznik jest lokalną preferencją i nie zmienia żadnych ustawień globalnych. Wejście grupowe, głosowe i poleceń nie jest objęte."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gateways não compatíveis continuam usando suas configurações atuais. Este interruptor é uma preferência local e não altera nenhuma configuração global. Entrada de grupo, voz e comandos não são cobertas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неподдерживаемые шлюзы продолжают использовать текущие настройки. Этот переключатель — локальная настройка и не изменяет глобальные параметры. Групповой, голосовой ввод и ввод команд не охватываются."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desteklenmeyen ağ geçitleri mevcut ayarlarınızı kullanmaya devam eder. Bu anahtar yerel bir tercihtir ve hiçbir genel ayarı değiştirmez. Grup, ses ve komut girişi kapsam dışıdır."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不支持的网关会继续使用你当前的设置。此开关是本地偏好设置，不会更改任何全局设置。群组、语音和命令输入不在适用范围内。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不支援的閘道會繼續使用你目前的設定。此開關是本機偏好設定，不會變更任何全域設定。群組、語音與指令輸入不在適用範圍內。"
+          }
+        }
+      }
+    },
+    "Your manual model and effort selection always wins over Auto ME.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ihre manuelle Auswahl von Modell und Aufwand hat immer Vorrang vor Auto ME."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu selección manual de modelo y esfuerzo siempre prevalece sobre Auto ME."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre sélection manuelle du modèle et de l'effort prévaut toujours sur Auto ME."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pilihan model dan effort manual Anda selalu diutamakan daripada Auto ME."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La selezione manuale di modello ed effort ha sempre la precedenza su Auto ME."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動で選んだモデルと推論の強さは、Auto ME より常に優先されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "수동으로 선택한 모델과 추론 강도는 Auto ME보다 항상 우선합니다."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ręczny wybór modelu i poziomu wysiłku zawsze ma pierwszeństwo przed Auto ME."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sua seleção manual de modelo e esforço sempre prevalece sobre o Auto ME."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваш ручной выбор модели и уровня усилий всегда имеет приоритет над Auto ME."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manuel model ve efor seçiminiz Auto ME'ye göre her zaman önceliklidir."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你手动选择的模型和推理强度始终优先于 Auto ME。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你手動選擇的模型與推理強度始終優先於 Auto ME。"
+          }
+        }
+      }
+    },
+    "Your manual selection wins. Unsupported gateways use your current settings.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ihre manuelle Auswahl hat Vorrang. Nicht unterstützte Gateways verwenden Ihre aktuellen Einstellungen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu selección manual prevalece. Las pasarelas no compatibles usan tu configuración actual."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre sélection manuelle prévaut. Les passerelles non compatibles utilisent vos paramètres actuels."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pilihan manual Anda diutamakan. Gateway yang tidak kompatibel menggunakan pengaturan Anda saat ini."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La selezione manuale ha la precedenza. I gateway non compatibili usano le impostazioni attuali."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動選択が優先されます。未対応のゲートウェイでは現在の設定を使います。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "수동 선택이 우선합니다. 지원되지 않는 게이트웨이는 현재 설정을 사용합니다."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ręczny wybór ma pierwszeństwo. Nieobsługiwane bramy używają bieżących ustawień."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sua seleção manual prevalece. Gateways não compatíveis usam suas configurações atuais."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ручной выбор имеет приоритет. Неподдерживаемые шлюзы используют текущие настройки."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manuel seçiminiz önceliklidir. Desteklenmeyen ağ geçitleri mevcut ayarlarınızı kullanır."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动选择优先。不支持的网关会使用你当前的设置。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動選擇優先。不支援的閘道會使用你目前的設定。"
+          }
+        }
+      }
+    },
+    "Auto ME: standard request": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: Standard-Anfrage"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: solicitud estándar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME : demande standard"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: permintaan standar"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: richiesta standard"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: 標準リクエスト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: 표준 요청"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: żądanie standardowe"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: solicitação padrão"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: стандартный запрос"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: standart istek"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME：标准请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME：標準請求"
+          }
+        }
+      }
+    },
+    "Auto ME: thorough request": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: gründliche Anfrage"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: solicitud exhaustiva"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME : demande approfondie"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: permintaan menyeluruh"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: richiesta approfondita"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: 徹底リクエスト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: 철저한 요청"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: żądanie dokładne"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: solicitação minuciosa"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: тщательный запрос"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME: kapsamlı istek"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME：深入请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME：深入請求"
+          }
+        }
+      }
+    },
+    "Standard": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estándar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standar"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "標準"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "표준"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standardowy"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Padrão"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Стандартный"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standart"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标准"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "標準"
+          }
+        }
+      }
+    },
+    "Thorough": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gründlich"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exhaustivo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approfondi"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Menyeluruh"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approfondito"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "徹底"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "철저"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dokładny"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minucioso"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тщательный"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kapsamlı"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "深入"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "深入"
+          }
+        }
+      }
+    },
+    "Examples": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beispiele"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ejemplos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exemples"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contoh"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esempi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "예시"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przykłady"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exemplos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Примеры"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Örnekler"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "示例"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "範例"
+          }
+        }
+      }
+    },
+    "Request": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anfrage"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solicitud"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demande"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permintaan"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Richiesta"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リクエスト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "요청"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Żądanie"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solicitação"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запрос"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İstek"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請求"
+          }
+        }
+      }
+    },
+    "Request tier": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anfragestufe"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nivel de solicitud"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niveau de demande"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tingkat permintaan"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Livello della richiesta"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リクエスト段階"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "요청 단계"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poziom żądania"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nível da solicitação"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уровень запроса"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İstek düzeyi"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请求层级"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請求層級"
+          }
+        }
+      }
+    },
+    "Auto ME": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME"
+          }
+        }
+      }
+    },
+    "Auto ME is opt-in. On compatible gateways, each Chat message carries this opt-in and the server chooses an eligible approved route for that request. Your manual model and effort selection always wins.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME ist ein Opt-in. Auf kompatiblen Gateways trägt jede Chat-Nachricht dieses Opt-in, und der Server wählt für diese Anfrage eine zulässige freigegebene Route. Ihre manuelle Auswahl von Modell und Aufwand hat immer Vorrang."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME es opcional (opt-in). En las pasarelas compatibles, cada mensaje de Chat incluye este opt-in y el servidor elige una ruta aprobada elegible para esa solicitud. Tu selección manual de modelo y esfuerzo siempre prevalece."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME est une option à activer (opt-in). Sur les passerelles compatibles, chaque message Chat porte cette option et le serveur choisit un itinéraire approuvé éligible pour cette demande. Votre sélection manuelle du modèle et de l'effort prévaut toujours."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME bersifat opt-in. Di gateway yang kompatibel, setiap pesan Chat membawa opt-in ini dan server memilih rute yang disetujui dan memenuhi syarat untuk permintaan tersebut. Pilihan model dan effort manual Anda selalu diutamakan."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME è un opt-in. Sui gateway compatibili, ogni messaggio Chat include questo opt-in e il server sceglie un percorso approvato idoneo per quella richiesta. La selezione manuale di modello ed effort ha sempre la precedenza."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME はオプトインです。対応ゲートウェイでは、各 Chat メッセージにこのオプトインが付き、サーバーがそのリクエストに条件を満たす承認済みのルートを選びます。手動で選んだモデルと推論の強さが常に優先されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME는 옵트인 방식입니다. 호환 게이트웨이에서는 각 Chat 메시지에 이 옵트인이 포함되며, 서버가 해당 요청에 적격한 승인 경로를 선택합니다. 수동으로 선택한 모델과 추론 강도가 항상 우선합니다."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME jest opcją wymagającą włączenia (opt-in). W zgodnych bramach każda wiadomość Chat zawiera tę opcję, a serwer wybiera kwalifikującą się zatwierdzoną trasę dla tego żądania. Ręczny wybór modelu i poziomu wysiłku zawsze ma pierwszeństwo."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Auto ME é opcional (opt-in). Em gateways compatíveis, cada mensagem de Chat leva este opt-in e o servidor escolhe uma rota aprovada elegível para essa solicitação. Sua seleção manual de modelo e esforço sempre prevalece."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME — это опция по согласию (opt-in). На совместимых шлюзах каждое сообщение Chat содержит этот opt-in, а сервер выбирает подходящий одобренный маршрут для этого запроса. Ваш ручной выбор модели и уровня усилий всегда имеет приоритет."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME isteğe bağlıdır (opt-in). Uyumlu ağ geçitlerinde her Chat mesajı bu opt-in'i taşır ve sunucu o istek için uygun onaylı bir rota seçer. Model ve efor seçiminiz her zaman önceliklidir."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME 为选择性开启（opt-in）。在兼容的网关上，每条 Chat 消息都会携带此 opt-in，服务器会为该请求选择符合条件的已批准路线。你手动选择的模型和推理强度始终优先。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ME 為選擇性開啟（opt-in）。在相容的閘道上，每則 Chat 訊息都會攜帶此 opt-in，伺服器會為該請求選擇符合條件的已核准路線。你手動選擇的模型與推理強度始終優先。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

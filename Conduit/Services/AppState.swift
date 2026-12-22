@@ -28452,7 +28452,8 @@ final class AppState: ObservableObject {
         submissionContext: ComposerSubmissionContext,
         onBusy: (() -> Void)?,
         busyMode: BusyInputMode,
-        runsSlashCommands: Bool = true
+        runsSlashCommands: Bool = true,
+        fromSlashCommand: Bool = false
     ) async -> Bool {
         guard isCurrentComposerSubmission(submissionContext) else { return false }
 
@@ -28483,7 +28484,7 @@ final class AppState: ObservableObject {
 
         if isBusy {
             if let onBusy { onBusy(); return false }
-            return await submitWhileBusy(text, attachments: attachments, mode: busyMode, context: submissionContext)
+            return await submitWhileBusy(text, attachments: attachments, mode: busyMode, context: submissionContext, fromSlashCommand: fromSlashCommand)
         }
 
         // A lifecycle/recovery boundary (scene dip, reconnect, ambiguous
@@ -28497,7 +28498,7 @@ final class AppState: ObservableObject {
            await checkingBeforeSend(submissionContext, { await correctStaleIdleTurnState(using: submissionContext) }) {
             if let onBusy { onBusy(); return false }
             lifecycleLog.notice("submitComposer: stale-idle corrected to running → busy \(busyMode.rawValue, privacy: .public)")
-            return await submitWhileBusy(text, attachments: attachments, mode: busyMode, context: submissionContext)
+            return await submitWhileBusy(text, attachments: attachments, mode: busyMode, context: submissionContext, fromSlashCommand: fromSlashCommand)
         }
 
         // The stale-idle probe above can lose a race with a live busy edge:
@@ -28508,7 +28509,7 @@ final class AppState: ObservableObject {
         if turnState.isRunning {
             if let onBusy { onBusy(); return false }
             lifecycleLog.notice("submitComposer: busy edge raced the stale-idle probe → busy \(busyMode.rawValue, privacy: .public)")
-            return await submitWhileBusy(text, attachments: attachments, mode: busyMode, context: submissionContext)
+            return await submitWhileBusy(text, attachments: attachments, mode: busyMode, context: submissionContext, fromSlashCommand: fromSlashCommand)
         }
 
         // Transcript freshness is a separate concern from turn-state
@@ -28533,7 +28534,7 @@ final class AppState: ObservableObject {
                 lifecycleLog.notice(
                     "submitComposer: freshness recovery found live turn → busy \(busyMode.rawValue, privacy: .public)"
                 )
-                return await submitWhileBusy(text, attachments: attachments, mode: busyMode, context: submissionContext)
+                return await submitWhileBusy(text, attachments: attachments, mode: busyMode, context: submissionContext, fromSlashCommand: fromSlashCommand)
             case .blocked(let message):
                 errorMessage = message
                 #if LAA_BUILD
@@ -28555,7 +28556,8 @@ final class AppState: ObservableObject {
         let sent = await sendMessage(
             text,
             attachments: attachments + [screenshot?.attachment].compactMap { $0 },
-            context: submissionContext
+            context: submissionContext,
+            fromSlashCommand: fromSlashCommand
         )
         if !sent, let screenshot {
             restorePendingScreenshot(screenshot)
@@ -28608,29 +28610,30 @@ final class AppState: ObservableObject {
         _ text: String,
         attachments: [Attachment] = [],
         mode: BusyInputMode,
-        context: ComposerSubmissionContext
+        context: ComposerSubmissionContext,
+        fromSlashCommand: Bool = false
     ) async -> Bool {
         #if LAA_BUILD
         if !attachments.isEmpty {
-            return await interruptAndSendLegacy(text, attachments: attachments, context: context)
+            return await interruptAndSendLegacy(text, attachments: attachments, context: context, fromSlashCommand: fromSlashCommand)
         }
         switch mode {
         case .steer:
             return await steer(text, context: context)
         case .interrupt, .queue:
-            return await redirectOrInterruptAndSend(text, context: context)
+            return await redirectOrInterruptAndSend(text, context: context, fromSlashCommand: fromSlashCommand)
         }
         #else
         if !attachments.isEmpty {
-            return await sendMessage(text, attachments: attachments, context: context, queued: true)
+            return await sendMessage(text, attachments: attachments, context: context, queued: true, fromSlashCommand: fromSlashCommand)
         }
         switch mode {
         case .steer:
             return await steer(text, context: context)
         case .interrupt:
-            return await redirectOrInterruptAndSend(text, context: context)
+            return await redirectOrInterruptAndSend(text, context: context, fromSlashCommand: fromSlashCommand)
         case .queue:
-            return await sendMessage(text, context: context, queued: true)
+            return await sendMessage(text, context: context, queued: true, fromSlashCommand: fromSlashCommand)
         }
         #endif
     }
@@ -29711,13 +29714,68 @@ final class AppState: ObservableObject {
         error.code == 4016 || error.code == 4018
     }
 
+    #if LAA_BUILD
+    /// Stable, one-turn Auto ME opt-in eligibility for a regular 1:1 Chat
+    /// send. Derived before the optimistic turn state and attachment upload
+    /// from the captured submission identity and the turn's own facts. It
+    /// never arms a session, writes preferences, or changes model/effort.
+    private func laaAutoMEEligibleForRegularSend(
+        client: HermesClient,
+        sessionId: String,
+        text: String,
+        attachments: [Attachment],
+        queued: Bool,
+        surface: String?,
+        submissionContext: ComposerSubmissionContext,
+        fromSlashCommand: Bool
+    ) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isVoice = surface == Self.spokenPromptSurface || spokenSubmissionText == text
+        let isCall = callSubmissionTexts.contains(text)
+        let isPendingReplay = LAAChatTurnIdentity.pendingID != nil
+        let isGroup = laaActiveGroup != nil
+            || LAAGroupsStore.shared.group(forSessionIDs: [sessionId]) != nil
+        let isSlash = fromSlashCommand || trimmed.hasPrefix("/")
+        let isAttachmentOnly = trimmed.isEmpty && !attachments.isEmpty
+        let isCurrent = isCurrentComposerSubmission(submissionContext)
+            && submissionContext.durableSessionID != nil
+        return LAAChatAutoMESendGate.eligible(.init(
+            isEnabled: LAAChatAutoMEStore.storedEnabled(in: defaults),
+            gatewaySupportsAutoME: client.laaHasAutoME,
+            isQueued: queued,
+            isVoice: isVoice,
+            isCall: isCall,
+            isPendingReplay: isPendingReplay,
+            isGroup: isGroup,
+            isHidden: false,
+            isSlash: isSlash,
+            hasText: !trimmed.isEmpty,
+            isAttachmentOnly: isAttachmentOnly,
+            isCurrentConversation: isCurrent,
+            hasKnownManualPin: laaAutoMEHasKnownManualPin()
+        ))
+    }
+
+    /// True when the app knows the conversation is on an explicit manual pin
+    /// (a manual-only route in the Chat catalog). The server remains
+    /// authoritative for pins the app cannot see.
+    private func laaAutoMEHasKnownManualPin() -> Bool {
+        guard let list = LAAChatModelAllowList.current(defaults),
+              let meta = list.meta(for: runtime.model, provider: runtime.provider) else {
+            return false
+        }
+        return meta.manual
+    }
+    #endif
+
     /// `queued` is Queue (#842): Hermes keeps the message as the next turn
     /// while one runs. That turn's reply goes on streaming meanwhile.
     func sendMessage(
         _ text: String,
         attachments: [Attachment] = [],
         context: ComposerSubmissionContext? = nil,
-        queued: Bool = false
+        queued: Bool = false,
+        fromSlashCommand: Bool = false
     ) async -> Bool {
         let submissionContext = context ?? composerSubmissionContext()
         guard isCurrentComposerSubmission(submissionContext) else { return false }
@@ -29773,6 +29831,20 @@ final class AppState: ObservableObject {
         let clientTurnID = LAAChatTurnIdentity.pendingID ?? UUID()
         let localMessageID = "local-\(clientTurnID.uuidString)"
         let capturedAddressee = laaActiveGroup.map { LAAGroupsStore.shared.addressee(in: $0) }
+        // One-turn Auto ME opt-in: derive stable eligibility before the
+        // optimistic turn state and attachment upload, from the captured
+        // submission identity and this turn's own facts. It never arms a
+        // session, writes preferences, or changes model/effort.
+        let autoMEEligible = laaAutoMEEligibleForRegularSend(
+            client: client,
+            sessionId: sessionId,
+            text: text,
+            attachments: attachments,
+            queued: queued,
+            surface: surface,
+            submissionContext: submissionContext,
+            fromSlashCommand: fromSlashCommand
+        )
         #else
         let clientTurnID: UUID? = nil
         let localMessageID = "local-\(Date().timeIntervalSince1970)"
@@ -29892,7 +29964,8 @@ final class AppState: ObservableObject {
 #if LAA_BUILD
         let chatRequest = laaBindChatRuntime(client, runtimeID: sessionId, durableID: submissionContext.durableSessionID).map {
             ChatSubmitRequest(conversationID: $0, turnID: clientTurnID, text: promptText,
-                              mode: queued ? .queued : .normal, surface: surface, voiceTurn: surface == Self.spokenPromptSurface)
+                              mode: queued ? .queued : .normal, surface: surface, voiceTurn: surface == Self.spokenPromptSurface,
+                              autoME: autoMEEligible)
         }
 #endif
         // Where in Conduit this was sent from, for its turn's line (#888).
@@ -29930,7 +30003,8 @@ final class AppState: ObservableObject {
                     outcome = try await client.sendPrompt(
                         sessionId, text: promptText, surface: surface,
                         voiceTurn: surface == Self.spokenPromptSurface,
-                        queued: queued, clientTurnID: clientTurnID
+                        queued: queued, clientTurnID: clientTurnID,
+                        autoME: autoMEEligible
                     )
                 }
 #else
@@ -31414,7 +31488,8 @@ final class AppState: ObservableObject {
                 return isSteer ? .steer : .queue
                 #endif
             }(),
-            runsSlashCommands: false
+            runsSlashCommands: false,
+            fromSlashCommand: true
         )
     }
 
@@ -31539,7 +31614,7 @@ final class AppState: ObservableObject {
             // These send a prompt — extract the message and send it
             let message = obj["message"]?.stringValue ?? output
             if !message.isEmpty {
-                _ = await sendMessage(message, attachments: [], context: context)
+                _ = await sendMessage(message, attachments: [], context: context, fromSlashCommand: true)
             }
         case "prefill":
             if let notice = obj["notice"]?.stringValue, !notice.isEmpty {
@@ -32329,7 +32404,8 @@ final class AppState: ObservableObject {
     private func redirectOrInterruptAndSend(
         _ text: String,
         retriedAfterResume: Bool = false,
-        context: ComposerSubmissionContext? = nil
+        context: ComposerSubmissionContext? = nil,
+        fromSlashCommand: Bool = false
     ) async -> Bool {
         let submissionContext = context ?? composerSubmissionContext()
         guard isCurrentComposerSubmission(submissionContext) else { return false }
@@ -32365,11 +32441,12 @@ final class AppState: ObservableObject {
                     return await sendMessage(
                         text,
                         attachments: [],
-                        context: recoveredContext
+                        context: recoveredContext,
+                        fromSlashCommand: fromSlashCommand
                     )
                 }
                 guard turnState == .running else { return false }
-                return await interruptAndSendLegacy(text, context: recoveredContext)
+                return await interruptAndSendLegacy(text, context: recoveredContext, fromSlashCommand: fromSlashCommand)
             }
         } catch let error as RpcError {
             guard isCurrentOrAliasedComposerSubmission(submissionContext) else { return false }
@@ -32377,7 +32454,7 @@ final class AppState: ObservableObject {
                 guard let currentContext = currentComposerSubmissionContextIfOwnedAndAliased(submissionContext) else {
                     return false
                 }
-                return await interruptAndSendLegacy(text, context: currentContext)
+                return await interruptAndSendLegacy(text, context: currentContext, fromSlashCommand: fromSlashCommand)
             }
 
             // A runtime session can be rotated while the app was backgrounded.
@@ -32391,14 +32468,16 @@ final class AppState: ObservableObject {
                     return await redirectOrInterruptAndSend(
                         text,
                         retriedAfterResume: true,
-                        context: recoveredContext
+                        context: recoveredContext,
+                        fromSlashCommand: fromSlashCommand
                     )
                 }
                 if turnState == .idle {
                     return await sendMessage(
                         text,
                         attachments: [],
-                        context: recoveredContext
+                        context: recoveredContext,
+                        fromSlashCommand: fromSlashCommand
                     )
                 }
                 return false
@@ -32422,7 +32501,8 @@ final class AppState: ObservableObject {
     private func interruptAndSendLegacy(
         _ text: String,
         attachments: [Attachment] = [],
-        context: ComposerSubmissionContext
+        context: ComposerSubmissionContext,
+        fromSlashCommand: Bool = false
     ) async -> Bool {
         // Replacing the reply is not the owner's Stop: an LAA group's queued
         // stock keeps draining (2026-12-04, `中断により停止` after an image send).
@@ -32430,7 +32510,7 @@ final class AppState: ObservableObject {
         guard let currentContext = currentComposerSubmissionContextIfOwnedAndAliased(context) else {
             return false
         }
-        return await sendMessage(text, attachments: attachments, context: currentContext)
+        return await sendMessage(text, attachments: attachments, context: currentContext, fromSlashCommand: fromSlashCommand)
     }
 
     static func isLocalSteerTwin(_ candidate: ChatMessage, of persisted: ChatMessage) -> Bool {

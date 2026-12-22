@@ -2,12 +2,14 @@
 import LAAKit
 import SwiftUI
 
-/// Settings › Auto ME: the persisted Chat auto model/effort switch and a
-/// collapsed preview of the pure policy rules. The toggle writes the single
-/// `laa.chat.autoME.enabled` key; the examples are local policy fixtures, not
-/// chat history. When on, the composer shows a local suggestion for a normal
-/// 1:1 Chat draft; sending still uses the selected settings and the manual
-/// selection is never changed.
+/// Settings › Auto ME: the persisted Chat opt-in switch and a collapsed
+/// preview of the pure policy's request tiers. The toggle writes only the
+/// local `laa.chat.autoME.enabled` key; the examples are local policy
+/// fixtures, not chat history. On compatible gateways, Chat `prompt.submit`
+/// carries this boolean opt-in and the server chooses within the eligible
+/// already-approved route per turn; a manual selection always wins.
+/// Unsupported gateways keep using the current settings. The composer shows
+/// only the local request tier, never a model or effort prediction.
 struct LAAChatAutoMEView: View {
     @State private var store = LAAChatAutoMEStore.shared
     @State private var examplesExpanded = false
@@ -24,7 +26,7 @@ struct LAAChatAutoMEView: View {
                     get: { store.enabled },
                     set: { store.setEnabled($0) }
                 )) {
-                    Text(verbatim: "Chat")
+                    Text(verbatim: AppLocalization.string("Chat"))
                         .laaTextStyle(.rowTitle)
                         .foregroundStyle(LAAColor.text)
                 }
@@ -48,7 +50,7 @@ struct LAAChatAutoMEView: View {
                     examplesTable
                         .padding(.top, LAASpace.s8)
                 } label: {
-                    Text(verbatim: "Examples")
+                    Text(verbatim: AppLocalization.string("Examples"))
                         .laaTextStyle(.rowTitle)
                         .foregroundStyle(LAAColor.text)
                 }
@@ -59,7 +61,7 @@ struct LAAChatAutoMEView: View {
             .padding(.vertical, LAASpace.s16)
         }
         .background(LAAColor.background.ignoresSafeArea())
-        .navigationTitle(Text(verbatim: "Auto ME"))
+        .navigationTitle(Text(verbatim: AppLocalization.string("Auto ME")))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.auto-me.detail")
     }
@@ -76,12 +78,10 @@ struct LAAChatAutoMEView: View {
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
-                    Text(verbatim: "Request")
+                    Text(verbatim: AppLocalization.string("Request"))
                         .frame(width: 120 * k, alignment: .leading)
-                    Text(verbatim: "Model")
+                    Text(verbatim: AppLocalization.string("Request tier"))
                         .frame(width: 168 * k, alignment: .leading)
-                    Text(verbatim: "Effort")
-                        .frame(width: 80 * k, alignment: .leading)
                 }
                 .laaTextStyle(.note)
                 .foregroundStyle(LAAColor.secondaryText)
@@ -102,15 +102,10 @@ struct LAAChatAutoMEView: View {
                 .foregroundStyle(LAAColor.text)
                 .frame(width: 120 * k, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: modelName(rule))
+            Text(verbatim: rule.requestTier.title)
                 .laaTextStyle(.body)
                 .foregroundStyle(LAAColor.text)
                 .frame(width: 168 * k, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: effortName(rule.effort))
-                .laaTextStyle(.secondary)
-                .foregroundStyle(LAAColor.secondaryText)
-                .frame(width: 80 * k, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, LAASpace.s8)
@@ -124,7 +119,7 @@ struct LAAChatAutoMEView: View {
             Text(verbatim: rule.category.title)
                 .laaTextStyle(.rowTitle)
                 .foregroundStyle(LAAColor.text)
-            Text(verbatim: "\(modelName(rule)) · \(effortName(rule.effort))")
+            Text(verbatim: rule.requestTier.title)
                 .laaTextStyle(.secondary)
                 .foregroundStyle(LAAColor.secondaryText)
         }
@@ -132,14 +127,6 @@ struct LAAChatAutoMEView: View {
         .frame(maxWidth: .infinity, minHeight: 44 * k, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("settings.auto-me.example.\(rule.category.rawValue)")
-    }
-
-    private func modelName(_ rule: LAAChatAutoMEPolicy.Recommendation) -> String {
-        LAAModelCapsule.displayName(model: rule.model, provider: rule.provider) ?? rule.model
-    }
-
-    private func effortName(_ effort: String) -> String {
-        LAAChatAutoMEPolicy.ComposerPreview.effortName(effort)
     }
 }
 #endif

@@ -30,7 +30,8 @@ import Foundation
             guard let client else { throw ChatRuntimeFailure(.runtimeUnavailable) }
             return try await client.sendPrompt(runtimeID, text: request.text, surface: request.surface,
                                                voiceTurn: request.voiceTurn, queued: request.mode == .queued,
-                                               hidden: request.mode == .hidden, clientTurnID: request.turnID)
+                                               hidden: request.mode == .hidden, clientTurnID: request.turnID,
+                                               autoME: request.autoME)
         }
         self.client = client
     }
@@ -256,7 +257,8 @@ import Foundation
                 let refs = try await self.stageAttachments(request.attachments, runtime: binding.runtimeID)
                 if !refs.isEmpty { input = ChatSubmitRequest(conversationID: id, turnID: request.turnID,
                                                             text: (refs + [request.text]).joined(separator: " "),
-                                                            mode: request.mode, surface: request.surface, voiceTurn: request.voiceTurn) }
+                                                            mode: request.mode, surface: request.surface, voiceTurn: request.voiceTurn,
+                                                            autoME: request.autoME) }
             }
             timeline.begin(id, turnID: request.turnID, identity: binding.identity)
             do {

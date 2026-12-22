@@ -95,12 +95,23 @@ final class LAASettingsSixItemsUITests: XCTestCase {
         defer { if switchIsOn(toggle) != initial { toggle.tap() } }
         toggle.tap()
         check(switchIsOn(toggle) != initial, "Auto ME toggle flips", app)
+        let optInNote = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "opt-in")).firstMatch
+        check(optInNote.waitForExistence(timeout: 10), "opt-in note", app)
+        let manualNote = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "manual model and effort selection always wins")).firstMatch
+        check(manualNote.exists, "manual priority note", app)
+        let unsupportedNote = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Unsupported gateways keep using your current settings")).firstMatch
+        check(unsupportedNote.exists, "unsupported gateway note", app)
         capture("settings-auto-me")
         let examples = app.buttons["settings.auto-me.examples"].exists ? app.buttons["settings.auto-me.examples"] : app.buttons["Examples"]
         check(reveal(examples, in: app), "examples disclosure", app); examples.tap()
-        let design = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Design · UI · 3D", "GPT 6.3 Astra")).firstMatch
+        let design = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Design · UI · 3D", "Thorough")).firstMatch
         check(design.waitForExistence(timeout: 10), "design example label", app)
-        check(design.label.contains("High"), "design effort: \(design.label)", app)
+        check(design.label.contains("Thorough"), "design request tier: \(design.label)", app)
+        check(!design.label.contains("GPT 6.3 Astra"), "design example has no model claim: \(design.label)", app)
+        check(!design.label.contains("High"), "design example has no effort claim: \(design.label)", app)
+        let quick = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Small Talk · Default", "Standard")).firstMatch
+        check(reveal(quick, in: app), "quick example label", app)
+        check(quick.label.contains("Standard"), "quick request tier: \(quick.label)", app)
         capture("settings-auto-me-examples")
     }
 

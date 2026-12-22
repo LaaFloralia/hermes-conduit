@@ -104,6 +104,9 @@ struct ChatSubmitRequest {
     var mode: Mode = .normal
     var surface: String? = nil
     var voiceTurn = false
+    /// One-turn Auto ME opt-in derived at the regular send. Only a regular
+    /// 1:1 turn on a gateway that advertised `laa_auto_me` sets this.
+    var autoME = false
 }
 
 enum ChatAcceptance: String { case started, queued, steered }

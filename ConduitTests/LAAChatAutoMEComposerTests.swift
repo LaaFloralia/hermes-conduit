@@ -19,8 +19,7 @@ final class LAAChatAutoMEComposerTests: XCTestCase {
 
         XCTAssertEqual(preview, Optional(policy))
         XCTAssertEqual(preview?.category, .implementation)
-        XCTAssertEqual(preview?.model, "gemini-helium")
-        XCTAssertEqual(preview?.effort, "high")
+        XCTAssertEqual(preview?.requestTier, .standard)
     }
 
     func testPreviewSkipsDisabledGroupVoiceBlankCommandAndWrongSession() {
@@ -63,36 +62,49 @@ final class LAAChatAutoMEComposerTests: XCTestCase {
         // The design keyword sits beyond the bound, so it is not classified.
         let preview = LAAChatAutoMEPolicy.ComposerPreview.recommendation(for: long, context: normal)
         XCTAssertEqual(preview?.category, .quick)
+        XCTAssertEqual(preview?.requestTier, .standard)
     }
 
     func testPreviewCopyNeverClaimsTheSuggestionWillBeUsed() {
         XCTAssertEqual(
             LAAChatAutoMEPolicy.ComposerPreview.boundaryNote,
-            "入力中の依頼からモデルと推論の強さを提案します。送信には選択中の設定を使います。"
+            AppLocalization.string("Auto ME is opt-in. On compatible gateways, each Chat message carries this opt-in and the server chooses an eligible approved route for that request. Your manual model and effort selection always wins.")
         )
         XCTAssertEqual(
             LAAChatAutoMEPolicy.ComposerPreview.scopeNote,
-            "グループ・音声・コマンド入力は対象外です。利用できないモデルが候補に含まれる場合があります。"
+            AppLocalization.string("Unsupported gateways keep using your current settings. This switch is a local preference and changes no global settings. Group, voice and command input are not covered.")
         )
-        let line = LAAChatAutoMEPolicy.ComposerPreview.previewText(modelName: "GPT 6.3 Astra", effort: "high")
-        XCTAssertEqual(line, "提案: GPT 6.3 Astra · High")
+        let line = LAAChatAutoMEPolicy.ComposerPreview.previewText(for: .thorough)
+        XCTAssertEqual(line, AppLocalization.string("Auto ME: thorough request"))
+        XCTAssertFalse(line.contains("GPT 6.3 Astra"))
+        XCTAssertFalse(line.contains("High"))
         XCTAssertFalse(line.contains("使用"))
         XCTAssertFalse(line.contains("適用"))
 
-        let label = LAAChatAutoMEPolicy.ComposerPreview.accessibilityLabel(modelName: "GPT 6.3 Astra", effort: "max")
-        XCTAssertTrue(label.contains("提案"))
-        XCTAssertTrue(label.contains("送信には選択中の設定を使います。"))
+        let standardLine = LAAChatAutoMEPolicy.ComposerPreview.previewText(for: .standard)
+        XCTAssertEqual(standardLine, AppLocalization.string("Auto ME: standard request"))
+
+        let label = LAAChatAutoMEPolicy.ComposerPreview.accessibilityLabel(for: .thorough)
+        XCTAssertTrue(label.contains(AppLocalization.string("Auto ME: thorough request")))
+        XCTAssertTrue(label.contains(AppLocalization.string("Your manual selection wins. Unsupported gateways use your current settings.")))
+        XCTAssertFalse(label.contains("GPT 6.3 Astra"))
+        XCTAssertFalse(label.contains("High"))
         XCTAssertFalse(label.contains("使用します"))
 
         XCTAssertTrue(LAAChatAutoMEPolicy.manualOverrideWins)
     }
 
-    func testPreviewEffortNames() {
-        XCTAssertEqual(LAAChatAutoMEPolicy.ComposerPreview.effortName("xhigh"), "XHigh")
-        XCTAssertEqual(LAAChatAutoMEPolicy.ComposerPreview.effortName("high"), "High")
-        XCTAssertEqual(LAAChatAutoMEPolicy.ComposerPreview.effortName("medium"), "Medium")
-        XCTAssertEqual(LAAChatAutoMEPolicy.ComposerPreview.effortName("max"), "Max")
-        XCTAssertEqual(LAAChatAutoMEPolicy.ComposerPreview.effortName("custom"), "custom")
+    func testPreviewRequestTierTitlesAndPolicyMapping() {
+        XCTAssertEqual(LAAChatAutoMEPolicy.RequestTier.standard.title, AppLocalization.string("Standard"))
+        XCTAssertEqual(LAAChatAutoMEPolicy.RequestTier.thorough.title, AppLocalization.string("Thorough"))
+
+        XCTAssertEqual(LAAChatAutoMEPolicy.classify("このバグを修正してテストを足して").requestTier, .standard)
+        XCTAssertEqual(LAAChatAutoMEPolicy.classify("ロゴと配色のデザインを直して").requestTier, .thorough)
+        XCTAssertEqual(LAAChatAutoMEPolicy.classify("この変更をレビューして監査して").requestTier, .thorough)
+        XCTAssertEqual(LAAChatAutoMEPolicy.classify("Gazaniaの売買ロジックをbacktestして").requestTier, .thorough)
+        XCTAssertEqual(LAAChatAutoMEPolicy.classify("認証と権限の脆弱性を点検して").requestTier, .thorough)
+        XCTAssertEqual(LAAChatAutoMEPolicy.classify("この原稿を推敲して翻訳もして").requestTier, .standard)
+        XCTAssertEqual(LAAChatAutoMEPolicy.classify("   \n ").requestTier, .standard)
     }
 }
 #endif

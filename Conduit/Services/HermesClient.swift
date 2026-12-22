@@ -1167,6 +1167,10 @@ final class HermesClient: ObservableObject {
     /// Advertised on `gateway.ready` by a gateway that serves `laa.voice.prepare`
     /// to prewarm a Local Live voice-turn session before the first utterance.
     private(set) var laaHasVoicePrepare = false
+    /// Advertised on `gateway.ready` by a gateway that accepts the one-turn
+    /// Auto ME opt-in (`laa_auto_me: true`) on a regular `prompt.submit`.
+    /// Reset on connect and disconnect so a stale capability never leaks.
+    private(set) var laaHasAutoME = false
     var onLAAGroupStock: ((String, LAAGroupStockSnapshot) -> Void)?
     /// `laa.group.speaker`: who answers next in a group conversation (runtime
     /// session id, optional speaker profile, optional closed source_kind,
@@ -1419,6 +1423,7 @@ final class HermesClient: ObservableObject {
         laaHasGroupStock = false
         laaStockInterruptKeep = false
         laaHasVoicePrepare = false
+        laaHasAutoME = false
         laaReplay = LAAChatEventReplay()
         laaReplayFlight = nil
         #endif
@@ -1844,6 +1849,7 @@ final class HermesClient: ObservableObject {
             laaHasGroupStock = payload?["laa_group_stock"]?.boolValue == true
             laaStockInterruptKeep = payload?["laa_stock_interrupt_keep"]?.boolValue == true
             laaHasVoicePrepare = payload?["laa_voice_prepare"]?.boolValue == true
+            laaHasAutoME = payload?["laa_auto_me"]?.boolValue == true
             if laaHasGroups || laaHasGroupStock { onLAAGroupsReady?() }
         }
         guard laaReplay.admit(eventObject) else { return }
@@ -2169,6 +2175,7 @@ final class HermesClient: ObservableObject {
         laaHasGroupStock = false
         laaStockInterruptKeep = false
         laaHasVoicePrepare = false
+        laaHasAutoME = false
         laaReasoningDeltaOptIn = nil
         laaReasoningAdvertisementDeadline = nil
         laaWakeReasoningAdvertisementWaiters()
@@ -3053,7 +3060,8 @@ final class HermesClient: ObservableObject {
         voiceTurn: Bool = false,
         queued: Bool = false,
         hidden: Bool = false,
-        clientTurnID: UUID? = nil
+        clientTurnID: UUID? = nil,
+        autoME: Bool = false
     ) async throws -> PromptSubmissionOutcome {
         var params: [String: Any] = [
             "session_id": sessionId,
@@ -3064,6 +3072,13 @@ final class HermesClient: ObservableObject {
         if laaHasClientTurnID, let clientTurnID { params["client_turn_id"] = clientTurnID.uuidString }
         // A group conversation's message names whom it is for (owner's pick, else the main staff).
         if laaHasGroups, !hidden, let addressee = laaAddressee?(sessionId) { params["laa_addressee"] = addressee }
+        // One-turn Auto ME opt-in: only a regular 1:1 turn on a gateway that
+        // advertised `laa_auto_me`, and only when the caller derived
+        // eligibility (toggle on, no manual pin, no queued/voice/hidden turn).
+        // Never retried: an unknown-param refusal propagates unchanged.
+        if laaHasAutoME, autoME, !hidden, !queued, !voiceTurn, params["laa_addressee"] == nil {
+            params["laa_auto_me"] = true
+        }
         #endif
         // Seen by the model, never shown as the user's (Predictive follow-ups).
         if hidden {
