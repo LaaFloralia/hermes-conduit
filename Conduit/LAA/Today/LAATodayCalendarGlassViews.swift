@@ -214,13 +214,14 @@ struct LAATodayCalendarHeaderCard: View {
             }
         }
         .fixedSize()
-        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: isViewingToday)
+        // The badge and the jump button are one control changing its face: the press spring.
+        .animation(LAAGlassMotion.spring(.tactilePress, reduceMotion: reduceMotion), value: isViewingToday)
     }
 
     private func stepPeriod(_ direction: Int) {
         weekSwipeDirection = direction >= 0 ? 1 : -1
         periodStepFeedback &+= 1
-        LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+        LAAGlassMotion.perform(.week, reduceMotion: reduceMotion) {
             onMovePeriod(direction)
         }
     }
@@ -228,7 +229,7 @@ struct LAATodayCalendarHeaderCard: View {
     private func triggerJumpToday() {
         weekSwipeDirection = 0
         periodStepFeedback &+= 1
-        LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+        LAAGlassMotion.perform(.week, reduceMotion: reduceMotion) {
             onJumpToday()
         }
     }
@@ -253,8 +254,11 @@ struct LAATodayCalendarHeaderCard: View {
             .offset(x: reduceMotion ? 0 : weekSwipeOffset)
         }
         .clipped()
-        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: selectedDayID)
-        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: weekID)
+        // The week spring (LAAInteractionMotion.week). Under Reduce Motion nothing here travels: the
+        // highlight has no matched geometry, a new week only fades and the swipe offset stays 0, so
+        // the change cross-fades in place.
+        .animation(LAAGlassMotion.crossFade(.week, reduceMotion: reduceMotion), value: selectedDayID)
+        .animation(LAAGlassMotion.crossFade(.week, reduceMotion: reduceMotion), value: weekID)
         .laaSwipeNavigationExcluded()
         .gesture(
             DragGesture(minimumDistance: Self.weekSwipeMinimumDistance, coordinateSpace: .local)
@@ -274,7 +278,7 @@ struct LAATodayCalendarHeaderCard: View {
                         weekSwipeOffset = 0
                         stepPeriod(direction)
                     } else if weekSwipeOffset != 0 {
-                        LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                        LAAGlassMotion.perform(.week, reduceMotion: reduceMotion) {
                             weekSwipeOffset = 0
                         }
                     }
@@ -284,7 +288,7 @@ struct LAATodayCalendarHeaderCard: View {
             guard !dragging, weekSwipeOffset != 0 else { return }
             Task { @MainActor in
                 if !weekDragging, weekSwipeOffset != 0 {
-                    LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                    LAAGlassMotion.perform(.week, reduceMotion: reduceMotion) {
                         weekSwipeOffset = 0
                     }
                 }
@@ -300,7 +304,7 @@ struct LAATodayCalendarHeaderCard: View {
         let isHovered = desktop && !selected && (hoveredWeekDay.map { Calendar.current.isDate($0, inSameDayAs: day) } ?? false)
         let cellShape = RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
         return Button {
-            LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+            LAAGlassMotion.perform(.week, reduceMotion: reduceMotion) {
                 onSelectDate(day)
             }
         } label: {
@@ -513,7 +517,7 @@ struct LAATodayCalendarModeDock: View {
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
                 }
             }
-            .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: isViewingToday)
+            .animation(LAAGlassMotion.spring(.tactilePress, reduceMotion: reduceMotion), value: isViewingToday)
         }
         .sensoryFeedback(.selection, trigger: calendar.mode)
         // The Today button disappears on activation. Keep feedback on the dock;
@@ -590,7 +594,7 @@ struct LAATodayCalendarModeDock: View {
                 if isList { animate { onToggleAgenda() } }
             }
         }
-        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: isList)
+        .animation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion), value: isList)
         .padding(.horizontal, LAASpace.s4)
         .frame(height: capsuleHeight)
         .laaInteractiveGlass(
@@ -676,7 +680,7 @@ struct LAATodayCalendarModeDock: View {
                 LAAGlassTravelingLens()
                     .frame(width: slotWidth, height: pillHeight)
                     .offset(x: (layoutDirection == .rightToLeft ? -1 : 1) * (x - slotWidth / 2))
-                    .animation(periodDragX == nil ? LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion)
+                    .animation(periodDragX == nil ? LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion)
                                : LAAGlassMotion.follow(reduceMotion: reduceMotion), value: x)
             }
         }

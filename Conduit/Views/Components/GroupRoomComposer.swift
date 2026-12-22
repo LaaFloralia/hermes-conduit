@@ -133,12 +133,12 @@ struct GroupRoomComposer: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(rowTransition)
             }
             if !rests, !pickableMembers.isEmpty || !unavailableRecipients.isEmpty {
                 recipientRow
                     .padding(.top, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(rowTransition)
             }
             if let replyReference {
                 replyReferenceChip(replyReference)
@@ -192,8 +192,8 @@ struct GroupRoomComposer: View {
                 .strokeBorder(stroke, lineWidth: 1)
         }
 #endif
-        .animation(ConduitMotion.ease(reduceMotion: reduceMotion), value: rests)
-        .animation(ConduitMotion.ease(reduceMotion: reduceMotion), value: mentionCandidates.isEmpty)
+        .animation(rowMotion, value: rests)
+        .animation(rowMotion, value: mentionCandidates.isEmpty)
         // Send and the mic give way to dictation's Stop, and come back.
         .animation(ConduitMotion.ease(reduceMotion: reduceMotion), value: dictationHoldsSendSlot)
 #if LAA_BUILD
@@ -976,11 +976,32 @@ struct GroupRoomComposer: View {
         )
     }
 
+    /// The composer's rows (mentions, recipients, a reply) coming and going.
+    /// LAA: the shared bar spring (LAAInteractionMotion.bar), at once under
+    /// Reduce Motion; elsewhere the upstream ease.
+    private var rowMotion: Animation? {
+#if LAA_BUILD
+        LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion || laaForceReduceMotion)
+#else
+        ConduitMotion.ease(reduceMotion: reduceMotion)
+#endif
+    }
+
+    /// A row rising from the field; a fade alone under Reduce Motion (LAA).
+    private var rowTransition: AnyTransition {
+#if LAA_BUILD
+        LAAGlassMotion.transition(.move(edge: .bottom).combined(with: .opacity),
+                                  reduceMotion: reduceMotion || laaForceReduceMotion)
+#else
+        .move(edge: .bottom).combined(with: .opacity)
+#endif
+    }
+
     private func replyReferenceChip(_ reference: ComposerReplyReference) -> some View {
 #if LAA_BUILD
         LAAComposerReplyReference(reference: reference) {
             Haptics.selection()
-            withAnimation(reduceMotion ? nil : ConduitMotion.response) { replyReference = nil }
+            withAnimation(rowMotion) { replyReference = nil }
         }
 #else
         HStack(spacing: 8) {

@@ -1,0 +1,75 @@
+{
+  "assumptions": "Synthetic normalized underdamped step. These response and dampingFraction candidates need native rendering verification. Reduce Motion should use no spring displacement.",
+  "button": {
+    "response": 0.22,
+    "dampingFraction": 0.85,
+    "samples": [
+      {
+        "hz": 60,
+        "settles_ms": 150.0,
+        "overshoot_pct": 0.615,
+        "first_frame": 0.086
+      },
+      {
+        "hz": 90,
+        "settles_ms": 155.6,
+        "overshoot_pct": 0.627,
+        "first_frame": 0.042
+      },
+      {
+        "hz": 120,
+        "settles_ms": 150.0,
+        "overshoot_pct": 0.629,
+        "first_frame": 0.025
+      }
+    ]
+  },
+  "bar": {
+    "response": 0.34,
+    "dampingFraction": 0.85,
+    "samples": [
+      {
+        "hz": 60,
+        "settles_ms": 233.3,
+        "overshoot_pct": 0.625,
+        "first_frame": 0.04
+      },
+      {
+        "hz": 90,
+        "settles_ms": 233.3,
+        "overshoot_pct": 0.629,
+        "first_frame": 0.019
+      },
+      {
+        "hz": 120,
+        "settles_ms": 233.3,
+        "overshoot_pct": 0.628,
+        "first_frame": 0.011
+      }
+    ]
+  },
+  "week": {
+    "response": 0.44,
+    "dampingFraction": 0.85,
+    "samples": [
+      {
+        "hz": 60,
+        "settles_ms": 300.0,
+        "overshoot_pct": 0.629,
+        "first_frame": 0.025
+      },
+      {
+        "hz": 90,
+        "settles_ms": 300.0,
+        "overshoot_pct": 0.627,
+        "first_frame": 0.012
+      },
+      {
+        "hz": 120,
+        "settles_ms": 300.0,
+        "overshoot_pct": 0.629,
+        "first_frame": 0.007
+      }
+    ]
+  }
+}

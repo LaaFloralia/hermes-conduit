@@ -44,7 +44,9 @@ struct LAAGlassClusterScope<Content: View>: View {
     }
 }
 
-/// Centralized Liquid Glass spring presets derived from `LAAMotionToken`.
+/// Centralized Liquid Glass spring presets. The press, bar and week presets come from the
+/// kit's shared `LAAInteractionMotion` (one source with the glass tab bar); `snappy` and `soft`
+/// stay on `LAAMotionToken` for the controls outside those three families.
 /// Extends `LAAGlassMotion` (declared in `LAACeremony.swift`) and collapses to `nil`
 /// under Reduce Motion so state changes switch cleanly without travel.
 extension LAAGlassMotion {
@@ -61,6 +63,11 @@ extension LAAGlassMotion {
             self.response = token.response
             self.damping = token.damping
         }
+
+        init(_ spring: LAAInteractionMotion.Spring) {
+            self.response = spring.response
+            self.damping = spring.dampingFraction
+        }
     }
 
     enum Preset: Equatable, Sendable {
@@ -68,22 +75,29 @@ extension LAAGlassMotion {
         case snappy
         /// Larger morph transitions for panels and floating glass surfaces.
         case soft
-        /// Rapid press engagement and rebound (<100ms perceived response).
+        /// A press and its release, and a control's own glyph change (`LAAInteractionMotion.button`).
         case tactilePress
+        /// Bars: a lens landing, a floating or bottom bar arriving and leaving, the composer's rows
+        /// and trays (`LAAInteractionMotion.bar`).
+        case bar
+        /// The calendar's week: a day's highlight, a week paging in, a swipe settling
+        /// (`LAAInteractionMotion.week`).
+        case week
     }
 
     static let snappy = SpringSpec(LAAMotionToken.snappy)
     static let soft = SpringSpec(LAAMotionToken.soft)
-    static let tactilePress = SpringSpec(
-        response: LAAMotionToken.base,
-        damping: LAAMotionToken.soft.damping
-    )
+    static let tactilePress = SpringSpec(LAAInteractionMotion.button)
+    static let bar = SpringSpec(LAAInteractionMotion.bar)
+    static let week = SpringSpec(LAAInteractionMotion.week)
 
     static func spec(for preset: Preset) -> SpringSpec {
         switch preset {
         case .snappy: snappy
         case .soft: soft
         case .tactilePress: tactilePress
+        case .bar: bar
+        case .week: week
         }
     }
 
@@ -91,6 +105,19 @@ extension LAAGlassMotion {
         guard !reduceMotion else { return nil }
         let spec = spec(for: preset)
         return .spring(response: spec.response, dampingFraction: spec.damping)
+    }
+
+    /// The preset's spring, or under Reduce Motion the shared 150 ms cross-fade
+    /// (`LAAInteractionMotion.reducedCrossFadeDuration`). Only for changes that stay in place
+    /// under Reduce Motion: a glyph or colour swap, an `.opacity` insertion that takes no room.
+    static func crossFade(_ preset: Preset, reduceMotion: Bool) -> Animation? {
+        guard reduceMotion else { return spring(preset, reduceMotion: false) }
+        return .easeInOut(duration: LAAInteractionMotion.reducedCrossFadeDuration)
+    }
+
+    /// `motion` normally; a fade alone under Reduce Motion.
+    static func transition(_ motion: AnyTransition, reduceMotion: Bool) -> AnyTransition {
+        LAAInteractionMotion.transition(motion, reduceMotion: reduceMotion)
     }
 
     /// Tight interactive spring for continuous finger tracking along a glass track.

@@ -12,15 +12,39 @@ import SwiftUI
 struct ReadAloudPlayerBar: View {
     @ObservedObject var controller: MessageReadAloudController
     @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 24
+#if LAA_BUILD
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var laaForceReduceMotion
+#endif
 
     var body: some View {
         VStack(spacing: 0) {
             if let reading = controller.nowReading {
                 row(reading)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(barTransition)
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: controller.nowReading?.messageID)
+        .animation(barMotion, value: controller.nowReading?.messageID)
+    }
+
+    /// LAA: the floating bar arrives on the shared bar spring
+    /// (LAAInteractionMotion.bar) and, under Reduce Motion, appears at once.
+    private var barMotion: Animation? {
+#if LAA_BUILD
+        LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion || laaForceReduceMotion)
+#else
+        .spring(response: 0.35, dampingFraction: 0.85)
+#endif
+    }
+
+    /// Up from the bottom with a fade; a fade alone under Reduce Motion (LAA).
+    private var barTransition: AnyTransition {
+#if LAA_BUILD
+        LAAGlassMotion.transition(.move(edge: .bottom).combined(with: .opacity),
+                                  reduceMotion: reduceMotion || laaForceReduceMotion)
+#else
+        .move(edge: .bottom).combined(with: .opacity)
+#endif
     }
 
     private var status: String {

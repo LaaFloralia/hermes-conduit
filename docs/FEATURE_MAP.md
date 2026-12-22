@@ -5100,6 +5100,33 @@ The Bridge weekly habits store and CLI (`laa-bridge habits`). The legacy standal
 
 **Checked:** 2026-12-04, laa/today-shell-calendar-glass-20261204 (removed legacy Hortensia Habits UI/test files; Bridge habits store/CLI/tests preserved intact); 2026-11-14, wt-habits-20261114, baseline 38a21578.
 
+## LAA Liquid Glass interaction springs
+
+The press, bar and week springs every LAA glass control shares, and what each becomes under Reduce Motion (owner request 2026-12-22, Iris). The owner adopted the values on 2026-12-22 from the simulator preview; they come from simulation and are not frame-measured on a device.
+
+**Siblings:** kit press style and segmented bar (`LAAButtonStyle`, `LAASegmentedBar`, Usage's token history) · the iPhone glass tab bar's lens landing, card morph and arrival (`LAAGlassTabBar`) · the app's press styles through `LAAGlassMotion.tactilePress` (`LAATactilePressButtonStyle`, `LAATactileButtonStyle`, `LAAActionButtonLabel`, the Mac sidebar's selection) · Plan's week strip (day selection, period step, swipe settle, jump to today), the Today badge and the calendar mode dock (`LAATodayCalendarGlassViews`) · the working bar and jump button above the composer (`LAAWorkingControl`) · the chat composer's trays, action row and send face (`ComposerBar`) · the group room composer's mention list and recipient row (`GroupRoomComposer`) · the read-aloud bar and the minimised live voice bar · the design text `docs/laa/DESIGN.md` (会話の背景と動き) · not needed: the Watch and CarPlay (no `LAAGlassMotion` or kit springs there); calls keep their own springs (`LAAEmployeeCallView`, not changed); the vanilla Conduit build keeps `ConduitMotion` (every change is `#if LAA_BUILD`).
+
+**Code**
+- Springs and Reduce Motion: `Vendor/LAAKit/Sources/LAAKit/Motion/LAAInteractionMotion.swift`; the simulation it came from: `docs/laa/motion/springs-20261222.json`.
+- App presets (`.tactilePress` = button, `.bar`, `.week`, `crossFade`, `transition`): `Conduit/LAA/Design/LAAGlass.swift`.
+- Call sites: `Vendor/LAAKit/Sources/LAAKit/TabBar/LAAGlassTabBar.swift`, `Vendor/LAAKit/Sources/LAAKit/Controls/LAAButtons.swift`, `Conduit/LAA/Today/LAATodayCalendarGlassViews.swift`, `Conduit/LAA/Design/Transcript/LAAWorkingControl.swift`, `Conduit/Views/Components/ComposerBar.swift`, `Conduit/Views/Components/GroupRoomComposer.swift`, `Conduit/Views/ReadAloudPlayerBar.swift`, `Conduit/Views/MinimisedLiveVoiceBar.swift`.
+- Capture switches (simulator Debug only, `-LAA_FORCE_REDUCE_MOTION`, `-LAA_FORCE_REDUCE_TRANSPARENCY`): `Conduit/LAA/Design/LAAMotionCapture.swift`, `Conduit/ConduitApp.swift`.
+- Tests: `Vendor/LAAKit/Tests/LAAKitTests/InteractionMotionTests.swift`, `ConduitTests/LAADesignTokensTests.swift`, `scripts/tests/test_laa_interaction_motion.py`, `ConduitUITests/LAAMotionPreviewUITests.swift`; the `HortensiaMotion` scheme in `project-cloud.yml` runs them with the UI classes they touch and keeps screen recordings (no Xcode Cloud workflow uses it).
+
+**Rulings**
+- One source: the three springs live in `LAAInteractionMotion` and the app reads them through `LAAGlassMotion`; a glass control does not write its own `.spring(...)` (`scripts/tests/test_laa_interaction_motion.py` guards the call sites). Finger tracking (`interactiveSpring`, `LAAGlassMotion.follow`) is not a landing and keeps its own tight spring.
+- Values (owner-adopted 2026-12-22): button response 0.22 s, bar 0.34 s, week 0.44 s, damping fraction 0.85 for all three. The criterion is settling, the first frame after which a step from rest stays within ±2 % of its target: about 150, 233 and 300 ms at 60, 90 and 120 Hz, with a 0.63 % overshoot. `response` is the undamped period, not a duration; the first 90 % crossing is earlier (about 112, 172 and 223 ms). The slower set 0.29 / 0.46 / 0.59 s, whose first 90 % crossing matches those settling times, came from comparing the other criterion and is kept for comparison only. All of these are simulation.
+- Roles: button = a press, and a control changing its face in place (the send face, the Today badge, the dock's Today lens); bar = a lens or bar travelling or a tray opening (tab lens landing, card morph and arrival, dock lens and Agenda toggle, working bar and jump button, composer trays and action row, group room rows, read-aloud and live voice bars); week = Plan's week strip.
+- Reduce Motion never springs, moves or scales: travel (a lens landing, the card morph, a tray, the pill growing) happens at once, and a change in place (the week strip's selection and page, the floating row, the send face, the kit button press, the segmented bar's selection) cross-fades for 150 ms. Matched geometry is off under Reduce Motion (the week highlight, the segmented pill). Press styles that already pin their scale under Reduce Motion stay instant.
+
+**Open gaps**
+- Device timing: the owner adopted the look from the simulator preview (light and dark, Reduce Motion, Reduce Transparency). Device frame timing at 60 and 120 Hz is not measured; the simulator recording runs at 60 frames a second.
+- Canon: the HQ design tokens (hq/design/tokens.json, outside this repo) have no button, bar or week spring under `motion.spring`, and the design text still names `snappy` as the default spring for touchables and the tab lens landing. The owner adopted the values on 2026-12-22, so the token owner adds them there and regenerates `LAAMotionToken`; the kit change also goes upstream on the next LAA Kit sync (`Vendor/LAAKit/SNAPSHOT.json` records the local hashes).
+- Settings-owned controls (`LAAChromeIconButton`, `LAAComponents`, `LAAGlassActionButton`) came with the settings work: their presses take the button spring through `.tactilePress`, but the segmented control's selection stays on `.snappy` until that work's owner moves it. The Mac dock's own switch (`animate`) stays on `.snappy`. The action and tab glyph animations (`LAAMotionActionIcon`, `LAAMotionTabIcon`) are timed artwork inside a control, not a landing, and stop under Reduce Motion; they keep their own curves.
+- Week movement by VoiceOver uses the previous and next buttons; the strip itself has no adjustable action yet.
+
+**Checked:** 2026-12-22, laa/liquid-glass-motion-20261222 (springs from the simulated values, owner-adopted 2026-12-22; Reduce Motion cross-fade or instant; kit `InteractionMotionTests`, `LAADesignTokensTests`, `scripts/tests/test_laa_interaction_motion.py`; preview stills and recordings from `LAAMotionPreviewUITests` on the Grok Build Mac VM)
+
 ## Search
 
 Unified cross-domain search, per-surface search fields, Spotlight indexing, and App Intents entities in the LAA app (Hortensia) and Bridge.
