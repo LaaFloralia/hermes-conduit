@@ -182,8 +182,18 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     ['preset-uncensored-fast-light', 'pi-refuseless', 'preset:uncensored-fast-light', true, true],
   ]);
   const allPresets = opts.profiles.filter((p) => p.preset === true);
-  assert.equal(allPresets.length, 15);
-  assert.equal(opts.switchProfiles.filter((p) => p.preset === true).length, 15, 'all 15 presets are also available in mid-session switchProfiles');
+  // HQ can publish the Iris presets independently of the Bridge rollout.
+  const iris = liveTable.orchestratorPresets.some(p => p.id === 'preset-opus56-xhigh');
+  const expected = [
+    'preset-opus55-high', 'preset-opus55-xhigh', 'preset-opus55-max',
+    'preset-opus-ds1214-medium', 'preset-opus-ds1214-high',
+    'preset-helium-ds1214', 'preset-helium-astra', 'preset-neon-ds1214',
+    'preset-neon-astra-helium', 'preset-astra-ds1214',
+    'preset-uncensored-pro', 'preset-uncensored-fast-pro', 'preset-uncensored-light', 'preset-uncensored-fast-light',
+    ...(iris ? ['preset-opus56-xhigh', 'preset-opus56-max'] : ['preset-carbon-astra-helium']),
+  ].sort();
+  assert.deepEqual(allPresets.map(p => p.id).sort(), expected);
+  assert.deepEqual(opts.switchProfiles.filter(p => p.preset === true).map(p => p.id).sort(), expected);
   assert.ok(allPresets.some((p) => p.id === 'preset-helium-astra' && p.provider === 'antigravity'), 'Design & Astra preset present under Antigravity');
   assert.ok(!opts.chat.models.some((m) => String(m.model).startsWith('preset:')), 'presets never leak into Staff Chat');
 
@@ -289,14 +299,25 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  for (const [domain, tier, profile] of [['architecture','S','opus-55-high'],['implementation','M','opus-55-high'],['security','Hard','opus-xhigh'],['design','L','opus-max'],['trading','L','opus-xhigh']]) {
+  for (const [domain, tier, profile] of [['architecture','S','opus-55-high'],['implementation','M','opus-55-high'],['security','Hard','opus-xhigh'],['design','L',iris ? 'opus-56-xhigh' : 'opus-max'],['trading','L','opus-xhigh']]) {
     const result = planRoute({ domain, tier }, { registry: liveTable });
     assert.equal(result.profile, profile);
     assert.equal(result.worker, 'pi-fireworks-deepseek-flash-ultrafast-high');
     assert.equal(result.fallback, null);
     assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude' }).profile, result.worker);
   }
-  assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable}).profile, 'pi-gpt-6.3-astra-xhigh');
+  assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable}).profile, iris ? 'opus-56-max' : 'pi-gpt-6.3-astra-xhigh');
+  if (iris) {
+    for (const effort of ['xhigh','max']) {
+      const id = 'opus-56-' + effort;
+      for (const rows of [opts.profiles, opts.switchProfiles]) {
+        assert.ok(rows.some(row => row.id === id && row.model === 'claude-opus-5-6' && row.effort === effort && row.provider === 'claude'));
+      }
+      const missing = structuredClone(liveTable);
+      delete missing.profiles[id];
+      assert.deepEqual(planRoute({domain:'design', threeD:effort === 'max', tier:'Hard'}, {registry:missing}), {hold:'studio_route_unavailable'});
+    }
+  }
   const small = planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable});
   assert.equal(small.profile, 'opus-medium');
   assert.equal(small.preset, 'preset-opus-ds1214-medium');

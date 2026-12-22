@@ -172,7 +172,21 @@ export function planRoute({ tier, domain, threeD = false, studio = false }, { is
   const maxWork = resolved.registry?.dispatch?.claudeWork;
   if (resolved.claudeMax && maxWork?.enabled && domain !== 'routine') {
     const small = tier === 'S' && domain === 'implementation' && !hardTask && !studio;
-    if (threeD && (!isChild || parentProvider === 'claude')) {
+    // Iris presets are opt-in per registry. A missing 5.6 parent must hold, never fall back to 5.5.
+    const iris = maxWork.design === 'preset-opus56-xhigh';
+    if (!isChild && iris && (studio || domain === 'design' || threeD)) {
+      const effort = threeD ? 'max' : 'xhigh';
+      const preset = threeD ? maxWork.designMax : maxWork.design;
+      const profile = `opus-56-${effort}`;
+      const spec = resolved.registry.orchestratorPresets?.find(p => p.id === preset);
+      const worker = pickDs('high');
+      if (preset !== `preset-opus56-${effort}` || !spec || !isStandingProfile(profile, resolved)
+        || spec.parentProfile !== profile || spec.harnessId !== 'claude' || !worker || spec.workers?.[0] !== worker) {
+        return { hold: 'studio_route_unavailable' };
+      }
+      return { profile, fallback: null, worker, advisor: spec.adviser, preset };
+    }
+    if (!iris && threeD && (!isChild || parentProvider === 'claude')) {
       if (!hasAstra(resolved.registry, ASTRA_XHIGH)) return { hold: 'studio_route_unavailable' };
       return { profile: ASTRA_XHIGH, fallback: null, worker: isChild ? null : pickDs('high'), advisor: null };
     }
@@ -392,6 +406,11 @@ export function isStandingProfile(id, opts = {}) {
   if (typeof id !== 'string') return false;
   const { claudeMax, registry } = resolveRegistryAndSwitch(opts);
   if ([ASTRA, ASTRA_XHIGH].includes(id)) return hasAstra(registry, id);
+  if (claudeMax && registry?.dispatch?.claudeWork?.enabled && /^opus-56-(xhigh|max)$/.test(id)) {
+    const seat = registry.profiles?.[id];
+    return seat?.harness === 'claude' && seat.model === 'claude-opus-5-6'
+      && seat.pool === 'claude-ultra' && !seat.manual && id === `opus-56-${seat.effort}`;
+  }
   if (claudeMax && registry?.dispatch?.claudeWork?.enabled && /^opus-(medium|high|55-high|xhigh|max)$/.test(id)) return true;
   if ((claudeMax ? STANDING_ALL_RE : STANDING_CLAUDE_OFF_RE).test(id)) return true;
   return isPiGooglePrimary(registry) && STANDING_PI_GOOGLE_RE.test(id);

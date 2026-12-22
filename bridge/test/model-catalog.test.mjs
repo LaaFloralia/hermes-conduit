@@ -52,10 +52,10 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
   // Owner 2026-12-21: Paid OpenAI API (gpt-6.3-astra-api-high) removed (-1); Muse Glimmer 1.5 30B
   // Standard (+1 regular) & CHiPS-Abliterated (+1 uncensored) added to Session & Chat pickers
-  // (34 Session = 15 regular + 1 Orchestrator + 3 uncensored + 15 presets).
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 34);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 34);
-  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => id.includes(':preset:')).length, 15);
+  const presetCount = table.orchestratorPresets.length;
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 19 + presetCount);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 19 + presetCount);
+  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => id.includes(':preset:')).length, presetCount);
   assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 19);
   assert.equal(rec.entrances.chatRegular.eligibleCount, 15);
   assert.equal(rec.entrances.chatUncensored.eligibleCount, 3);

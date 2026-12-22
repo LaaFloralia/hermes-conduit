@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -959,11 +959,12 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(data.chat.models.some((m) => m.provider === 'pi-opencode-go' || m.onHold === true), false, 'On Hold models must be absent from Chat picker');
   assert.equal(data.models.every((m) => m.billing === undefined), true, 'Session models carry no billing subtitle');
   assert.equal(data.chat.models.every((m) => m.billing === undefined), true, 'Chat models carry no billing subtitle');
-  assert.equal(data.models.length, 34);
-  assert.equal(data.models.filter((m) => String(m.model).startsWith('preset:')).length, 15);
+  const { orchestratorPresets } = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
+  assert.equal(data.models.length, 19 + orchestratorPresets.length);
   assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 19);
   const presetModels = data.models.filter((m) => String(m.model).startsWith('preset:'));
-  assert.equal(new Set(presetModels.map((m) => m.label)).size, 15, 'all 15 preset labels must be unique');
+  assert.deepEqual(presetModels.map(m => m.model).sort(), orchestratorPresets.map(p => p.id.replace(/^preset-/, 'preset:')).sort());
+  assert.equal(new Set(presetModels.map((m) => m.label)).size, presetModels.length, 'all preset labels must be unique');
   for (const m of presetModels) {
     const label = String(m.label);
     assert.equal(/ds1214|deepseek/i.test(label), false, `preset label must not name DS1214/DeepSeek: ${label}`);

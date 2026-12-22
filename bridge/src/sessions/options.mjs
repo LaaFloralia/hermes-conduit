@@ -353,6 +353,17 @@ function pickerOptions(table, availability) {
       ...(nonConfidential ? { nonConfidential: true } : {}),
       ...(manual ? { manual: true, metered: false } : {}),
     }, availability?.(provider) ?? null);
+    // An Iris preset can use an effort absent from the shared Chat picker. Keep the
+    // real Session parent resolvable for both launch and switch, without widening Chat.
+    if (provider === 'claude' && preset.harnessId === 'claude' && parentProf.pool === 'claude-ultra'
+        && parentModel.modelId === 'claude-opus-5-6' && !manual && !uncensored && !nonConfidential
+        && ['xhigh', 'max'].includes(parentProf.effort) && preset.id === `preset-opus56-${parentProf.effort}`
+        && preset.parentProfile === `opus-56-${parentProf.effort}` && !profiles.has(preset.parentProfile)) {
+      profiles.set(preset.parentProfile, withAvailability({
+        id: preset.parentProfile, provider, model: wireModel(provider, parentModel.modelId),
+        label: parentModel.label ?? parentModel.modelId, effort: parentProf.effort, fast: false,
+      }, availability?.(provider) ?? null));
+    }
     profiles.set(choice.id, choice);
     presetModels.push({
       harnessId: preset.harnessId,
