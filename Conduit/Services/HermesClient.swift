@@ -1741,6 +1741,9 @@ final class HermesClient: ObservableObject {
                                                             close: socket.closeCode.rawValue)
                 }
                 isConnected = false
+                #if LAA_BUILD
+                laaHasAutoME = false
+                #endif
                 stopKeepalive()
                 // No response can ever arrive on a dead socket; failing the
                 // in-flight requests here keeps awaiting UI from hanging for
