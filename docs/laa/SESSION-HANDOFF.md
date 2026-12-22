@@ -2,6 +2,12 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
+## 2026-12-22｜Liquid Glass shared springs: adopted, on master, awaiting release
+
+- The owner adopted the simulated springs on the decision board (button / bar / week: response 0.22 / 0.34 / 0.44 s, damping 0.85; Reduce Motion becomes an instant change or a 150 ms cross-fade). Source `Vendor/LAAKit/Sources/LAAKit/Motion/LAAInteractionMotion.swift`, record `docs/laa/motion/springs-20261222.json`. Device frame timing is not measured.
+- Cloud check (Grok VM `gvm-20261222T140354Z-49eeb3604d`, springs merged on `46153f1bc`, tree `ff96cb8`): kit tests and build exit 0, unit 107/107, UI 27/41. The same 14 UI tests fail with the same messages on unpatched `46153f1bc` (see `findings/2026-11-iphone.md`, 2026-12-22), so no new failure. The final merge also contains 11 later Swift files from master that share no file or symbol with the springs; that exact tree has not been compiled, and the release archive is its first build.
+- Release: include in the first TestFlight after the Xcode Cloud reset (expected 2027-01-01 UTC), in the combined release train below. Verify that the build's `observedSha` contains `a038540c3`. A build made before then from an older master does not contain the springs.
+
 ## 2026-12-22｜Mac Work一覧インデックスキャッシュ（`76bfc3629`）Catalyst検証（req_d606439a6862）
 
 - **Catalyst XCTest**: Grok Build Mac VM receipt `gvm-20261222T103756Z-8c51885db8`（`https://cursor.com/agents/bc-c5018546-d7b0-4522-9199-ec64f4b3110b`、clean `origin/master` `46153f1bc`、`CONTAINS_76bfc3629=true`、`DIRTY_FILES=0`、macOS 26.6.2 arm64・Xcode 27.2、destination `platform=macOS,variant=Mac Catalyst`／xcresult `My Mac`、`$0` extra・0 Xcode Cloud min）。`CAT_BUILD_EXIT=0`・`CAT_TARGET_EXIT=0`・`CAT_CLASS_EXIT=0`。`testSessionIndexCacheHitsAndInvalidatesOnEachInput` PASS、`LAAWorkDesktopTests` **19/19 PASS**（デスクトップ深いリンク3件含む、skip 0）。時間は VM の合成値で実機性能ではない。証跡 `/Users/laa/work/hortensia-catalyst-index-cache-20261222/`。
