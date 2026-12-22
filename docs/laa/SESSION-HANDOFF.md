@@ -2,6 +2,14 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
+## 2026-12-22｜Today予定 日英化 統合済み・配信収録は保留（req_1b0c5d6622d6）
+
+- **統合**: `b06fb64c1` を `master` へ fast-forward（祖先: `95db41b88`・`9492243dd`・`ca9fce227`・`e48859465`・`3241c1652`・`3f4c916d8`）。`laa-app-gate pre --release`（`20261222-140057-310407-b06fb64c-pre`）全8項目 PASS（Bridge `1888/1888`）。共有 Bridge 失敗 `google.test.mjs:495` は `36f3fa5aa` で解消済み。
+- **Fixture 日英回帰（Grok Build Mac VM）**: receipt `gvm-20261222T055241Z-854ecaa174`（`https://cursor.com/agents/bc-a8d6d89b-f4db-4f38-82bb-7bb029eab5e1`、`8052ae607`、iPhone 18 Pro iOS 27.2、Xcode 27.2、`0` Xcode Cloud min、Grok 週次 38%・追加課金 `$0`）。build / weak-date（12 bundles）/ brand / test すべて exit 0、`LAATodayCalendarTests 48/48`・`LAATodayGoalsTests 7/7`・`LAATodayPaymentsTests 8/8`（計 `63/63`）。EN/JA 28枚（エラー・HTTP 401/403/404/500・再読込失敗・未ペア・空・空詳細・予定詳細・Payments・Goals・Mac Payments/Goals）。証跡 `/Users/laa/work/hortensia-today-calendar-i18n-master-vm-20261222/`（zip SHA-256 `09bedd04a8bb8f1355ac669799eceffd0c1299846753938561aecccc775e28ff`）。
+- **保留（外部容量・社長判断不要）**: Xcode Cloud 2026-12 無料枠 `1503.24 / 1500` 分で枯渇、2027-01-01 の月次リセット待ち。再試行・有料枠・Mac mini 緊急署名は行わない。現行配信 TestFlight `2612220028` / Mac DMG `2612220014` は `9396f2850` のため上記修正を含まない。
+- **リセット後の残件**: 次の TestFlight と署名・公証済み Mac DMG で、①ビルド番号、②`observedSha` / 製品 SHA が `b06fb64c1` を祖先に持つこと（6コミットも `git merge-base --is-ancestor` で確認）、③TestFlight `VALID` / `IN_BETA_TESTING` と DMG 公証・Gatekeeper、④`laa-app-gate post hortensia` 合格、を照合する。重複アップロードと実機確認はしない。
+- **範囲外の所見**: JA 表示でも `Plan`・`Schedule` / `Payments` / `Routine`・`Day` / `W` / `M` / `Y` / `Today`・`Upcoming` / `Paid` / `Year` / `Add` は英語のまま（`3241c1652` 時点から不変で回帰ではない。`Schedule`・`Today` は xcstrings に JA 訳あり）。別要件で扱う。
+
 ## 2026-12-21｜クラウドXCTest・配信・両Mac導入照合（req_4b9e43f70f6c / req_be6b7320d4a0 完了済み子Session残存表示）
 
 - Current signed pair: `a0b3202bb45bc91d9d93e739933b22dd433bae65` (contains `99549713eb179e76c7fc32b577f461b4ecad1399` `req_be6b7320d4a0` completed/archived subagent persistence until parent session ends, `30983026b` calendar timeZone fix, `f7b7b39ac` J78 turn assets, `21a22a2b2`/`50d789e5a` GPT Live 429 & Pro quota fixes, and `a0b3202bb` Bridge project dotsSummary fix; note `a29d96f21..20dffb56a` BGM deck/supervisor polish landed on `master` after `a0b3202bb` was built and is not in this signed pair).
