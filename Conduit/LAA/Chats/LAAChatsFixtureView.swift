@@ -105,6 +105,7 @@ struct LAAChatsFixtureView: View {
                     LAAChatDigestCard(messageID: "fixture-reply-card", model: model)
                         .padding()
                 }
+                .background(LAAColor.background.ignoresSafeArea())
             } else {
                 Text(verbatim: "fixture reply card unavailable")
                     .accessibilityIdentifier("laa.chats.fixture.replyCard.missing")
