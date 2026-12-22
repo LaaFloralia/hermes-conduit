@@ -121,7 +121,7 @@ struct LAAAppShell: View {
             .overlay {
                 if riseGate.isArmed {
                     let generation = riseGate.generation
-                    LAAStaffRise(
+                    LAALaunchOpening(
                         interrupted: interruptRise,
                         dismissed: Binding(
                             get: { riseGate.isDismissed || riseGate.generation != generation },

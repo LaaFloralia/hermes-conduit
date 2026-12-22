@@ -317,7 +317,7 @@ struct LAAStaffRiseArt: Sendable {
                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 
-    private static func sticker(_ url: URL) -> CGImage? {
+    static func sticker(_ url: URL) -> CGImage? {
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                         kCGImageSourceShouldCacheImmediately: true,
                                         kCGImageSourceThumbnailMaxPixelSize: 288]

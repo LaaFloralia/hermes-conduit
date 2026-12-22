@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+<!-- Eiffel Tower, Paris. Original LAA drawing. -->
+<path fill="#00585E" d="M117 14h6l2 34c3 44 14 84 27 114 9 21 20 40 34 58h-39c-4-20-13-32-27-32s-23 12-27 32H54c14-18 25-37 34-58 13-30 24-70 27-114z"/>
+<path fill="#F6F2E9" d="M114 74h12l5 24h-22zM107 112h26l6 26h-38z"/>
+<path fill="none" stroke="#00585E" stroke-width="3.5" d="M112 74l19 26M128 74l-19 26M106 111l33 28M134 111l-33 28"/>
+<path fill="#B99B7A" d="M101 98h38v9h-38zM84 142h72v11H84z"/>
+<path fill="#6C244C" d="M120 6a5 5 0 0 1 5 5v7h-10v-7a5 5 0 0 1 5-5z"/>
+</svg>

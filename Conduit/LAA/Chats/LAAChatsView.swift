@@ -396,7 +396,7 @@ struct LAAChatsView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && listActive { appState.chatListBecameActive() }
         }
-        .refreshable { await refresh() }
+        .laaStaffRefreshable(.monet) { await refresh() }
     }
 
     private func refresh() async {

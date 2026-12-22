@@ -97,9 +97,18 @@ struct LAAEmployeeCallView: View {
     }
 
     private func avatar(_ snapshot: LAAEmployeeCallSnapshot) -> some View {
-        StaffMascotView(profile: snapshot.context.profile, name: snapshot.context.name, size: Self.mascotSize,
-                        activity: snapshot.speaking ? .lively : .resting, surface: .call, level: Self.level(snapshot.audioLevel))
-            .frame(width: Self.mascotFrameSize, height: Self.mascotFrameSize)
+        LAACallSketchScene(connecting: Self.isConnecting(snapshot.phase), height: Self.mascotFrameSize) {
+            StaffMascotView(profile: snapshot.context.profile, name: snapshot.context.name, size: Self.mascotSize,
+                            activity: snapshot.speaking ? .lively : .resting, surface: .call, level: Self.level(snapshot.audioLevel))
+                .frame(width: Self.mascotFrameSize, height: Self.mascotFrameSize)
+        }
+    }
+
+    static func isConnecting(_ phase: LAAEmployeeCallPhase) -> Bool {
+        switch phase {
+        case .connecting, .reconnecting: return true
+        default: return false
+        }
     }
 
     private func visibleRouteLabel(for snapshot: LAAEmployeeCallSnapshot) -> String? {

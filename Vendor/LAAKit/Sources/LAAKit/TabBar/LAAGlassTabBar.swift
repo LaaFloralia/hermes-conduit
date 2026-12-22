@@ -19,17 +19,21 @@ public struct LAAGlassTab<ID: Hashable>: Identifiable {
     public let icon: LAAIcon?
     public let image: Image?
     public let selectedImage: Image?
+    /// One part of the selected artwork, drawn over it in `second`.
+    public let selectedAccent: Image?
     public var badge: Int
 
     /// A kit icon (Phosphor regular, fill when selected).
     public init(_ id: ID, title: String, icon: LAAIcon, badge: Int = 0) {
-        self.id = id; self.title = title; self.icon = icon; self.image = nil; self.selectedImage = nil; self.badge = badge
+        self.id = id; self.title = title; self.icon = icon; self.image = nil; self.selectedImage = nil
+        self.selectedAccent = nil; self.badge = badge
     }
 
     /// The app's own artwork (regular and fill), template-rendered in `textMuted` / `accent`.
-    public init(_ id: ID, title: String, image: Image, selectedImage: Image, badge: Int = 0) {
+    public init(_ id: ID, title: String, image: Image, selectedImage: Image, selectedAccent: Image? = nil,
+                badge: Int = 0) {
         self.id = id; self.title = title; self.icon = nil; self.image = image; self.selectedImage = selectedImage
-        self.badge = badge
+        self.selectedAccent = selectedAccent; self.badge = badge
     }
 
     func artwork(selected: Bool) -> Image? { selected ? selectedImage : image }
@@ -672,13 +676,26 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
             } else if let image = tab.artwork(selected: selected) {
                 // Drawn as a mask: an Image here (SF Symbol or UIImage) keeps its own spoken
                 // description ("Plain Text Document") beside the tab's name even when hidden.
-                Rectangle().fill(.foreground)
-                    .frame(width: size, height: size)
-                    .mask { image.renderingMode(.template).resizable().scaledToFit() }
-                    .accessibilityHidden(true)
+                Group {
+                    if selected, let accent = tab.selectedAccent {
+                        ZStack {
+                            tabMask(image, size: size)
+                            tabMask(accent, size: size).foregroundStyle(palette.second)
+                        }
+                    } else {
+                        tabMask(image, size: size)
+                    }
+                }
+                .accessibilityHidden(true)
             }
         }
         .foregroundStyle(selected ? palette.accent : palette.textMuted)
+    }
+
+    private func tabMask(_ image: Image, size: Double) -> some View {
+        Rectangle().fill(.foreground)
+            .frame(width: size, height: size)
+            .mask { image.renderingMode(.template).resizable().scaledToFit() }
     }
 
     private func badge(_ count: Int) -> some View {

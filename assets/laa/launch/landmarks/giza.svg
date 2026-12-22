@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+<!-- Pyramids of Giza. Original LAA drawing. -->
+<circle cx="70" cy="70" r="26" fill="#6C244C"/>
+<path fill="#B99B7A" d="M112 198l62-84 54 84z"/>
+<path fill="#596968" d="M174 114l54 84h-38z"/>
+<path fill="#EBE6DC" d="M12 198L104 66l84 132z"/>
+<path fill="#00585E" d="M104 66l84 132h-56z"/>
+<path fill="none" stroke="#B99B7A" stroke-width="4" d="M79 102h32M56 135h61M33 168h91"/>
+<path fill="#213536" d="M12 198h216v8H12z"/>
+</svg>

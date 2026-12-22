@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+<!-- Dutch smock mill, Kinderdijk. Original LAA drawing. -->
+<path fill="#6C244C" d="M96 96h48l18 122H78z"/>
+<path fill="#D7D5CC" d="M88 152h64l2 10H86z"/>
+<path fill="#B99B7A" d="M108 218v-24a12 12 0 0 1 24 0v24z"/>
+<path fill="#00585E" d="M92 98c0-22 12-34 28-34s28 12 28 34z"/>
+<g transform="rotate(20 120 88)">
+<g id="s"><path fill="#EBE6DC" d="M122 20h20v52h-20z"/><path fill="none" stroke="#213536" stroke-width="3.5" d="M120 88V16M122 20h20v52h-20M122 37h20M122 54h20"/></g>
+<use href="#s" transform="rotate(90 120 88)"/><use href="#s" transform="rotate(180 120 88)"/><use href="#s" transform="rotate(270 120 88)"/>
+</g>
+<circle cx="120" cy="88" r="8" fill="#B99B7A"/>
+<path fill="#213536" d="M66 216h108v8H66z"/>
+</svg>

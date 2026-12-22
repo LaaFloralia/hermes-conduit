@@ -38,87 +38,112 @@ enum LAAMotionTabKind: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// One-shot settle duration (`160–240ms`, aligned with `LAAMotionToken.base`).
+    /// The accent part's one movement, from the lens landing to rest. In the reference
+    /// (2135189084490682839) a clock hand goes round in 0.45 s; anything under a quarter of a second
+    /// is not seen under a finger.
     var settleDuration: TimeInterval {
         switch self {
-        case .chat: 0.20
-        case .work: 0.18
-        case .today: 0.22
-        case .console: 0.18
-        case .usage: 0.24
-        case .favorite: 0.20
+        case .chat: 0.46
+        case .work: 0.40
+        case .today: 0.44
+        case .console: 0.46
+        case .usage: 0.56
+        case .favorite: 0.50
         }
     }
+
+    /// Even enough for the eye to follow the part all the way; `LAAMotionActionEasing` is over in
+    /// the first third, which suits a button and not this.
+    static let curve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.35, y: 0.1), endControlPoint: UnitPoint(x: 0.25, y: 1))
 }
 
 /// Stateless drawing of one tab glyph at a given selection progress. Shared by
-/// the live `LAAMotionTabIcon` and the pre-rendered template strips.
+/// the live `LAAMotionTabIcon` and the pre-rendered strips.
+///
+/// As in the reference, one part of the glyph is the mechanism: it wears the second colour while its
+/// tab is selected, and does what that part would really do, once.
 struct LAAMotionTabArtwork: View {
     let kind: LAAMotionTabKind
     let selected: Bool
     let progress: CGFloat
     let size: CGFloat
+    /// Colour of the moving part; `nil` draws it like the rest.
+    var accent: Color? = nil
+    /// The glass bar tints masks, so it needs the still ink and the moving part apart.
+    var layer = Layer.whole
+
+    enum Layer { case whole, ink, part }
 
     private var strokeStyle: StrokeStyle {
         StrokeStyle(lineWidth: LAAStroke.icon, lineCap: .round, lineJoin: .round)
     }
+    private var ink: AnyShapeStyle { layer == .part ? AnyShapeStyle(.clear) : AnyShapeStyle(.foreground) }
+    private var part: AnyShapeStyle {
+        layer == .ink ? AnyShapeStyle(.clear) : selected ? accent.map(AnyShapeStyle.init) ?? AnyShapeStyle(.foreground) : AnyShapeStyle(.foreground)
+    }
 
     var body: some View {
+        let p = selected ? progress : 1
+        let swing = sin(p * .pi)
+        let unit = size / 24
         ZStack {
             switch kind {
             case .chat:
-                let p = selected ? progress : 1
-                LAAChatFrameShape().stroke(style: strokeStyle)
+                // The message writes itself, one line after the other.
+                LAAChatFrameShape().stroke(ink, style: strokeStyle)
                 LAAChatWriteLineShape()
-                    .trim(from: 0, to: max(0.20, p))
-                    .stroke(style: strokeStyle)
+                    .trim(from: 0, to: max(0.03, p))
+                    .stroke(part, style: strokeStyle)
             case .work:
-                let p = selected ? progress : 1
-                LAAWorkRowsShape().stroke(style: strokeStyle)
+                // The first task is ticked off.
+                LAAWorkRowsShape().stroke(ink, style: strokeStyle)
                 LAAWorkCheckSubpartShape()
-                    .trim(from: 0, to: max(0.15, p))
-                    .stroke(style: strokeStyle)
-                    .offset(x: (1 - p) * -1.8)
+                    .trim(from: 0, to: max(0.05, p))
+                    .stroke(part, style: strokeStyle)
+                    .scaleEffect(1 + 0.28 * swing, anchor: UnitPoint(x: 0.27, y: 0.30))
             case .today:
-                let p = selected ? progress : 1
-                LAATodayFrameShape().stroke(style: strokeStyle)
-                LAATodayTileSubpartShape()
-                    .stroke(style: strokeStyle)
-                    .rotationEffect(.degrees(Double(1 - p) * -12.0), anchor: .topLeading)
-                    .offset(y: (1 - p) * -1.4)
+                // The day moves on: its marker hops from yesterday's cell into today's.
+                LAATodayFrameShape().stroke(ink, style: strokeStyle)
+                Group {
+                    if selected { LAATodayTileSubpartShape().fill(part) }
+                    LAATodayTileSubpartShape().stroke(part, style: strokeStyle)
+                }
+                .offset(x: -6.5 * (1 - p) * unit, y: -1.3 * swing * unit)
             case .console:
-                let p = selected ? progress : 1
-                LAAConsoleFrameShape().stroke(style: strokeStyle)
+                // A command is typed: the prompt nudges on and the line runs out behind it.
+                LAAConsoleFrameShape().stroke(ink, style: strokeStyle)
+                LAAConsoleUnderscoreShape()
+                    .trim(from: 0, to: max(0.03, p))
+                    .stroke(ink, style: strokeStyle)
                 LAAConsoleChevronSubpartShape()
-                    .stroke(style: strokeStyle)
-                    .offset(x: sin(p * .pi) * 1.8)
+                    .stroke(part, style: strokeStyle)
+                    .offset(x: 2.2 * swing * unit)
             case .usage:
-                let p = progress
-                LAAUsageArcShape().stroke(style: strokeStyle)
+                // The needle swings up the dial and falls back to its reading.
+                LAAUsageArcShape().stroke(ink, style: strokeStyle)
                 LAAUsageNeedleSubpartShape()
-                    .stroke(style: strokeStyle)
-                    .rotationEffect(.degrees(-8.0 + Double(p) * 30.0), anchor: UnitPoint(x: 0.5, y: 0.68))
+                    .stroke(part, style: strokeStyle)
+                    .rotationEffect(.degrees(selected ? -8 + 30 * Double(p) + 50 * Double(swing) : -8), anchor: UnitPoint(x: 0.5, y: 0.68))
             case .favorite:
-                let p = selected ? progress : 0
-                LAAMotionActionShape(kind: .favorite, part: .detail, progress: p, open: false, direction: .engage)
-                    .fill(style: FillStyle(eoFill: false, antialiased: true))
-                    .opacity(p)
-                LAAMotionActionShape(kind: .favorite, part: .base, progress: p, open: false, direction: .engage)
-                    .stroke(style: strokeStyle)
+                // The star turns by one point as its heart lights up.
+                let fill = selected ? progress : 0
+                Group {
+                    LAAMotionActionShape(kind: .favorite, part: .detail, progress: fill, open: false, direction: .engage)
+                        .fill(part)
+                        .scaleEffect(0.1 + 0.52 * fill, anchor: UnitPoint(x: 0.5, y: 0.51))
+                        .opacity(Double(min(1, fill * 4)))
+                    LAAMotionActionShape(kind: .favorite, part: .base, progress: fill, open: false, direction: .engage)
+                        .stroke(ink, style: strokeStyle)
+                }
+                .rotationEffect(.degrees(selected ? -72 * Double(1 - p) : 0), anchor: UnitPoint(x: 0.5, y: 0.51))
             }
         }
         .frame(width: size, height: size)
     }
 }
 
-/// Surgical `1.5pt` stroke micro-animated tab icon inspired by `@MrBye32`.
-///
-/// Motion discipline (`laa-design show app`):
-/// - Exactly ONE geometric sub-part animates once (`160–240ms`) when `isSelected` transitions
-///   from `false` to `true`, then immediately settles to complete stillness.
-/// - Zero idle looping, zero color gimmicks, zero drop shadows.
-/// - Under `accessibilityReduceMotion` or `laaForceReduceMotion`, performs an instant
-///   opacity/color swap with zero geometric displacement.
+/// The live tab icon: one part moves once when `isSelected` becomes true, then everything is still.
+/// Under Reduce Motion the colour changes and nothing is displaced.
 struct LAAMotionTabIcon: View {
     let kind: LAAMotionTabKind
     let isSelected: Bool
@@ -138,7 +163,7 @@ struct LAAMotionTabIcon: View {
     }
 
     var body: some View {
-        LAAMotionTabArtwork(kind: kind, selected: isSelected, progress: motionProgress, size: size)
+        LAAMotionTabArtwork(kind: kind, selected: isSelected, progress: motionProgress, size: size, accent: palette.second)
             .foregroundStyle(strokeColor)
             .onAppear {
                 motionProgress = isSelected ? 1 : 0
@@ -149,9 +174,8 @@ struct LAAMotionTabIcon: View {
                     return
                 }
                 if selected {
-                    // Start slightly pre-settled so the single sub-part executes one crisp 180–240ms gesture.
                     motionProgress = 0
-                    withAnimation(.timingCurve(0.25, 0.9, 0.3, 1.0, duration: kind.settleDuration)) {
+                    withAnimation(.timingCurve(LAAMotionTabKind.curve, duration: kind.settleDuration)) {
                         motionProgress = 1
                     }
                 } else {
@@ -297,7 +321,7 @@ private struct LAATodayTileSubpartShape: Shape {
     func path(in rect: CGRect) -> Path {
         let sx = rect.width / 24
         let sy = rect.height / 24
-        let tile = CGRect(x: 8.5 * sx, y: 12.5 * sy, width: 4.5 * sx, height: 4.5 * sy)
+        let tile = CGRect(x: 13 * sx, y: 13 * sy, width: 3.8 * sx, height: 3.8 * sy)
         return Path(roundedRect: tile, cornerRadius: 1 * sx)
     }
 }
@@ -309,10 +333,17 @@ private struct LAAConsoleFrameShape: Shape {
         var p = Path()
         let box = CGRect(x: 3.5 * sx, y: 5 * sy, width: 17 * sx, height: 14 * sy)
         p.addRoundedRect(in: box, cornerSize: CGSize(width: 2.5 * sx, height: 2.5 * sy))
-        // Static baseline underscore
-        p.move(to: CGPoint(x: 12.5 * sx, y: 14.5 * sy))
-        p.addLine(to: CGPoint(x: 16.5 * sx, y: 14.5 * sy))
         return p
+    }
+}
+
+private struct LAAConsoleUnderscoreShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 24, sy = rect.height / 24
+        return Path { p in
+            p.move(to: CGPoint(x: 12.5 * sx, y: 14.5 * sy))
+            p.addLine(to: CGPoint(x: 16.5 * sx, y: 14.5 * sy))
+        }
     }
 }
 

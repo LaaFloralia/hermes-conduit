@@ -26,7 +26,8 @@ extension LAAMotionTabKind {
     static let motionKinds: [LAAMotionTabKind] = [.chat, .work, .today, .favorite, .console]
 }
 
-/// Pre-rendered alpha-only template masks for the iPhone tab bar. Static pairs
+/// Pre-rendered alpha-only template masks for the iPhone tab bar; a selected glyph is two of them, the
+/// ink and the part that moves (`LAAMotionTabArtwork.Layer`). Static pairs
 /// are prepared first; strips are filled one kind at a time with yields between
 /// fills. A cold or failed cache leaves the original kit artwork in place.
 @MainActor
@@ -36,8 +37,10 @@ final class LAAMotionTabCache: ObservableObject {
         let scale: CGFloat
     }
 
-    @Published private(set) var staticImages: [Key: (regular: UIImage, selected: UIImage)] = [:]
-    @Published private(set) var strips: [Key: [UIImage]] = [:]
+    struct Selected { let ink: UIImage; let part: UIImage }
+
+    @Published private(set) var staticImages: [Key: (regular: UIImage, selected: Selected)] = [:]
+    @Published private(set) var strips: [Key: [Selected]] = [:]
     @Published private(set) var readyScale: CGFloat?
     @Published private(set) var purgeCount: Int = 0
 
@@ -72,12 +75,12 @@ final class LAAMotionTabCache: ObservableObject {
             staticImages.removeAll()
             strips.removeAll()
             readyScale = nil
-            var pairs: [Key: (regular: UIImage, selected: UIImage)] = [:]
+            var pairs: [Key: (regular: UIImage, selected: Selected)] = [:]
             for kind in kinds {
                 if Task.isCancelled { return }
                 let key = Key(kind: kind, scale: scale)
                 guard let regular = render(kind: kind, selected: false, progress: 0, scale: scale),
-                      let selected = render(kind: kind, selected: true, progress: 1, scale: scale) else {
+                      let selected = selected(kind: kind, progress: 1, scale: scale) else {
                     return
                 }
                 pairs[key] = (regular, selected)
@@ -93,14 +96,14 @@ final class LAAMotionTabCache: ObservableObject {
             if strips[key] != nil { continue }
             let duration = kind.settleDuration
             let n = max(1, Int(ceil(60 * duration)))
-            var frames: [UIImage] = []
+            var frames: [Selected] = []
             frames.reserveCapacity(n + 1)
             var ok = true
             for i in 0...n {
                 if Task.isCancelled { return }
                 let t = Double(i) / Double(n)
-                let p = CGFloat(LAAMotionActionEasing.value(t))
-                guard let image = render(kind: kind, selected: true, progress: p, scale: scale) else {
+                let p = CGFloat(LAAMotionTabKind.curve.value(at: t))
+                guard let image = selected(kind: kind, progress: p, scale: scale) else {
                     ok = false
                     break
                 }
@@ -111,8 +114,15 @@ final class LAAMotionTabCache: ObservableObject {
         }
     }
 
-    private func render(kind: LAAMotionTabKind, selected: Bool, progress: CGFloat, scale: CGFloat) -> UIImage? {
-        let view = LAAMotionTabArtwork(kind: kind, selected: selected, progress: progress, size: 24)
+    private func selected(kind: LAAMotionTabKind, progress: CGFloat, scale: CGFloat) -> Selected? {
+        guard let ink = render(kind: kind, selected: true, progress: progress, scale: scale, layer: .ink),
+              let part = render(kind: kind, selected: true, progress: progress, scale: scale, layer: .part) else { return nil }
+        return Selected(ink: ink, part: part)
+    }
+
+    private func render(kind: LAAMotionTabKind, selected: Bool, progress: CGFloat, scale: CGFloat,
+                        layer: LAAMotionTabArtwork.Layer = .whole) -> UIImage? {
+        let view = LAAMotionTabArtwork(kind: kind, selected: selected, progress: progress, size: 24, layer: layer)
             .foregroundStyle(Color.primary)
             .frame(width: 24, height: 24)
         let renderer = ImageRenderer(content: view)
@@ -176,15 +186,16 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
             if useMotion, let kind,
                let pair = cache.staticImages[.init(kind: kind, scale: displayScale)] {
                 let regular = Image(uiImage: pair.regular).renderingMode(.template)
-                let selected: Image
+                let selected: LAAMotionTabCache.Selected
                 if let event = activeEvent, event.tab == tab, event.kind == kind,
                    let strip = cache.strips[.init(kind: kind, scale: displayScale)],
                    strip.indices.contains(activeFrame) {
-                    selected = Image(uiImage: strip[activeFrame]).renderingMode(.template)
+                    selected = strip[activeFrame]
                 } else {
-                    selected = Image(uiImage: pair.selected).renderingMode(.template)
+                    selected = pair.selected
                 }
-                return LAAGlassTab(tab, title: tab.title, image: regular, selectedImage: selected,
+                return LAAGlassTab(tab, title: tab.title, image: regular, selectedImage: Image(uiImage: selected.ink),
+                                   selectedAccent: Image(uiImage: selected.part),
                                    badge: tab == .work ? badge : 0)
             }
             if let original = fallbackTabs.first(where: { $0.id == tab }) {

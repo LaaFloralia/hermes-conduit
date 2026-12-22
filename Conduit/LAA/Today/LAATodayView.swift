@@ -521,7 +521,8 @@ struct LAATodayView: View {
                         canReportEmpty: calendar.canReportEmpty,
                         calendars: calendar.calendars,
                         selectedEventID: phoneSelection.event?.id,
-                        onSelect: { phoneSelection.event = $0 }
+                        onSelect: { phoneSelection.event = $0 },
+                        bleed: phoneHorizontalMargin
                     )
                 case .week:
                     LAATodayWeekMatrixView(

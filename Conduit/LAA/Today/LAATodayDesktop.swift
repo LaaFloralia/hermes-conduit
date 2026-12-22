@@ -337,7 +337,8 @@ struct LAATodayDesktopView: View {
                             canReportEmpty: calendar.canReportEmpty,
                             calendars: calendar.calendars,
                             selectedEventID: selectedEvent?.id,
-                            onSelect: { selectedEventID = $0.id }
+                            onSelect: { selectedEventID = $0.id },
+                            bleed: LAASpacing.horizontal
                         )
                         .padding(.horizontal, LAASpacing.horizontal)
                     }
@@ -671,7 +672,8 @@ struct LAATodayDesktopView: View {
                     canReportEmpty: calendar.canReportEmpty,
                     calendars: calendar.calendars,
                     selectedEventID: selectedEventID,
-                    onSelect: { selectedEventID = $0.id }
+                    onSelect: { selectedEventID = $0.id },
+                    bleed: LAASpace.s24
                 )
                 .padding(.horizontal, LAASpace.s24)
                 .padding(.vertical, LAASpace.s16)

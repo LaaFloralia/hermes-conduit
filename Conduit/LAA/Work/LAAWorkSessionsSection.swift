@@ -179,7 +179,7 @@ struct LAAWorkSessionsSection: View {
                     .padding(.bottom, LAASpacing.x8)
             }
             .modifier(LAAWorkListBottomEdge())
-            .refreshable {
+            .laaStaffRefreshable(.reviewer) {
                 dotsRefreshID &+= 1
                 await load(userInitiated: true)
                 await onRefresh?()

@@ -3668,6 +3668,10 @@ private struct AppearanceSettingsDetail: View {
                 }
                 LAAListDivider()
                 LAAAppearanceOrbStyleRow()
+                #if !targetEnvironment(macCatalyst)
+                LAAListDivider()
+                LAAAppearanceLaunchRow()
+                #endif
             }
             #else
             ConduitSettingsSection(title: AppLocalization.string("Theme"), symbol: "circle.lefthalf.filled", tint: .conduitAccent) {

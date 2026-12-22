@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+<!-- Taj Mahal, Agra. Original LAA drawing. -->
+<path fill="#00585E" d="M120 24c4 18 44 28 44 62 0 14-6 24-12 30H88c-6-6-12-16-12-30 0-34 40-44 44-62z"/>
+<path fill="#00585E" d="M69 92c2 8 16 12 16 26v6H53v-6c0-14 14-18 16-26zM171 92c2 8 16 12 16 26v6h-32v-6c0-14 14-18 16-26z"/>
+<path fill="#B99B7A" d="M118 10h4v22h-4z"/>
+<path fill="#EBE6DC" d="M46 122h148v82H46z"/>
+<path fill="#B99B7A" d="M88 112h64v92H88z"/>
+<path fill="#6C244C" d="M120 126c16 12 20 20 20 36v42h-40v-42c0-16 4-24 20-36z"/>
+<path fill="#596968" d="M67 140c8 6 10 10 10 18v12H57v-12c0-8 2-12 10-18zM173 140c8 6 10 10 10 18v12h-20v-12c0-8 2-12 10-18zM57 178h20v26H57zM163 178h20v26h-20z"/>
+<path fill="#6C244C" d="M20 92c0-8 4-12 8-18 4 6 8 10 8 18zM204 92c0-8 4-12 8-18 4 6 8 10 8 18z"/>
+<path fill="#DFEAE5" d="M21 92h14v112H21zM205 92h14v112h-14z"/>
+<path fill="none" stroke="#00585E" stroke-width="4" d="M18 94h20M20 130h16M20 166h16M202 94h20M204 130h16M204 166h16"/>
+<path fill="#213536" d="M10 204h220v10H10z"/>
+</svg>

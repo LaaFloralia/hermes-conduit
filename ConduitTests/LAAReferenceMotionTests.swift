@@ -1,0 +1,194 @@
+#if LAA_BUILD
+import LAAKit
+import SwiftUI
+import XCTest
+@testable import Conduit
+
+/// The rules behind the reference motions of 2026-12-22: what may jump, what must end where it began, and what
+/// Reduce Motion leaves standing.
+@MainActor
+final class LAAReferenceMotionTests: XCTestCase {
+    // MARK: Pull to refresh
+
+    private func refresh(_ phase: LAAStaffRefreshPhase, _ elapsed: Double, pull: CGFloat = 60, still: Bool = false) -> LAAStaffRefreshPose {
+        LAAStaffRefreshMotion.pose(phase, elapsed: elapsed, clock: 0, pull: pull, island: 51, floor: 170, still: still)
+    }
+
+    func testRefreshFigureHangsFallsLandsAndLeavesWithoutJumping() {
+        XCTAssertEqual(refresh(.idle, 0).opacity, 0)
+        XCTAssertEqual(refresh(.pulling, 0, pull: 0).bottom, 51, "it starts inside the island")
+        XCTAssertGreaterThan(refresh(.pulling, 0, pull: 120).bottom, refresh(.pulling, 0, pull: 40).bottom)
+        let hanging = refresh(.pulling, 0, pull: 120)
+        XCTAssertLessThanOrEqual(hanging.bottom, 51 + LAAStaffRefreshMotion.size, "its top stays in the island")
+
+        let from = hanging.bottom
+        var last = refresh(.working(from: from), 0)
+        XCTAssertEqual(last.bottom, from, accuracy: 0.001)
+        for frame in 1...180 {
+            let next = refresh(.working(from: from), Double(frame) / 120)
+            XCTAssertLessThan(abs(next.bottom - last.bottom), 9, "frame \(frame)")
+            XCTAssertLessThanOrEqual(next.bottom, 170.001, "never through the list")
+            last = next
+        }
+        XCTAssertLessThan(refresh(.working(from: from), LAAStaffRefreshMotion.fall + 0.01).stretch, -0.2, "it lands squashed")
+
+        XCTAssertEqual(refresh(.leaving(from: 170), 0).bottom, 170)
+        let gone = refresh(.leaving(from: 170), LAAStaffRefreshMotion.exit)
+        XCTAssertEqual(gone.opacity, 0)
+        XCTAssertLessThan(gone.bottom, 51, "it ends inside the island")
+        XCTAssertLessThan(abs(gone.lip), 0.5)
+    }
+
+    func testRefreshUnderReduceMotionOnlyAppears() {
+        for elapsed in [0, 0.1, 0.3, 1.2] {
+            let pose = refresh(.working(from: 80), elapsed, still: true)
+            XCTAssertEqual(pose.bottom, 170)
+            XCTAssertEqual(pose.stretch, 0)
+            XCTAssertEqual(pose.degrees, 0)
+            XCTAssertEqual(pose.sparks, 0)
+        }
+    }
+
+    func testRefreshRunsItsActionOnceAndReturnsToRest() async {
+        let model = LAAStaffRefreshModel()
+        model.scrolled(pull: 30, floor: 140, touching: true)
+        XCTAssertEqual(model.phase, .pulling)
+        var runs = 0
+        await model.run { runs += 1 }
+        XCTAssertEqual(runs, 1)
+        try? await Task.sleep(for: .seconds(LAAStaffRefreshMotion.exit + 0.1))
+        XCTAssertEqual(model.phase, .idle)
+        // A pull that is let go early never starts a refresh.
+        model.scrolled(pull: 20, floor: 130, touching: true)
+        model.scrolled(pull: 0, floor: 110, touching: false)
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertEqual(runs, 1)
+    }
+
+    // MARK: Call
+
+    func testCallOutlinesAreDrawnInTurnAndRubbedOutCompletely() {
+        typealias Model = LAACallSketchModel
+        XCTAssertEqual(Set(Model.order), Set(Model.slots.indices))
+        for (turn, item) in Model.order.enumerated() {
+            let start = Model.interval * Double(turn)
+            XCTAssertFalse(Model.pen(for: item, at: start).isInked)
+            let whole = Model.pen(for: item, at: start + 0.1 + Model.draw + 0.2)
+            XCTAssertEqual(whole.from, 0, accuracy: 0.001)
+            XCTAssertEqual(whole.to, 1, accuracy: 0.001)
+            XCTAssertEqual(whole.detail, 1, accuracy: 0.001)
+            XCTAssertFalse(Model.pen(for: item, at: start + Model.draw + Model.hold + Model.erase).isInked)
+        }
+        XCTAssertEqual(Model.lean(at: 0), .zero)
+    }
+
+    func testCallSketchBelongsToConnectingOnly() {
+        XCTAssertTrue(LAAEmployeeCallView.isConnecting(.connecting))
+        XCTAssertTrue(LAAEmployeeCallView.isConnecting(.reconnecting))
+        for phase in [LAAEmployeeCallPhase.connected, .ending, .ended, .failed("")] {
+            XCTAssertFalse(LAAEmployeeCallView.isConnecting(phase))
+        }
+    }
+
+    // MARK: Parcel
+
+    func testParcelStripFoldsUnderTheFinger() {
+        let size = CGSize(width: 440, height: 956)
+        let band = LAAParcelTape.band(in: size)
+        for pull in [CGVector(dx: 90, dy: 60), CGVector(dx: 210, dy: -190), CGVector(dx: 330, dy: 0)] {
+            let tape = LAAParcelTape(size: size, pull: pull)
+            // The loose end, which began at the left edge, is where the finger is.
+            let flap = tape.flap.boundingRect
+            XCTAssertTrue(flap.insetBy(dx: -40, dy: -40).contains(CGPoint(x: pull.dx, y: band.midY + pull.dy)))
+            // What is stuck begins at the crease and still reaches the right edge.
+            XCTAssertGreaterThan(tape.stuck.boundingRect.minX, 0)
+            XCTAssertGreaterThanOrEqual(tape.stuck.boundingRect.maxX, size.width)
+        }
+        XCTAssertLessThanOrEqual(abs(LAAParcelTape.limited(CGVector(dx: 5, dy: 400)).dy), 20)
+        XCTAssertEqual(LAAParcelTape.limited(CGVector(dx: -80, dy: 0)).dx, 0)
+    }
+
+    func testParcelIsOutOfTheWayInUnderASecond() {
+        typealias Time = LAAParcelTiming
+        XCTAssertLessThan(Time.tear + Time.open, 0.9)
+        let from = CGVector(dx: 140, dy: -40)
+        XCTAssertEqual(Time.tearing(from: from, width: 440, at: 0), from)
+        let end = LAAParcelTape(size: CGSize(width: 440, height: 956), pull: Time.tearing(from: from, width: 440, at: Time.tear))
+        XCTAssertGreaterThan(end.torn, 440)
+        XCTAssertEqual(Time.hint(at: 0), .zero)
+        XCTAssertEqual(Time.hint(at: Time.hintDelay + Time.hintLength + 0.1), .zero)
+    }
+
+    func testParcelArtworkIsInTheApp() {
+        for item in LAAParcelSticker.all {
+            switch item.art {
+            case .landmark(let name): XCTAssertNotNil(UIImage(named: "LAAParcel-\(name)"), name)
+            case .staff(let staff):
+                let url = StaffAssetResolver.bundled.resolve(profile: "laa-" + staff.rawValue).avatar
+                XCTAssertNotNil(url.flatMap(LAAStaffRiseArt.sticker), staff.rawValue)
+            }
+        }
+        XCTAssertNotNil(UIImage(named: "LAAParcelKraft"))
+    }
+
+    func testOpeningIsRememberedAndFallsBackToStaffRise() throws {
+        let suite = "laa.launch.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LAALaunchStyleStore(defaults: defaults)
+        XCTAssertEqual(store.style, .rise)
+        store.select(.parcel)
+        XCTAssertEqual(LAALaunchStyleStore(defaults: defaults).style, .parcel)
+        defaults.set("gone", forKey: LAALaunchStyleStore.defaultsKey)
+        XCTAssertEqual(LAALaunchStyleStore(defaults: defaults).style, .rise)
+    }
+
+    // MARK: Today and the player
+
+    func testTodaySheetsMeetInTheMiddleFirst() {
+        typealias Join = LAATodayLiquidJoin
+        XCTAssertEqual(Join.height(0), Join.travel)
+        XCTAssertEqual(Join.height(1), 0)
+        let state = LAATodayLiquidJoinState()
+        state.scrolled(to: -20)
+        XCTAssertEqual(state.progress, 0)
+        state.scrolled(to: -20 + Join.travel / 2)
+        XCTAssertEqual(state.progress, 0.5, accuracy: 0.001)
+        state.scrolled(to: 4_000)
+        XCTAssertEqual(state.progress, 1)
+        state.scrolled(to: -200)
+        XCTAssertEqual(state.progress, 0)
+    }
+
+    func testSleevesTakeTheShortWayRound() {
+        XCTAssertEqual(LAABGMSleeveRibbon.steps(from: 0, to: 1, count: 6), 1)
+        XCTAssertEqual(LAABGMSleeveRibbon.steps(from: 0, to: 5, count: 6), -1)
+        XCTAssertEqual(LAABGMSleeveRibbon.steps(from: 5, to: 0, count: 6), 1)
+        XCTAssertEqual(LAABGMSleeveRibbon.index(slot: -1, count: 6), 5)
+    }
+
+    // MARK: Tab icons
+
+    func testSelectedTabGlyphSplitsIntoInkAndItsMovingPart() throws {
+        for kind in LAAMotionTabKind.allCases {
+            let ink = try coverage(LAAMotionTabArtwork(kind: kind, selected: true, progress: 1, size: 24, layer: .ink))
+            let part = try coverage(LAAMotionTabArtwork(kind: kind, selected: true, progress: 1, size: 24, layer: .part))
+            XCTAssertGreaterThan(ink, 0, kind.rawValue)
+            XCTAssertGreaterThan(part, 0, kind.rawValue)
+            XCTAssertLessThan(part, ink, "\(kind.rawValue): one part, not the glyph")
+        }
+    }
+
+    private func coverage(_ view: some View) throws -> Int {
+        let renderer = ImageRenderer(content: view.foregroundStyle(.black))
+        renderer.scale = 3
+        let image = try XCTUnwrap(renderer.cgImage)
+        let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                              bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let data = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        return (0..<(image.width * image.height)).reduce(0) { $0 + (data[$1 * 4 + 3] > 100 ? 1 : 0) }
+    }
+}
+#endif

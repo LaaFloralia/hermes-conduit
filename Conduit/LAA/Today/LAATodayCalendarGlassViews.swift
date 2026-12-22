@@ -30,6 +30,10 @@ struct LAATodayCalendarHeaderCard: View {
     @State private var periodStepFeedback = 0
     @State private var weekSwipeOffset: CGFloat = 0
     @State private var weekSwipeDirection = 0
+    @ScaledMetric(relativeTo: .footnote) private var capHeight: CGFloat = 24
+    /// Set once the tile has moved; until then it simply stands on the selected day.
+    @State private var tileLeading: CGFloat?
+    @State private var tileTrailing: CGFloat?
     @GestureState private var weekDragging = false
 
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
@@ -56,6 +60,10 @@ struct LAATodayCalendarHeaderCard: View {
     private var showsWeekStrip: Bool {
         calendar.mode == .day || calendar.mode == .list
     }
+
+    /// On iPhone the week is the upper of the day's two sheets, not a card lying on one: a box around
+    /// it would leave a seam where the sheets are meant to become a single page.
+    private var isSheet: Bool { showsWeekStrip && !desktop }
 
     private var isViewingToday: Bool {
         calendar.isViewingToday()
@@ -86,13 +94,15 @@ struct LAATodayCalendarHeaderCard: View {
                 weekStrip
             }
         }
-        .padding(.horizontal, LAASpace.s16)
-        .padding(.vertical, LAASpace.s12)
+        .padding(.horizontal, isSheet ? 0 : LAASpace.s16)
+        .padding(.top, isSheet ? LAASpace.s4 : LAASpace.s12)
+        .padding(.bottom, isSheet ? 0 : LAASpace.s12)
         // Plain editorial surface + hairline rule ("Glass on the controls, plain panels"):
         // keeps Today › Schedule within DESIGN.md's <=3 glass clusters and avoids glass-on-glass.
-        .background(cardShape.fill(LAAColor.surface))
+        .background(cardShape.fill(LAAColor.surface).opacity(isSheet ? 0 : 1))
         .overlay {
             cardShape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+                .opacity(isSheet ? 0 : 1)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -240,19 +250,34 @@ struct LAATodayCalendarHeaderCard: View {
         let weekID = days.first.map { LAADateText.string($0, .dateFile) } ?? ""
         let selectedDayID = LAADateText.string(calendar.selectedDate, .dateFile)
         let eventDays = daysWithEvents(in: days, calendar: cal)
+        let column = CGFloat(days.firstIndex { cal.isDate($0, inSameDayAs: calendar.selectedDate) } ?? 0)
+        let leaf = LAATodayDayTileShape(part: .leaf, leading: tileLeading ?? column, trailing: tileTrailing ?? column, capHeight: capHeight)
+        let cap = LAATodayDayTileShape(part: .cap, leading: tileLeading ?? column, trailing: tileTrailing ?? column, capHeight: capHeight)
         return ZStack {
+            leaf.fill(LAAColor.surface)
+            leaf.stroke(LAAColor.separator, lineWidth: LAAStroke.rule)
             HStack(spacing: LAASpace.s4) {
                 ForEach(days, id: \.timeIntervalSince1970) { day in
                     let selected = cal.isDate(day, inSameDayAs: calendar.selectedDate)
                     let today = cal.isDateInToday(day)
-                    let hasEvents = eventDays.contains(day)
-                    weekStripCell(day: day, selected: selected, today: today, hasEvents: hasEvents)
+                    weekStripCell(day: day, selected: selected, today: today, hasEvents: eventDays.contains(day))
                 }
             }
             .id(weekID)
             .transition(weekStripTransition)
             .offset(x: reduceMotion ? 0 : weekSwipeOffset)
+            // The cap passes over the weekdays and turns only what it covers.
+            cap.fill(LAAColor.filledButton).allowsHitTesting(false)
+            weekdayLabels(days)
+                .id(weekID)
+                .transition(weekStripTransition)
+                .offset(x: reduceMotion ? 0 : weekSwipeOffset)
+                .mask { cap }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
+        .padding(.vertical, LAAStroke.rule)
+        .onChange(of: column) { from, to in moveTile(from: from, to: to) }
         .clipped()
         // The week spring (LAAInteractionMotion.week). Under Reduce Motion nothing here travels: the
         // highlight has no matched geometry, a new week only fades and the swipe offset stays 0, so
@@ -299,6 +324,37 @@ struct LAATodayCalendarHeaderCard: View {
         .accessibilityIdentifier("laa.today.weekstrip")
     }
 
+    private func weekdayLabel(_ day: Date, color: Color, strong: Bool) -> some View {
+        Text(verbatim: LAATodayMonthAccessibility.weekdayShortTitle(day, language: appLanguage.selection))
+            .laaTextStyle(.note)
+            .fontWeight(strong ? .semibold : .regular)
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .frame(maxWidth: .infinity)
+            .frame(height: capHeight)
+    }
+
+    private func weekdayLabels(_ days: [Date]) -> some View {
+        HStack(spacing: LAASpace.s4) {
+            ForEach(days, id: \.timeIntervalSince1970) { day in
+                weekdayLabel(day, color: LAAColor.filledButtonText, strong: true)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// The side facing the new day leaves first; the other follows on the softer spring.
+    private func moveTile(from: CGFloat, to: CGFloat) {
+        guard !reduceMotion else {
+            (tileLeading, tileTrailing) = (to, to)
+            return
+        }
+        if tileLeading == nil { (tileLeading, tileTrailing) = (from, from) }
+        withAnimation(LAAGlassMotion.spring(to < from ? .snappy : .soft, reduceMotion: false)) { tileLeading = to }
+        withAnimation(LAAGlassMotion.spring(to < from ? .soft : .snappy, reduceMotion: false)) { tileTrailing = to }
+    }
+
     private func weekStripCell(day: Date, selected: Bool, today: Bool, hasEvents: Bool) -> some View {
         let dayID = LAADateText.string(day, .dateFile)
         let isHovered = desktop && !selected && (hoveredWeekDay.map { Calendar.current.isDate($0, inSameDayAs: day) } ?? false)
@@ -309,62 +365,25 @@ struct LAATodayCalendarHeaderCard: View {
             }
         } label: {
             VStack(spacing: 0) {
-                if today {
-                    // Tear-off calendar top binding strip (Ref #03 @deslinz_)
-                    Text(verbatim: LAATodayMonthAccessibility.weekdayShortTitle(day, language: appLanguage.selection))
-                        .laaTextStyle(.note)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(selected ? LAAColor.filledButtonText : LAAColor.filledButtonText)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 2)
-                        .background(selected ? LAAColor.filledButtonText.opacity(0.18) : LAAColor.filledButton)
-                }
+                weekdayLabel(day, color: today ? LAAColor.link : LAAColor.secondaryText, strong: today)
                 VStack(spacing: 3) {
-                    if !today {
-                        Text(verbatim: LAATodayMonthAccessibility.weekdayShortTitle(day, language: appLanguage.selection))
-                            .laaTextStyle(.note)
-                            .foregroundStyle(selected ? LAAColor.filledButtonText.opacity(0.85) : LAAColor.secondaryText)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
                     Text(verbatim: LAADateText.string(day, .dayNumber))
                         .font(.system(size: desktop ? stripNumberSize * LAAType.platformScale : stripNumberSize,
                                       weight: selected || today ? .semibold : .medium))
                         .monospacedDigit()
-                        .foregroundStyle(selected ? LAAColor.filledButtonText
-                                         : (today ? LAAColor.link : LAAColor.text))
+                        .foregroundStyle(today ? LAAColor.link : LAAColor.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                     Circle()
-                        .fill(hasEvents ? (selected ? LAAColor.filledButtonText : LAAColor.link) : Color.clear)
+                        .fill(hasEvents ? LAAColor.link : Color.clear)
                         .frame(width: 4, height: 4)
                         .accessibilityHidden(true)
                 }
-                .padding(.vertical, today ? LAASpace.s4 : LAASpace.s8)
+                .padding(.vertical, LAASpace.s8)
             }
             .frame(maxWidth: .infinity)
-            .clipShape(cellShape)
             .background {
-                if selected {
-                    if reduceMotion {
-                        cellShape.fill(LAAColor.filledButton)
-                    } else {
-                        cellShape
-                            .fill(LAAColor.filledButton)
-                            .matchedGeometryEffect(id: "weekstrip.selected", in: dayHighlight)
-                    }
-                } else {
-                    cellShape.fill(today ? LAAColor.selectionFill : (isHovered ? LAAColor.selectionFill.opacity(LAAOpacity.hover) : LAAColor.subtleSurface))
-                }
-            }
-            .overlay {
-                if today && !selected {
-                    cellShape.strokeBorder(LAAColor.link, lineWidth: 1.5)
-                } else if isHovered {
-                    cellShape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
-                }
+                if isHovered { cellShape.fill(LAAColor.selectionFill.opacity(LAAOpacity.hover)) }
             }
             .contentShape(Rectangle())
         }
@@ -1337,8 +1356,12 @@ struct LAATodayDayTimelineView: View {
     @ObservedObject private var appLanguage = AppLanguageStore.shared
     @ScaledMetric(relativeTo: .footnote) private var scaledMinBlockHeight: CGFloat = 44
     @State private var measuredWidth: CGFloat = 0
-    @State private var focusCollapseProgress: CGFloat = 0
-    @State private var baselineScrollOffset: CGFloat? = nil
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    /// Page margin the ground runs through to the edge of the screen or column.
+    var bleed: CGFloat = 0
+    @State private var join = LAATodayLiquidJoinState()
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     nonisolated static func shouldTickTimeline(
         scenePhase: ScenePhase,
@@ -1391,9 +1414,11 @@ struct LAATodayDayTimelineView: View {
 
         let referenceNow = LAATodayClock.now()
         let dayTimedEvents = plan.timed.map(\.event)
+        let hasFocus = Self.focusHeaderState(events: dayTimedEvents, at: referenceNow) != nil
 
         VStack(alignment: .leading, spacing: 0) {
             focusHeaderSection(dayTimedEvents: dayTimedEvents, onSelect: onSelect)
+                .zIndex(1)
             if !plan.allDay.isEmpty {
                 allDayStrip(plan.allDay, metrics: metrics)
             } else if canReportEmpty && plan.timed.isEmpty {
@@ -1407,37 +1432,26 @@ struct LAATodayDayTimelineView: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     timelineGrid(plan: plan, metrics: metrics, canvasWidth: canvasW)
+                        .modifier(LAATodayLiquidJoinPace(state: join, active: hasFocus))
                 }
-                .laaVerticalScrollOffsetChange { offset in
-                    if baselineScrollOffset == nil {
-                        baselineScrollOffset = offset
-                        return
-                    }
-                    let delta = max(0, offset - (baselineScrollOffset ?? 0))
-                    let next = min(1, delta / 112.0)
-                    if abs(next - focusCollapseProgress) > 0.01 {
-                        focusCollapseProgress = next
-                    }
-                }
+                .laaVerticalScrollOffsetChange { join.scrolled(to: $0) }
+                .scrollTargetBehavior(LAATodayLiquidJoinSnap(baseline: join.baseline, active: hasFocus))
                 .scrollIndicators(desktop ? .automatic : .hidden)
                 .accessibilityIdentifier("laa.today.timeline.scroll")
                 .onAppear {
-                    baselineScrollOffset = nil
-                    focusCollapseProgress = 0
+                    join.reset()
                     let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: referenceNow, on: day)
                     proxy.scrollTo("hour-\(target)", anchor: .top)
                 }
                 .onChange(of: plan.timed.isEmpty) { wasEmpty, isEmpty in
                     if wasEmpty && !isEmpty {
-                        baselineScrollOffset = nil
-                        focusCollapseProgress = 0
+                        join.reset()
                         let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: LAATodayClock.now(), on: day)
                         proxy.scrollTo("hour-\(target)", anchor: .top)
                     }
                 }
                 .onChange(of: Calendar.current.startOfDay(for: day)) { _, newDay in
-                    baselineScrollOffset = nil
-                    focusCollapseProgress = 0
+                    LAAGlassMotion.perform(.week, reduceMotion: reduceMotion) { join.reset() }
                     let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: LAATodayClock.now(), on: newDay)
                     proxy.scrollTo("hour-\(target)", anchor: .top)
                 }
@@ -1483,19 +1497,14 @@ struct LAATodayDayTimelineView: View {
         now: Date,
         onSelect: @escaping (LAACalendarEvent) -> Void
     ) -> some View {
-        if let candidate = Self.focusHeaderState(events: dayTimedEvents, at: now) {
-            LAATodayLiquidFocusHeader(
-                focus: candidate.entry,
-                isNow: candidate.isNow,
-                now: now,
-                collapseProgress: focusCollapseProgress,
-                onSelectFocus: { entry in
-                    if let matched = dayTimedEvents.first(where: { $0.id == entry.id }) {
-                        onSelect(matched)
-                    }
-                }
-            )
-            .padding(.bottom, focusCollapseProgress < 0.96 ? LAASpace.s8 : 0)
+        LAATodayLiquidJoinBand(
+            join: join,
+            candidate: Self.focusHeaderState(events: dayTimedEvents, at: now).map { ($0.entry, $0.isNow) },
+            now: now,
+            bleed: bleed,
+            reduceMotion: reduceMotion
+        ) { entry in
+            if let matched = dayTimedEvents.first(where: { $0.id == entry.id }) { onSelect(matched) }
         }
     }
 

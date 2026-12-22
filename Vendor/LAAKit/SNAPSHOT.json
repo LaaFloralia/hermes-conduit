@@ -42,7 +42,7 @@
     "Sources/LAAKit/Selection/LAAPickerLayerHost.swift": "77c0f399d085680fe4b7085db4616abe2a057dc22b3ff6c2062d086364a68fda",
     "Sources/LAAKit/Selection/LAAWrapRow.swift": "9cd4eeddb1633755e0847886be21a4f44cca4900dc55419bf63bbe61104207bb",
     "Sources/LAAKit/Subagent/LAASubagentGroup.swift": "0e73667be2b379688533611e7375b69ab9705a27cefa0de8f2524187a328f80b",
-    "Sources/LAAKit/TabBar/LAAGlassTabBar.swift": "9f9d67fd9f00c64e44fcf59d27a4a4e1fb50a34f31ba22d081d04104f6c9c106",
+    "Sources/LAAKit/TabBar/LAAGlassTabBar.swift": "6e6b022f04e6124fa36941a9ff4eebbf6d30407f50097a136d9202a1ea911374",
     "Sources/LAAKit/TabBar/LAAKeyboardState.swift": "24d73b656cee7bf35b48e82c5616f414c8614d320c755b020dd6e66f4371eedb",
     "Sources/LAAKit/TabBar/LAASettingsCard.swift": "8888acfad22da8be3908c8e4bd72e5c20955a9b48b849018c9e9fd71c2836b9a",
     "Sources/LAAKit/TabBar/LAATabLens.swift": "a68b6f4ff9b905f66e3f2617ee4848ee08304178b4fd42ebb0daa2392ea0daae",
