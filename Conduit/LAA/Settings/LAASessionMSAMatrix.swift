@@ -64,7 +64,7 @@ enum LAASessionMSAMatrix {
         LAASessionMSARow(
             id: "standard",
             route: .normal,
-            caseTitle: "標準（実装・調査・日本語・設計）",
+            caseTitle: "標準（実装・調査など）",
             tier: "S / M / L",
             mainSeat: "Neon High",
             subSeat: "DS1214 High",
@@ -105,7 +105,7 @@ enum LAASessionMSAMatrix {
         LAASessionMSARow(
             id: "exhausted-standard",
             route: .googleExhausted,
-            caseTitle: "標準（実装・調査・日本語・設計）",
+            caseTitle: "標準（実装・調査など）",
             tier: "S / M",
             mainSeat: "Opus 5.6 Medium",
             subSeat: "DS1214 Medium",

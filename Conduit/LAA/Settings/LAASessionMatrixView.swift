@@ -8,10 +8,12 @@ import SwiftUI
 struct LAASessionMatrixView: View {
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Columns widen with the text size so model names do not break inside a word.
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
     @State private var viewportWidth: CGFloat = 0
 
     private var k: CGFloat { LAAType.platformScale }
-    private var columnWidths: [CGFloat] { [136, 88, 88, 88, 168].map { $0 * k } }
+    private var columnWidths: [CGFloat] { [136, 112, 88, 88, 168].map { $0 * k * max(1, textScale) } }
     private var columnGap: CGFloat { LAASpace.s12 * k }
     private var tableWidth: CGFloat {
         columnWidths.reduce(0, +) + columnGap * CGFloat(columnWidths.count - 1)
@@ -39,8 +41,9 @@ struct LAASessionMatrixView: View {
                 }
 
                 ScrollView(.horizontal, showsIndicators: true) {
-                    Grid(alignment: .leading, horizontalSpacing: columnGap, verticalSpacing: 0) {
-                        GridRow {
+                    // Fixed columns in plain stacks: `Grid` mis-measured wrapped rows here and overlapped them.
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .center, spacing: columnGap) {
                             headerCell("Task / Tier", width: columnWidths[0])
                             headerCell("Main", width: columnWidths[1])
                             headerCell("Sub", width: columnWidths[2])
@@ -48,18 +51,12 @@ struct LAASessionMatrixView: View {
                             headerCell("Preset", width: columnWidths[4])
                         }
                         .frame(minHeight: 32 * k, alignment: .leading)
-                        GridRow {
-                            LAASettingsRule().gridCellColumns(5)
-                        }
+                        LAASettingsRule()
                         ForEach(LAASessionMSARoute.allCases) { route in
-                            GridRow {
-                                routeHeader(route).gridCellColumns(5)
-                            }
-                            GridRow {
-                                LAASettingsRule().gridCellColumns(5)
-                            }
+                            routeHeader(route)
+                            LAASettingsRule()
                             ForEach(LAASessionMSAMatrix.rows(for: route)) { row in
-                                GridRow {
+                                HStack(alignment: .center, spacing: columnGap) {
                                     caseCell(row, width: columnWidths[0])
                                     bodyCell(row.mainSeat, width: columnWidths[1])
                                     bodyCell(row.subSeat, width: columnWidths[2])
@@ -70,12 +67,11 @@ struct LAASessionMatrixView: View {
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel(Text(verbatim: accessibilityText(row)))
                                 .accessibilityIdentifier("settings.session-matrix.row.\(row.id)")
-                                GridRow {
-                                    LAASettingsRule().gridCellColumns(5)
-                                }
+                                LAASettingsRule()
                             }
                         }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(minWidth: tableWidth, alignment: .leading)
                     .accessibilityIdentifier("settings.session-matrix.table")
                 }
