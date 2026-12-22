@@ -194,7 +194,7 @@ enum WidgetLaunchUITestFixture {
         appState.client = HermesClient(connection: connection, profile: sourceProfile)
         #if LAA_BUILD
         // An employee's row opens a chat only over an open socket.
-        if arguments.contains(unlistedCreateArgument) {
+        if arguments.contains(unlistedCreateArgument) || launchURL(arguments: arguments)?.path == "/v1/employeeChat" {
             let client = HermesClient(connection: connection, profile: sourceProfile,
                                       transportFactory: { LAAClarifyFixtureTransport() },
                                       keepaliveInterval: nil, monitorsPath: false)
