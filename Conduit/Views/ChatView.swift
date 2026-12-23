@@ -3989,17 +3989,16 @@ private struct VoiceCallMarkerCard: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .center, spacing: 10) {
-                #if LAA_BUILD
                 Image(systemName: origin ? "bubble.left.and.bubble.right.fill" : "phone.fill")
+                    #if LAA_BUILD
                     .resizable()
                     .scaledToFit()
                     .fontWeight(.regular)
                     .frame(width: LAAIconSize.inline * LAAType.platformScale,
                            height: LAAIconSize.inline * LAAType.platformScale)
-                #else
-                Image(systemName: origin ? "bubble.left.and.bubble.right.fill" : "phone.fill")
+                    #else
                     .font(.system(size: 13, weight: .semibold))
-                #endif
+                    #endif
                     .foregroundStyle(.conduitAccent)
                     .frame(width: 28, height: 28)
                     .background(Color.conduitAccent.opacity(0.14), in: Circle())

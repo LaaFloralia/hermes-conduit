@@ -95,19 +95,18 @@ private struct CardIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            #if LAA_BUILD
             Image(systemName: systemImage)
+                #if LAA_BUILD
                 .resizable()
                 .scaledToFit()
                 .fontWeight(.regular)
                 .frame(width: LAAIconSize.inline * LAAType.platformScale,
                        height: LAAIconSize.inline * LAAType.platformScale)
                 .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-            #else
-            Image(systemName: systemImage)
+                #else
                 .font(.caption.weight(.semibold))
                 .frame(width: 28, height: 28)
-            #endif
+                #endif
                 .foregroundStyle(isOn ? Color.conduitAccent : .secondary)
                 .contentShape(Rectangle())
         }
@@ -130,16 +129,14 @@ private struct PlanCard: View {
             HStack(spacing: 6) {
                 Button(action: showAll) {
                     HStack(spacing: 6) {
-                        #if LAA_BUILD
                         Image(systemName: plan.isFinished ? "checkmark.circle.fill" : "checklist")
+                            #if LAA_BUILD
                             .resizable()
                             .scaledToFit()
                             .fontWeight(.regular)
                             .frame(width: LAAIconSize.inline * LAAType.platformScale,
                                    height: LAAIconSize.inline * LAAType.platformScale)
-                        #else
-                        Image(systemName: plan.isFinished ? "checkmark.circle.fill" : "checklist")
-                        #endif
+                            #endif
                             .foregroundStyle(plan.isFinished ? Color.green : Color.conduitAccent)
                         Text("Tasks")
                             .font(.subheadline.weight(.semibold))
@@ -320,17 +317,16 @@ private struct PlanStrip: View {
                         .truncationMode(.tail)
                 }
                 Spacer(minLength: 4)
-                #if LAA_BUILD
                 Image(systemName: "chevron.up")
+                    #if LAA_BUILD
                     .resizable()
                     .scaledToFit()
                     .fontWeight(.regular)
                     .frame(width: LAAIconSize.inline * LAAType.platformScale,
                            height: LAAIconSize.inline * LAAType.platformScale)
-                #else
-                Image(systemName: "chevron.up")
+                    #else
                     .font(.caption.weight(.semibold))
-                #endif
+                    #endif
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 14)
