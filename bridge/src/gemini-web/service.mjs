@@ -114,13 +114,14 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function normalizeSurface(value, fallback = 'chat') {
+function normalizeSurface(value, fallback = 'task') {
   const v = value === undefined || value === null || value === '' ? fallback : String(value).trim().toLowerCase();
   if (!SURFACES.has(v)) throw markBeforeWrite(badRequest('invalid_surface', 'surface must be chat or task'));
   return v;
 }
 
-function normalizeModel(value, fallback = 'carbon') {
+// Carbon only when the caller names it (2026-12-23). Same defaults as laa-gemini-task.
+function normalizeModel(value, fallback = 'neon') {
   const v = value === undefined || value === null || value === '' ? fallback : String(value).trim().toLowerCase();
   if (!MODELS.has(v)) throw markBeforeWrite(badRequest('invalid_model', 'model must be carbon, neon, or hydrogen'));
   return v;
@@ -129,7 +130,7 @@ function normalizeModel(value, fallback = 'carbon') {
 function normalizeThinking(value, surface, model, fallback = 'high') {
   if (surface !== 'chat') return null;
   if (value === undefined || value === null || value === '') {
-    return model === 'carbon' ? fallback : 'standard';
+    return model === 'hydrogen' ? 'standard' : fallback;
   }
   let v = String(value).trim().toLowerCase();
   if (v === 'medium' || v === 'default' || v === 'normal') v = 'standard';
@@ -441,9 +442,8 @@ export function createGeminiWebService({
       }));
     }
 
-    const defaultSurface = kind === 'session-adviser' ? 'chat' : 'task';
-    const surface = normalizeSurface(body.surface, defaultSurface);
-    const model = normalizeModel(body.model, 'carbon');
+    const surface = normalizeSurface(body.surface);
+    const model = normalizeModel(body.model);
     const thinking = normalizeThinking(body.thinking, surface, model, 'high');
     const maxBudget = STATIC_ROLES[activeAcct].budgetPct;
     const budgetPct = body.budgetPct !== undefined ? Number(body.budgetPct) : STATIC_ROLES.ultra2.budgetPct;
@@ -582,8 +582,8 @@ export function createGeminiWebService({
       }));
     }
 
-    const surface = normalizeSurface(body.surface, 'chat');
-    const model = normalizeModel(body.model, 'carbon');
+    const surface = normalizeSurface(body.surface);
+    const model = normalizeModel(body.model);
     const thinking = normalizeThinking(body.thinking, surface, model, 'high');
     const maxBudget = STATIC_ROLES[activeAcct].budgetPct;
     const budgetPct = body.budgetPct !== undefined ? Number(body.budgetPct) : STATIC_ROLES.ultra2.budgetPct;
