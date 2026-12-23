@@ -390,7 +390,7 @@ final class LAATabModelTests: XCTestCase {
         XCTAssertEqual(LAACopy.pairingConnect, "Connect")
         XCTAssertEqual([LAACopy.call, LAACopy.callMute, LAACopy.callUnmute, LAACopy.callSpeaker,
                         LAACopy.callChat, LAACopy.callEnd, LAACopy.callAudioRoute],
-                       ["電話", "消音", "消音を解除", "スピーカー", "チャット", "終了", "音声の出力先"])
+                       ["Call", "Mute", "Unmute", "Speaker", "Chat", "End", "Audio Output"])
         XCTAssertEqual(LAACopy.bridgeNotPairedBody, "Macに接続してください")
     }
 

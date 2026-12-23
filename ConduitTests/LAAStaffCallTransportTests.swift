@@ -111,7 +111,7 @@ final class LAAStaffCallTransportTests: XCTestCase {
         await controller.start()
         session.becomeReady()
         XCTAssertEqual(session.appended.map(\.channel), [.commentary, .speakable])
-        XCTAssertTrue(session.appended.first?.text.contains("You are Ada, CTO at LAA") == true)
+        XCTAssertTrue(session.appended.first?.text.contains("You are Ada, \(LAAStaff.cto.role) at LAA") == true)
         XCTAssertEqual(session.appended.last?.text, "[greet]")
         session.becomeReady()
         XCTAssertEqual(session.appended.count, 3, "a new session hears it again, the greeting stays once per call")

@@ -150,6 +150,8 @@ struct LAAMessageActionBar: View {
         let symbol = liked ? "hand.thumbsup.fill" : "hand.thumbsup"
         let tint = (liked || hasOtherReaction) ? LAAColor.link : LAAColor.secondaryText
         let glyph = LAAIconSize.inline * LAAType.platformScale
+        let pitch: CGFloat = min(30, LAASpacing.minimumTouchTarget)
+        let vPad = max(0, (LAASpacing.minimumTouchTarget - pitch) / 2)
         let base = Image(systemName: symbol)
             .renderingMode(.template)
             .resizable()
@@ -159,8 +161,11 @@ struct LAAMessageActionBar: View {
             .foregroundStyle(tint)
             .contentTransition(.symbolEffect(.replace))
             .scaleEffect(liked ? 1.06 : 1)
-            .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+            .frame(width: LAASpacing.minimumTouchTarget, height: pitch)
+            // Compact visual pitch (~30pt) with full 44pt vertical touch cushion.
+            .padding(.vertical, vPad)
             .contentShape(Rectangle())
+            .padding(.vertical, -vPad)
             .sensoryFeedback(.selection, trigger: liked)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
@@ -255,7 +260,9 @@ struct LAAMessageActionBar: View {
 
     private func action(_ symbol: String, label: String, id: String, tint: Color,
                         perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
+        let pitch: CGFloat = min(30, LAASpacing.minimumTouchTarget)
+        let vPad = max(0, (LAASpacing.minimumTouchTarget - pitch) / 2)
+        return Button(action: perform) {
             Image(systemName: symbol)
                 .renderingMode(.template)
                 .resizable()
@@ -265,8 +272,11 @@ struct LAAMessageActionBar: View {
                        height: LAAIconSize.inline * LAAType.platformScale)
                 .foregroundStyle(tint)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                .frame(width: LAASpacing.minimumTouchTarget, height: pitch)
+                // Compact visual pitch (~30pt) with full 44pt vertical touch cushion.
+                .padding(.vertical, vPad)
                 .contentShape(Rectangle())
+                .padding(.vertical, -vPad)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: label))

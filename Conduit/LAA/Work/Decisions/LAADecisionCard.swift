@@ -118,7 +118,7 @@ enum LAADecisionCardMetrics {
         let days = calendar.dateComponents([.day], from: today, to: target).day ?? 0
         if days == 0 { return "今日まで" }
         if days < 7 { return "あと\(days)日" }
-        return LAADateText.string(target, .monthDay) + "まで"
+        return LAADateText.string(target, .monthDay, timeZone: calendar.timeZone) + "まで"
     }
 }
 

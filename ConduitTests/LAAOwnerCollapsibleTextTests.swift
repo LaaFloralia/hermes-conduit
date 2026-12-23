@@ -42,6 +42,9 @@ final class LAAOwnerCollapsibleTextTests: XCTestCase {
                 let key = LAAOwnerMessageCollapse.disclosureKey(for: id)
                 let disclosure = ChatRowDisclosure()
                 var heights: [CGFloat] = []
+                let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                let previousWindow = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+                let scene = previousWindow?.windowScene ?? scenes.first
                 for (step, open) in [false, true, false].enumerated() {
                     disclosure.willToggle(key, to: open)
                     let content = Group {
@@ -56,6 +59,22 @@ final class LAAOwnerCollapsibleTextTests: XCTestCase {
                     .frame(width: 350).fixedSize(horizontal: false, vertical: true)
                     .environment(\.chatRowDisclosure, disclosure).environmentObject(state)
                     let host = UIHostingController(rootView: content)
+                    host.safeAreaRegions = []
+                    let window = scene.map { UIWindow(windowScene: $0) }
+                    if let window {
+                        window.frame = CGRect(x: 0, y: 0, width: 350, height: 1200)
+                        window.rootViewController = host
+                        window.makeKeyAndVisible()
+                        host.view.setNeedsLayout()
+                        host.view.layoutIfNeeded()
+                    }
+                    defer {
+                        if let window {
+                            window.isHidden = true
+                            window.rootViewController = nil
+                            previousWindow?.makeKeyAndVisible()
+                        }
+                    }
                     let fit = host.sizeThatFits(in: CGSize(width: 350, height: 4000))
                     heights.append(fit.height)
                     host.view.frame = CGRect(origin: .zero, size: fit)
@@ -67,7 +86,10 @@ final class LAAOwnerCollapsibleTextTests: XCTestCase {
                     add(shot)
                 }
                 XCTAssertEqual(heights[0], heights[2], accuracy: 1)
-                XCTAssertLessThan(heights[0], 150, "No photo or loading row can leak out of the summary")
+                // GroupUserBubble adds the 50pt LAATranscriptOwnerTurn header and 30pt LAAMessageActionBar
+                // around the collapsed bubble, while leaked photo rows add hundreds of points.
+                let maxCollapsedHeight: CGFloat = room ? 185 : 150
+                XCTAssertLessThan(heights[0], maxCollapsedHeight, "No photo or loading row can leak out of the summary")
                 XCTAssertGreaterThan(heights[1], heights[0] + 80, "Expanding must build the four picture rows")
                 XCTAssertEqual(message.attachments, parsed.files)
                 XCTAssertEqual(message.content, text)

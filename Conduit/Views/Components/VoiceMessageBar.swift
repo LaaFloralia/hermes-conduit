@@ -112,12 +112,12 @@ struct VoiceMessageBar: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(AppLocalization.string("Stop recording"))
         #if LAA_BUILD
         .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
         .contentShape(Rectangle())
         #endif
         .disabled(recorder.phase != .recording)
-        .accessibilityLabel(AppLocalization.string("Stop recording"))
     }
 
     private func preview(_ recording: VoiceMessageRecorder.Recording) -> some View {

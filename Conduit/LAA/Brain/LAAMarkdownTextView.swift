@@ -158,11 +158,6 @@ struct LAAMarkdownTextView: UIViewRepresentable {
         func attach(_ view: LAAMarkdownUITextView) {
             self.view = view
             paragraphBeforeEdit = nil
-            // Observe TextKit without replacing any text storage delegate.
-            let notification = NSTextStorage.didProcessEditingNotification
-            NotificationCenter.default.removeObserver(self, name: notification, object: nil)
-            NotificationCenter.default.addObserver(self, selector: #selector(textStorageDidProcessEditing(_:)),
-                                                   name: notification, object: view.textStorage)
             view.session = parent.session
             parent.session.attachIfNeeded(view)
             view.onTextSettled = { [weak self, weak view] in
@@ -207,22 +202,10 @@ struct LAAMarkdownTextView: UIViewRepresentable {
             let literal: LAAMarkdownBlockKind?
             let expected: CharacterEdit
             let replacement: String
-            var observed: CharacterEdit?
+            let expectedSource: String
         }
 
         private var paragraphBeforeEdit: ParagraphEditPlan?
-
-        @objc private func textStorageDidProcessEditing(_ notification: Notification) {
-            guard !styling, let storage = notification.object as? NSTextStorage,
-                  storage.editedMask.contains(.editedCharacters), var plan = paragraphBeforeEdit else { return }
-            guard plan.observed == nil else {
-                // Multiple character-edit notifications are not one verified replacement.
-                paragraphBeforeEdit = nil
-                return
-            }
-            plan.observed = CharacterEdit(range: storage.editedRange, delta: storage.changeInLength)
-            paragraphBeforeEdit = plan
-        }
 
         func textViewDidChange(_ textView: UITextView) {
             guard !styling, !isApplyingEdit(textView), let markdown = textView as? LAAMarkdownUITextView else { return }
@@ -240,7 +223,7 @@ struct LAAMarkdownTextView: UIViewRepresentable {
             markdown.requestCaretReveal()
             let source = markdown.textStorage.string as NSString
             if !finishedIME, !markdown.needsFullRestyleAfterEdit, let before, source.length == before.edit.expectedLength,
-               before.observed == before.expected, NSMaxRange(before.expected.range) <= source.length,
+               (source as String) == before.expectedSource, NSMaxRange(before.expected.range) <= source.length,
                source.substring(with: before.expected.range).utf16.elementsEqual(before.replacement.utf16),
                let paragraphs = LAAMarkdownFormat.completeParagraphs(in: source, covering: before.edit.newRange),
                !paragraphs.contains(where: { changesLiteralContext(in: source, range: $0, literal: before.literal) }) {
@@ -277,7 +260,9 @@ struct LAAMarkdownTextView: UIViewRepresentable {
             }
             let insertedLength = replacement.utf16.count
             let expected = CharacterEdit(range: NSRange(location: range.location, length: insertedLength), delta: insertedLength - range.length)
-            paragraphBeforeEdit = ParagraphEditPlan(edit: edit, literal: literal, expected: expected, replacement: replacement)
+            let expectedSource = source.replacingCharacters(in: range, with: replacement)
+            paragraphBeforeEdit = ParagraphEditPlan(edit: edit, literal: literal, expected: expected,
+                                                    replacement: replacement, expectedSource: expectedSource)
         }
 
         private func changesLiteralContext(in source: NSString, range: NSRange, literal: LAAMarkdownBlockKind?) -> Bool {

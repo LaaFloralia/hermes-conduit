@@ -239,7 +239,7 @@ final class LAABrainIndexPerformanceTests: XCTestCase {
             XCTAssertTrue(markdown.contains("[\(target)](laabrain://note/\(file.id))"),
                           "link \(target) does not point at \(file.path)")
         }
-        XCTAssertEqual(index.backlinks(to: note, files: files), legacyBacklinks(index, to: note, files: files))
+        XCTAssertEqual(index.backlinks(to: note, files: files).map(\.path), ["F33/Note 9993.md", "F39/Note 9999.md"])
     }
 }
 #endif

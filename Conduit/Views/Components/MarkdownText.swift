@@ -3668,15 +3668,19 @@ struct ChatCodeBlock: View {
     /// LAA's Copy: an icon, named for VoiceOver (no katakana label).
     @ViewBuilder private var laaCopyIcon: some View {
 #if LAA_BUILD
+        let pitch = min(LAASpacing.x8, LAASpacing.minimumTouchTarget)
+        let vPad = max(0, (LAASpacing.minimumTouchTarget - pitch) / 2)
         Image(systemName: copied ? "checkmark" : "doc.on.doc")
             .resizable()
             .scaledToFit()
             .fontWeight(.regular)
             .frame(width: LAAIconSize.inline * LAAType.platformScale,
                    height: LAAIconSize.inline * LAAType.platformScale)
-            // A full-size tap target; the glyph stays small so it never covers the code beside it.
-            .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+            // Compact 32pt visual pitch with full 44pt tap target so code blocks stay compact.
+            .frame(width: LAASpacing.minimumTouchTarget, height: pitch)
+            .padding(.vertical, vPad)
             .contentShape(Rectangle())
+            .padding(.vertical, -vPad)
             .accessibilityLabel(Text(verbatim: copyTitle))
 #else
         EmptyView()

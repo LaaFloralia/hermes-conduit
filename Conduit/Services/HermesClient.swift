@@ -5183,7 +5183,7 @@ enum MessageNormalizer {
         guard unitRowCount == fallback.count, !units.isEmpty else { return fallback }
 
         var seenAssistantUids: Set<String> = []
-        var seenCompletionKeys: Set<String> = []
+        var completionHistory: [String: [(content: String?, epochSeconds: Double?)]] = [:]
         var deduped: [LAAChronologicalUnit] = []
         deduped.reserveCapacity(units.count)
 
@@ -5194,10 +5194,19 @@ enum MessageNormalizer {
                     seenAssistantUids.insert(uid)
                 }
                 if !unit.completionNoteKeys.isEmpty {
-                    if unit.completionNoteKeys.contains(where: { seenCompletionKeys.contains($0) }) {
-                        continue
+                    let isDuplicate = unit.completionNoteKeys.contains { key in
+                        guard let earlier = completionHistory[key] else { return false }
+                        return earlier.contains { record in
+                            guard record.content == unit.primaryContent,
+                                  let earlierTs = record.epochSeconds,
+                                  let ts = unit.epochSeconds else { return false }
+                            return abs(earlierTs - ts) < 2.0
+                        }
                     }
-                    for key in unit.completionNoteKeys { seenCompletionKeys.insert(key) }
+                    if isDuplicate { continue }
+                    for key in unit.completionNoteKeys {
+                        completionHistory[key, default: []].append((unit.primaryContent, unit.epochSeconds))
+                    }
                 }
             }
             deduped.append(unit)

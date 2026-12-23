@@ -289,10 +289,27 @@ final class LAAMarkdownInteractionTests: XCTestCase {
                                        autoFocus: false, isEnabled: true, onTextChange: { _ in }, onSelectionChange: { _ in })
         let coordinator = parent.makeCoordinator()
         let view = LAAMarkdownUITextView()
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let previousWindow = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+        let window = (previousWindow?.windowScene ?? scenes.first).map { UIWindow(windowScene: $0) }
+            ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
+        window.frame = CGRect(x: 0, y: 0, width: 440, height: 956)
+        let container = UIViewController()
+        container.view.addSubview(view)
+        window.rootViewController = container
+        window.makeKeyAndVisible()
+        defer {
+            view.resignFirstResponder()
+            view.removeFromSuperview()
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKeyAndVisible()
+        }
         view.frame = CGRect(x: 0, y: 0, width: 400, height: 600)
         view.text = "- [ ] first"
         view.delegate = coordinator
         coordinator.attach(view)
+        _ = view.becomeFirstResponder()
         for label in ["second", "third"] {
             view.selectedRange = NSRange(location: (view.text as NSString).length, length: 0)
             XCTAssertFalse(coordinator.textView(view, shouldChangeTextIn: view.selectedRange, replacementText: "\n"))

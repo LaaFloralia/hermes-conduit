@@ -48,6 +48,7 @@ final class LAAEmployeeCallContinuityTests: XCTestCase {
         let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
         defer { harness.defaults.removePersistentDomain(forName: harness.defaultsSuiteName) }
         let app = harness.appState
+        app.setActiveProfileForTesting("laa-monet")
         app.laaStaffCallPlan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-monet"))
         app.activeSessionId = "rt-monet"
         app.messages = [message("u", .user, "合言葉は白い花"), message("a", .assistant, "覚えました")]

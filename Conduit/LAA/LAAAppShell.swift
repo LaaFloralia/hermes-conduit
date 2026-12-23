@@ -221,6 +221,7 @@ struct LAAAppShell: View {
                 appState.requestSettingsDismissal()
             }
             .onChange(of: dailyRequest.id, initial: true) { _, request in
+                guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
                 guard let request else { return }
                 dailyRequest.consume(request)
                 LAANotesHandoff.open(LAANotesHandoff.dailyURL) { showNotesUnavailable = true }

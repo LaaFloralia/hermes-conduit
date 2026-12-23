@@ -54,10 +54,11 @@ final class LAAUsageViewSnapshotTests: XCTestCase {
         let items = try fixture(stale: false) + googleFixture()
         let groups = LAAUsageGroup.displayGroups(items)
         let google = try XCTUnwrap(groups.first { $0.id == "provider.google-ai-pro" })
-        // Codex is On Hold (2026-12-05), Magnific removed (2026-12-05); Google card is AI Ultra and
-        // leads, Claude Ultra follows in On Hold order (2026-12-09).
+        // OpenCode Go and Magnific were removed from Usage (db1ecd08a, 2026-12-05);
+        // Google AI Ultra leads and Claude follows.
         XCTAssertEqual(groups.map(\.id).filter { ["provider.claude", "provider.google-ai-pro", "provider.opencode-go"].contains($0) },
-                       ["provider.google-ai-pro", "provider.claude", "provider.opencode-go"])
+                       ["provider.google-ai-pro", "provider.claude"])
+        XCTAssertFalse(groups.contains { $0.id == "provider.opencode-go" })
         XCTAssertFalse(groups.contains { $0.id == "provider.magnific" })
         XCTAssertEqual(google.label, LAAWidgetUsageBuilder.aiUltraName)
         XCTAssertEqual(google.items.map(\.label), ["Google Sub2", "Google Sub3", "Google Sub4"])
