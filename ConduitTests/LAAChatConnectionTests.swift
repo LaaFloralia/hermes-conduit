@@ -1389,6 +1389,198 @@ final class LAAChatConnectionTests: XCTestCase {
         }
     }
 
+    /// A gateway with one configured route per profile, as Hermes keeps it: a
+    /// pick changes the picking conversation's profile, and every conversation
+    /// of that profile runs and reports it.
+    @MainActor private final class RouteGateway {
+        struct Route: Equatable { var model: String, provider: String }
+        static let monet = LAAGroup.monet, uncensored = "laa-monet-uncensored", member = "laa-argus"
+        let socket: LaneR1Socket
+        var routes: [String: Route] = [
+            RouteGateway.monet: Route(model: "gemini-4-neon", provider: "laa-pi"),
+            RouteGateway.uncensored: Route(model: "laa-colab-open-llm", provider: RouteGateway.uncensored),
+            RouteGateway.member: Route(model: "gemini-4-neon", provider: "laa-pi"),
+        ]
+        var profileOf: [String: String] = ["rt-direct": RouteGateway.monet, "rt-staff": RouteGateway.monet,
+                                           "rt-uncensored": RouteGateway.uncensored]
+        /// The route each submitted prompt ran on, by conversation.
+        private(set) var ran: [(session: String, route: Route)] = []
+        private(set) var created: [[String: Any]] = []
+        private(set) var prompts: [[String: Any]] = []
+        private var answered = Set<Int>()
+        private var pump: Task<Void, Never>?
+
+        init(_ socket: LaneR1Socket) { self.socket = socket }
+
+        func start() {
+            pump = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    do { try self?.answer() } catch { XCTFail("Fixture reply failed: \(error)") }
+                    try? await Task.sleep(for: .milliseconds(2))
+                }
+            }
+        }
+        func stop() { pump?.cancel() }
+
+        private func answer() throws {
+            for request in socket.requests {
+                guard let id = request["id"] as? Int, !answered.contains(id),
+                      let method = request["method"] as? String, method != "client.capabilities" else { continue }
+                answered.insert(id)
+                let params = request["params"] as? [String: Any] ?? [:]
+                let session = params["session_id"] as? String ?? ""
+                let owner = profileOf[session]
+                switch method {
+                case "config.set" where params["key"] as? String == "model":
+                    let words = (params["value"] as? String ?? "").components(separatedBy: " ")
+                    guard let owner, words.count == 4, words[1] == "--provider", words[3] == "--global" else {
+                        XCTFail("Unexpected switch: \(params)")
+                        try refuse(id)
+                        continue
+                    }
+                    routes[owner] = Route(model: words[0], provider: words[2])
+                    try socket.reply(request, ["key": "model", "value": words[0], "scope": "global"])
+                case "model.options":
+                    guard let owner, let route = routes[owner] else { try refuse(id); continue }
+                    try socket.reply(request, ["model": route.model, "provider": route.provider, "providers": [[String: Any]]()])
+                case "laa.groups.set_runtime":
+                    let profile = params["profile"] as? String ?? ""
+                    routes[profile] = Route(model: params["model"] as? String ?? "", provider: params["provider"] as? String ?? "")
+                    try socket.reply(request, params)
+                case "laa.groups.member_options":
+                    let profile = params["profile"] as? String ?? ""
+                    guard let route = routes[profile] else { try refuse(id); continue }
+                    try socket.reply(request, ["profile": profile, "model": route.model, "provider": route.provider,
+                                               "providers": [[String: Any]]()])
+                case "session.create":
+                    created.append(params)
+                    let runtime = "rt-new-\(created.count)", profile = params["profile"] as? String ?? ""
+                    profileOf[runtime] = profile
+                    try socket.reply(request, ["session_id": runtime, "stored_session_id": "stored-new-\(created.count)", "profile": profile])
+                case "prompt.submit":
+                    prompts.append(params)
+                    if let owner, let route = routes[owner] { ran.append((session, route)) }
+                    try socket.reply(request, ["status": "streaming"])
+                default:
+                    try refuse(id)
+                }
+            }
+        }
+
+        private func refuse(_ id: Int) throws {
+            try socket.deliver(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]])
+        }
+    }
+
+    private func routedState(_ profile: String, _ client: HermesClient, name: String) -> AppState {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+        let defaults = makeScratchDefaults("LAAChatConnectionTests-\(name)")
+        let state = AppState(defaults: defaults, loadSavedConnection: false,
+                             dashboardRegistry: .init(activeDashboardID: dashboard.id, dashboards: [dashboard]),
+                             sessionCatalogLoader: { _ in [] },
+                             sessionPresentationCache: SessionPresentationCache(defaults: defaults), composerDraftStore: .init())
+        _ = state.handleScenePhase(.active)
+        state.deviceConditionsChanged(.init(pathSatisfied: true))
+        state.showLogin = false
+        state.setActiveProfileForTesting(profile)
+        state.connection = client.connection
+        state.client = client
+        state.isConnected = true
+        state.profiles = [LAAGroup.monet, RouteGateway.uncensored]
+        state.widgetSettledCatalogOwner = WidgetWorkspaceID(dashboardID: dashboard.id, profile: profile)
+        return state
+    }
+
+    /// The picked model is the one written for the open chat's staff member,
+    /// read back, and run by its next prompt: Monet's 1:1, All Staff (Monet
+    /// and an addressed member) and the uncensored Monet, which stays apart.
+    func testPickedModelIsTheModelRunInMonetAllStaffAndUncensoredChats() async throws {
+        let picks: [(runtime: String, durable: String, profile: String, route: RouteGateway.Route)] = [
+            ("rt-direct", "direct-monet", RouteGateway.monet, .init(model: "claude-opus-5-6", provider: "anthropic")),
+            ("rt-staff", "all-staff-stored", RouteGateway.monet, .init(model: "gpt-6.3-astra", provider: "laa-pi")),
+            ("rt-uncensored", "uncensored-stored", RouteGateway.uncensored,
+             .init(model: "deepseek-v4.1-flash-abliterated", provider: RouteGateway.uncensored)),
+        ]
+        for pick in picks {
+            let (client, socket) = try await connect(profile: pick.profile)
+            let gateway = RouteGateway(socket)
+            gateway.start()
+            defer { gateway.stop(); client.disconnect() }
+            let before = gateway.routes
+            let state = routedState(pick.profile, client, name: "picked-\(pick.runtime)")
+            defer { state.client = nil }
+            state.sessions = [SessionSummary(id: pick.durable, storedSessionId: pick.durable, alternateIds: [pick.runtime],
+                                             title: "Fixture", model: "Fixture", updatedLabel: "now", profile: pick.profile,
+                                             source: .chat, isActive: true, isArchived: false, lineageRootId: nil)]
+            state.activeSessionId = pick.runtime
+
+            let operations = try XCTUnwrap(state.laaChatModelOperations, pick.runtime)
+            let outcome = try await operations.setModel(pick.runtime, pick.route.model, pick.route.provider, false)
+            XCTAssertEqual(outcome.model, pick.route.model, pick.runtime)
+            XCTAssertFalse(outcome.confirmRequired, pick.runtime)
+            let shown = try await operations.options(pick.runtime)
+            XCTAssertEqual(shown.model, pick.route.model, pick.runtime)
+            XCTAssertEqual(shown.provider, pick.route.provider, pick.runtime)
+
+            _ = try await client.sendPrompt(pick.runtime, text: "fixture")
+            XCTAssertEqual(gateway.ran.map { $0.session }, [pick.runtime])
+            XCTAssertEqual(gateway.ran.map { $0.route }, [pick.route], pick.runtime)
+            // The turn never names a model of its own, which could differ from the pick.
+            XCTAssertNil(gateway.prompts.first?["model"], pick.runtime)
+            XCTAssertNil(gateway.prompts.first?["provider"], pick.runtime)
+
+            // Monet's two chats share one setting; nobody else's moves.
+            for (profile, route) in before where profile != pick.profile {
+                XCTAssertEqual(gateway.routes[profile], route, "\(pick.runtime) changed \(profile)")
+            }
+            if pick.profile == RouteGateway.monet {
+                let sibling = pick.runtime == "rt-direct" ? "rt-staff" : "rt-direct"
+                let other = try await client.modelOptions(sessionId: sibling)
+                XCTAssertEqual(other.model, pick.route.model, sibling)
+                XCTAssertEqual(other.provider, pick.route.provider, sibling)
+            }
+        }
+    }
+
+    func testAllStaffMemberPickIsWrittenAndReadBackForThatMemberOnly() async throws {
+        let (client, socket) = try await connect(profile: LAAGroup.monet, capabilities: ["laa_groups": true])
+        let gateway = RouteGateway(socket)
+        gateway.start()
+        defer { gateway.stop(); client.disconnect() }
+        let monet = gateway.routes[RouteGateway.monet]
+        let saved = try await client.laaGroupsSetRuntime(profile: RouteGateway.member, model: "gpt-6.3-astra", provider: "laa-pi")
+        XCTAssertEqual(saved.model, "gpt-6.3-astra")
+        XCTAssertEqual(saved.provider, "laa-pi")
+        let shown = try await client.laaGroupsMemberOptions(profile: RouteGateway.member)
+        XCTAssertEqual(shown.model, "gpt-6.3-astra")
+        XCTAssertEqual(shown.provider, "laa-pi")
+        XCTAssertEqual(gateway.routes[RouteGateway.monet], monet)
+    }
+
+    /// New Chat with the uncensored Monet: created in its own profile, on that
+    /// profile's model, opened, and answering there.
+    func testNewUncensoredChatIsCreatedInItsOwnProfileAndRunsItsModel() async throws {
+        let (client, socket) = try await connect(profile: RouteGateway.uncensored)
+        let gateway = RouteGateway(socket)
+        gateway.start()
+        defer { gateway.stop(); client.disconnect() }
+        let state = routedState(RouteGateway.uncensored, client, name: "new-uncensored")
+        defer { state.client = nil }
+
+        state.startNewChat()
+        try await wait { !gateway.created.isEmpty && !state.isStartingNewChat }
+        XCTAssertEqual(gateway.created.count, 1)
+        XCTAssertEqual(gateway.created.first?["profile"] as? String, RouteGateway.uncensored)
+        XCTAssertNil(gateway.created.first?["model"], "A new chat runs on its profile's model")
+        XCTAssertNil(state.errorMessage)
+        XCTAssertEqual(state.activeProfile, RouteGateway.uncensored)
+        let open = try XCTUnwrap(state.activeSessionId)
+        XCTAssertTrue(["rt-new-1", "stored-new-1"].contains(open), open)
+
+        _ = try await client.sendPrompt("rt-new-1", text: "fixture")
+        XCTAssertEqual(gateway.ran.map { $0.route }, [.init(model: "laa-colab-open-llm", provider: RouteGateway.uncensored)])
+    }
+
     @MainActor private final class OutcomeBox { var outcome: WidgetLaunchOutcome? }
 
     func testLAAGroupsStoreCoalescesConcurrentLoadsOnSameClient() async throws {

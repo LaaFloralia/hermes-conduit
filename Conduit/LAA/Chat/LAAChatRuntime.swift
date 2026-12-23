@@ -213,8 +213,8 @@ enum LAAChatRuntimeDisplay {
 }
 
 /// How the chat's pickers reach Hermes: `model.options` for the live
-/// agent's model and the choices, and session-scoped `config.set` for a
-/// switch (`--session`, so the profile's config.yaml is left alone).
+/// agent's model and the choices, and `config.set` for a switch (`--global`:
+/// one setting per staff member, which their group turns read too).
 struct LAAChatModelOperations {
     typealias Options = (model: String?, provider: String?, providers: [ProviderInfo])
     var options: @MainActor (_ sessionID: String) async throws -> Options
