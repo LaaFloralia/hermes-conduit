@@ -166,7 +166,7 @@ final class LAASettingsSixItemsTests: XCTestCase {
         XCTAssertEqual(LAASessionMSAMatrix.policyVersion, "bridge-subscriptions-v2 (2026-12-22)")
 
         // The Opus route must read as conditional, and the fixed rows as shared.
-        XCTAssertEqual(LAASessionMSARoute.googleExhausted.title, "Google枠切れ時")
+        XCTAssertEqual(LAASessionMSARoute.googleExhausted.routeTitle, "Google枠切れ時")
         XCTAssertTrue(LAASessionMSARoute.googleExhausted.condition.contains("切れている間だけ"))
         XCTAssertTrue(LAASessionMSARoute.common.condition.contains("枠に関係なく"))
 

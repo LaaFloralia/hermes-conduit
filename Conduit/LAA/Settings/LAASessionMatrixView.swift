@@ -108,7 +108,7 @@ struct LAASessionMatrixView: View {
     /// Kept inside the visible width so the condition reads without scrolling sideways.
     private func routeHeader(_ route: LAASessionMSARoute) -> some View {
         VStack(alignment: .leading, spacing: LAASpace.s4) {
-            Text(verbatim: route.title)
+            Text(verbatim: route.routeTitle)
                 .laaTextStyle(.section)
                 .foregroundStyle(LAAColor.text)
                 .fixedSize(horizontal: false, vertical: true)
@@ -172,7 +172,7 @@ struct LAASessionMatrixView: View {
 
     private func accessibilityText(_ row: LAASessionMSARow) -> String {
         [
-            row.route.title,
+            row.route.routeTitle,
             row.caseTitle,
             row.tier,
             "Main \(row.mainSeat)",

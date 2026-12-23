@@ -10,7 +10,8 @@ enum LAASessionMSARoute: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    var title: String {
+    /// Fixed Japanese reference text, like `caseTitle`; this screen is not localized.
+    var routeTitle: String {
         switch self {
         case .normal: return "通常時"
         case .googleExhausted: return "Google枠切れ時"

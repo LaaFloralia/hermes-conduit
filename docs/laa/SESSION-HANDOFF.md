@@ -6,6 +6,7 @@
 
 - Change: `LAASessionMSAMatrix` / `LAASessionMatrixView` list the parent, sub, adviser and preset for three conditions: Google available (Neon), Google exhausted (Opus 5.6 + DS1214) and shared (design, review, routine). Reference only; no routing change. Delivered builds up to `2612221354` still show the 2026-12-21 table.
 - Evidence: all 480 `planRoute` cases (domain, tier, visual flags, both Google states) match the rows, and preset titles match `orchestratorPresets`. `laa-design check` 0/0. Grok VM offload `f7c932d61dbb` on `93c20a9b6` (iPhone 16 Pro Max, iOS 27.2, $0): 22/22, exit 0 (19 unit, 3 UI, including an accessibility text size and row overlap checks). Its receipt `gvm-20261223T003359Z-534080707c` still says `FAILED`: `vm_offload_router.py` looks for `/testName/`, but the recorded case ends in `testName()`, so a single-method filter never matches.
+- After that run only the route heading property was renamed (`title` to `routeTitle`, for the l10n check; same text). The app and tests were NOT rerun on the renamed commit; the table file compiles and the view type-checks against LAAKit stubs. The next build confirms it.
 - Web-UI VM submissions: J30 covered one other Session's run; this one used its own approval, `dec_0e3b9e17121baf72`.
 - Release: include in the next regular build, not on its own. Distribution is pending until a build contains the merge.
 
