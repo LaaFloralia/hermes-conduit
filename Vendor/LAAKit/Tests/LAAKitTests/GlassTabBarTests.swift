@@ -215,6 +215,88 @@ struct GlassTabBarTests {
         #expect(settings.artwork(selected: true) == nil)
     }
 
+    /// `selectedAccent` is opt-in: nil unless the host passes it, and it never replaces the artwork itself.
+    @Test func selectedAccentIsOptIn() {
+        let ink = Image("Ink"), filled = Image("InkFilled"), part = Image("Part")
+        #expect(LAAGlassTab("a", title: "A", icon: .chat).selectedAccent == nil)
+        #expect(LAAGlassTab("a", title: "A", image: ink, selectedImage: filled).selectedAccent == nil)
+        let tab = LAAGlassTab("a", title: "A", image: ink, selectedImage: filled, selectedAccent: part, badge: 2)
+        #expect(tab.selectedAccent == part)
+        #expect(tab.artwork(selected: false) == ink)
+        #expect(tab.artwork(selected: true) == filled)
+        #expect(tab.badge == 2)
+    }
+
+    /// The accent is drawn in `second` over the selected tab only, and a bar without one draws no `second`.
+    /// Ink fills the left part of each glyph, the accent the right part. This is a still: the rule that two
+    /// frames of a glyph never cross-fade is a transaction and is judged on a recording.
+    @MainActor @Test(arguments: [true, false]) func selectedAccentIsDrawnOnlyOnTheSelectedTab(dark: Bool) throws {
+        let scale = 2.0, pad = 16.0, available = 300.0, size = LAATabBarToken.icon
+        let palette = LAAPalette(theme: LAAThemeSets.set(id: nil), dark: dark)
+
+        func square(x: CGFloat) throws -> Image {
+            let context = try #require(CGContext(data: nil, width: 96, height: 96, bitsPerComponent: 8, bytesPerRow: 0,
+                                                 space: CGColorSpaceCreateDeviceRGB(),
+                                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: x, y: 16, width: 40, height: 64))
+            return Image(decorative: try #require(context.makeImage()), scale: 1)
+        }
+        let ink = try square(x: 4), part = try square(x: 52)
+
+        func bitmap<V: View>(_ view: V) throws -> NSBitmapImageRep {
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = scale
+            return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        }
+        func rgb(_ rep: NSBitmapImageRep, _ x: Double, _ y: Double) throws -> [Double] {
+            let color = try #require(rep.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB))
+            return [color.redComponent, color.greenComponent, color.blueComponent].map(Double.init)
+        }
+        func distance(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs($0 - $1) }.max() ?? 1 }
+
+        /// Colours at the ink and at the accent place of both tabs; the first tab is selected.
+        func glyphs(accent: Image?) throws -> [(ink: [Double], part: [Double])] {
+            let tabs = ["a", "b"].map {
+                LAAGlassTab($0, title: $0, image: ink, selectedImage: ink, selectedAccent: accent)
+            }
+            let rep = try bitmap(LAAGlassTabBar(tabs: tabs, selection: .constant("a"), isExpanded: .constant(false),
+                                                app: LAAAppIdentity(name: "Kit", version: "", profile: nil, ownerName: "LAA"),
+                                                available: available) { EmptyView() }
+                .padding(pad)
+                .background(palette.bg)
+                .environment(\.laaPalette, palette)
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.laaForceReduceTransparency, true)
+                .environment(\.laaForceReduceMotion, true))
+            let item = LAAGlassTabBarLayout.widths(count: 2, available: available).item
+            let y = pad + LAATabBarToken.height / 2
+            return try [0, 1].map { index in
+                let x = pad + LAAGlassTabBarLayout.centerX(ofIndex: index, itemWidth: item)
+                return (try rgb(rep, x - size / 4, y), try rgb(rep, x + size / 4, y))
+            }
+        }
+
+        let swatches = try bitmap(HStack(spacing: 0) {
+            palette.accent.frame(width: 10, height: 10)
+            palette.second.frame(width: 10, height: 10)
+        })
+        let accentColor = try rgb(swatches, 5, 5), secondColor = try rgb(swatches, 15, 5)
+        // Far enough apart that the tolerance below cannot take one for the other.
+        let tolerance = 0.06
+        #expect(distance(accentColor, secondColor) > 3 * tolerance)
+
+        let with = try glyphs(accent: part)
+        #expect(distance(with[0].ink, accentColor) < tolerance, "\(with[0].ink) \(accentColor)")
+        #expect(distance(with[0].part, secondColor) < tolerance, "\(with[0].part) \(secondColor)")
+        #expect(distance(with[1].part, secondColor) > tolerance)
+
+        let without = try glyphs(accent: nil)
+        #expect(distance(without[0].ink, accentColor) < tolerance)
+        #expect(distance(without[0].part, secondColor) > tolerance)
+        #expect(distance(without[1].part, with[1].part) < 0.01)
+    }
+
     /// The owner circle and the Close circle are the bar's own sizes (tokens `tabBar.iphone.appIcon` 56 / 36,
     /// the bar's height, the tab icon 24), not the generic icon button's 36 / 20 (Kit 0.5.0 drew those).
     @Test(arguments: [LAAPlatform.iphone, .mac])
