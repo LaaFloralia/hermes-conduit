@@ -1051,13 +1051,32 @@ export function createSessionService({
     else if (query.parentId !== undefined && query.parentId !== null && query.parentId !== '') parentId = parseSessionId(query.parentId);
     const includeArchivedChildren = typeof parentId === 'string' && !archivedOnly && (query.includeArchived === 'true' || query.includeArchived === true);
 
-    const baseFiltered = sessionStore.all()
+    const allRecords = sessionStore.all();
+    const isVisibleInScope = (record) => !record.daemonDeletedAt && !record.routine && (daemon || !isWorktree(record));
+    const isArchivedRecord = (record) => Boolean(record.archivedAt || record.daemonArchivedAt);
+    const activeTreeLookup = (!scopeAll && !archivedOnly && parentId === undefined)
+      ? new Map(allRecords.map((record) => [record.id, record]))
+      : null;
+    const hasActiveVisibleRoot = (record) => {
+      if (!activeTreeLookup || !record.parentId) return false;
+      let current = record;
+      const seen = new Set([current.id]);
+      while (current.parentId) {
+        if (seen.has(current.parentId)) return false;
+        seen.add(current.parentId);
+        const parent = activeTreeLookup.get(current.parentId);
+        if (!parent || !isVisibleInScope(parent)) return false;
+        current = parent;
+      }
+      return !isArchivedRecord(current);
+    };
+
+    const baseFiltered = allRecords
       .filter((record) => (projectId ? record.projectId === projectId : true))
       .filter((record) => (workspaceId ? record.workspaceId === workspaceId : true))
       .filter((record) => (requestId ? record.requestId === requestId : true))
       .filter((record) => (parentId === undefined ? true : (record.parentId ?? null) === parentId));
 
-    const isVisibleInScope = (record) => !record.daemonDeletedAt && !record.routine && (daemon || !isWorktree(record));
     const sortStamp = (record) => (archivedOnly
       ? (record.archivedAt ?? record.daemonArchivedAt ?? record.sourceUpdatedAt ?? record.updatedAt ?? '')
       : (record.sourceUpdatedAt ?? record.updatedAt ?? ''));
@@ -1065,7 +1084,9 @@ export function createSessionService({
     const filtered = baseFiltered
       .filter((record) => (phase ? record.phase === phase : true))
       .filter((record) => scopeAll || (isVisibleInScope(record)
-        && (includeArchivedChildren || Boolean(record.archivedAt || record.daemonArchivedAt) === archivedOnly)))
+        && (includeArchivedChildren
+          || isArchivedRecord(record) === archivedOnly
+          || hasActiveVisibleRoot(record))))
       .sort((a, b) => sortStamp(b).localeCompare(sortStamp(a)) || a.id.localeCompare(b.id));
 
     const archivedTotal = scopeAll

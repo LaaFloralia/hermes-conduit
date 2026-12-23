@@ -3,9 +3,10 @@
 // - `GET /v1/sessions?parentId=<parent>&includeArchived=true` returns active,
 //   Bridge-archived (`archivedAt`) and daemon-archived (`daemonArchivedAt`)
 //   children, still excluding daemon-deleted and routine rows.
-// - Root lists (`includeArchived=true`, `parentId=root&includeArchived=true`)
-//   never gain archived root sessions, and `scope=all` / `archived=only` keep
-//   their existing meaning.
+// - Unfiltered active lists (`GET /v1/sessions`) keep non-deleted, non-routine
+//   archived children whose root ancestor is still unarchived so the Sessions
+//   list shows a parent's completed subagents, while archived root sessions and
+//   their children never leak in, and `parentId=root` keeps active roots only.
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -52,6 +53,7 @@ test('parentId children history is opt-in and excludes deleted/routine/other-par
     child('kid-routine', '子｜定期', 'parent', { labels: { 'laa-cron': 'daily-20261213' } }),
     child('other-kid-active', '子｜別の親の子', 'other-parent'),
     child('other-kid-arch', '子｜別の親の保管', 'other-parent', { status: 'closed', archivedAt: '2026-12-06T00:00:00Z' }),
+    child('root-arch-kid', '子｜過去の子', 'root-arch', { status: 'closed', archivedAt: '2026-12-02T00:00:00Z' }),
   ];
 
   const bridge = await startBridge({
@@ -65,7 +67,7 @@ test('parentId children history is opt-in and excludes deleted/routine/other-par
   // is gone from Paseo (daemonDeletedAt).
   const warm = await bridge.request('/v1/sessions?scope=all', { token });
   assert.equal(warm.status, 200);
-  assert.equal(warm.body.data.items.length, 10);
+  assert.equal(warm.body.data.items.length, 11);
   rows.splice(rows.findIndex((a) => a.id === 'kid-gone'), 1);
   rows.splice(rows.findIndex((a) => a.id === 'kid-bridge-arch'), 1);
 
@@ -102,13 +104,23 @@ test('parentId children history is opt-in and excludes deleted/routine/other-par
   assert.equal(history.body.data.items.some((item) => item.name === '子｜別の親の子'), false);
   assert.equal(history.body.data.items.some((item) => item.name === '子｜別の親の保管'), false);
 
-  // Root lists never gain archived sessions: the unfiltered list keeps only
-  // active rows, and parentId=root keeps only active root rows.
+  // Unfiltered Sessions list keeps completed/archived subagents of active root
+  // sessions so parent rows show their subagent counts and expand, while
+  // archived roots (`過去の会話`) and their children (`子｜過去の子`) stay out.
+  const activeList = await bridge.request('/v1/sessions', { token });
+  assert.equal(activeList.status, 200);
+  assert.deepEqual(
+    activeList.body.data.items.map((item) => item.name).sort(),
+    ['別の親', '子｜デーモン保管', '子｜ブリッジ保管', '子｜作業中', '子｜別の親の保管', '子｜別の親の子', '親の会話'].sort(),
+  );
   const rootAll = await bridge.request('/v1/sessions?includeArchived=true', { token });
   assert.equal(rootAll.status, 200);
-  assert.deepEqual(rootAll.body.data.items.map((item) => item.name).sort(), ['別の親', '子｜作業中', '子｜別の親の子', '親の会話'].sort());
-  assert.equal(rootAll.body.data.total, 4);
-  assert.equal(rootAll.body.data.archivedTotal, 4);
+  assert.deepEqual(
+    rootAll.body.data.items.map((item) => item.name).sort(),
+    ['別の親', '子｜デーモン保管', '子｜ブリッジ保管', '子｜作業中', '子｜別の親の保管', '子｜別の親の子', '親の会話'].sort(),
+  );
+  assert.equal(rootAll.body.data.total, 7);
+  assert.equal(rootAll.body.data.archivedTotal, 5);
   const rootExplicit = await bridge.request('/v1/sessions?parentId=root&includeArchived=true', { token });
   assert.equal(rootExplicit.status, 200);
   assert.deepEqual(rootExplicit.body.data.items.map((item) => item.name).sort(), ['別の親', '親の会話'].sort());

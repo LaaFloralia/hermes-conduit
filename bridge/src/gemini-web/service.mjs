@@ -49,7 +49,29 @@ export const ULTRA2_DELEGATION_KINDS = new Set([
   'nightly-research',
 ]);
 
-const OWNER_THREAD_RE = /^https:\/\/gemini\.google\.com\/u\/2\/app\/[0-9a-f]{12,32}$/;
+const ownerThreadRegex = (acct) => (acct === 'ultra1'
+  ? /^https:\/\/gemini\.google\.com\/u\/1\/app\/[0-9a-f]{12,32}$/
+  : /^https:\/\/gemini\.google\.com\/u\/2\/app\/[0-9a-f]{12,32}$/);
+const DEFAULT_PRIORITY_FILE = join(homedir(), '.local', 'state', 'laa-usage', 'account-priority.json');
+
+export function resolveActiveGeminiWebAccount(env = process.env, now = new Date()) {
+  const file = env.LAA_ACCOUNT_PRIORITY_FILE || (env.NODE_TEST_CONTEXT ? null : DEFAULT_PRIORITY_FILE);
+  if (!file || !existsSync(file)) return 'ultra2';
+  try {
+    const doc = JSON.parse(readFileSync(file, 'utf8'));
+    const google = doc?.google;
+    if (!google || typeof google !== 'object') return 'ultra2';
+    const jstDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(now);
+    const ultraEnd = google.accounts?.ultra;
+    const ultraActive = Object.hasOwn(google.accounts ?? {}, 'ultra') && (!ultraEnd || jstDay < ultraEnd);
+    let choice = google.preferred;
+    const special = google.dates?.[jstDay];
+    if (special && google.changedOn !== jstDay) choice = special;
+    return choice === 'ultra' && ultraActive ? 'ultra1' : 'ultra2';
+  } catch {
+    return 'ultra2';
+  }
+}
 
 export const UNVERIFIED_PROVENANCE = Object.freeze({
   unverified: true,
@@ -361,15 +383,16 @@ export function createGeminiWebService({
     };
   }
 
-  // Ultra2 async delegations (scheduled routines & Work Session sub-tasks) ----
+  // Active Ultra async delegations (scheduled routines & Work Session sub-tasks) ----
   function listDelegations({ limit = 30 } = {}) {
+    const activeAcct = resolveActiveGeminiWebAccount();
     const accounts = usageSummary();
-    const { counts, items } = listQueueBucketCountsAndItems(queueDir, { account: 'ultra2', limit });
+    const { counts, items } = listQueueBucketCountsAndItems(queueDir, { account: activeAcct, limit });
     return {
-      accountId: 'ultra2',
-      role: STATIC_ROLES.ultra2.role,
+      accountId: activeAcct,
+      role: STATIC_ROLES[activeAcct].role,
       autoFailover: false,
-      ultra2: accounts.ultra2,
+      ultra2: accounts[activeAcct],
       counts,
       delegations: items,
     };
@@ -382,15 +405,17 @@ export function createGeminiWebService({
     const found = readQueueJobRecord(queueDir, jobId);
     if (!found) throw notFound('delegation job not found');
     const summary = safeJobSummary(found.rec, found.bucket, true);
-    if (summary.accountId && summary.accountId !== 'ultra2') {
+    const activeAcct = resolveActiveGeminiWebAccount();
+    if (summary.accountId && summary.accountId !== activeAcct) {
       throw notFound('delegation job not found');
     }
     return { delegation: summary };
   }
 
   async function createDelegation(body = {}) {
-    if (body.account && body.account !== 'ultra2') {
-      throw markBeforeWrite(badRequest('account_role_mismatch', 'Async routine/session delegations are statically pinned to ultra2 (autoFailover=false).'));
+    const activeAcct = resolveActiveGeminiWebAccount();
+    if (body.account && body.account !== activeAcct) {
+      throw markBeforeWrite(badRequest('account_role_mismatch', `Async routine/session delegations are statically pinned to ${activeAcct} (autoFailover=false).`));
     }
     const kind = typeof body.kind === 'string' && body.kind.trim() ? body.kind.trim() : 'session-subtask';
     if (!ULTRA2_DELEGATION_KINDS.has(kind)) {
@@ -420,23 +445,24 @@ export function createGeminiWebService({
     const surface = normalizeSurface(body.surface, defaultSurface);
     const model = normalizeModel(body.model, 'carbon');
     const thinking = normalizeThinking(body.thinking, surface, model, 'high');
+    const maxBudget = STATIC_ROLES[activeAcct].budgetPct;
     const budgetPct = body.budgetPct !== undefined ? Number(body.budgetPct) : STATIC_ROLES.ultra2.budgetPct;
-    if (!Number.isInteger(budgetPct) || budgetPct < 1 || budgetPct > STATIC_ROLES.ultra2.budgetPct) {
-      throw markBeforeWrite(badRequest('invalid_budget_pct', `budgetPct for ultra2 must be an integer between 1 and ${STATIC_ROLES.ultra2.budgetPct}`));
+    if (!Number.isInteger(budgetPct) || budgetPct < 1 || budgetPct > maxBudget) {
+      throw markBeforeWrite(badRequest('invalid_budget_pct', `budgetPct for ${activeAcct} must be an integer between 1 and ${maxBudget}`));
     }
 
-    const ultra2 = usageSummary().ultra2;
-    if (ultra2.fresh) {
-      const usedMax = Math.max(ultra2.fiveHour?.usedPercent ?? -1, ultra2.weekly?.usedPercent ?? -1);
+    const acctUsage = usageSummary()[activeAcct];
+    if (acctUsage.fresh) {
+      const usedMax = Math.max(acctUsage.fiveHour?.usedPercent ?? -1, acctUsage.weekly?.usedPercent ?? -1);
       if (usedMax >= budgetPct) {
-        throw markBeforeWrite(new BridgeError(429, 'ultra_limit_reached', 'Ultra2 pre-limit guard reached; never failing over to Ultra1.', {
+        throw markBeforeWrite(new BridgeError(429, 'ultra_limit_reached', `${activeAcct} pre-limit guard reached; no cross-account failover.`, {
           retryable: true,
           details: {
-            accountId: 'ultra2',
+            accountId: activeAcct,
             budgetPct,
             autoFailover: false,
-            fiveHour: ultra2.fiveHour,
-            weekly: ultra2.weekly,
+            fiveHour: acctUsage.fiveHour,
+            weekly: acctUsage.weekly,
           },
         }));
       }
@@ -449,7 +475,7 @@ export function createGeminiWebService({
       prompt,
       kind,
       dataClass,
-      account: 'ultra2',
+      account: activeAcct,
       surface,
       model,
       thinking,
@@ -469,14 +495,14 @@ export function createGeminiWebService({
       }));
     }
     if (exitCode === 4 || payload?.error === 'budget_limit_reached' || payload?.error === 'usage_limit_reached') {
-      throw markBeforeWrite(new BridgeError(429, 'ultra_limit_reached', 'Ultra2 pre-limit guard reached; never failing over to Ultra1.', {
+      throw markBeforeWrite(new BridgeError(429, 'ultra_limit_reached', `${activeAcct} pre-limit guard reached; no cross-account failover.`, {
         retryable: true,
         details: {
-          accountId: 'ultra2',
+          accountId: activeAcct,
           budgetPct,
           autoFailover: false,
-          fiveHour: payload?.fiveHour ?? ultra2.fiveHour,
-          weekly: payload?.weekly ?? ultra2.weekly,
+          fiveHour: payload?.fiveHour ?? acctUsage.fiveHour,
+          weekly: payload?.weekly ?? acctUsage.weekly,
         },
       }));
     }
@@ -492,8 +518,8 @@ export function createGeminiWebService({
         status: 'queued',
         ready: false,
         terminal: false,
-        accountId: 'ultra2',
-        role: STATIC_ROLES.ultra2.role,
+        accountId: activeAcct,
+        role: STATIC_ROLES[activeAcct].role,
         priority: 'batch',
         kind,
         dataClass,
@@ -505,7 +531,7 @@ export function createGeminiWebService({
         collectUrl: `/v1/gemini-web/delegations/${payload.jobId}`,
         ...UNVERIFIED_PROVENANCE,
       },
-      ultra2,
+      ultra2: acctUsage,
     };
   }
 
@@ -527,8 +553,9 @@ export function createGeminiWebService({
   }
 
   async function createOwnerFallback(body = {}) {
-    if (body.account && body.account !== 'ultra2') {
-      throw markBeforeWrite(badRequest('account_role_mismatch', 'Owner instant fallback is statically pinned to ultra2 (autoFailover=false).'));
+    const activeAcct = resolveActiveGeminiWebAccount();
+    if (body.account && body.account !== activeAcct) {
+      throw markBeforeWrite(badRequest('account_role_mismatch', `Owner instant fallback is statically pinned to ${activeAcct} (autoFailover=false).`));
     }
     const dataClass = typeof body.dataClass === 'string' && body.dataClass.trim() ? body.dataClass.trim() : 'public';
     if (dataClass !== 'public' && dataClass !== 'synthetic') {
@@ -542,8 +569,8 @@ export function createGeminiWebService({
     let threadUrl = null;
     if (body.threadUrl !== undefined && body.threadUrl !== null && body.threadUrl !== '') {
       const candidate = String(body.threadUrl).trim().split('?')[0].split('#')[0];
-      if (!OWNER_THREAD_RE.test(candidate)) {
-        throw markBeforeWrite(badRequest('invalid_thread_url', 'threadUrl must be an ultra2 (/u/2/app/<id>) thread URL'));
+      if (!ownerThreadRegex(activeAcct).test(candidate)) {
+        throw markBeforeWrite(badRequest('invalid_thread_url', `threadUrl must be an ${activeAcct} thread URL`));
       }
       threadUrl = candidate;
     }
@@ -558,23 +585,24 @@ export function createGeminiWebService({
     const surface = normalizeSurface(body.surface, 'chat');
     const model = normalizeModel(body.model, 'carbon');
     const thinking = normalizeThinking(body.thinking, surface, model, 'high');
+    const maxBudget = STATIC_ROLES[activeAcct].budgetPct;
     const budgetPct = body.budgetPct !== undefined ? Number(body.budgetPct) : STATIC_ROLES.ultra2.budgetPct;
-    if (!Number.isInteger(budgetPct) || budgetPct < 1 || budgetPct > STATIC_ROLES.ultra2.budgetPct) {
-      throw markBeforeWrite(badRequest('invalid_budget_pct', `budgetPct for ultra2 must be an integer between 1 and ${STATIC_ROLES.ultra2.budgetPct}`));
+    if (!Number.isInteger(budgetPct) || budgetPct < 1 || budgetPct > maxBudget) {
+      throw markBeforeWrite(badRequest('invalid_budget_pct', `budgetPct for ${activeAcct} must be an integer between 1 and ${maxBudget}`));
     }
 
-    const ultra2 = usageSummary().ultra2;
-    if (ultra2.fresh) {
-      const usedMax = Math.max(ultra2.fiveHour?.usedPercent ?? -1, ultra2.weekly?.usedPercent ?? -1);
+    const acctUsage = usageSummary()[activeAcct];
+    if (acctUsage.fresh) {
+      const usedMax = Math.max(acctUsage.fiveHour?.usedPercent ?? -1, acctUsage.weekly?.usedPercent ?? -1);
       if (usedMax >= budgetPct) {
-        throw markBeforeWrite(new BridgeError(429, 'ultra_limit_reached', 'Ultra2 pre-limit guard reached; no account failover.', {
+        throw markBeforeWrite(new BridgeError(429, 'ultra_limit_reached', `${activeAcct} pre-limit guard reached; no account failover.`, {
           retryable: true,
           details: {
-            accountId: 'ultra2',
+            accountId: activeAcct,
             budgetPct,
             autoFailover: false,
-            fiveHour: ultra2.fiveHour,
-            weekly: ultra2.weekly,
+            fiveHour: acctUsage.fiveHour,
+            weekly: acctUsage.weekly,
           },
         }));
       }
@@ -587,7 +615,7 @@ export function createGeminiWebService({
       prompt,
       kind: 'owner-fallback',
       dataClass,
-      account: 'ultra2',
+      account: activeAcct,
       surface,
       model,
       thinking,
@@ -605,14 +633,14 @@ export function createGeminiWebService({
       }));
     }
     if (exitCode === 4 || payload?.error === 'budget_limit_reached' || payload?.error === 'usage_limit_reached') {
-      throw markBeforeWrite(new BridgeError(429, 'ultra_limit_reached', 'Ultra2 pre-limit guard reached; no account failover.', {
+      throw markBeforeWrite(new BridgeError(429, 'ultra_limit_reached', `${activeAcct} pre-limit guard reached; no account failover.`, {
         retryable: true,
         details: {
-          accountId: 'ultra2',
+          accountId: activeAcct,
           budgetPct,
           autoFailover: false,
-          fiveHour: payload?.fiveHour ?? ultra2.fiveHour,
-          weekly: payload?.weekly ?? ultra2.weekly,
+          fiveHour: payload?.fiveHour ?? acctUsage.fiveHour,
+          weekly: payload?.weekly ?? acctUsage.weekly,
         },
       }));
     }
@@ -628,7 +656,7 @@ export function createGeminiWebService({
         status: 'queued',
         ready: false,
         terminal: false,
-        accountId: 'ultra2',
+        accountId: activeAcct,
         role: 'interactive_chat_project',
         priority: 'interactive',
         kind: 'owner-fallback',
@@ -642,7 +670,7 @@ export function createGeminiWebService({
         collectUrl: `/v1/gemini-web/owner-fallback/${payload.jobId}`,
         ...UNVERIFIED_PROVENANCE,
       },
-      ultra2,
+      ultra2: acctUsage,
     };
   }
 
