@@ -372,7 +372,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         let models = LAAWorkModelSelection.models(options)
         XCTAssertEqual(models.map(\.label), ["Opus 5.5", "Gemini 4 Neon", "Gemini Helium", "GPT-5.5（API）", "Opus 5.5（API）"])
         XCTAssertEqual(models[1].efforts, ["low", "high"])
-        XCTAssertEqual(LAAWorkModelSelection.providers(models).map(\.name), ["Claude", "Gemini", "GPT API", "Claude API"])
+        XCTAssertEqual(LAAWorkModelSelection.providers(models).map(\.name), ["Claude", "Antigravity", "GPT API", "Claude API"])
         XCTAssertEqual(LAAModelFace.face(model: "gemini-4-hydrogen", provider: "antigravity"), .gemini)
         XCTAssertEqual(LAAModelFace.face(model: "claude-opus-5-5", provider: "antigravity"), .claude)
         XCTAssertEqual(LAAModelFace.face(model: "claude-sonnet-5-5", provider: "antigravity"), .claude)

@@ -413,18 +413,19 @@ final class CompactResumeTranscriptTests: XCTestCase {
         let filler = String(repeating: "x", count: 3_000)
         var rows: [[String: Any]] = []
         for index in 0..<200 {
+            let hour = String(format: "%02d", 10 + index / 60)
             let minute = String(format: "%02d", index % 60)
             rows.append([
                 "id": index * 2,
                 "role": "user",
                 "content": "Prompt \(index) \(filler)",
-                "timestamp": "2026-09-01T10:\(minute):00Z"
+                "timestamp": "2026-09-01T\(hour):\(minute):00Z"
             ])
             rows.append([
                 "id": index * 2 + 1,
                 "role": "assistant",
                 "content": "Reply \(index) \(filler)",
-                "timestamp": "2026-09-01T10:\(minute):05Z"
+                "timestamp": "2026-09-01T\(hour):\(minute):05Z"
             ])
         }
         let payloadBytes = try JSONSerialization
@@ -463,7 +464,7 @@ final class CompactResumeTranscriptTests: XCTestCase {
         XCTAssertEqual(harness.appState.messages.first?.content, "Prompt 0 \(filler)")
         XCTAssertEqual(harness.appState.messages.first?.timestamp, "2026-09-01T10:00:00Z")
         XCTAssertEqual(harness.appState.messages.last?.content, "Reply 199 \(filler)")
-        XCTAssertEqual(harness.appState.messages.last?.timestamp, "2026-09-01T10:19:05Z")
+        XCTAssertEqual(harness.appState.messages.last?.timestamp, "2026-09-01T13:19:05Z")
     }
 
     // MARK: - Compatibility fallback
@@ -748,7 +749,7 @@ final class CompactResumeTranscriptTests: XCTestCase {
                 id: "big-\(index)",
                 role: index.isMultiple(of: 2) ? .user : .assistant,
                 content: "Row \(index) \(filler)",
-                timestamp: "2026-09-01T10:\(String(format: "%02d", index % 60)):00Z"
+                timestamp: String(format: "2026-09-01T%02d:%02d:00Z", 10 + index / 60, index % 60)
             )
         }
         // The fixture is deliberately large so any row loss or duplication in
@@ -1343,10 +1344,17 @@ final class CompactResumeTranscriptTests: XCTestCase {
             [true],
             "No legacy full-transcript WebSocket retry may follow an oversized history response"
         )
+        #if LAA_BUILD
+        XCTAssertTrue(
+            harness.appState.errorMessage?.contains("Update LAA to enable paginated conversation history") == true,
+            "A legacy one-shot oversize should carry the compatibility copy, got: \(harness.appState.errorMessage ?? "nil")"
+        )
+        #else
         XCTAssertTrue(
             harness.appState.errorMessage?.contains("Update Hermes to enable paginated conversation history") == true,
             "A legacy one-shot oversize should carry the compatibility copy, got: \(harness.appState.errorMessage ?? "nil")"
         )
+        #endif
     }
 
     /// Live resume over a paginated tail: the persisted newest page stays the
@@ -2518,7 +2526,7 @@ final class CompactResumeTranscriptTests: XCTestCase {
             "id": id,
             "role": role,
             "content": content,
-            "timestamp": String(format: "2026-09-01T%02d:%02d:00Z", 10 + (id / 60) % 10, id % 60)
+            "timestamp": String(format: "2026-09-%02dT%02d:%02d:00Z", 1 + (id / 1440), (id / 60) % 24, id % 60)
         ]
     }
 

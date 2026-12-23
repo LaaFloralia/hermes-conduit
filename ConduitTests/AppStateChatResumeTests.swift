@@ -7572,17 +7572,6 @@ final class AppStateChatResumeTests: XCTestCase {
             baseUrl: "https://one.example",
             ticket: "ticket"
         )
-        #if LAA_BUILD
-        // Mark the widget catalog settled for this workspace so LAA's
-        // post-connect widget read does not add catalog reads to the owed
-        // bootstrap counts these tests assert.
-        if let dashboardID = harness.appState.activeDashboardID {
-            harness.appState.widgetSettledCatalogOwner = WidgetWorkspaceID(
-                dashboardID: dashboardID,
-                profile: harness.appState.activeProfile
-            )
-        }
-        #endif
 
         let connect = Task { @MainActor in
             await harness.appState.connect(with: connection)

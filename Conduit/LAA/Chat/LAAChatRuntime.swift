@@ -336,6 +336,7 @@ enum LAAChatModelCatalog {
             let defaultNonConfidential = cleanProvider == "opencode-go"
             let listed = provider.models
                 .filter { !visibility.hiddenModels.contains("\(provider.name)\u{1F}\($0.id)") }
+                .filter { !LAAModelFilter.isHiddenByPolicy(model: $0.id, provider: provider.name) }
                 .filter { !isDedicated(model: $0.id, provider: provider) || ($0.id == runningModel && running) }
                 .filter { allowed?.allows($0.id, provider: provider.name) != false || ($0.id == runningModel && running) }
                 .filter {

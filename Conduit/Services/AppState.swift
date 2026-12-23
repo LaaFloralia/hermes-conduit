@@ -22397,7 +22397,9 @@ final class AppState: ObservableObject {
             guard stillOwns() else { return }
         }
         #if LAA_BUILD
-        if laaOpeningEmployeeChat == nil { laaSchedulePostConnectReads(using: client) }
+        if laaOpeningEmployeeChat == nil && owedPostConnectBootstrap == nil {
+            laaSchedulePostConnectReads(using: client)
+        }
         #else
         await loadChatResumeBusyInputMode(using: client)
         guard stillOwns() else { return }

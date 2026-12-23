@@ -444,7 +444,7 @@ final class LAAHeldTranscriptWindowTests: XCTestCase {
                 "id": index,
                 "role": role,
                 "content": "Row \(index)",
-                "timestamp": String(format: "2026-09-01T%02d:%02d:00Z", 10 + (index / 60) % 10, index % 60)
+                "timestamp": String(format: "2026-09-%02dT%02d:%02d:00Z", 1 + (index / 1440), (index / 60) % 24, index % 60)
             ]
             if mixed { row["id"] = String(index) }
             if mixed && index % 4 == 3 { row["audience"] = "internal" }

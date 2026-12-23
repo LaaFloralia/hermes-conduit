@@ -151,8 +151,10 @@ final class LAACompactChatSnapshotTests: XCTestCase {
                        "The header controls must keep the bar's margin, as Back does")
         XCTAssertEqual(bar.directionalLayoutMargins.leading, bar.directionalLayoutMargins.trailing, accuracy: 0.5)
         // The centered overlay hangs below the toolbar; isolate its lower
-        // mascot and nameplate, not the Call and Background glass above.
-        let header = try XCTUnwrap(employeeHeaderSpan(image, rows: 110..<187), "The employee header must be visible")
+        // mascot and nameplate, not the Call and Background glass above. The
+        // header ends at the transcript's top inset, and the first owner
+        // bubble starts 18 pt below it, so stop above the transcript.
+        let header = try XCTUnwrap(employeeHeaderSpan(image, rows: 110..<160), "The employee header must be visible")
         // The transparent mascot artwork does not fill its layout frame.
         XCTAssertEqual((header.lowerBound + header.upperBound) / 2, canvas.width / 2, accuracy: 8,
                        "The employee header \(header) must sit on the screen's center")

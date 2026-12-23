@@ -3587,10 +3587,16 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
                         status: "working"
                     )]
                 },
-                steer: { _, _, _ in steerCount += 1 }
+                steer: { _, _, _ in steerCount += 1 },
+                setBusyInputMode: { _, _ in }
             )
         )
         installDisconnectedClient(into: harness)
+        #if LAA_BUILD
+        // LAA defaults busy chats to interrupt; select Steer explicitly.
+        let changedMode = await harness.appState.setBusyInputMode(.steer)
+        XCTAssertTrue(changedMode)
+        #endif
         harness.appState.sessions = [active]
         harness.appState.activeSessionId = active.id
         // The lifecycle boundary marks the local turn state stale.
@@ -3633,11 +3639,17 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
                 },
                 steer: { _, _, _ in
                     if let appStateRef { duringSteer(appStateRef) }
-                }
+                },
+                setBusyInputMode: { _, _ in }
             )
         )
         appStateRef = harness.appState
         installDisconnectedClient(into: harness)
+        #if LAA_BUILD
+        // LAA defaults busy chats to interrupt; select Steer explicitly.
+        let changedMode = await harness.appState.setBusyInputMode(.steer)
+        XCTAssertTrue(changedMode)
+        #endif
         harness.appState.sessions = [active]
         harness.appState.activeSessionId = active.id
         harness.appState.messages = seeded
@@ -4058,6 +4070,11 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
             )
         )
         installDisconnectedClient(into: harness)
+        #if LAA_BUILD
+        // LAA's composerSendIsChecking never reports "Sending" on a dropped
+        // transport; these probe seams need no live socket.
+        harness.appState.isConnected = true
+        #endif
         harness.appState.sessions = [session("stored-a")]
         harness.appState.activeSessionId = "stored-a"
         harness.appState.handleScenePhase(.background)
@@ -4607,10 +4624,16 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
                         status: "working"
                     )]
                 },
-                steer: { _, sessionID, _ in steerTargets.append(sessionID) }
+                steer: { _, sessionID, _ in steerTargets.append(sessionID) },
+                setBusyInputMode: { _, _ in }
             )
         )
         installDisconnectedClient(into: harness)
+        #if LAA_BUILD
+        // LAA defaults busy chats to interrupt; select Steer explicitly.
+        let changedMode = await harness.appState.setBusyInputMode(.steer)
+        XCTAssertTrue(changedMode)
+        #endif
         harness.appState.sessions = [sessionA, sessionB]
         harness.appState.activeSessionId = sessionA.id
         harness.appState.handleScenePhase(.background)
@@ -4678,12 +4701,18 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
                     )]
                 },
                 steer: { _, _, text in steeredTexts.append(text) },
+                setBusyInputMode: { _, _ in },
                 botRoster: { _ in
                     BotRosterSnapshot(bots: [researcher], supportsBotProtocol: true)
                 }
             )
         )
         installDisconnectedClient(into: harness)
+        #if LAA_BUILD
+        // LAA defaults busy chats to interrupt; select Steer explicitly.
+        let changedMode = await harness.appState.setBusyInputMode(.steer)
+        XCTAssertTrue(changedMode)
+        #endif
         harness.appState.isConnected = true
         await harness.appState.refreshBotRoster()
         harness.appState.isConnected = false
@@ -4738,12 +4767,18 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
                     )]
                 },
                 steer: { _, _, text in steeredTexts.append(text) },
+                setBusyInputMode: { _, _ in },
                 botRoster: { _ in
                     BotRosterSnapshot(bots: [researcher], supportsBotProtocol: true)
                 }
             )
         )
         installDisconnectedClient(into: harness)
+        #if LAA_BUILD
+        // LAA defaults busy chats to interrupt; select Steer explicitly.
+        let changedMode = await harness.appState.setBusyInputMode(.steer)
+        XCTAssertTrue(changedMode)
+        #endif
         harness.appState.isConnected = true
         await harness.appState.refreshBotRoster()
         harness.appState.isConnected = false
@@ -6107,10 +6142,16 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
                 },
                 steer: { _, _, _ in
                     steerCount += 1
-                }
+                },
+                setBusyInputMode: { _, _ in }
             )
         )
         let box = await installConnectedClient(into: harness)
+        #if LAA_BUILD
+        // LAA defaults busy chats to interrupt; select Steer explicitly.
+        let changedMode = await harness.appState.setBusyInputMode(.steer)
+        XCTAssertTrue(changedMode)
+        #endif
         harness.appState.sessions = [active]
         harness.appState.activeSessionId = active.id
         let opened = await harness.appState.openSession(active.id)
@@ -7839,10 +7880,16 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
                 },
                 steer: { _, _, _ in
                     steerCount += 1
-                }
+                },
+                setBusyInputMode: { _, _ in }
             )
         )
         installDisconnectedClient(into: harness)
+        #if LAA_BUILD
+        // LAA defaults busy chats to interrupt; select Steer explicitly.
+        let changedMode = await harness.appState.setBusyInputMode(.steer)
+        XCTAssertTrue(changedMode)
+        #endif
         harness.appState.sessions = [active]
         harness.appState.activeSessionId = active.id
         // The lifecycle boundary marks the local idle state stale.
@@ -8025,10 +8072,16 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
                 },
                 steer: { _, _, _ in
                     steerCount += 1
-                }
+                },
+                setBusyInputMode: { _, _ in }
             )
         )
         let box = await installConnectedClient(into: harness)
+        #if LAA_BUILD
+        // LAA defaults busy chats to interrupt; select Steer explicitly.
+        let changedMode = await harness.appState.setBusyInputMode(.steer)
+        XCTAssertTrue(changedMode)
+        #endif
         harness.appState.sessions = [active]
         harness.appState.activeSessionId = active.id
         // Establish durable provenance through the real hydration path.
@@ -9010,10 +9063,16 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
                         // A's steer RPC is parked; B's whole recovery races it.
                         await steerGate.suspend()
                     }
-                }
+                },
+                setBusyInputMode: { _, _ in }
             )
         )
         let box = await installConnectedClient(into: harness)
+        #if LAA_BUILD
+        // LAA defaults busy chats to interrupt; select Steer explicitly.
+        let changedMode = await harness.appState.setBusyInputMode(.steer)
+        XCTAssertTrue(changedMode)
+        #endif
         harness.appState.sessions = [conversationA, conversationB]
         harness.appState.activeSessionId = conversationA.id
         // A is running; the user steers into it.
@@ -9129,10 +9188,16 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
                     if steerCount == 1 {
                         await steerGate.suspend()
                     }
-                }
+                },
+                setBusyInputMode: { _, _ in }
             )
         )
         let box = await installConnectedClient(into: harness)
+        #if LAA_BUILD
+        // LAA defaults busy chats to interrupt; select Steer explicitly.
+        let changedMode = await harness.appState.setBusyInputMode(.steer)
+        XCTAssertTrue(changedMode)
+        #endif
         harness.appState.sessions = [active]
         harness.appState.activeSessionId = active.id
         harness.appState.handleStreamEvent(.sessionBusy(sessionId: active.id, busy: true))

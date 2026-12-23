@@ -33,9 +33,10 @@ enum LAAWorkModelSelection {
                 || LAAModelFilter.nonCommercialModelKeys.contains(LAAModelFilter.normalizeKey(model))
         }
         var onHold: Bool {
-            if profiles.contains(where: { $0.onHold == true }) { return true }
-            if profiles.allSatisfy({ $0.onHold == false }) { return false }
-            return LAAOnHoldPolicy.isHeldModel(provider: provider, model: model)
+            let explicitFlag: Bool? = profiles.contains(where: { $0.onHold == true })
+                ? true
+                : (!profiles.isEmpty && profiles.allSatisfy({ $0.onHold == false }) ? false : nil)
+            return LAAOnHoldPolicy.isHeldModel(explicitFlag: explicitFlag, provider: provider, model: model)
         }
     }
 
