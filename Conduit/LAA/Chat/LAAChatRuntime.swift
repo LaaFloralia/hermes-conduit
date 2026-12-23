@@ -334,21 +334,21 @@ enum LAAChatModelCatalog {
             let running = runningProvider.map(provider.matches) == true
             let cleanProvider = provider.name.lowercased().replacingOccurrences(of: "custom:", with: "")
             let defaultNonConfidential = cleanProvider == "opencode-go"
-            let listed = provider.models
-                .filter { !visibility.hiddenModels.contains("\(provider.name)\u{1F}\($0.id)") }
-                .filter { !LAAModelFilter.isHiddenByPolicy(model: $0.id, provider: provider.name) }
-                .filter { !isDedicated(model: $0.id, provider: provider) || ($0.id == runningModel && running) }
-                .filter { allowed?.allows($0.id, provider: provider.name) != false || ($0.id == runningModel && running) }
-                .filter {
-                    let meta = allowed?.meta(for: $0.id, provider: provider.name)
-                    let isUncensored = meta?.uncensored ?? isUncensoredModelID($0.id)
-                    if isUncensored && !uncensoredProfile {
-                        return $0.id == runningModel && running
-                    }
-                    return offered($0.id, provider: provider.name, uncensoredProfile: uncensoredProfile, explicitUncensored: meta?.uncensored)
-                        || ($0.id == runningModel && running)
+            let filteredModels: [ModelInfo] = provider.models.filter { model in
+                guard !visibility.hiddenModels.contains("\(provider.name)\u{1F}\(model.id)") else { return false }
+                guard !LAAModelFilter.isHiddenByPolicy(model: model.id, provider: provider.name) else { return false }
+                let isRunningModel = model.id == runningModel && running
+                guard !isDedicated(model: model.id, provider: provider) || isRunningModel else { return false }
+                guard allowed?.allows(model.id, provider: provider.name) != false || isRunningModel else { return false }
+                let meta = allowed?.meta(for: model.id, provider: provider.name)
+                let isUncensored = meta?.uncensored ?? isUncensoredModelID(model.id)
+                if isUncensored && !uncensoredProfile {
+                    return isRunningModel
                 }
-                .map { model in
+                return offered(model.id, provider: provider.name, uncensoredProfile: uncensoredProfile, explicitUncensored: meta?.uncensored)
+                    || isRunningModel
+            }
+            let listed: [Choice] = filteredModels.map { model in
                     let meta = allowed?.meta(for: model.id, provider: provider.name)
                     let isColabID = model.id.lowercased().hasPrefix("laa-colab-open-llm")
                         || model.id.lowercased().hasPrefix("colab-")
