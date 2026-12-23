@@ -233,6 +233,14 @@ test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', a
   const geminiStateDir = join(dir, 'gemini-state');
   const queueDir = join(geminiStateDir, 'queue');
 
+  // This contract exercises Ultra2. The real CLI reads Usage preferences from HOME;
+  // a live Ultra1 preference must not redirect the test or reject its owner fallback.
+  const previousHome = process.env.HOME;
+  process.env.HOME = dir;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+  });
   const bridge = await startBridge({ geminiWeb: { geminiStateDir, queueDir } });
   t.after(() => bridge.close());
   const token = await bridge.token(AUTH_SCOPES);
@@ -287,6 +295,15 @@ test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', a
   assert.equal(fbCli.body.data.fallback.surface, 'task');
   assert.equal(fbCli.body.data.fallback.model, 'neon');
   assert.equal(fbCli.body.data.fallback.thinking, null);
+
+  // Verify what the CLI actually queued, not only what the HTTP response advertised.
+  const queued = await bridge.request('/v1/gemini-web/status', { token });
+  assert.equal(queued.status, 200);
+  for (const { jobId } of [dlg.body.data.delegation, advCli.body.data.delegation, fbCli.body.data.fallback]) {
+    const job = queued.body.data.recentJobs.find(item => item.jobId === jobId);
+    assert.ok(job, jobId);
+    assert.deepEqual([job.accountId, job.surface, job.model], ['ultra2', 'task', 'neon']);
+  }
 });
 
 test('Session adviser and owner instant fallback (Ultra2 Task Neon by default, Carbon or Chat only when named) honor static partition and guards', async (t) => {
