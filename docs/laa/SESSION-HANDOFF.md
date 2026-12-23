@@ -2,6 +2,14 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
+## 2026-12-23｜Six reference motions (tab icons, call, Work BGM, Today Day, staff refresh, Parcel opening): on master, awaiting release (hortensia-motion-refs-20261222-04a82ee8)
+
+- Change: moving tab glyphs (`LAAMotionTabIcon`, `LAAMotionGlassTabs`); a sketch around the employee while a call connects (`LAACallSketch`); the sleeve ribbon player (`LAABGMSleeveRibbon`); Today › Day's selected-day tile and joining sheets (`LAATodayLiquidJoin`, `LAATodayLiquidFocusHeader`); Monet (Chat) and Veritas (Sessions) dropping from the Dynamic Island on pull to refresh (`LAAStaffRefresh`; iOS 17 keeps the system spinner); a Parcel opening in Settings › Appearance › Opening (`LAAParcelLaunch`, `LAALaunchStyle`). Staff Rise stays the default opening. Reduce Motion stills all of them and skips Parcel.
+- Kit: `LAAGlassTab.selectedAccent` and the no-cross-fade rule for tab glyphs exist only in the vendored `Vendor/LAAKit`. Carry them into `/Users/laa/dev/laa-brand-system` before the next kit update, or that update removes them.
+- Evidence (Grok VM, $0 additional): offload `b8806f7902e5` on `2fc1cae16`, iPhone 16 Pro Max, iOS 27.2: iPhone 99/99, `LAAMacCatalystTests` 74/74. There is no receipt: the collector stopped on the 165 MB recording (64 MB limit), so counts and checksums were read from the downloaded files. "Before" captures: offload `3f69b6939fa9`. Frames and stills: `/Users/laa/work/hortensia-six-motion-20261222/captures`.
+- Not rerun in the app: the commit after that run makes the opening names verbatim labels (same text, for the l10n check). The settings file type-checks against the kit; the next build confirms it.
+- Release: include in the next combined build. Not in `2612221354`. The local fallback was not started on 2026-12-23: 81 GiB free, 88 needed.
+
 ## 2026-12-23｜Settings › Session Matrix matches the current automatic router: on master, awaiting release (req_075481b717a8)
 
 - Change: `LAASessionMSAMatrix` / `LAASessionMatrixView` list the parent, sub, adviser and preset for three conditions: Google available (Neon), Google exhausted (Opus 5.6 + DS1214) and shared (design, review, routine). Reference only; no routing change. Delivered builds up to `2612221354` still show the 2026-12-21 table.
