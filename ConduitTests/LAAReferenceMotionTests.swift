@@ -155,12 +155,20 @@ final class LAAReferenceMotionTests: XCTestCase {
         XCTAssertEqual(Join.height(0), Join.travel)
         XCTAssertEqual(Join.height(1), 0)
         let state = LAATodayLiquidJoinState()
+        // A day with nothing to come has no ground to close and no length to spare.
+        state.taken(left: 0)
+        state.scrolled(to: 0)
+        state.scrolled(to: 60)
+        XCTAssertEqual(state.progress, 0)
+        XCTAssertEqual(state.room, 0)
+        state.opened(true)
         // Finding the first hour is not a finger: the sheets stay apart.
         state.scrolled(to: 0)
         state.scrolled(to: 900)
         XCTAssertEqual(state.progress, 0)
+        XCTAssertEqual(state.room, 0)
         state.scrolled(to: -20)
-        state.taken()
+        state.taken(left: 900)
         XCTAssertEqual(state.progress, 0)
         state.scrolled(to: -20 + Join.travel / 2)
         XCTAssertEqual(state.progress, 0.5, accuracy: 0.001)
@@ -168,6 +176,31 @@ final class LAAReferenceMotionTests: XCTestCase {
         XCTAssertEqual(state.progress, 1)
         state.scrolled(to: -200)
         XCTAssertEqual(state.progress, 0)
+        // The last event ends while the sheets are joined: nothing keeps pace with ground that is gone.
+        state.scrolled(to: 4_000)
+        state.opened(false)
+        XCTAssertEqual(state.progress, 0)
+        XCTAssertEqual(state.room, 0)
+    }
+
+    func testTodaySheetsCanMeetFromAnyHour() {
+        typealias Join = LAATodayLiquidJoin
+        let hours: CGFloat = 1_560, joinedView: CGFloat = 480
+        for left in [0, 40, Join.travel, 700] as [CGFloat] {
+            let state = LAATodayLiquidJoinState()
+            state.opened(true)
+            // Apart, the view of the hours is one travel shorter.
+            let start = hours - (joinedView - Join.travel) - left
+            state.scrolled(to: start)
+            state.taken(left: left)
+            for step in 0...8 {
+                let progress = CGFloat(step) / 8
+                let end = hours + state.room - (joinedView - Join.height(progress))
+                XCTAssertGreaterThanOrEqual(end + 0.001, start + Join.travel * progress, "\(left) left, at \(progress)")
+            }
+            state.scrolled(to: start + Join.travel)
+            XCTAssertEqual(state.progress, 1, accuracy: 0.001)
+        }
     }
 
     func testSleevesTakeTheShortWayRound() {

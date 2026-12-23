@@ -104,13 +104,17 @@ struct LAAReferenceMotionFixture: View {
         @State private var index = 0
         private let items = LAABGMCatalog.stations.map(LAABGMDeckItem.init(station:))
         var body: some View {
-            VStack {
-                LAABGMNowPlayingCard(player: .shared, items: items, activeIndex: index, elapsedSeconds: 0,
-                                     onPrevious: { step(-1) }, onTogglePlayPause: {}, onNext: { step(1) },
-                                     onSelectIndex: { index = $0 })
-                Text(verbatim: "\(index)").laaTextStyle(.note).accessibilityIdentifier("laa.reference.track")
+            // In a page that scrolls, as in Settings: the sleeves must not take a vertical drag.
+            ScrollView {
+                VStack {
+                    LAABGMNowPlayingCard(player: .shared, items: items, activeIndex: index, elapsedSeconds: 0,
+                                         onPrevious: { step(-1) }, onTogglePlayPause: {}, onNext: { step(1) },
+                                         onSelectIndex: { index = $0 })
+                    Text(verbatim: "\(index)").laaTextStyle(.note).accessibilityIdentifier("laa.reference.track")
+                }
+                .containerRelativeFrame(.vertical)
+                Rows()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.horizontal, LAASpacing.horizontal)
             .background(LAAColor.background.ignoresSafeArea())
         }

@@ -264,19 +264,37 @@ struct LAACallSketchScene<Figure: View>: View {
     @Environment(\.laaPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var began = Date()
 
     static var figureScale: CGFloat { 0.60 }
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
+    static func shouldAnimate(
+        connecting: Bool,
+        reduceMotion: Bool,
+        scenePhase: ScenePhase,
+        visibleActive: Bool
+    ) -> Bool {
+        connecting && !reduceMotion && scenePhase == .active && visibleActive
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !connecting || reduceMotion)) { context in
+        let animating = Self.shouldAnimate(
+            connecting: connecting,
+            reduceMotion: reduceMotion,
+            scenePhase: scenePhase,
+            visibleActive: appActivity.isVisibleActive
+        )
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animating)) { context in
             let time = max(0, context.date.timeIntervalSince(began))
             let lean = connecting && !reduceMotion ? LAACallSketchModel.lean(at: time) : .zero
             figure
                 .scaleEffect(connecting ? Self.figureScale : 1)
                 .rotationEffect(.degrees(3.2 * lean.width))
                 .offset(x: 5 * lean.width, y: 4 * lean.height)
+                .transaction(value: connecting) { if reduceMotion { $0.animation = nil } }
                 .frame(maxWidth: .infinity)
                 .background {
                     if connecting {

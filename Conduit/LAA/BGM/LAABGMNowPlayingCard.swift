@@ -82,6 +82,7 @@ struct LAABGMNowPlayingCard: View {
     /// The sleeve line's place, in sleeves and without end; `drag` is the finger's share of it.
     @State private var position: CGFloat?
     @State private var drag: CGFloat = 0
+    @GestureState private var swipeDragging = false
 
     private static let deviceWidth: CGFloat = 196
     private static let coverInset: CGFloat = 10
@@ -169,6 +170,7 @@ struct LAABGMNowPlayingCard: View {
         .laaSwipeNavigationExcluded()
         .gesture(
             DragGesture(minimumDistance: 20)
+                .updating($swipeDragging) { _, dragging, _ in dragging = true }
                 .onChanged { value in
                     guard abs(value.translation.width) > abs(value.translation.height) else { return }
                     drag = -value.translation.width / LAABGMSleevePlace.pitch
@@ -190,6 +192,14 @@ struct LAABGMNowPlayingCard: View {
             withAnimation(reduceMotion ? nil : Self.step) { position = from + CGFloat(steps) }
         }
         .onChange(of: items.count) { _, _ in position = nil }
+        .onChange(of: swipeDragging) { _, dragging in
+            guard !dragging, drag != 0 else { return }
+            Task { @MainActor in
+                if !swipeDragging, drag != 0 {
+                    withAnimation(reduceMotion ? nil : Self.step) { drag = 0 }
+                }
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.bgm.deck")
     }

@@ -86,6 +86,13 @@ final class LAAReferenceMotionUITests: XCTestCase {
         pause(1)
         XCTAssertNotEqual(track.label, "0")
         still(app, "player-1-swiped")
+        // The page still scrolls from the player, and that changes no track.
+        let swiped = track.label, before = track.frame.minY
+        window.press(forDuration: 0.03, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)),
+                     withVelocity: 500, thenHoldForDuration: 0.2)
+        pause(0.8)
+        XCTAssertLessThan(track.frame.minY, before - 80)
+        XCTAssertEqual(track.label, swiped)
     }
 
     func testTodayJoinAndTabIcons() {

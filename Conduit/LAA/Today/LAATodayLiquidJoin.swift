@@ -15,7 +15,11 @@ import SwiftUI
 @Observable
 final class LAATodayLiquidJoinState {
     /// `0` = apart, `1` = one page. Follows the finger; read only by the views that move.
-    var progress: CGFloat = 0
+    private(set) var progress: CGFloat = 0
+    /// There is a next event, so there is ground between the sheets to close.
+    private(set) var open = false
+    /// Length added under the last hour, so that the sheets can meet from wherever the hours stood.
+    private(set) var room: CGFloat = 0
     @ObservationIgnored let anchor = LAATodayLiquidJoinAnchor()
     @ObservationIgnored private var handled = false
 
@@ -23,14 +27,28 @@ final class LAATodayLiquidJoinState {
         handled = false
         anchor.offset = nil
         progress = 0
+        room = 0
+    }
+
+    /// The next event came or went. The hours start again from where they are.
+    func opened(_ now: Bool) {
+        guard now != open else { return }
+        open = now
+        reset()
     }
 
     /// A finger (or a pointer) has the hours. Until then the timeline is only finding its first hour,
-    /// and wherever that is, is where the sheets are apart.
-    func taken() { handled = true }
+    /// and wherever that is, is where the sheets are apart. `left` is what could still be scrolled:
+    /// closing the ground takes one travel for the finger and one for the taller view of the hours.
+    func taken(left: CGFloat) {
+        guard open, !handled else { return }
+        handled = true
+        let travel = LAATodayLiquidJoin.travel
+        room = travel + min(travel, max(0, travel - left))
+    }
 
     func scrolled(to offset: CGFloat) {
-        guard handled, let baseline = anchor.offset else {
+        guard open, handled, let baseline = anchor.offset else {
             anchor.offset = offset
             return
         }
@@ -175,12 +193,11 @@ struct LAATodayLiquidJoinSnap: ScrollTargetBehavior {
 /// travel at twice the finger's speed.
 struct LAATodayLiquidJoinPace: ViewModifier {
     let state: LAATodayLiquidJoinState
-    let active: Bool
 
     func body(content: Content) -> some View {
         content
-            .offset(y: active ? LAATodayLiquidJoin.travel * state.progress : 0)
-            .padding(.bottom, active ? LAATodayLiquidJoin.travel : 0)
+            .offset(y: LAATodayLiquidJoin.travel * state.progress)
+            .padding(.bottom, state.room)
     }
 }
 
@@ -204,6 +221,11 @@ struct LAATodayLiquidJoinBand: View {
             onSelectFocus: onSelect
         )
         .animation(LAAGlassMotion.spring(.week, reduceMotion: reduceMotion), value: candidate == nil)
+        // The minute that ends the last event closes the ground here, so the hours hear it from here:
+        // they glide with the band instead of keeping pace with ground that is gone.
+        .onChange(of: candidate == nil, initial: true) { _, none in
+            LAAGlassMotion.perform(.week, reduceMotion: reduceMotion) { join.opened(!none) }
+        }
     }
 }
 

@@ -31,7 +31,8 @@ struct LAATodayCalendarHeaderCard: View {
     @State private var weekSwipeOffset: CGFloat = 0
     @State private var weekSwipeDirection = 0
     @ScaledMetric(relativeTo: .footnote) private var capHeight: CGFloat = 24
-    /// Set once the tile has moved; until then it simply stands on the selected day.
+    /// Set once the tile has moved; until then, and after the strip was away, it simply stands on the
+    /// selected day.
     @State private var tileLeading: CGFloat?
     @State private var tileTrailing: CGFloat?
     @GestureState private var weekDragging = false
@@ -271,22 +272,24 @@ struct LAATodayCalendarHeaderCard: View {
                 leaf.fill(LAAColor.surface)
                 leaf.stroke(LAAColor.separator, lineWidth: LAAStroke.rule)
             }
+            .transaction(tileStill)
         }
         .overlay {
             // The cap passes over the weekdays and turns only what it covers.
             ZStack {
-                cap.fill(LAAColor.filledButton)
+                cap.fill(LAAColor.filledButton).transaction(tileStill)
                 weekdayLabels(days)
                     .id(weekID)
                     .transition(weekStripTransition)
                     .offset(x: reduceMotion ? 0 : weekSwipeOffset)
-                    .mask { cap }
+                    .mask { cap.transaction(tileStill) }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
         .padding(.vertical, LAAStroke.rule)
         .onChange(of: column) { from, to in moveTile(from: from, to: to) }
+        .onDisappear { (tileLeading, tileTrailing) = (nil, nil) }
         .clipped()
         // The week spring (LAAInteractionMotion.week). Under Reduce Motion nothing here travels: the
         // highlight has no matched geometry, a new week only fades and the swipe offset stays 0, so
@@ -351,6 +354,11 @@ struct LAATodayCalendarHeaderCard: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// Under Reduce Motion the tile changes place at once; only what is written on it cross-fades.
+    private func tileStill(_ transaction: inout Transaction) {
+        if reduceMotion { transaction.animation = nil }
     }
 
     /// The side facing the new day leaves first; the other follows on the softer spring.
@@ -1423,7 +1431,6 @@ struct LAATodayDayTimelineView: View {
 
         let referenceNow = LAATodayClock.now()
         let dayTimedEvents = plan.timed.map(\.event)
-        let hasFocus = Self.focusHeaderState(events: dayTimedEvents, at: referenceNow) != nil
 
         VStack(alignment: .leading, spacing: 0) {
             focusHeaderSection(dayTimedEvents: dayTimedEvents, onSelect: onSelect)
@@ -1441,10 +1448,10 @@ struct LAATodayDayTimelineView: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     timelineGrid(plan: plan, metrics: metrics, canvasWidth: canvasW)
-                        .modifier(LAATodayLiquidJoinPace(state: join, active: hasFocus))
+                        .modifier(LAATodayLiquidJoinPace(state: join))
                 }
                 .laaVerticalScrollOffsetChange(taken: join.taken) { join.scrolled(to: $0) }
-                .scrollTargetBehavior(LAATodayLiquidJoinSnap(anchor: join.anchor, active: hasFocus))
+                .scrollTargetBehavior(LAATodayLiquidJoinSnap(anchor: join.anchor, active: join.open))
                 .scrollIndicators(desktop ? .automatic : .hidden)
                 .accessibilityIdentifier("laa.today.timeline.scroll")
                 .onAppear {

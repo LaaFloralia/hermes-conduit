@@ -236,6 +236,14 @@ final class LAAStaffRefreshModel {
         if !now, refreshing, phase == .pulling { letGo() }
     }
 
+    /// The list went away: a pull that never became a refresh must not stay hanging.
+    func disappeared() {
+        guard !refreshing else { return }
+        touching = false
+        pull = 0
+        if phase != .idle { enter(.idle) }
+    }
+
     /// `next` is how far the list is below its resting place.
     func pulled(_ next: CGFloat) {
         pull = max(0, next)
@@ -301,6 +309,14 @@ private struct LAAStaffRefreshScene: View {
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @State private var portrait: Image?
 
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
+
+    /// Under Reduce Motion the working figure is a still picture; only pulling and leaving need the clock.
+    private var holdsStill: Bool {
+        guard reduceMotion, case .working = model.phase else { return false }
+        return true
+    }
+
     var body: some View {
         let shown = model.phase != .idle
         GeometryReader { proxy in
@@ -308,7 +324,7 @@ private struct LAAStaffRefreshScene: View {
                 let safeTop = LAAStaffRefreshProbe.windowSafeTop
                 let hasIsland = LAAStaffRefreshFrame.hasIsland(safeTop: safeTop)
                 let edge = LAAStaffRefreshFrame.islandEdge(safeTop: safeTop)
-                TimelineView(.animation) { context in
+                TimelineView(.animation(paused: holdsStill)) { context in
                     LAAStaffRefreshFrame(pose: pose(at: context.date), portrait: portrait, spark: palette.accent, hasIsland: hasIsland,
                                          opening: hasIsland ? edge - LAAStaffRefreshFrame.islandSize.height / 2 : edge)
                 }
@@ -334,7 +350,7 @@ private struct LAAStaffRefreshScene: View {
     }
 
     private func pose(at date: Date) -> LAAStaffRefreshPose {
-        let pose = model.pose(at: date, still: systemReduceMotion || forceReduceMotion)
+        let pose = model.pose(at: date, still: reduceMotion)
         #if DEBUG
         if portrait != nil, pose.opacity > 0.9 { LAAStaffRefreshModel.lowest = max(LAAStaffRefreshModel.lowest, pose.bottom) }
         #endif
@@ -422,6 +438,7 @@ private struct LAAStaffRefreshModifier: ViewModifier {
                 .onScrollPhaseChange { _, phase in model.touched(phase == .tracking || phase == .interacting) }
                 .background { LAAStaffRefreshProbe(model: model) }
                 .overlay { LAAStaffRefreshScene(model: model, staff: staff) }
+                .onDisappear { model.disappeared() }
         } else {
             // Nothing reports the pull here, so the system's own spinner stays.
             content.refreshable { await action() }
