@@ -232,7 +232,7 @@ const IOS_TESTFLIGHT_NON_DELIVERY_RE = new RegExp([
   '\\blaa-xcc\\s+(?:workflow\\s+(?:apply|show)(?:\\s+[\\w.-]+){0,2}\\s+)?--kind(?:=|\\s+)testflight\\b',
   '(?:次回(?:の)?|次の|今後(?:の)?)(?:実リリース時?|リリース時?|ビルド時?)?\\s*(?:laa-xcc(?:\\s+[\\w.-]+){0,3}\\s+--kind(?:=|\\s+)testflight|(?:TestFlight|テストフライト)(?:配信|リリース|ビルド)?(?:の)?(?:前|時|向け|で|に))',
   '\\b(?:before|prior\\s+to)\\s+(?:the\\s+)?next\\s+(?:`?laa-xcc(?:\\s+[\\w.-]+){0,3}\\s+--kind(?:=|\\s+)testflight`?|TestFlight(?:\\s+(?:release|build|delivery|upload))?)\\b',
-  `(?:(?<![\\w/.-])(?:iOS|iPhone)(?:版|実機(?:依頼|確認)?)?(?:[ \\t]*[・/／＋+][ \\t]*|[ \\t]+))?(?<![\\w/.-])(?:TestFlight|テストフライト)(?:(?:向け|用)?(?:の)?(?:重複)?(?:バイナリ|ビルド|配信|アップロード))?(?:${IOS_EXCLUSION_SEP}${IOS_EXCLUSION_ITEM}){0,4}(?:[ \\t]*[（(](?:${IOS_EXCLUSION_ITEM_GUARD}[^）)\\n。！？]){1,32}[）)])?(?:は|も|を|への?|には)?[ \\t]*(?:上げず|上げない|アップロードせず|アップロードしない|配信せず|配信しない|不要|対象外|除く)`,
+  `(?:(?<![\\w/.-])(?:iOS|iPhone)(?:版|実機(?:依頼|確認)?)?(?:[ \\t]*[・/／＋+][ \\t]*|[ \\t]+))?(?<![\\w/.-])(?:TestFlight|テストフライト)(?:(?:向け|用)?(?:の)?(?:重複)?(?:バイナリ|ビルド|配信|アップロード)|(?:へ|に)(?:の)?(?:配信|アップロード|リリース|提出|上げ))?(?:${IOS_EXCLUSION_SEP}${IOS_EXCLUSION_ITEM}){0,4}(?:[ \\t]*[（(](?:${IOS_EXCLUSION_ITEM_GUARD}[^）)\\n。！？]){1,32}[）)])?(?:は|も|を|への?|には)?[ \\t]*(?:上げず|上げない|アップロードせず|アップロードしない|配信せず|配信しない|不要|対象外|除く|行わない|行わず|しない|実施しない|実施せず|禁止|なし|無し)`,
   '\\b(?:do\\s+not|don\'t|never|without|no)\\s+(?:(?:upload|deliver|ship|release|push)(?:ing)?\\s+)?(?:(?:new|duplicate|extra)\\s+)?(?:(?:binar(?:y|ies)|builds?|releases?)\\s+to\\s+)?(?:TestFlight|iOS)(?:\\s+(?:binar(?:y|ies)|builds?|releases?|deliver(?:y|ies)|uploads?))?\\b',
   `(?:(?<![\\w/.-])TestFlight|テストフライト|(?<![\\w/.-])iOS|\\biPhone\\b)\\s*(?:の)?${IOS_CONTRACT_NOUN_JP}`,
   `(?:(?<![\\w/.-])TestFlight|(?<![\\w/.-])iOS|\\biPhone\\b)\\s+${IOS_CONTRACT_NOUN_EN}\\b`,
@@ -240,6 +240,30 @@ const IOS_TESTFLIGHT_NON_DELIVERY_RE = new RegExp([
   '(?<![\\w/.-])(?:iOS|iPhone|TestFlight|テストフライト)(?:版|アプリ|実機)?(?:配信|ビルド|リリース)?(?:と|を)?(?:誤認|誤判定|誤検知|誤検出)(?:しない|せず)',
   `(?:${IOS_PRE_GATE_BUILD_CHECK})`,
 ].join('|'), 'giu');
+
+// Delivery-judgment / release-logic code-fix nouns (`TestFlight配信判定を修正`,
+// `TestFlight配信の成否判定`, `iOS配信ロジック`, `TestFlight release logic`) describe the
+// logic/script under repair, not an upload request. Guarded by FOLLOWING_BUILD_DELIVERY
+// (matching TESTFLIGHT_RECORD_CHECK) so mixed phrases like `TestFlight配信判定を修正し、
+// ビルドして配信して` stay enforced, while explicit positive real-delivery imperatives
+// (`実配信も行う`, `実際の配信を行う`) also keep multi-sentence mixed requests enforced.
+const IOS_DELIVERY_LOGIC_META_CORE = [
+  '(?:(?<![\\w/.-])(?:iPhone|iOS)(?:版|アプリ)?[ \\t]*(?:の)?)?(?<![\\w/.-])(?:TestFlight|テストフライト|iOS|iPhone)(?:版|アプリ)?(?:の)?(?:配信|リリース|アップロード|提出|ビルド)(?:の)?(?:成否)?(?:判定|ロジック|スクリプト|コード|関数|メソッド|分岐|処理|実装|ゲート)(?:の)?',
+  '(?<![\\w/.-])(?:TestFlight|iOS|iPhone)\\s+(?:delivery|release|publish|upload|build)\\s+(?:judgment|judgement|logic|script|code|gate|classifier|check(?:er)?)\\b',
+].join('|');
+const IOS_DELIVERY_LOGIC_META_RE = new RegExp(`(?:${IOS_DELIVERY_LOGIC_META_CORE})(?!${FOLLOWING_BUILD_DELIVERY})`, 'giu');
+// Positive real-delivery imperative (`実配信も行う`, `実際の配信を行う`) that keeps mixed
+// logic-fix + delivery requests enforced, while `実配信は行わない` / `旧ビルド再配信は行わない`
+// stay non-delivery.
+const IOS_REAL_DELIVERY_POSITIVE_RE = /(?<!Mac(?:版|アプリ)?(?:の|を|は|も)?)(?:実配信|実際(?:の|に)?配信|再配信)(?:も|を|は|で)?[ \t]*(?:行う|行い|行って|する|して|し[、。]|実施)(?![^。！？\n]{0,8}(?:行わない|行わず|しない|せず|禁止|不要|対象外|なし|無し|行うな|するな))/iu;
+
+function analyzeIosDeliveryText(combined) {
+  const raw = stripContinuousLoopSessionTitleMentions(stripIphoneCliMentions(combined));
+  const stripped = raw.replace(IOS_TESTFLIGHT_NON_DELIVERY_RE, ' ').replace(IOS_DELIVERY_LOGIC_META_RE, ' ');
+  const realDeliveryPositive = IOS_REAL_DELIVERY_POSITIVE_RE.test(stripped);
+  const mentioned = IOS_TESTFLIGHT_RE.test(stripped) || (realDeliveryPositive && IOS_TESTFLIGHT_RE.test(raw));
+  return { raw, stripped, mentioned, realDeliveryPositive };
+}
 
 // --- Evidence validation patterns ---
 
@@ -384,8 +408,8 @@ function combinedScopeText(texts) {
 function packageOwnsSurface(surface, combined) {
   if (!combined) return false;
   if (surface.surface === 'ios_testflight') {
-    const iosText = stripContinuousLoopSessionTitleMentions(stripIphoneCliMentions(combined)).replace(IOS_TESTFLIGHT_NON_DELIVERY_RE, ' ');
-    return IOS_TESTFLIGHT_RE.test(iosText) && PACKAGE_IOS_DELIVERY_RE.test(iosText);
+    const ios = analyzeIosDeliveryText(combined);
+    return ios.mentioned && (PACKAGE_IOS_DELIVERY_RE.test(ios.stripped) || ios.realDeliveryPositive);
   }
   if (surface.surface === 'mac_app') {
     return MAC_APP_RE.test(combined) && PACKAGE_MAC_DELIVERY_RE.test(combined);
@@ -498,9 +522,9 @@ export function extractRequestedSurfaces(originalTexts = []) {
     });
   }
 
-  const iosText = stripContinuousLoopSessionTitleMentions(stripIphoneCliMentions(combined)).replace(IOS_TESTFLIGHT_NON_DELIVERY_RE, ' ');
-  const iosLiveDeployRequired = !isDrivePrototypeStorage || LIVE_IOS_DEPLOY_RE.test(iosText);
-  if (iosLiveDeployRequired && IOS_TESTFLIGHT_RE.test(iosText) && !/iPhone(?:は)?(?:不要|対象外|除く)/u.test(iosText)) {
+  const ios = analyzeIosDeliveryText(combined);
+  const iosLiveDeployRequired = !isDrivePrototypeStorage || LIVE_IOS_DEPLOY_RE.test(ios.stripped) || ios.realDeliveryPositive;
+  if (iosLiveDeployRequired && ios.mentioned && !/iPhone(?:は)?(?:不要|対象外|除く)/u.test(ios.stripped)) {
     surfaces.push({
       surface: 'ios_testflight',
       label: 'iPhone TestFlight build delivery & readback',

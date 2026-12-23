@@ -2203,3 +2203,108 @@ test('Surface-Truth ignores quoted continuous-improvement iPhone session title i
     );
   }
 });
+
+test('Surface-Truth treats TestFlight delivery-judgment code fixes and fixture verification as non-delivery while enforcing real and mixed delivery (req_70356535fd19, req_4e7540b042d7)', () => {
+  const title = 'Alstroemeria｜TestFlight配信判定を実際のグループ紐付けと内部状態の読戻しに修正';
+  const details = 'apple/scripts/ios-testflight-asc.mjs の publish で全ビルド対象でも未紐付けなら対象ビルドのみ1回POSTし、既存リンクにはPOSTしない。409・422を成否の根拠とせず、実際の紐付けと IN_BETA_TESTING の両方を読み戻した場合のみ成功とする。READY単独・未紐付け・競合・タイムアウトを含むfixtureで検証する。実配信や旧ビルド再配信は行わない。';
+
+  // Exact production requirement (title+details, title only, details only) must not demand ios_testflight.
+  assert.deepEqual(extractRequestedSurfaces([title, details]), [], 'req_4e7540b042d7 title+details must not require ios_testflight');
+  assert.deepEqual(extractRequestedSurfaces([title]), []);
+  assert.deepEqual(extractRequestedSurfaces([details]), []);
+
+  const nonDeliveryCases = [
+    'TestFlight配信判定を修正する',
+    'TestFlight配信の成否判定を修正する',
+    'TestFlightの配信判定ロジックを修正する',
+    'iOS配信ロジックを修正する',
+    'TestFlight配信は行わない',
+    'TestFlightへ配信は行わない',
+    'TestFlight配信を行わない',
+    '実配信や旧ビルド再配信は行わない',
+    'TestFlight配信判定を修正する。実配信は行わない。',
+  ];
+  for (const text of nonDeliveryCases) {
+    assert.deepEqual(extractRequestedSurfaces([text]), [], `unexpected surface for non-delivery case: ${text}`);
+  }
+
+  const fixed = evaluateSurfaceTruth({
+    originalTexts: [title, details],
+    evidenceTexts: ['unit tests passed: 409/422 fixtures and IN_BETA_TESTING readback verified; no delivery executed'],
+  });
+  assert.equal(fixed.ok, true, `fixture/code-fix requirement must not fail Surface-Truth: ${JSON.stringify(fixed)}`);
+  assert.deepEqual(fixed.required, []);
+
+  // Negative controls: real TestFlight delivery requests still require ios_testflight.
+  for (const text of [
+    'TestFlight配信を行う',
+    'AlstroemeriaをTestFlightへ配信して',
+    'TestFlightへ配信する。旧ビルド再配信は行わない。',
+    'TestFlight配信の検証をして',
+    'iOSビルド修正して配信確認',
+  ]) {
+    assert.deepEqual(extractRequestedSurfaces([text]).map((s) => s.surface), ['ios_testflight'], text);
+  }
+
+  // Negative controls: mixed logic-fix + real delivery still require ios_testflight.
+  const mixedCases = [
+    ['TestFlight配信判定を修正して実配信も行う'],
+    ['TestFlight配信判定を修正し、そのままビルドして配信して'],
+    ['TestFlight配信判定を修正後に配信する'],
+    ['配信判定を修正し、TestFlightへ配信して'],
+    [title, details, 'TestFlight配信判定を修正して実配信も行う'],
+    ['TestFlight配信判定を修正する。実配信は行わない。HortensiaをTestFlightへ配信して'],
+    ['実配信は行わない。AlstroemeriaをTestFlightへ配信して'],
+  ];
+  for (const originalTexts of mixedCases) {
+    assert.deepEqual(
+      extractRequestedSurfaces(originalTexts).map((s) => s.surface),
+      ['ios_testflight'],
+      `mixed code-fix + delivery must require ios_testflight: ${originalTexts.join('\n')}`,
+    );
+    const verdict = evaluateSurfaceTruth({ originalTexts, evidenceTexts: ['unit tests passed'] });
+    assert.equal(verdict.ok, false);
+    assert.equal(verdict.failures[0]?.code, 'surface_truth_ios_unverified');
+  }
+
+  // Logic-fix + unrelated Mac delivery must require only mac_app (not ios_testflight).
+  assert.deepEqual(
+    extractRequestedSurfaces(['TestFlight配信判定を修正する。実配信は行わない。', 'Mac版を配信して']).map((s) => s.surface),
+    ['mac_app'],
+  );
+});
+
+test('Surface-Truth keeps J31 read-only TestFlight build-number verification non-delivery and preserves mixed delivery enforcement (req_d154a43c9c76, req_83635901fdde)', () => {
+  const readOnlyCases = [
+    ['J31｜TestFlightビルド番号の読取専用照合', 'TestFlight番号の照合。ビルド起動は禁止'],
+    ['TestFlight番号の照合。ビルド起動は禁止'],
+    ['最新TestFlight番号超過と作業起因のビルド・配信がないことを履歴で確認する'],
+    ['TestFlightの配信済みビルド番号をASCと照合する（読取専用）'],
+  ];
+  for (const originalTexts of readOnlyCases) {
+    assert.deepEqual(extractRequestedSurfaces(originalTexts), [], `read-only J31 check must not require ios_testflight: ${originalTexts.join('\n')}`);
+    assert.equal(evaluateSurfaceTruth({ originalTexts }).ok, true);
+  }
+
+  const readOnly = evaluateSurfaceTruth({
+    originalTexts: readOnlyCases[0],
+    evidenceTexts: ['ASC read-only lookup: latest build number compared; no build started'],
+  });
+  assert.equal(readOnly.ok, true);
+  assert.deepEqual(readOnly.required, []);
+
+  // Mixed edge cases: read-only check + separate positive delivery imperative must still require ios_testflight.
+  for (const originalTexts of [
+    ['TestFlight番号の照合。ビルド起動は禁止', '既存ビルドをTestFlightに配信する'],
+    ['TestFlight番号の照合。ビルド起動は禁止', '実配信も行う'],
+    ['TestFlight番号を照合後に配信して'],
+  ]) {
+    assert.deepEqual(extractRequestedSurfaces(originalTexts).map((s) => s.surface), ['ios_testflight'], originalTexts.join('\n'));
+  }
+
+  // Read-only check plus unrelated Mac delivery still requires only mac_app.
+  assert.deepEqual(
+    extractRequestedSurfaces(['TestFlight番号の照合。ビルド起動は禁止', 'Mac版を配信して']).map((s) => s.surface),
+    ['mac_app'],
+  );
+});
