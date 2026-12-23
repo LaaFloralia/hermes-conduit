@@ -15,6 +15,7 @@ import { daemonAdapter, daemonSessionID } from '../src/sessions/daemon.mjs';
 import { BridgeError } from '../src/errors.mjs';
 import { startBridge } from './helpers.mjs';
 import { createRefService } from '../src/refs/service.mjs';
+import { decisionsCommand } from '../src/cli-decisions.mjs';
 
 const cli = fileURLToPath(new URL('../bin/laa-bridge', import.meta.url));
 const request = (extra = {}) => ({ title: '公開日を決める', summary: '公開準備が完了しました。日付を選んでください。',
@@ -611,6 +612,61 @@ test('real concurrent CLI writers keep one record for one idempotency key', asyn
   });
   const ids = await Promise.all([run(), run(), run(), run()]);
   assert.equal(new Set(ids).size, 1); assert.equal(f.store.all().length, 1);
+});
+
+test('real concurrent CLI writers: 5 rounds of 4 writers keep one record per key and exit 0', async (t) => {
+  const f = fixture(t, { start: Date.now() - 60_000 });
+  const run = (args) => new Promise((resolve, reject) => {
+    const child = spawn(cli, ['decide', ...args], { env: { ...process.env, PASEO_AGENT_ID: '', LAA_BRIDGE_STATE_DIR: f.dir }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    child.stdout.on('data', (b) => { out += b; });
+    child.stderr.on('data', (b) => { err += b; });
+    child.on('error', reject);
+    child.on('close', (status) => resolve({ status, out, err }));
+  });
+  const roundIds = [];
+  for (let round = 1; round <= 5; round += 1) {
+    const args = ['add', '--title', `判断${round}`, '--summary', '説明', '--option', '案A', '--option', '案B',
+      '--request-id', `stress-${round}`, '--impact', '【必ず社長：本人認証】', '--json'];
+    const results = await Promise.all(Array.from({ length: 4 }, () => run(args)));
+    for (const result of results) {
+      assert.equal(result.status, 0, result.err);
+      assert.equal(JSON.parse(result.out).ok, true);
+    }
+    const ids = results.map((result) => JSON.parse(result.out).decision.id);
+    assert.equal(new Set(ids).size, 1, `round ${round} split one key across records`);
+    roundIds.push(ids[0]);
+  }
+  assert.equal(new Set(roundIds).size, 5);
+  assert.equal(f.store.all().length, 5);
+});
+
+test('decisionsCommand: non-BridgeError keeps generic stdout/stderr and logs only safe metadata', async () => {
+  const secret = 'TOP-SECRET-PATH-/Users/owner/private/body';
+  let out = '', err = '', calls = 0;
+  const io = {
+    write: (s) => {
+      if (calls++ === 0) {
+        const error = new Error(`failed at ${secret}`);
+        error.name = 'SyntheticError';
+        error.code = 'EIO';
+        error.errno = -5;
+        error.syscall = 'write';
+        throw error;
+      }
+      out += s;
+    },
+    writeErr: (s) => { err += s; },
+  };
+  const status = await decisionsCommand(['help'], { json: true }, io);
+  assert.equal(status, 1);
+  assert.deepEqual(JSON.parse(out), { ok: false, error: { code: 'internal_error', message: 'unexpected failure' } });
+  assert.ok(!out.includes(secret));
+  const lines = err.split('\n').filter(Boolean);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0], 'laa-bridge: internal_error detail: SyntheticError code=EIO errno=-5 syscall=write');
+  assert.equal(lines[1], 'laa-bridge: internal_error: unexpected failure');
+  assert.ok(!err.includes(secret));
 });
 
 // A conversation in the middle of a turn refuses a second foreground prompt.

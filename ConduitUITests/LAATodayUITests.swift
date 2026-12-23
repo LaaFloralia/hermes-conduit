@@ -82,7 +82,7 @@ final class LAATodayUITests: XCTestCase {
             app.openLAASettings()
             XCTAssertTrue(app.buttons["settings.chat"].waitForExistence(timeout: 10))
             XCTAssertFalse(app.buttons["settings.ai-usage"].exists)
-            XCTAssertTrue(app.staticTexts["Connect"].exists)
+            XCTAssertTrue(app.staticTexts["Connection"].exists)
             XCTAssertTrue(app.staticTexts["Profile"].exists)
             let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             shot.name = "settings-after-\(appearance)"
@@ -157,7 +157,7 @@ final class LAATodayUITests: XCTestCase {
 
         // Switch internal tabs to 支払い and ルーティン and back to 予定.
         paymentsTab.tap()
-        XCTAssertTrue(app.otherElements["laa.today.payments.root"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "laa.today.payments.root").firstMatch.waitForExistence(timeout: 5))
         routineTab.tap()
         XCTAssertTrue(app.otherElements["laa.today.routine.root"].waitForExistence(timeout: 5))
         scheduleTab.tap()

@@ -152,6 +152,10 @@ export async function decisionsCommand(argv, flags, io = {}) {
     return 0;
   } catch (e) {
     const body = e instanceof BridgeError ? { code: e.code, message: e.message, ...(e.status === 422 ? { status: 422 } : {}) } : { code: 'internal_error', message: 'unexpected failure' };
+    if (!(e instanceof BridgeError)) {
+      const meta = [e?.name || "Error", e?.code && `code=${e.code}`, e?.errno !== undefined && `errno=${e.errno}`, e?.syscall && `syscall=${e.syscall}`].filter(Boolean).join(" ");
+      writeErr(`laa-bridge: internal_error detail: ${meta}\n`);
+    }
     if (flags.json) write(`${JSON.stringify({ ok: false, error: body })}\n`);
     writeErr(`laa-bridge: ${body.code}: ${body.message}\n`);
     return exitCodeFor(e);

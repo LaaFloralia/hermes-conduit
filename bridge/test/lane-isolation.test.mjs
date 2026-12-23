@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { LANE_HEADER, productionStateDir } from '../src/lane/guard.mjs';
+import { assertTestStateDir, LANE_HEADER, lanePath, productionStateDir } from '../src/lane/guard.mjs';
 import { laneClient } from '../src/lane/client.mjs';
 import { createDecisionStore } from '../src/decisions/store.mjs';
 import { createStore } from '../src/store.mjs';
@@ -253,4 +253,41 @@ test('lane matches only its own stamp and every removed outbound route refuses',
   const refusal = await call('/v1/sessions', { method: 'POST', headers: { ...headers, 'idempotency-key': 'q' },
     body: JSON.stringify({ requestId: 'q', prompt: 'test', profile: 'lab-echo' }) });
   assert.equal((await refusal.json()).error.code, 'lane_adapter_missing');
+});
+
+
+test('assertTestStateDir tolerates a concurrent lock file create/unlink race without raw ENOENT', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-lane-race-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const lockFile = join(dir, 'decisions.json.lock');
+  const script = `const fs = require('node:fs'); const file = process.argv[1]; const end = Date.now() + 1500;
+    while (Date.now() < end) {
+      try { fs.writeFileSync(file, 'x'); } catch {}
+      try { fs.unlinkSync(file); } catch {}
+    }`;
+  const children = [0, 1].map(() => spawn(process.execPath, ['-e', script, lockFile], { stdio: 'ignore' }));
+  const errors = [];
+  const end = Date.now() + 1000;
+  while (Date.now() < end) {
+    try { assertTestStateDir(dir, { NODE_TEST_CONTEXT: '1' }, [lockFile]); }
+    catch (error) { errors.push(error); }
+  }
+  for (const child of children) child.kill('SIGKILL');
+  await Promise.all(children.map((child) => child.exitCode !== null || child.signalCode !== null
+    ? Promise.resolve() : new Promise((resolve) => child.once('close', resolve))));
+  const enoent = errors.filter((error) => ['ENOENT', 'ENOTDIR'].includes(error?.code));
+  assert.equal(enoent.length, 0, `raw ENOENT errors: ${enoent.slice(0, 3).map((e) => e.stack).join('\n')}`);
+  assert.equal(errors.length, 0, `unexpected errors: ${errors.slice(0, 3).map((e) => e.stack).join('\n')}`);
+});
+
+test('a broken symlink in the test state dir is still rejected', (t) => {
+  const { root } = layout(t);
+  const dir = state(root);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const broken = join(dir, 'decisions.json.lock');
+  symlinkSync(join(dir, 'missing-target'), broken);
+  assert.throws(() => assertTestStateDir(dir, { NODE_TEST_CONTEXT: '1' }, [broken]),
+    (error) => ['ENOENT', 'ENOTDIR'].includes(error.code));
+  assert.throws(() => lanePath(root, broken, 'LAA_BRIDGE_STATE_DIR'),
+    (error) => error.code === 'lane_config_unsafe');
 });
