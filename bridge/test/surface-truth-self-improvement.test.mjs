@@ -2174,3 +2174,32 @@ test('Surface-Truth does not self-deadlock on req_2b43ba076080 title/details (ne
     );
   }
 });
+
+test('Surface-Truth ignores quoted continuous-improvement iPhone session title in schedule/model/quota inquiries while keeping genuine iOS delivery enforced (fup_78100f722cbd)', () => {
+  const ownerItem1 = '継続改善｜iPhone版の調査と改善\n\nというかこのSession毎日見るけどなんなん\nOpasのMax使うほどではない気がするんやけど。Google AiUltraの減りが早いのもこれが影響してない？\nまずなんで毎日やってるんかと、\n重要じゃないなら普通にNeon H+DS1214くらいにしとこや';
+  const ownerItem2 = '[Replying to your earlier message]\n> 解。毎日出るのは定期実行で自動的に立ち上げているからです。\n\n減らして。\nあと、全体的に(今みたいにAIUltraがない時は)適切はMEにエスカレーションする仕組みにもしといてね';
+  const surfaces = extractRequestedSurfaces([
+    '継続改善の定期実行をNeon High＋DS1214へ軽量化',
+    ownerItem1,
+    ownerItem2,
+  ]);
+  assert.deepEqual(surfaces, [], `schedule/model inquiry must not require ios_testflight: ${JSON.stringify(surfaces)}`);
+
+  const ev = evaluateSurfaceTruth({
+    originalTexts: ['継続改善の定期実行をNeon High＋DS1214へ軽量化', ownerItem1, ownerItem2],
+    evidenceTexts: ['hq master a56b9186/90b99da0/abef63dd: preset-neon-ds1214 weekly schedule and claudeWork escalation verified'],
+  });
+  assert.equal(ev.ok, true, `expected ok=true for schedule/model inquiry: ${JSON.stringify(ev)}`);
+
+  // Real continuous-improvement iPhone session or mixed delivery request still requires ios_testflight.
+  for (const text of [
+    '継続改善｜iPhone版の調査と改善',
+    '継続改善｜iPhone版の調査と改善：iPhone版Chatの崩れを直して',
+    '継続改善｜iPhone版の調査と改善のSessionはNeon Highにして。あとHortensiaをTestFlightへ配信して',
+  ]) {
+    assert.ok(
+      extractRequestedSurfaces([text]).some((s) => s.surface === 'ios_testflight'),
+      `expected ios_testflight for genuine/mixed loop case: ${text}`,
+    );
+  }
+});
