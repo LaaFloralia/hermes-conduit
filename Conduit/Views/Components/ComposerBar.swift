@@ -12,17 +12,23 @@ import SwiftUI
 import UIKit
 import PhotosUI
 import UniformTypeIdentifiers
+#if LAA_BUILD
+import LAAKit
+#endif
 
 /// Shared composer layout and staged-file helpers, usable without constructing a composer.
 enum ComposerShared {
     #if LAA_BUILD
     static let controlSize: CGFloat = LAASpacing.minimumTouchTarget
-    /// The row under the field: Work's 36 pt glass (LAAGlassActionButton),
-    /// Send included (owner, 2026-11-12: + and Send were too large).
+    /// The row's slot, which is the touch target. The glass drawn inside it is
+    /// `controlVisual` (owner, 2026-11-12: + and Send were too large).
     static let rowControlSize: CGFloat = LAAButtonMetrics.chromeIcon.hit
+    /// The visible face of every composer control: 36 pt on iPhone, 28 pt on Mac.
+    static let controlVisual: CGFloat = LAAButtonMetrics.chromeIcon.visual
     #else
     static let controlSize: CGFloat = 32
     static let rowControlSize: CGFloat = controlSize
+    static let controlVisual: CGFloat = controlSize
     #endif
     /// Taps land a little outside each control, without overlapping its neighbours.
     static var controlHitShape: some Shape { Rectangle().inset(by: -4) }
@@ -35,6 +41,21 @@ enum ComposerShared {
         let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path + "/"
         guard url.resolvingSymlinksInPath().path.hasPrefix(temporary) else { return }
         try? FileManager.default.removeItem(at: url)
+    }
+}
+
+extension Image {
+    /// A composer control's glyph: the 20 pt regular chrome icon (16 pt on Mac)
+    /// in the LAA build, upstream's 15 pt semibold elsewhere.
+    @ViewBuilder func composerControlGlyph() -> some View {
+        #if LAA_BUILD
+        resizable()
+            .scaledToFit()
+            .fontWeight(.regular)
+            .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
+        #else
+        font(.system(size: 15, weight: .semibold))
+        #endif
     }
 }
 
@@ -732,7 +753,11 @@ struct ComposerBar: View, Equatable {
                             .font(.footnote).lineLimit(2)
                     }
                     Button(LAAChatLabels.text("Review message")) { reviewedSubmission = submission }
+                        #if LAA_BUILD
+                        .buttonStyle(.laaCompact)
+                        #else
                         .font(.footnote.weight(.semibold))
+                        #endif
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14).padding(.top, 10)
@@ -975,11 +1000,23 @@ struct ComposerBar: View, Equatable {
                     isShowingSlashSuggestions = false
                     isShowingFullEditor = true
                 } label: {
+                    #if LAA_BUILD
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
+                        .frame(width: LAAButtonMetrics.chromeIcon.hit, height: LAAButtonMetrics.chromeIcon.hit)
+                        .contentShape(Rectangle())
+                    #else
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
+                    #endif
                 }
                 .buttonStyle(.plain)
                 .disabled(!appState.composerTakesText)
@@ -1344,8 +1381,14 @@ struct ComposerBar: View, Equatable {
                 appState.showContextSheet = true
             } label: {
                 ContextRingView(percent: appState.runtime.contextPercent)
+                    #if LAA_BUILD
+                    .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
+                    .frame(width: ComposerShared.rowControlSize, height: ComposerShared.rowControlSize)
+                    .contentShape(Rectangle())
+                    #else
                     .frame(width: ComposerShared.rowControlSize, height: ComposerShared.rowControlSize)
                     .contentShape(ComposerShared.controlHitShape)
+                    #endif
             }
             .buttonStyle(.plain)
             .accessibilityShowsLargeContentViewer {
@@ -1361,11 +1404,30 @@ struct ComposerBar: View, Equatable {
                     Haptics.selection()
                     appState.showAgentsSheet = true
                 } label: {
+                    #if LAA_BUILD
+                    Label {
+                        Text("\(appState.activeAgents)")
+                            .monospacedDigit()
+                    } icon: {
+                        Image(systemName: "person.2")
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                    }
+                    .laaFont(13, weight: .semibold)
+                    .foregroundStyle(.conduitAccent)
+                    .frame(minHeight: 32)
+                    .frame(minWidth: ComposerShared.rowControlSize, minHeight: ComposerShared.rowControlSize)
+                    .contentShape(ComposerShared.controlHitShape)
+                    #else
                     Label("\(appState.activeAgents)", systemImage: "person.2")
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.conduitAccent)
                         .frame(minWidth: ComposerShared.rowControlSize, minHeight: ComposerShared.rowControlSize)
                         .contentShape(ComposerShared.controlHitShape)
+                    #endif
                 }
                 .buttonStyle(.plain)
                 .accessibilityShowsLargeContentViewer {
@@ -1438,9 +1500,15 @@ struct ComposerBar: View, Equatable {
                             appState.retryStalledSync()
                         } label: {
                             Text(LAAChatLabels.text("Resync"))
+                                #if !LAA_BUILD
                                 .font(.footnote.weight(.semibold))
+                                #endif
                         }
+                        #if LAA_BUILD
+                        .buttonStyle(.laaText)
+                        #else
                         .buttonStyle(.borderless)
+                        #endif
                         .tint(.conduitAccent)
                         .accessibilityIdentifier("composer.sync-retry")
                     }
@@ -1512,13 +1580,19 @@ struct ComposerBar: View, Equatable {
                     Haptics.selection()
                     appState.dismissChatTakeover()
                 } label: {
+                    #if LAA_BUILD
+                    Image(systemName: "xmark")
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
+                        .laaControlHitTarget()
+                    #else
                     Image(systemName: "xmark")
                         .font(.caption.weight(.semibold))
-                        #if LAA_BUILD
-                        .laaControlHitTarget()
-                        #else
                         .frame(width: 28, height: 28)
-                        #endif
+                    #endif
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -1644,7 +1718,11 @@ struct ComposerBar: View, Equatable {
                     guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
                     UIApplication.shared.open(url)
                 }
+                #if LAA_BUILD
+                .buttonStyle(.laaText)
+                #else
                 .font(.caption.weight(.semibold))
+                #endif
             }
         }
         .padding(.horizontal, 14)
@@ -1983,11 +2061,24 @@ struct ComposerBar: View, Equatable {
                         .truncationMode(.tail)
                     if appState.runtime.yolo {
                         Image(systemName: "shield.slash.fill")
+                            #if LAA_BUILD
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                            #else
                             .font(.caption2.weight(.bold))
+                            #endif
                             .foregroundStyle(Color.orange)
                     }
                 }
+                #if LAA_BUILD
+                .frame(minHeight: 32, alignment: .leading)
+                .frame(minHeight: ComposerShared.rowControlSize, alignment: .leading)
+                #else
                 .frame(minHeight: 44, alignment: .leading)
+                #endif
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -2003,8 +2094,13 @@ struct ComposerBar: View, Equatable {
                     .layoutPriority(1)
             }
         }
+        #if LAA_BUILD
+        .laaFont(13, weight: .semibold)
+        .frame(maxWidth: .infinity, minHeight: ComposerShared.rowControlSize, alignment: .leading)
+        #else
         .font(.footnote.weight(.semibold))
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        #endif
         // The rest of the chip's width still opens the sheet.
         .background {
             Color.clear
@@ -2053,12 +2149,26 @@ struct ComposerBar: View, Equatable {
             HStack(spacing: 3) {
                 Text(ReasoningEffortLevel.displayTitle(for: appState.runtime.reasoningEffort))
                     .lineLimit(1)
+                #if LAA_BUILD
+                Image(systemName: "chevron.up.chevron.down")
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                           height: LAAIconSize.inline * LAAType.platformScale)
+                #else
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8, weight: .bold))
+                #endif
             }
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
+            #if LAA_BUILD
+            .frame(minWidth: 44, minHeight: 32)
+            .frame(minHeight: ComposerShared.rowControlSize)
+            #else
             .frame(minWidth: 44, minHeight: 44)
+            #endif
             .contentShape(Rectangle())
         }
         .menuOrder(.fixed)
@@ -2318,11 +2428,22 @@ struct ComposerBar: View, Equatable {
             Button {
                 appState.dismissComposerNotice()
             } label: {
+                #if LAA_BUILD
+                Image(systemName: "xmark")
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                           height: LAAIconSize.inline * LAAType.platformScale)
+                    .laaControlHitTarget()
+                #else
                 Image(systemName: "xmark")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
+                #endif
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Dismiss notice"))
@@ -2347,17 +2468,17 @@ struct ComposerBar: View, Equatable {
                     ProgressView()
                         .controlSize(.small)
                 } else {
-                    Image(systemName: "phone.arrow.up.right")
+                    Image(systemName: "phone.arrow.up.right").composerControlGlyph()
                 }
             }
-            .font(.subheadline.weight(.semibold))
             .foregroundStyle(Color.conduitAccent)
-            .frame(width: ComposerShared.rowControlSize, height: ComposerShared.rowControlSize)
+            .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
             .contentShape(ComposerShared.controlHitShape)
         }
         .buttonStyle(.plain)
         .disabled(appState.isPreparingVoiceResume || appState.voiceWaitsForRunningTurn)
-        .conduitGlassControl(cornerRadius: ComposerShared.rowControlSize / 2, tint: .conduitAura.opacity(0.14), interactive: true)
+        .conduitGlassControl(cornerRadius: ComposerShared.controlVisual / 2, tint: .conduitAura.opacity(0.14), interactive: true)
+        .frame(width: ComposerShared.rowControlSize, height: ComposerShared.rowControlSize)
         .accessibilityShowsLargeContentViewer {
             Label(LAAChatLabels.text("Resume call"), systemImage: "phone.arrow.up.right")
         }
@@ -2374,18 +2495,19 @@ struct ComposerBar: View, Equatable {
             openVoiceFromComposer()
         } label: {
             Image(systemName: voiceAvailable ? "waveform" : "waveform.slash")
-                .font(.system(size: 15, weight: .semibold))
+                .composerControlGlyph()
                 .foregroundStyle(canOpenVoice ? Color.accentColor : Color.secondary)
-                .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
+                .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
                 .contentShape(ComposerShared.controlHitShape)
         }
         .buttonStyle(.plain)
         .disabled(!canOpenVoice)
         .conduitGlassControl(
-            cornerRadius: ComposerShared.controlSize / 2,
+            cornerRadius: ComposerShared.controlVisual / 2,
             tint: voiceAvailable ? .conduitAura.opacity(0.14) : .secondary.opacity(0.06),
             interactive: canOpenVoice
         )
+        .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
         .accessibilityShowsLargeContentViewer {
             Label("Start voice conversation", systemImage: "waveform")
         }
@@ -2421,22 +2543,23 @@ struct ComposerBar: View, Equatable {
             }
         } label: {
             Image(systemName: isCapturing ? "mic.fill" : "mic")
-                .font(.system(size: 15, weight: .semibold))
+                .composerControlGlyph()
                 .foregroundStyle(isCapturing ? Color.red : (canDictate ? Color.primary : Color.secondary))
                 // Pulses from the tap, so a start still waiting on
                 // permission or the microphone shows it's in flight.
                 .symbolEffect(.pulse, isActive: isActive && !reduceMotion)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
+                .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
                 .contentShape(ComposerShared.controlHitShape)
         }
         .buttonStyle(.plain)
         .disabled(!canDictate && !isActive)
         .conduitGlassControl(
-            cornerRadius: ComposerShared.controlSize / 2,
+            cornerRadius: ComposerShared.controlVisual / 2,
             tint: isCapturing ? .red.opacity(0.16) : .primary.opacity(0.025),
             interactive: canDictate || isActive
         )
+        .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
         .accessibilityShowsLargeContentViewer {
             Label {
                 dictateTitle(isCapturing: isCapturing)
@@ -3445,22 +3568,10 @@ struct ContextRingView: View {
 /// with Reduce Transparency, and keeps the material before iOS 26.
 private struct ComposerSuggestionSurface: ViewModifier {
     let cornerRadius: CGFloat
-    #if LAA_BUILD
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    #endif
 
     @ViewBuilder func body(content: Content) -> some View {
         #if LAA_BUILD
-        if #available(iOS 26.0, *), !reduceTransparency {
-            content.glassEffect(.regular, in: shape)
-        } else if reduceTransparency {
-            // Opaque paper, as LAAGlassControl falls back.
-            content
-                .background(LAAColor.surface, in: shape)
-                .overlay { shape.strokeBorder(LAAColor.separator, lineWidth: 1) }
-        } else {
-            material(content)
-        }
+        content.laaInteractiveGlass(in: shape, interactive: false)
         #else
         material(content)
         #endif
@@ -3524,6 +3635,9 @@ private struct SlashSuggestionsOverlay: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        #if LAA_BUILD
+                        .frame(minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+                        #endif
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

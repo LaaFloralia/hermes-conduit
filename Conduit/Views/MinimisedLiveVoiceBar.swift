@@ -9,6 +9,9 @@
 //
 
 import SwiftUI
+#if LAA_BUILD
+import LAAKit
+#endif
 
 struct MinimisedLiveVoiceBar: View {
     @EnvironmentObject var appState: AppState
@@ -203,9 +206,19 @@ private struct LiveVoiceBarRow: View {
                             .accessibilityHidden(true)
                     } else {
                         Image(systemName: symbol)
+                            #if LAA_BUILD
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .foregroundStyle(Color.conduitAura)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                            .frame(width: iconWidth)
+                            #else
                             .font(.body.weight(.semibold))
                             .foregroundStyle(Color.conduitAura)
                             .frame(width: iconWidth)
+                            #endif
                             .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: 1) {
@@ -243,21 +256,46 @@ private struct LiveVoiceBarRow: View {
             .accessibilityHint(isFailed ? Text("Shows why the call stopped") : Text("Opens the call"))
 
             Button(action: onToggleMute) {
+                #if LAA_BUILD
+                Image(systemName: isMuted ? "mic.slash.fill" : "mic.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
+                    .frame(minWidth: LAAButtonMetrics.chromeIcon.hit, minHeight: LAAButtonMetrics.chromeIcon.hit)
+                    .contentShape(Rectangle())
+                #else
                 Image(systemName: isMuted ? "mic.slash.fill" : "mic.fill")
                     .font(.body.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
+                #endif
             }
             .disabled(!canMute)
             .accessibilityLabel(isMuted ? Text("Unmute microphone") : Text("Mute microphone"))
 
             Button(action: onEnd) {
                 Image(systemName: "phone.down.fill")
+                    #if LAA_BUILD
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
+                    #else
                     .font(.body.weight(.semibold))
+                    #endif
                     .foregroundStyle(.white)
+                    #if LAA_BUILD
+                    .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
+                    #else
                     .frame(minWidth: 36, minHeight: 36)
+                    #endif
                     .background(Circle().fill(Color.red))
+                    #if LAA_BUILD
+                    .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
+                    #else
                     .frame(minWidth: 44, minHeight: 44)
+                    #endif
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(Text("End call"))

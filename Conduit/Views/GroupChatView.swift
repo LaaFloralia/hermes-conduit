@@ -1,4 +1,7 @@
 import SwiftUI
+#if LAA_BUILD
+import LAAKit
+#endif
 import UIKit
 
 /// One hosted Group Chat room. A room is NOT a session: this surface reads
@@ -138,7 +141,15 @@ struct GroupChatView: View {
     }
 
     /// Shown while browsing, as on the chat screen.
-    private var jumpToLatestButton: some View {
+    @ViewBuilder private var jumpToLatestButton: some View {
+        #if LAA_BUILD
+        // The chat's and Work's jump: a 36 pt face in a 44 pt target.
+        LAAWorkingJumpButton(action: {
+            followLatest()
+            latestJumps += 1
+        }, identifier: "room.jump")
+        .padding(.trailing, LAASpace.s16)
+        #else
         Button {
             followLatest()
             latestJumps += 1
@@ -150,6 +161,7 @@ struct GroupChatView: View {
         .conduitGlassControl(cornerRadius: 22, tint: Color.conduitAccent.opacity(0.14))
         .accessibilityLabel(LAAChatLabels.text("Scroll to latest message"))
         .padding(.trailing, 18)
+        #endif
     }
 
     private var surface: AppState.GroupRoomSurface? { appState.activeRoomSurface }
@@ -224,6 +236,11 @@ struct GroupChatView: View {
                                         Label(LAAChatLabels.text("Retry"), systemImage: "arrow.clockwise")
                                     }
                                     .font(.caption.weight(.semibold))
+                                    #if LAA_BUILD
+                                    .padding(.vertical, 8)
+                                    .contentShape(Rectangle())
+                                    .padding(.vertical, -8)
+                                    #endif
                                 }
                                 .buttonStyle(.plain)
                                 .foregroundStyle(Color.conduitAccent)
@@ -439,6 +456,13 @@ struct GroupChatView: View {
             // V2 pushes the room like a chat and keeps the system Back
             // button, so the edge swipe leaves it too (V2Shell closes the
             // room when its screen is popped).
+            #if LAA_BUILD
+            LAAChromeToolbarItem(placement: .topBarLeading) {
+                LAAChromeIconButton(icon: .close, label: LAAChatLabels.text("Leave this group chat")) {
+                    appState.closeGroupRoom()
+                }
+            }
+            #else
             ToolbarItem(placement: .topBarLeading) {
                 Button {
                     appState.closeGroupRoom()
@@ -448,9 +472,20 @@ struct GroupChatView: View {
                 }
                 .accessibilityLabel(Text(LAAChatLabels.text("Leave this group chat")))
             }
+            #endif
         }
         if !isV2 {
             // V2's conversation menu carries these with the gateway's state.
+            #if LAA_BUILD
+            LAAChromeToolbarItem(placement: .topBarTrailing) {
+                LAAChromeIconMenu(systemName: "ellipsis", label: LAAChatLabels.text("Group chat actions")) {
+                    GroupRoomActionItems(
+                        onDisband: { showingDisbandConfirmation = true },
+                        onChoosePicture: { choosingPicture = $0 }
+                    )
+                }
+            }
+            #else
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     GroupRoomActionItems(
@@ -463,6 +498,7 @@ struct GroupChatView: View {
                 }
                 .accessibilityLabel(Text(LAAChatLabels.text("Group chat actions")))
             }
+            #endif
         }
     }
 
@@ -763,7 +799,11 @@ struct GroupApprovalCard: View {
         } label: {
             Label(LAAChatLabels.text("Run"), systemImage: "play.fill")
         }
+        #if LAA_BUILD
+        .buttonStyle(.laaPrimary)
+        #else
         .buttonStyle(.borderedProminent)
+        #endif
         .disabled(!approval.allows("once") || submitting)
     }
 
@@ -771,7 +811,11 @@ struct GroupApprovalCard: View {
         Button(LAAChatLabels.text("Reject"), role: .destructive) {
             respond("deny")
         }
+        #if LAA_BUILD
+        .buttonStyle(.laaSecondary)
+        #else
         .buttonStyle(.bordered)
+        #endif
         .disabled(!approval.allows("deny") || submitting)
     }
 }
@@ -795,6 +839,11 @@ private struct GroupMeetingStaffDisclosure: View {
             } label: {
                 HStack(spacing: LAASpacing.x2) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
                         .accessibilityHidden(true)
                     Text(verbatim: LAACopy.groupStaffTurns)
                     Text(events.count.formatted())
@@ -1478,12 +1527,25 @@ struct GroupMessageCopyButton: View {
                 copied = false
             }
         } label: {
+            #if LAA_BUILD
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.regular)
+                .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                       height: LAAIconSize.inline * LAAType.platformScale)
+                // A full-size tap target in the footer's 32 pt.
+                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
+                .padding(-6)
+            #else
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .font(.footnote.weight(.semibold))
                 // A full-size tap target in the footer's 32 pt.
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
                 .padding(-6)
+            #endif
         }
         .buttonStyle(.plain)
         .foregroundStyle(copied ? Color.conduitAccent : Color.secondary)
@@ -1526,11 +1588,23 @@ struct GroupMessageQuoteButton: View {
             appState.replyInRoomComposer(text: text, authorName: authorName, authorHandle: authorHandle,
                                          isOwnMessage: isOwnMessage)
         } label: {
+            #if LAA_BUILD
+            Image(systemName: "quote.bubble")
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.regular)
+                .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                       height: LAAIconSize.inline * LAAType.platformScale)
+                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
+                .padding(-6)
+            #else
             Image(systemName: "quote.bubble")
                 .font(.footnote.weight(.semibold))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
                 .padding(-6)
+            #endif
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
@@ -1556,7 +1630,13 @@ struct GroupMemberMentionButton<Label: View>: View {
             Haptics.selection()
             appState.mentionInRoomComposer(handle: handle)
         } label: {
+            #if LAA_BUILD
             label
+                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
+            #else
+            label
+            #endif
         }
         .buttonStyle(.plain)
         .disabled(!appState.canQuoteIntoRoom())
@@ -1640,11 +1720,24 @@ private struct GroupReadAloudControl: View {
                     ProgressView()
                         .controlSize(.small)
                 } else {
+                    #if LAA_BUILD
                     Image(systemName: isPaused ? "play.fill" : isActive ? "stop.fill" : "speaker.wave.2")
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
+                    #else
+                    Image(systemName: isPaused ? "play.fill" : isActive ? "stop.fill" : "speaker.wave.2")
+                    #endif
                 }
             }
+            #if LAA_BUILD
+            .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+            #else
             .font(.footnote.weight(.semibold))
             .frame(width: 44, height: 44)
+            #endif
             .contentShape(Rectangle())
             .padding(-6)
         }
@@ -1671,16 +1764,7 @@ private struct MentionSuggestionSurface: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         #if LAA_BUILD
-        if #available(iOS 26.0, *), !reduceTransparency {
-            content.glassEffect(.regular, in: shape)
-        } else if reduceTransparency {
-            // Opaque paper, as LAAGlassControl falls back.
-            content
-                .background(LAAColor.surface, in: shape)
-                .overlay { shape.strokeBorder(LAAColor.separator, lineWidth: 1) }
-        } else {
-            material(content)
-        }
+        content.laaInteractiveGlass(in: shape, interactive: false)
         #else
         material(content)
         #endif
@@ -1729,6 +1813,9 @@ struct MentionSuggestionList: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        #if LAA_BUILD
+                        .frame(minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+                        #endif
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

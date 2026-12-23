@@ -352,6 +352,7 @@ struct LAATodayGoalsView: View {
     @Environment(\.laaPalette) private var environmentPalette
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var selectedPhoneGoal: LAATodayGoal?
@@ -695,7 +696,8 @@ struct LAATodayGoalsView: View {
             .refreshable { await store.load(bridge) }
             .onChange(of: selectedDesktopGoalID) { _, id in
                 guard desktop, let id else { return }
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                let still = reduceMotion || forceReduceMotion
+                withAnimation(LAAGlassMotion.spring(.snappy, reduceMotion: still)) {
                     scrollProxy.scrollTo(Self.rowScrollID(id))
                 }
             }
@@ -843,13 +845,11 @@ struct LAATodayGoalsView: View {
                 Button {
                     store.horizon = item
                     let anchor = bandAnchorID(item.timelineBand)
-                    if reduceMotion {
+                    let still = reduceMotion || forceReduceMotion
+                    if still {
                         scrollProxy.scrollTo(anchor, anchor: .top)
                     } else {
-                        withAnimation(.spring(
-                            response: LAAMotionToken.snappy.response,
-                            dampingFraction: LAAMotionToken.snappy.damping
-                        )) {
+                        withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: still)) {
                             scrollProxy.scrollTo(anchor, anchor: .top)
                         }
                     }
@@ -1194,13 +1194,11 @@ struct LAATodayGoalsView: View {
     private func doneSection(_ rows: [LAATodayGoalsTimelineLayout.GoalRow], topGap: Bool) -> some View {
         VStack(alignment: .leading, spacing: LAASpace.s8) {
             Button {
-                if reduceMotion {
+                let still = reduceMotion || forceReduceMotion
+                if still {
                     doneExpanded.toggle()
                 } else {
-                    withAnimation(.spring(
-                        response: LAAMotionToken.snappy.response,
-                        dampingFraction: LAAMotionToken.snappy.damping
-                    )) {
+                    withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: still)) {
                         doneExpanded.toggle()
                     }
                 }
@@ -1457,6 +1455,7 @@ private struct LAATodayGoalDetailView: View {
                                 Text(verbatim: LAACopy.Today.addMilestone)
                                     .laaTextStyle(.secondary)
                                     .foregroundStyle(LAAColor.link)
+                                    .laaControlHitTarget()
                             }
                             .buttonStyle(.plain)
                             .disabled(store.saving)
@@ -1482,6 +1481,7 @@ private struct LAATodayGoalDetailView: View {
                             Text(verbatim: LAACopy.Today.edit)
                                 .laaTextStyle(.body)
                                 .foregroundStyle(LAAColor.link)
+                                .laaControlHitTarget()
                         }
                         .buttonStyle(.plain)
                         .disabled(store.saving)
@@ -1494,6 +1494,7 @@ private struct LAATodayGoalDetailView: View {
                             Text(verbatim: LAACopy.Today.delete)
                                 .laaTextStyle(.body)
                                 .foregroundStyle(LAAColor.attention)
+                                .laaControlHitTarget()
                         }
                         .buttonStyle(.plain)
                         .disabled(store.saving)

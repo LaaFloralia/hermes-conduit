@@ -110,7 +110,7 @@ struct LAAOnHoldDisclosureRow: View {
                 if reduceMotion {
                     isExpanded.toggle()
                 } else {
-                    withAnimation(.smooth(duration: 0.25)) {
+                    withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion)) {
                         isExpanded.toggle()
                     }
                 }

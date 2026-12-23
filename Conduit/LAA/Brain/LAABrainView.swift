@@ -1059,14 +1059,23 @@ struct LAABrainView: View {
                     icon: { Image(systemName: local.isSelected ? "folder" : "desktopcomputer") }
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                 Spacer()
-                Button(local.isSelected ? LAACopy.Brain.changeFolder : LAACopy.Brain.chooseFolder) { chooseFolder = true }
-                    .laaTextStyle(.secondary).accessibilityIdentifier("laa.brain.chooseFolder")
+                Button { chooseFolder = true } label: {
+                    Text(verbatim: local.isSelected ? LAACopy.Brain.changeFolder : LAACopy.Brain.chooseFolder)
+                        .laaTextStyle(.secondary)
+                        .laaControlHitTarget()
+                }
+                .accessibilityIdentifier("laa.brain.chooseFolder")
             }
             if local.isSelected {
-                Button(LAACopy.Brain.useMac) {
+                Button {
                     do { try local.disconnect(); localError = nil; path = []; query = ""; selectedTag = nil }
                     catch { localError = LAABrainVaultError.unreadable.message }
-                }.laaTextStyle(.secondary).accessibilityIdentifier("laa.brain.useMac")
+                } label: {
+                    Text(verbatim: LAACopy.Brain.useMac)
+                        .laaTextStyle(.secondary)
+                        .laaControlHitTarget()
+                }
+                .accessibilityIdentifier("laa.brain.useMac")
             }
         }
     }

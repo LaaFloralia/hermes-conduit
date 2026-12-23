@@ -648,7 +648,8 @@ struct LAAWorkDesktopSessionsView: View {
             #else
             if let selected {
                 NavigationStack {
-                    LAAWorkSessionDetail(id: selected.id, projects: projects, workspaces: [], drafts: drafts, seed: selected)
+                    LAAWorkSessionDetail(id: selected.id, projects: projects, workspaces: [], drafts: drafts,
+                                         seed: selected, initialChildren: allKnownSessions.filter { $0.parentId == selected.id })
                         .id(selected.id)
                 }
             } else {
@@ -741,7 +742,7 @@ struct LAAWorkDesktopSessionsView: View {
             Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
             Button {
                 let willExpand = !showRecentArchived
-                withAnimation(.snappy) { showRecentArchived = willExpand }
+                withAnimation(LAAGlassMotion.event(.bar)) { showRecentArchived = willExpand }
                 if willExpand { Task { await loadRecentArchived() } }
             } label: {
                 HStack(spacing: LAASpace.s8) {
@@ -759,7 +760,12 @@ struct LAAWorkDesktopSessionsView: View {
                             .foregroundStyle(LAAColor.secondaryText)
                     }
                     Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.semibold)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
                         .foregroundStyle(LAAColor.secondaryText)
                         .rotationEffect(.degrees(showRecentArchived ? 0 : -90))
                         .accessibilityHidden(true)

@@ -402,7 +402,7 @@ struct LAAWorkProjectPage: View {
     @ViewBuilder private func groupView(_ group: LAAWorkRequirementBoard.Group, opensByDefault: Bool) -> some View {
         let open = groupOpen[group.status] ?? opensByDefault
         VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(.snappy) { groupOpen[group.status] = !open } } label: {
+            Button { withAnimation(LAAGlassMotion.event(.bar)) { groupOpen[group.status] = !open } } label: {
                 groupHeading(group, open: open)
             }
             .buttonStyle(.plain)
@@ -438,7 +438,12 @@ struct LAAWorkProjectPage: View {
                 .foregroundStyle(LAAColor.secondaryText)
             Spacer(minLength: 0)
             Image(systemName: "chevron.down")
-                .laaTextStyle(.secondary).fontWeight(.semibold)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.semibold)
+                .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                       height: LAAIconSize.inline * LAAType.platformScale)
                 .foregroundStyle(LAAColor.secondaryText)
                 .rotationEffect(.degrees(open ? 0 : -90))
                 .accessibilityHidden(true)
@@ -624,7 +629,15 @@ struct LAAWorkProjectPage: View {
                 Button(action: action.3) {
                     Group {
                         if let symbol = action.1 {
-                            Label { Text(verbatim: action.0) } icon: { Image(systemName: symbol) }
+                            Label { Text(verbatim: action.0) } icon: {
+                                Image(systemName: symbol)
+                                    .renderingMode(.template)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .fontWeight(.regular)
+                                    .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                           height: LAAIconSize.inline * LAAType.platformScale)
+                            }
                         } else {
                             Text(verbatim: action.0)
                         }
@@ -687,9 +700,14 @@ struct LAAWorkProjectNote: View {
                     Text(verbatim: LAACopy.WorkProject.note).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                     Spacer(minLength: 0)
                     if folds {
-                        Button { withAnimation(.snappy) { expanded.toggle() } } label: {
+                        Button { withAnimation(LAAGlassMotion.event(.bar)) { expanded.toggle() } } label: {
                             Image(systemName: "chevron.down")
-                                .laaTextStyle(.secondary).fontWeight(.semibold)
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .fontWeight(.semibold)
+                                .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                       height: LAAIconSize.inline * LAAType.platformScale)
                                 .foregroundStyle(LAAColor.secondaryText)
                                 .rotationEffect(.degrees(expanded ? 180 : 0))
                                 .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
@@ -769,7 +787,12 @@ struct LAAWorkRequirementRow: View {
                 HStack(alignment: .center, spacing: LAASpacing.x2) {
                     if requirement.isApprovalLocked {
                         Image(systemName: "lock.fill")
-                            .laaTextStyle(.note).fontWeight(.semibold)
+                            .renderingMode(.template)
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.semibold)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
                             .foregroundStyle(LAAColor.attention)
                             .accessibilityLabel(Text(verbatim: LAACopy.WorkProject.approvalLocked))
                             .accessibilityIdentifier("laa.work.project.requirement.lock.\(requirement.id)")

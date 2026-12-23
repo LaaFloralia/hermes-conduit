@@ -1,4 +1,7 @@
 import SwiftUI
+#if LAA_BUILD
+import LAAKit
+#endif
 
 /// Send's place while a dictation runs (#1309): a wide Stop, so the words
 /// land in the draft to be looked over before anything goes. Send comes
@@ -16,11 +19,15 @@ struct ComposerDictationStopButton: View {
         } label: {
             // Named by accessibilityTitle below.
             faceLabel(face)
+                #if LAA_BUILD
+                .laaFont(13, weight: .semibold)
+                #else
                 .font(.caption.weight(.semibold))
+                #endif
                 .animation(ConduitMotion.ease(reduceMotion: reduceMotion), value: face)
                 .foregroundStyle(waits ? Color.secondary : Color.white)
                 // One width for every face, so the row keeps its layout.
-                .frame(width: 112, height: ComposerShared.controlSize)
+                .frame(width: 112, height: ComposerShared.controlVisual)
                 .padding(.horizontal, 4)
                 .contentShape(ComposerShared.controlHitShape)
         }
@@ -28,11 +35,12 @@ struct ComposerDictationStopButton: View {
         // Its last words are on their way: stopping now would lose them.
         .disabled(waits)
         .conduitGlassControl(
-            cornerRadius: ComposerShared.controlSize / 2,
+            cornerRadius: ComposerShared.controlVisual / 2,
             tint: waits ? Color.primary.opacity(0.025) : Color.red,
             prominent: !waits,
             interactive: !waits
         )
+        .frame(height: ComposerShared.controlSize)
         .accessibilityShowsLargeContentViewer {
             Label {
                 accessibilityTitle(face)
@@ -53,7 +61,16 @@ struct ComposerDictationStopButton: View {
                 ProgressView()
                     .controlSize(.small)
             } else {
+                #if LAA_BUILD
                 Image(systemName: symbol(face))
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                           height: LAAIconSize.inline * LAAType.platformScale)
+                #else
+                Image(systemName: symbol(face))
+                #endif
             }
             title(face)
                 // Longer translations shrink rather than wrap or widen

@@ -132,7 +132,12 @@ struct LAAToolProposalBoardView: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(LAAColor.link)
                     Image(systemName: "chevron.down")
-                        .laaTextStyle(.secondary)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
                         .foregroundStyle(LAAColor.secondaryText)
                 }
                 .frame(minHeight: LAASpacing.minimumTouchTarget)
@@ -224,7 +229,7 @@ struct LAAToolProposalBoardView: View {
                         }
                         .onChange(of: selectedDesktopID) { _, id in
                             guard let id else { return }
-                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { proxy.scrollTo(id) }
+                            withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion)) { proxy.scrollTo(id) }
                         }
                     }
                 }
@@ -386,7 +391,7 @@ struct LAAToolProposalBoardView: View {
             userCleared: userClearedSelection
         )
         guard next != selectedDesktopID else { return }
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+        withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion)) {
             selectedDesktopID = next
         }
     }

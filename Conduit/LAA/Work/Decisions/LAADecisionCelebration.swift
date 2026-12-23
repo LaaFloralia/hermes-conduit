@@ -25,7 +25,7 @@ struct LAADecisionCelebration: View {
             .accessibilityIdentifier("work.decision.sent")
             .sensoryFeedback(.success, trigger: shown) { _, new in new && onFinished != nil }
             .task {
-                withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.3)) { shown = true }
+                withAnimation(LAAGlassMotion.crossFade(.bar, reduceMotion: reduceMotion)) { shown = true }
                 guard let onFinished else { return }
                 do { try await Task.sleep(for: .milliseconds(reduceMotion ? 700 : 1100)) } catch { return }
                 onFinished()
@@ -47,7 +47,7 @@ struct LAADecisionPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(LAAGlassMotion.crossFade(.tactilePress, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 #endif

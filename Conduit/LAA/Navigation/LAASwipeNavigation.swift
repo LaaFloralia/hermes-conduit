@@ -350,7 +350,7 @@ struct LAASubTabEdgeSwipeOverlay<Item: Equatable>: UIViewRepresentable {
             if UIAccessibility.isReduceMotionEnabled {
                 selection.wrappedValue = next
             } else {
-                withAnimation(.easeInOut(duration: 0.22)) {
+                withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: UIAccessibility.isReduceMotionEnabled)) {
                     selection.wrappedValue = next
                 }
             }

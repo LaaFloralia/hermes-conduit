@@ -133,10 +133,20 @@ struct ReadAloudControls: View {
                 Haptics.light()
                 controller.togglePause()
             } label: {
+                #if LAA_BUILD
+                Image(systemName: controller.isPaused ? "play.fill" : "pause.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
+                    .frame(minWidth: LAAButtonMetrics.chromeIcon.hit, minHeight: LAAButtonMetrics.chromeIcon.hit)
+                    .contentShape(Rectangle())
+                #else
                 Image(systemName: controller.isPaused ? "play.fill" : "pause.fill")
                     .font(symbolFont)
                     .frame(minWidth: buttonSide, minHeight: buttonSide)
                     .contentShape(Rectangle())
+                #endif
             }
             .disabled(!isPlaying)
             .accessibilityLabel(controller.isPaused
@@ -147,10 +157,20 @@ struct ReadAloudControls: View {
                 Haptics.medium()
                 controller.stop()
             } label: {
+                #if LAA_BUILD
+                Image(systemName: "stop.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
+                    .frame(minWidth: LAAButtonMetrics.chromeIcon.hit, minHeight: LAAButtonMetrics.chromeIcon.hit)
+                    .contentShape(Rectangle())
+                #else
                 Image(systemName: "stop.fill")
                     .font(symbolFont)
                     .frame(minWidth: buttonSide, minHeight: buttonSide)
                     .contentShape(Rectangle())
+                #endif
             }
             .disabled(!isActive)
             .accessibilityLabel(Text(AppLocalization.string("Stop reading response")))

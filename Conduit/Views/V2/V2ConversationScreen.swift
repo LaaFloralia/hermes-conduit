@@ -531,6 +531,12 @@ struct ChatSidePanel: View {
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
+                #if LAA_BUILD
+                LAAChromeIconButton(icon: .close, label: AppLocalization.string("Hide artifacts")) {
+                    Haptics.light()
+                    onClose()
+                }
+                #else
                 Button {
                     Haptics.light()
                     onClose()
@@ -543,6 +549,7 @@ struct ChatSidePanel: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(AppLocalization.string("Hide artifacts"))
+                #endif
             }
             .padding(.leading, 16)
             .padding(.trailing, 8)

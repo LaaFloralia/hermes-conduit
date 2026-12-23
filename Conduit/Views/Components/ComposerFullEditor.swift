@@ -9,6 +9,9 @@
 //
 
 import SwiftUI
+#if LAA_BUILD
+import LAAKit
+#endif
 
 struct ComposerFullEditor<Attachments: View, DictateButton: View, ActionButton: View>: View {
     @Binding var text: String
@@ -47,11 +50,22 @@ struct ComposerFullEditor<Attachments: View, DictateButton: View, ActionButton: 
                     Haptics.selection()
                     onCollapse()
                 } label: {
+                    #if LAA_BUILD
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .foregroundStyle(LAAColor.text)
+                        .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
+                        .frame(width: LAAButtonMetrics.chromeIcon.hit, height: LAAButtonMetrics.chromeIcon.hit)
+                        .contentShape(Rectangle())
+                    #else
                     Image(systemName: "arrow.down.right.and.arrow.up.left")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.primary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
+                    #endif
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("Collapse editor"))

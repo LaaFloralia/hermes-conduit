@@ -107,6 +107,12 @@ extension LAAGlassMotion {
         return .spring(response: spec.response, dampingFraction: spec.damping)
     }
 
+    /// The preset for an event handler in a view that reads no Reduce Motion environment of its
+    /// own; `nil` (the change is immediate) while the system setting is on.
+    @MainActor static func event(_ preset: Preset) -> Animation? {
+        spring(preset, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+    }
+
     /// The preset's spring, or under Reduce Motion the shared 150 ms cross-fade
     /// (`LAAInteractionMotion.reducedCrossFadeDuration`). Only for changes that stay in place
     /// under Reduce Motion: a glyph or colour swap, an `.opacity` insertion that takes no room.

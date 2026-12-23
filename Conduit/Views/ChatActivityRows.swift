@@ -1,4 +1,7 @@
 import SwiftUI
+#if LAA_BUILD
+import LAAKit
+#endif
 
 /// How one step of a turn looks in the chat (V2): an icon on a faint disc of
 /// its color, from the same tool categories as the Live Activity
@@ -905,6 +908,9 @@ private struct ChatStepGroupHeader: View {
             }
             .padding(.horizontal, ChatStepStyle.rowHorizontalPadding)
             .padding(.vertical, ChatStepStyle.rowVerticalPadding)
+            #if LAA_BUILD
+            .frame(minHeight: LAASpacing.minimumTouchTarget)
+            #endif
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -921,11 +927,24 @@ private struct ChatStepGroupHeader: View {
     private var lookingBackLine: some View { ChatStepLookingBack() }
 
     private var chevron: some View {
-        Image(systemName: "chevron.down")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.conduitTertiary)
-            .rotationEffect(.degrees(expanded ? 180 : 0))
-            .accessibilityHidden(true)
+        Group {
+            #if LAA_BUILD
+            Image(systemName: "chevron.down")
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.regular)
+            #else
+            Image(systemName: "chevron.down")
+                .font(.caption.weight(.semibold))
+            #endif
+        }
+        .foregroundStyle(.conduitTertiary)
+        #if LAA_BUILD
+        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+               height: LAAIconSize.inline * LAAType.platformScale)
+        #endif
+        .rotationEffect(.degrees(expanded ? 180 : 0))
+        .accessibilityHidden(true)
     }
 
     /// Folded with a summary: every step's icon and the count on top, the

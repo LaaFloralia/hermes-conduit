@@ -1442,6 +1442,12 @@ private struct ChatJumpControls: View {
     let jumpToLatest: @MainActor () -> Void
     let followingChanged: @MainActor () -> Void
 
+    #if LAA_BUILD
+    private static let jumpCornerRadius = ComposerShared.controlVisual / 2
+    #else
+    private static let jumpCornerRadius: CGFloat = 22
+    #endif
+
     private var jumpIcon: String {
         switch pendingKind {
         case .question: return "questionmark.bubble"
@@ -1491,23 +1497,51 @@ private struct ChatJumpControls: View {
                 } label: {
                     if hasPendingClarify {
                         HStack(spacing: 7) {
+                            #if LAA_BUILD
                             Image(systemName: jumpIcon)
+                                .resizable()
+                                .scaledToFit()
+                                .fontWeight(.regular)
+                                .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                       height: LAAIconSize.inline * LAAType.platformScale)
+                            #else
+                            Image(systemName: jumpIcon)
+                            #endif
                             Text(jumpTitle)
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        #if LAA_BUILD
+                        .laaFont(13, weight: .semibold)
+                        #else
                         .font(.caption.weight(.semibold))
+                        #endif
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
+                        #if LAA_BUILD
+                        .frame(minHeight: ComposerShared.controlVisual)
+                        .contentShape(ComposerShared.controlHitShape)
+                        #else
                         .frame(minHeight: 44)
+                        #endif
                     } else {
+                        #if LAA_BUILD
+                        Image(systemName: "arrow.down")
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                            .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
+                        #else
                         Image(systemName: "arrow.down")
                             .font(.system(size: 15, weight: .bold))
                             .frame(width: 44, height: 44)
+                        #endif
                     }
                 }
                 .conduitGlassControl(
-                    cornerRadius: 22,
+                    cornerRadius: Self.jumpCornerRadius,
                     tint: (hasPendingClarify ? Color.orange : Color.conduitAccent).opacity(0.14)
                 )
                 .accessibilityLabel(
@@ -2015,13 +2049,30 @@ struct TeammateMessageNote: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                     if !inbound.body.isEmpty {
+                        #if LAA_BUILD
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .foregroundStyle(.tertiary)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                            .accessibilityHidden(true)
+                        #else
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
+                        #endif
                     }
                 }
+                #if LAA_BUILD
+                .padding(.vertical, 12)
+                .contentShape(Rectangle().inset(by: -2))
+                .padding(.vertical, -12)
+                #else
                 .contentShape(Rectangle())
+                #endif
             }
             .buttonStyle(.plain)
             .disabled(inbound.body.isEmpty)
@@ -2099,19 +2150,46 @@ struct TeammateReplyNote<Reply: View>: View {
                 withAnimation(ConduitMotion.ease(reduceMotion: reduceMotion)) { tapped = opens }
             } label: {
                 HStack(spacing: 6) {
+                    #if LAA_BUILD
+                    Image(systemName: "arrowshape.turn.up.right")
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
+                        .accessibilityHidden(true)
+                    #else
                     Image(systemName: "arrowshape.turn.up.right")
                         .font(.caption2)
                         .accessibilityHidden(true)
+                    #endif
                     Text(AppLocalization.string("Replied to \(name)"))
                         .font(.footnote)
                         .multilineTextAlignment(.center)
+                    #if LAA_BUILD
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .foregroundStyle(.tertiary)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
+                        .accessibilityHidden(true)
+                    #else
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
+                    #endif
                 }
                 .foregroundStyle(.secondary)
+                #if LAA_BUILD
+                .padding(.vertical, 12)
+                .contentShape(Rectangle().inset(by: -2))
+                .padding(.vertical, -12)
+                #else
                 .contentShape(Rectangle())
+                #endif
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
@@ -2165,10 +2243,20 @@ struct ChatMessageQuoteButton: View {
         Button {
             rowActions.required.replyInComposer(to: message)
         } label: {
+            #if LAA_BUILD
+            Image(systemName: "quote.bubble")
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.regular)
+                .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
+                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
+            #else
             Image(systemName: "quote.bubble")
                 .font(.subheadline.weight(.semibold))
                 .frame(width: 34, height: 34)
                 .contentShape(Rectangle())
+            #endif
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
@@ -3618,11 +3706,23 @@ struct SystemBubble: View {
                         } label: {
                             HStack(spacing: LAASpace.s4) {
                                 Text(verbatim: isExpandedReport ? "Collapse" : "Details")
+                                    #if LAA_BUILD
+                                    .laaFont(16, weight: .medium)
+                                    #else
                                     .laaTextStyle(.note)
                                     .fontWeight(.medium)
+                                    #endif
                                     .foregroundStyle(LAAColor.secondaryText)
                                 Image(systemName: isExpandedReport ? "chevron.up" : "chevron.down")
+                                    #if LAA_BUILD
+                                    .resizable()
+                                    .scaledToFit()
+                                    .fontWeight(.regular)
+                                    .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                           height: LAAIconSize.inline * LAAType.platformScale)
+                                    #else
                                     .font(.system(size: LAAType.sectionSize, weight: .regular))
+                                    #endif
                                     .foregroundStyle(LAAColor.secondaryText)
                                     .accessibilityHidden(true)
                             }
@@ -3720,13 +3820,27 @@ private struct ReviewSummaryCard: View {
                     Spacer(minLength: 8)
                     MessageTimestampLabel(timestamp: timestamp, tone: .supporting)
                     if !details.isEmpty {
+                        #if LAA_BUILD
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                            .frame(width: 28, height: 28)
+                        #else
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
                             .font(.caption.weight(.semibold))
                             .conduitFixedGlyph()
                             .foregroundStyle(.secondary)
                             .frame(width: 28, height: 28)
+                        #endif
                     }
                 }
+                #if LAA_BUILD
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                #endif
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -3750,12 +3864,30 @@ private struct ReviewSummaryCard: View {
                 Button {
                     appState.requestOpenSession(fullSessionId)
                 } label: {
+                    #if LAA_BUILD
+                    Label {
+                        Text("Open full review")
+                    } icon: {
+                        Image(systemName: "arrow.up.forward.square")
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                    }
+                    .frame(maxWidth: .infinity)
+                    #else
                     Label("Open full review", systemImage: "arrow.up.forward.square")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6).frame(minHeight: 42)
+                    #endif
                 }
+                #if LAA_BUILD
+                .buttonStyle(.laaSecondary)
+                #else
                 .background(Color.conduitAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                #endif
             }
         }
         .padding(14)
@@ -3857,8 +3989,17 @@ private struct VoiceCallMarkerCard: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .center, spacing: 10) {
+                #if LAA_BUILD
+                Image(systemName: origin ? "bubble.left.and.bubble.right.fill" : "phone.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                           height: LAAIconSize.inline * LAAType.platformScale)
+                #else
                 Image(systemName: origin ? "bubble.left.and.bubble.right.fill" : "phone.fill")
                     .font(.system(size: 13, weight: .semibold))
+                #endif
                     .foregroundStyle(.conduitAccent)
                     .frame(width: 28, height: 28)
                     .background(Color.conduitAccent.opacity(0.14), in: Circle())
@@ -3880,7 +4021,15 @@ private struct VoiceCallMarkerCard: View {
                         .monospacedDigit()
                 }
                 Image(systemName: "chevron.right")
+                    #if LAA_BUILD
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                           height: LAAIconSize.inline * LAAType.platformScale)
+                    #else
                     .font(.caption.weight(.semibold))
+                    #endif
                     .foregroundStyle(.conduitTertiary)
                     .accessibilityHidden(true)
             }
@@ -3956,14 +4105,29 @@ struct SettledThinkingCardContent: View, Equatable {
                         ChatStepTimeLabel(timestamp: message.timestamp, duration: message.stepDuration, grouped: grouped)
                     }
                     Spacer(minLength: 8)
+                    #if LAA_BUILD
+                    Image(systemName: "chevron.down")
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .foregroundStyle(.conduitTertiary)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        .accessibilityHidden(true)
+                    #else
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.conduitTertiary)
                         .rotationEffect(.degrees(isExpanded ? 180 : 0))
                         .accessibilityHidden(true)
+                    #endif
                 }
                 .padding(.horizontal, ChatStepStyle.rowHorizontalPadding)
                 .padding(.vertical, ChatStepStyle.rowVerticalPadding)
+                #if LAA_BUILD
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                #endif
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -4236,14 +4400,29 @@ private struct SettledToolCardContent: View, Equatable {
                                 .accessibilityHidden(true)
                         }
 
+                        #if LAA_BUILD
+                        Image(systemName: "chevron.down")
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .foregroundStyle(.conduitTertiary)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                            .accessibilityHidden(true)
+                        #else
                         Image(systemName: "chevron.down")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.conduitTertiary)
                             .rotationEffect(.degrees(expanded ? 180 : 0))
                             .accessibilityHidden(true)
+                        #endif
                     }
                     .padding(.horizontal, ChatStepStyle.rowHorizontalPadding)
                     .padding(.vertical, ChatStepStyle.rowVerticalPadding)
+                    #if LAA_BUILD
+                    .frame(minHeight: LAASpacing.minimumTouchTarget)
+                    #endif
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

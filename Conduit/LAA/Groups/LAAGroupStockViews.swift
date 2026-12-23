@@ -420,7 +420,7 @@ private struct LAAStockTrayRow: View {
             }
             .onEnded { value in
                 if reduceMotion { swipe = 0 }
-                else { withAnimation(.snappy) { swipe = 0 } }
+                else { withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion)) { swipe = 0 } }
                 guard enabled, Self.isHorizontal(value.translation) else { return }
                 if value.translation.width > 76 { onPromote() }
                 else if value.translation.width < -76 { onDelete() }

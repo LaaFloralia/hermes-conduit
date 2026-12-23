@@ -111,11 +111,13 @@ struct LAAWorkSessionsSection: View {
         .accessibilityIdentifier("work.sessions")
         .laaWorkArchivePrompt($archivePrompt)
         .navigationDestination(item: $opened) { session in
-            LAAWorkSessionDetail(id: session.id, projects: projects, workspaces: [], drafts: drafts, seed: session)
+            LAAWorkSessionDetail(id: session.id, projects: projects, workspaces: [], drafts: drafts,
+                                 seed: session, initialChildren: sessions.filter { $0.parentId == session.id })
         }
         .navigationDestination(item: $linkedSessionID) { id in
             LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts,
-                                 seed: sessions.first { $0.id == id } ?? recentArchived.first { $0.id == id })
+                                 seed: sessions.first { $0.id == id } ?? recentArchived.first { $0.id == id },
+                                 initialChildren: (sessions + recentArchived).filter { $0.parentId == id })
         }
         .onChange(of: createID, initial: true) { _, value in
             guard value > 0 else { return }; showLauncher = true; onCreateConsumed()
@@ -331,7 +333,7 @@ struct LAAWorkSessionsSection: View {
             Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
             Button {
                 let willExpand = !showRecentArchived
-                withAnimation(.snappy) { showRecentArchived = willExpand }
+                withAnimation(LAAGlassMotion.event(.bar)) { showRecentArchived = willExpand }
                 if willExpand { Task { await loadRecentArchived(userInitiated: true) } }
             } label: {
                 HStack(spacing: LAASpace.s8) {
@@ -349,7 +351,12 @@ struct LAAWorkSessionsSection: View {
                             .foregroundStyle(LAAColor.secondaryText)
                     }
                     Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.semibold)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
                         .foregroundStyle(LAAColor.secondaryText)
                         .rotationEffect(.degrees(showRecentArchived ? 0 : -90))
                         .accessibilityHidden(true)
@@ -366,7 +373,8 @@ struct LAAWorkSessionsSection: View {
                 if loadingRecentArchived && recentArchived.isEmpty {
                     LAALoadingDots()
                 } else if !recentArchived.isEmpty {
-                    group("", headingID: "", recentArchived, children: [:], depthsByID: [:], projectNamesByID: projectNamesByID)
+                    let archivedIndex = RenderIndex.build(sessions: recentArchived, projects: projects, query: "", projectOrder: false)
+                    group("", headingID: "", shown(archivedIndex.allOrdered), index: archivedIndex)
                 } else {
                     Text(verbatim: LAACopy.WorkProject.noArchived)
                         .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
@@ -446,7 +454,7 @@ struct LAAWorkSessionsSection: View {
                         }
                         if !folded.isEmpty && !searching {
                             LAAWorkChildDisclosure(id: session.id, count: folded.count, open: open) {
-                                withAnimation(.snappy) { expanded.formSymmetricDifference([session.id]) }
+                                withAnimation(LAAGlassMotion.event(.bar)) { expanded.formSymmetricDifference([session.id]) }
                             }
                             .frame(width: LAAWorkChildDisclosure.phoneGutter)
                         } else if gutter {
@@ -662,7 +670,7 @@ struct LAAWorkSessionsSection: View {
         do {
             let updated: LAAWorkSession = try await LAAWorkHTTP.write(bridge, path: "/v1/sessions/\(session.id)", body: body,
                                                                      key: LAABridgeIdempotencyKey(), method: "PATCH")
-            withAnimation(.snappy) {
+            withAnimation(LAAGlassMotion.event(.bar)) {
                 if updated.isArchived != showArchived { sessions.removeAll { $0.id == updated.id } }
                 else if let index = sessions.firstIndex(where: { $0.id == updated.id }) { sessions[index] = updated }
                 if !updated.isArchived {
@@ -956,7 +964,13 @@ struct LAAWorkChildDisclosure: View {
         Button(action: toggle) {
             HStack(spacing: LAASpacing.x1) {
                 Text(verbatim: "\(count)").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                Image(systemName: "chevron.down")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.semibold)
+                    .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                           height: LAAIconSize.inline * LAAType.platformScale)
                     .foregroundStyle(LAAColor.secondaryText)
                     .rotationEffect(.degrees(open ? 0 : -90))
             }
@@ -1548,7 +1562,7 @@ struct LAAWorkSwipeRow<Content: View>: View {
         .clipped()
         .laaSwipeNavigationExcluded()
         .onChange(of: openID) { _, value in
-            if value != id && offset != 0 { withAnimation(.snappy) { offset = 0 }; settled = 0 }
+            if value != id && offset != 0 { withAnimation(LAAGlassMotion.event(.bar)) { offset = 0 }; settled = 0 }
         }
     }
 
@@ -1562,7 +1576,7 @@ struct LAAWorkSwipeRow<Content: View>: View {
                 }
                 .onEnded { value in
                     guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else {
-                        withAnimation(.snappy) { offset = settled }
+                        withAnimation(LAAGlassMotion.event(.bar)) { offset = settled }
                         return
                     }
                     switch LAAWorkSwipe.outcome(settled: settled, moved: value.translation.width,
@@ -1570,7 +1584,7 @@ struct LAAWorkSwipeRow<Content: View>: View {
                     case .runLeading: finish(leading)
                     case .runTrailing: if let trailing { finish(trailing) }
                     case .rest(let target):
-                        withAnimation(.snappy) { offset = target }
+                        withAnimation(LAAGlassMotion.event(.bar)) { offset = target }
                         settled = target
                     }
                 }
@@ -1578,7 +1592,7 @@ struct LAAWorkSwipeRow<Content: View>: View {
 
     private func open() {
         if offset != 0 {
-            withAnimation(.snappy) { offset = 0 }
+            withAnimation(LAAGlassMotion.event(.bar)) { offset = 0 }
             settled = 0
         } else {
             onOpen()
@@ -1588,7 +1602,12 @@ struct LAAWorkSwipeRow<Content: View>: View {
     private func actionButton(_ action: Action, shown: Bool) -> some View {
         Button { finish(action) } label: {
             VStack(spacing: 2) {
-                Image(systemName: action.systemImage).font(.system(size: LAAType.iconButton.icon * LAAType.platformScale, weight: .semibold))
+                Image(systemName: action.systemImage)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.semibold)
+                    .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
                 Text(verbatim: action.title).laaTextStyle(.note).fontWeight(.semibold).lineLimit(1)
             }
             .foregroundStyle(LAAColor.filledButtonText)
@@ -1603,7 +1622,7 @@ struct LAAWorkSwipeRow<Content: View>: View {
     }
 
     private func finish(_ action: Action) {
-        withAnimation(.snappy) { offset = 0 }
+        withAnimation(LAAGlassMotion.event(.bar)) { offset = 0 }
         settled = 0
         action.run()
     }

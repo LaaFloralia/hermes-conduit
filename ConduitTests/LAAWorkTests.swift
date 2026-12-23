@@ -1760,6 +1760,110 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(back.projectNamesByID["proj_a"], "Alpha")
     }
 
+    /// req_b6ad7b6d2864: a session detail preloads its subagent children at 0 ms from
+    /// the per-session `<id>:children` cache, filtered strictly to that parent.
+    func testSessionDetailChildrenCacheRoundTripsMemoryAndAsyncFilteredToParent() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let directory = folder.appendingPathComponent("session-cache-v2", isDirectory: true)
+        let parent = try session("parent", name: "親", updated: "2026-12-23T01:00:00Z", phase: "running")
+        let active = try session("child_active", name: "実行中の子", parent: "parent",
+                                 updated: "2026-12-23T01:01:00Z", phase: "running")
+        let completed = try session("child_done", name: "完了した子", parent: "parent",
+                                    updated: "2026-12-23T01:02:00Z", phase: "closed")
+        let other = try session("child_other", name: "別の子", parent: "other_parent",
+                                updated: "2026-12-23T01:03:00Z", phase: "idle")
+        let target = parent.id + ":children"
+        let cache = LAAWorkSessionCacheStore(directory: directory)
+        cache.save([active, completed, other], store: nil, device: "dev", target: target)
+        // First paint reads the saved children synchronously from memory, with no disk or network wait.
+        let memoryRows: [LAAWorkSession] = try XCTUnwrap(
+            cache.readMemoryOnly([LAAWorkSession].self, device: "dev", target: target))
+        XCTAssertEqual(memoryRows.map(\.id), [active.id, completed.id, other.id])
+        XCTAssertEqual(memoryRows.filter { $0.parentId == parent.id }.map(\.id), [active.id, completed.id])
+        cache.flush()
+        // A fresh cache restores the same snapshot off the main actor and fills memory for the next sync read.
+        let fresh = LAAWorkSessionCacheStore(directory: directory)
+        XCTAssertNil(fresh.readMemoryOnly([LAAWorkSession].self, device: "dev", target: target))
+        let loaded: [LAAWorkSession]? = await fresh.readAsync(
+            [LAAWorkSession].self, store: nil, device: "dev", target: target)
+        let asyncRows = try XCTUnwrap(loaded)
+        XCTAssertEqual(asyncRows.map(\.id), [active.id, completed.id, other.id])
+        XCTAssertEqual(asyncRows.filter { $0.parentId == parent.id }.map(\.id), [active.id, completed.id])
+        let warmed: [LAAWorkSession] = try XCTUnwrap(
+            fresh.readMemoryOnly([LAAWorkSession].self, device: "dev", target: target))
+        XCTAssertEqual(warmed.map(\.id), [active.id, completed.id, other.id])
+    }
+
+    /// req_b6ad7b6d2864: the detail initializer takes preloaded children, including
+    /// active and completed/archived children of an active parent, without waiting for the network.
+    func testSessionDetailAcceptsActiveAndArchivedInitialChildren() throws {
+        func makeSession(_ id: String, name: String, parent: String? = nil,
+                         phase: String, archivedAt: String? = nil) throws -> LAAWorkSession {
+            var json: [String: Any] = [
+                "id": id, "name": name, "nameSource": "owner", "requestId": id,
+                "parentId": parent as Any? ?? NSNull(), "workspaceId": "ws_test",
+                "profile": "test", "requested": [:], "observed": NSNull(),
+                "phase": phase, "createdAt": "2026-12-23T01:00:00Z", "updatedAt": "2026-12-23T01:00:00Z",
+                "favorite": false,
+                "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"]
+            ]
+            if let archivedAt { json["archivedAt"] = archivedAt }
+            return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let parent = try makeSession("parent", name: "実行中の親", phase: "running")
+        let active = try makeSession("child_active", name: "実行中の子", parent: "parent", phase: "running")
+        let completed = try makeSession("child_done", name: "完了した子", parent: "parent", phase: "closed")
+        let archived = try makeSession("child_archived", name: "アーカイブ済みの子", parent: "parent",
+                                       phase: "closed", archivedAt: "2026-12-22T00:00:00Z")
+        let detail = LAAWorkSessionDetail(id: parent.id, projects: [], workspaces: [],
+                                          drafts: ComposerDraftStore(capacity: .max),
+                                          seed: parent, initialChildren: [active, completed, archived])
+        XCTAssertEqual(detail.id, parent.id)
+        XCTAssertEqual(detail.seed?.id, parent.id)
+    }
+
+    /// req_b6ad7b6d2864: archived children fold under their archived parent in the
+    /// RenderIndex that the Recent Archived section now uses.
+    func testArchivedRenderIndexFoldsChildrenUnderArchivedParent() throws {
+        func makeSession(_ id: String, name: String, parent: String? = nil,
+                         updated: String, phase: String = "closed") throws -> LAAWorkSession {
+            let json: [String: Any] = [
+                "id": id, "name": name, "nameSource": "owner", "requestId": id,
+                "parentId": parent as Any? ?? NSNull(), "workspaceId": "ws_test",
+                "profile": "test", "requested": [:], "observed": NSNull(),
+                "phase": phase, "createdAt": updated, "updatedAt": updated,
+                "favorite": false, "archivedAt": updated,
+                "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"]
+            ]
+            return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let projects = try JSONDecoder().decode([LAAWorkProject].self, from: JSONSerialization.data(withJSONObject: [
+            ["id": "proj_a", "name": "Alpha"],
+        ]))
+        let parent = try makeSession("archived_parent", name: "Archived Parent",
+                                     updated: "2026-12-20T01:00:00Z")
+        let childNewer = try makeSession("archived_child_newer", name: "Newer Child", parent: "archived_parent",
+                                         updated: "2026-12-20T03:00:00Z")
+        let childOlder = try makeSession("archived_child_older", name: "Older Child", parent: "archived_parent",
+                                         updated: "2026-12-20T02:00:00Z")
+        let other = try makeSession("archived_other", name: "Other Archived",
+                                    updated: "2026-12-20T00:00:00Z")
+        let index = LAAWorkSessionsSection.RenderIndex.build(
+            sessions: [parent, childNewer, childOlder, other], projects: projects, query: "", projectOrder: false)
+        XCTAssertEqual(index.allOrdered.map(\.id),
+                       ["archived_parent", "archived_child_newer", "archived_child_older", "archived_other"])
+        XCTAssertEqual(index.descendants["archived_parent"]?.map(\.id),
+                       ["archived_child_newer", "archived_child_older"])
+        XCTAssertEqual(index.depthsByID["archived_parent"], 0)
+        XCTAssertEqual(index.depthsByID["archived_child_newer"], 1)
+        XCTAssertEqual(index.depthsByID["archived_child_older"], 1)
+        XCTAssertEqual(LAAWorkSessionOrder.visible(index.allOrdered, expanded: []).map(\.id),
+                       ["archived_parent", "archived_other"])
+        XCTAssertEqual(LAAWorkSessionOrder.visible(index.allOrdered, expanded: ["archived_parent"]).map(\.id),
+                       index.allOrdered.map(\.id))
+    }
+
     /// A picked file's bytes as Photos hands them over: encoded at `pixels`, with an EXIF orientation.
     private func encodedPicture(pixels: CGSize, orientation: Int = 1, type: CFString = "public.jpeg" as CFString) throws -> Data {
         let picture = busyPicture(pixels: pixels, tile: 4, scale: 1)

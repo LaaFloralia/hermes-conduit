@@ -383,6 +383,8 @@ struct GroupRoomComposer: View {
                         UIApplication.shared.open(url)
                     }
                     .font(.caption.weight(.semibold))
+                    // A 44 pt touch around one line of caption text.
+                    .contentShape(Rectangle().inset(by: -14))
                 }
             }
             .font(.caption)
@@ -469,11 +471,23 @@ struct GroupRoomComposer: View {
                         isFocused = false
                         isShowingFullEditor = true
                     } label: {
+                        #if LAA_BUILD
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                            .frame(width: LAAButtonMetrics.chromeIcon.hit, height: LAAButtonMetrics.chromeIcon.hit)
+                            .contentShape(Rectangle())
+                        #else
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
+                        #endif
                     }
                     .buttonStyle(.plain)
                     #if LAA_BUILD
@@ -608,20 +622,21 @@ struct GroupRoomComposer: View {
             }
         } label: {
             Image(systemName: isCapturing ? "mic.fill" : "mic")
-                .font(.system(size: 15, weight: .semibold))
+                .composerControlGlyph()
                 .foregroundStyle(isCapturing ? Color.red : (canDictate ? Color.primary : Color.secondary))
                 .symbolEffect(.pulse, isActive: isDictationActive && !reduceMotion)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: controlSize, height: controlSize)
+                .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
                 .contentShape(ComposerShared.controlHitShape)
         }
         .buttonStyle(.plain)
         .disabled(!canDictate && !isDictationActive)
         .conduitGlassControl(
-            cornerRadius: controlSize / 2,
+            cornerRadius: ComposerShared.controlVisual / 2,
             tint: isCapturing ? .red.opacity(0.16) : .primary.opacity(0.025),
             interactive: canDictate || isDictationActive
         )
+        .frame(width: controlSize, height: controlSize)
         .accessibilityShowsLargeContentViewer {
             Label {
                 dictateTitle(isCapturing: isCapturing)

@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import UIKit
 
@@ -562,9 +563,8 @@ struct LAAComposerReplyReference: View {
         HStack(spacing: 8) {
             LAAReplyReferenceCard(excerpt: reference.excerpt, author: reference.authorName)
             Button(action: remove) {
-                Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
-                    .padding(12)
-                    .contentShape(Rectangle())
+                LAAIconImage(.close, size: LAAIconSize.inline * LAAType.platformScale)
+                    .laaControlHitTarget()
             }.buttonStyle(.plain).foregroundStyle(LAAColor.secondaryText)
                 .accessibilityLabel(String("Cancel Reply"))
                 .accessibilityIdentifier("composer.reply-reference.remove")

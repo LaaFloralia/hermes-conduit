@@ -238,6 +238,7 @@ struct LAABGMSettingsView: View {
                         Text(verbatim: player.isRefreshingCatalog ? "Syncing" : "Sync")
                             .laaFont(LAAPlatform.current.canvas.small, weight: .medium)
                             .foregroundStyle(palette.accent)
+                            .laaControlHitTarget()
                     }
                     .buttonStyle(.plain)
                     .disabled(player.isRefreshingCatalog)

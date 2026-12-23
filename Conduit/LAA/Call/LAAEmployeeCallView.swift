@@ -292,6 +292,7 @@ private struct LAAAudioRoutePicker: UIViewRepresentable {
 }
 
 private struct CallGlassCircle: ViewModifier {
+    @Environment(\.laaPalette) private var palette
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.laaForceReduceTransparency) private var forceReduceTransparency
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -313,7 +314,7 @@ private struct CallGlassCircle: ViewModifier {
     }
 
     private var fill: Color {
-        destructive ? LAAColor.end : (selected ? LAAColor.selectionFill : LAAColor.surface)
+        destructive ? LAAColor.end : (selected ? LAAColor.selectionFill : palette.surface)
     }
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -323,18 +324,18 @@ private struct CallGlassCircle: ViewModifier {
                     .glassEffect(.regular.tint(tint).interactive(), in: Circle())
                     .glassEffectID(reduceMotion ? nil : glassID, in: namespace)
                     .glassEffectTransition(reduceMotion ? .materialize : .matchedGeometry)
-                    .overlay(border)
+                    .overlay { if contrast == .increased { glassBorder } }
                     .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: selected)
             } else {
                 styled(content)
                     .glassEffect(.regular.tint(tint).interactive(), in: Circle())
-                    .overlay(border)
+                    .overlay { if contrast == .increased { glassBorder } }
                     .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: selected)
             }
         } else {
             styled(content)
                 .background(fill, in: Circle())
-                .overlay(border)
+                .overlay(fallbackBorder)
                 .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: selected)
         }
     }
@@ -343,8 +344,14 @@ private struct CallGlassCircle: ViewModifier {
         content.foregroundStyle(destructive ? LAAColor.filledButtonText : LAAColor.link)
     }
 
-    private var border: some View {
-        Circle().strokeBorder(destructive ? Color.clear : (contrast == .increased ? LAAColor.text : LAAColor.separator), lineWidth: 1)
+    private var glassBorder: some View {
+        Circle().strokeBorder(LAAColor.text, lineWidth: LAAStroke.rule)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private var fallbackBorder: some View {
+        Circle().strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

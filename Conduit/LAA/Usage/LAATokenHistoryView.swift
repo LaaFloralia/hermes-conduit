@@ -165,8 +165,7 @@ struct LAATokenHeroCard: View {
                 Text(verbatim: "内訳")
                     .laaFont(tokens.windowLabel, weight: .medium)
                     .foregroundStyle(LAAColor.link)
-                    .frame(minHeight: 24)
-                    .contentShape(Rectangle())
+                    .laaControlHitTarget()
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(verbatim: "トークン内訳を開く"))

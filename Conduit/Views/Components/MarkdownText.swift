@@ -10,6 +10,9 @@
 import SwiftUI
 import UIKit
 import WebKit
+#if LAA_BUILD
+import LAAKit
+#endif
 
 enum MarkdownRichPalette {
     static func link(usesAccentSurface: Bool, usesLAARichContentStyle: Bool) -> UIColor {
@@ -2507,13 +2510,32 @@ struct LargeMarkdownTable: View {
                     renderedRowCount = min(renderedRowCount + Self.rowBatch, rows.count)
                 } label: {
                     // The count drives its own plural; the progress is a separate string.
+                    #if LAA_BUILD
+                    Label {
+                        Text(verbatim: AppLocalization.string("Show \(min(Self.rowBatch, rows.count - renderedRowCount)) more rows")
+                            + " " + AppLocalization.string("(\(String(rows.count - renderedRowCount)) of \(String(rows.count)) left)"))
+                            .laaFont(16, weight: .semibold)
+                    } icon: {
+                        Image(systemName: "chevron.down")
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                    }
+                    .frame(minHeight: LAASpacing.minimumTouchTarget)
+                    .contentShape(Rectangle())
+                    #else
                     Label(AppLocalization.string("Show \(min(Self.rowBatch, rows.count - renderedRowCount)) more rows")
                         + " " + AppLocalization.string("(\(String(rows.count - renderedRowCount)) of \(String(rows.count)) left)"),
                         systemImage: "chevron.down")
                         .font(.caption.weight(.semibold))
+                    #endif
                 }
                 .tint(usesAccentSurface ? .white : .conduitAccent)
+                #if !LAA_BUILD
                 .padding(.vertical, 8)
+                #endif
             }
         }
     }
@@ -2559,8 +2581,24 @@ struct GuardedSourceCard: View {
                     copied = false
                 }
             } label: {
+                #if LAA_BUILD
+                Label {
+                    Text(verbatim: copied ? AppLocalization.string("Copied") : AppLocalization.string("Copy full source"))
+                        .laaFont(16, weight: .semibold)
+                } icon: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
+                }
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
+                #else
                 Label(copied ? AppLocalization.string("Copied") : AppLocalization.string("Copy full source"), systemImage: copied ? "checkmark" : "doc.on.doc")
                     .font(.caption.weight(.semibold))
+                #endif
             }
             .tint(.conduitAccent)
         }
@@ -3388,11 +3426,27 @@ private struct WebFallbackImage: View {
     private var fallbackLabel: some View {
         if let destination = WebFallbackImageDestination.resolve(url) {
             Link(destination: destination) {
+                #if LAA_BUILD
+                Label {
+                    Text(verbatim: WebFallbackImageLabel.title(alt: alt, destinationAvailable: true))
+                        .laaFont(16, weight: .semibold)
+                } icon: {
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
+                }
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
+                #else
                 Label(
                     WebFallbackImageLabel.title(alt: alt, destinationAvailable: true),
                     systemImage: "photo.badge.exclamationmark"
                 )
                 .font(.footnote.weight(.semibold))
+                #endif
             }
                 .tint(.conduitAccent)
         } else {
@@ -3615,10 +3669,13 @@ struct ChatCodeBlock: View {
     @ViewBuilder private var laaCopyIcon: some View {
 #if LAA_BUILD
         Image(systemName: copied ? "checkmark" : "doc.on.doc")
-            .font(.footnote)
-            // At least 32 pt; a larger glyph widens its column rather than
-            // covering the code beside it.
-            .frame(minWidth: LAASpacing.x8, minHeight: LAASpacing.x8)
+            .resizable()
+            .scaledToFit()
+            .fontWeight(.regular)
+            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                   height: LAAIconSize.inline * LAAType.platformScale)
+            // A full-size tap target; the glyph stays small so it never covers the code beside it.
+            .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
             .contentShape(Rectangle())
             .accessibilityLabel(Text(verbatim: copyTitle))
 #else

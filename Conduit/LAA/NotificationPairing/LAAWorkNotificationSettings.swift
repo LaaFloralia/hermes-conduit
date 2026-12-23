@@ -238,6 +238,7 @@ struct LAAWorkNotificationSettingsRows: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .laaControlHitTarget()
         }
         .disabled(model.saving != nil)
     }

@@ -1305,8 +1305,7 @@ struct LAAStudioTabChrome: View {
                     if reduceMotion {
                         section = item
                     } else {
-                        withAnimation(.spring(response: LAAMotionToken.snappy.response,
-                                              dampingFraction: LAAMotionToken.snappy.damping)) {
+                        withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion)) {
                             section = item
                         }
                     }

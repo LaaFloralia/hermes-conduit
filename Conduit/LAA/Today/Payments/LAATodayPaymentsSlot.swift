@@ -625,6 +625,7 @@ struct LAATodayPaymentsView: View {
     @ObservedObject private var appLanguage = AppLanguageStore.shared
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @ScaledMetric(relativeTo: .title2) private var heroTotalSize: CGFloat = 32
     @ScaledMetric(relativeTo: .title3) private var monthTitleSize: CGFloat = 22
 
@@ -680,7 +681,8 @@ struct LAATodayPaymentsView: View {
                         }
                         .onChange(of: desktopSelectedID) { _, id in
                             guard let id else { return }
-                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                            let still = reduceMotion || forceReduceMotion
+                            withAnimation(LAAGlassMotion.spring(.snappy, reduceMotion: still)) {
                                 scrollProxy.scrollTo(Self.rowScrollID(id))
                             }
                         }
@@ -923,7 +925,12 @@ struct LAATodayPaymentsView: View {
                         }
                     } label: {
                         Image(systemName: "arrow.left")
-                            .font(.system(size: LAAIconSize.inline, weight: .semibold))
+                            .renderingMode(.template)
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.semibold)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
                             .foregroundStyle(LAAColor.text)
                             .frame(minWidth: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea,
                                    minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
@@ -941,7 +948,12 @@ struct LAATodayPaymentsView: View {
                         }
                     } label: {
                         Image(systemName: "arrow.right")
-                            .font(.system(size: LAAIconSize.inline, weight: .semibold))
+                            .renderingMode(.template)
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.semibold)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
                             .foregroundStyle(LAAColor.text)
                             .frame(minWidth: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea,
                                    minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
@@ -953,11 +965,11 @@ struct LAATodayPaymentsView: View {
                 }
 
                 Button {
-                    if reduceMotion {
+                    let still = reduceMotion || forceReduceMotion
+                    if still {
                         store.showAnnualOverview.toggle()
                     } else {
-                        withAnimation(.spring(response: LAAMotionToken.snappy.response,
-                                              dampingFraction: LAAMotionToken.snappy.damping)) {
+                        withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: still)) {
                             store.showAnnualOverview.toggle()
                         }
                     }
@@ -1066,11 +1078,11 @@ struct LAATodayPaymentsView: View {
             let isSelected = store.selectedDay == day
             let count = cell.occurrences.count
             Button {
-                if reduceMotion {
+                let still = reduceMotion || forceReduceMotion
+                if still {
                     store.selectedDay = day
                 } else {
-                    withAnimation(.spring(response: LAAMotionToken.snappy.response,
-                                          dampingFraction: LAAMotionToken.snappy.damping)) {
+                    withAnimation(LAAGlassMotion.spring(.week, reduceMotion: still)) {
                         store.selectedDay = day
                     }
                 }
@@ -1111,13 +1123,8 @@ struct LAATodayPaymentsView: View {
                             )
                             .overlay(alignment: .topTrailing) {
                                 if count > 1 {
-                                    Text(verbatim: "\(count)")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(LAAColor.filledButtonText)
-                                        .padding(.horizontal, LAASpace.s4)
-                                        .background(LAAColor.link, in: RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous))
-                                        .offset(x: 6, y: -6)
+                                    LAANotificationBadge(count: count, size: .compact, separationRing: true)
+                                        .offset(x: 8, y: -8)
                                 }
                             }
                         } else {
@@ -1797,7 +1804,7 @@ private struct LAATodayPaymentEditorSheet: View {
                                     iconKey = key
                                 } label: {
                                     LAAPaymentServiceIcon(iconKey: key, name: name, size: 28)
-                                        .frame(width: 40, height: 40)
+                                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
                                         .background(
                                             iconKey == key ? LAAColor.selectionFill : LAAColor.subtleSurface,
                                             in: RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)

@@ -242,17 +242,28 @@ struct LAAWorkSessionLauncher: View {
             } label: {
                 HStack(spacing: LAASpacing.x2) {
                     Image(systemName: projectID.isEmpty ? "wand.and.stars" : "folder")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
                         .foregroundStyle(LAAColor.secondaryText)
                     Text(verbatim: chosenProject?.name ?? (projectID.isEmpty ? "自動選択" : "選び直してください"))
                         .foregroundStyle(LAAColor.text)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: LAASpacing.x2)
                     Image(systemName: "chevron.up.chevron.down")
-                        .laaTextStyle(.note)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
                         .foregroundStyle(LAAColor.secondaryText)
                 }
                 .frame(minHeight: LAASpacing.minimumTouchTarget - LAASpacing.x2)
-                .contentShape(Rectangle())
+                .contentShape(Rectangle().inset(by: -LAASpace.s4))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(verbatim: "Project"))
@@ -414,20 +425,32 @@ struct LAAWorkSessionLauncher: View {
                     }
                 } label: {
                     Image(systemName: "textformat.size")
-                        .laaTextStyle(.note)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
                         .foregroundStyle(LAAColor.secondaryText)
                         .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: 28)
-                        .contentShape(Rectangle())
+                        // The section header stays one line high; the touch is 44 pt.
+                        .contentShape(Rectangle().inset(by: -LAASpace.s8))
                 }
                 .accessibilityLabel(Text(verbatim: LAACopy.WorkTab.textSize))
                 .accessibilityIdentifier("work.launch.composer.textSize")
 
                 Button { fullEditor = true } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .laaTextStyle(.note).fontWeight(.semibold)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.semibold)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
                         .foregroundStyle(LAAColor.secondaryText)
                         .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: 28)
-                        .contentShape(Rectangle())
+                        // The section header stays one line high; the touch is 44 pt.
+                        .contentShape(Rectangle().inset(by: -LAASpace.s8))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: LAACopy.WorkTab.fullEditor))
@@ -545,6 +568,7 @@ struct LAAWorkSessionLauncher: View {
                             .padding(.horizontal, LAASpacing.x3).frame(minHeight: 32)
                             .background(item == current ? LAAColor.filledButton : LAAColor.subtleSurface,
                                         in: RoundedRectangle(cornerRadius: LAARadius.selectionChip, style: .continuous))
+                            .laaControlHitTarget()
                     }
                     .buttonStyle(.plain)
                     .disabled(profileItem == nil)

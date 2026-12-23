@@ -165,8 +165,11 @@ struct LAABrainCreateView: View {
                         Text(verbatim: scopeError.japaneseText)
                             .laaTextStyle(.secondary)
                             .foregroundStyle(LAAColor.attention)
-                        Button { Task { await checkScope() } } label: { Text(verbatim: LAACopy.Brain.checkPermission) }
-                            .laaTextStyle(.secondary)
+                        Button { Task { await checkScope() } } label: {
+                            Text(verbatim: LAACopy.Brain.checkPermission)
+                                .laaTextStyle(.secondary)
+                                .laaControlHitTarget()
+                        }
                     }
                 }
                 if let failure {
@@ -181,8 +184,11 @@ struct LAABrainCreateView: View {
                              : "接続が変わったため、この操作は再送できません。別のメモとして作り直す前にInboxを確認してください。")
                             .laaTextStyle(.secondary)
                             .foregroundStyle(LAAColor.attention)
-                        Button { _ = clearPending() } label: { Text(verbatim: LAACopy.Brain.checkInbox) }
-                            .laaTextStyle(.secondary)
+                        Button { _ = clearPending() } label: {
+                            Text(verbatim: LAACopy.Brain.checkInbox)
+                                .laaTextStyle(.secondary)
+                                .laaControlHitTarget()
+                        }
                     }
                 }
                 #if DEBUG

@@ -30,9 +30,12 @@ struct LAARefreshGlyph: View {
             .laaTextStyle(.secondary).fontWeight(.semibold)
             .rotationEffect(.degrees(angle))
             .onChange(of: spinning, initial: true) { _, now in
-                guard now, !reduceMotion else { withAnimation(.easeOut(duration: 0.2)) { angle = 0 }; return }
+                guard now, !reduceMotion else {
+                    withAnimation(LAAGlassMotion.spring(.tactilePress, reduceMotion: reduceMotion)) { angle = 0 }
+                    return
+                }
                 angle = 0
-                withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { angle = 360 }
+                withAnimation(.linear(duration: LAAMotionToken.gentle * 3).repeatForever(autoreverses: false)) { angle = 360 }
             }
     }
 }
@@ -192,7 +195,7 @@ struct LAAUsageView: View {
             } catch {
                 if !Task.isCancelled && pendingProvider == nil {
                     priorities = [:]
-                    priorityError = "優先アカウントを取得できません。同期して再試行してください。"
+                    priorityError = "優先アカウントを読み込めませんでした。同期して再試行してください。"
                 }
             }
         }
@@ -346,7 +349,7 @@ struct LAAUsageView: View {
     private func toggle(_ id: String) {
         var open = Set(expandedGroups.split(separator: ",").map(String.init))
         if open.contains(id) { open.remove(id) } else { open.insert(id) }
-        withAnimation(.smooth(duration: 0.25)) { expandedGroups = open.sorted().joined(separator: ",") }
+        withAnimation(LAAGlassMotion.event(.bar)) { expandedGroups = open.sorted().joined(separator: ",") }
     }
 
     private func isBenefitsOpen(_ id: String) -> Bool {
@@ -355,7 +358,7 @@ struct LAAUsageView: View {
 
     private func toggleBenefits(_ id: String) {
         let next = LAAUsageCardModel.toggledBenefits(id, collapsed: collapsedGroups)
-        withAnimation(.smooth(duration: 0.25)) { collapsedGroups = next }
+        withAnimation(LAAGlassMotion.event(.bar)) { collapsedGroups = next }
     }
 
     /// Active service cards in one column; held/cancelling providers (Claude
@@ -431,7 +434,7 @@ struct LAAUsageView: View {
             Image(systemName: "chevron.down")
                 .laaTextStyle(.note).fontWeight(.semibold).foregroundStyle(LAAColor.secondaryText)
                 .rotationEffect(.degrees(open ? 180 : 0))
-                .frame(width: LAASpacing.minimumTouchTarget, height: 24)
+                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -589,7 +592,7 @@ struct LAAUsageView: View {
             if let billing {
                 Link(destination: billing) {
                     Image(systemName: "arrow.up.right").laaTextStyle(.note).foregroundStyle(LAAColor.link)
-                        .frame(width: LAASpacing.minimumTouchTarget, height: 24).contentShape(Rectangle())
+                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: slot.name))

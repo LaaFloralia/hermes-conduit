@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import UIKit
 
@@ -148,15 +149,18 @@ struct LAAMessageActionBar: View {
         let hasOtherReaction = selectedStamps.contains { $0 != LAAStampSet.good }
         let symbol = liked ? "hand.thumbsup.fill" : "hand.thumbsup"
         let tint = (liked || hasOtherReaction) ? LAAColor.link : LAAColor.secondaryText
+        let glyph = LAAIconSize.inline * LAAType.platformScale
         let base = Image(systemName: symbol)
-            .font(.system(size: 13, weight: .medium))
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .fontWeight(.medium)
+            .frame(width: glyph, height: glyph)
             .foregroundStyle(tint)
             .contentTransition(.symbolEffect(.replace))
-            .frame(width: 28, height: 30)
-            .padding(.vertical, 7)
-            .contentShape(Rectangle())
-            .padding(.vertical, -7)
             .scaleEffect(liked ? 1.06 : 1)
+            .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+            .contentShape(Rectangle())
             .sensoryFeedback(.selection, trigger: liked)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
@@ -167,7 +171,7 @@ struct LAAMessageActionBar: View {
             .accessibilityIdentifier(identifierPrefix + ".like")
             .help(Text(verbatim: onReact != nil ? "グッド（長押しで他のリアクション）" : "グッド"))
             .onTapGesture {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { onLike() }
+                withAnimation(LAAGlassMotion.event(.tactilePress)) { onLike() }
             }
 
         if let onReact {
@@ -222,14 +226,15 @@ struct LAAMessageActionBar: View {
         HStack(spacing: 1) {
             ForEach(LAAChatVisibility.reactions, id: \.self) { emoji in
                 Button { picking = false; react(emoji) } label: {
-                    Text(verbatim: emoji).font(.system(size: 24)).frame(width: 38, height: 44)
+                    Text(verbatim: emoji).font(.system(size: 24)).laaControlHitTarget()
                 }
                 .accessibilityLabel(Text(verbatim: emoji))
                 .accessibilityIdentifier(identifierPrefix + ".reaction." + emoji)
             }
             Button { picking = false; addingStamp = true } label: {
-                Image(systemName: "plus").font(.system(size: 18)).foregroundStyle(LAAColor.text)
-                    .frame(width: 38, height: 44)
+                LAAIconImage(.new, size: LAAIconSize.row * LAAType.platformScale)
+                    .foregroundStyle(LAAColor.text)
+                    .laaControlHitTarget()
             }
             .accessibilityLabel(Text(verbatim: "スタンプを追加"))
             .accessibilityIdentifier(identifierPrefix + ".reaction.add")
@@ -240,11 +245,11 @@ struct LAAMessageActionBar: View {
 
     private func copy() {
         UIPasteboard.general.string = text
-        withAnimation(.easeOut(duration: 0.15)) { copied = true }
+        withAnimation(LAAGlassMotion.event(.tactilePress)) { copied = true }
         UIAccessibility.post(notification: .announcement, argument: "Copied")
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.4))
-            withAnimation(.easeOut(duration: 0.2)) { copied = false }
+            withAnimation(LAAGlassMotion.event(.tactilePress)) { copied = false }
         }
     }
 
@@ -252,14 +257,16 @@ struct LAAMessageActionBar: View {
                         perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.medium)
+                .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                       height: LAAIconSize.inline * LAAType.platformScale)
                 .foregroundStyle(tint)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 28, height: 30)
-                // Compact visual pitch (~30pt) with full vertical touch cushion.
-                .padding(.vertical, 7)
+                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
                 .contentShape(Rectangle())
-                .padding(.vertical, -7)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: label))
@@ -289,7 +296,8 @@ struct LAAStampPalette: View {
                     ForEach(rows[index], id: \.self) { emoji in cell(emoji) }
                     if index == 0 {
                         Button(action: onAdd) {
-                            Image(systemName: "plus").font(.system(size: 18)).foregroundStyle(LAAColor.text)
+                            LAAIconImage(.new, size: LAAIconSize.row * LAAType.platformScale)
+                                .foregroundStyle(LAAColor.text)
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .accessibilityLabel(Text(verbatim: "スタンプを追加"))

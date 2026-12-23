@@ -11,6 +11,9 @@ import AVFoundation
 import CoreTransferable
 import ImageIO
 import SwiftUI
+#if LAA_BUILD
+import LAAKit
+#endif
 import UIKit
 import UniformTypeIdentifiers
 
@@ -417,6 +420,20 @@ struct ComposerAttachmentChip: View {
                 Haptics.light()
                 onRemove()
             } label: {
+                #if LAA_BUILD
+                Image(systemName: "xmark.circle.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                           height: LAAIconSize.inline * LAAType.platformScale)
+                    // A full-size tap target without growing the chip.
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    .padding(.vertical, -10)
+                    .padding(.horizontal, -12)
+                #else
                 Image(systemName: "xmark.circle.fill")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -425,6 +442,7 @@ struct ComposerAttachmentChip: View {
                     .contentShape(Rectangle())
                     .padding(.vertical, -10)
                     .padding(.horizontal, -12)
+                #endif
             }
             .buttonStyle(.plain)
             .disabled(!canRemove)
