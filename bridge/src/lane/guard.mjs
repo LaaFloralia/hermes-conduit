@@ -27,13 +27,19 @@ function canonical(path) {
   try { return realpathSync(path); }
   catch (error) {
     if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
-    try { lstatSync(path); } catch (missing) {
+    let stat;
+    try { stat = lstatSync(path); } catch (missing) {
       if (['ENOENT', 'ENOTDIR'].includes(missing.code) && dirname(path) !== path) {
         return join(canonical(dirname(path)), basename(path));
       }
       throw missing;
     }
-    throw error;
+    if (stat.isSymbolicLink()) {
+      try { return realpathSync(path); } catch { throw error; }
+    }
+    // A non-symlink leaf appeared between realpathSync and lstatSync (for
+    // example a concurrent lock file): resolve it through its parent.
+    return join(canonical(dirname(path)), basename(path));
   }
 }
 

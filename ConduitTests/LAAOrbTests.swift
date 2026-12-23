@@ -331,6 +331,8 @@ final class LAAOrbTests: XCTestCase {
         if FileManager.default.isReadableFile(atPath: source.path) {
             let swift = try String(contentsOf: source, encoding: .utf8)
             XCTAssertTrue(swift.contains("LAAChromeIconSurface("))
+            XCTAssertTrue(swift.contains("case .send: LAAColor.secondaryText"),
+                          "Send tint must stay constant; no content-dependent Send color")
             for token in ["CABasicAnimation", "repeatForever", "rotationEffect", "TimelineView", "rimReflection:"] {
                 XCTAssertFalse(swift.contains(token), token)
             }

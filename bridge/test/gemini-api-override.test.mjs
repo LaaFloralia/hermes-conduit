@@ -27,6 +27,7 @@ test('geminiApiOverrideActive and mapGeminiApiProfile map Neon/Hydrogen/3p clean
 test('sessionOptionsFrom selects pi-api-neon-high as defaultProfile during temporary API override', () => {
   const table = JSON.parse(readFileSync(join(homedir(), 'hq', 'harness', 'models.json'), 'utf8'));
   const prev = process.env.LAA_GEMINI_API_OVERRIDE;
+  const prevGoogleState = process.env.LAA_GOOGLE_STATE;
   try {
     process.env.LAA_GEMINI_API_OVERRIDE = '1';
     // req_521cef655654: Workspace DS1214 is never the default Session parent, whatever its data class.
@@ -35,11 +36,15 @@ test('sessionOptionsFrom selects pi-api-neon-high as defaultProfile during tempo
     const opts = sessionOptionsFrom(table);
     assert.equal(opts.defaultProfile, 'pi-api-neon-high');
     process.env.LAA_GEMINI_API_OVERRIDE = '0';
-    const normal = sessionOptionsFrom(table);
-    assert.equal(normal.defaultProfile, table.picker.defaultProfile);
+    process.env.LAA_GOOGLE_STATE = 'healthy';
+    assert.equal(sessionOptionsFrom(table).defaultProfile, piGoogleMandatory(table) ? 'pi-neon-high' : table.picker.defaultProfile);
+    process.env.LAA_GOOGLE_STATE = 'exhausted';
+    assert.equal(sessionOptionsFrom(table).defaultProfile, table.picker.defaultProfile);
   } finally {
     if (prev === undefined) delete process.env.LAA_GEMINI_API_OVERRIDE;
     else process.env.LAA_GEMINI_API_OVERRIDE = prev;
+    if (prevGoogleState === undefined) delete process.env.LAA_GOOGLE_STATE;
+    else process.env.LAA_GOOGLE_STATE = prevGoogleState;
   }
 });
 

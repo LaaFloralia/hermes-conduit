@@ -62,7 +62,7 @@ struct LAAGlassActionFace: View {
 
     private var ink: Color {
         switch role {
-        case .send: enabled ? LAAColor.link : LAAColor.secondaryText
+        case .send: LAAColor.secondaryText
         case .neutral: enabled ? LAAColor.text : LAAColor.secondaryText
         case .stop: enabled ? LAAColor.end : LAAColor.secondaryText
         }
