@@ -73,6 +73,8 @@ struct LAASessionMatrixView: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(minWidth: tableWidth, alignment: .leading)
+                    // A container keeps each row's own identifier; without it the table's replaces them all.
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("settings.session-matrix.table")
                 }
                 .background(
