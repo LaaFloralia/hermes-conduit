@@ -113,7 +113,7 @@ test('Chat Projects routes are completely retired (404) while Gemini Web status 
   assert.equal(st.body.data.accounts.ultra2.role, 'routines_and_session_delegation');
   assert.equal(st.body.data.accounts.ultra2.budgetPct, 80);
 
-  // Ultra2 async delegation still works cleanly and defaults omitted model to carbon.
+  // Ultra2 async delegation still works cleanly and defaults omitted model to neon.
   const dlg = await bridge.request('/v1/gemini-web/delegations', {
     method: 'POST',
     token,
@@ -128,7 +128,7 @@ test('Chat Projects routes are completely retired (404) while Gemini Web status 
   });
   assert.equal(dlg.status, 202);
   assert.equal(dlg.body.data.delegation.accountId, 'ultra2');
-  assert.equal(dlg.body.data.delegation.model, 'carbon');
+  assert.equal(dlg.body.data.delegation.model, 'neon');
   assert.equal(dlg.body.data.delegation.thinking, null);
   assert.equal(dlg.body.data.delegation.unverified, true);
   assert.equal(dlg.body.data.delegation.writebackAllowed, false);
@@ -251,7 +251,7 @@ test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', a
   });
   assert.equal(dlg.status, 202, JSON.stringify(dlg.body));
   assert.equal(dlg.body.data.delegation.accountId, 'ultra2');
-  assert.equal(dlg.body.data.delegation.model, 'carbon');
+  assert.equal(dlg.body.data.delegation.model, 'neon');
   assert.equal(dlg.body.data.delegation.thinking, null);
   const statusRes = await bridge.request('/v1/gemini-web/status', { token });
   assert.equal(statusRes.status, 200);
@@ -270,8 +270,8 @@ test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', a
   });
   assert.equal(advCli.status, 202, JSON.stringify(advCli.body));
   assert.equal(advCli.body.data.delegation.accountId, 'ultra2');
-  assert.equal(advCli.body.data.delegation.surface, 'chat');
-  assert.equal(advCli.body.data.delegation.thinking, 'high');
+  assert.equal(advCli.body.data.delegation.surface, 'task');
+  assert.equal(advCli.body.data.delegation.thinking, null);
 
   const fbCli = await bridge.request('/v1/gemini-web/owner-fallback', {
     method: 'POST',
@@ -284,12 +284,12 @@ test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', a
   });
   assert.equal(fbCli.status, 202, JSON.stringify(fbCli.body));
   assert.equal(fbCli.body.data.fallback.accountId, 'ultra2');
-  assert.equal(fbCli.body.data.fallback.surface, 'chat');
-  assert.equal(fbCli.body.data.fallback.model, 'carbon');
-  assert.equal(fbCli.body.data.fallback.thinking, 'high');
+  assert.equal(fbCli.body.data.fallback.surface, 'task');
+  assert.equal(fbCli.body.data.fallback.model, 'neon');
+  assert.equal(fbCli.body.data.fallback.thinking, null);
 });
 
-test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra2 Carbon High) honor static partition and guards', async (t) => {
+test('Session adviser and owner instant fallback (Ultra2 Task Neon by default, Carbon or Chat only when named) honor static partition and guards', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'laa-gw-adv-fb-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const geminiStateDir = join(dir, 'gemini-state');
@@ -307,7 +307,7 @@ test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra2 Ca
   t.after(() => bridge.close());
   const token = await bridge.token(AUTH_SCOPES);
 
-  // session-adviser defaults to Chat Carbon High on Ultra2 (<=80%)
+  // session-adviser defaults to Task Neon on Ultra2 (<=80%): Chat gave no answer in live runs (2026-12-23)
   const adv = await bridge.request('/v1/gemini-web/delegations', {
     method: 'POST',
     token,
@@ -321,12 +321,28 @@ test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra2 Ca
   });
   assert.equal(adv.status, 202);
   assert.equal(adv.body.data.delegation.accountId, 'ultra2');
-  assert.equal(adv.body.data.delegation.surface, 'chat');
-  assert.equal(adv.body.data.delegation.model, 'carbon');
-  assert.equal(adv.body.data.delegation.thinking, 'high');
+  assert.equal(adv.body.data.delegation.surface, 'task');
+  assert.equal(adv.body.data.delegation.model, 'neon');
+  assert.equal(adv.body.data.delegation.thinking, null);
   assert.equal(adv.body.data.delegation.budgetPct, 80);
 
-  // ja-routine & task-media route on Ultra2 Task Carbon
+  const named = await bridge.request('/v1/gemini-web/delegations', {
+    method: 'POST',
+    token,
+    key: 'adv-u2-named',
+    body: {
+      kind: 'session-adviser',
+      dataClass: 'public',
+      surface: 'chat',
+      model: 'carbon',
+      prompt: 'Compare two public CRDT libraries for offline-first sync.',
+      sessionId: 'ses_adv_02',
+    },
+  });
+  assert.equal(named.status, 202);
+  assert.deepEqual([named.body.data.delegation.surface, named.body.data.delegation.model, named.body.data.delegation.thinking], ['chat', 'carbon', 'high']);
+
+  // ja-routine & task-media route on Ultra2 Task Neon
   const ja = await bridge.request('/v1/gemini-web/delegations', {
     method: 'POST',
     token,
@@ -340,9 +356,9 @@ test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra2 Ca
   });
   assert.equal(ja.status, 202);
   assert.equal(ja.body.data.delegation.surface, 'task');
-  assert.equal(ja.body.data.delegation.model, 'carbon');
+  assert.equal(ja.body.data.delegation.model, 'neon');
 
-  // Owner instant fallback pins to Ultra2 Chat Carbon High (<=80%), interactive priority
+  // Owner instant fallback pins to Ultra2 Task Neon (<=80%), interactive priority
   const fb = await bridge.request('/v1/gemini-web/owner-fallback', {
     method: 'POST',
     token,
@@ -356,9 +372,9 @@ test('Session adviser (Ultra2 Carbon High) and owner instant fallback (Ultra2 Ca
   assert.equal(fb.body.data.fallback.accountId, 'ultra2');
   assert.equal(fb.body.data.fallback.priority, 'interactive');
   assert.equal(fb.body.data.fallback.kind, 'owner-fallback');
-  assert.equal(fb.body.data.fallback.surface, 'chat');
-  assert.equal(fb.body.data.fallback.model, 'carbon');
-  assert.equal(fb.body.data.fallback.thinking, 'high');
+  assert.equal(fb.body.data.fallback.surface, 'task');
+  assert.equal(fb.body.data.fallback.model, 'neon');
+  assert.equal(fb.body.data.fallback.thinking, null);
   assert.equal(fb.body.data.fallback.budgetPct, 80);
   assert.equal(fb.body.data.fallback.unverified, true);
   assert.equal(fb.body.data.fallback.writebackAllowed, false);
