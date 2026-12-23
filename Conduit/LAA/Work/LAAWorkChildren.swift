@@ -54,17 +54,19 @@ enum LAAWorkChildren {
 
     /// Children in spawn order, cut where more than `batchWindow` passed.
     static func batches(_ children: [LAAWorkSession]) -> [[LAAWorkSession]] {
-        let ordered = children.sorted { lhs, rhs in
-            interval(lhs.createdAt) < interval(rhs.createdAt)
-        }
+        guard !children.isEmpty else { return [] }
+        let ordered = children
+            .map { (session: $0, ts: interval($0.createdAt)) }
+            .sorted { $0.ts < $1.ts }
         var result: [[LAAWorkSession]] = []
-        for child in ordered {
-            if let previous = result.last?.last,
-               interval(child.createdAt) - interval(previous.createdAt) <= batchWindow {
-                result[result.count - 1].append(child)
+        var previousTs: TimeInterval = 0
+        for entry in ordered {
+            if !result.isEmpty, entry.ts - previousTs <= batchWindow {
+                result[result.count - 1].append(entry.session)
             } else {
-                result.append([child])
+                result.append([entry.session])
             }
+            previousTs = entry.ts
         }
         return result
     }
@@ -78,15 +80,23 @@ enum LAAWorkChildren {
     }
 
     static func placements(_ children: [LAAWorkSession], messages: [LAAWorkConversationMessage]) -> [Placement] {
-        batches(children).map { batch in
-            let start = interval(batch.first?.createdAt)
-            let anchor = messages.last { message in
-                guard let stamp = message.timestamp else { return false }
-                return interval(stamp) <= start
+        guard !children.isEmpty else { return [] }
+        let grouped = batches(children)
+        let timedMessages: [(id: String, ts: TimeInterval)] = messages.compactMap { message in
+            guard let stamp = message.timestamp else { return nil }
+            return (id: message.id, ts: interval(stamp))
+        }
+        let fallbackID = messages.last?.id
+        return grouped.map { batch in
+            guard !timedMessages.isEmpty else {
+                return Placement(afterMessageID: fallbackID, children: batch)
             }
-            // With no times to read, the batch closes the transcript.
-            let timed = messages.contains { $0.timestamp != nil }
-            return Placement(afterMessageID: timed ? anchor?.id : messages.last?.id, children: batch)
+            let start = interval(batch.first?.createdAt)
+            var anchorID: String?
+            for entry in timedMessages where entry.ts <= start {
+                anchorID = entry.id
+            }
+            return Placement(afterMessageID: anchorID, children: batch)
         }
     }
 

@@ -119,7 +119,7 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
 
     private var stableKey: String? {
         menuKey.map { key in
-            [key, model ?? "", provider ?? "", effort ?? "", name ?? "", harness.map { String(describing: $0) } ?? "",
+            [key, model ?? "", provider ?? "", effort ?? "", name ?? "", harness?.id ?? "",
              "\(current)\(attention)\(changingModel)\(changingEffort)\(effortFixed)",
              placeholder ?? "", modelValueSuffix ?? "", modelHint, effortHint].joined(separator: "\u{1F}")
         }

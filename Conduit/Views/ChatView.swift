@@ -4247,12 +4247,30 @@ enum MessageTimestampFormatter {
             return Date(timeIntervalSince1970: seconds)
         }
 
-        if let date = internetDateFormatter.date(from: value) { return date }
-        return fractionalInternetDateFormatter.date(from: value)
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if let cached = parsedCache[value] {
+            return cached
+        }
+        let parsed: Date?
+        if value.contains(".") {
+            parsed = fractionalInternetDateFormatter.date(from: value) ?? internetDateFormatter.date(from: value)
+        } else {
+            parsed = internetDateFormatter.date(from: value) ?? fractionalInternetDateFormatter.date(from: value)
+        }
+        if parsedCache.count >= maxCacheEntries {
+            parsedCache.removeAll(keepingCapacity: true)
+        }
+        parsedCache[value] = parsed
+        return parsed
     }
 
-    // Shared parsers: building an ISO8601DateFormatter is expensive, and
-    // this runs for every mounted row on each streaming publish.
+    // Shared parsers + bounded thread-safe cache: ISO8601DateFormatter calls into
+    // ICU on every invocation and is not thread-safe unlocked; caching turns
+    // repeated transcript/subagent renders into O(1) dictionary lookups.
+    private static let maxCacheEntries = 4_096
+    private static let cacheLock = NSLock()
+    private static var parsedCache: [String: Date?] = [:]
     private static let internetDateFormatter = ISO8601DateFormatter()
     private static let fractionalInternetDateFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()

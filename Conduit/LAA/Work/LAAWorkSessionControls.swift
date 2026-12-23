@@ -162,47 +162,112 @@ struct LAAWorkSessionControls: View {
     }
 
     private func pickers(_ modelText: String, name: String, effort: String) -> some View {
-        LAAModelEffortPickers(
-            harness: harness,
-            model: currentModel, provider: session.observed?.provider, effort: session.persistent == true ? nil : effort,
+        let catalogModels = models
+        let groups = LAAWorkModelSelection.harnesses(catalogModels, picker: options?.switchingOptions).filter { !$0.fast }
+        let observedProvider = session.observed?.provider
+        let activeChosen = catalogModels.first { $0.provider == observedProvider && $0.model == currentModel }
+        let reported = reportedHarness
+        let activeGroup: LAAWorkModelSelection.HarnessGroup? = {
+            guard let chosenID = activeChosen?.id else { return nil }
+            let kind = reported?.kind
+            let holding = groups.filter { group in group.models.contains { $0.id == chosenID } }
+            return holding.first { $0.harness.kind == kind } ?? holding.first
+        }()
+        let resolvedHarness: LAAHarness? = {
+            if let reported {
+                return groups.first { $0.harness.kind == reported.kind }?.harness ?? reported
+            }
+            return activeGroup?.harness
+        }()
+        let effortList = choices
+        let offeredSet = LAAWorkSessionStyle.offeredEfforts(provider: observedProvider, model: currentModel, options: options)
+        let activeMismatch = mismatch
+        let lock = sharedLock
+        let canEffort = lock == nil && session.capabilities?.effort == true && effortList.count > 1
+        let canModelCap = session.capabilities?.model == true
+        let canSwitchCap = session.capabilities?.providerSwitch == true
+        let isPersistent = session.persistent == true
+        let isChild = session.parentId != nil
+        let isConfidential = session.confidential == true
+        let chosenID = activeChosen?.id
+        let hasSwitchable = catalogModels.contains { item in
+            item.id != chosenID
+                && Self.targetProfile(item, observedProvider: observedProvider, currentEffort: currentEffort,
+                                      canChangeModel: canModelCap, canSwitchProvider: canSwitchCap) != nil
+                && Self.switchDisabledReason(for: item, observedProvider: observedProvider, canChangeModel: canModelCap,
+                                             canSwitchProvider: canSwitchCap, persistent: isPersistent,
+                                             isChild: isChild, confidential: isConfidential) == nil
+        }
+        let resolvedModelLock: String? = {
+            if let lock { return lock }
+            if isPersistent { return "Persistent Sessionではモデルを変更できません。" }
+            if !canModelCap && !canSwitchCap { return "このセッションではモデルを変更できません。" }
+            if !hasSwitchable { return "切り替えられるモデルがありません。" }
+            return nil
+        }()
+        let resolvedEffortLock: String? = {
+            if let lock { return lock }
+            if session.capabilities?.effort != true { return "このセッションでは推論を変更できません。" }
+            if effortList.count < 2 { return "このモデルで選べる推論はこれだけです。" }
+            return nil
+        }()
+        let targetIDs = groups.flatMap(\.models).map { item in
+            Self.targetProfile(item, observedProvider: observedProvider, currentEffort: currentEffort,
+                               canChangeModel: canModelCap, canSwitchProvider: canSwitchCap)?.id ?? ""
+        }.joined(separator: ",")
+        let offeredFlags = effortList.map { offeredSet.contains($0) ? "1" : "0" }.joined()
+        return LAAModelEffortPickers(
+            harness: resolvedHarness,
+            model: currentModel, provider: observedProvider, effort: isPersistent ? nil : effort,
             name: name,
-            current: observing, attention: mismatch != nil, changingModel: (changing && changingWhat == .model) || session.modelSwitch != nil,
-            changingEffort: changing && changingWhat != .model, effortFixed: session.persistent == true || choices.count < 2, identifier: "work.session",
-            modelValueSuffix: mismatch.map { "、依頼 " + $0.requested },
-            modelHint: modelLock ?? "Change Model", effortHint: effortLock ?? "Change Effort",
-            placeholder: session.persistent == true ? "∞" : nil,
-            menuKey: [String(describing: harnessGroups), chosen?.id ?? "", currentGroup?.id ?? "", currentEffort ?? "",
-                      String(describing: choices), "\(canChangeEffort)", mismatch?.requested ?? "", mismatch?.running ?? "",
-                      "\(session.persistent == true)\(session.parentId != nil)\(session.confidential == true)\(session.capabilities?.model == true)\(session.capabilities?.providerSwitch == true)",
-                      String(describing: choices.map(offered)), String(describing: harnessGroups.flatMap(\.models).map { targetProfile($0)?.id ?? "" })]
+            current: observing, attention: activeMismatch != nil, changingModel: (changing && changingWhat == .model) || session.modelSwitch != nil,
+            changingEffort: changing && changingWhat != .model, effortFixed: isPersistent || effortList.count < 2, identifier: "work.session",
+            modelValueSuffix: activeMismatch.map { "、依頼 " + $0.requested },
+            modelHint: resolvedModelLock ?? "Change Model", effortHint: resolvedEffortLock ?? "Change Effort",
+            placeholder: isPersistent ? "∞" : nil,
+            menuKey: [LAAWorkModelSelection.menuDigest(groups), chosenID ?? "", activeGroup?.id ?? "", currentEffort ?? "",
+                      effortList.joined(separator: ","), "\(canEffort)", activeMismatch?.requested ?? "", activeMismatch?.running ?? "",
+                      "\(isPersistent)\(isChild)\(isConfidential)\(canModelCap)\(canSwitchCap)",
+                      offeredFlags, targetIDs]
                 .joined(separator: "\u{1E}"),
             sheetBuilder: .init {
                 var notices: [LAAModelPickerSnapshot.Notice] = []
-                if let mismatch {
-                    let detail = mismatch.seen.map { "（\($0)）" } ?? ""
+                if let activeMismatch {
+                    let detail = activeMismatch.seen.map { "（\($0)）" } ?? ""
                     notices.append(.init(id: "mismatch",
-                                         text: "依頼 \(mismatch.requested) → 実行 \(mismatch.running)\(detail)",
+                                         text: "依頼 \(activeMismatch.requested) → 実行 \(activeMismatch.running)\(detail)",
                                          isAttention: true))
                 }
                 return LAAWorkModelSelection.pickerSnapshot(
-                    groups: harnessGroups,
-                    current: currentGroup,
-                    chosen: chosen,
+                    groups: groups,
+                    current: activeGroup,
+                    chosen: activeChosen,
                     identifier: "work.session.harness",
                     notices: notices,
-                    lock: modelLock,
+                    lock: resolvedModelLock,
                     handsOver: true,
-                    disabled: { !$0.available || $0.id == chosen?.id || targetProfile($0) == nil || switchDisabledReason(for: $0) != nil },
-                    disabledReason: { switchDisabledReason(for: $0) },
+                    disabled: { item in
+                        !item.available || item.id == chosenID
+                            || Self.targetProfile(item, observedProvider: observedProvider, currentEffort: currentEffort,
+                                                  canChangeModel: canModelCap, canSwitchProvider: canSwitchCap) == nil
+                            || Self.switchDisabledReason(for: item, observedProvider: observedProvider, canChangeModel: canModelCap,
+                                                         canSwitchProvider: canSwitchCap, persistent: isPersistent,
+                                                         isChild: isChild, confidential: isConfidential) != nil
+                    },
+                    disabledReason: { item in
+                        Self.switchDisabledReason(for: item, observedProvider: observedProvider, canChangeModel: canModelCap,
+                                                  canSwitchProvider: canSwitchCap, persistent: isPersistent,
+                                                  isChild: isChild, confidential: isConfidential)
+                    },
                     pick: { _, model in changeModel(model) }
                 )
             }
         ) {
-            if let effortLock { LAAMenuReason(text: effortLock) }
+            if let resolvedEffortLock { LAAMenuReason(text: resolvedEffortLock) }
             Section {
-                ForEach(choices, id: \.self) { choice in
+                ForEach(effortList, id: \.self) { choice in
                     LAAEffortMenu.Row(effort: choice, selected: choice == currentEffort) { change(choice) }
-                        .disabled(!canChangeEffort || choice == currentEffort || !offered(choice))
+                        .disabled(!canEffort || choice == currentEffort || !offeredSet.contains(choice))
                 }
             }
         }

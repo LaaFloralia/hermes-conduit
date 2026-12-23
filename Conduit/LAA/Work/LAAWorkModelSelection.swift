@@ -149,6 +149,28 @@ extension LAAWorkModelSelection {
         var metered: Bool { !models.isEmpty && models.allSatisfy(LAAWorkModelSelection.metered) }
     }
 
+    /// Lightweight, zero-reflection cache key for `LAAModelEffortPickers` so
+    /// SwiftUI never runs `String(describing:)` Mirror reflection across nested
+    /// model/profile/preset-prompt trees on the main thread (0x8BADF00D fix).
+    static func menuDigest(_ groups: [HarnessGroup]) -> String {
+        var out = ""
+        out.reserveCapacity(groups.count * 64)
+        for group in groups {
+            out.append(group.id)
+            out.append("|")
+            for model in group.models {
+                out.append(model.id)
+                out.append(model.available ? ":1," : ":0,")
+                for profile in model.profiles {
+                    out.append(profile.id)
+                    out.append(profile.available == false ? "!;" : ";")
+                }
+            }
+            out.append("#")
+        }
+        return out
+    }
+
     /// A route billed per use: what the Bridge marks, else (an older Bridge)
     /// the paid providers LAAHarness knows.
     static func metered(_ profile: LAAWorkSessionOptions.Profile) -> Bool {

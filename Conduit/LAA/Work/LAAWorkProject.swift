@@ -179,7 +179,7 @@ struct LAAWorkProjectEditor: View {
                                  name: model?.label ?? (defaultProfile.isEmpty ? "共通の既定値" : "現在は選べないモデル"),
                                  effortFixed: (model?.efforts.count ?? 0) == 1,
                                  identifier: "work.project.default",
-                                 menuKey: [defaultProfile, String(describing: groups), model?.id ?? "", group?.id ?? ""]
+                                 menuKey: [defaultProfile, LAAWorkModelSelection.menuDigest(groups), model?.id ?? "", group?.id ?? ""]
                                      .joined(separator: "\u{1E}"),
                                  sheetBuilder: .init {
                 let resetAction = LAAModelPickerSnapshot.Action(

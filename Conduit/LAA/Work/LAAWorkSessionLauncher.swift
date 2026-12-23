@@ -299,7 +299,7 @@ struct LAAWorkSessionLauncher: View {
                     effortFixed: usesPersistent || (chosen?.profiles.count ?? 0) == 1,
                     identifier: "work.launch",
                     placeholder: usesPersistent ? "∞" : nil,
-                    menuKey: [profile, "\(fast)\(bypass)\(usesPersistent)", String(describing: harnesses), running?.id ?? "", chosen?.id ?? ""]
+                    menuKey: [profile, "\(fast)\(bypass)\(usesPersistent)", LAAWorkModelSelection.menuDigest(harnesses), running?.id ?? "", chosen?.id ?? ""]
                         .joined(separator: "\u{1E}"),
                     sheetBuilder: .init {
                         let notices = options == nil

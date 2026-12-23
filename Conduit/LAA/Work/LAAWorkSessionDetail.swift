@@ -772,7 +772,8 @@ struct LAAWorkSessionDetail: View {
                     // The children, one card per spawn batch, after the
                     // message each batch followed (LAASubagentGroup).
                     let placements = LAAWorkChildren.placements(workChildren, messages: shown)
-                    ForEach(placements.filter { $0.afterMessageID == nil }, id: \.id) { placement in
+                    let placementsByAnchor = Dictionary(grouping: placements, by: \.afterMessageID)
+                    ForEach(placementsByAnchor[nil] ?? [], id: \.id) { placement in
                         subagentGroup(placement)
                     }
                     ForEach(Array(shown.enumerated()), id: \.element.id) { index, message in
@@ -786,7 +787,7 @@ struct LAAWorkSessionDetail: View {
                                               quote = LAAWorkQuoteRequest(text: text, token: (quote?.token ?? 0) &+ 1)
                                           }, cwd: session.cwd)
                         .id(message.id)
-                        ForEach(placements.filter { $0.afterMessageID == message.id }, id: \.id) { placement in
+                        ForEach(placementsByAnchor[message.id] ?? [], id: \.id) { placement in
                             subagentGroup(placement)
                         }
                     }
