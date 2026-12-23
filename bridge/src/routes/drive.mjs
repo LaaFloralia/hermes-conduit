@@ -26,6 +26,14 @@ const RELAYED_HEADERS = [
 
 const badRequest = (code, message) => new BridgeError(400, code, message);
 
+// A client that disconnects aborts the Google read, and the stream then emits
+// AbortError whether or not pipeline() is listening yet. An 'error' nobody hears
+// ends the Bridge, so every stream of a content request gets a listener first.
+// pipeline() still reports the failure to the handler.
+function hearErrors(...streams) {
+  for (const stream of streams) stream?.on?.('error', () => {});
+}
+
 export function parseRange(header, size) {
   if (typeof header !== 'string' || header.trim() === '') return { kind: 'full' };
   const match = /^bytes=(.*)$/i.exec(header.trim());
@@ -474,7 +482,7 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
         Number(range[2]) - Number(range[1]) < 512 * 1024;
       if (req.method === 'GET' && bounded && typeof drive.prepareContent === 'function') {
         ({ found, opened } = await drive.prepareContent(id, { range: req.headers.range, signal: abort.signal }));
-        opened?.stream?.on?.('error', () => {});
+        hearErrors(opened?.stream);
       } else { found = await drive.get(id, { signal: abort.signal }); }
       if (abort.signal.aborted) return undefined;
     } catch (error) {
@@ -532,7 +540,7 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
 
     try {
       opened ??= await drive.open(id, { range: rangeHeader ?? null, signal: abort.signal, expectedVersion: itemVersion(item) });
-      opened?.stream?.on?.('error', () => {});
+      hearErrors(opened?.stream);
     } catch (error) {
       res.off('close', onClose);
       if (error?.name === 'AbortError') return undefined;
@@ -571,6 +579,7 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
         callback(null, chunk);
       },
     });
+    hearErrors(counter, res);
     try {
       await pipeline(opened.stream, counter, res, { signal: abort.signal });
     } catch (error) {

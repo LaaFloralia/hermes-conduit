@@ -15,12 +15,14 @@ import {
   resolveVoiceWorkerPath,
   testEndpointsEnabled,
 } from './config.mjs';
+import { installCrashGuard, tolerateSocketTosErrors } from './crash-guard.mjs';
 import { laneEnabled, validateLane } from './lane/guard.mjs';
 
 let bridge;
 let voiceWorker;
 let stopWorkReports = () => {};
 const isLane = laneEnabled();
+tolerateSocketTosErrors();
 try {
   const port = resolvePort();
   const stateDir = resolveStateDir();
@@ -52,6 +54,8 @@ try {
     },
   });
   const address = await bridge.listen({ port, host: HOST });
+  // Not earlier: an error before this point is a startup failure.
+  installCrashGuard();
   if (startWorkReports) {
     stopWorkReports = startWorkReports({ stateDir, log: (event) => process.stderr.write(JSON.stringify({ event }) + '\n') });
   }

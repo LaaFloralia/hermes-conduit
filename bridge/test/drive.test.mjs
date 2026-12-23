@@ -354,6 +354,33 @@ describe('drive content and ranges', () => {
     } finally { await isolated.close(); }
   });
 
+  it('hears an AbortError that the upstream emits after the pipeline is gone', async () => {
+    const adapter = fakeDrive({ slow: true });
+    const open = adapter.open;
+    let late = 0;
+    adapter.open = async (id, options) => {
+      const opened = await open(id, options);
+      options.signal.addEventListener('abort', () => setTimeout(() => {
+        late += 1;
+        opened.stream.emit('error', new DOMException('This operation was aborted', 'AbortError'));
+      }, 30), { once: true });
+      return opened;
+    };
+    const isolated = await startBridge({ drive: adapter });
+    try {
+      const auth = await pairDevice(isolated);
+      const controller = new AbortController();
+      const response = await fetch(`${isolated.base}/v1/drive/files/file_video_1/content`, {
+        headers: { authorization: `Bearer ${auth}` }, signal: controller.signal,
+      });
+      await response.body.getReader().read();
+      controller.abort();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(late, 1);
+      assert.equal((await isolated.request('/v1/health')).status, 200);
+    } finally { await isolated.close(); }
+  });
+
   it('aborts the upstream request when the client disconnects', async () => {
     const slow = fakeDrive({ slow: true });
     const slowBridge = await startBridge({ drive: slow });
