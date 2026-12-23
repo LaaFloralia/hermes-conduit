@@ -57,6 +57,12 @@ extension AppState {
     /// when it comes back: by then the chat may have moved on.
     static let pendingComposerSendAbsenceLimit: TimeInterval = 10 * 60
 
+    /// A waiting message whose chat is live and connected this long without
+    /// going is wedged, not reconnecting: its words go back to the composer
+    /// rather than leave "Sending…" up for good. Offline waits are never
+    /// stalled: waiting for the connection is what the message is for.
+    static let pendingComposerSendStallLimit: TimeInterval = 30
+
     var composerChatOnScreen: ComposerChatOnScreen {
         if showsPendingNewChat { return .newChat }
         if showsOfflineChatCopy, let copy = offlineChatPresentation {
@@ -312,7 +318,15 @@ extension AppState {
         guard let pending = pendingComposerSend else { return }
         guard !composerDraftStore.unknownSubmissions.contains(where: {
             $0.dashboardID == pending.dashboardID && composerDraftKeysAreSameChat($0.key, pending.draftKey)
-        }) else { return }
+        }) else {
+            // Never send while Hermes may already have this chat's earlier
+            // message: the composer's own unknown-delivery notice resolves
+            // it. Keep looking while the chat is live and connected, but
+            // bounded — a chat that stays blocked hands the words back
+            // instead of sitting on "Sending…" for good.
+            settleBlockedPendingComposerSend(pending, recheckWhenDisconnected: false)
+            return
+        }
         // Another dashboard's: its file stays, and the next visit there
         // puts it back as a draft.
         guard pending.dashboardID == activeDashboardID else {
@@ -332,13 +346,48 @@ extension AppState {
             returnPendingComposerSendToDraft(pending, saysWhy: false)
             return
         }
-        guard composerIsEnabled, isConnected, client != nil else { return }
+        guard composerIsEnabled, isConnected, client != nil else {
+            // A socket that is up while nothing is reconnecting is a wedge:
+            // arm the ordinary retry so the chat can become ready.
+            if isConnected { rearmUnownedTransportRecoveryIfWedged() }
+            // Connected but still blocked (reconnecting, syncing, settling):
+            // keep looking, bounded, so "Sending…" can never wedge for good.
+            settleBlockedPendingComposerSend(pending, recheckWhenDisconnected: false)
+            return
+        }
         // A sync or reconnect still running could replace the chat.
         guard !isSettlingConnection else {
-            recheckPendingComposerSendSoon()
+            settleBlockedPendingComposerSend(pending, recheckWhenDisconnected: true)
             return
         }
         deliverPendingComposerSend(pending)
+    }
+
+    /// The waiting message can't go yet and its chat is on screen. A live,
+    /// connected chat that stays blocked past `pendingComposerSendStallLimit`
+    /// is wedged: its words go back to the composer instead of leaving
+    /// "Sending…" up for good. Otherwise it is looked at again shortly —
+    /// always while settling, and while connected for the other blockers.
+    /// An offline wait is never stalled and arms no poll of its own: the
+    /// connection and turn changes that can free it already schedule a check.
+    private func settleBlockedPendingComposerSend(_ pending: PendingComposerSend, recheckWhenDisconnected: Bool) {
+        if pendingComposerSendHasStalled(pending) {
+            returnPendingComposerSendToDraft(pending)
+        } else if isConnected || recheckWhenDisconnected {
+            recheckPendingComposerSendSoon()
+        }
+    }
+
+    /// Whether a waiting message has been held up on a live, connected chat
+    /// past the stall limit. Both the socket and the message must be older
+    /// than the limit, so a message queued offline doesn't stall the moment
+    /// its connection lands: only a chat that has been up for the limit with
+    /// the message still not going counts.
+    private func pendingComposerSendHasStalled(_ pending: PendingComposerSend, now: Date = Date()) -> Bool {
+        guard isConnected else { return false }
+        let connectedFor: TimeInterval = connectedAt.map { now.timeIntervalSince($0) } ?? .infinity
+        guard connectedFor > Self.pendingComposerSendStallLimit else { return false }
+        return now.timeIntervalSince(pending.queuedAt) > Self.pendingComposerSendStallLimit
     }
 
     /// Through the normal send, busy mode and all. One that doesn't go

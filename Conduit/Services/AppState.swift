@@ -7054,7 +7054,9 @@ final class AppState: ObservableObject {
         let automaticWorkToken: ChatResumeAutomaticWorkToken?
     }
     private var owedPostConnectBootstrap: OwedPostConnectBootstrap?
-    private var connectedAt: Date?
+    /// When the current socket came up. Read by the waiting-message settle
+    /// to tell an offline wait from a connected chat that is wedged.
+    var connectedAt: Date?
     private var sessionCatalogCache = SessionCatalogCache()
     /// Counts catalog reads as they start, so the slow read a chat sync left
     /// for later can tell that a newer read began while it was paging.
@@ -15716,6 +15718,16 @@ final class AppState: ObservableObject {
         let previousClient = client
         let client = makeClient(connection: conn, profile: profile)
         self.client = client
+        defer {
+            // An attempt that returns before its chat is ready (a superseded
+            // generation, a cancelled task) must not leave `isConnecting`
+            // set: it reads as "Connecting…" and holds a waiting message
+            // with nothing left to finish it. Only this attempt's own flag,
+            // never a newer attempt's: a newer connect replaces
+            // `self.client` before it awaits anything. The lease defer below
+            // runs after this one, so it settles the orphaned sync state.
+            if self.client === client, isConnecting { isConnecting = false }
+        }
         previousClient?.disconnect()
         #if LAA_BUILD
         laaBootstrappingClient = client
@@ -21547,13 +21559,23 @@ final class AppState: ObservableObject {
 
     /// Arms the ordinary backed-off retry for a connection nothing else is
     /// restoring. Off screen it arms nothing: the next `.active` reconnects.
-    private func rearmUnownedTransportRecovery() {
+    func rearmUnownedTransportRecovery() {
         guard connection != nil, !isConnecting, !isProfileSwitching, canRunTransportRecovery,
               lastConnectionFailure != .loginRequired else { return }
         if isConnected { isConnected = false }
         turnState = .reconnecting
         guard reconnectTask == nil, !reconnectProbeInFlight else { return }
         scheduleReconnectAfterFailedSync()
+    }
+
+    /// A socket that is up while nothing is connecting, reconnecting or
+    /// scheduled is a wedge (a reconnect that stopped early): arms the
+    /// ordinary retry for it so a chat waiting to become ready can go.
+    /// Never steals an attempt already in flight.
+    func rearmUnownedTransportRecoveryIfWedged() {
+        guard isConnected, turnState == .reconnecting, !isConnecting,
+              reconnectTask == nil, activeAutomaticReconnectOperation == nil else { return }
+        rearmUnownedTransportRecovery()
     }
 
     /// Something cancelled the request; the server refused nothing.

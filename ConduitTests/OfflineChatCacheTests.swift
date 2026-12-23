@@ -2078,6 +2078,210 @@ final class OfflineChatCacheTests: XCTestCase {
         )
     }
 
+    // MARK: - Settling a waiting message that can't go
+
+    /// A socket that is up with nothing connecting, reconnecting or
+    /// scheduled is a wedge: settling arms the ordinary retry for it
+    /// instead of leaving the waiting message on "Sending…" with nothing
+    /// left to make its chat ready.
+    func testASettlingMessageRearmsAnUnownedReconnectingSocket() throws {
+        let recorder = PendingSendReconnectRecorder()
+        let (appState, store, dashboard) = makePendingSendAppState(recorder: recorder)
+        let connection = HermesConnection(baseUrl: "https://one.example", ticket: "ticket")
+        appState.connection = connection
+        appState.client = HermesClient(connection: connection, profile: "default")
+        appState.isConnecting = false
+        appState.isConnected = true
+        appState.connectedAt = Date()
+        appState.setTurnStateForTesting(.reconnecting)
+        let pending = seedLiveWaitingMessage(appState, store, dashboard: dashboard)
+        XCTAssertTrue(recorder.delays.isEmpty)
+
+        appState.settlePendingComposerSend()
+
+        XCTAssertEqual(recorder.delays.count, 1, "The unowned reconnect is armed")
+        XCTAssertFalse(appState.isConnected, "The wedge hands recovery back to the reconnect loop")
+        XCTAssertEqual(appState.turnState, .reconnecting)
+        XCTAssertFalse(appState.isConnecting)
+        XCTAssertEqual(appState.pendingComposerSend?.id, pending.id, "Nothing was sent or lost")
+        XCTAssertEqual(store.loadPendingSends(dashboardID: dashboard).map(\.id), [pending.id])
+    }
+
+    /// A live, connected chat that stays blocked past the stall limit hands
+    /// the waiting message back to the composer: "Sending…" can't wedge for
+    /// good, and nothing is sent on its own.
+    func testALiveConnectedChatBlockedPastTheStallLimitReturnsTheMessageToItsDraft() throws {
+        let sent = SentPrompts()
+        let recorder = PendingSendReconnectRecorder()
+        let (appState, store, dashboard) = makePendingSendAppState(
+            recorder: recorder,
+            lifecycleOperations: ChatResumeLifecycleOperations(sendPrompt: { _, sessionID, text in
+                sent.prompts.append((sessionID, text))
+                return .accepted
+            })
+        )
+        let connection = HermesConnection(baseUrl: "https://one.example", ticket: "ticket")
+        appState.connection = connection
+        appState.client = HermesClient(connection: connection, profile: "default")
+        appState.isConnecting = true
+        appState.isConnected = true
+        let stalled = Date().addingTimeInterval(-(AppState.pendingComposerSendStallLimit + 5))
+        appState.connectedAt = stalled
+        appState.setTurnStateForTesting(.reconnecting)
+        let pending = seedLiveWaitingMessage(appState, store, dashboard: dashboard, queuedAt: stalled)
+
+        appState.settlePendingComposerSend()
+
+        XCTAssertNil(appState.pendingComposerSend, "Not left on \"Sending…\" for good")
+        XCTAssertTrue(sent.prompts.isEmpty, "Nothing was sent on its own")
+        let request = try XCTUnwrap(appState.composerRestoreRequests.first)
+        XCTAssertEqual(request.pending?.id, pending.id)
+        XCTAssertEqual(request.draft.text, "Hello")
+        XCTAssertEqual(request.key, pending.draftKey)
+        XCTAssertEqual(
+            appState.composerNotice,
+            AppLocalization.string("Your message wasn't sent. It's back in the composer.")
+        )
+        XCTAssertEqual(store.loadPendingSends(dashboardID: dashboard).map(\.id), [pending.id],
+                       "The words stay on disk until the composer takes them")
+        XCTAssertNil(appState.pendingComposerSendRecheckTask, "The recheck loop stops")
+        XCTAssertTrue(recorder.delays.isEmpty, "No reconnect is armed: the socket is up")
+    }
+
+    /// An offline wait is what the waiting message is for: it is never
+    /// stalled, however long it has been queued.
+    func testAMessageQueuedOfflineIsNotStalledWhileDisconnected() throws {
+        let recorder = PendingSendReconnectRecorder()
+        let (appState, store, dashboard) = makePendingSendAppState(recorder: recorder)
+        let connection = HermesConnection(baseUrl: "https://one.example", ticket: "ticket")
+        appState.connection = connection
+        appState.client = HermesClient(connection: connection, profile: "default")
+        appState.isConnecting = true
+        appState.isConnected = false
+        appState.connectedAt = nil
+        appState.setTurnStateForTesting(.reconnecting)
+        let pending = seedLiveWaitingMessage(
+            appState, store, dashboard: dashboard,
+            queuedAt: Date().addingTimeInterval(-(AppState.pendingComposerSendStallLimit + 5))
+        )
+
+        appState.settlePendingComposerSend()
+
+        XCTAssertEqual(appState.pendingComposerSend?.id, pending.id, "An offline message keeps waiting")
+        XCTAssertTrue(appState.composerRestoreRequests.isEmpty)
+        XCTAssertNil(appState.pendingComposerSendRecheckTask, "An offline wait arms no poll of its own")
+        XCTAssertTrue(recorder.delays.isEmpty)
+    }
+
+    /// A message queued offline isn't stalled the moment its connection
+    /// lands: only a chat that has been up for the limit with the message
+    /// still not going counts.
+    func testAMessageQueuedOfflineDoesNotStallWhenItsConnectionJustLanded() throws {
+        let recorder = PendingSendReconnectRecorder()
+        let (appState, store, dashboard) = makePendingSendAppState(recorder: recorder)
+        let connection = HermesConnection(baseUrl: "https://one.example", ticket: "ticket")
+        appState.connection = connection
+        appState.client = HermesClient(connection: connection, profile: "default")
+        appState.isConnecting = true
+        appState.isConnected = true
+        appState.connectedAt = Date()
+        appState.setTurnStateForTesting(.synchronizing)
+        let pending = seedLiveWaitingMessage(
+            appState, store, dashboard: dashboard,
+            queuedAt: Date().addingTimeInterval(-(AppState.pendingComposerSendStallLimit + 5))
+        )
+
+        appState.settlePendingComposerSend()
+
+        XCTAssertEqual(appState.pendingComposerSend?.id, pending.id, "A fresh socket is still settling")
+        XCTAssertTrue(appState.composerRestoreRequests.isEmpty)
+        XCTAssertTrue(recorder.delays.isEmpty)
+    }
+
+    /// A connect that returns after its client was installed but before its
+    /// chat was ready (here its task is cancelled at the handshake) must not
+    /// leave `isConnecting` set: that reads as "Connecting…" and holds a
+    /// waiting message with nothing left to finish it.
+    func testAConnectCancelledBeforeItsChatIsReadyDoesNotLeaveIsConnectingSet() async throws {
+        let recorder = PendingSendReconnectRecorder()
+        let gate = ControlledSuspension()
+        let (appState, _, _) = makePendingSendAppState(
+            recorder: recorder,
+            lifecycleOperations: ChatResumeLifecycleOperations(connectClient: { _ in
+                await gate.suspend()
+            })
+        )
+        let connection = HermesConnection(baseUrl: "https://one.example", ticket: "ticket")
+        let connect = Task { @MainActor in
+            await appState.connect(with: connection)
+        }
+        await gate.waitUntilSuspended()
+        connect.cancel()
+        gate.resume()
+        await connect.value
+
+        XCTAssertFalse(appState.isConnecting, "The cancelled attempt's own flag is cleared")
+        XCTAssertFalse(appState.isConnected)
+        XCTAssertNotEqual(appState.turnState, .synchronizing, "The orphaned sync lease settles")
+        XCTAssertFalse(recorder.delays.isEmpty, "The connection it left is handed to the reconnect loop")
+    }
+
+    /// A live chat on screen with a waiting message recorded for it.
+    @discardableResult
+    private func seedLiveWaitingMessage(
+        _ appState: AppState,
+        _ store: OfflineChatCacheStore,
+        dashboard: UUID,
+        text: String = "Hello",
+        queuedAt: Date = Date()
+    ) -> PendingComposerSend {
+        appState.sessions = [session("stored-a")]
+        appState.activeSessionId = "stored-a"
+        let pending = PendingComposerSend(
+            draftText: text,
+            replyReference: nil,
+            dashboardID: dashboard,
+            profile: "default",
+            sessionIDs: ["stored-a"],
+            draftSessionID: "stored-a",
+            isNewChat: false,
+            title: "A",
+            queuedAt: queuedAt
+        )
+        store.recordPendingSend(pending)
+        appState.pendingComposerSend = pending
+        return pending
+    }
+
+    /// The pending-send tests' AppState with a reconnect scheduler they can
+    /// read: no timer runs on its own.
+    private func makePendingSendAppState(
+        recorder: PendingSendReconnectRecorder,
+        lifecycleOperations: ChatResumeLifecycleOperations = .live
+    ) -> (AppState, OfflineChatCacheStore, UUID) {
+        let defaults = makeScratchDefaults("OfflineChatCacheTests")
+        let dashboard = SavedDashboard(id: UUID(), label: "One", normalizedURL: "https://one.example")
+        let registry = SavedDashboardRegistry(activeDashboardID: dashboard.id, dashboards: [dashboard])
+        let store = makeStore()
+        let appState = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            dashboardRegistry: registry,
+            clearSessionPresentationCache: {},
+            reconnectScheduler: { delay, operation in
+                recorder.delays.append(delay)
+                recorder.operations.append(operation)
+                return {}
+            },
+            chatResumeLifecycleOperations: lifecycleOperations,
+            sessionPresentationCache: SessionPresentationCache(defaults: defaults),
+            offlineChatCache: store
+        )
+        appState.deviceConditions = { DeviceConditions() }
+        appState.reconnectJitter = { 1 }
+        return (appState, store, registry.activeDashboardID ?? dashboard.id)
+    }
+
     /// The waiting file goes with its dashboard and with a full wipe, but a
     /// dashboard switch keeps it for the next visit.
     func testTheWaitingFileLeavesWithItsDashboard() {
@@ -2673,6 +2877,13 @@ final class OfflineChatCacheTests: XCTestCase {
 @MainActor
 private final class OpenedChats {
     var ids: [String] = []
+}
+
+/// The reconnect delays a pending-send test's AppState armed, in order.
+@MainActor
+private final class PendingSendReconnectRecorder {
+    var delays: [TimeInterval] = []
+    var operations: [@MainActor () async -> Void] = []
 }
 
 /// The prompts a test's send seam received, in order.
