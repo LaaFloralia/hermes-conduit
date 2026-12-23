@@ -32,7 +32,7 @@ struct LAAReferenceMotionFixture: View {
                 ForEach(0..<18, id: \.self) { Text(verbatim: "Conversation \($0 + 1)").laaTextStyle(.body) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(LAASpace.s20)
+            .padding(LAASpacing.horizontal)
         }
     }
 
@@ -99,7 +99,7 @@ struct LAAReferenceMotionFixture: View {
                 Text(verbatim: "\(index)").laaTextStyle(.note).accessibilityIdentifier("laa.reference.track")
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, LAASpace.s20)
+            .padding(.horizontal, LAASpacing.horizontal)
             .background(LAAColor.background.ignoresSafeArea())
         }
         private func step(_ by: Int) { index = (index + by + items.count) % items.count }

@@ -80,7 +80,7 @@ final class LAAMotionTabCache: ObservableObject {
                 if Task.isCancelled { return }
                 let key = Key(kind: kind, scale: scale)
                 guard let regular = render(kind: kind, selected: false, progress: 0, scale: scale),
-                      let selected = selected(kind: kind, progress: 1, scale: scale) else {
+                      let selected = renderSelected(kind: kind, progress: 1, scale: scale) else {
                     return
                 }
                 pairs[key] = (regular, selected)
@@ -103,7 +103,7 @@ final class LAAMotionTabCache: ObservableObject {
                 if Task.isCancelled { return }
                 let t = Double(i) / Double(n)
                 let p = CGFloat(LAAMotionTabKind.curve.value(at: t))
-                guard let image = selected(kind: kind, progress: p, scale: scale) else {
+                guard let image = renderSelected(kind: kind, progress: p, scale: scale) else {
                     ok = false
                     break
                 }
@@ -114,7 +114,7 @@ final class LAAMotionTabCache: ObservableObject {
         }
     }
 
-    private func selected(kind: LAAMotionTabKind, progress: CGFloat, scale: CGFloat) -> Selected? {
+    private func renderSelected(kind: LAAMotionTabKind, progress: CGFloat, scale: CGFloat) -> Selected? {
         guard let ink = render(kind: kind, selected: true, progress: progress, scale: scale, layer: .ink),
               let part = render(kind: kind, selected: true, progress: progress, scale: scale, layer: .part) else { return nil }
         return Selected(ink: ink, part: part)

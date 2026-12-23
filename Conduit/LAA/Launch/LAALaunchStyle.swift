@@ -31,7 +31,7 @@ final class LAALaunchStyleStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        style = defaults.string(forKey: Self.defaultsKey).flatMap(LAALaunchStyle.init) ?? .defaultStyle
+        style = defaults.string(forKey: Self.defaultsKey).flatMap(LAALaunchStyle.init(rawValue:)) ?? .defaultStyle
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "-laa-launch-style"), arguments.indices.contains(index + 1),

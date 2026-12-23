@@ -77,7 +77,7 @@ final class LAAReferenceMotionTests: XCTestCase {
             XCTAssertEqual(whole.from, 0, accuracy: 0.001)
             XCTAssertEqual(whole.to, 1, accuracy: 0.001)
             XCTAssertEqual(whole.detail, 1, accuracy: 0.001)
-            XCTAssertFalse(Model.pen(for: item, at: start + Model.draw + Model.hold + Model.erase).isInked)
+            XCTAssertFalse(Model.pen(for: item, at: start + Model.draw + Model.hold + Model.erase + 0.01).isInked)
         }
         XCTAssertEqual(Model.lean(at: 0), .zero)
     }

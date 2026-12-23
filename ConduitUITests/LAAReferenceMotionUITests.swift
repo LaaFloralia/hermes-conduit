@@ -39,7 +39,8 @@ final class LAAReferenceMotionUITests: XCTestCase {
     }
 
     func testPullToRefreshRunsOncePerPull() {
-        for (surface, extra) in [("refresh", []), ("refresh-veritas", []), ("refresh", ["-LAA_FORCE_REDUCE_MOTION"])] {
+        let runs: [(String, [String])] = [("refresh", []), ("refresh-veritas", []), ("refresh", ["-LAA_FORCE_REDUCE_MOTION"])]
+        for (surface, extra) in runs {
             let app = launch(surface, extra)
             let count = app.staticTexts["laa.reference.count"]
             XCTAssertTrue(count.waitForExistence(timeout: 20))
@@ -101,7 +102,7 @@ final class LAAReferenceMotionUITests: XCTestCase {
             low.press(forDuration: 0.03, thenDragTo: low.withOffset(CGVector(dx: 0, dy: -190)), withVelocity: 160, thenHoldForDuration: 0.4)
             pause(0.8)
             still(app, "today-\(name)-1-joined")
-            for tab in ["Chat", "Work", "Focus", "Studio", "Plan"] where app.laaTab(tab).exists {
+            for tab in ["Chat", "Work", "Focus", "Astrantia", "Plan"] where app.laaTab(tab).exists {
                 app.laaTab(tab).tap()
                 pause(0.9)
                 still(app, "tab-\(name)-\(tab.lowercased())")
@@ -114,9 +115,8 @@ final class LAAReferenceMotionUITests: XCTestCase {
 
     private func launch(_ surface: String, _ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-LAA_REFERENCE_MOTION", surface, "-LAA_UI_TEST_ISOLATED_BRIDGE",
-                               "-conduit.themePreference", "light"].filter { !($0 == "light" && extra.contains("-conduit.themePreference"))
-                                   && !($0 == "-conduit.themePreference" && extra.contains($0)) } + extra
+        let theme = extra.contains("-conduit.themePreference") ? [] : ["-conduit.themePreference", "light"]
+        app.launchArguments = ["-LAA_REFERENCE_MOTION", surface, "-LAA_UI_TEST_ISOLATED_BRIDGE"] + theme + extra
         app.launchInLab()
         return app
     }
