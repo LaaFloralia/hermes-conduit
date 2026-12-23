@@ -131,7 +131,12 @@ function makeRegistry({ claudeMax = true, keepPickerClaudeRows = false, includeA
 function assertIndependentPickerRoutes(opts) {
   assert.ok(!opts.profiles.some(p => p.provider === 'devin' || p.provider === 'pi-local' || p.provider === 'local'));
   assert.ok(!opts.harnesses.some(h => h.id === 'devin' || h.id === 'pi-local' || h.id === 'local'));
-  assert.ok(!opts.profiles.some(p => p.model === 'claude-opus-5-5' || p.id.startsWith('agy-opus-')));
+  assert.ok(!opts.profiles.some(p => p.model === 'claude-opus-5-5'));
+  const ultra = opts.profiles.filter(p => p.id.startsWith('agy-opus-'));
+  assert.deepEqual(ultra.map(p => p.id), ['agy-opus-56-medium', 'agy-opus-56-high']);
+  assert.ok(ultra.every(p => p.provider === 'antigravity' && p.model === 'claude-opus-5-6'
+    && p.manual && !p.metered && p.label.includes('Google AI Ultra')));
+  assert.ok(!opts.chat.models.some(m => m.provider === 'antigravity' && m.model === 'claude-opus-5-6'));
   assert.ok(!opts.chat.models.some(m => m.model === 'claude-opus-5-5' || m.provider === 'devin' || m.provider === 'pi-local'));
   assert.deepEqual(opts.profiles.filter(p => p.id.startsWith('carbon-')).map(p => p.id), ['carbon-high']);
   const chatCarbon = opts.chat.models.find(m => m.provider === 'antigravity' && m.model === 'gemini-4-carbon');
@@ -645,3 +650,18 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(adv.prompt), false);
 });
 
+
+test('Ultra Opus waits for a fresh Antigravity offer independently of Claude Max', async () => {
+  const { withAvailability } = await import('../src/sessions/availability.mjs');
+  const profile = { provider: 'antigravity', model: 'claude-opus-5-6', label: 'Claude Opus 5.6（Google AI Ultra）' };
+  const catalog = (available, age = 0) => () => JSON.stringify({
+    available, checkedAt: new Date(Date.now() - age).toISOString(), accounts: ['ultra2'],
+  });
+  for (const read of [() => '{}', catalog(false), catalog(true, 12 * 3600_000)]) {
+    assert.equal(withAvailability(profile, null, read).available, false);
+    assert.match(withAvailability(profile, null, read).label, /提供待ち/);
+    assert.notEqual(withAvailability({ ...profile, provider: 'claude' }, null, read).available, false);
+  }
+  assert.notEqual(withAvailability(profile, null, catalog(true)).available, false);
+  assert.equal(withAvailability(profile, { modelIds: ['gemini-4-neon'] }, catalog(true)).available, false);
+});
