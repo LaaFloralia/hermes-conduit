@@ -80,13 +80,13 @@ final class LAAUsageV2ModelTests: XCTestCase {
 
     func testFableNeverMovesTheWorkGauge() throws {
         let items = try F.items(fable: F.fable(0.0))
-        // Active weekly quotas are ChatGPT Pro (66), OpenCode Go (72) and AI Ultra (88);
-        // Claude Ultra (49) is On Hold and Fable (0) never moves the needle.
-        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items), 66)
-        let withoutCodex = items.filter { !$0.id.hasPrefix("provider.codex.") }
-        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(withoutCodex), 72, "Active OpenCode Go moves the needle when lower than AI Ultra")
-        let ultraAndClaudeOnly = withoutCodex.filter { !$0.id.hasPrefix("provider.opencode-go.") }
-        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(ultraAndClaudeOnly), 88, "Claude Ultra is On Hold: the gauge reads AI Ultra")
+        // Active weekly quotas are Claude Max (49), ChatGPT Pro (66) and AI Ultra (88);
+        // OpenCode Go (72) was removed from Usage on 2026-12-20 and Fable (0) never moves the needle.
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items), 49)
+        let withoutClaude = items.filter { !$0.id.hasPrefix("provider.claude.") }
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(withoutClaude), 66)
+        let withoutClaudeAndCodex = withoutClaude.filter { !$0.id.hasPrefix("provider.codex.") }
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(withoutClaudeAndCodex), 88, "Removed OpenCode Go never moves the needle; the gauge reads AI Ultra")
         // The legacy pool accounts (sub2–sub4) stay out of Work's gauge.
         XCTAssertNil(LAAUsageGauge.lowestWeeklyRemaining(try F.decode(Array(F.rows()[4...6]))))
     }
@@ -107,16 +107,16 @@ final class LAAUsageV2ModelTests: XCTestCase {
         let item = try claude(items)
         XCTAssertEqual(item.ordinaryWindows.count, 2)
         XCTAssertEqual(item.weeklyWindow?.remainingPercent, 49)
-        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items), 66, "Claude Ultra is On Hold and scoped windows are ignored")
-        // Claude Ultra is On Hold (2026-12-09): no widget row carries it.
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items), 49, "Ordinary Claude Max weekly is 49; scoped windows and Fable are ignored")
         let widget = LAAWidgetUsageBuilder.make(items: items, receivedAt: now)
-        XCTAssertNil(widget.meters.first { $0.id.hasPrefix("provider.claude.") })
+        XCTAssertEqual(widget.meters.first { $0.id == "provider.claude.quota.weekly" }?.remainingPercent, 49)
+        XCTAssertNil(widget.meters.first { $0.id == "provider.claude.quota.fable" })
     }
 
     // MARK: Widget rows
 
-    /// Owner, 2026-12-09: the widget shows the two Ultra accounts, Ultra1
-    /// then Ultra2, 5h and 7d each; Claude Ultra has no row.
+    /// Owner, 2026-12-09 / 2026-12-20: the widget shows the two Ultra accounts
+    /// (Ultra1 then Ultra2, 5h and 7d each), ChatGPT Pro 7d, and Claude Max 5h / 7d.
     func testTheWidgetHoldsBothUltraAccounts() throws {
         let usage = LAAWidgetUsageBuilder.make(items: try F.multiUltraItems(), receivedAt: now)
         let rows = LAAWidgetUsageBuilder.widgetMeters(usage)
@@ -134,12 +134,13 @@ final class LAAUsageV2ModelTests: XCTestCase {
         // Ultra2 keeps its rows before the feed reports it: unknown, never 0%.
         let ultra1Only = LAAWidgetUsageBuilder.make(items: try F.items(), receivedAt: now)
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetRows(for: ultra1Only).map(\.label),
-                       ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "ChatGPT Pro 7d"])
-        XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(ultra1Only).map(\.label), ["AI Ultra 5h", "AI Ultra 7d"])
+                       ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "ChatGPT Pro 7d", "Claude Max 5h", "Claude Max 7d"])
+        XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(ultra1Only).map(\.label),
+                       ["AI Ultra 5h", "AI Ultra 7d", "ChatGPT Pro 7d", "Claude Max 5h", "Claude Max 7d"])
     }
 
-    /// Claude Ultra stays in use through 2026-12-13 from the On Hold card,
-    /// which still reads 7d and Mythos from the same feed.
+    /// Claude Max is active and still reads 7d and Mythos from the same feed;
+    /// Claude API remains On Hold.
     func testOnHoldClaudeCardStillShowsMythos() throws {
         var rows = F.rows()
         var detail = try XCTUnwrap(rows[2]["detail"] as? [String: Any])
@@ -151,47 +152,51 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(app.map(\.label), ["7d", "Mythos"])
         XCTAssertEqual(app.map(\.remainingPercent), [49, 32])
         let slot = try XCTUnwrap(LAAWidgetUsageBuilder.slots.first { $0.provider == "claude" })
-        XCTAssertTrue(slot.isOnHold)
-        XCTAssertFalse(slot.showsInWidget)
+        XCTAssertFalse(slot.isOnHold)
+        XCTAssertTrue(slot.showsInWidget)
+        let apiSlot = try XCTUnwrap(LAAWidgetUsageBuilder.slots.first { $0.provider == "claude-api" })
+        XCTAssertTrue(apiSlot.isOnHold)
+        XCTAssertFalse(apiSlot.showsInWidget)
     }
 
-    /// Owner, 2026-11-29 / 2026-12-05 / 2026-12-09 / 2026-12-12 / 2026-12-14:
-    /// every active service is a card (AI Ultra, ChatGPT Pro, OpenCode,
-    /// AI Ultra (Others), Muse, Refuseless); held providers (Claude Ultra,
-    /// Claude API) fold into the bottom collapsed `On Hold` disclosure;
-    /// retired providers stay gone. AI Ultra and ChatGPT Pro reach the widget.
+    /// Owner, 2026-12-18 / 2026-12-20: active services (AI Ultra, ChatGPT Pro,
+    /// Claude Max, ChatGPT Plus, AI Ultra (Others), Muse, DeepInfra, Refuseless)
+    /// render as active cards; Claude API folds into On Hold; OpenCode Go and
+    /// retired providers stay out of Usage cards.
     func testEveryServiceIsACardAndTheRetiredOnesAreGone() {
-        XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["google-ai-pro", "codex"])
+        XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["google-ai-pro", "codex", "claude"])
         XCTAssertEqual(LAAWidgetUsageBuilder.cardSlots.map(\.name),
-                       ["AI Ultra", "ChatGPT Pro", "OpenCode", "AI Ultra (Others)", "Muse", "Refuseless", "Claude Ultra", "Claude API"])
+                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "DeepInfra", "Refuseless", "Claude API"])
         XCTAssertEqual(LAAWidgetUsageBuilder.activeCardSlots.map(\.name),
-                       ["AI Ultra", "ChatGPT Pro", "OpenCode", "AI Ultra (Others)", "Muse", "Refuseless"])
+                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "DeepInfra", "Refuseless"])
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.provider),
-                       ["claude", "claude-api"])
+                       ["claude-api"])
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.name),
-                       ["Claude Ultra", "Claude API"])
+                       ["Claude API"])
         XCTAssertEqual(LAAHeldServicesCopy.sectionTitle, "On Hold")
-        XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { ["liquid", "deepseek", "magnific"].contains($0.provider) })
+        XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { ["liquid", "deepseek", "magnific", "opencode-go"].contains($0.provider) })
         XCTAssertFalse(WidgetUsageSnapshot.shownProviders.contains("magnific"))
+        XCTAssertFalse(WidgetUsageSnapshot.shownProviders.contains("opencode-go"))
         XCTAssertNil(LAAUsageGroup(id: "provider.magnific", label: "Magnific", items: []).serviceURL)
         XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { $0.name.contains("Gemini") || $0.name.contains("(laalabx)") })
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetRows.map(\.label),
-                       ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "ChatGPT Pro 7d"])
+                       ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "ChatGPT Pro 7d", "Claude Max 5h", "Claude Max 7d"])
         XCTAssertEqual(LAAWidgetUsageBuilder.dropOrder,
-                       ["provider.google-ai-pro.quota.session", "provider.google-ai-pro-ultra2.quota.session"])
+                       ["provider.google-ai-pro.quota.session", "provider.google-ai-pro-ultra2.quota.session", "provider.claude.quota.session"])
         XCTAssertEqual(LAAWidgetUsageBuilder.dropSteps(for: nil), [LAAWidgetUsageBuilder.dropOrder],
-                       "both accounts' 5h give way together")
+                       "all five-hour rows give way together")
     }
 
     func testUsageMarksIdentifyTheProviderNotTheModelsItRuns() {
         let expected = ["claude": "LAAClaudeMark", "google-ai-pro": "LAAAntigravityMark", "claude-api": "LAAClaudeMark",
-                        "google-ai-ultra-others": "LAAAntigravityMark", "codex": "LAAOpenAIMark"]
+                        "google-ai-ultra-others": "LAAAntigravityMark", "codex": "LAAOpenAIMark", "codex-plus": "LAAOpenAIMark"]
         let appMarks = LAAWidgetUsageBuilder.slots.reduce(into: [String: String]()) { result, slot in
             result[slot.provider] = LAAUsageProviderMark.asset(for: slot.provider)
         }
         XCTAssertEqual(appMarks, expected)
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetRows.map { LAAUsageProviderMark.asset(for: $0.provider) },
-                       ["LAAAntigravityMark", "LAAAntigravityMark", "LAAAntigravityMark", "LAAAntigravityMark", "LAAOpenAIMark"])
+                       ["LAAAntigravityMark", "LAAAntigravityMark", "LAAAntigravityMark", "LAAAntigravityMark",
+                        "LAAOpenAIMark", "LAAClaudeMark", "LAAClaudeMark"])
         XCTAssertEqual(LAAUsageProviderMark.asset(for: "google-ai-pro-ultra2"), "LAAAntigravityMark")
         XCTAssertEqual(LAAUsageProviderMark.asset(for: "google-ai-pro-ultra3"), "LAAAntigravityMark")
         XCTAssertEqual(LAAUsageProviderMark.asset(for: "google-ai-ultra2-others"), "LAAAntigravityMark")
@@ -291,10 +296,10 @@ final class LAAUsageV2ModelTests: XCTestCase {
         let usage = LAAWidgetUsageBuilder.make(items: try F.multiUltraItems(), receivedAt: now)
         XCTAssertEqual(usage.meters.map(\.label), ["AI Ultra 7d", "AI Ultra 2 7d", "AI Ultra 5h", "AI Ultra 2 5h"])
         let widgetRows = LAAWidgetUsageBuilder.widgetRows(for: usage)
-        XCTAssertEqual(widgetRows.map(\.label), ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "ChatGPT Pro 7d"])
-        XCTAssertEqual(widgetRows.map(\.provider), ["google-ai-pro", "google-ai-pro", "google-ai-pro-ultra2", "google-ai-pro-ultra2", "codex"])
+        XCTAssertEqual(widgetRows.map(\.label), ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "ChatGPT Pro 7d", "Claude Max 5h", "Claude Max 7d"])
+        XCTAssertEqual(widgetRows.map(\.provider), ["google-ai-pro", "google-ai-pro", "google-ai-pro-ultra2", "google-ai-pro-ultra2", "codex", "claude", "claude"])
         XCTAssertEqual(LAAWidgetUsageBuilder.dropSteps(for: usage),
-                       [["provider.google-ai-pro.quota.session", "provider.google-ai-pro-ultra2.quota.session"]])
+                       [["provider.google-ai-pro.quota.session", "provider.google-ai-pro-ultra2.quota.session", "provider.claude.quota.session"]])
 
         let shown = LAAWidgetUsageBuilder.widgetMeters(usage)
         XCTAssertEqual(shown.map(\.remainingPercent), [91, 88, 74, 62])
@@ -317,12 +322,12 @@ final class LAAUsageV2ModelTests: XCTestCase {
         // A third Ultra seat joins after the first two without hardcoding.
         let triple = LAAWidgetUsageBuilder.make(items: try F.multiUltraItems(includeUltra3: true), receivedAt: now)
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetRows(for: triple).map(\.label), [
-            "AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "AI Ultra 3 5h", "AI Ultra 3 7d", "ChatGPT Pro 7d"
+            "AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "AI Ultra 3 5h", "AI Ultra 3 7d", "ChatGPT Pro 7d", "Claude Max 5h", "Claude Max 7d"
         ])
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(triple).map(\.remainingPercent), [91, 88, 74, 62, 55, 44])
         XCTAssertEqual(LAAWidgetUsageBuilder.dropOrder(for: triple), [
             "provider.google-ai-pro.quota.session", "provider.google-ai-pro-ultra2.quota.session",
-            "provider.google-ai-pro-ultra3.quota.session",
+            "provider.google-ai-pro-ultra3.quota.session", "provider.claude.quota.session",
         ])
     }
 
@@ -370,11 +375,14 @@ final class LAAUsageV2ModelTests: XCTestCase {
         ],"checkedAt":785000000}
         """
         let old = try JSONDecoder().decode(WidgetUsageSnapshot.self, from: Data(json.utf8))
-        // Codex left with GPT (2026-11-28, D-42) and Claude Ultra went On Hold
-        // (2026-12-09): nothing in it has a place.
-        XCTAssertTrue(LAAWidgetUsageBuilder.widgetMeters(old).isEmpty)
-        // A snapshot the 2026-12-09 multi-Ultra build saved (Claude 7d and
-        // Mythos beside both accounts): only the Ultra rows render.
+        // OpenCode, Magnific and DeepSeek API stay out of the widget; active
+        // ChatGPT Pro (codex) and Claude Max weekly rows keep their place.
+        XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(old).map(\.id), [
+            "provider.codex.quota.weekly",
+            "provider.claude.quota.weekly",
+        ])
+        // A snapshot with Ultra1/Ultra2 and Claude weekly + Fable keeps the
+        // Ultra and Claude weekly rows while dropping Fable.
         func meter(_ id: String, _ amount: Double) -> WidgetUsageMeter {
             WidgetUsageMeter(id: id, label: id, unit: .percent, amount: amount, observedAt: now.addingTimeInterval(-60),
                              freshUntil: now.addingTimeInterval(540), resetsAt: nil, stale: false, retained: false)
@@ -384,20 +392,23 @@ final class LAAUsageV2ModelTests: XCTestCase {
             meter("provider.google-ai-pro-ultra2.quota.weekly", 62), meter("provider.claude.quota.fable", 32),
             meter("provider.google-ai-pro.quota.session", 91), meter("provider.google-ai-pro-ultra2.quota.session", 74),
         ], checkedAt: now)
-        XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(multi).map(\.amount), [91, 88, 74, 62])
+        XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(multi).map(\.amount), [91, 88, 74, 62, 49])
         // The new snapshot reads back unchanged.
         let new = LAAWidgetUsageBuilder.make(items: try F.multiUltraItems(), receivedAt: now)
         let decoded = try JSONDecoder().decode(WidgetUsageSnapshot.self, from: JSONEncoder().encode(new))
         XCTAssertEqual(decoded, new)
-        // An old snapshot as `previous` carries an Ultra number forward only
-        // while the feed gives no fresh answer; its Claude rows are left behind.
+        // An old snapshot as `previous` carries active widget rows forward while
+        // the feed gives no fresh answer.
         let carried = LAAWidgetUsageBuilder.make(items: [], receivedAt: now, previous: WidgetUsageSnapshot(meters: [
-            WidgetUsageMeter(id: "provider.claude.quota.weekly", label: "Claude", unit: .percent, amount: 12,
+            WidgetUsageMeter(id: "provider.claude.quota.weekly", label: "Claude Max 7d", unit: .percent, amount: 12,
                              observedAt: now.addingTimeInterval(-600), freshUntil: now, resetsAt: nil, stale: false, retained: false),
             WidgetUsageMeter(id: "provider.google-ai-pro-ultra2.quota.weekly", label: "AI Ultra 2 7d", unit: .percent, amount: 62,
                              observedAt: now.addingTimeInterval(-600), freshUntil: now, resetsAt: nil, stale: false, retained: false),
         ], checkedAt: now))
-        XCTAssertEqual(carried.meters.map(\.id), ["provider.google-ai-pro-ultra2.quota.weekly"])
+        XCTAssertEqual(carried.meters.map(\.id), [
+            "provider.google-ai-pro-ultra2.quota.weekly",
+            "provider.claude.quota.weekly",
+        ])
         XCTAssertEqual(carried.meters.first?.retained, true)
     }
 
@@ -508,6 +519,26 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(configuredRefuseless.amount, "$12.50")
         XCTAssertEqual(try XCTUnwrap(configuredRefuseless.amountFraction), 0.625, accuracy: 0.001)
         XCTAssertNil(configuredRefuseless.unreadLabel)
+
+        // Active DeepInfra prepaid balance ($20.00 grant, periodic /payment/checklist fetch, Auto Top-Up OFF).
+        let deepinfraItems = try F.decode([
+            ["id": "provider.deepinfra.balance", "kind": "balance", "label": "DeepInfra", "value": 9.52, "unit": "usd",
+             "source": "codexbar-usage-proxy", "observedAt": F.iso(-60), "availability": "available",
+             "stale": false, "estimated": false, "expired": false,
+             "detail": ["sourceKind": "live", "grantedAmount": 20.0]],
+        ])
+        let deepinfra = LAAUsageCardModel.amount(provider: "deepinfra", items: deepinfraItems, now: now)
+        XCTAssertEqual(deepinfra.amount, "$9.52")
+        XCTAssertEqual(try XCTUnwrap(deepinfra.amountFraction), 0.476, accuracy: 0.001)
+        XCTAssertNil(deepinfra.unreadLabel)
+
+        let deepinfraDown = try F.decode([
+            ["id": "provider.deepinfra.balance", "kind": "balance", "label": "DeepInfra", "value": NSNull(), "unit": "usd",
+             "source": "codexbar-usage-proxy", "observedAt": NSNull(), "availability": "unavailable",
+             "stale": false, "estimated": false, "expired": false, "nullReason": "fetch_failed"],
+        ])
+        let deepinfraUnavailable = LAAUsageCardModel.amount(provider: "deepinfra", items: deepinfraDown, now: now)
+        XCTAssertNil(deepinfraUnavailable.amount, "unavailable DeepInfra balance is unknown, never $0")
     }
 
     func testCardWindows() throws {
@@ -571,7 +602,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
         // Round-trip through JSON coding preserves thirdPartyWindows, and widget slots stay unchanged.
         let recoded = try JSONDecoder().decode([LAAUsageItem].self, from: JSONEncoder().encode(items))
         XCTAssertEqual(recoded[1].thirdPartyWindows(at: now).map(\.remainingPercent), [88.2, 94.1])
-        XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["google-ai-pro", "codex"])
+        XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["google-ai-pro", "codex", "claude"])
     }
 
     /// AI Ultra 2 (Others) (2026-12-09 / 2026-12-14): the second account's extras are their

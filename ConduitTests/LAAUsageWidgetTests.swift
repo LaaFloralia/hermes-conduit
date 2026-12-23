@@ -244,7 +244,8 @@ final class LAAUsageWidgetTests: XCTestCase {
         XCTAssertTrue(LAAWidgetUsageBuilder.activeCardSlots.contains { $0.provider == "deepinfra" && !$0.isOnHold })
         XCTAssertFalse(LAAWidgetUsageBuilder.onHoldCardSlots.contains { $0.provider == "opencode-go" })
         XCTAssertFalse(LAAOnHoldPolicy.isHeldUsageProvider("opencode-go"))
-        XCTAssertTrue(LAAOnHoldPolicy.isHeldUsageProvider("claude"))
+        XCTAssertFalse(LAAOnHoldPolicy.isHeldUsageProvider("claude"))
+        XCTAssertTrue(LAAOnHoldPolicy.isHeldUsageProvider("claude-api"))
         XCTAssertFalse(LAAOnHoldPolicy.isHeldUsageProvider("deepinfra"))
         let refuseless = try item("refuseless", kind: "balance", label: "Refuseless", value: 30, unit: "usd")
         XCTAssertEqual(LAAUsageGroup.displayGroups([refuseless]).map(\.label), ["Refuseless"])
@@ -254,7 +255,7 @@ final class LAAUsageWidgetTests: XCTestCase {
         XCTAssertTrue(LAAUsageGroup.displayGroups([liquid]).isEmpty)
         XCTAssertTrue(LAAUsageGroup.displayGroups([try item("opencode-go", label: "OpenCode Go")]).isEmpty)
         let widget = LAAWidgetUsageBuilder.make(items: items, receivedAt: now)
-        XCTAssertEqual(widget.meters.map(\.label), ["AI Ultra 7d", "ChatGPT Pro 7d", "AI Ultra 5h"])
+        XCTAssertEqual(widget.meters.map(\.label), ["AI Ultra 7d", "ChatGPT Pro 7d", "Claude Max 7d", "AI Ultra 5h", "Claude Max 5h"])
         XCTAssertTrue(widget.meters.allSatisfy { !$0.available })
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(widget).count, widget.meters.count)
         let retired = ["jev", "google-cloud", "google-flow", "fal", "antigravity", "magnific"]

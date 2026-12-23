@@ -165,7 +165,7 @@ extension LAAWorkModelSelection {
         if metered(profile) || profile.manual == true || profile.onHold == true || profile.uncensored == true { return false }
         if profile.model.lowercased().hasPrefix("gemini-pro-orchestrator") { return false }
         let provider = profile.provider.lowercased()
-        if ["dsh", "dsh-refuseless", "deepseek", "pi", "pi-google", "pi-opencode-go", "opencode-go", "opencode-free", "pi-opencode-free", "pi-openrouter", "pi-refuseless", "pi-colab-llm", "pi-local", "local", "ollama", "ollama-local", "lmstudio", "dots"].contains(provider) { return false }
+        if ["dsh", "dsh-refuseless", "deepseek", "pi", "pi-google", "pi-deepinfra", "pi-fireworks", "pi-opencode-go", "opencode-go", "opencode-free", "pi-opencode-free", "pi-openrouter", "pi-refuseless", "pi-colab-llm", "pi-local", "local", "ollama", "ollama-local", "lmstudio", "dots"].contains(provider) { return false }
         if let harness = profile.harness?.lowercased(),
            ["dsh", "dsh-worker", "dsh-orchestrator", "deepseek"].contains(harness) { return false }
         return true
