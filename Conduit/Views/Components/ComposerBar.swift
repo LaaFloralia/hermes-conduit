@@ -509,7 +509,11 @@ struct ComposerBar: View, Equatable {
         .padding(.top, 8)
         .padding(.bottom, 10)
 #endif
+#if LAA_BUILD
+        .animation(restsWhenIdle ? LAAGlassMotion.spring(.bar, reduceMotion: composerReducesMotion) : nil, value: rests)
+#else
         .animation(restsWhenIdle ? ConduitMotion.ease(reduceMotion: reduceMotion) : nil, value: rests)
+#endif
         .preference(key: V2ComposerExpandedKey.self, value: restsWhenIdle && !rests)
         .preference(key: V2ComposerTypingKey.self, value: Self.hidesMinimisedCallBar(restsWhenIdle: restsWhenIdle, isFocused: isFocused))
         .onChange(of: composerInUse, initial: true) { _, inUse in
@@ -914,7 +918,11 @@ struct ComposerBar: View, Equatable {
         .opacity(appState.turnState == .unsupportedGateway ? 0.7 : 1)
         .animation(actionMotion, value: action)
         // Send and the mic give way to dictation's Stop, and come back.
+#if LAA_BUILD
+        .animation(LAAGlassMotion.spring(.bar, reduceMotion: composerReducesMotion), value: dictationHoldsSendSlot)
+#else
         .animation(ConduitMotion.ease(reduceMotion: reduceMotion), value: dictationHoldsSendSlot)
+#endif
         .preferredColorScheme(appState.themePreference.colorScheme)
         .sheet(item: $repairContext) { context in
             ConnectionRepairSetupSheet(context: context)
@@ -1008,7 +1016,7 @@ struct ComposerBar: View, Equatable {
                         .foregroundStyle(LAAColor.secondaryText)
                         .frame(width: LAAIconSize.inline * LAAType.platformScale,
                                height: LAAIconSize.inline * LAAType.platformScale)
-                        .frame(width: LAAButtonMetrics.chromeIcon.hit, height: LAAButtonMetrics.chromeIcon.hit)
+                        .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
                         .contentShape(Rectangle())
                     #else
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -1347,7 +1355,11 @@ struct ComposerBar: View, Equatable {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             collapseTask = nil
+#if LAA_BUILD
+            withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: composerReducesMotion)) { holdsExpanded = false }
+#else
             withAnimation(ConduitMotion.ease(reduceMotion: reduceMotion)) { holdsExpanded = false }
+#endif
         }
     }
 
@@ -3591,7 +3603,11 @@ private struct ComposerSuggestionSurface: ViewModifier {
 private struct SlashSuggestionsOverlay: View {
     let commands: [SlashCommand]
     let onSelected: (SlashCommand) -> Void
+#if LAA_BUILD
+    @ScaledMetric(relativeTo: .caption2) private var categoryBadgeSize: CGFloat = LAAType.sectionSize
+#else
     @ScaledMetric(relativeTo: .caption2) private var categoryBadgeSize: CGFloat = 9
+#endif
 
     var body: some View {
         ScrollView {
@@ -3629,7 +3645,11 @@ private struct SlashSuggestionsOverlay: View {
                                     .foregroundStyle(.conduitAccent)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
+#if LAA_BUILD
+                                    .background(.conduitAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous))
+#else
                                     .background(.conduitAccent.opacity(0.12), in: Capsule())
+#endif
                             }
                         }
                         .padding(.horizontal, 14)
@@ -3662,9 +3682,9 @@ private struct ComposerActionChrome: ViewModifier {
 
     func body(content: Content) -> some View {
 #if LAA_BUILD
-        // The face carries its own glass (composerActionFace); the plain
-        // style keeps the system from dimming or tinting it when disabled.
-        content.buttonStyle(.plain)
+        // The face carries its own glass (composerActionFace); leave the
+        // button untouched so the outer tactile press style keeps its spring.
+        content
 #else
         content.conduitGlassControl(
             cornerRadius: ComposerShared.controlSize / 2,

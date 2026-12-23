@@ -649,7 +649,8 @@ struct LAAWorkDesktopSessionsView: View {
             if let selected {
                 NavigationStack {
                     LAAWorkSessionDetail(id: selected.id, projects: projects, workspaces: [], drafts: drafts,
-                                         seed: selected, initialChildren: allKnownSessions.filter { $0.parentId == selected.id })
+                                         seed: selected, initialChildren: allKnownSessions.filter { $0.parentId == selected.id },
+                                         cacheDeviceID: bridge.deviceID)
                         .id(selected.id)
                 }
             } else {
@@ -763,7 +764,7 @@ struct LAAWorkDesktopSessionsView: View {
                         .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
-                        .fontWeight(.semibold)
+                        .fontWeight(.regular)
                         .frame(width: LAAIconSize.inline * LAAType.platformScale,
                                height: LAAIconSize.inline * LAAType.platformScale)
                         .foregroundStyle(LAAColor.secondaryText)
@@ -1000,7 +1001,7 @@ struct LAAWorkDesktopSessionsView: View {
                 if loadedArchived != archived { loadedArchived = archived }
             case .updated(let loaded, let down, let tag, let total, let archivedTotal, _):
                 if engineDown != down { engineDown = down }
-                let nextSessions = loaded.filter { $0.isArchived == archived }
+                let nextSessions = LAAWorkSessionListFilter.filter(loaded, archived: archived)
                 if nextSessions != sessions { sessions = nextSessions }
                 if let reportedArchived = archived ? (total ?? archivedTotal) : archivedTotal {
                     if archivedTotalCount != reportedArchived { archivedTotalCount = reportedArchived }
@@ -1467,7 +1468,7 @@ struct LAAWorkDesktopProjectsView: View {
                     if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: "list") }
                 case .updated(let rows, _, let tag):
                     if rows != sessions { sessions = rows }
-                    let activeRows = rows.filter { !$0.isArchived }
+                    let activeRows = LAAWorkSessionListFilter.filter(rows, archived: false)
                     LAAWorkSessionCache.save(activeRows, store: drafts, device: bridge.deviceID, target: "list")
                     LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: "list")
                     LAAWorkPrefetcher.shared.prefetch(sessions: activeRows, bridge: bridge, drafts: drafts)

@@ -22,12 +22,13 @@ extension LAACopy {
 /// Motion, where it stays put and only the label changes).
 struct LAARefreshGlyph: View {
     let spinning: Bool
+    var size: CGFloat = LAAIconSize.inline * LAAType.platformScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var angle: Double = 0
 
     var body: some View {
         Image(systemName: "arrow.clockwise")
-            .laaTextStyle(.secondary).fontWeight(.semibold)
+            .font(.system(size: size, weight: .regular))
             .rotationEffect(.degrees(angle))
             .onChange(of: spinning, initial: true) { _, now in
                 guard now, !reduceMotion else {
@@ -292,8 +293,7 @@ struct LAAUsageView: View {
         let disabled = syncing || bridge.status != .paired
         let metrics = LAAButtonMetrics.chromeIcon
         return Button { Task { await refresh() } } label: {
-            LAARefreshGlyph(spinning: syncing)
-                .font(.system(size: metrics.glyph, weight: .regular))
+            LAARefreshGlyph(spinning: syncing, size: metrics.glyph)
                 .foregroundStyle(disabled ? LAAColor.secondaryText : LAAColor.link)
                 .frame(width: metrics.glyph, height: metrics.glyph, alignment: .center)
                 .frame(width: metrics.visual, height: metrics.visual, alignment: .center)
@@ -432,9 +432,9 @@ struct LAAUsageView: View {
     private func chevron(open: Bool, id: String, name: String, action: ((String) -> Void)? = nil) -> some View {
         Button { (action ?? toggle)(id) } label: {
             Image(systemName: "chevron.down")
-                .laaTextStyle(.note).fontWeight(.semibold).foregroundStyle(LAAColor.secondaryText)
+                .laaTextStyle(.note).fontWeight(.regular).foregroundStyle(LAAColor.secondaryText)
                 .rotationEffect(.degrees(open ? 180 : 0))
-                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                .frame(width: laaDesktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget, height: laaDesktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -477,7 +477,7 @@ struct LAAUsageView: View {
                         Text("優先").laaTextStyle(.note).foregroundStyle(LAAColor.link)
                     }
                 }
-                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .frame(minHeight: laaDesktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -592,7 +592,7 @@ struct LAAUsageView: View {
             if let billing {
                 Link(destination: billing) {
                     Image(systemName: "arrow.up.right").laaTextStyle(.note).foregroundStyle(LAAColor.link)
-                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget).contentShape(Rectangle())
+                        .frame(width: laaDesktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget, height: laaDesktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: slot.name))
@@ -670,7 +670,7 @@ struct LAAUsageView: View {
             }
         }
         .padding(.vertical, LAASpace.s12)
-        .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: laaDesktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget, alignment: .leading)
         .accessibilityElement(children: .contain)
     }
 
@@ -690,7 +690,7 @@ struct LAAUsageView: View {
             Link(destination: link) {
                 Label { Text(verbatim: name).laaTextStyle(.body) } icon: { Image(systemName: "arrow.up.right").laaTextStyle(.note) }
                     .foregroundStyle(LAAColor.link)
-                    .frame(minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+                    .frame(minHeight: laaDesktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

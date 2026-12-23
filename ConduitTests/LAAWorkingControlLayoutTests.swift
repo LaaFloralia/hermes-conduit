@@ -173,7 +173,7 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
 
     func testWorkingPillAndJumpMetricsAndNonNestedGlassScopeContracts() throws {
         XCTAssertEqual(LAAWorkingControlMetrics.mergeSpacing, 12)
-        XCTAssertEqual(LAAWorkingControlMetrics.jumpDiameter, LAAWorkingControlMetrics.pillHeight)
+        XCTAssertEqual(LAAWorkingControlMetrics.jumpDiameter, LAAButtonMetrics.chromeIcon.visual)
         XCTAssertEqual(LAAWorkingControlMetrics.hitHeight, max(44, LAAWorkingControlMetrics.pillHeight))
         XCTAssertEqual(LAAWorkingControlMetrics.cornerRadius, LAAWorkingControlMetrics.pillHeight / 2)
         XCTAssertEqual(LAAWorkingControlMetrics.gapAboveComposer, 8 * LAAWorkingControlMetrics.scale)

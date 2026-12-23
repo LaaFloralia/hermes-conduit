@@ -928,7 +928,7 @@ struct LAATodayPaymentsView: View {
                             .renderingMode(.template)
                             .resizable()
                             .scaledToFit()
-                            .fontWeight(.semibold)
+                            .fontWeight(.regular)
                             .frame(width: LAAIconSize.inline * LAAType.platformScale,
                                    height: LAAIconSize.inline * LAAType.platformScale)
                             .foregroundStyle(LAAColor.text)
@@ -951,7 +951,7 @@ struct LAATodayPaymentsView: View {
                             .renderingMode(.template)
                             .resizable()
                             .scaledToFit()
-                            .fontWeight(.semibold)
+                            .fontWeight(.regular)
                             .frame(width: LAAIconSize.inline * LAAType.platformScale,
                                    height: LAAIconSize.inline * LAAType.platformScale)
                             .foregroundStyle(LAAColor.text)
@@ -1143,7 +1143,7 @@ struct LAATodayPaymentsView: View {
                         .frame(width: 16, height: 3)
                         .accessibilityHidden(true)
                 }
-                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .frame(minHeight: desktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1517,7 +1517,7 @@ struct LAAPaymentServiceIcon: View {
                     .frame(width: size * 0.86, height: size * 0.86)
             } else {
                 Image(systemName: glyph.symbol)
-                    .font(.system(size: max(14, size * 0.58), weight: .semibold))
+                    .font(.system(size: max(14, size * 0.58), weight: .regular))
                     .foregroundStyle(glyph.usesAccent ? LAAColor.link : LAAColor.secondaryText)
             }
         }
@@ -1561,6 +1561,7 @@ private struct LAATodayPaymentDetailSheet: View {
 }
 
 private struct LAATodayPaymentDetailContent: View {
+    @Environment(\.laaDesktop) private var desktop
     let occurrence: LAAPaymentOccurrence
     let onTogglePaid: () -> Void
     let onEdit: () -> Void
@@ -1647,7 +1648,7 @@ private struct LAATodayPaymentDetailContent: View {
                     Text(verbatim: LAACopy.Today.delete)
                         .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.attention)
-                        .frame(minHeight: LAASpacing.minimumTouchTarget)
+                        .frame(minHeight: desktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("laa.today.payments.detail.delete")
@@ -1680,6 +1681,7 @@ private struct LAATodayPaymentDetailContent: View {
 // MARK: - Create / Edit Payment Sheet
 
 private struct LAATodayPaymentEditorSheet: View {
+    @Environment(\.laaDesktop) private var desktop
     let existing: LAARecurringPayment?
     let onCreate: (LAAPaymentCreatePayload) async -> Bool
     let onPatch: (String, LAAPaymentPatchPayload) async -> Bool
@@ -1804,7 +1806,7 @@ private struct LAATodayPaymentEditorSheet: View {
                                     iconKey = key
                                 } label: {
                                     LAAPaymentServiceIcon(iconKey: key, name: name, size: 28)
-                                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                                        .frame(width: desktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget, height: desktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget)
                                         .background(
                                             iconKey == key ? LAAColor.selectionFill : LAAColor.subtleSurface,
                                             in: RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)

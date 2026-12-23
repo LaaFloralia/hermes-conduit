@@ -60,9 +60,9 @@ enum LAACallFailureCause: String, CaseIterable, Equatable, Sendable {
 
     var retryable: Bool {
         switch self {
-        case .microphoneDenied, .consentNeeded, .noEngine, .missingVoice, .speechSettings, .quotaExhausted:
+        case .microphoneDenied, .consentNeeded, .noEngine, .missingVoice, .speechSettings, .quotaExhausted, .rateLimited:
             return false
-        case .serviceStarting, .macUnreachable, .offline, .authRejected, .busy, .rateLimited, .unknown:
+        case .serviceStarting, .macUnreachable, .offline, .authRejected, .busy, .unknown:
             return true
         }
     }

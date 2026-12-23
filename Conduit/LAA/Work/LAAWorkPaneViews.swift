@@ -259,6 +259,7 @@ private struct LAAWorkPaneView: View {
     let onShowInitialInstruction: (String, String) -> Void
     let onDrop: (LAAWorkPaneDrag.Payload, LAAWorkPaneLayout.Edge?) -> Void
 
+    @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @State private var headings = LAAWorkPaneHeadings()
@@ -318,7 +319,8 @@ private struct LAAWorkPaneView: View {
         if let id = pane.sessionID {
             NavigationStack {
                 LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts,
-                                     seed: listed, initialChildren: sessions.filter { $0.parentId == id }) { entry, visible in
+                                     seed: listed, initialChildren: sessions.filter { $0.parentId == id },
+                                     cacheDeviceID: bridge.deviceID) { entry, visible in
                     headings.update(entry, visible: visible)
                 }
                     // The pane's heading names the session; the bar would

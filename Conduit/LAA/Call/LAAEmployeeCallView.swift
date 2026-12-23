@@ -79,7 +79,6 @@ struct LAAEmployeeCallView: View {
                             .disabled(!snapshot.phase.isOngoing)
                             .padding(.horizontal, LAASpacing.horizontal)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(LAAColor.background)
                     }
                 }
             }
@@ -415,6 +414,7 @@ struct LAAInCallBar: View {
                 Button(action: calls.showCall) {
                     HStack(spacing: LAASpacing.x2) {
                         Image(systemName: "phone.fill")
+                            .font(.system(size: LAAIconSize.inline * LAAType.platformScale, weight: .regular))
                             .foregroundStyle(LAAColor.link)
                         if case .failed = snapshot.phase {
                             Text(verbatim: "通話を確認してください")
@@ -439,7 +439,7 @@ struct LAAInCallBar: View {
                 .accessibilityIdentifier("laa.call.return")
             }
             .transition(effectiveReduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-            .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: calls.isShowingCall)
+            .animation(LAAGlassMotion.spring(.bar, reduceMotion: effectiveReduceMotion), value: calls.isShowingCall)
         }
     }
 }

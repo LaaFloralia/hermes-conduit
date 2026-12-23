@@ -573,12 +573,16 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
             .frame(maxWidth: .infinity, minHeight: LAASpace.s16 * scale, alignment: .leading)
     }
 
+    private var decisionHitMinHeight: CGFloat {
+        desktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget
+    }
+
     @ViewBuilder
     private func noteWithActionRow(note: Note, action: NoteAction) -> some View {
         if let secondary = note.secondaryAction {
             VStack(alignment: .leading, spacing: LAASpace.s4 * scale) {
                 noteTextContent(note, allowMultiLine: true)
-                    .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: decisionHitMinHeight, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: open)
                 HStack(alignment: .center, spacing: LAASpace.s16 * scale) {
@@ -593,7 +597,7 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
         } else if isAccessibility {
             VStack(alignment: .leading, spacing: LAASpace.s4 * scale) {
                 noteTextContent(note)
-                    .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: decisionHitMinHeight, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: open)
                 resendButton(action)
@@ -602,7 +606,7 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
         } else {
             HStack(alignment: .center, spacing: LAASpace.s12 * scale) {
                 noteTextContent(note)
-                    .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: decisionHitMinHeight, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: open)
                 resendButton(action)
@@ -665,7 +669,7 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
                 .laaTextStyle(.secondary)
                 .underline()
                 .foregroundStyle(LAAColor.secondaryText)
-                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .frame(minHeight: decisionHitMinHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(LAADecisionPressStyle())
@@ -685,7 +689,7 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
                     .fontWeight(.medium)
                     .foregroundStyle(action.disabled ? LAAColor.secondaryText : LAAColor.link)
             }
-            .frame(minHeight: LAASpacing.minimumTouchTarget)
+            .frame(minHeight: decisionHitMinHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(LAADecisionPressStyle())
@@ -816,6 +820,7 @@ struct LAADecisionFoldHeader: View {
     let identifier: String
     let toggle: () -> Void
 
+    @Environment(\.laaDesktop) private var desktop
     private var scale: CGFloat { LAADecisionCardMetrics.scale }
     private var isASCII: Bool { title.allSatisfy(\.isASCII) }
 
@@ -839,7 +844,7 @@ struct LAADecisionFoldHeader: View {
                     .rotationEffect(.degrees(expanded ? 270 : 180))
                     .accessibilityHidden(true)
             }
-            .frame(minHeight: LAASpacing.minimumTouchTarget)
+            .frame(minHeight: desktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

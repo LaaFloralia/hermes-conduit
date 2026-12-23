@@ -275,7 +275,7 @@ struct LAADecisionBoardView: View {
                 }
                 .onChange(of: selectedID) { _, id in
                     guard let id else { return }
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { proxy.scrollTo(id) }
+                    withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion)) { proxy.scrollTo(id) }
                 }
             }
             .background(LAAColor.background)

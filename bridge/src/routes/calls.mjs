@@ -60,7 +60,7 @@ export function classifyGptLiveApiFailure(answer) {
     : null;
   if (answer?.status === 429) {
     if (reasonCode && GPT_LIVE_RATE_LIMIT_REASONS.has(reasonCode)) {
-      return { status: 429, code: 'gpt_live_api_rate_limited', retryable: true, reasonCode,
+      return { status: 429, code: 'gpt_live_api_rate_limited', retryable: false, reasonCode,
         details: { reasonCode },
         message: 'OpenAI APIのレート制限に達しました（HTTP 429）。No other voice path was used.' };
     }

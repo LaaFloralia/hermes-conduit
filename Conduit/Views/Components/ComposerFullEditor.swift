@@ -57,7 +57,7 @@ struct ComposerFullEditor<Attachments: View, DictateButton: View, ActionButton: 
                         .fontWeight(.regular)
                         .foregroundStyle(LAAColor.text)
                         .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
-                        .frame(width: LAAButtonMetrics.chromeIcon.hit, height: LAAButtonMetrics.chromeIcon.hit)
+                        .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
                         .contentShape(Rectangle())
                     #else
                     Image(systemName: "arrow.down.right.and.arrow.up.left")

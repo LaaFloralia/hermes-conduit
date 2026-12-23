@@ -42,8 +42,8 @@ struct LAAMarkdownFormatBar: View {
                 Button(action: imageAction) {
                     if imageBusy {
                         ProgressView()
-                            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget)
-                            .frame(minWidth: LAASpacing.minimumTouchTarget)
+                            .frame(maxWidth: .infinity, minHeight: desktop ? LAAControl.Mac.secondary.height : LAASpacing.minimumTouchTarget)
+                            .frame(minWidth: desktop ? LAAControl.Mac.secondary.height : LAASpacing.minimumTouchTarget)
                     } else {
                         glyph("photo", selected: false)
                     }
@@ -98,10 +98,10 @@ struct LAAMarkdownFormatBar: View {
 
     private func glyph(_ symbol: String, selected: Bool) -> some View {
         Image(systemName: symbol)
-            .laaTextStyle(.body).fontWeight(.medium)
+            .laaTextStyle(.body).fontWeight(.regular)
             .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
-            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget)
-            .frame(minWidth: LAASpacing.minimumTouchTarget)
+            .frame(maxWidth: .infinity, minHeight: desktop ? LAAControl.Mac.secondary.height : LAASpacing.minimumTouchTarget)
+            .frame(minWidth: desktop ? LAAControl.Mac.secondary.height : LAASpacing.minimumTouchTarget)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .contentShape(Rectangle())
     }

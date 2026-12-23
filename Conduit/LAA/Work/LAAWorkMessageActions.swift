@@ -156,7 +156,7 @@ struct LAAMessageActionBar: View {
             .renderingMode(.template)
             .resizable()
             .scaledToFit()
-            .fontWeight(.medium)
+            .fontWeight(.regular)
             .frame(width: glyph, height: glyph)
             .foregroundStyle(tint)
             .contentTransition(.symbolEffect(.replace))
@@ -267,7 +267,7 @@ struct LAAMessageActionBar: View {
                 .renderingMode(.template)
                 .resizable()
                 .scaledToFit()
-                .fontWeight(.medium)
+                .fontWeight(.regular)
                 .frame(width: LAAIconSize.inline * LAAType.platformScale,
                        height: LAAIconSize.inline * LAAType.platformScale)
                 .foregroundStyle(tint)

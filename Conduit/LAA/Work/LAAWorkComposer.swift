@@ -93,7 +93,7 @@ struct LAAWorkComposer: View {
                         fullEditor = false
                         onSubmit()
                     }
-                    .animation(ConduitMotion.transition, value: canSubmit)
+                    .animation(LAAGlassMotion.crossFade(.tactilePress, reduceMotion: effectiveReduceMotion), value: canSubmit)
                 }
             ).tint(LAAColor.link)
         }
@@ -113,7 +113,8 @@ struct LAAWorkComposer: View {
                     }
                 } label: {
                     Image(systemName: "textformat.size")
-                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                        .font(.system(size: LAAButtonMetrics.chromeIcon.glyph, weight: .regular))
+                        .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
                 }
                     .accessibilityLabel(Text(verbatim: LAACopy.WorkTab.textSize))
                     .accessibilityIdentifier("\(accessibilityPrefix).textSize")
@@ -149,8 +150,7 @@ struct LAAWorkComposer: View {
             .padding(.trailing, compact ? LAASpacing.minimumTouchTarget : 0)
             .accessibilityIdentifier("\(accessibilityPrefix).field")
         }
-        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card))
-        .overlay(RoundedRectangle(cornerRadius: LAARadius.card).stroke(LAAColor.separator))
+        .laaGlass(in: LAAComposerShape.field)
         // The follow-up field always offers both ways to get more room
         // (owner, 2026-11-11: it could not be enlarged): drag its top edge to
         // make it taller in place, or open the full editor.
@@ -169,7 +169,7 @@ struct LAAWorkComposer: View {
                 if effectiveReduceMotion {
                     manualHeight = nil
                 } else {
-                    withAnimation(ConduitMotion.response) { manualHeight = nil }
+                    withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: effectiveReduceMotion)) { manualHeight = nil }
                 }
             }
         }
@@ -226,7 +226,7 @@ struct LAAWorkComposer: View {
                 namespace: glassNamespace,
                 action: onSubmit
             )
-            .animation(ConduitMotion.transition, value: canSubmit)
+            .animation(LAAGlassMotion.crossFade(.tactilePress, reduceMotion: effectiveReduceMotion), value: canSubmit)
         }
     }
 
@@ -236,7 +236,7 @@ struct LAAWorkComposer: View {
         Button { fullEditor = true } label: {
             LAAIconImage(.expand, size: LAAIconSize.inline * LAAType.platformScale)
                 .foregroundStyle(LAAColor.secondaryText)
-                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
                 .contentShape(Rectangle())
         }
             .accessibilityLabel(Text(verbatim: LAACopy.WorkTab.fullEditor))

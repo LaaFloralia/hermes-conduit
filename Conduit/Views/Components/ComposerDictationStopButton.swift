@@ -9,6 +9,9 @@ import LAAKit
 struct ComposerDictationStopButton: View {
     @ObservedObject var dictation: ComposerDictationService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+#if LAA_BUILD
+    @Environment(\.laaForceReduceMotion) private var laaForceReduceMotion
+#endif
     var identifier = "composer.dictation.stop"
 
     var body: some View {
@@ -24,16 +27,30 @@ struct ComposerDictationStopButton: View {
                 #else
                 .font(.caption.weight(.semibold))
                 #endif
+#if LAA_BUILD
+                .animation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion || laaForceReduceMotion), value: face)
+                .foregroundStyle(waits ? LAAColor.secondaryText : LAAColor.end)
+#else
                 .animation(ConduitMotion.ease(reduceMotion: reduceMotion), value: face)
                 .foregroundStyle(waits ? Color.secondary : Color.white)
+#endif
                 // One width for every face, so the row keeps its layout.
                 .frame(width: 112, height: ComposerShared.controlVisual)
                 .padding(.horizontal, 4)
                 .contentShape(ComposerShared.controlHitShape)
         }
+#if LAA_BUILD
+        .buttonStyle(LAATactilePressButtonStyle())
+#else
         .buttonStyle(.plain)
+#endif
         // Its last words are on their way: stopping now would lose them.
         .disabled(waits)
+#if LAA_BUILD
+        // laa-design:allow pill Dictation Stop uses OS interactive Liquid Glass capsule.
+        .laaInteractiveGlass(in: Capsule(), interactive: !waits)
+        .frame(height: LAAButtonMetrics.chromeSurfaceHit)
+#else
         .conduitGlassControl(
             cornerRadius: ComposerShared.controlVisual / 2,
             tint: waits ? Color.primary.opacity(0.025) : Color.red,
@@ -41,6 +58,7 @@ struct ComposerDictationStopButton: View {
             interactive: !waits
         )
         .frame(height: ComposerShared.controlSize)
+#endif
         .accessibilityShowsLargeContentViewer {
             Label {
                 accessibilityTitle(face)

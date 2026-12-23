@@ -14,7 +14,8 @@ final class LAAWorkDesktopTests: XCTestCase {
         updatedAt: String = "2026-11-29T00:00:00Z",
         favorite: Bool = false,
         archivedAt: String? = nil,
-        pendingCount: Int? = nil
+        pendingCount: Int? = nil,
+        supersededBy: String? = nil
     ) throws -> LAAWorkSession {
         var json: [String: Any] = [
             "id": id,
@@ -36,6 +37,7 @@ final class LAAWorkDesktopTests: XCTestCase {
         if let projectId { json["projectId"] = projectId }
         if let archivedAt { json["archivedAt"] = archivedAt }
         if let pendingCount { json["pending"] = ["count": pendingCount] }
+        if let supersededBy { json["supersededBy"] = supersededBy }
         return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
@@ -492,5 +494,30 @@ final class LAAWorkDesktopTests: XCTestCase {
         XCTAssertEqual(renamedProject.projectBySessionID["root"]?.name, "Alpha Renamed")
     }
     #endif
+
+    func testSessionListFilterRetainsCompletedSubagentsOfActiveRootAndHidesSupersededErrorRoots() throws {
+        let activeRoot = try decodeSession("root_active", phase: "running")
+        let completedChild = try decodeSession("child_done", parentId: "root_active", phase: "idle",
+                                               archivedAt: "2026-12-24T00:10:00Z")
+        let archivedRoot = try decodeSession("root_archived", phase: "idle", archivedAt: "2026-12-23T20:00:00Z")
+        let childOfArchived = try decodeSession("child_of_archived", parentId: "root_archived", phase: "idle",
+                                                archivedAt: "2026-12-23T20:05:00Z")
+        let supersededError = try decodeSession("root_meter_err", phase: "error", supersededBy: "root_successor")
+        let childOfSuperseded = try decodeSession("child_of_meter_err", parentId: "root_meter_err", phase: "idle",
+                                                  archivedAt: "2026-12-24T00:01:00Z")
+        let successorRoot = try decodeSession("root_successor", phase: "running")
+        let standaloneError = try decodeSession("root_standalone_err", phase: "error")
+
+        let all = [
+            activeRoot, completedChild, archivedRoot, childOfArchived,
+            supersededError, childOfSuperseded, successorRoot, standaloneError,
+        ]
+        let visibleActive = LAAWorkSessionListFilter.filter(all, archived: false)
+        XCTAssertEqual(visibleActive.map(\.id), ["root_active", "child_done", "root_successor", "root_standalone_err"])
+
+        let tally = LAAWorkSessionTally(sessions: visibleActive)
+        XCTAssertEqual(tally.running, 2, "Retained archived subagents must not inflate active session tallies")
+        XCTAssertEqual(tally.waiting, 0)
+    }
 }
 #endif

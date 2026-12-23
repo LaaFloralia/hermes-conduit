@@ -8,6 +8,9 @@
 //
 
 import SwiftUI
+#if LAA_BUILD
+import LAAKit
+#endif
 
 struct VoiceMessageBar: View {
     @ObservedObject var recorder: VoiceMessageRecorder
@@ -45,7 +48,7 @@ struct VoiceMessageBar: View {
             if let message = recorder.errorMessage {
                 Text(verbatim: message)
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(errorColor)
                     .padding(.horizontal, 6)
             }
         }
@@ -53,38 +56,65 @@ struct VoiceMessageBar: View {
         .padding(.vertical, 8)
     }
 
-    private var discardButton: some View {
+    private var errorColor: Color {
+#if LAA_BUILD
+        LAAColor.end
+#else
+        Color.red
+#endif
+    }
+
+    @ViewBuilder private var discardButton: some View {
+        #if LAA_BUILD
+        LAAGlassActionButton(
+            systemImage: "trash",
+            label: AppLocalization.string("Delete voice message"),
+            role: .neutral,
+            enabled: !recorder.isSending
+        ) {
+            Haptics.light()
+            recorder.cancel()
+        }
+        #else
         Button {
             Haptics.light()
             recorder.cancel()
         } label: {
-            #if LAA_BUILD
-            Image(systemName: "trash")
-                .composerControlGlyph()
-                .foregroundStyle(LAAColor.secondaryText)
-                .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
-                .contentShape(Circle())
-            #else
             Image(systemName: "trash")
                 .font(.body.weight(.semibold))
                 .conduitFixedGlyph()
                 .foregroundStyle(.secondary)
                 .frame(width: Self.controlSize, height: Self.controlSize)
                 .contentShape(Rectangle())
-            #endif
         }
         .buttonStyle(.plain)
-        #if LAA_BUILD
-        .conduitGlassControl(cornerRadius: ComposerShared.controlVisual / 2,
-                             tint: LAAColor.text.opacity(0.025), interactive: true)
-        .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
-        .contentShape(Rectangle())
-        #endif
         .disabled(recorder.isSending)
         .accessibilityLabel(AppLocalization.string("Delete voice message"))
+        #endif
     }
 
-    private var stopButton: some View {
+    @ViewBuilder private var stopButton: some View {
+        #if LAA_BUILD
+        if recorder.phase == .recording {
+            LAAGlassActionButton(
+                systemImage: "stop.fill",
+                label: AppLocalization.string("Stop recording"),
+                role: .stop
+            ) {
+                Haptics.light()
+                Task { await recorder.stop() }
+            }
+        } else {
+            ProgressView()
+                .controlSize(.small)
+                .tint(LAAColor.end)
+                .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
+                .laaInteractiveGlass(in: Circle(), interactive: false)
+                .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
+                .contentShape(Rectangle())
+                .accessibilityLabel(AppLocalization.string("Stop recording"))
+        }
+        #else
         Button {
             Haptics.light()
             Task { await recorder.stop() }
@@ -92,32 +122,21 @@ struct VoiceMessageBar: View {
             Group {
                 if recorder.phase == .recording {
                     Image(systemName: "stop.fill")
-                        #if LAA_BUILD
-                        .composerControlGlyph()
-                        #else
                         .font(.body.weight(.semibold))
                         .conduitFixedGlyph()
-                        #endif
                         .foregroundStyle(.white)
                 } else {
                     ProgressView().tint(.white)
                 }
             }
-            #if LAA_BUILD
-            .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
-            #else
             .frame(width: Self.controlSize, height: Self.controlSize)
-            #endif
             .background(Color.red, in: Circle())
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(AppLocalization.string("Stop recording"))
-        #if LAA_BUILD
-        .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
-        .contentShape(Rectangle())
-        #endif
         .disabled(recorder.phase != .recording)
+        #endif
     }
 
     private func preview(_ recording: VoiceMessageRecorder.Recording) -> some View {
@@ -136,7 +155,28 @@ struct VoiceMessageBar: View {
         )
     }
 
-    private var sendButton: some View {
+    @ViewBuilder private var sendButton: some View {
+        #if LAA_BUILD
+        if recorder.isSending {
+            ProgressView()
+                .controlSize(.small)
+                .tint(LAAColor.secondaryText)
+                .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
+                .laaInteractiveGlass(in: Circle(), interactive: false, tinted: true)
+                .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
+                .contentShape(Rectangle())
+                .accessibilityLabel(AppLocalization.string("Send voice message"))
+        } else {
+            LAAGlassActionButton(
+                systemImage: "arrow.up",
+                label: AppLocalization.string("Send voice message"),
+                role: .send,
+                enabled: !recorder.isSending
+            ) {
+                send()
+            }
+        }
+        #else
         Button {
             send()
         } label: {
@@ -145,30 +185,19 @@ struct VoiceMessageBar: View {
                     ProgressView().tint(Color.black.opacity(0.82))
                 } else {
                     Image(systemName: "arrow.up")
-                        #if LAA_BUILD
-                        .composerControlGlyph()
-                        #else
                         .font(.body.weight(.bold))
                         .conduitFixedGlyph()
-                        #endif
                         .foregroundStyle(Color.black.opacity(0.82))
                 }
             }
-            #if LAA_BUILD
-            .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
-            #else
             .frame(width: Self.controlSize, height: Self.controlSize)
-            #endif
             .background(Color.conduitAccent, in: Circle())
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        #if LAA_BUILD
-        .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
-        .contentShape(Rectangle())
-        #endif
         .disabled(recorder.isSending)
         .accessibilityLabel(AppLocalization.string("Send voice message"))
+        #endif
     }
 }
 
@@ -182,7 +211,7 @@ private struct VoiceMessageRecordingRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(Color.red)
+                .fill(dotColor)
                 .frame(width: 8, height: 8)
                 .opacity(phase == .recording ? 1 : 0.4)
             Text(verbatim: VoiceMessage.durationLabel(meter.elapsed))
@@ -207,11 +236,27 @@ private struct VoiceMessageRecordingRow: View {
         .accessibilityLabel(AppLocalization.string("Recording voice message, \(VoiceMessage.durationLabel(meter.elapsed))"))
     }
 
+    private var dotColor: Color {
+#if LAA_BUILD
+        LAAColor.end
+#else
+        Color.red
+#endif
+    }
+
+    private var levelColor: Color {
+#if LAA_BUILD
+        LAAColor.text.opacity(0.55)
+#else
+        Color.primary.opacity(0.55)
+#endif
+    }
+
     private var levelBars: some View {
         HStack(alignment: .center, spacing: 2) {
             ForEach(Array(paddedLevels.enumerated()), id: \.offset) { _, level in
                 Capsule()
-                    .fill(Color.primary.opacity(0.55))
+                    .fill(levelColor)
                     .frame(width: 3, height: 4 + 18 * CGFloat(level))
             }
         }

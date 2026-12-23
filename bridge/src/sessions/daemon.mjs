@@ -16,6 +16,9 @@ export async function connectDaemon() {
 export const pendingHash = (pending) => createHash('sha256').update(JSON.stringify(pending)).digest('hex');
 export const daemonSessionID = (id) => `ses_${createHash('sha256').update(`paseo|${id}`).digest('hex').slice(0, 16)}`;
 const PARENT_LABEL = 'paseo.parent-agent-id';
+export function nonEmptyString(value) {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+}
 // A workspace is tidied only once its last conversation has been archived for
 // this long, so a quick unarchive-and-continue does not lose it.
 const TIDY_IDLE_MS = 10 * 60 * 1000;
@@ -661,6 +664,9 @@ export function snapshot(a, now) {
       : typeof a.runtimeInfo?.account === 'string' && a.runtimeInfo.account
         ? a.runtimeInfo.account
         : null,
+    supersededBy: nonEmptyString(a.supersededBy ?? a.labels?.['laa.superseded-by']),
+    successorOf: nonEmptyString(a.labels?.['laa.usage-limit-successor-of'] ?? a.labels?.['laa.successor-of']),
+    lastErrorCode: nonEmptyString(a.lastError?.code),
     phase: pending.length ? 'awaiting_decision'
       : a.status === 'error' ? 'error'
       : capacityQueued ? 'waiting_capacity'

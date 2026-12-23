@@ -155,6 +155,7 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
     @StateObject private var cache = LAAMotionTabCache()
     @State private var activeEvent: LAAMotionTabEvent?
     @State private var activeFrame: Int = 0
+    @State private var lensArrived: Bool = true
     @State private var eventSerial: Int = 0
     @State private var lastFiredSelection: LAATab?
 
@@ -187,6 +188,10 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
             if useMotion, let kind,
                let pair = cache.staticImages[.init(kind: kind, scale: displayScale)] {
                 let regular = Image(uiImage: pair.regular).renderingMode(.template)
+                if let event = activeEvent, event.tab == tab, event.kind == kind, !lensArrived {
+                    return LAAGlassTab(tab, title: tab.title, image: regular, selectedImage: regular,
+                                       selectedAccent: nil, badge: tab == .work ? badge : 0)
+                }
                 let selected: LAAMotionTabCache.Selected
                 if let event = activeEvent, event.tab == tab, event.kind == kind,
                    let strip = cache.strips[.init(kind: kind, scale: displayScale)],
@@ -239,18 +244,21 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
               let strip = cache.strips[.init(kind: kind, scale: displayScale)], strip.count > 1 else { return }
         eventSerial &+= 1
         activeFrame = 0
+        lensArrived = false
         activeEvent = LAAMotionTabEvent(serial: eventSerial, tab: next, kind: kind)
     }
 
     private func cancel() {
         activeEvent = nil
         activeFrame = 0
+        lensArrived = true
     }
 
     private func clearEvent(_ event: LAAMotionTabEvent) {
         guard activeEvent == event else { return }
         activeEvent = nil
         activeFrame = 0
+        lensArrived = true
     }
 
     @MainActor
@@ -260,9 +268,13 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
             clearEvent(event)
             return
         }
+        let clock = ContinuousClock()
+        let arrivalLeadIn: Double = 0.12
+        do { try await clock.sleep(until: clock.now + .seconds(arrivalLeadIn), tolerance: .milliseconds(2)) } catch { return }
+        guard !Task.isCancelled, activeEvent == event, selection == event.tab else { return }
+        lensArrived = true
         let n = strip.count - 1
         let duration = event.kind.settleDuration
-        let clock = ContinuousClock()
         let start = clock.now
         var index = 0
         while index <= n {

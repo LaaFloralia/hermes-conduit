@@ -645,6 +645,8 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
     /// Lightweight, read-only Colab allocation state from `GET /v1/sessions/:id`.
     /// Absent from list responses and older Bridges.
     var colab: ColabStatus? = nil
+    /// Bridge ID of the active/completed successor session when a meter-hit error session was superseded.
+    var supersededBy: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, nameSource, delegateSessionId, requestId, parentId, projectId, workspaceId, cwd, profile
@@ -652,6 +654,7 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
         case instructionVersion, instructionHash, createdAt, updatedAt, observedAt, events, observation
         case favorite, archivedAt, mode, fast, persistent, worktree, observedFast, harness, account, capabilities
         case ownerChanged, modelSwitch, ref, modelChange, queue, recentSentMessageIds, reviewer, confidential, colab
+        case supersededBy
     }
 
     struct ColabStatus: Codable, Hashable, Sendable {
@@ -1040,6 +1043,42 @@ extension LAAWorkSession {
         reviewer = decodeResilientOptional(box, ReviewerState.self, forKey: .reviewer, context: "LAAWorkSession")
         confidential = decodeResilientOptional(box, Bool.self, forKey: .confidential, context: "LAAWorkSession")
         colab = decodeResilientOptional(box, ColabStatus.self, forKey: .colab, context: "LAAWorkSession")
+        supersededBy = decodeResilientOptional(box, String.self, forKey: .supersededBy, context: "LAAWorkSession")
+    }
+}
+
+/// Shared visibility filter for iPhone & Mac Work session lists:
+/// - Retains completed/archived subagents (`parentId != nil`) whose root parent session is still active,
+///   so subagent disclosures (`N >`) and 0ms detail pills show all subagents used in an active session.
+/// - Hides unarchived meter-hit `error` sessions that have already been superseded by a successor session.
+enum LAAWorkSessionListFilter {
+    static func filter(_ rows: [LAAWorkSession], archived: Bool) -> [LAAWorkSession] {
+        if archived { return rows.filter(\.isArchived) }
+        let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let supersededIDs = Set(rows.compactMap { row -> String? in
+            guard !row.isArchived, row.phase == "error",
+                  let succ = row.supersededBy, !succ.isEmpty, succ != row.id, byID[succ] != nil else {
+                return nil
+            }
+            return row.id
+        })
+        func hasActiveVisibleRoot(_ row: LAAWorkSession) -> Bool {
+            guard let firstParent = row.parentId, !firstParent.isEmpty else { return false }
+            var current = row
+            var seen: Set<String> = [current.id]
+            while let pid = current.parentId, !pid.isEmpty {
+                if seen.contains(pid) { return false }
+                seen.insert(pid)
+                guard let parent = byID[pid] else { return false }
+                current = parent
+            }
+            return !current.isArchived && !supersededIDs.contains(current.id)
+        }
+        return rows.filter { row in
+            guard !supersededIDs.contains(row.id) else { return false }
+            if !row.isArchived { return true }
+            return hasActiveVisibleRoot(row)
+        }
     }
 }
 

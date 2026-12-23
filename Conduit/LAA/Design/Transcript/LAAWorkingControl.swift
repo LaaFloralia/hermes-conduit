@@ -28,7 +28,7 @@ enum LAAWorkingControlMetrics {
     static var paddingH: CGFloat { 12 * scale }
     static var orb: CGFloat { 24 * scale }
     /// The jump button: a 36 pt circle with a 20 pt arrow (Mac 28 / 16).
-    static var jumpDiameter: CGFloat { pillHeight }
+    static var jumpDiameter: CGFloat { LAAButtonMetrics.chromeIcon.visual }
     static var jumpIcon: CGFloat {
         #if targetEnvironment(macCatalyst)
         16 * scale

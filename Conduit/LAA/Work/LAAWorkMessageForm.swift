@@ -178,7 +178,7 @@ struct LAAWorkMessageForm: View {
             namespace: glassNamespace,
             action: { submit() }
         )
-        .animation(ConduitMotion.transition, value: canSubmit)
+        .animation(LAAGlassMotion.crossFade(.tactilePress, reduceMotion: effectiveReduceMotion), value: canSubmit)
         .onGeometryChange(for: CGPoint.self) { proxy in
             let frame = proxy.frame(in: .global)
             return CGPoint(x: frame.midX, y: frame.midY)
@@ -239,12 +239,12 @@ struct LAAWorkAttachmentStrip: View {
                 LAAIconImage(.close, size: LAAIconSize.inline * LAAType.platformScale)
                     .foregroundStyle(LAAColor.text)
                     .frame(width: LAASpace.s24, height: LAASpace.s24)
-                    .conduitGlassControl(cornerRadius: LAARadius.button, interactive: true)
+                    .laaInteractiveGlass(in: Circle())
                     // A 24 pt mark inside the platform's full transparent target, off the thumbnail's corner.
-                    .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                    .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LAATactilePressButtonStyle())
             .offset(x: LAASpace.s12, y: -LAASpace.s12)
             .accessibilityLabel(Text(verbatim: attachment.name + "を外す"))
             .accessibilityIdentifier("\(identifier).attachment.\(index).remove")

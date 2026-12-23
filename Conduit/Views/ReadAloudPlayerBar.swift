@@ -8,6 +8,9 @@
 //
 
 import SwiftUI
+#if LAA_BUILD
+import LAAKit
+#endif
 
 struct ReadAloudPlayerBar: View {
     @ObservedObject var controller: MessageReadAloudController
@@ -56,8 +59,13 @@ struct ReadAloudPlayerBar: View {
         HStack(spacing: 6) {
             HStack(spacing: 10) {
                 Image(systemName: "speaker.wave.2.fill")
+#if LAA_BUILD
+                    .font(.system(size: LAAIconSize.inline * LAAType.platformScale, weight: .regular))
+                    .foregroundStyle(LAAColor.link)
+#else
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.conduitAccent)
+#endif
                     .frame(width: iconWidth)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
@@ -79,7 +87,11 @@ struct ReadAloudPlayerBar: View {
         .padding(.leading, 14)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
+#if LAA_BUILD
+        .laaInteractiveGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+#else
         .conduitGlassControl(cornerRadius: 20, tint: Color.conduitAccent.opacity(0.10))
+#endif
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
     }
@@ -123,9 +135,16 @@ struct ReadAloudControls: View {
             } label: {
                 Text(verbatim: controller.speed.label)
                     .font(.caption.weight(.semibold).monospacedDigit())
+#if LAA_BUILD
+                    .frame(minWidth: LAAButtonMetrics.chromeSurfaceHit, minHeight: LAAButtonMetrics.chromeSurfaceHit)
+#else
                     .frame(minWidth: buttonSide, minHeight: buttonSide)
+#endif
                     .contentShape(Rectangle())
             }
+#if LAA_BUILD
+            .buttonStyle(LAATactilePressButtonStyle())
+#endif
             .accessibilityLabel(Text(AppLocalization.string("Speed")))
             .accessibilityValue(Text(verbatim: controller.speed.label))
 
@@ -139,7 +158,7 @@ struct ReadAloudControls: View {
                     .scaledToFit()
                     .fontWeight(.regular)
                     .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
-                    .frame(minWidth: LAAButtonMetrics.chromeIcon.hit, minHeight: LAAButtonMetrics.chromeIcon.hit)
+                    .frame(minWidth: LAAButtonMetrics.chromeSurfaceHit, minHeight: LAAButtonMetrics.chromeSurfaceHit)
                     .contentShape(Rectangle())
                 #else
                 Image(systemName: controller.isPaused ? "play.fill" : "pause.fill")
@@ -148,6 +167,9 @@ struct ReadAloudControls: View {
                     .contentShape(Rectangle())
                 #endif
             }
+            #if LAA_BUILD
+            .buttonStyle(LAATactilePressButtonStyle())
+            #endif
             .disabled(!isPlaying)
             .accessibilityLabel(controller.isPaused
                 ? Text(AppLocalization.string("Resume reading response"))
@@ -163,7 +185,7 @@ struct ReadAloudControls: View {
                     .scaledToFit()
                     .fontWeight(.regular)
                     .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
-                    .frame(minWidth: LAAButtonMetrics.chromeIcon.hit, minHeight: LAAButtonMetrics.chromeIcon.hit)
+                    .frame(minWidth: LAAButtonMetrics.chromeSurfaceHit, minHeight: LAAButtonMetrics.chromeSurfaceHit)
                     .contentShape(Rectangle())
                 #else
                 Image(systemName: "stop.fill")
@@ -172,9 +194,16 @@ struct ReadAloudControls: View {
                     .contentShape(Rectangle())
                 #endif
             }
+            #if LAA_BUILD
+            .buttonStyle(LAATactilePressButtonStyle())
+            #endif
             .disabled(!isActive)
             .accessibilityLabel(Text(AppLocalization.string("Stop reading response")))
         }
+#if LAA_BUILD
+        .foregroundStyle(LAAColor.link)
+#else
         .foregroundStyle(Color.conduitAccent)
+#endif
     }
 }

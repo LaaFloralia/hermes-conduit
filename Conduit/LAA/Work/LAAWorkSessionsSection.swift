@@ -112,12 +112,14 @@ struct LAAWorkSessionsSection: View {
         .laaWorkArchivePrompt($archivePrompt)
         .navigationDestination(item: $opened) { session in
             LAAWorkSessionDetail(id: session.id, projects: projects, workspaces: [], drafts: drafts,
-                                 seed: session, initialChildren: sessions.filter { $0.parentId == session.id })
+                                 seed: session, initialChildren: sessions.filter { $0.parentId == session.id },
+                                 cacheDeviceID: bridge.deviceID)
         }
         .navigationDestination(item: $linkedSessionID) { id in
             LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts,
                                  seed: sessions.first { $0.id == id } ?? recentArchived.first { $0.id == id },
-                                 initialChildren: (sessions + recentArchived).filter { $0.parentId == id })
+                                 initialChildren: (sessions + recentArchived).filter { $0.parentId == id },
+                                 cacheDeviceID: bridge.deviceID)
         }
         .onChange(of: createID, initial: true) { _, value in
             guard value > 0 else { return }; showLauncher = true; onCreateConsumed()
@@ -200,9 +202,8 @@ struct LAAWorkSessionsSection: View {
             if loading && !hasLoaded && sessions.isEmpty { LAALoadingDots() }
 
             if query == nil {
-                TextField("", text: $search, prompt: Text(verbatim: LAACopy.WorkTab.searchSessions))
-                    .laaInputTextFont()
-                    .textFieldStyle(.roundedBorder).accessibilityIdentifier("work.sessions.search")
+                LAASearchField(placeholder: LAACopy.WorkTab.searchSessions, text: $search,
+                               identifier: "work.sessions.search", glass: false)
             }
             if index.isEmpty && !loading && failure == nil {
                 Text(verbatim: showArchived ? "No Archived Sessions" : "No Sessions")
@@ -354,7 +355,7 @@ struct LAAWorkSessionsSection: View {
                         .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
-                        .fontWeight(.semibold)
+                        .fontWeight(.regular)
                         .frame(width: LAAIconSize.inline * LAAType.platformScale,
                                height: LAAIconSize.inline * LAAType.platformScale)
                         .foregroundStyle(LAAColor.secondaryText)
@@ -564,8 +565,8 @@ struct LAAWorkSessionsSection: View {
                 if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: sessionsTarget) }
             case .updated(let loaded, let down, let tag, let total, let archivedTotal, _):
                 if engineDown != down { engineDown = down }
-                // An older Bridge ignores the filters: keep worktree and archived rows out here too.
-                let visible = loaded.filter { $0.isArchived == archived }
+                // Keep active rows plus completed subagents of active parent sessions.
+                let visible = LAAWorkSessionListFilter.filter(loaded, archived: archived)
                 let nextSessions = archived ? visible : LAAWorkSessionScope.default(visible, projects: effectiveProjects)
                 if nextSessions != sessions { sessions = nextSessions }
                 if let reportedArchived = archived ? (total ?? archivedTotal) : archivedTotal {

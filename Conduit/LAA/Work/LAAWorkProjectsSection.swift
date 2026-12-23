@@ -281,7 +281,7 @@ struct LAAWorkProjectsSection: View {
                     if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: "list") }
                 case .updated(let rows, _, let tag):
                     if rows != sessions { sessions = rows }
-                    let scoped = LAAWorkSessionScope.default(rows.filter { !$0.isArchived }, projects: projects)
+                    let scoped = LAAWorkSessionScope.default(LAAWorkSessionListFilter.filter(rows, archived: false), projects: projects)
                     LAAWorkSessionCache.save(scoped, store: drafts, device: bridge.deviceID, target: "list")
                     LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: "list")
                     LAAWorkPrefetcher.shared.prefetch(sessions: scoped, bridge: bridge, drafts: drafts)

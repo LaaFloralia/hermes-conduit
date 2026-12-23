@@ -373,15 +373,21 @@ struct LAAWorkSessionDetail: View {
     let onSession: ((LAAWorkPaneHeadings.Entry, Bool) -> Void)?
 
     init(id: String, projects: [LAAWorkProject], workspaces: [LAAWorkWorkspace], drafts: ComposerDraftStore,
-         seed: LAAWorkSession? = nil, initialChildren: [LAAWorkSession] = [], paneDepth: Int = 0,
-         onSession: ((LAAWorkPaneHeadings.Entry, Bool) -> Void)? = nil) {
+         seed: LAAWorkSession? = nil, initialChildren: [LAAWorkSession] = [], cacheDeviceID: String? = nil,
+         paneDepth: Int = 0, onSession: ((LAAWorkPaneHeadings.Entry, Bool) -> Void)? = nil) {
         self.id = id; self.projects = projects; self.workspaces = workspaces; self.drafts = drafts
         let validSeed = seed?.id == id ? seed : nil
         self.seed = validSeed
         // The seed is state from the first frame: navigation title, phase,
         // model, and known subagents never wait for the session request (BUS-575/FMP).
         _session = State(initialValue: validSeed)
-        _workChildren = State(initialValue: initialChildren.filter { $0.parentId == id })
+        let directChildren = initialChildren.filter { $0.parentId == id }
+        if !directChildren.isEmpty {
+            _workChildren = State(initialValue: directChildren)
+        } else {
+            let cached = LAAWorkSessionCache.readMemoryOnly([LAAWorkSession].self, device: cacheDeviceID, target: id + ":children") ?? []
+            _workChildren = State(initialValue: cached.filter { $0.parentId == id })
+        }
         self.paneDepth = paneDepth
         self.onSession = onSession
     }
@@ -390,7 +396,8 @@ struct LAAWorkSessionDetail: View {
     /// its root session. The parent publishes its current record again on pop.
     func pushedSession(_ nextID: String) -> LAAWorkSessionDetail {
         LAAWorkSessionDetail(id: nextID, projects: projects, workspaces: workspaces, drafts: drafts,
-                             paneDepth: paneDepth + 1, onSession: onSession)
+                             seed: workChildren.first { $0.id == nextID }, initialChildren: workChildren,
+                             cacheDeviceID: bridge.deviceID, paneDepth: paneDepth + 1, onSession: onSession)
     }
 
     enum Heading: Equatable { case pane, inline, stacked }
@@ -470,7 +477,6 @@ struct LAAWorkSessionDetail: View {
                     .padding(.bottom, laaDesktop ? LAASpacing.x2 : 0)
                     .frame(maxWidth: laaDesktop ? LAADesktopMetrics.readingWidth : 720)
                     .frame(maxWidth: .infinity)
-                    .background(LAAColor.background)
             }
         }
         .v2EdgeBar(.top) { sessionHeading(turn: currentTurn) }

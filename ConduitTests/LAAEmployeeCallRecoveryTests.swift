@@ -479,7 +479,7 @@ final class LAAEmployeeCallRecoveryTests: XCTestCase {
         let control = FakeRetryControl()
         let coordinator = LAAEmployeeCallCoordinator(control: control)
 
-        for cause in [LAACallFailureCause.microphoneDenied, .consentNeeded, .noEngine, .quotaExhausted] {
+        for cause in [LAACallFailureCause.microphoneDenied, .consentNeeded, .noEngine, .quotaExhausted, .rateLimited] {
             coordinator.start(profile: "laa-monet", name: "Monet", conversationID: "chat-1")
             let context = try XCTUnwrap(control.startedContexts.last)
             control.publish(LAAEmployeeCallSnapshot(
@@ -507,7 +507,7 @@ final class LAAEmployeeCallRecoveryTests: XCTestCase {
         for code in ["gpt_live_api_rate_limited", "rate_limit_exceeded", "slow_down"] {
             let cause = LAACallFailureCause.classify(LAACallFailureInput(errorCodeString: code))
             XCTAssertEqual(cause, .rateLimited, "\(code) must classify as rateLimited")
-            XCTAssertTrue(cause.retryable, "\(code) must offer retry")
+            XCTAssertFalse(cause.retryable, "\(code) must not offer retry")
             XCTAssertFalse(cause.isTransient, "\(code) must not auto-restart")
         }
         XCTAssertEqual(LAACallFailureCause.classify(LAACallFailureInput(httpStatus: 429)), .quotaExhausted)

@@ -778,11 +778,11 @@ struct LAATodayRoutineView: View {
                     guard desktop, let id else { return }
                     if let timed = plan.timed.first(where: { $0.id == id }) {
                         let hour = max(0, min(23, Int(timed.startMinutes / 60)))
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                        withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion)) {
                             proxy.scrollTo("routine-hour-\(hour)", anchor: .center)
                         }
                     } else if plan.flexible.contains(where: { $0.id == id }) {
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                        withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion)) {
                             proxy.scrollTo(Self.flexibleScrollID(id))
                         }
                     }
@@ -1318,6 +1318,7 @@ private struct LAATodayRoutineDetailSheet: View {
 }
 
 private struct LAATodayRoutineDetailContent: View {
+    @Environment(\.laaDesktop) private var desktop
     let item: LAAOwnerRoutineItem
     let tagName: String
     let isWeekdayCanonical: Bool
@@ -1413,7 +1414,7 @@ private struct LAATodayRoutineDetailContent: View {
                 Text(verbatim: LAACopy.Today.delete)
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.attention)
-                    .frame(minHeight: LAASpacing.minimumTouchTarget)
+                    .frame(minHeight: desktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("laa.today.routine.detail.delete")

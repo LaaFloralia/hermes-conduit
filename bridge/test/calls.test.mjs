@@ -310,7 +310,7 @@ test('GPT Live API 429: quota and rate-limit reasons keep 429 and roll back the 
   res = await post();
   assert.equal(res.status, 429);
   assert.equal(res.body.error.code, 'gpt_live_api_rate_limited');
-  assert.equal(res.body.error.retryable, true);
+  assert.equal(res.body.error.retryable, false);
   assert.equal(res.body.error.details.reasonCode, 'rate_limit_exceeded');
   assert.match(res.body.error.message, /No other voice path was used/);
 

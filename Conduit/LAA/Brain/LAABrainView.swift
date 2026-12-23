@@ -93,6 +93,7 @@ struct LAABrainView: View {
     @Environment(\.laaTabActive) private var tabActive
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var laaForceReduceMotion
     @State private var path: [LAABrainRoute] = []
     @State private var desktopSelection: LAABrainReference?
     @State private var desktopFolder = ""
@@ -490,7 +491,7 @@ struct LAABrainView: View {
                 }
                 .onChange(of: desktopSelection?.path) { _, selectedPath in
                     guard let selectedPath else { return }
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                    withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion || laaForceReduceMotion)) {
                         proxy.scrollTo(LAABrainDesktopNavigation.rowScrollID(for: selectedPath))
                     }
                 }
@@ -762,15 +763,15 @@ struct LAABrainView: View {
                     .laaFont(LAAControl.Mac.secondary.label, weight: .medium)
                     .foregroundStyle(LAAColor.text)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                    .font(.system(size: LAAType.canvas.label, weight: .regular))
                     .foregroundStyle(LAAColor.secondaryText)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, LAASpace.s12)
             .frame(minHeight: LAAControl.Mac.secondary.height)
-            .background(RoundedRectangle(cornerRadius: LAAControl.Mac.secondary.radius).fill(LAAColor.subtleSurface))
-            .overlay(RoundedRectangle(cornerRadius: LAAControl.Mac.secondary.radius).strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule))
-            .contentShape(RoundedRectangle(cornerRadius: LAAControl.Mac.secondary.radius))
+            // laa-design:allow pill Local source selector uses OS interactive Liquid Glass capsule.
+            .laaInteractiveGlass(in: Capsule())
+            .contentShape(Capsule())
         }
         .accessibilityIdentifier("laa.brain.source")
     }
@@ -898,7 +899,7 @@ struct LAABrainView: View {
         } label: {
             HStack(spacing: LAASpace.s4) {
                 Image(systemName: "arrow.up.arrow.down")
-                    .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                    .font(.system(size: LAAType.canvas.label, weight: .regular))
                     .accessibilityHidden(true)
                 Text(verbatim: folderSort.shortLabel)
                     .laaTextStyle(.secondary)
@@ -986,7 +987,7 @@ struct LAABrainView: View {
             Text(verbatim: title).laaTextStyle(.body).foregroundStyle(LAAColor.text)
             Spacer(minLength: 0)
             Image(systemName: "chevron.forward")
-                .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                .font(.system(size: LAAType.canvas.label, weight: .regular))
                 .foregroundStyle(LAAColor.secondaryText)
         }
         .frame(maxWidth: .infinity, minHeight: LAACanvas.iphone.rowMinHeight, alignment: .leading)
@@ -1296,7 +1297,7 @@ struct LAABrainView: View {
                 Text(verbatim: name).laaTextStyle(.body).foregroundStyle(LAAColor.text)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.forward")
-                    .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                    .font(.system(size: LAAType.canvas.label, weight: .regular))
                     .foregroundStyle(LAAColor.secondaryText)
             }
             .frame(maxWidth: .infinity, minHeight: LAACanvas.iphone.rowMinHeight, alignment: .leading)

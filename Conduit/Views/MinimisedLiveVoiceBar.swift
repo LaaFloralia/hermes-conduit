@@ -210,7 +210,7 @@ private struct LiveVoiceBarRow: View {
                             .resizable()
                             .scaledToFit()
                             .fontWeight(.regular)
-                            .foregroundStyle(Color.conduitAura)
+                            .foregroundStyle(LAAColor.link)
                             .frame(width: LAAIconSize.inline * LAAType.platformScale,
                                    height: LAAIconSize.inline * LAAType.platformScale)
                             .frame(width: iconWidth)
@@ -262,7 +262,8 @@ private struct LiveVoiceBarRow: View {
                     .scaledToFit()
                     .fontWeight(.regular)
                     .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
-                    .frame(minWidth: LAAButtonMetrics.chromeIcon.hit, minHeight: LAAButtonMetrics.chromeIcon.hit)
+                    .frame(minWidth: LAAButtonMetrics.chromeSurfaceHit, minHeight: LAAButtonMetrics.chromeSurfaceHit)
+                    .foregroundStyle(canMute ? LAAColor.text : LAAColor.secondaryText)
                     .contentShape(Rectangle())
                 #else
                 Image(systemName: isMuted ? "mic.slash.fill" : "mic.fill")
@@ -271,38 +272,40 @@ private struct LiveVoiceBarRow: View {
                     .contentShape(Rectangle())
                 #endif
             }
+            #if LAA_BUILD
+            .buttonStyle(LAATactilePressButtonStyle())
+            #endif
             .disabled(!canMute)
             .accessibilityLabel(isMuted ? Text("Unmute microphone") : Text("Mute microphone"))
 
+            #if LAA_BUILD
+            LAAGlassActionButton(
+                systemImage: "phone.down.fill",
+                label: "End call",
+                role: .stop,
+                action: onEnd
+            )
+            #else
             Button(action: onEnd) {
                 Image(systemName: "phone.down.fill")
-                    #if LAA_BUILD
-                    .resizable()
-                    .scaledToFit()
-                    .fontWeight(.regular)
-                    .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
-                    #else
                     .font(.body.weight(.semibold))
-                    #endif
                     .foregroundStyle(.white)
-                    #if LAA_BUILD
-                    .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
-                    #else
                     .frame(minWidth: 36, minHeight: 36)
-                    #endif
                     .background(Circle().fill(Color.red))
-                    #if LAA_BUILD
-                    .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
-                    #else
                     .frame(minWidth: 44, minHeight: 44)
-                    #endif
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(Text("End call"))
+            #endif
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
+#if LAA_BUILD
+        .laaInteractiveGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .animation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion || laaForceReduceMotion), value: isMuted)
+#else
         .conduitGlassControl(cornerRadius: 20, tint: .conduitAura.opacity(0.12))
+#endif
         .offset(y: lift)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
