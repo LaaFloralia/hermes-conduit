@@ -4987,7 +4987,7 @@ enum MessageNormalizer {
                     let shownName = ToolSearchBridge.isWrapper(name)
                         ? ToolSearchBridge.underlyingCall((obj["args"] ?? obj["arguments"])?.anyValue)?.name ?? name
                         : name
-                    let m = ChatMessage(
+                    var m = ChatMessage(
                         id: id, role: .tool, content: "", timestamp: extractTimestamp(obj),
                         author: extractAuthor(obj), reasoning: nil,
                         tool: ToolActivity(
@@ -4998,12 +4998,17 @@ enum MessageNormalizer {
                             status: .complete
                         )
                     )
+                    #if LAA_BUILD
+                    let rawToolUid = (obj["message_uid"]?.stringValue ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !rawToolUid.isEmpty { m.laaMessageUID = rawToolUid }
+                    #endif
                     messages.append(m)
                     #if LAA_BUILD
                     orderUnits.append(LAAChronologicalUnit(
                         role: .tool,
                         epochSeconds: Self.laaParseEpochSeconds(m.timestamp),
-                        messageUid: nil,
+                        messageUid: rawToolUid.isEmpty ? nil : rawToolUid,
                         completionNoteKeys: [],
                         primaryContent: nil,
                         range: unitStartIndex..<messages.count

@@ -34547,9 +34547,11 @@ final class AppState: ObservableObject {
     /// Hermes no longer has the chat created here: nothing would ever list
     /// it, so its row must not stay to be opened again.
     private func forgetUnlistedCreatedChat(_ sessionID: String) {
-        guard let gone = unlistedCreatedChats.first(where: { $0.value.id == sessionID }) else { return }
+        guard let gone = unlistedCreatedChats.first(where: {
+            $0.value.id == sessionID || $0.value.alternateIds.contains(sessionID)
+        }) else { return }
         unlistedCreatedChats[gone.key] = nil
-        sessions.removeAll { $0.id == sessionID }
+        sessions.removeAll { sessionMatches($0, gone.value) }
     }
 
     private func uniqueSessions(_ values: [SessionSummary]) -> [SessionSummary] {

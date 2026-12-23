@@ -180,24 +180,6 @@
    "class": "not-applicable",
    "reason": "Asserts upstream copy that the LAA brand layer replaces; verified in the default build by the upstream suite. Exact substitution: baseline xcresult equality."
   },
-  "ConduitTests/SessionRenameTests/testArchiveWithoutHermesSaysToReconnect": {
-   "result": "Failed",
-   "fingerprint": "c1352fe691a6",
-   "class": "not-applicable",
-   "reason": "Asserts upstream copy that the LAA brand layer replaces; verified in the default build by the upstream suite. Exact substitution: baseline xcresult equality."
-  },
-  "ConduitTests/SessionRenameTests/testRefusedArchiveKeepsTheChatAndSaysWhy": {
-   "result": "Failed",
-   "fingerprint": "f7c1a63dfbe7",
-   "class": "not-applicable",
-   "reason": "Asserts upstream copy that the LAA brand layer replaces; verified in the default build by the upstream suite. Exact substitution: baseline xcresult equality."
-  },
-  "ConduitTests/SessionRenameTests/testRefusedDeleteKeepsTheChatAndSaysWhy": {
-   "result": "Failed",
-   "fingerprint": "3f0c5ffebfca",
-   "class": "not-applicable",
-   "reason": "Asserts upstream copy that the LAA brand layer replaces; verified in the default build by the upstream suite. Exact substitution: baseline xcresult equality."
-  },
   "ConduitTests/VoiceConversationControllerTests/testOnDevicePermissionPreparationRefusesWhileTheApplicationIsBackgrounded": {
    "result": "Failed",
    "fingerprint": "228bbda0ab5f",
