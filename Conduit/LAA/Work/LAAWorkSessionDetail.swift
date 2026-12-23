@@ -368,6 +368,7 @@ struct LAAWorkSessionDetail: View {
     /// The list row the page was opened from, shown until the first read
     /// (BUS-575). Never cached: the first read replaces it.
     let seed: LAAWorkSession?
+    private let cacheDeviceID: String?
 
     let paneDepth: Int
     let onSession: ((LAAWorkPaneHeadings.Entry, Bool) -> Void)?
@@ -378,13 +379,14 @@ struct LAAWorkSessionDetail: View {
         self.id = id; self.projects = projects; self.workspaces = workspaces; self.drafts = drafts
         let validSeed = seed?.id == id ? seed : nil
         self.seed = validSeed
+        self.cacheDeviceID = cacheDeviceID
         // The seed is state from the first frame: navigation title, phase,
         // model, and known subagents never wait for the session request (BUS-575/FMP).
         _session = State(initialValue: validSeed)
         let directChildren = initialChildren.filter { $0.parentId == id }
         if !directChildren.isEmpty {
             _workChildren = State(initialValue: directChildren)
-        } else {
+        } else if let cacheDeviceID {
             let cached = LAAWorkSessionCache.readMemoryOnly([LAAWorkSession].self, device: cacheDeviceID, target: id + ":children") ?? []
             _workChildren = State(initialValue: cached.filter { $0.parentId == id })
         }
@@ -397,7 +399,7 @@ struct LAAWorkSessionDetail: View {
     func pushedSession(_ nextID: String) -> LAAWorkSessionDetail {
         LAAWorkSessionDetail(id: nextID, projects: projects, workspaces: workspaces, drafts: drafts,
                              seed: workChildren.first { $0.id == nextID }, initialChildren: workChildren,
-                             cacheDeviceID: bridge.deviceID, paneDepth: paneDepth + 1, onSession: onSession)
+                             cacheDeviceID: cacheDeviceID, paneDepth: paneDepth + 1, onSession: onSession)
     }
 
     enum Heading: Equatable { case pane, inline, stacked }

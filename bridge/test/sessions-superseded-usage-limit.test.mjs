@@ -58,6 +58,10 @@ function supersessionRows() {
     agent('ghost-child', '子｜置換済みの子', {
       labels: { 'paseo.parent-agent-id': 'old-reverse' },
     }),
+    // Dangling forward pointer to a missing record must NOT hide the error.
+    usageLimitError('dangling-forward', 'リンク切れエラー', {
+      supersededBy: daemonSessionID('missing-successor'),
+    }),
     // No successor: this meter-hit error remains visible.
     usageLimitError('standalone', '後継なしエラー'),
   ];
@@ -75,7 +79,7 @@ test('superseded usage_limit errors leave the default list but stay in scope=all
   assert.equal(list.status, 200);
   assert.deepEqual(
     list.body.data.items.map((item) => item.name).sort(),
-    ['後継（実行中）', '後継（完了）', '後継なしエラー'].sort(),
+    ['リンク切れエラー', '後継（実行中）', '後継（完了）', '後継なしエラー'].sort(),
   );
 
   const all = await bridge.request('/v1/sessions?scope=all', { token });
@@ -84,6 +88,7 @@ test('superseded usage_limit errors leave the default list but stay in scope=all
   const byName = new Map(all.body.data.items.map((item) => [item.name, item]));
   assert.equal(byName.get('置換済みエラー（逆参照）').supersededBy, daemonSessionID('new-reverse'));
   assert.equal(byName.get('置換済みエラー（順参照）').supersededBy, daemonSessionID('new-forward'));
+  assert.equal(byName.get('リンク切れエラー').supersededBy, undefined);
   assert.equal(byName.get('後継なしエラー').supersededBy, undefined);
 });
 
@@ -126,9 +131,30 @@ test('two consecutive syncDaemon passes with supersession metadata do not rewrit
   const oldReverse = stored.find((row) => row.delegate?.sessionId === 'old-reverse');
   assert.equal(oldReverse.lastErrorCode, 'usage_limit');
   assert.equal(stored.find((row) => row.delegate?.sessionId === 'new-reverse').successorOf, 'old-reverse');
+  const visible = service.visibleRecords();
   assert.equal(
-    service.visibleRecords().some((row) => row.delegate?.sessionId === 'old-reverse'),
+    visible.some((row) => row.delegate?.sessionId === 'old-reverse'),
     false,
     'visibleRecords also hides the superseded error',
   );
+  assert.equal(
+    visible.some((row) => row.delegate?.sessionId === 'ghost-child'),
+    false,
+    'visibleRecords also hides children of superseded error roots',
+  );
+  assert.equal(
+    visible.some((row) => row.delegate?.sessionId === 'dangling-forward'),
+    true,
+    'visibleRecords keeps error rows whose forward supersededBy target does not exist',
+  );
+
+  let allCalls = 0;
+  const origAll = sessionStore.all.bind(sessionStore);
+  sessionStore.all = (...args) => {
+    allCalls += 1;
+    return origAll(...args);
+  };
+  const rendered = service.views(stored);
+  assert.equal(rendered.length, stored.length);
+  assert.equal(allCalls, 1, 'views() builds the successor lookup in one store pass');
 });

@@ -39,7 +39,7 @@ import { settleLocalImages } from './local-images.mjs';
 import { daemonSessionID, nonEmptyString, snapshot } from './daemon.mjs';
 import { PIN_LABEL, collectPinnedSets, hasPinnedInTree, isPinnedLabel } from './pin-guard.mjs';
 import { isSessionBusy } from './lifecycle.mjs';
-import { SESSION_ID_PATTERN, pendingChanged } from './store.mjs';
+import { pendingChanged } from './store.mjs';
 import { KEEP_SENT, MAX_ATTEMPTS, MAX_QUEUED, nextQueued, outboxEntries, queuedEntries, readiness as outboxReadiness } from './outbox.mjs';
 import { fastAvailable, fastValue, persistentValue, supportsPersistent } from './features.mjs';
 import { attributeReplies, foldModelLog, lastModelChange, markOwnerChange } from './model-log.mjs';
@@ -971,10 +971,14 @@ export function createSessionService({
   function visibleRecords() {
     const allRecords = sessionStore.all();
     const supersededIds = supersededErrorRecordIds(allRecords);
+    const byId = supersededIds.size > 0
+      ? new Map(allRecords.map((record) => [record.id, record]))
+      : null;
     return allRecords.filter((record) =>
       (daemon !== null || !isWorktree(record))
       && !record.daemonDeletedAt && !record.routine && !record.archivedAt && !record.daemonArchivedAt
-      && !supersededIds.has(record.id));
+      && !supersededIds.has(record.id)
+      && !hasSupersededAncestorRecord(record, supersededIds, byId));
   }
 
   async function waitWithBudget(promise, budgetMs) {
@@ -1058,12 +1062,16 @@ export function createSessionService({
     const includeArchivedChildren = typeof parentId === 'string' && !archivedOnly && (query.includeArchived === 'true' || query.includeArchived === true);
 
     const allRecords = sessionStore.all();
-    const supersededIds = (!scopeAll && !archivedOnly) ? supersededErrorRecordIds(allRecords) : null;
+    const successorLookup = buildSuccessorLookup(allRecords);
+    const supersededIds = (!scopeAll && !archivedOnly)
+      ? supersededErrorRecordIds(allRecords, successorLookup)
+      : null;
     const isVisibleInScope = (record) => !record.daemonDeletedAt && !record.routine && (daemon || !isWorktree(record));
     const isArchivedRecord = (record) => Boolean(record.archivedAt || record.daemonArchivedAt);
-    const activeTreeLookup = (!scopeAll && !archivedOnly && parentId === undefined)
+    const byId = (!scopeAll && !archivedOnly && (parentId === undefined || (supersededIds && supersededIds.size > 0)))
       ? new Map(allRecords.map((record) => [record.id, record]))
       : null;
+    const activeTreeLookup = (!scopeAll && !archivedOnly && parentId === undefined) ? byId : null;
     const hasActiveVisibleRoot = (record) => {
       if (!activeTreeLookup || !record.parentId) return false;
       if (supersededIds?.has(record.id)) return false;
@@ -1078,18 +1086,7 @@ export function createSessionService({
       }
       return !isArchivedRecord(current) && !supersededIds?.has(current.id);
     };
-    const hasSupersededAncestor = (record) => {
-      if (!supersededIds || !record.parentId) return false;
-      const seen = new Set([record.id]);
-      let parentId = record.parentId;
-      while (parentId) {
-        if (seen.has(parentId)) return false;
-        seen.add(parentId);
-        if (supersededIds.has(parentId)) return true;
-        parentId = activeTreeLookup?.get(parentId)?.parentId ?? null;
-      }
-      return false;
-    };
+    const hasSupersededAncestor = (record) => hasSupersededAncestorRecord(record, supersededIds, byId);
 
     const baseFiltered = allRecords
       .filter((record) => (projectId ? record.projectId === projectId : true))
@@ -2492,7 +2489,7 @@ export function createSessionService({
   // `seqs` carries the journal positions already read for this request (see
   // `views`). Without it a single row reads the store once; a row must never
   // parse the whole 2.4 MB document twice, and a list must not do it per row.
-  function view(record, seqs = null) {
+  function view(record, seqs = null, successorLookup = null) {
     // Cursor helpers stay in one place: the route module parses what the
     // service issues.
     const seq = (seqs ?? sessionStore.seqInfo([record.id])).get(record.id)
@@ -2503,8 +2500,11 @@ export function createSessionService({
     // leave the stored request and observations intact.
     const harness = typeof record.harness === 'string' ? record.harness.trim() || null : null;
     const claudeMax = (harness || record.observed?.provider || record.requested?.provider) === 'claude';
-    const resolvedSuccessorId = (forwardSupersededBy(record) || reverseSuccessorOf(record) || isUsageLimitErrorRecord(record))
-      ? resolveSuccessorBridgeId(record, sessionStore.all())
+    const needsSuccessorCheck = Boolean(
+      forwardSupersededBy(record) || reverseSuccessorOf(record) || isUsageLimitErrorRecord(record),
+    );
+    const resolvedSuccessorId = needsSuccessorCheck
+      ? ((successorLookup ?? buildSuccessorLookup(sessionStore.all())).get(record.id) ?? null)
       : null;
     return {
       id: record.id,
@@ -2598,7 +2598,8 @@ export function createSessionService({
   function views(records) {
     if (records.length === 0) return [];
     const seqs = sessionStore.seqInfo(records.map((record) => record.id));
-    return records.map((record) => view(record, seqs));
+    const successorLookup = buildSuccessorLookup(sessionStore.all());
+    return records.map((record) => view(record, seqs, successorLookup));
   }
 
   // The route module owns the HTTP shape; the cursor stays opaque and is
@@ -2691,7 +2692,7 @@ export function isUsageLimitErrorRecord(record) {
   return code === USAGE_LIMIT_ERROR_CODE;
 }
 
-export function supersededErrorRecordIds(records) {
+export function buildSuccessorLookup(records) {
   const list = Array.isArray(records) ? records : [];
   const byReference = new Map();
   for (const record of list) {
@@ -2699,42 +2700,51 @@ export function supersededErrorRecordIds(records) {
       if (!byReference.has(ref)) byReference.set(ref, record);
     }
   }
-  const superseded = new Set();
+  const lookup = new Map();
   for (const record of list) {
-    if (!isUsageLimitErrorRecord(record)) continue;
+    if (!record?.id) continue;
     const forward = forwardSupersededBy(record);
     if (!forward) continue;
-    const own = new Set(recordReferenceIds(record));
-    if (!own.has(forward)) superseded.add(record.id);
+    const target = byReference.get(forward);
+    if (target && target.id !== record.id) {
+      lookup.set(record.id, target.id);
+    }
   }
   for (const record of list) {
+    if (!record?.id) continue;
     const predecessorRef = reverseSuccessorOf(record);
     if (!predecessorRef) continue;
     const predecessor = byReference.get(predecessorRef);
-    if (predecessor && predecessor.id !== record.id && isUsageLimitErrorRecord(predecessor)) {
-      superseded.add(predecessor.id);
+    if (predecessor && predecessor.id !== record.id && !lookup.has(predecessor.id)) {
+      lookup.set(predecessor.id, record.id);
+    }
+  }
+  return lookup;
+}
+
+export function supersededErrorRecordIds(records, successorLookup = null) {
+  const list = Array.isArray(records) ? records : [];
+  const lookup = successorLookup ?? buildSuccessorLookup(list);
+  const superseded = new Set();
+  for (const record of list) {
+    if (record?.id && isUsageLimitErrorRecord(record) && lookup.has(record.id)) {
+      superseded.add(record.id);
     }
   }
   return superseded;
 }
 
-function resolveSuccessorBridgeId(record, records) {
-  if (!record) return null;
-  const forward = forwardSupersededBy(record);
-  if (forward) {
-    const target = records.find((row) => row?.id === forward
-      || nonEmptyString(row?.delegate?.sessionId) === forward);
-    if (target && target.id !== record.id) return target.id;
-    if (SESSION_ID_PATTERN.test(forward) && forward !== record.id) return forward;
-    return null;
+function hasSupersededAncestorRecord(record, supersededIds, byId) {
+  if (!supersededIds || supersededIds.size === 0 || !record?.parentId) return false;
+  const seen = new Set([record.id]);
+  let parentId = record.parentId;
+  while (parentId) {
+    if (seen.has(parentId)) return false;
+    seen.add(parentId);
+    if (supersededIds.has(parentId)) return true;
+    parentId = byId?.get(parentId)?.parentId ?? null;
   }
-  const own = new Set(recordReferenceIds(record));
-  for (const candidate of records) {
-    if (!candidate || candidate.id === record.id) continue;
-    const predecessorRef = reverseSuccessorOf(candidate);
-    if (predecessorRef && own.has(predecessorRef)) return candidate.id;
-  }
-  return null;
+  return false;
 }
 
 // The owner's override wins: `instructions: null` or
