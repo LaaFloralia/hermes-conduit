@@ -562,6 +562,20 @@ struct LAAMarkdownTextView: UIViewRepresentable {
     }
 }
 
+final class LAAMarkdownTrackedUndoManager: UndoManager {
+    private(set) var registrationCount = 0
+
+    override func registerUndo(withTarget target: Any, selector: Selector, object: Any?) {
+        registrationCount += 1
+        super.registerUndo(withTarget: target, selector: selector, object: object)
+    }
+
+    override func prepare(withInvocationTarget target: Any) -> Any {
+        registrationCount += 1
+        return super.prepare(withInvocationTarget: target)
+    }
+}
+
 /// Keeps the selection and offers the format bar one active text run.
 @MainActor
 final class LAAMarkdownEditingSession: ObservableObject {
@@ -586,7 +600,8 @@ final class LAAMarkdownEditingSession: ObservableObject {
     private var lastSelection = NSRange(location: 0, length: 0)
     var onInsertTable: (() -> Void)?
     // The editor can replace its UITextViews when an attachment splits a run.
-    let undoManager = UndoManager()
+    let undoManager: UndoManager = LAAMarkdownTrackedUndoManager()
+    var trackedUndoManager: LAAMarkdownTrackedUndoManager? { undoManager as? LAAMarkdownTrackedUndoManager }
     private var attachmentSelection: (id: UUID, range: NSRange)?
 
     func scheduleAttachmentSelection(_ id: UUID, _ range: NSRange) {
@@ -894,19 +909,75 @@ final class LAAMarkdownUITextView: UITextView {
         return kind == "frontmatter" ? .frontmatter : .code
     }
 
+    override func insertText(_ text: String) {
+        let beforeText = self.text ?? ""
+        let beforeSelection = selectedRange
+        let tracked = session?.trackedUndoManager
+        let beforeCount = tracked?.registrationCount ?? 0
+        super.insertText(text)
+        bridgeSessionUndoIfMissed(tracked: tracked, beforeCount: beforeCount,
+                                  beforeText: beforeText, beforeSelection: beforeSelection)
+    }
+
     @discardableResult func replaceLocally(_ selection: NSRange, with replacement: String, caret: Int? = nil) -> Bool {
         guard isEditable, acceptsLiveStyling,
               let from = position(from: beginningOfDocument, offset: selection.location),
               let to = position(from: from, offset: selection.length),
               let range = textRange(from: from, to: to) else { return false }
+        let beforeText = self.text ?? ""
+        let beforeSelection = selectedRange
+        let tracked = session?.trackedUndoManager
+        let beforeCount = tracked?.registrationCount ?? 0
         (delegate as? LAAMarkdownTextView.Coordinator)?.prepareLocalizedEdit(self, range: selection, replacement: replacement)
         applying = true
         replace(range, withText: replacement)
         selectedRange = NSRange(location: caret ?? selection.location + replacement.utf16.count, length: 0)
         applying = false
+        bridgeSessionUndoIfMissed(tracked: tracked, beforeCount: beforeCount,
+                                  beforeText: beforeText, beforeSelection: beforeSelection)
         delegate?.textViewDidChange?(self)
         onSelectionSettled?()
         return true
+    }
+
+    private func bridgeSessionUndoIfMissed(tracked: LAAMarkdownTrackedUndoManager?, beforeCount: Int,
+                                           beforeText: String, beforeSelection: NSRange) {
+        guard let undo = tracked, !undo.isUndoing, !undo.isRedoing else { return }
+        guard undo.registrationCount == beforeCount else { return }
+        let afterText = self.text ?? ""
+        guard afterText != beforeText else { return }
+        if let native = super.undoManager, native !== undo, native.canUndo {
+            native.removeAllActions()
+        }
+        registerTextUndo(from: beforeText, selection: beforeSelection, to: afterText, afterSelection: selectedRange)
+    }
+
+    private func registerTextUndo(from beforeText: String, selection beforeSelection: NSRange,
+                                  to afterText: String, afterSelection: NSRange) {
+        guard let undo = session?.undoManager else { return }
+        undo.registerUndo(withTarget: self) { target in
+            MainActor.assumeIsolated {
+                target.applyUndoText(beforeText, selection: beforeSelection,
+                                     inverseText: afterText, inverseSelection: afterSelection)
+            }
+        }
+    }
+
+    private func applyUndoText(_ nextText: String, selection nextSelection: NSRange,
+                               inverseText: String, inverseSelection: NSRange) {
+        registerTextUndo(from: inverseText, selection: inverseSelection, to: nextText, afterSelection: nextSelection)
+        let length = (nextText as NSString).length
+        let clamped = NSRange(
+            location: min(nextSelection.location, length),
+            length: min(nextSelection.length, max(0, length - min(nextSelection.location, length)))
+        )
+        applying = true
+        text = nextText
+        selectedRange = clamped
+        applying = false
+        needsFullRestyleAfterEdit = true
+        delegate?.textViewDidChange?(self)
+        onSelectionSettled?()
     }
 
     /// Whole-document edit from a toolbar command. Goes through the text

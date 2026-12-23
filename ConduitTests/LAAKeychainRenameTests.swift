@@ -25,7 +25,7 @@ final class LAAKeychainRenameTests: XCTestCase {
     }
 
     private func credentials(_ deviceID: String) -> LAABridgeCredentials {
-        LAABridgeCredentials(baseURL: URL(string: "https://mac.tail0000.ts.net")!, deviceID: deviceID, token: "token")
+        LAABridgeCredentials(baseURL: URL(string: "https://mac.tail0000.ts.net:8445")!, deviceID: deviceID, token: "token")
     }
 
     /// Names only this test run uses: the real pairing and pending write are

@@ -306,6 +306,7 @@ final class LAAMarkdownInteractionTests: XCTestCase {
             previousWindow?.makeKeyAndVisible()
         }
         view.frame = CGRect(x: 0, y: 0, width: 400, height: 600)
+        view.session = session
         view.text = "- [ ] first"
         view.delegate = coordinator
         coordinator.attach(view)
@@ -321,8 +322,10 @@ final class LAAMarkdownInteractionTests: XCTestCase {
         XCTAssertEqual(view.text, "- [ ] first\n- [ ] second\n- [ ] third")
         XCTAssertEqual(view.glyphs.count, 3)
         XCTAssertEqual(view.selectedRange.location, (view.text as NSString).length)
+        RunLoop.current.run(until: Date())
         view.undoManager?.undo()
         XCTAssertFalse(view.text.hasSuffix("third"))
+        RunLoop.current.run(until: Date())
         view.undoManager?.redo()
         XCTAssertTrue(view.text.hasSuffix("third"))
     }
