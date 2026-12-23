@@ -2,6 +2,14 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
+## 2026-12-23｜Settings › Session Matrix matches the current automatic router: on master, awaiting release (req_075481b717a8)
+
+- Change: `LAASessionMSAMatrix` / `LAASessionMatrixView` list the parent, sub, adviser and preset for three conditions: Google available (Neon), Google exhausted (Opus 5.6 + DS1214) and shared (design, review, routine). Reference only; no routing change. Delivered builds up to `2612221354` still show the 2026-12-21 table.
+- Evidence: all 480 `planRoute` cases (domain, tier, visual flags, both Google states) match the rows, and preset titles match `orchestratorPresets`. `laa-design check` 0/0. Grok VM offload `f7c932d61dbb` on `93c20a9b6` (iPhone 16 Pro Max, iOS 27.2, $0): 22/22, exit 0 (19 unit, 3 UI, including an accessibility text size and row overlap checks). Its receipt `gvm-20261223T003359Z-534080707c` still says `FAILED`: `vm_offload_router.py` looks for `/testName/`, but the recorded case ends in `testName()`, so a single-method filter never matches.
+- After that run only the route heading property was renamed (`title` to `routeTitle`, for the l10n check; same text). The app and tests were NOT rerun on the renamed commit; the table file compiles and the view type-checks against LAAKit stubs. The next build confirms it.
+- Web-UI VM submissions: J30 covered one other Session's run; this one used its own approval, `dec_0e3b9e17121baf72`.
+- Release: include in the next regular build, not on its own. Distribution is pending until a build contains the merge.
+
 ## 2026-12-23｜New employee chat lost before its first message: fixed on master, awaiting release (req_588bf216896a, req_d03bc47bce8d)
 
 - Cause: Hermes stores a new chat only at its first message, so the next list read dropped its row and a tap on the employee opened the previous chat (or none). It affected every employee, Monet (uncensored) and Monet alike. `AppState.unlistedCreatedChats` keeps the row per dashboard and profile until Hermes lists it, the chat is deleted or archived, or a resume answers 4007. It is in memory only: an unsent chat is not kept across an app restart.
