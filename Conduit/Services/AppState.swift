@@ -34260,7 +34260,7 @@ final class AppState: ObservableObject {
     /// fall short — a short count re-reads rows dedup drops, a long one
     /// would skip rows.
     private var liveTranscriptPersistedCoverage: Int {
-        messages.reduce(0) { $0 + (Int($1.id) == nil ? 0 : 1) }
+        messages.reduce(0) { $0 + ($1.rowId != nil || Int($1.id) != nil ? 1 : 0) }
     }
 
     /// Live growth past the display cap: once the turn is idle, the oldest

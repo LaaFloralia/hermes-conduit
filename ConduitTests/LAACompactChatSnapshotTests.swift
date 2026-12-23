@@ -145,7 +145,12 @@ final class LAACompactChatSnapshotTests: XCTestCase {
         // the bar's native 8 pt edge inset in Catalyst scaled points (~10.4 pt).
         let expectedHeaderTrailingMargin = LAASpace.s8 * Conduit.LAAType.platformScale
         #else
+        // LAAChromeToolbarItem hides UIKit's shared bar capsule, so the
+        // 36 pt visual glass circle sits centered inside its 44 pt hit frame
+        // ((chromeSurfaceHit - chromeIcon.visual) / 2 = 4 pt inward from the
+        // bar's trailing layout margin).
         let expectedHeaderTrailingMargin = bar.directionalLayoutMargins.trailing
+            + (LAAButtonMetrics.chromeSurfaceHit - LAAButtonMetrics.chromeIcon.visual) / 2
         #endif
         XCTAssertEqual(canvas.width - headerTrailing, expectedHeaderTrailingMargin, accuracy: 3,
                        "The header controls must keep the bar's margin, as Back does")

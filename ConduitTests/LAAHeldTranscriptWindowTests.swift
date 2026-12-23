@@ -152,13 +152,13 @@ final class LAAHeldTranscriptWindowTests: XCTestCase {
             let window = try XCTUnwrap(harness.appState.persistedTranscriptWindow)
             let held = window.detachedEarlier + harness.appState.messages
             XCTAssertLessThanOrEqual(held.count, Self.cap, "Tap \(tap) passed the display cap")
-            let heldIDs = Set(held.map(\.id))
+            let heldIDs = Set(held.map { Self.normalizedID($0.id) })
             let fetched = Self.pageIDs(offset: offsetBefore)
             XCTAssertTrue(fetched.isSubset(of: heldIDs), "Tap \(tap) evicted the page it just fetched")
-            let numeric = held.compactMap { Int($0.id) }
+            let numeric = held.compactMap { $0.rowId ?? Int(Self.normalizedID($0.id)) }
             XCTAssertEqual(numeric, numeric.sorted(), "Tap \(tap) broke chronology")
             XCTAssertEqual(Set(numeric).count, numeric.count, "Tap \(tap) duplicated a row")
-            XCTAssertEqual(harness.appState.messages.last?.id, "\(Self.newestRow - 1)", "The live tail stays")
+            XCTAssertEqual(harness.appState.messages.last.map { Self.normalizedID($0.id) }, "\(Self.newestRow - 1)", "The live tail stays")
             if !window.detachedEarlier.isEmpty {
                 detachedOnce = true
                 XCTAssertFalse(window.hasBackfilledPrefix, "A reconcile must never graft onto detached history")
@@ -189,7 +189,11 @@ final class LAAHeldTranscriptWindowTests: XCTestCase {
 
         _ = await detachedRun.appState.sendMessage("Hello")
         _ = await plainRun.appState.sendMessage("Hello")
-        XCTAssertEqual(detachedRun.appState.messages, plainRun.appState.messages, "A send lands only on the live rows")
+        XCTAssertEqual(
+            Self.normalizingOptimisticSends(detachedRun.appState.messages),
+            Self.normalizingOptimisticSends(plainRun.appState.messages),
+            "A send lands only on the live rows"
+        )
         XCTAssertEqual(detachedRun.appState.persistedTranscriptWindow?.detachedEarlier ?? [], [], "A send clears detached history")
 
         try await detach(detachedRun.appState)
@@ -313,6 +317,48 @@ final class LAAHeldTranscriptWindowTests: XCTestCase {
     private static func pageIDs(offset: Int) -> Set<String> {
         let upper = newestRow - offset
         return Set((max(1, upper - pageSize)..<upper).map(String.init))
+    }
+
+    /// `AnyCodable.from(Int)` bridges integer fixture ids through Double ("1999.0").
+    private static func normalizedID(_ id: String) -> String {
+        id.hasSuffix(".0") ? String(id.dropLast(2)) : id
+    }
+
+    /// Each LAA send mints its own `local-<UUID>` id and local timestamp;
+    /// normalize only those volatile optimistic fields when comparing two runs.
+    private static func normalizingOptimisticSends(_ messages: [ChatMessage]) -> [ChatMessage] {
+        messages.map { message in
+            guard message.id.hasPrefix("local-") else { return message }
+            var copy = ChatMessage(
+                id: "local-optimistic",
+                role: message.role,
+                content: message.content,
+                rawContent: message.rawContent,
+                timestamp: "<local>",
+                author: message.author,
+                reasoning: message.reasoning,
+                tool: message.tool,
+                review: message.review,
+                clarify: message.clarify,
+                approval: message.approval,
+                inputPrompt: message.inputPrompt,
+                attachments: message.attachments,
+                code: message.code,
+                displayKind: message.displayKind,
+                audience: message.audience,
+                rowId: message.rowId,
+                reactions: message.reactions
+            )
+            copy.stepDuration = message.stepDuration
+            copy.laaSpeaker = message.laaSpeaker
+            copy.laaSourceKind = message.laaSourceKind
+            copy.laaOwnerNote = message.laaOwnerNote
+            copy.laaSpeakerInvalid = message.laaSpeakerInvalid
+            copy.laaAddressee = message.laaAddressee
+            copy.laaStockItemID = message.laaStockItemID
+            copy.laaMessageUID = message.laaMessageUID
+            return copy
+        }
     }
 
     private func message(_ id: String, _ role: MessageRole, displayKind: String? = nil) -> ChatMessage {
