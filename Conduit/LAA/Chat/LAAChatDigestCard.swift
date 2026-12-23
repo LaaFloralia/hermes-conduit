@@ -510,8 +510,7 @@ struct LAAChatTurnFailureBanner: View {
                 .accessibilityIdentifier("chat.turn.failure.message")
 
             Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: LAAType.sectionSize, weight: .medium))
+                LAAIconImage(.close, size: LAAIconSize.inline * LAAType.platformScale)
                     .foregroundStyle(LAAColor.secondaryText)
                     .frame(width: dismissTarget, height: dismissTarget)
                     .contentShape(Rectangle())

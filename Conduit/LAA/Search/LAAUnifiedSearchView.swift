@@ -143,6 +143,9 @@ struct LAAUnifiedSearchView: View {
 
     private func chip(title: String, domain: LAASearchDomain?, identifier: String) -> some View {
         let selected = engine.selectedDomain == domain
+        let visualHeight: CGFloat = laaDesktop
+            ? LAAControl.Mac.secondary.height * LAAType.platformScale
+            : LAAControl.IPhone.compact.height
         return Button {
             engine.selectedDomain = domain
         } label: {
@@ -152,8 +155,10 @@ struct LAAUnifiedSearchView: View {
                 .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
                 .lineLimit(1)
                 .padding(.horizontal, LAASpacing.x3)
-                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .frame(minHeight: visualHeight)
                 .modifier(LAASearchChipHoverChrome(selected: selected, desktop: laaDesktop))
+                .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -181,6 +186,9 @@ struct LAAUnifiedSearchView: View {
                         engine.selectedDomain = .doc
                         engine.query = "【記入】"
                     } label: {
+                        let visualHeight: CGFloat = laaDesktop
+                            ? LAAControl.Mac.secondary.height * LAAType.platformScale
+                            : LAAControl.IPhone.compact.height
                         HStack(spacing: LAASpacing.x2) {
                             Image(systemName: "doc.text.magnifyingglass")
                                 .foregroundStyle(LAAColor.link)
@@ -190,8 +198,10 @@ struct LAAUnifiedSearchView: View {
                                 .foregroundStyle(LAAColor.link)
                         }
                         .padding(.horizontal, LAASpacing.x3)
-                        .frame(minHeight: LAASpacing.minimumTouchTarget)
+                        .frame(minHeight: visualHeight)
                         .modifier(LAASearchChipHoverChrome(selected: false, desktop: laaDesktop))
+                        .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("unifiedSearch.quickUnfilled")

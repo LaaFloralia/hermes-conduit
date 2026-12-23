@@ -9,6 +9,9 @@
 //
 
 import SwiftUI
+#if LAA_BUILD
+import LAAKit
+#endif
 
 struct UndeliveredDictationNotice: View {
     @ObservedObject var inbox: DictationClipInbox
@@ -65,21 +68,41 @@ struct UndeliveredDictationNotice: View {
                 Button {
                     onRetry(clip)
                 } label: {
+                    #if LAA_BUILD
+                    Text(AppLocalization.string("Retry"))
+                    #else
                     Text(AppLocalization.string("Retry"))
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
+                    #endif
                 }
+                #if LAA_BUILD
+                .buttonStyle(.laaCompact)
+                #else
                 .font(.footnote.weight(.semibold))
                 .buttonStyle(.borderless)
+                #endif
                 .accessibilityValue(Text(message))
                 Button {
                     confirmingDelete = clip
                 } label: {
+                    #if LAA_BUILD
+                    Image(systemName: "trash")
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                               height: LAAIconSize.inline * LAAType.platformScale)
+                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                        .contentShape(Rectangle())
+                    #else
                     Image(systemName: "trash")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
+                    #endif
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(AppLocalization.string("Delete"))

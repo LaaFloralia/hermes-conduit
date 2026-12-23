@@ -578,7 +578,7 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
         if let secondary = note.secondaryAction {
             VStack(alignment: .leading, spacing: LAASpace.s4 * scale) {
                 noteTextContent(note, allowMultiLine: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: open)
                 HStack(alignment: .center, spacing: LAASpace.s16 * scale) {
@@ -593,6 +593,7 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
         } else if isAccessibility {
             VStack(alignment: .leading, spacing: LAASpace.s4 * scale) {
                 noteTextContent(note)
+                    .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: open)
                 resendButton(action)
@@ -601,7 +602,7 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
         } else {
             HStack(alignment: .center, spacing: LAASpace.s12 * scale) {
                 noteTextContent(note)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: open)
                 resendButton(action)

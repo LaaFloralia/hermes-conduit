@@ -297,7 +297,7 @@ private struct LAAZoomableImage: View {
                 }
                 .onEnded { _ in settledOffset = offset } : nil)
             .onTapGesture(count: 2) {
-                withAnimation(.easeOut(duration: 0.2)) {
+                withAnimation(LAAGlassMotion.event(.tactilePress)) {
                     if scale > 1 { reset() } else { scale = 2.5; settled = 2.5 }
                 }
             }
@@ -540,7 +540,7 @@ struct LAAWorkReviewerInspectionCard: View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 guard hasDetails else { return }
-                withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() }
+                withAnimation(LAAGlassMotion.event(.bar)) { expanded.toggle() }
             } label: {
                 HStack(alignment: .center, spacing: LAASpacing.x3) {
                     LAAStaffThinkingBadge(

@@ -8,6 +8,9 @@
 //
 
 import SwiftUI
+#if LAA_BUILD
+import LAAKit
+#endif
 
 struct ChatPlanDock: View {
     @ObservedObject var cards: ChatCardsModel
@@ -93,9 +96,18 @@ private struct CardIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
+                #if LAA_BUILD
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.regular)
+                .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                       height: LAAIconSize.inline * LAAType.platformScale)
+                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                #else
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(isOn ? Color.conduitAccent : .secondary)
                 .frame(width: 28, height: 28)
+                #endif
+                .foregroundStyle(isOn ? Color.conduitAccent : .secondary)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle())
@@ -118,6 +130,13 @@ private struct PlanCard: View {
                 Button(action: showAll) {
                     HStack(spacing: 6) {
                         Image(systemName: plan.isFinished ? "checkmark.circle.fill" : "checklist")
+                            #if LAA_BUILD
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                            #endif
                             .foregroundStyle(plan.isFinished ? Color.green : Color.conduitAccent)
                         Text("Tasks")
                             .font(.subheadline.weight(.semibold))
@@ -126,6 +145,9 @@ private struct PlanCard: View {
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
+                    #if LAA_BUILD
+                    .frame(minHeight: LAASpacing.minimumTouchTarget)
+                    #endif
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -180,14 +202,27 @@ private struct PlanFoldRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
+                #if LAA_BUILD
+                Image(systemName: systemImage)
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                           height: LAAIconSize.inline * LAAType.platformScale)
+                #else
                 Image(systemName: systemImage)
                     .font(.caption2.weight(.bold))
                     .frame(width: 16)
+                #endif
                 Text(verbatim: text)
                     .font(.caption)
             }
             .foregroundStyle(.secondary)
+            #if LAA_BUILD
+            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+            #else
             .frame(maxWidth: .infinity, alignment: .leading)
+            #endif
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -283,11 +318,23 @@ private struct PlanStrip: View {
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.up")
+                    #if LAA_BUILD
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                           height: LAAIconSize.inline * LAAType.platformScale)
+                    #else
                     .font(.caption.weight(.semibold))
+                    #endif
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 14)
+            #if LAA_BUILD
+            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+            #else
             .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            #endif
             .conduitGlassControl(cornerRadius: 20, tint: pulses ? Color.conduitAccent.opacity(0.25) : .clear)
             .scaleEffect(pulses ? 1.03 : 1)
             .contentShape(Rectangle())

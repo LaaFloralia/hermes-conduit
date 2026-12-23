@@ -1,4 +1,5 @@
 #if LAA_BUILD && DEBUG && targetEnvironment(simulator)
+import LAAKit
 import QuartzCore
 import SwiftUI
 
@@ -19,7 +20,7 @@ struct LAAPerfFrameProbeControl: View {
         } label: {
             Text(verbatim: "Frame probe").font(.caption2)
                 .padding(5)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                .laaInteractiveGlass(in: RoundedRectangle(cornerRadius: LAARadius.small), interactive: true)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("laa.perf.frame-probe")

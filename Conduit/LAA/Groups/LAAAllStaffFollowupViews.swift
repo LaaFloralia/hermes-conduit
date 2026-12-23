@@ -1552,7 +1552,7 @@ struct LAAAllStaffRequestDetailView: View {
                 HStack(spacing: LAASpacing.x4) {
                     if item.status == .completedPendingOwner {
                         Button {
-                            withAnimation(.snappy) { showingReopenInput.toggle() }
+                            withAnimation(LAAGlassMotion.event(.bar)) { showingReopenInput.toggle() }
                         } label: {
                             Label {
                                 Text(verbatim: LAACopy.AllStaffFollowups.reopenAction)
@@ -1607,7 +1607,7 @@ struct LAAAllStaffRequestDetailView: View {
             } else {
                 HStack(spacing: LAASpacing.x4) {
                     Button {
-                        withAnimation(.snappy) { showingReopenInput.toggle() }
+                        withAnimation(LAAGlassMotion.event(.bar)) { showingReopenInput.toggle() }
                     } label: {
                         Label {
                             Text(verbatim: LAACopy.AllStaffFollowups.reopenHistoryAction)

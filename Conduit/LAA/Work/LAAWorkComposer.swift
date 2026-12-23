@@ -195,7 +195,7 @@ struct LAAWorkComposer: View {
                     dragBase = nil
                     if let manualHeight, manualHeight <= height + 1 { self.manualHeight = nil }
                 })
-            .onTapGesture(count: 2) { withAnimation(.snappy) { manualHeight = nil } }
+            .onTapGesture(count: 2) { withAnimation(LAAGlassMotion.event(.bar)) { manualHeight = nil } }
             .accessibilityElement()
             .accessibilityLabel(Text(verbatim: "Composer Height"))
             .accessibilityValue(Text(verbatim: manualHeight == nil ? "自動" : "\(Int(fieldHeight))ポイント"))
@@ -234,8 +234,7 @@ struct LAAWorkComposer: View {
     /// target around it, whichever row it is drawn in.
     private var expandButton: some View {
         Button { fullEditor = true } label: {
-            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                .laaTextStyle(.note).fontWeight(.semibold)
+            LAAIconImage(.expand, size: LAAIconSize.inline * LAAType.platformScale)
                 .foregroundStyle(LAAColor.secondaryText)
                 .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
                 .contentShape(Rectangle())

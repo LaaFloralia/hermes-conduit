@@ -122,10 +122,9 @@ struct LAAMarkdownEditor: View {
                                 .accessibilityIdentifier("laa.markdown.image.notice")
                             Spacer(minLength: 0)
                             Button { self.imageNotice = nil } label: {
-                                Image(systemName: "xmark")
-                                    .laaTextStyle(.secondary)
+                                LAAIconImage(.close, size: LAAIconSize.inline * LAAType.platformScale)
                                     .foregroundStyle(LAAColor.secondaryText)
-                                    .frame(minWidth: 28, minHeight: 28)
+                                    .laaControlHitTarget()
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(Text(verbatim: LAACopy.Brain.cancel))

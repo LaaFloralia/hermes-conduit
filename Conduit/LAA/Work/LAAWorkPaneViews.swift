@@ -68,6 +68,7 @@ struct LAAWorkPaneArea: View {
                         size: frame.size,
                         number: layout.number(of: pane.id) ?? 1,
                         listed: pane.sessionID.flatMap { sessionsByID[$0] },
+                        sessions: sessions,
                         projects: projects, options: options, drafts: drafts,
                         focused: pane.id == layout.focusedID,
                         many: layout.panes.count > 1,
@@ -76,9 +77,9 @@ struct LAAWorkPaneArea: View {
                         canSplitDown: Self.canSplit(pane.id, axis: .vertical, canSplitLayout: layout.canSplit, size: size, frames: layoutFrames),
                         canCreate: canCreate,
                         onFocus: { if layout.focusedID != pane.id { layout.focus(pane.id) } },
-                        onSplit: { edge in withAnimation(.snappy(duration: 0.22)) { _ = layout.split(pane.id, edge: edge) } },
-                        onClose: { withAnimation(.snappy(duration: 0.22)) { layout.close(pane.id) } },
-                        onZoom: { layout.focus(pane.id); withAnimation(.snappy(duration: 0.22)) { layout.toggleZoom() } },
+                        onSplit: { edge in withAnimation(LAAGlassMotion.event(.bar)) { _ = layout.split(pane.id, edge: edge) } },
+                        onClose: { withAnimation(LAAGlassMotion.event(.bar)) { layout.close(pane.id) } },
+                        onZoom: { layout.focus(pane.id); withAnimation(LAAGlassMotion.event(.bar)) { layout.toggleZoom() } },
                         onNewSession: { layout.focus(pane.id); onNewSession() },
                         onShowInitialInstruction: { id, name in
                             initialInstructionTarget = InitialInstructionTarget(id: id, name: name)
@@ -100,7 +101,7 @@ struct LAAWorkPaneArea: View {
                             minimumWidth: Self.minimumWidth,
                             minimumHeight: Self.minimumHeight,
                             onRatioChange: { ratio in layout.setRatio(divider.splitID, ratio) },
-                            onEqualize: { withAnimation(.snappy(duration: 0.22)) { layout.setRatio(divider.splitID, 0.5) } }
+                            onEqualize: { withAnimation(LAAGlassMotion.event(.bar)) { layout.setRatio(divider.splitID, 0.5) } }
                         )
                     }
                 }
@@ -136,7 +137,7 @@ struct LAAWorkPaneArea: View {
         edge: LAAWorkPaneLayout.Edge?,
         layoutFrames: [String: CGRect]
     ) {
-        withAnimation(.snappy(duration: 0.22)) {
+        withAnimation(LAAGlassMotion.event(.bar)) {
             switch (payload, edge) {
             case (.session(let id), nil):
                 layout.place(id, in: paneID)
@@ -163,15 +164,15 @@ struct LAAWorkPaneArea: View {
             canClose: layout.panes.count > 1 || layout.focused?.sessionID != nil,
             many: layout.panes.count > 1,
             zoomed: layout.zoomedID != nil,
-            split: { edge in withAnimation(.snappy(duration: 0.22)) { _ = layout.split(edge: edge) } },
-            close: { withAnimation(.snappy(duration: 0.22)) { layout.close() } },
+            split: { edge in withAnimation(LAAGlassMotion.event(.bar)) { _ = layout.split(edge: edge) } },
+            close: { withAnimation(LAAGlassMotion.event(.bar)) { layout.close() } },
             next: { layout.focusNext(1) },
             previous: { layout.focusNext(-1) },
             focus: { direction in
                 layout.focus(direction, frames: LAAWorkPaneLayout.frames(layout.root, in: bounds, gap: Self.gap))
             },
-            toggleZoom: { withAnimation(.snappy(duration: 0.22)) { layout.toggleZoom() } },
-            equalize: { withAnimation(.snappy(duration: 0.22)) { layout.equalize() } }
+            toggleZoom: { withAnimation(LAAGlassMotion.event(.bar)) { layout.toggleZoom() } },
+            equalize: { withAnimation(LAAGlassMotion.event(.bar)) { layout.equalize() } }
         )
     }
 }
@@ -187,8 +188,12 @@ private struct LAAWorkPaneDividerHandle: View {
     let onRatioChange: (CGFloat) -> Void
     let onEqualize: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @State private var hovered = false
     @State private var dragging = false
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     var body: some View {
         let horizontal = divider.axis == .horizontal
@@ -201,7 +206,7 @@ private struct LAAWorkPaneDividerHandle: View {
             Rectangle()
                 .fill(active ? LAAColor.link : Color.clear)
                 .frame(width: horizontal ? 3 : nil, height: horizontal ? nil : 3)
-                .animation(.easeOut(duration: 0.12), value: active)
+                .animation(LAAGlassMotion.crossFade(.tactilePress, reduceMotion: reduceMotion), value: active)
         }
         .frame(width: hit.width, height: hit.height)
         .contentShape(Rectangle())
@@ -236,6 +241,7 @@ private struct LAAWorkPaneView: View {
     let number: Int
     /// The list's copy, until the pane's own observation reports.
     let listed: LAAWorkSession?
+    let sessions: [LAAWorkSession]
     let projects: [LAAWorkProject]
     let options: LAAWorkSessionOptions?
     @ObservedObject var drafts: ComposerDraftStore
@@ -253,8 +259,12 @@ private struct LAAWorkPaneView: View {
     let onShowInitialInstruction: (String, String) -> Void
     let onDrop: (LAAWorkPaneDrag.Payload, LAAWorkPaneLayout.Edge?) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @State private var headings = LAAWorkPaneHeadings()
     @State private var dropTarget: LAAWorkPaneDropTarget?
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     private var session: LAAWorkSession? {
         if let top = headings.top { return top.session }
@@ -307,7 +317,8 @@ private struct LAAWorkPaneView: View {
     @ViewBuilder private var content: some View {
         if let id = pane.sessionID {
             NavigationStack {
-                LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts, seed: listed) { entry, visible in
+                LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts,
+                                     seed: listed, initialChildren: sessions.filter { $0.parentId == id }) { entry, visible in
                     headings.update(entry, visible: visible)
                 }
                     // The pane's heading names the session; the bar would
@@ -356,7 +367,7 @@ private struct LAAWorkPaneView: View {
                         .stroke(LAAColor.link, lineWidth: 2))
                     .frame(width: rect.width, height: rect.height)
                     .offset(x: rect.minX, y: rect.minY)
-                    .animation(.easeOut(duration: 0.12), value: dropTarget)
+                    .animation(LAAGlassMotion.spring(.tactilePress, reduceMotion: reduceMotion), value: dropTarget)
             }
             .padding(LAASpacing.x2)
             .allowsHitTesting(false)

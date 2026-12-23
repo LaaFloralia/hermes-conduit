@@ -236,8 +236,7 @@ struct LAAWorkAttachmentStrip: View {
         .accessibilityIdentifier("\(identifier).attachment.\(index)")
         .overlay(alignment: .topTrailing) {
             Button { remove(attachment) } label: {
-                Image(systemName: "xmark")
-                    .laaTextStyle(.note).fontWeight(.semibold)
+                LAAIconImage(.close, size: LAAIconSize.inline * LAAType.platformScale)
                     .foregroundStyle(LAAColor.text)
                     .frame(width: LAASpace.s24, height: LAASpace.s24)
                     .conduitGlassControl(cornerRadius: LAARadius.button, interactive: true)

@@ -58,14 +58,28 @@ struct VoiceMessageBar: View {
             Haptics.light()
             recorder.cancel()
         } label: {
+            #if LAA_BUILD
+            Image(systemName: "trash")
+                .composerControlGlyph()
+                .foregroundStyle(LAAColor.secondaryText)
+                .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
+                .contentShape(Circle())
+            #else
             Image(systemName: "trash")
                 .font(.body.weight(.semibold))
                 .conduitFixedGlyph()
                 .foregroundStyle(.secondary)
                 .frame(width: Self.controlSize, height: Self.controlSize)
                 .contentShape(Rectangle())
+            #endif
         }
         .buttonStyle(.plain)
+        #if LAA_BUILD
+        .conduitGlassControl(cornerRadius: ComposerShared.controlVisual / 2,
+                             tint: LAAColor.text.opacity(0.025), interactive: true)
+        .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
+        .contentShape(Rectangle())
+        #endif
         .disabled(recorder.isSending)
         .accessibilityLabel(AppLocalization.string("Delete voice message"))
     }
@@ -78,18 +92,30 @@ struct VoiceMessageBar: View {
             Group {
                 if recorder.phase == .recording {
                     Image(systemName: "stop.fill")
+                        #if LAA_BUILD
+                        .composerControlGlyph()
+                        #else
                         .font(.body.weight(.semibold))
                         .conduitFixedGlyph()
+                        #endif
                         .foregroundStyle(.white)
                 } else {
                     ProgressView().tint(.white)
                 }
             }
+            #if LAA_BUILD
+            .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
+            #else
             .frame(width: Self.controlSize, height: Self.controlSize)
+            #endif
             .background(Color.red, in: Circle())
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        #if LAA_BUILD
+        .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
+        .contentShape(Rectangle())
+        #endif
         .disabled(recorder.phase != .recording)
         .accessibilityLabel(AppLocalization.string("Stop recording"))
     }
@@ -119,16 +145,28 @@ struct VoiceMessageBar: View {
                     ProgressView().tint(Color.black.opacity(0.82))
                 } else {
                     Image(systemName: "arrow.up")
+                        #if LAA_BUILD
+                        .composerControlGlyph()
+                        #else
                         .font(.body.weight(.bold))
                         .conduitFixedGlyph()
+                        #endif
                         .foregroundStyle(Color.black.opacity(0.82))
                 }
             }
+            #if LAA_BUILD
+            .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
+            #else
             .frame(width: Self.controlSize, height: Self.controlSize)
+            #endif
             .background(Color.conduitAccent, in: Circle())
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        #if LAA_BUILD
+        .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
+        .contentShape(Rectangle())
+        #endif
         .disabled(recorder.isSending)
         .accessibilityLabel(AppLocalization.string("Send voice message"))
     }

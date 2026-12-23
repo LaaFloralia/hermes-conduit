@@ -143,13 +143,12 @@ struct LAAAppSettingsCard: View {
                 Button {
                     if bridge.status == .paired { Task { await appState.reconnect() } } else { openSettings() }
                 } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: LAAPlatform.current == .mac ? 13 : 14, weight: .medium))
+                    LAAIconImage(.refresh, size: LAAIconSize.inline * LAAType.platformScale)
                         .foregroundStyle(needsAttention ? palette.accent : palette.textMuted)
                         .rotationEffect(.degrees(spinReconnect ? 360 : 0))
                         .animation(
                             reduceMotion ? nil
-                            : (spinReconnect ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default),
+                            : (spinReconnect ? .linear(duration: LAAMotionToken.gentle * 3).repeatForever(autoreverses: false) : .default),
                             value: spinReconnect
                         )
                         .frame(width: hit, height: hit)

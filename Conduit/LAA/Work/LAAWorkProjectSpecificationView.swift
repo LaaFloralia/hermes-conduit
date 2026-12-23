@@ -266,7 +266,7 @@ struct LAAWorkProjectSpecificationDetail<RequirementView: View>: View {
                     Label {
                         Text(verbatim: copied ? LAACopy.WorkProject.copiedMarkdown : LAACopy.WorkProject.copyMarkdown)
                     } icon: {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        LAAIconImage(copied ? .check : .copy, size: LAAIconSize.inline * LAAType.platformScale)
                     }
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.link)

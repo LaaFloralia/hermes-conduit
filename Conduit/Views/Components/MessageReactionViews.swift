@@ -88,7 +88,7 @@ struct MessageReactionChips: View {
             // A 44 pt touch area around the small chip, the row still compact.
             Button { onToggle(group.emoji) } label: {
                 label
-                    .padding(.vertical, 8)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                     .padding(.vertical, -8)
             }

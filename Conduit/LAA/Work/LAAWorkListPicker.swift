@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// The pulldown a Work list starts with: its label is the range the rows
@@ -17,11 +18,17 @@ struct LAAWorkListPicker<Items: View>: View {
             HStack(spacing: LAASpacing.x1) {
                 Text(verbatim: title).laaTextStyle(.section).foregroundStyle(LAAColor.text)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 12, weight: .semibold))
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.semibold)
+                    .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                           height: LAAIconSize.inline * LAAType.platformScale)
                     .foregroundStyle(LAAColor.secondaryText)
             }
             .frame(minHeight: compact ? 36 : LAASpacing.minimumTouchTarget, alignment: .leading)
-            .contentShape(Rectangle())
+            // The compact label keeps its 36 pt row and still answers a 44 pt touch.
+            .contentShape(Rectangle().inset(by: compact ? -LAASpace.s4 : 0))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: "View, \(title)"))

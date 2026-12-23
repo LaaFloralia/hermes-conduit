@@ -260,10 +260,8 @@ private struct LAAWorkDotsDetailSheet: View {
                             .fontWeight(.medium)
                             .foregroundStyle(LAAColor.link)
                         Spacer(minLength: 0)
-                        Image(systemName: "arrow.up.right")
-                            .font(.caption.weight(.semibold))
+                        LAAIconImage(.externalLink, size: LAAIconSize.inline * LAAType.platformScale)
                             .foregroundStyle(LAAColor.link)
-                            .accessibilityHidden(true)
                     }
                     .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
                     .contentShape(Rectangle())

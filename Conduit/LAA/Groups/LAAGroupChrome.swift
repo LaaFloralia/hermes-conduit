@@ -52,7 +52,7 @@ final class LAAGroupHeaderDragState: ObservableObject {
         if reduceMotion || offset == 0 {
             reset()
         } else {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82), reset)
+            withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion), reset)
         }
     }
 }
@@ -384,7 +384,7 @@ struct LAAGroupHeader: View {
         if reduceMotion {
             apply()
         } else {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82), apply)
+            withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion), apply)
         }
     }
 
@@ -513,7 +513,7 @@ struct LAAGroupHeaderSwitchTargets: View {
             if reduceMotion {
                 storedShowcaseProfile = next
             } else {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { storedShowcaseProfile = next }
+                withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion)) { storedShowcaseProfile = next }
             }
             return
         }
@@ -523,7 +523,7 @@ struct LAAGroupHeaderSwitchTargets: View {
         if reduceMotion {
             groups.pick(next, in: group)
         } else {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { groups.pick(next, in: group) }
+            withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion)) { groups.pick(next, in: group) }
         }
     }
 }

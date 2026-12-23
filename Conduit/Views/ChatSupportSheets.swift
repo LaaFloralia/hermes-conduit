@@ -8,6 +8,9 @@
 //
 
 import SwiftUI
+#if LAA_BUILD
+import LAAKit
+#endif
 
 struct GatewayDiagnosticsSheet: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
@@ -86,12 +89,30 @@ struct GatewayDiagnosticsSheet: View {
             GatewayRestartStatusView()
             if !running && !appState.activeGatewayRestart.isInProgress {
                 Button { Task { await appState.reconnect() } } label: {
+                    #if LAA_BUILD
+                    Label {
+                        Text(verbatim: AppLocalization.string("Retry connection"))
+                    } icon: {
+                        Image(systemName: "arrow.clockwise")
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                    }
+                    .frame(maxWidth: .infinity)
+                    #else
                     Label(AppLocalization.string("Retry connection"), systemImage: "arrow.clockwise")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6).frame(minHeight: 44)
+                    #endif
                 }
+                    #if LAA_BUILD
+                    .buttonStyle(.laaPrimary)
+                    #else
                     .conduitGlassControl(cornerRadius: 16, tint: .conduitAccent.opacity(0.14))
+                    #endif
             }
         }
     }
@@ -290,8 +311,22 @@ private struct DelegateAgentCard: View {
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
+                        #if LAA_BUILD
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.regular)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
+                                   height: LAAIconSize.inline * LAAType.platformScale)
+                        #else
                         Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(.secondary)
+                        #endif
                     }
+                    #if LAA_BUILD
+                    .frame(minHeight: LAASpacing.minimumTouchTarget)
+                    .contentShape(Rectangle())
+                    #endif
                 }
                 .tint(.primary)
                 .accessibilityValue(expanded ? AppLocalization.string("Expanded") : AppLocalization.string("Collapsed"))
@@ -353,10 +388,23 @@ private struct DelegateAgentCard: View {
                 if working {
                     ProgressView().controlSize(.small)
                 } else {
+                    #if LAA_BUILD
+                    Image(systemName: "ellipsis.circle")
+                        .resizable()
+                        .scaledToFit()
+                        .fontWeight(.regular)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
+                    #else
                     Image(systemName: "ellipsis.circle").font(.body).foregroundStyle(.secondary)
+                    #endif
                 }
             }
+            #if LAA_BUILD
+            .frame(width: LAAButtonMetrics.chromeIcon.hit, height: LAAButtonMetrics.chromeIcon.hit)
+            #else
             .frame(width: 32, height: 32)
+            #endif
             .contentShape(Rectangle())
         }
         .disabled(working)

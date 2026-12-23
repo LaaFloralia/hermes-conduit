@@ -368,8 +368,8 @@ struct LAATodayCalendarHeaderCard: View {
             return
         }
         if tileLeading == nil { (tileLeading, tileTrailing) = (from, from) }
-        withAnimation(LAAGlassMotion.spring(to < from ? .snappy : .soft, reduceMotion: false)) { tileLeading = to }
-        withAnimation(LAAGlassMotion.spring(to < from ? .soft : .snappy, reduceMotion: false)) { tileTrailing = to }
+        withAnimation(LAAGlassMotion.spring(to < from ? .snappy : .soft, reduceMotion: reduceMotion)) { tileLeading = to }
+        withAnimation(LAAGlassMotion.spring(to < from ? .soft : .snappy, reduceMotion: reduceMotion)) { tileTrailing = to }
     }
 
     private func weekStripCell(day: Date, selected: Bool, today: Bool, hasEvents: Bool) -> some View {
@@ -1527,6 +1527,7 @@ struct LAATodayDayTimelineView: View {
 
     private func allDayStrip(_ items: [LAACalendarEvent], metrics: LAATodayTimelineMetrics) -> some View {
         let scale = metrics.platformScale
+        let hitPad = max(0, (CGFloat(LAAControl.IPhone.hitArea) - 36 * scale) / 2)
         return HStack(alignment: .top, spacing: metrics.gutterGap) {
             Text(verbatim: LAACopy.Today.allDay)
                 .laaTextStyle(.note)
@@ -1552,7 +1553,9 @@ struct LAATodayDayTimelineView: View {
                                 .lineLimit(1)
                         }
                         .frame(minHeight: 36 * scale, alignment: .leading)
+                        .padding(.vertical, hitPad)
                         .contentShape(Rectangle())
+                        .padding(.vertical, -hitPad)
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(isSelected ? .isSelected : [])

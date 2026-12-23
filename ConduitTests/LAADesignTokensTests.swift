@@ -254,9 +254,16 @@ final class LAADesignTokensTests: XCTestCase {
                            .spring(response: spec.response, dampingFraction: spec.damping))
             XCTAssertNil(LAAGlassMotion.spring(preset, reduceMotion: true))
             // Reduce Motion: no spring travel. The cross-fade variant is a 150 ms fade only.
+            XCTAssertEqual(LAAInteractionMotion.reducedCrossFadeDuration, 0.15, accuracy: 0.0001)
             XCTAssertEqual(LAAGlassMotion.crossFade(preset, reduceMotion: false),
                            LAAGlassMotion.spring(preset, reduceMotion: false))
-            XCTAssertEqual(LAAGlassMotion.crossFade(preset, reduceMotion: true), .easeInOut(duration: 0.15))
+            XCTAssertEqual(LAAGlassMotion.crossFade(preset, reduceMotion: true),
+                           .easeInOut(duration: LAAInteractionMotion.reducedCrossFadeDuration))
+        }
+        for role in LAAInteractionMotion.Role.allCases {
+            XCTAssertNil(LAAInteractionMotion.animation(role, reduceMotion: true))
+            XCTAssertEqual(LAAInteractionMotion.animation(role, reduceMotion: true, reduced: .crossFade),
+                           .easeInOut(duration: LAAInteractionMotion.reducedCrossFadeDuration))
         }
         XCTAssertNotNil(LAAGlassMotion.follow(reduceMotion: false))
         XCTAssertNil(LAAGlassMotion.follow(reduceMotion: true))
@@ -319,10 +326,12 @@ final class LAADesignTokensTests: XCTestCase {
 
     func testChromeButtonMetricsDocPlusInvariants() {
         let metrics = LAAButtonMetrics.chromeIcon
+        XCTAssertEqual(metrics.hit, LAASpacing.minimumTouchTarget, accuracy: 0.001)
         #if targetEnvironment(macCatalyst)
         XCTAssertEqual(metrics.visual / LAAType.platformScale, 28, accuracy: 0.001)
         XCTAssertEqual(metrics.glyph / LAAType.platformScale, 16, accuracy: 0.001)
         XCTAssertEqual(LAAButtonMetrics.chromeSurfaceHit / LAAType.platformScale, 28, accuracy: 0.001)
+        XCTAssertEqual(LAAButtonMetrics.chromeSurfaceHit, metrics.visual, accuracy: 0.001)
         #else
         XCTAssertEqual(metrics.visual, 36, accuracy: 0.001)
         XCTAssertEqual(metrics.glyph, 20, accuracy: 0.001)
@@ -331,6 +340,38 @@ final class LAADesignTokensTests: XCTestCase {
         #endif
         XCTAssertGreaterThan(LAAButtonMetrics.dotDiameter, 0)
         XCTAssertGreaterThan(LAAButtonMetrics.dotCenterInset, 0)
+    }
+
+    func testMotionActionResolverCoversAllFourteenDynamicActionKinds() {
+        let icons: [(LAAIcon, LAAMotionActionKind)] = [
+            (.call, .call), (.search, .search), (.new, .new), (.refresh, .refresh),
+            (.close, .close), (.filter, .filter), (.settings, .settings),
+            (.favorite, .favorite), (.lock, .lock), (.share, .share),
+            (.back, .back), (.send, .send)
+        ]
+        var resolved = Set<String>()
+        for (icon, expected) in icons {
+            let spec = LAAMotionActionSpec.resolve(icon: icon, systemName: "")
+            XCTAssertEqual(spec?.kind, expected, "\(icon)")
+            if let kind = spec?.kind { resolved.insert(kind.rawValue) }
+        }
+        // `fast` and `next` have no LAAIcon case; they resolve from their exact SF names.
+        XCTAssertEqual(LAAMotionActionSpec.resolve(icon: nil, systemName: "bolt")?.kind, .fast)
+        XCTAssertEqual(LAAMotionActionSpec.resolve(icon: nil, systemName: "bolt.fill")?.kind, .fast)
+        XCTAssertEqual(LAAMotionActionSpec.resolve(icon: nil, systemName: "chevron.right")?.kind, .next)
+        XCTAssertEqual(LAAMotionActionSpec.resolve(icon: nil, systemName: "chevron.forward")?.kind, .next)
+        resolved.formUnion([LAAMotionActionKind.fast.rawValue, LAAMotionActionKind.next.rawValue])
+        XCTAssertEqual(LAAMotionActionKind.allCases.count, 14)
+        XCTAssertEqual(resolved, Set(LAAMotionActionKind.allCases.map(\.rawValue)))
+        // Named dynamic glyphs resolve from SF names too; send claims arrow.up only in send context.
+        XCTAssertEqual(LAAMotionActionSpec.resolve(icon: nil, systemName: "xmark")?.kind, .close)
+        XCTAssertEqual(LAAMotionActionSpec.resolve(icon: nil, systemName: "arrow.clockwise")?.kind, .refresh)
+        XCTAssertEqual(LAAMotionActionSpec.resolve(icon: nil, systemName: "paperplane")?.kind, .send)
+        XCTAssertNil(LAAMotionActionSpec.resolve(icon: nil, systemName: "arrow.up"))
+        XCTAssertEqual(LAAMotionActionSpec.resolve(icon: nil, systemName: "arrow.up", sendContext: true)?.kind, .send)
+        // Explicit enum wins; unknown and substring names do not resolve.
+        XCTAssertNil(LAAMotionActionSpec.resolve(icon: .brain, systemName: "bolt"))
+        XCTAssertNil(LAAMotionActionSpec.resolve(icon: nil, systemName: "arrow.clockwise.extra"))
     }
 }
 

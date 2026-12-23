@@ -380,6 +380,24 @@ struct LAAAtelierComposer: View {
         }
     }
 
+    @ViewBuilder private var mediaGlyph: some View {
+        let size = LAAIconSize.inline * LAAType.platformScale
+        switch mode?.kind {
+        case "image": LAAIconImage(.image, size: size)
+        case "video": LAAIconImage(.video, size: size)
+        case "audio": LAAIconImage(.audio, size: size)
+        case "upscale": LAAIconImage(.expand, size: size)
+        case "document": LAAIconImage(.doc, size: size)
+        case "web": LAAIconImage(.globe, size: size)
+        default:
+            Image(systemName: mode?.symbol ?? "photo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+
     private var mediaCapsuleButton: some View {
         Button {
             Haptics.selection()
@@ -387,10 +405,8 @@ struct LAAAtelierComposer: View {
             mediaSheet = buildMediaPickerSnapshot()
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: mode?.symbol ?? "photo")
-                    .font(.system(size: 13, weight: .semibold))
+                mediaGlyph
                     .foregroundStyle(LAAColor.link)
-                    .accessibilityHidden(true)
                 Text(verbatim: mode?.label ?? "Image")
                     .fontWeight(.semibold)
                     .foregroundStyle(LAAColor.text)
@@ -433,10 +449,8 @@ struct LAAAtelierComposer: View {
                         cached: snapshot.atelierChecksAreCached
                     )
                 } else {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 13, weight: .semibold))
+                    LAAIconImage(.model, size: LAAIconSize.inline * LAAType.platformScale)
                         .foregroundStyle(LAAColor.secondaryText)
-                        .accessibilityHidden(true)
                 }
                 Text(verbatim: display)
                     .fontWeight(.semibold)
@@ -503,10 +517,8 @@ struct LAAAtelierComposer: View {
             }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "photo.on.rectangle")
-                    .font(.system(size: 13, weight: .semibold))
+                LAAIconImage(.image, size: LAAIconSize.inline * LAAType.platformScale)
                     .foregroundStyle(LAAColor.link)
-                    .accessibilityHidden(true)
                 Text(verbatim: source?.firstLine ?? (sourceWorks.isEmpty ? "このプロジェクトに元作品がありません" : "元作品を選ぶ"))
                     .lineLimit(1)
                     .truncationMode(.tail)

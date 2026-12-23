@@ -1220,6 +1220,7 @@ struct LAATodayRoutineView: View {
                     .laaTextStyle(.secondary)
                     .fontWeight(.semibold)
                     .foregroundStyle(LAAColor.link)
+                    .laaControlHitTarget()
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("laa.today.routine.emptyAdd")

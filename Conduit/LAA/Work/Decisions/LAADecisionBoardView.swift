@@ -346,7 +346,7 @@ struct LAADecisionBoardView: View {
     }
 
     private func setSettled(_ open: Bool) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { settledExpanded = open }
+        withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: reduceMotion)) { settledExpanded = open }
     }
 
     private func row(_ item: LAADecision, selected: Bool = false) -> some View {
@@ -508,7 +508,7 @@ struct LAADecisionBoardView: View {
     }
 
     private func store(_ item: LAADecision) {
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.35)) {
+        withAnimation(LAAGlassMotion.crossFade(.bar, reduceMotion: reduceMotion)) {
             answered.removeAll { $0.id == item.id }
             answered.insert(item, at: 0)
         }
@@ -520,7 +520,7 @@ struct LAADecisionBoardView: View {
     /// An answer that left for the conversation: the row moves to Answered
     /// until the next board read comes back.
     private func remember(_ item: LAADecision) {
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.35)) {
+        withAnimation(LAAGlassMotion.crossFade(.bar, reduceMotion: reduceMotion)) {
             answered.removeAll { $0.id == item.id }
             answered.insert(item, at: 0)
             board.remove(item.id)
@@ -535,7 +535,7 @@ struct LAADecisionBoardView: View {
                                      boardIDs: Set((board.items + board.settled).map(\.id)), lastLoadStart: start)
         guard keep.count != answered.count else { return }
         let kept = Set(keep.map(\.id))
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.35)) { answered = keep }
+        withAnimation(LAAGlassMotion.crossFade(.bar, reduceMotion: reduceMotion)) { answered = keep }
         answeredMark = answeredMark.filter { kept.contains($0.key) }
         linkedOnly = linkedOnly.intersection(kept)
     }

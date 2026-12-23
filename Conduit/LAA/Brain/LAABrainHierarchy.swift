@@ -480,10 +480,10 @@ struct LAADocBackButton: View {
             }
             .foregroundStyle(LAAColor.link)
             .padding(.horizontal, LAASpace.s12)
-            .frame(minWidth: 64, minHeight: 38)
+            .frame(minWidth: 64, minHeight: LAAButtonMetrics.chromeIcon.visual)
             // laa-design:allow pill Doc back button uses OS Liquid Glass capsule geometry.
             .laaInteractiveGlass(in: Capsule(), interactive: !disabled)
-            .frame(minWidth: 64, minHeight: LAASpacing.minimumTouchTarget)
+            .frame(minWidth: 64, minHeight: LAAButtonMetrics.chromeSurfaceHit)
             .contentShape(Rectangle())
         }
         .buttonStyle(LAATactilePressButtonStyle())

@@ -373,14 +373,15 @@ struct LAAWorkSessionDetail: View {
     let onSession: ((LAAWorkPaneHeadings.Entry, Bool) -> Void)?
 
     init(id: String, projects: [LAAWorkProject], workspaces: [LAAWorkWorkspace], drafts: ComposerDraftStore,
-         seed: LAAWorkSession? = nil, paneDepth: Int = 0,
+         seed: LAAWorkSession? = nil, initialChildren: [LAAWorkSession] = [], paneDepth: Int = 0,
          onSession: ((LAAWorkPaneHeadings.Entry, Bool) -> Void)? = nil) {
         self.id = id; self.projects = projects; self.workspaces = workspaces; self.drafts = drafts
         let validSeed = seed?.id == id ? seed : nil
         self.seed = validSeed
-        // The seed is state from the first frame: navigation title, phase and
-        // model never wait for the session request (BUS-575/FMP).
+        // The seed is state from the first frame: navigation title, phase,
+        // model, and known subagents never wait for the session request (BUS-575/FMP).
         _session = State(initialValue: validSeed)
+        _workChildren = State(initialValue: initialChildren.filter { $0.parentId == id })
         self.paneDepth = paneDepth
         self.onSession = onSession
     }
@@ -920,7 +921,9 @@ struct LAAWorkSessionDetail: View {
         ]
         if let loaded: [LAAWorkSession] = try? await LAAWorkPaging.all(bridge, "/v1/sessions", query: query) {
             // An older Bridge ignores the query and lists every session.
-            workChildren = loaded.filter { $0.parentId == id }
+            let filtered = loaded.filter { $0.parentId == id }
+            workChildren = filtered
+            LAAWorkSessionCache.save(filtered, store: drafts, device: bridge.deviceID, target: id + ":children")
         }
     }
 
@@ -1142,13 +1145,14 @@ struct LAAWorkSessionDetail: View {
         snapshotInFlight = true
         defer { snapshotInFlight = false }
         do {
-            // Detail and history are read together; the children list (a
-            // full engine directory read) waits until the history is shown
-            // (BUS-575).
+            // Detail, latest history, and SWR-backed children list run concurrently
+            // so the bottom-center subagent pill appears immediately without waiting
+            // for full transcript parsing.
             let bridge = self.bridge, sessionID = id
             let sentDetailTag = (!force && detailFromCacheOrLive) ? detailETag : nil
             let sentHistoryTag = (!force && historyReady) ? historyETag : nil
             async let historyRead = Self.latestHistory(bridge, sessionID, ifNoneMatch: sentHistoryTag)
+            async let childrenRead: Void = refreshChildren()
             let detail: LAAWorkSession
             do {
                 let response: LAABridgeResponse<LAAWorkSession> = try await bridge.request(
@@ -1181,7 +1185,7 @@ struct LAAWorkSessionDetail: View {
             // Opening or explicitly refreshing an archived conversation is a
             // one-shot read, not an automated transcript poll.
             if retired && trigger != .user {
-                await refreshChildren()
+                await childrenRead
                 failure = nil; return true
             }
             do {
@@ -1233,7 +1237,7 @@ struct LAAWorkSessionDetail: View {
                 if !retired { poll.complete(Self.pollOutcome(for: error)) }
                 conversationUnavailable = true
             }
-            await refreshChildren()
+            await childrenRead
             failure = nil
             if detail.phase == "stopped", !stopping, let pendingStop,
                !drafts.finishSubmission(pendingStop.id, restoring: false) {
@@ -1578,6 +1582,10 @@ struct LAAWorkSessionDetail: View {
         if cachedHistory != nil {
             historyETag = cache.etag(store: drafts, device: bridge.deviceID, target: id + ":messages")
         }
+        if workChildren.isEmpty,
+           let cachedChildren: [LAAWorkSession] = cache.readMemoryOnly([LAAWorkSession].self, device: bridge.deviceID, target: id + ":children") {
+            workChildren = cachedChildren.filter { $0.parentId == id }
+        }
         applyTranscriptCache(cachedHistory)
     }
 
@@ -1585,6 +1593,13 @@ struct LAAWorkSessionDetail: View {
     /// actor; a RAM hit above already became the first frame synchronously.
     private func restoreTranscriptCacheAsync() async {
         let cache = LAAWorkSessionCache.shared
+        if workChildren.isEmpty,
+           let cachedChildren: [LAAWorkSession] = await cache.readAsync(
+            [LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: id + ":children") {
+            if workChildren.isEmpty {
+                workChildren = cachedChildren.filter { $0.parentId == id }
+            }
+        }
         if !detailFromCacheOrLive,
            let cachedSession: LAAWorkSession = await cache.readAsync(
             LAAWorkSession.self, store: drafts, device: bridge.deviceID, target: id) {

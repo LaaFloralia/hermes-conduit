@@ -15,6 +15,9 @@ struct ConduitSheetHeader: View {
                 .padding(.horizontal, 52)
             HStack {
                 Spacer()
+                #if LAA_BUILD
+                LAAChromeIconButton(icon: .close, label: AppLocalization.string("Close \(title)"), action: close)
+                #else
                 Button(action: close) {
                     Image(systemName: "xmark")
                         .font(.system(size: 15, weight: .semibold))
@@ -22,6 +25,7 @@ struct ConduitSheetHeader: View {
                 }
                 .conduitGlassControl(cornerRadius: 18)
                 .accessibilityLabel("Close \(title)")
+                #endif
             }
         }
         .frame(minHeight: 44)

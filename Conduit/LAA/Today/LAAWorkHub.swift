@@ -421,6 +421,7 @@ private struct LAAWorkDecisionSubTabs: View {
     let proposals: Int
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Namespace private var selectedChip
     @State private var hovered: LAAWorkHub.DecisionSection?
@@ -451,11 +452,11 @@ private struct LAAWorkDecisionSubTabs: View {
                         .accessibilityHidden(true)
                 }
                 Button {
-                    if reduceMotion {
+                    let still = reduceMotion || forceReduceMotion
+                    if still {
                         selection = page
                     } else {
-                        withAnimation(.spring(response: LAAMotionToken.snappy.response,
-                                              dampingFraction: LAAMotionToken.snappy.damping)) {
+                        withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: still)) {
                             selection = page
                         }
                     }

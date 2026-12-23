@@ -181,6 +181,7 @@ private struct LAAComposerGlass<S: InsettableShape>: ViewModifier {
     /// The send colour once there is something to send.
     let fill: Color?
     let interactive: Bool
+    @Environment(\.laaPalette) private var palette
     @Environment(\.laaBackgroundKind) private var kind
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.laaForceReduceTransparency) private var forceReduceTransparency
@@ -213,7 +214,7 @@ private struct LAAComposerGlass<S: InsettableShape>: ViewModifier {
 
     private func opaqueSurface(_ content: Content) -> some View {
         content
-            .background(fill ?? LAAColor.surface, in: shape)
+            .background(fill ?? palette.surface, in: shape)
             .overlay {
                 shape.strokeBorder(contrast == .increased ? LAAColor.text : LAAColor.separator, lineWidth: LAAStroke.rule)
                     .allowsHitTesting(false)
