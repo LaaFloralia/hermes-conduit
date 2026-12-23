@@ -252,12 +252,15 @@ private enum LAATodayTimeFormatter {
 extension View {
     /// Observes vertical scroll content offset on iOS 18+ / macOS 15+ while keeping iOS 17 builds clean.
     @ViewBuilder
-    func laaVerticalScrollOffsetChange(_ action: @escaping (CGFloat) -> Void) -> some View {
+    func laaVerticalScrollOffsetChange(taken: @escaping () -> Void = {}, _ action: @escaping (CGFloat) -> Void) -> some View {
         if #available(iOS 18.0, macOS 15.0, *) {
             self.onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.contentOffset.y + geo.contentInsets.top
             } action: { _, offset in
                 action(offset)
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting { taken() }
             }
         } else {
             self

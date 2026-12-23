@@ -54,7 +54,12 @@ enum LAAStaffRefreshMotion {
                      island: CGFloat, floor: CGFloat, still: Bool = false) -> LAAStaffRefreshPose {
         if still {
             // Reduce Motion: it is simply there while the list loads.
-            let shown = phase == .idle ? 0 : min(1, Double(pull / 48))
+            let shown: Double = switch phase {
+            case .idle: 0
+            case .pulling: min(1, Double(pull / 48))
+            case .working: 1
+            case .leaving: max(0, 1 - elapsed / 0.15)
+            }
             return LAAStaffRefreshPose(bottom: floor, opacity: shown)
         }
         switch phase {
@@ -123,6 +128,10 @@ struct LAAIslandShape: Shape {
 struct LAAStaffRefreshFrame: View {
     static let islandSize = CGSize(width: 126, height: 37)
     static let islandTop: CGFloat = 14
+
+    /// Phones with an island report 59 points or more above the content.
+    static func hasIsland(safeTop: CGFloat) -> Bool { safeTop >= 59 }
+    static func islandEdge(safeTop: CGFloat) -> CGFloat { hasIsland(safeTop: safeTop) ? islandTop + islandSize.height : safeTop }
 
     let pose: LAAStaffRefreshPose
     let portrait: Image?
@@ -207,25 +216,34 @@ struct LAAStaffRefreshFrame: View {
 @Observable
 final class LAAStaffRefreshModel {
     private(set) var phase = LAAStaffRefreshPhase.idle
-    private(set) var pull: CGFloat = 0
-    private(set) var floor: CGFloat = 0
-    private(set) var since = Date()
+    @ObservationIgnored private var pull: CGFloat = 0
+    @ObservationIgnored private var touching = false
     @ObservationIgnored private var refreshing = false
+    @ObservationIgnored private(set) var since = Date()
     @ObservationIgnored private let landing = UIImpactFeedbackGenerator(style: .soft)
-    @ObservationIgnored var island: CGFloat = 0
+    /// The scroll view being pulled; the figure stands on it, wherever it is in this frame.
+    @ObservationIgnored weak var scroll: UIScrollView?
+    #if DEBUG
+    /// What was really shown, for `LAAReferenceMotionFixture`: phases, and how far down the figure got.
+    static var trace: [String] = []
+    static var lowest: CGFloat = 0
+    #endif
 
-    func scrolled(pull next: CGFloat, floor nextFloor: CGFloat, touching: Bool) {
-        if pull != next { pull = next }
-        if floor != nextFloor { floor = nextFloor }
-        switch phase {
-        case .idle where next > 1 && touching:
+    private var floor: CGFloat { (scroll?.convert(CGPoint.zero, to: nil).y ?? 0) - 4 }
+
+    func touched(_ now: Bool) {
+        touching = now
+        if !now, refreshing, phase == .pulling { letGo() }
+    }
+
+    /// `next` is how far the list is below its resting place.
+    func pulled(_ next: CGFloat) {
+        pull = max(0, next)
+        if phase == .idle, next > 1, touching, !refreshing {
             landing.prepare()
             enter(.pulling)
-        case .pulling where refreshing && !touching:
-            letGo()
-        case .pulling where !refreshing && next <= 1:
+        } else if phase == .pulling, !refreshing, next <= 1 {
             enter(.idle)
-        default: break
         }
     }
 
@@ -233,7 +251,8 @@ final class LAAStaffRefreshModel {
     func run(_ action: () async -> Void) async {
         let began = Date()
         refreshing = true
-        if phase == .idle { enter(.pulling); letGo() } // Started without a finger, e.g. by VoiceOver.
+        if phase != .pulling { enter(.pulling) } // Started without a finger, e.g. by VoiceOver.
+        if !touching { letGo() }
         await action()
         let rest = LAAStaffRefreshMotion.shortestStay - Date().timeIntervalSince(began)
         if rest > 0 { try? await Task.sleep(for: .seconds(rest)) }
@@ -252,7 +271,8 @@ final class LAAStaffRefreshModel {
     func pose(at date: Date, still: Bool) -> LAAStaffRefreshPose {
         LAAStaffRefreshMotion.pose(phase, elapsed: max(0, date.timeIntervalSince(since)),
                                    clock: date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 600),
-                                   pull: pull, island: island, floor: floor, still: still)
+                                   pull: pull, island: LAAStaffRefreshFrame.islandEdge(safeTop: LAAStaffRefreshProbe.windowSafeTop),
+                                   floor: floor, still: still)
     }
 
     private func letGo() {
@@ -265,8 +285,11 @@ final class LAAStaffRefreshModel {
     }
 
     private func enter(_ next: LAAStaffRefreshPhase) {
-        phase = next
         since = Date()
+        phase = next
+        #if DEBUG
+        Self.trace.append(String(describing: next).prefix { $0 != "(" }.description)
+        #endif
     }
 }
 
@@ -279,22 +302,19 @@ private struct LAAStaffRefreshScene: View {
     @State private var portrait: Image?
 
     var body: some View {
+        let shown = model.phase != .idle
         GeometryReader { proxy in
-            let top = proxy.frame(in: .global).minY
-            // Phones with an island report 59 points or more above the content.
-            let safeTop = LAAStaffRefreshProbe.windowSafeTop
-            let hasIsland = safeTop >= 59
-            let lower = hasIsland ? LAAStaffRefreshFrame.islandTop + LAAStaffRefreshFrame.islandSize.height : safeTop
-            if model.phase != .idle {
+            if shown {
+                let safeTop = LAAStaffRefreshProbe.windowSafeTop
+                let hasIsland = LAAStaffRefreshFrame.hasIsland(safeTop: safeTop)
+                let edge = LAAStaffRefreshFrame.islandEdge(safeTop: safeTop)
                 TimelineView(.animation) { context in
-                    LAAStaffRefreshFrame(pose: model.pose(at: context.date, still: systemReduceMotion || forceReduceMotion),
-                                         portrait: portrait, spark: palette.accent, hasIsland: hasIsland,
-                                         opening: hasIsland ? lower - LAAStaffRefreshFrame.islandSize.height / 2 : lower)
+                    LAAStaffRefreshFrame(pose: pose(at: context.date), portrait: portrait, spark: palette.accent, hasIsland: hasIsland,
+                                         opening: hasIsland ? edge - LAAStaffRefreshFrame.islandSize.height / 2 : edge)
                 }
                 .frame(width: proxy.size.width, height: 420, alignment: .top)
-                .offset(y: -top)
+                .offset(y: -proxy.frame(in: .global).minY)
             }
-            Color.clear.onAppear { model.island = lower }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -312,10 +332,19 @@ private struct LAAStaffRefreshScene: View {
             portrait = image.map { Image(decorative: $0, scale: 3) }
         }
     }
+
+    private func pose(at date: Date) -> LAAStaffRefreshPose {
+        let pose = model.pose(at: date, still: systemReduceMotion || forceReduceMotion)
+        #if DEBUG
+        if portrait != nil, pose.opacity > 0.9 { LAAStaffRefreshModel.lowest = max(LAAStaffRefreshModel.lowest, pose.bottom) }
+        #endif
+        return pose
+    }
 }
 
-/// Finds the scroll view `refreshable` gave a control to, hides that control's spinner and reports
-/// how far the list is pulled.
+/// Finds the scroll view `refreshable` gave a control to and hides that control's spinner. How far it is
+/// pulled comes from SwiftUI (`LAAStaffRefreshModifier`): observing `contentOffset` of its scroll view
+/// reports nothing.
 private struct LAAStaffRefreshProbe: UIViewRepresentable {
     let model: LAAStaffRefreshModel
 
@@ -325,12 +354,9 @@ private struct LAAStaffRefreshProbe: UIViewRepresentable {
 
     func makeUIView(context: Context) -> Probe { Probe(model: model) }
     func updateUIView(_ view: Probe, context: Context) { view.search() }
-    static func dismantleUIView(_ view: Probe, coordinator: ()) { view.stop() }
 
     final class Probe: UIView {
         private let model: LAAStaffRefreshModel
-        private weak var scroll: UIScrollView?
-        private var observation: NSKeyValueObservation?
         private var searches = 0
 
         init(model: LAAStaffRefreshModel) {
@@ -343,43 +369,31 @@ private struct LAAStaffRefreshProbe: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            if window == nil { stop() } else { searches = 0; search() }
+            searches = 0
+            search()
         }
-
-        func stop() { observation = nil; scroll = nil }
 
         func search() {
             guard let window else { return }
-            if let scroll, scroll.window != nil, scroll.refreshControl != nil { return }
-            stop()
+            if let scroll = model.scroll, scroll.window != nil, let control = scroll.refreshControl {
+                control.tintColor = .clear
+                return
+            }
             let own = convert(bounds, to: window)
-            var ancestor = superview
-            while let view = ancestor, scroll == nil {
-                scroll = Self.refreshable(in: view, over: own, window: window)
+            var ancestor = superview, found: UIScrollView?
+            while let view = ancestor, found == nil {
+                found = Self.refreshable(in: view, over: own, window: window)
                 ancestor = view.superview
             }
-            guard let scroll else {
+            guard let found else {
                 // SwiftUI attaches the control on a later pass than this view.
                 guard searches < 20 else { return }
                 searches += 1
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.search() }
                 return
             }
-            scroll.refreshControl?.tintColor = .clear
-            observation = scroll.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
-                MainActor.assumeIsolated { self?.report(scroll) }
-            }
-        }
-
-        private func report(_ scroll: UIScrollView) {
-            // The control's own height is part of the inset while it refreshes; the content's first
-            // point is where the list really is.
-            let refreshing = scroll.refreshControl?.isRefreshing == true
-            let base = scroll.adjustedContentInset.top - (refreshing ? scroll.refreshControl?.bounds.height ?? 0 : 0)
-            let pull = max(0, -(scroll.contentOffset.y + base))
-            guard pull > 0 || model.phase != .idle else { return }
-            if pull > 0, scroll.refreshControl?.tintColor != .clear { scroll.refreshControl?.tintColor = .clear }
-            model.scrolled(pull: pull, floor: scroll.convert(CGPoint.zero, to: nil).y - 4, touching: scroll.isTracking)
+            found.refreshControl?.tintColor = .clear
+            model.scroll = found
         }
 
         private static func refreshable(in view: UIView, over frame: CGRect, window: UIWindow) -> UIScrollView? {
@@ -399,10 +413,19 @@ private struct LAAStaffRefreshModifier: ViewModifier {
     @State private var model = LAAStaffRefreshModel()
 
     func body(content: Content) -> some View {
-        content
-            .refreshable { await model.run(action) }
-            .background { LAAStaffRefreshProbe(model: model) }
-            .overlay { LAAStaffRefreshScene(model: model, staff: staff) }
+        if #available(iOS 18.0, *) {
+            content
+                .refreshable { await model.run(action) }
+                .onScrollGeometryChange(for: CGFloat.self) { -($0.contentOffset.y + $0.contentInsets.top) } action: { _, pull in
+                    model.pulled(pull)
+                }
+                .onScrollPhaseChange { _, phase in model.touched(phase == .tracking || phase == .interacting) }
+                .background { LAAStaffRefreshProbe(model: model) }
+                .overlay { LAAStaffRefreshScene(model: model, staff: staff) }
+        } else {
+            // Nothing reports the pull here, so the system's own spinner stays.
+            content.refreshable { await action() }
+        }
     }
 }
 #endif

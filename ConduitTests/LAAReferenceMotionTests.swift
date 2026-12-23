@@ -51,16 +51,21 @@ final class LAAReferenceMotionTests: XCTestCase {
 
     func testRefreshRunsItsActionOnceAndReturnsToRest() async {
         let model = LAAStaffRefreshModel()
-        model.scrolled(pull: 30, floor: 140, touching: true)
+        model.touched(true)
+        model.pulled(30)
         XCTAssertEqual(model.phase, .pulling)
+        model.touched(false)
         var runs = 0
         await model.run { runs += 1 }
         XCTAssertEqual(runs, 1)
         try? await Task.sleep(for: .seconds(LAAStaffRefreshMotion.exit + 0.1))
         XCTAssertEqual(model.phase, .idle)
         // A pull that is let go early never starts a refresh.
-        model.scrolled(pull: 20, floor: 130, touching: true)
-        model.scrolled(pull: 0, floor: 110, touching: false)
+        model.touched(true)
+        model.pulled(20)
+        model.touched(false)
+        XCTAssertEqual(model.phase, .pulling)
+        model.pulled(0)
         XCTAssertEqual(model.phase, .idle)
         XCTAssertEqual(runs, 1)
     }
@@ -150,7 +155,12 @@ final class LAAReferenceMotionTests: XCTestCase {
         XCTAssertEqual(Join.height(0), Join.travel)
         XCTAssertEqual(Join.height(1), 0)
         let state = LAATodayLiquidJoinState()
+        // Finding the first hour is not a finger: the sheets stay apart.
+        state.scrolled(to: 0)
+        state.scrolled(to: 900)
+        XCTAssertEqual(state.progress, 0)
         state.scrolled(to: -20)
+        state.taken()
         XCTAssertEqual(state.progress, 0)
         state.scrolled(to: -20 + Join.travel / 2)
         XCTAssertEqual(state.progress, 0.5, accuracy: 0.001)

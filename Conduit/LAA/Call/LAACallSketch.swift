@@ -232,7 +232,7 @@ struct LAACallSketchFrame: View {
                     let share = Double(i) / last
                     let loose = min(1, min(share, 1 - share) * 12)
                     let push = Model.wobble(share * span, line: id, redraw: redraw)
-                    let point = CGPoint(x: points[i].x + 2 * loose * push.dx, y: points[i].y + 2 * loose * push.dy)
+                    let point = CGPoint(x: points[i].x + 1.4 * loose * push.dx, y: points[i].y + 1.4 * loose * push.dy)
                     if i == range.first { path.move(to: point) } else { path.addLine(to: point) }
                 }
             }.applying(transform)

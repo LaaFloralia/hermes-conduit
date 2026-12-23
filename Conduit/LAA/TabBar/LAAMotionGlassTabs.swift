@@ -67,7 +67,7 @@ final class LAAMotionTabCache: ObservableObject {
         purgeCount &+= 1
     }
 
-    func prepare(scale: CGFloat, kinds: [LAAMotionTabKind]) async {
+    func prepare(scale: CGFloat, kinds: [LAAMotionTabKind], moving: Bool = true) async {
         if preparingScale == scale { return }
         preparingScale = scale
         defer { if preparingScale == scale { preparingScale = nil } }
@@ -89,6 +89,7 @@ final class LAAMotionTabCache: ObservableObject {
             staticImages = pairs
             readyScale = scale
         }
+        guard moving else { return }
 
         for kind in kinds {
             if Task.isCancelled { return }
@@ -160,11 +161,11 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     private var shouldPrepare: Bool {
-        !reduceMotion && scenePhase == .active && visibleActive && !isHidden && !isExpanded
+        scenePhase == .active && visibleActive && !isHidden && !isExpanded
     }
 
     private var prepareID: String {
-        "\(displayScale)-\(shouldPrepare)-\(cache.purgeCount)"
+        "\(displayScale)-\(shouldPrepare)-\(reduceMotion)-\(cache.purgeCount)"
     }
 
     private var motionSelection: Binding<LAATab> {
@@ -213,7 +214,7 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
             }
             .task(id: prepareID) {
                 guard shouldPrepare else { return }
-                await cache.prepare(scale: displayScale, kinds: LAAMotionTabKind.motionKinds)
+                await cache.prepare(scale: displayScale, kinds: LAAMotionTabKind.motionKinds, moving: !reduceMotion)
             }
             .task(id: activeEvent) {
                 await runEvent()

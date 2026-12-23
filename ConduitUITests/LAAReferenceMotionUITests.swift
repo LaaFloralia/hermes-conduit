@@ -53,6 +53,10 @@ final class LAAReferenceMotionUITests: XCTestCase {
             wait(for: [done], timeout: 8)
             pause(1.2)
             XCTAssertEqual(count.label, "1")
+            // The figure was really there: every phase once, and it came down onto the list.
+            let trace = app.staticTexts["laa.reference.trace"].label.split(separator: "|").map(String.init)
+            XCTAssertEqual(trace.first, "pulling>working>leaving>idle")
+            XCTAssertGreaterThan(Int(trace.last ?? "") ?? 0, 110)
             app.terminate()
         }
     }
@@ -96,6 +100,7 @@ final class LAAReferenceMotionUITests: XCTestCase {
             let day = app.buttons["laa.calendar.mode.day"]
             if day.waitForExistence(timeout: 8) { day.tap() }
             pause(1)
+            XCTAssertTrue(app.descendants(matching: .any)["laa.today.liquidFocusHeader"].firstMatch.exists, "the sheets start apart")
             still(app, "today-\(name)-0-apart")
             let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
             low.press(forDuration: 0.03, thenDragTo: low.withOffset(CGVector(dx: 0, dy: -64)), withVelocity: 90, thenHoldForDuration: 0.6)

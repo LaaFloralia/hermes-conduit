@@ -16,21 +16,33 @@ import SwiftUI
 final class LAATodayLiquidJoinState {
     /// `0` = apart, `1` = one page. Follows the finger; read only by the views that move.
     var progress: CGFloat = 0
-    @ObservationIgnored var baseline: CGFloat?
+    @ObservationIgnored let anchor = LAATodayLiquidJoinAnchor()
+    @ObservationIgnored private var handled = false
 
     func reset() {
-        baseline = nil
+        handled = false
+        anchor.offset = nil
         progress = 0
     }
 
+    /// A finger (or a pointer) has the hours. Until then the timeline is only finding its first hour,
+    /// and wherever that is, is where the sheets are apart.
+    func taken() { handled = true }
+
     func scrolled(to offset: CGFloat) {
-        guard let baseline else {
-            self.baseline = offset
+        guard handled, let baseline = anchor.offset else {
+            anchor.offset = offset
             return
         }
         let next = min(1, max(0, (offset - baseline) / LAATodayLiquidJoin.travel))
         if next != progress { progress = next }
     }
+}
+
+/// Where the hours stood when they were taken. The snap reads it as it is then, not as it was when
+/// the view was last built.
+final class LAATodayLiquidJoinAnchor {
+    var offset: CGFloat?
 }
 
 enum LAATodayLiquidJoin {
@@ -148,11 +160,11 @@ struct LAATodayLiquidJoinShape: Shape {
 /// Lets the hours keep pace with the finger while the ground closes above them, and comes to rest
 /// either apart or joined, never halfway.
 struct LAATodayLiquidJoinSnap: ScrollTargetBehavior {
-    let baseline: CGFloat?
+    let anchor: LAATodayLiquidJoinAnchor
     let active: Bool
 
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        guard active, let baseline else { return }
+        guard active, let baseline = anchor.offset else { return }
         let travelled = target.rect.minY - baseline
         guard travelled > 0, travelled < LAATodayLiquidJoin.travel else { return }
         target.rect.origin.y = baseline + (travelled < LAATodayLiquidJoin.travel / 2 ? 0 : LAATodayLiquidJoin.travel)

@@ -15,6 +15,12 @@ struct LAAReferenceMotionFixture: View {
     }
 
     var body: some View {
+        // `ConduitApp` sets this for the root view only, and a fixture stands in its place.
+        content.environment(\.laaForceReduceMotion,
+                            ProcessInfo.processInfo.arguments.contains(LAAMotionCapture.forceReduceMotionArgument))
+    }
+
+    @ViewBuilder private var content: some View {
         switch surface {
         case "parcel": Parcel()
         case "refresh": Refresh(staff: .monet)
@@ -60,6 +66,12 @@ struct LAAReferenceMotionFixture: View {
                 .laaStaffRefreshable(staff) {
                     try? await Task.sleep(for: .seconds(1.8))
                     count += 1
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                        Text(verbatim: LAAStaffRefreshModel.trace.joined(separator: ">") + "|\(Int(LAAStaffRefreshModel.lowest))")
+                            .laaTextStyle(.note).accessibilityIdentifier("laa.reference.trace")
+                    }
                 }
                 .overlay(alignment: .bottom) {
                     Text(verbatim: "\(count)").laaTextStyle(.note).accessibilityIdentifier("laa.reference.count")

@@ -253,9 +253,8 @@ struct LAATodayCalendarHeaderCard: View {
         let column = CGFloat(days.firstIndex { cal.isDate($0, inSameDayAs: calendar.selectedDate) } ?? 0)
         let leaf = LAATodayDayTileShape(part: .leaf, leading: tileLeading ?? column, trailing: tileTrailing ?? column, capHeight: capHeight)
         let cap = LAATodayDayTileShape(part: .cap, leading: tileLeading ?? column, trailing: tileTrailing ?? column, capHeight: capHeight)
+        // The cells set the height; the tile only lies under and over them.
         return ZStack {
-            leaf.fill(LAAColor.surface)
-            leaf.stroke(LAAColor.separator, lineWidth: LAAStroke.rule)
             HStack(spacing: LAASpace.s4) {
                 ForEach(days, id: \.timeIntervalSince1970) { day in
                     let selected = cal.isDate(day, inSameDayAs: calendar.selectedDate)
@@ -266,15 +265,25 @@ struct LAATodayCalendarHeaderCard: View {
             .id(weekID)
             .transition(weekStripTransition)
             .offset(x: reduceMotion ? 0 : weekSwipeOffset)
+        }
+        .background {
+            ZStack {
+                leaf.fill(LAAColor.surface)
+                leaf.stroke(LAAColor.separator, lineWidth: LAAStroke.rule)
+            }
+        }
+        .overlay {
             // The cap passes over the weekdays and turns only what it covers.
-            cap.fill(LAAColor.filledButton).allowsHitTesting(false)
-            weekdayLabels(days)
-                .id(weekID)
-                .transition(weekStripTransition)
-                .offset(x: reduceMotion ? 0 : weekSwipeOffset)
-                .mask { cap }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            ZStack {
+                cap.fill(LAAColor.filledButton)
+                weekdayLabels(days)
+                    .id(weekID)
+                    .transition(weekStripTransition)
+                    .offset(x: reduceMotion ? 0 : weekSwipeOffset)
+                    .mask { cap }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .padding(.vertical, LAAStroke.rule)
         .onChange(of: column) { from, to in moveTile(from: from, to: to) }
@@ -1434,8 +1443,8 @@ struct LAATodayDayTimelineView: View {
                     timelineGrid(plan: plan, metrics: metrics, canvasWidth: canvasW)
                         .modifier(LAATodayLiquidJoinPace(state: join, active: hasFocus))
                 }
-                .laaVerticalScrollOffsetChange { join.scrolled(to: $0) }
-                .scrollTargetBehavior(LAATodayLiquidJoinSnap(baseline: join.baseline, active: hasFocus))
+                .laaVerticalScrollOffsetChange(taken: join.taken) { join.scrolled(to: $0) }
+                .scrollTargetBehavior(LAATodayLiquidJoinSnap(anchor: join.anchor, active: hasFocus))
                 .scrollIndicators(desktop ? .automatic : .hidden)
                 .accessibilityIdentifier("laa.today.timeline.scroll")
                 .onAppear {
