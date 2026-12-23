@@ -435,6 +435,8 @@ export function runGptLiveApiExchange({ sdp, session }, {
       }
       resolve(parsed);
     });
+    // A child that exits before reading its input breaks the pipe (EPIPE); 'close' reports the failure.
+    child.stdin.on('error', () => {});
     child.stdin.end(JSON.stringify({ sdp, session }));
   });
 }

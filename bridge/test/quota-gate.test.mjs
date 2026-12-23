@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
-import { checkQuotaGate, quotaBlockedError } from '../src/sessions/quota-gate.mjs';
+import { checkQuotaGate, quotaBlockKind, quotaBlockedError } from '../src/sessions/quota-gate.mjs';
 import { delegationError } from '../src/sessions/adapter.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
@@ -112,6 +112,104 @@ test('bad JSON, unexpected schema/verdict, a missing gate, and timeout all fail 
     } });
     assert.deepEqual([result.decision, result.reason], ['block', reason]);
   }
+});
+
+// Answers the queued verdicts in order and counts the calls.
+function scriptedGate(...answers) {
+  const calls = [];
+  return { calls, execFileImpl(_bin, args, opts, callback) {
+    calls.push({ args, timeout: opts.timeout });
+    const answer = answers[Math.min(calls.length, answers.length) - 1];
+    setImmediate(() => (answer.error ? callback(answer.error, '')
+      : callback(answer.decision === 'block' ? { code: 2 } : null, JSON.stringify({ schema: 'laa.quota-gate.v1', ...answer }))));
+  } };
+}
+
+test('an unreadable meter or a gate timeout is asked once more, and the second answer counts', async () => {
+  const unreadable = (reason) => ({ decision: 'block', reason, detail: 'widget fetch failed' });
+  for (const first of [unreadable('claude_unreadable'), unreadable('opencode_go_unreadable'),
+    { error: { killed: true, signal: 'SIGKILL' } }, { error: { code: 1 } },
+    { ...unreadable('agy_3p_unreadable'), decision: 'substitute', resolved: { profile: 'neon-high' } }]) {
+    const gate = scriptedGate(first, { decision: 'allow', reason: 'open' });
+    const result = await checkQuotaGate({ profile: 'opus-high', execFileImpl: gate.execFileImpl, retryDelayMs: 1 });
+    assert.deepEqual([result.decision, result.profile, result.attempts, result.firstReason],
+      ['allow', 'opus-high', 2, first.reason ?? 'timeout_or_error']);
+    assert.equal(gate.calls.length, 2);
+    assert.deepEqual(gate.calls[1].args, gate.calls[0].args);
+  }
+  const persistent = scriptedGate(unreadable('claude_unreadable'));
+  const blocked = await checkQuotaGate({ profile: 'opus-high', execFileImpl: persistent.execFileImpl, retryDelayMs: 1 });
+  assert.deepEqual([blocked.decision, blocked.reason, blocked.attempts, persistent.calls.length], ['block', 'claude_unreadable', 2, 2]);
+  const exhausted = scriptedGate(unreadable('claude_unreadable'), { decision: 'block', reason: 'claude_below_reserve', detail: '5h 2% left' });
+  const limit = await checkQuotaGate({ profile: 'opus-high', execFileImpl: exhausted.execFileImpl, retryDelayMs: 1 });
+  assert.equal(quotaBlockedError(limit).details.kind, 'usage_limit', 'a limit found by the second read is a limit');
+});
+
+test('a limit, a rule, a missing gate and a bad answer are asked once; an injected gate is never retried by default', async () => {
+  for (const answer of [{ decision: 'block', reason: 'claude_below_reserve' }, { decision: 'block', reason: 'rule_g_violation' },
+    { decision: 'whatever' }, { error: { code: 'ENOENT' } }, { decision: 'allow', reason: 'open' }]) {
+    const gate = scriptedGate(answer);
+    const result = await checkQuotaGate({ profile: 'opus-high', execFileImpl: gate.execFileImpl, retryDelayMs: 1 });
+    assert.equal(gate.calls.length, 1, JSON.stringify(answer));
+    assert.equal(result.attempts, undefined);
+  }
+  for (const retryDelayMs of [undefined, null]) {
+    const gate = scriptedGate({ decision: 'block', reason: 'claude_unreadable' });
+    await checkQuotaGate({ profile: 'opus-high', execFileImpl: gate.execFileImpl, retryDelayMs });
+    assert.equal(gate.calls.length, 1);
+  }
+});
+
+test('a live call retries by itself, within a bounded total time', async (t) => {
+  // A real gate process, and an environment that is not a test's.
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-qg-live-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, 'gate.mjs');
+  writeFileSync(bin, `#!${process.execPath}
+import { existsSync, writeFileSync } from 'node:fs';
+const seen = ${JSON.stringify(join(dir, 'seen'))}, again = existsSync(seen);
+writeFileSync(seen, '');
+console.log(JSON.stringify({ schema: 'laa.quota-gate.v1', ...(again ? { decision: 'allow', reason: 'open' } : { decision: 'block', reason: 'claude_unreadable' }) }));
+process.exit(again ? 0 : 2);
+`);
+  chmodSync(bin, 0o755);
+  const { NODE_TEST_CONTEXT: _test, ...env } = process.env;
+  const result = await checkQuotaGate({ profile: 'opus-high', bin, env });
+  assert.deepEqual([result.decision, result.attempts, result.firstReason], ['allow', 2, 'claude_unreadable']);
+
+  const slow = scriptedGate({ error: { killed: true, signal: 'SIGKILL' } });
+  const delayed = (...args) => { setTimeout(() => slow.execFileImpl(...args), 60); };
+  await checkQuotaGate({ profile: 'opus-high', execFileImpl: delayed, retryDelayMs: 1, timeoutMs: 10_030 });
+  assert.equal(slow.calls[0].timeout, 10_030);
+  assert.ok(slow.calls[1].timeout <= 10_030 && slow.calls[1].timeout > 9_000);
+});
+
+test('the refusal names an unread meter, a rule and a real limit apart while its status and code stay', () => {
+  const refusal = (verdict) => {
+    const error = quotaBlockedError({ decision: 'block', ...verdict });
+    assert.deepEqual([error.status, error.code, error.retryable], [409, 'quota_exhausted', true]);
+    return error;
+  };
+  for (const reason of ['claude_unreadable', 'opencode_go_unreadable', 'timeout_or_error', 'gate_unavailable', 'spawn_error', 'invalid_json', 'google_state_unavailable']) {
+    const error = refusal({ reason, detail: 'widget fetch failed', attempts: 2, resetsAt: '2026-12-30T00:00:00Z' });
+    assert.deepEqual(error.details, { kind: 'probe_unavailable', reason, transient: true, attempts: 2 });
+    assert.match(error.message, new RegExp(`could not be checked \\(${reason}\\).*does not mean the quota is used up.*widget fetch failed`));
+    assert.equal(error.retryAt, undefined, 'an unread meter must not postpone the retry to a reset date');
+  }
+  for (const reason of ['rule_g_violation', 'opus_retired', 'claude_contract_ended', 'agy_opus_56_manual_only', 'pi_sign_in_required']) {
+    const error = refusal({ reason, detail: 'choose another route' });
+    assert.deepEqual(error.details, { kind: 'route_refused', reason, transient: false });
+    assert.match(error.message, new RegExp(`${reason}.*choose another route`));
+  }
+  for (const reason of ['claude_hold', 'claude_hold_active', 'claude_below_reserve', 'chatgpt_sub_held', 'chatgpt_sub_exhausted',
+    'agy_gemini_marks_wait', 'pi_google_concurrency_cap', 'opencode_free_cooldown']) {
+    const error = refusal({ reason, detail: 'Claude held until 18:00', resetsAt: '2026-12-30T00:00:00Z' });
+    assert.deepEqual(error.details, { kind: 'usage_limit', reason, transient: false });
+    assert.equal(error.message, 'Claude held until 18:00');
+    assert.equal(error.retryAt, '2026-12-30T00:00:00Z');
+  }
+  assert.equal(quotaBlockKind('carbon_hold_unreadable'), 'probe_unavailable');
+  assert.equal(quotaBlockedError().details.kind, 'probe_unavailable', 'no verdict is not evidence of a limit');
 });
 
 test('child quota receives the stored provider and Work parent identity', async () => {

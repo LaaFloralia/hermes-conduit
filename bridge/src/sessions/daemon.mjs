@@ -49,7 +49,16 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
     idleTimer = null;
     const client = pooled;
     pooled = null;
-    if (client && typeof client.close === 'function') void Promise.resolve(client.close()).catch(() => {});
+    if (!client || typeof client.close !== 'function') return;
+    // The idle timer also closes, and nobody would catch a throw there.
+    try { void Promise.resolve(client.close()).catch(() => {}); } catch {}
+  }
+  // A client that reports its socket's end as an 'error' event (EPIPE when the
+  // engine reloads mid-write) ends the process unless someone listens. The call
+  // in progress gets its own rejection; here the dead connection is let go.
+  function watchConnection(client) {
+    if (typeof client?.on !== 'function') return;
+    client.on('error', () => { if (pooled === client) dropConnection(); });
   }
   function keepConnection() {
     clearTimeout(idleTimer);
@@ -66,6 +75,7 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
     if (connecting) return connecting;
     connecting = (async () => {
       const client = await connect();
+      watchConnection(client);
       pooled = client;
       return client;
     })().finally(() => { connecting = null; });
