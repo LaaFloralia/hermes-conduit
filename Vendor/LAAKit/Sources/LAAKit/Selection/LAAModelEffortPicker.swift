@@ -135,8 +135,6 @@ public struct LAAModelEffortPicker: View {
                 LAAPickerCapsule(label: model?.displayName, id: model?.id, style: modelStyle, isModel: true,
                                  current: status.isCurrent, changing: status.isChangingModel, active: status.isActive,
                                  attention: status.showsModelAttention, mark: model.flatMap { modelMark?($0) })
-                    .frame(minHeight: LAAPlatform.current.controlHitArea)
-                    .contentShape(Rectangle())
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
@@ -159,8 +157,6 @@ public struct LAAModelEffortPicker: View {
             } label: {
                 LAAPickerCapsule(label: effort?.displayName, id: effort?.id, style: effortStyle, isModel: false,
                                  current: status.isCurrent, changing: status.isChangingEffort, active: status.isActive)
-                    .frame(minHeight: LAAPlatform.current.controlHitArea)
-                    .contentShape(Rectangle())
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
