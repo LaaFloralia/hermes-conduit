@@ -312,8 +312,8 @@ final class LAAMacCatalystTests: XCTestCase {
 
         XCTAssertEqual(LAATodayMonthAccessibility.todayDayLabel(day, language: .localization("ja"), timeZone: tokyo), "12月21日（月）・今日")
         XCTAssertEqual(LAATodayMonthAccessibility.todayDayLabel(day, language: .localization("en"), timeZone: tokyo), enDate + ", Today")
-        XCTAssertEqual(LAATodayTimelineMetrics.compactWeekdayTitle(day, language: .localization("ja")), "月")
-        XCTAssertEqual(LAATodayTimelineMetrics.compactWeekdayTitle(day, language: .localization("en")), "Mon")
+        XCTAssertEqual(LAATodayTimelineMetrics.compactWeekdayTitle(day, language: .localization("ja"), timeZone: tokyo), "月")
+        XCTAssertEqual(LAATodayTimelineMetrics.compactWeekdayTitle(day, language: .localization("en"), timeZone: tokyo), "Mon")
 
         // Compact 440pt iPhone 16 Pro Max month grid column width (7 columns, 2pt spacing, 16pt side margins):
         // verify JA/EN weekday labels and +N overflow labels fit without clipping under minimumScaleFactor(0.75).

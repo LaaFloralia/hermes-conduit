@@ -861,8 +861,9 @@ struct LAATodayTimelineMetrics {
         compactDateFormatter.string(from: date)
     }
 
-    static func compactWeekdayTitle(_ date: Date, language: AppLanguage = AppLanguage.current) -> String {
-        LAATodayMonthAccessibility.weekdayShortTitle(date, language: language)
+    static func compactWeekdayTitle(_ date: Date, language: AppLanguage = AppLanguage.current,
+                                    timeZone: TimeZone = .autoupdatingCurrent) -> String {
+        LAATodayMonthAccessibility.weekdayShortTitle(date, language: language, timeZone: timeZone)
     }
 
     private static let compactDateFormatter: DateFormatter = {

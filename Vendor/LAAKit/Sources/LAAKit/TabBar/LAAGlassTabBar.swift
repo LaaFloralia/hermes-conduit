@@ -682,9 +682,10 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
                         tabMask(accent, size: size).foregroundStyle(palette.second).opacity(selected ? 1 : 0)
                     }
                 }
-                // The drawing changes at once: fading the resting glyph out under one whose part is already
-                // moving shows two of them.
+                // The drawing changes at once, also when the lens settles in the same update as the host's
+                // next frame: a cross-fade between two frames of a turning glyph shows both.
                 .transaction(value: selected) { $0.animation = nil }
+                .transaction(value: [image, tab.selectedAccent]) { $0.animation = nil }
                 .accessibilityHidden(true)
             }
         }
