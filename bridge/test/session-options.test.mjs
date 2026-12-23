@@ -942,7 +942,7 @@ test('picker chatEfforts exposes Carbon low/medium/high in Chat without widening
   assert.equal(chatCarbon.defaultEffort, 'high');
 });
 
-test('live /v1/session-options route excludes On Hold and local/Colab LLMs and keeps Session/Chat parity minus Orchestrator', async () => {
+test('live /v1/session-options route excludes On Hold and local/Colab LLMs and keeps Session/Chat parity minus Orchestrator and Ultra Opus', async () => {
   const { createSessionRoutes } = await import('../src/routes/sessions.mjs');
   const { sessionOptionsReader } = await import('../src/sessions/options.mjs');
   const readOptions = sessionOptionsReader({ file: '/Users/laa/hq/harness/models.json', requirePicker: true });
@@ -960,8 +960,14 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(data.models.every((m) => m.billing === undefined), true, 'Session models carry no billing subtitle');
   assert.equal(data.chat.models.every((m) => m.billing === undefined), true, 'Chat models carry no billing subtitle');
   const { orchestratorPresets } = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
-  assert.equal(data.models.length, 17 + orchestratorPresets.length);
-  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 17);
+  const ultraOpus = data.models.find(m => m.provider === 'antigravity' && m.model === 'claude-opus-5-6');
+  assert.deepEqual(ultraOpus.efforts, ['medium', 'high']);
+  assert.equal(ultraOpus.defaultEffort, 'medium');
+  assert.equal(ultraOpus.manual, true);
+  assert.equal(Boolean(ultraOpus.metered), false);
+  assert.match(ultraOpus.label, /Google AI Ultra/);
+  assert.equal(data.models.length, 18 + orchestratorPresets.length);
+  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 18);
   const presetModels = data.models.filter((m) => String(m.model).startsWith('preset:'));
   assert.deepEqual(presetModels.map(m => m.model).sort(), orchestratorPresets.map(p => p.id.replace(/^preset-/, 'preset:')).sort());
   assert.equal(new Set(presetModels.map((m) => m.label)).size, presetModels.length, 'all preset labels must be unique');

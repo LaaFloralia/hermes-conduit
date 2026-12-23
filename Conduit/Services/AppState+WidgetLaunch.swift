@@ -329,6 +329,12 @@ extension AppState {
             if let selection {
                 if laaReuseAttachedEmployeeChat(selection.row, workspace: workspace, lease: lease) { return .handled }
                 let outcome = await openWidgetConversation(selection.reference, workspace: workspace, lease: lease)
+                // An unsent chat Hermes no longer has left the list with
+                // this answer: the same tap goes on to the employee's next.
+                if case .failed = outcome, lease.isCurrent, !sessions.contains(where: { $0.id == selection.row.id }) {
+                    errorMessage = nil
+                    return await performWidgetLaunch(link, lease: lease)
+                }
                 if lease.isCurrent, outcome != .handled, outcome != .superseded,
                    !networkPathUsable || liveSocket?.isConnected == false {
                     return laaEmployeeOfflineFailure(workspace: workspace, lease: lease)

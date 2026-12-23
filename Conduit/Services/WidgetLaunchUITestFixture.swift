@@ -31,6 +31,9 @@ enum WidgetLaunchUITestFixture {
     static let shareDraftArgument = "-CONDUIT_UI_TEST_SHARE_DRAFT"
     static let persistentDraftArgument = "-CONDUIT_UI_TEST_PERSISTENT_DRAFTS"
     static let unknownDeliveryArgument = "-CONDUIT_UI_TEST_UNKNOWN_DELIVERY"
+    /// Hermes stores a new chat only at its first message: with this, the
+    /// created chat stays out of the catalog, as it does on a real gateway.
+    static let unlistedCreateArgument = "-CONDUIT_UI_TEST_UNLISTED_CREATE"
     static let sharedDraftText = "Shared from another app: https://example.com/article"
     static let sharedDraftFileName = "shared-note.png"
 
@@ -122,15 +125,25 @@ enum WidgetLaunchUITestFixture {
             current: currentSession,
             requested: requestedSession,
             createdID: createdSessionID,
-            holdsReadiness: holdReadiness
+            holdsReadiness: holdReadiness,
+            listsCreated: !arguments.contains(unlistedCreateArgument)
         )
         let resumeOperations = ChatResumeLifecycleOperations(
             connectClient: { _ in },
             loadCatalog: { _, _ in try await catalog.rows() },
             mintTicket: { _ in "widget-ui-test-ticket" },
             openSessionWithProfile: { client, requestedID, _, requestedProfile in
-                guard (requestedProfile ?? client.profile) == profile, requestedID == sessionID else {
+                guard (requestedProfile ?? client.profile) == profile,
+                      requestedID == sessionID || (requestedID == createdSessionID && catalog.created) else {
                     throw WidgetUITestFixtureError.unexpectedResume
+                }
+                if requestedID == createdSessionID {
+                    return SessionResumeResult(
+                        sessionId: createdSessionID,
+                        storedSessionId: createdSessionID,
+                        messages: [],
+                        snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)])
+                    )
                 }
                 return SessionResumeResult(
                     sessionId: sessionID,
@@ -179,6 +192,16 @@ enum WidgetLaunchUITestFixture {
         )
         guard let connection = appState.connection else { return nil }
         appState.client = HermesClient(connection: connection, profile: sourceProfile)
+        #if LAA_BUILD
+        // An employee's row opens a chat only over an open socket.
+        if arguments.contains(unlistedCreateArgument) || launchURL(arguments: arguments)?.path == "/v1/employeeChat" {
+            let client = HermesClient(connection: connection, profile: sourceProfile,
+                                      transportFactory: { LAAClarifyFixtureTransport() },
+                                      keepaliveInterval: nil, monitorsPath: false)
+            appState.client = client
+            Task { try? await client.connect() }
+        }
+        #endif
         appState.profiles = seededProfiles
         appState.sessions = [currentSession, requestedSession]
         appState.widgetSettledCatalogOwner = holdReadiness ? nil : workspace
@@ -450,9 +473,11 @@ private final class WidgetUITestCatalog {
     private let requested: SessionSummary
     private let createdID: String
     private let holdsReadiness: Bool
-    private var created = false
+    private let listsCreated: Bool
+    private(set) var created = false
 
-    init(current: SessionSummary, requested: SessionSummary, createdID: String, holdsReadiness: Bool) {
+    init(current: SessionSummary, requested: SessionSummary, createdID: String, holdsReadiness: Bool, listsCreated: Bool) {
+        self.listsCreated = listsCreated
         self.current = current
         self.requested = requested
         self.createdID = createdID
@@ -472,7 +497,7 @@ private final class WidgetUITestCatalog {
             }
             throw CancellationError()
         }
-        guard created else { return [current, requested] }
+        guard created, listsCreated else { return [current, requested] }
         let createdSession = SessionSummary(
             id: createdID,
             storedSessionId: createdID,
