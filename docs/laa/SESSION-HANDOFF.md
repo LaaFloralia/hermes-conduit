@@ -2,6 +2,13 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
+## 2026-12-23｜Chat再接続スタック解消・Bridgeソケット異常耐性・利用枠未読と枯渇の分離（master統合・Bridge稼働反映・アプリ配信は次回ビルド収録）
+
+- Change:
+  - **Chat再接続 (`Conduit/Services/AppState.swift`)**: `reconnectForRetry` の早期終了（`CancellationError`・`URLError(.cancelled)`・シーン遷移中断）を単一 `defer`（`settleAbandonedReconnect` / `rearmUnownedTransportRecovery`）へ集約し、`isConnecting == true` かつ `turnState == .reconnecting` のまま再試行タイマーが消えて「再接続中…」で恒久停止する不具合を解消（`connect(with:)` キャンセルと無変化 `switchProfile` も同様に保護、再接続開始時に `composerSendChecks` をクリア）。下書き・送信待ちは送信前永続化と自動再送なしを維持。
+  - **Bridge耐障害・利用枠判定 (`bridge/src/{crash-guard.mjs,main.mjs,routes/calls.mjs,routes/drive.mjs,sessions/daemon.mjs,sessions/quota-gate.mjs}`, `Conduit/LAA/Work/LAAWorkHTTP.swift`)**: Drive配信ストリーム切断時の `AbortError`、`work-engine` 再読込時の `EPIPE`、Node 24 `undici` リセット済ソケットの `EINVAL setTypeOfService` でプロセスが落ちないよう発生源と `listen` 後 `installCrashGuard` の二重で保護。`checkQuotaGate` は `timeout_or_error` / `*_unreadable` を400ms後に1回再試行し、`409 quota_exhausted` に `details.kind`（`usage_limit` / `probe_unavailable` / `route_refused`）を付与、`LAAWorkHTTP.message` で未読と枯渇・経路拒否の表示を分離。
+- Evidence: Bridge `npm test` 1919/1919 PASS、`laa-app-gate pre hortensia` 通過、本番 `com.laa.bridge` 即時リロード＋`npm run smoke:stability` 8/8 PASS。新規 Swift 単体試験（`ReconnectBackoffTests` 8件・`LAAEmployeeChatDeliveryTests` 2件・`LAAWorkTests` 3件）は型検査通過、次回 Grok Build Mac VM XCTest および 2027-01-01 UTC Xcode Cloud 無料枠リセット後の結合ビルド（または十分な空き容量下の監査付きビルド）で配信収録。
+
 ## 2026-12-23｜Six reference motions (tab icons, call, Work BGM, Today Day, staff refresh, Parcel opening): on master, awaiting release (hortensia-motion-refs-20261222-04a82ee8)
 
 - Change: moving tab glyphs (`LAAMotionTabIcon`, `LAAMotionGlassTabs`); a sketch around the employee while a call connects (`LAACallSketch`); the sleeve ribbon player (`LAABGMSleeveRibbon`); Today › Day's selected-day tile and joining sheets (`LAATodayLiquidJoin`, `LAATodayLiquidFocusHeader`); Monet (Chat) and Veritas (Sessions) dropping from the Dynamic Island on pull to refresh (`LAAStaffRefresh`; iOS 17 keeps the system spinner); a Parcel opening in Settings › Appearance › Opening (`LAAParcelLaunch`, `LAALaunchStyle`). Staff Rise stays the default opening. Reduce Motion stills all of them and skips Parcel.

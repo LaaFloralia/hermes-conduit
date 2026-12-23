@@ -1802,6 +1802,13 @@ final class LAAWorkTests: XCTestCase {
         // Bridge payload_too_large maps to explicit 4 MB guidance.
         let tooLargeErr = LAABridgeHTTPError(status: 413, code: "payload_too_large", message: "too large", retryable: false, details: nil, requestId: nil, currentETag: nil)
         XCTAssertTrue(LAAWorkHTTP.message(tooLargeErr).contains("4MB"))
+        // Bridge quota_exhausted distinguishes usage_limit from probe_unavailable and route_refused.
+        let usageLimitErr = LAABridgeHTTPError(status: 409, code: "quota_exhausted", message: "exhausted", retryable: true, details: .object(["kind": .string("usage_limit")]), requestId: nil, currentETag: nil)
+        XCTAssertTrue(LAAWorkHTTP.message(usageLimitErr).contains("利用枠が尽きています"))
+        let probeErr = LAABridgeHTTPError(status: 409, code: "quota_exhausted", message: "unreadable", retryable: true, details: .object(["kind": .string("probe_unavailable")]), requestId: nil, currentETag: nil)
+        XCTAssertTrue(LAAWorkHTTP.message(probeErr).contains("利用枠を読み取れませんでした"))
+        let routeErr = LAABridgeHTTPError(status: 409, code: "quota_exhausted", message: "refused", retryable: true, details: .object(["kind": .string("route_refused")]), requestId: nil, currentETag: nil)
+        XCTAssertTrue(LAAWorkHTTP.message(routeErr).contains("開始できません"))
         // Four fit the Bridge's 4 MiB image budget.
         XCTAssertLessThanOrEqual(LAAWorkImageAttachment.maxPictures * LAAWorkImageAttachment.maxBytes, 4 * 1024 * 1024)
     }
