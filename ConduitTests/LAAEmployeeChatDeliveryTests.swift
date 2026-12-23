@@ -219,5 +219,212 @@ final class LAAEmployeeChatDeliveryTests: XCTestCase {
         XCTAssertFalse(state.composerSendIsChecking)
         XCTAssertNil(state.laaActiveTurnFailure, "Disconnected state uses ComposerBar rather than duplicate banner")
     }
+
+    // MARK: - A message across a cancelled reconnect (2026-12-23)
+
+    @MainActor
+    private final class DeliveryRecorder {
+        var retries: [@MainActor () async -> Void] = []
+        var mints = 0
+        var prompts: [String] = []
+        var opened: [String] = []
+    }
+
+    /// One disconnected chat, All Staff's or an employee's own, whose first
+    /// ticket is cancelled and whose later ones connect.
+    private struct DeliveryFixture {
+        let state: AppState
+        let recorder: DeliveryRecorder
+        let dashboard: SavedDashboard
+        let draftFile: URL
+        let key: ComposerDraftKey
+    }
+
+    private func makeDeliveryFixture(
+        profile: String,
+        sessionID: String,
+        directory: URL,
+        answer: @escaping @MainActor () throws -> PromptSubmissionOutcome
+    ) -> DeliveryFixture {
+        let recorder = DeliveryRecorder()
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://delivery.invalid")
+        let row = SessionSummary(id: sessionID, alternateIds: [], title: "Fixture", model: "Fixture",
+                                 updatedLabel: "now", profile: profile, source: .chat, isActive: true,
+                                 isArchived: false, lineageRootId: nil)
+        var operations = ChatResumeLifecycleOperations()
+        operations.mintTicket = { _ in
+            recorder.mints += 1
+            if recorder.mints == 1 { throw CancellationError() }
+            return "ticket-\(recorder.mints)"
+        }
+        operations.connectClient = { _ in }
+        operations.loadCatalog = { _, _ in [row] }
+        operations.loadProfiles = {}
+        operations.loadBotRoster = {}
+        operations.refreshContext = { _, _ in }
+        operations.verifyTransportHealth = { _ in }
+        operations.openSession = { _, id, _ in
+            recorder.opened.append(id)
+            return SessionResumeResult(sessionId: id, storedSessionId: sessionID, messages: [],
+                                       snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)]))
+        }
+        operations.persistedTranscript = { _, _, _ in
+            .payload([
+                "messages": [["id": "100", "role": "assistant", "content": "Earlier", "timestamp": "1"]],
+                "pagination": ["limit": 120, "offset": 0, "order": "latest", "returned": 1]
+            ])
+        }
+        operations.probeActiveSessions = { _ in
+            [LiveSessionStatus(runtimeSessionId: sessionID, storedSessionId: sessionID, status: "idle")]
+        }
+        operations.sendPrompt = { _, _, text in
+            recorder.prompts.append(text)
+            return try answer()
+        }
+        let defaults = makeScratchDefaults("LAAEmployeeChatDeliveryTests-reconnect-\(profile)")
+        let draftFile = directory.appendingPathComponent("drafts.json")
+        let state = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            dashboardRegistry: .init(activeDashboardID: dashboard.id, dashboards: [dashboard]),
+            reconnectScheduler: { _, operation in
+                recorder.retries.append(operation)
+                return {}
+            },
+            chatResumeLifecycleOperations: operations,
+            sessionPresentationCache: SessionPresentationCache(defaults: defaults),
+            offlineChatCache: OfflineChatCacheStore(directory: directory.appendingPathComponent("cache")),
+            composerDraftStore: ComposerDraftStore(fileURL: draftFile)
+        )
+        state.deviceConditionsChanged(.init(pathSatisfied: true))
+        state.deviceConditions = { DeviceConditions() }
+        state.gatewayReadinessProbe = nil
+        state.showLogin = false
+        state.setActiveProfileForTesting(profile)
+        state.profiles = [profile]
+        state.sessions = [row]
+        state.connection = HermesConnection(baseUrl: dashboard.normalizedURL, ticket: "old-ticket")
+        state.activeSessionId = sessionID
+        return DeliveryFixture(
+            state: state, recorder: recorder, dashboard: dashboard, draftFile: draftFile,
+            key: ComposerDraftKey(profile: profile, sessionID: sessionID, dashboardID: dashboard.id)
+        )
+    }
+
+    /// Runs `body` for All Staff (Monet's chat with the group's session)
+    /// and for one employee's own chat.
+    private func forAllStaffAndEmployee(
+        answer: @escaping @MainActor () throws -> PromptSubmissionOutcome,
+        _ body: @MainActor (DeliveryFixture) async throws -> Void
+    ) async throws {
+        let groups = LAAGroupsStore.shared
+        let priorDashboardID = groups.dashboardID
+        let cacheKey = "laa.groups.listing.v1"
+        let priorCache = UserDefaults.standard.object(forKey: cacheKey)
+        defer {
+            UserDefaults.standard.set(priorCache, forKey: cacheKey)
+            groups.restore(dashboardID: priorDashboardID ?? UUID())
+        }
+        for (profile, sessionID, isAllStaff) in [
+            (LAAGroup.monet, "all-staff-stored", true),
+            ("laa-cto", "ada-stored", false),
+        ] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let fixture = makeDeliveryFixture(profile: profile, sessionID: sessionID, directory: directory, answer: answer)
+            defer {
+                fixture.state.client?.disconnect()
+                KeychainHelper.clearConnection(dashboardID: fixture.dashboard.id)
+                try? FileManager.default.removeItem(at: directory)
+            }
+            let allStaff = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
+                                    members: [LAAGroup.monet, "laa-cto"], main: LAAGroup.monet, context: "",
+                                    sessionID: "all-staff-stored")
+            groups.adopt(LAAGroupsListing(groups: [allStaff], direct: [:]), dashboardID: fixture.dashboard.id)
+            XCTAssertEqual(fixture.state.laaActiveGroup != nil, isAllStaff)
+            try await body(fixture)
+        }
+    }
+
+    private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
+        struct TimedOut: Error {}
+        for _ in 0..<500 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("Timed out: \(what)")
+        throw TimedOut()
+    }
+
+    func testADraftOutlivesACancelledReconnectAndItsMessageGoesOnce() async throws {
+        try await forAllStaffAndEmployee(answer: { .accepted }) { fixture in
+            let state = fixture.state, recorder = fixture.recorder
+            let draft = ComposerDraft(text: "fixture request", attachments: [])
+            XCTAssertTrue(state.composerDraftStore.save(draft, for: fixture.key))
+            state.laaAppendComposerSendCheckForTesting(sessionID: fixture.key.sessionID)
+
+            await state.reconnectForRetry(purpose: .preserveCurrent)
+
+            XCTAssertFalse(state.isConnecting)
+            XCTAssertEqual(recorder.retries.count, 1, "The cancelled ticket is asked for again")
+            XCTAssertTrue(state.composerSendChecks.isEmpty, "No check stays on Sending over a reconnect")
+            XCTAssertTrue(state.composerWaitsForChat, "The chat still takes a message")
+            XCTAssertEqual(state.durableComposerDraftKeyOnScreen, fixture.key)
+            XCTAssertEqual(state.composerDraftStore.draft(for: fixture.key), draft)
+            XCTAssertEqual(ComposerDraftStore(fileURL: fixture.draftFile).draft(for: fixture.key), draft)
+
+            // Sent while reconnecting: it waits, on disk, and nothing goes.
+            XCTAssertTrue(state.sendWhenConnected(draft.text, replyReference: nil, draftKey: fixture.key, composerDraft: draft))
+            XCTAssertEqual(state.pendingComposerSendOnScreen?.draftText, draft.text)
+            XCTAssertEqual(state.pendingComposerSendFiles(dashboardID: fixture.dashboard.id).map(\.draftText), [draft.text])
+            XCTAssertTrue(recorder.prompts.isEmpty)
+
+            // The retry connects: the message goes by itself.
+            await recorder.retries.last?()
+            XCTAssertTrue(state.isConnected)
+            try await waitUntil("the waiting message goes") { !recorder.prompts.isEmpty }
+            try await waitUntil("its reservation ends") { state.composerDraftStore.submissions.isEmpty }
+            XCTAssertNil(state.pendingComposerSend)
+            XCTAssertTrue(state.pendingComposerSendFiles(dashboardID: fixture.dashboard.id).isEmpty)
+            XCTAssertTrue(state.composerDraftStore.draft(for: fixture.key).isEmpty)
+
+            // Another drop and reconnect has nothing left to send.
+            state.handleDisconnectForTesting()
+            await recorder.retries.last?()
+            XCTAssertTrue(state.isConnected)
+            state.settlePendingComposerSend()
+            state.restorePendingSendsLeftBehind(dashboardID: fixture.dashboard.id)
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(recorder.prompts.count, 1)
+            XCTAssertTrue(recorder.prompts.first?.hasSuffix(draft.text) == true)
+            XCTAssertTrue(state.composerRestoreRequests.isEmpty)
+        }
+    }
+
+    /// Hermes may have taken a message whose answer was lost: it is kept for
+    /// the owner to look at, and no reconnect sends it again.
+    func testAMessageWhoseAnswerWasLostIsKeptAndNeverSentAgain() async throws {
+        try await forAllStaffAndEmployee(answer: { throw HermesError.timeout("prompt.submit") }) { fixture in
+            let state = fixture.state, recorder = fixture.recorder
+            let draft = ComposerDraft(text: "fixture request", attachments: [])
+            await state.reconnectForRetry(purpose: .preserveCurrent)
+            XCTAssertTrue(state.sendWhenConnected(draft.text, replyReference: nil, draftKey: fixture.key, composerDraft: draft))
+            await recorder.retries.last?()
+            try await waitUntil("the lost answer is noted") { state.composerDraftStore.hasUnknownSubmissions }
+
+            for _ in 0..<2 {
+                state.handleDisconnectForTesting()
+                await recorder.retries.last?()
+                state.settlePendingComposerSend()
+                state.restorePendingSendsLeftBehind(dashboardID: fixture.dashboard.id)
+            }
+            try await Task.sleep(for: .milliseconds(400))
+
+            XCTAssertEqual(recorder.prompts.count, 1, "Never sent a second time on its own")
+            XCTAssertEqual(state.composerDraftStore.unknownSubmissions.map(\.draft.text), [draft.text])
+            XCTAssertEqual(ComposerDraftStore(fileURL: fixture.draftFile).unknownSubmissions.map(\.draft.text), [draft.text],
+                           "Its words are on disk")
+            XCTAssertTrue(state.composerRestoreRequests.isEmpty, "Nor offered as an ordinary draft beside it")
+        }
+    }
 }
 #endif

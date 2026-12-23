@@ -7117,6 +7117,9 @@ final class AppState: ObservableObject {
     /// their late completions or failures never overwrite newer state or arm
     /// rogue backoff timers.
     private var transportAttemptGeneration: UInt64 = 0
+    /// Counts Repair taking connection recovery over, so an attempt it
+    /// revoked mid-flight never arms a retry under the wizard.
+    private var connectionRepairTakeovers: UInt64 = 0
     /// Currently executing manual reconnect/retry task so an explicit user
     /// reconnect can cooperatively cancel a wedged attempt immediately.
     private var activeTransportAttemptTask: Task<Void, Never>?
@@ -15813,8 +15816,15 @@ final class AppState: ObservableObject {
                     automaticReconnectOperationID: transportOperationID
                   ),
                   let activeClient = self.client, activeClient === client else { return }
-            if error is CancellationError { return }
             handedOffAutomaticIntent = continuation.handedOffAutomaticIntent
+            if Self.isTransportCancellation(error) {
+                // Cancelled under an attempt that still owns the flow (the
+                // guard above): nothing newer reconnects, so this retries,
+                // without a failure to report.
+                isConnecting = false
+                rearmUnownedTransportRecovery()
+                return
+            }
             if stopRecoveryForRefusedSocket(error) { return }
             isConnecting = false
             isConnected = false
@@ -15886,7 +15896,7 @@ final class AppState: ObservableObject {
     func beginSavedConnectionRepair() -> ConnectionRepairContext? {
         repairRegisteredDashboardIDs = []
         guard let context = makeSavedConnectionRepairContext() else { return nil }
-        cancelChatResumeTransportRecovery()
+        takeOverRecoveryForRepair()
         return context
     }
 
@@ -15944,8 +15954,13 @@ final class AppState: ObservableObject {
     func beginConnectionRepair() -> ConnectionRepairContext? {
         repairRegisteredDashboardIDs = []
         guard let context = makeConnectionRepairContext() else { return nil }
-        cancelChatResumeTransportRecovery()
+        takeOverRecoveryForRepair()
         return context
+    }
+
+    private func takeOverRecoveryForRepair() {
+        connectionRepairTakeovers &+= 1
+        cancelChatResumeTransportRecovery()
     }
 
     /// The wizard's activation handler for the Repair entry: runs the
@@ -15976,7 +15991,7 @@ final class AppState: ObservableObject {
         if case .native = handoff, let owner = repairAddressOwner(handoff.baseURL, repairing: failedTarget) {
             return .addressBelongsToDashboard(id: owner.id, label: owner.label)
         }
-        cancelChatResumeTransportRecovery()
+        takeOverRecoveryForRepair()
         let outcome: ConnectionRepairActivationOutcome
         switch handoff {
         case .native(let candidate):
@@ -16141,7 +16156,7 @@ final class AppState: ObservableObject {
             // connect() armed an automatic retry in its failure path; the
             // explicit repair owns recovery, so the loop stays stopped until
             // the user tests and reconnects again.
-            cancelChatResumeTransportRecovery()
+            takeOverRecoveryForRepair()
             return .failed(lastConnectionFailure ?? .unknown)
         }
         return .activated
@@ -21228,6 +21243,20 @@ final class AppState: ObservableObject {
             ?? activeDashboardID
         let renewalSwitchGeneration = dashboardSwitchGeneration
         let attemptGeneration = beginTransportAttemptGeneration()
+        let repairTakeovers = connectionRepairTakeovers
+        // First in, so it runs last: after the automatic operation below has
+        // put its baseline back, which may itself say "connecting".
+        defer {
+            settleAbandonedReconnect(
+                attemptGeneration: attemptGeneration,
+                mayRetry: connectionRepairTakeovers == repairTakeovers
+                    && switchGenerationIsCurrent(renewalSwitchGeneration)
+                    && activeDashboardID == renewalDashboardID
+            )
+        }
+        // A pre-send check begun on the old socket can't keep "Sending" up
+        // over the new one; its send still ends on its own.
+        if !composerSendChecks.isEmpty { composerSendChecks.removeAll() }
         let purpose = beginChatResumeRecovery(purpose: requestedPurpose)
         let automaticWorkToken = purpose == .automaticReturn
             ? beginAutomaticChatResumeWork()
@@ -21327,10 +21356,10 @@ final class AppState: ObservableObject {
                         )
                         guard refreshTransportContinuation() else { return }
                         return
-                    } catch is CancellationError {
-                        // A superseded reconnect owns the flow from here; do
-                        // not force the user to the sign-in card for an
-                        // intentional cancellation.
+                    } catch where Self.isTransportCancellation(error) {
+                        // Do not force the user to the sign-in card for a
+                        // cancellation. A superseding reconnect owns the flow
+                        // from here; without one, settling retries.
                         return
                     } catch {
                         guard refreshTransportContinuation() else { return }
@@ -21358,8 +21387,9 @@ final class AppState: ObservableObject {
                         )
                 )
             } else {
-                guard refreshTransportContinuation() else { return }
-                if error is CancellationError { return }
+                // A cancelled mint (its bridge or page was replaced) is no
+                // failure to report; settling retries it.
+                if Self.isTransportCancellation(error) { return }
                 isConnected = false
                 isConnecting = false
                 turnState = .reconnecting
@@ -21484,13 +21514,51 @@ final class AppState: ObservableObject {
         } catch {
             guard refreshTransportContinuation(),
                   let activeClient = self.client, activeClient === client else { return }
-            if error is CancellationError { return }
+            if Self.isTransportCancellation(error) { return }
             if stopRecoveryForRefusedSocket(error) { return }
             isConnected = false
             isConnecting = false
             turnState = .reconnecting
             scheduleReconnectAfterFailedSync()
         }
+    }
+
+    /// Every way out of `reconnectForRetry` ends here. An attempt that
+    /// stopped early (its ticket or socket cancelled, its scene task ended by
+    /// a quick trip through Control Center) used to leave `isConnecting` and
+    /// `.reconnecting` behind with nothing left to reconnect: "Reconnecting…"
+    /// stayed for good and a waiting message never went (owner's iPhone,
+    /// 2026-12-23). An attempt that finished, or that scheduled its own
+    /// retry, finds nothing to do.
+    private func settleAbandonedReconnect(attemptGeneration: UInt64, mayRetry: Bool) {
+        // By number, not `transportAttemptIsCurrent`, which is false in a
+        // cancelled task: a cancelled attempt still owns the flags it set
+        // until a newer one begins.
+        guard transportAttemptGeneration == attemptGeneration else { return }
+        let wasConnecting = isConnecting
+        if wasConnecting { isConnecting = false }
+        // Connected, then cancelled before the chat was synced: also stuck.
+        let stoppedBeforeSync = Task.isCancelled && turnState == .reconnecting
+        guard mayRetry, wasConnecting || !isConnected || stoppedBeforeSync else { return }
+        // A newer foreground attempt reconnects by itself.
+        if Task.isCancelled, scenePhaseAttemptID != nil { return }
+        rearmUnownedTransportRecovery()
+    }
+
+    /// Arms the ordinary backed-off retry for a connection nothing else is
+    /// restoring. Off screen it arms nothing: the next `.active` reconnects.
+    private func rearmUnownedTransportRecovery() {
+        guard connection != nil, !isConnecting, !isProfileSwitching, canRunTransportRecovery,
+              lastConnectionFailure != .loginRequired else { return }
+        if isConnected { isConnected = false }
+        turnState = .reconnecting
+        guard reconnectTask == nil, !reconnectProbeInFlight else { return }
+        scheduleReconnectAfterFailedSync()
+    }
+
+    /// Something cancelled the request; the server refused nothing.
+    private static func isTransportCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
     /// A dashboard socket the server refused in a way no reconnect changes:
@@ -34567,6 +34635,10 @@ final class AppState: ObservableObject {
         } else {
             transitionGeneration = beginExplicitChatViewportTransition(ownedBy: widgetLease)
         }
+        // A reconnect in flight counts too: one that stops while this switch
+        // runs leaves its retry to the switch.
+        let tookOverRecovery = reconnectTask != nil || reconnectProbeInFlight
+            || activeAutomaticReconnectOperation != nil || turnState == .reconnecting
         cancelChatResumeTransportRecovery()
         // Hard profile boundary for this forward transition: cancel the
         // debounced stream flush and write synchronously while the outgoing
@@ -34592,9 +34664,15 @@ final class AppState: ObservableObject {
         let previousTurnState = turnState
         isProfileSwitching = true
         let switchSyncLease = beginSynchronizingLease(reason: "switchProfile")
+        // Set once the target's client and identity are installed: from
+        // then on a superseded switch still finishes or rolls back.
+        var adoptedTarget = false
         defer {
             isProfileSwitching = false
             endSynchronizingLease(switchSyncLease)
+            // Nothing changed over: the reconnect this switch cancelled goes
+            // on, or the profile still open stays on "Reconnecting…".
+            if tookOverRecovery, !adoptedTarget, !isConnected { rearmUnownedTransportRecovery() }
         }
         invalidateReconciliation()
         // The next profile's approval mode is unknown until its first session
@@ -34609,9 +34687,6 @@ final class AppState: ObservableObject {
             runtime.yolo = previousYolo
             lastReportedSessionYolo = previousLastReportedSessionYolo
         }
-        // Set once the target's client and identity are installed: from
-        // then on a superseded switch still finishes or rolls back.
-        var adoptedTarget = false
         var previousClient: HermesClient?
 
         do {

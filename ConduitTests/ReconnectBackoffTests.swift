@@ -369,6 +369,244 @@ extension CarPlayTransportRecoveryTests {
         XCTAssertEqual(appState.shownErrorMessage, other, "Another error is never held back")
     }
 
+    // MARK: - An attempt that stops early hands the connection back (LAA, 2026-12-23)
+
+    /// Reconnects that really run, with the ticket and the socket given.
+    private func makeReconnectingAppState(
+        _ recorder: BackoffRecorder,
+        mintTicket: @escaping @MainActor () async throws -> String,
+        connectClient: @escaping @MainActor () async throws -> Void = {}
+    ) -> AppState {
+        var operations = ChatResumeLifecycleOperations()
+        operations.mintTicket = { _ in try await mintTicket() }
+        operations.connectClient = { _ in try await connectClient() }
+        let appState = AppState(
+            defaults: makeScratchDefaults("ReconnectBackoffTests-abandoned"),
+            loadSavedConnection: false,
+            reconnectScheduler: { delay, operation in
+                recorder.delays.append(delay)
+                recorder.operations.append(operation)
+                return { recorder.cancelled += 1 }
+            },
+            chatResumeLifecycleOperations: operations,
+            deviceConditionsUpdates: Empty().eraseToAnyPublisher()
+        )
+        appState.connection = HermesConnection(baseUrl: "https://example.com", ticket: "test-ticket")
+        appState.isConnected = false
+        appState.isConnecting = false
+        appState.showLogin = false
+        appState.activeSessionId = "abandoned-chat"
+        appState.reconnectJitter = { 1 }
+        appState.deviceConditions = { DeviceConditions() }
+        appState.gatewayReadinessProbe = nil
+        return appState
+    }
+
+    func testACancelledTicketOrSocketRetriesOnTheBackoff() async {
+        for cancellation: Error in [CancellationError(), URLError(.cancelled)] {
+            for cancelsSocket in [false, true] {
+                let recorder = BackoffRecorder()
+                let appState = makeReconnectingAppState(
+                    recorder,
+                    mintTicket: {
+                        if !cancelsSocket { throw cancellation }
+                        return "fresh-ticket"
+                    },
+                    connectClient: { throw cancellation }
+                )
+
+                await appState.reconnectForRetry(purpose: .preserveCurrent)
+
+                XCTAssertFalse(appState.isConnecting, "Nothing is connecting any more")
+                XCTAssertEqual(appState.turnState, .reconnecting)
+                XCTAssertTrue(appState.automaticReconnectArmed, "A retry is on its way")
+                XCTAssertEqual(recorder.delays, [0.3])
+                XCTAssertNil(appState.errorMessage, "A cancellation is no failure to show")
+                XCTAssertNil(appState.lastConnectionFailure)
+
+                // Cancelled again and again: one retry at a time, backed off.
+                await recorder.operations.last?()
+                await recorder.operations.last?()
+                XCTAssertEqual(recorder.delays, [0.3, 0.6, 1.2])
+                XCTAssertFalse(appState.isConnecting)
+            }
+        }
+    }
+
+    /// `Task.isCancelled` is what the scene's own reconnect sees when it is
+    /// ended: the ticket may even arrive, and nothing goes on with it.
+    func testACancelledReconnectTaskStillLeavesARetry() async {
+        for purpose: ChatResumeSyncPurpose in [.preserveCurrent, .automaticReturn] {
+            let recorder = BackoffRecorder()
+            let gate = ControlledSuspension()
+            var connects = 0
+            let appState = makeReconnectingAppState(
+                recorder,
+                mintTicket: { await gate.suspend(); return "late-ticket" },
+                connectClient: { connects += 1 }
+            )
+
+            let reconnect = Task { @MainActor in await appState.reconnectForRetry(purpose: purpose) }
+            await gate.waitUntilSuspended()
+            XCTAssertTrue(appState.isConnecting)
+            reconnect.cancel()
+            gate.resume()
+            await reconnect.value
+
+            XCTAssertEqual(connects, 0)
+            XCTAssertFalse(appState.isConnecting)
+            XCTAssertEqual(appState.turnState, .reconnecting)
+            XCTAssertEqual(recorder.delays, [0.3])
+        }
+    }
+
+    func testASupersededReconnectLeavesTheNewerOneAlone() async {
+        let recorder = BackoffRecorder()
+        let first = ControlledSuspension()
+        let second = ControlledSuspension()
+        var mints = 0
+        let appState = makeReconnectingAppState(recorder, mintTicket: {
+            mints += 1
+            await (mints == 1 ? first : second).suspend()
+            throw CancellationError()
+        })
+
+        let older = Task { @MainActor in await appState.reconnectForRetry(purpose: .preserveCurrent) }
+        await first.waitUntilSuspended()
+        let newer = Task { @MainActor in await appState.reconnectForRetry(purpose: .preserveCurrent) }
+        await second.waitUntilSuspended()
+
+        first.resume()
+        await older.value
+        XCTAssertTrue(appState.isConnecting, "The newer attempt still connects")
+        XCTAssertTrue(recorder.delays.isEmpty, "and the older one arms nothing beside it")
+
+        second.resume()
+        await newer.value
+        XCTAssertFalse(appState.isConnecting)
+        XCTAssertEqual(recorder.delays, [0.3])
+    }
+
+    /// Control Center over the app and away again while the ticket is asked
+    /// for: the reconnect the trip ended left "Reconnecting…" for good.
+    func testAQuickTripAwayDuringTheTicketReconnectsOnReturn() async {
+        let recorder = BackoffRecorder()
+        let first = ControlledSuspension()
+        let second = ControlledSuspension()
+        var mints = 0
+        let appState = makeReconnectingAppState(recorder, mintTicket: {
+            mints += 1
+            await (mints == 1 ? first : second).suspend()
+            throw CancellationError()
+        })
+
+        let interrupted = appState.handleScenePhase(.active)
+        await first.waitUntilSuspended()
+        appState.handleScenePhase(.inactive)
+        first.resume()
+        await interrupted?.value
+        XCTAssertFalse(appState.isConnecting)
+        XCTAssertTrue(recorder.delays.isEmpty, "Off screen nothing is armed; coming back reconnects")
+
+        let returned = appState.handleScenePhase(.active)
+        await second.waitUntilSuspended()
+        XCTAssertTrue(appState.isConnecting)
+        second.resume()
+        await returned?.value
+        XCTAssertFalse(appState.isConnecting)
+        XCTAssertEqual(recorder.delays, [0.3])
+    }
+
+    #if LAA_BUILD
+    /// The same trip while the socket opens: coming back leaves the opening
+    /// socket to its own attempt, which the trip had already ended.
+    func testAQuickTripAwayWhileTheSocketOpensStillReconnects() async {
+        let recorder = BackoffRecorder()
+        let gate = ControlledSuspension()
+        let appState = makeReconnectingAppState(
+            recorder,
+            mintTicket: { "fresh-ticket" },
+            connectClient: { await gate.suspend() }
+        )
+
+        let interrupted = appState.handleScenePhase(.active)
+        await gate.waitUntilSuspended()
+        appState.handleScenePhase(.inactive)
+        XCTAssertNil(appState.handleScenePhase(.active), "No second attempt over an opening socket")
+        gate.resume()
+        await interrupted?.value
+
+        XCTAssertFalse(appState.isConnecting)
+        XCTAssertEqual(appState.turnState, .reconnecting)
+        XCTAssertEqual(recorder.delays, [0.3])
+    }
+    #endif
+
+    func testRepairKeepsTheReconnectItTookOverFromRetrying() async {
+        for purpose: ChatResumeSyncPurpose in [.preserveCurrent, .automaticReturn] {
+            let recorder = BackoffRecorder()
+            let gate = ControlledSuspension()
+            let appState = makeReconnectingAppState(recorder, mintTicket: {
+                await gate.suspend()
+                throw CancellationError()
+            })
+            let reconnect = Task { @MainActor in await appState.reconnectForRetry(purpose: purpose) }
+            await gate.waitUntilSuspended()
+            XCTAssertNotNil(appState.beginConnectionRepair())
+            gate.resume()
+            await reconnect.value
+
+            XCTAssertFalse(appState.isConnecting)
+            XCTAssertTrue(recorder.delays.isEmpty, "Repair owns the connection now")
+        }
+    }
+
+    /// Opening another employee cancels the waiting reconnect; a switch that
+    /// then gets no ticket changes nothing, so the reconnect goes on.
+    func testAProfileSwitchThatChangesNothingHandsTheReconnectBack() async {
+        let recorder = BackoffRecorder()
+        let appState = makeReconnectingAppState(recorder, mintTicket: { throw CancellationError() })
+        await appState.reconnectForRetry(purpose: .preserveCurrent)
+        XCTAssertEqual(recorder.delays, [0.3])
+
+        await appState.switchProfile(to: "work")
+
+        XCTAssertNotEqual(appState.activeProfile, "work")
+        XCTAssertFalse(appState.isProfileSwitching)
+        XCTAssertEqual(appState.turnState, .reconnecting)
+        XCTAssertEqual(recorder.cancelled, 1, "The switch cancelled the armed retry")
+        XCTAssertEqual(recorder.delays, [0.3, 0.3], "and armed it again at the same step")
+        XCTAssertTrue(appState.automaticReconnectArmed)
+    }
+
+    /// The reconnect stops while the switch waits for its own ticket, which
+    /// then doesn't come either: one retry, armed by the switch.
+    func testAReconnectCancelledDuringAProfileSwitchIsStillRetried() async {
+        let recorder = BackoffRecorder()
+        let reconnectGate = ControlledSuspension()
+        let switchGate = ControlledSuspension()
+        var mints = 0
+        let appState = makeReconnectingAppState(recorder, mintTicket: {
+            mints += 1
+            await (mints == 1 ? reconnectGate : switchGate).suspend()
+            throw CancellationError()
+        })
+        let reconnect = Task { @MainActor in await appState.reconnectForRetry(purpose: .preserveCurrent) }
+        await reconnectGate.waitUntilSuspended()
+        let switching = Task { @MainActor in await appState.switchProfile(to: "work") }
+        await switchGate.waitUntilSuspended()
+
+        reconnectGate.resume()
+        await reconnect.value
+        XCTAssertFalse(appState.isConnecting)
+        XCTAssertTrue(recorder.delays.isEmpty, "Nothing reconnects under a running switch")
+
+        switchGate.resume()
+        await switching.value
+        XCTAssertEqual(appState.turnState, .reconnecting)
+        XCTAssertEqual(recorder.delays, [0.3])
+    }
+
     func testOnlyFailuresAnAutomaticRetryGetsPastSettle() {
         let clears: [ConnectionFailure] = [
             .hostNotFound, .unreachable, .connectionRefused, .timedOut, .offline,
