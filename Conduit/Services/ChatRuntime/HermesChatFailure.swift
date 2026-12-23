@@ -153,16 +153,25 @@ enum HermesChatFailure {
     }
 
     private enum CodeMap {
+        /// Hermes' `FailoverReason` values and site failure codes, plus the
+        /// provider codes that reach the app unmapped. Codes that leave the
+        /// turn's outcome open (`laa_pi_no_replay`, `server_error`,
+        /// `loop_error`, `unknown`) stay `.internal`, whose notice asks the
+        /// owner to check for finished actions.
         static func string(_ raw: String) -> ChatRuntimeFailure.Code? {
             if let code = ChatRuntimeFailure.Code(rawValue: raw) { return code }
             switch raw {
-            case "rate_limit", "rate_limited", "quota", "insufficient_quota", "resource_exhausted", "billing_blocked", "credits_exhausted": return .quotaExhausted
-            case "model_not_found", "unsupported_model", "model_access_denied", "model_error": return .modelUnavailable
+            case "rate_limit", "rate_limited", "quota", "insufficient_quota", "resource_exhausted", "billing_blocked", "credits_exhausted",
+                 "billing", "upstream_rate_limit", "long_context_tier": return .quotaExhausted
+            case "model_not_found", "unsupported_model", "model_access_denied", "model_error",
+                 "model_entitlement", "region_blocked", "provider_policy_blocked": return .modelUnavailable
             case "cancelled", "canceled", "interruption", "keyboardinterrupt": return .interrupted
             case "request_timeout", "deadline_exceeded", "timeouterror", "apitimeouterror": return .timeout
-            case "context_length_exceeded", "context_window_exceeded", "prompt_too_long", "context_overflow_error": return .contextOverflow
+            case "context_length_exceeded", "context_window_exceeded", "prompt_too_long", "context_overflow_error",
+                 "payload_too_large": return .contextOverflow
             case "tool_error", "tool_execution_failed": return .toolFailed
-            case "connection_error", "service_unavailable", "session_not_found", "provider_unavailable", "overloaded": return .runtimeUnavailable
+            case "connection_error", "service_unavailable", "session_not_found", "provider_unavailable", "overloaded",
+                 "gateway_connection": return .runtimeUnavailable
             case "owner_reply_withheld": return .replyWithheld
             case "busy", "session_busy", "session_not_owned", "steer_rejected", "invalid_params": return .rejected
             default: return nil

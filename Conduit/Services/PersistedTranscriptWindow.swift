@@ -315,6 +315,19 @@ enum PersistedTranscriptWindow {
         ontoBackfilled previous: [ChatMessage],
         window: PersistedTranscriptWindowState?
     ) -> (messages: [ChatMessage], grafted: Bool) {
+        #if LAA_BUILD
+        guard let window, window.hasBackfilledPrefix,
+              !previous.isEmpty, !refreshedTail.isEmpty,
+              let anchor = laaGraftAnchor(refreshedTail: refreshedTail, in: previous),
+              anchor > 0 else {
+            return (refreshedTail, false)
+        }
+        // A tail row an earlier merge moved up to its own time sits in the
+        // prefix; the refreshed copy replaces it.
+        let tailIDs = Set(refreshedTail.map(\.id))
+        let prefix = previous[..<anchor].filter { !tailIDs.contains($0.id) }
+        return (laaChronological(prefix + refreshedTail), true)
+        #else
         guard let window, window.hasBackfilledPrefix,
               !previous.isEmpty, !refreshedTail.isEmpty,
               let first = refreshedTail.first,
@@ -323,6 +336,7 @@ enum PersistedTranscriptWindow {
             return (refreshedTail, false)
         }
         return (Array(previous[..<anchor]) + refreshedTail, true)
+        #endif
     }
 
     /// Reconciles a tool call/result pair that a page boundary split apart.
@@ -419,12 +433,149 @@ enum PersistedTranscriptWindow {
                 // the whole transcript, never the unfolded duplicate.
                 if !olderPage.isEmpty { return (olderPage, olderPage.count) }
             } else if let merged = prepending(olderPage, onto: remaining) {
-                return (merged, merged.count - remaining.count)
+                return landedPage(merged, pageCount: merged.count - remaining.count)
             }
         }
         guard let plain = prepending(page, onto: held) else { return nil }
-        return (plain, plain.count - held.count)
+        return landedPage(plain, pageCount: plain.count - held.count)
     }
+
+    /// A merged run and how many of its leading rows are the page's. In the
+    /// LAA app a held reply older than the page's newest owner message moves
+    /// up to its own time, so the page region grows by the rows it takes in.
+    private static func landedPage(_ rows: [ChatMessage], pageCount: Int) -> (rows: [ChatMessage], pageCount: Int) {
+        #if LAA_BUILD
+        let ordered = laaChronological(rows)
+        guard ordered != rows else { return (rows, pageCount) }
+        let pageIDs = Set(rows[..<pageCount].map(\.id))
+        let end = ordered.lastIndex { pageIDs.contains($0.id) }.map { $0 + 1 } ?? 0
+        return (ordered, end)
+        #else
+        return (rows, pageCount)
+        #endif
+    }
+
+    #if LAA_BUILD
+    // MARK: - Chronological order across merges
+
+    /// How much older than an earlier owner message a reply must be before it
+    /// counts as misplaced (`MessageNormalizer` uses the same tolerance).
+    static let laaInversionTolerance: Double = 30
+
+    /// `rows` with each message shown once, at its own time.
+    ///
+    /// The normalizer orders the rows of one response; transcripts are also
+    /// joined from separate responses (an older page, a refreshed tail, rows
+    /// appended on foreground). Compaction re-inserts kept rows under new
+    /// ids, so a join can hold the same reply twice, or put an old reply
+    /// under a newer owner message. A repeated `message_uid` keeps its first
+    /// place and takes the newest copy; a persisted reply more than
+    /// `laaInversionTolerance` older than an owner message above it moves up,
+    /// with its reasoning and tool rows, to before the first newer row.
+    /// Live rows never move: their times come from this device's clock.
+    static func laaChronological(_ rows: [ChatMessage]) -> [ChatMessage] {
+        var unique: [ChatMessage] = []
+        unique.reserveCapacity(rows.count)
+        var places: [String: Int] = [:]
+        for row in rows {
+            if let key = laaCopyKey(row), let place = places[key] {
+                // Two rows of one response never share a key, so this is a
+                // later generation of the row already placed.
+                var copy = row
+                if copy.tool?.output?.isEmpty != false, let output = unique[place].tool?.output {
+                    copy.tool?.output = output
+                    copy.tool?.status = unique[place].tool?.status ?? .complete
+                }
+                unique[place] = copy
+                continue
+            }
+            if let key = laaCopyKey(row) { places[key] = unique.count }
+            unique.append(row)
+        }
+
+        var ordered: [ChatMessage] = []
+        ordered.reserveCapacity(unique.count)
+        // Seconds of each placed durable row; nil rows are never a landmark.
+        var times: [Double?] = []
+        times.reserveCapacity(unique.count)
+        var newestOwner: Double?
+        var index = 0
+        while index < unique.count {
+            var end = index + 1
+            let unit = laaUnitKey(unique[index])
+            while end < unique.count, laaUnitKey(unique[end]) == unit { end += 1 }
+            let block = unique[index..<end]
+            index = end
+            let time = laaDurableTime(block)
+            if let time, let newestOwner, time + laaInversionTolerance < newestOwner,
+               block.contains(where: { $0.role == .assistant || $0.role == .tool || $0.role == .reasoning }),
+               let place = times.firstIndex(where: { $0.map { time < $0 } ?? false }) {
+                ordered.insert(contentsOf: block, at: place)
+                times.insert(contentsOf: Array(repeating: time, count: block.count), at: place)
+                continue
+            }
+            if let time, block.first?.role == .user { newestOwner = max(newestOwner ?? time, time) }
+            ordered.append(contentsOf: block)
+            times.append(contentsOf: Array(repeating: time, count: block.count))
+        }
+        return ordered
+    }
+
+    /// Where a refreshed tail begins in `previous`. A tail row that a merge
+    /// moved up is not the start: held owner messages newer than it, and
+    /// absent from the tail, stand between it and the next tail row.
+    /// Anchoring there would drop them.
+    private static func laaGraftAnchor(refreshedTail: [ChatMessage], in previous: [ChatMessage]) -> Int? {
+        let tailIDs = Set(refreshedTail.map(\.id))
+        var places: [String: Int] = [:]
+        for (index, row) in previous.enumerated() where places[row.id] == nil { places[row.id] = index }
+        guard let first = refreshedTail.first, var anchor = places[first.id] else { return nil }
+        var last = anchor
+        for row in refreshedTail.dropFirst() {
+            guard let place = places[row.id], place > last else { continue }
+            if let time = laaDurableTime([previous[last]]),
+               previous[last..<place].contains(where: { held in
+                   held.role == .user && !tailIDs.contains(held.id)
+                       && (laaDurableTime([held]).map { time + laaInversionTolerance < $0 } ?? false)
+               }) {
+                anchor = place
+            }
+            last = place
+        }
+        return anchor
+    }
+
+    /// One persisted message's rows share this key and stay together.
+    private static func laaUnitKey(_ row: ChatMessage) -> String {
+        if let uid = row.laaMessageUID { return "uid:" + uid }
+        // The normalizer's ids for the rows it splits from one message.
+        switch row.role {
+        case .reasoning where row.id.hasSuffix("-reasoning"):
+            return "id:" + row.id.dropLast("-reasoning".count)
+        case .tool:
+            let end = row.id.range(of: "-tool-", options: .backwards)?.lowerBound ?? row.id.endIndex
+            return "id:" + row.id[..<end]
+        default:
+            return "id:" + row.id
+        }
+    }
+
+    /// The same part of the same message in two generations. Nil for rows
+    /// without a uid, which are only ever compared by id.
+    private static func laaCopyKey(_ row: ChatMessage) -> String? {
+        guard let uid = row.laaMessageUID else { return nil }
+        switch row.role {
+        case .tool: return row.tool?.id.map { uid + "|tool|" + $0 }
+        default: return uid + "|" + row.role.rawValue
+        }
+    }
+
+    /// Epoch seconds of a persisted block, or nil for a live one.
+    private static func laaDurableTime(_ block: some Collection<ChatMessage>) -> Double? {
+        guard let row = block.first(where: { $0.laaMessageUID != nil || $0.rowId != nil }) else { return nil }
+        return MessageNormalizer.laaParseEpochSeconds(row.timestamp)
+    }
+    #endif
 
     // MARK: - Owner exchange and cron reports
 

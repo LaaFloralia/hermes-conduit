@@ -1540,6 +1540,61 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
         box.client.disconnect()
     }
 
+    #if LAA_BUILD
+    /// All Staff, 2026-12-21: compaction re-inserted an 18:54 reply under a
+    /// new id after the newest held row. The foreground merge replaces the
+    /// copy already shown; the reply never lands under the 19:35 message.
+    func testForegroundMergeKeepsAReinsertedReplyAtItsOwnTime() async {
+        let active = session("stored-a")
+        let t1854: Double = 1797846849.566, t1935: Double = 1797849333.0
+        var transcriptReads = 0
+        let harness = makeHarness(
+            lifecycleOperations: ChatResumeLifecycleOperations(
+                openSession: { _, sessionID, _ in
+                    SessionResumeResult(sessionId: sessionID, messages: [],
+                                        snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)]))
+                },
+                persistedTranscript: { _, _, _ in
+                    transcriptReads += 1
+                    let answer: [String: Any] = ["id": "238280", "role": "assistant", "content": "19:36 reply", "timestamp": t1935 + 60, "message_uid": "u3"]
+                    let rows: [[String: Any]] = transcriptReads == 1 ? [
+                        ["id": "237106", "role": "assistant", "content": "18:54 reply", "timestamp": t1854, "message_uid": "u1"],
+                        ["id": "238263", "role": "user", "content": "19:35 message", "timestamp": t1935, "message_uid": "u2"],
+                        answer
+                    ] : [
+                        answer,
+                        ["id": "238304", "role": "assistant", "content": "18:54 reply", "timestamp": t1854, "message_uid": "u1"],
+                        ["id": "238310", "role": "assistant", "content": "19:50 note", "timestamp": t1935 + 900, "message_uid": "u4"]
+                    ]
+                    return .payload([
+                        "messages": rows,
+                        "pagination": ["limit": 120, "offset": 0, "order": "latest", "returned": rows.count]
+                    ])
+                },
+                refreshContext: { _, _ in },
+                verifyTransportHealth: { _ in },
+                probeActiveSessions: { _ in
+                    [LiveSessionStatus(runtimeSessionId: "runtime-a", storedSessionId: "stored-a", status: "idle")]
+                }
+            )
+        )
+        let box = await installConnectedClient(into: harness)
+        harness.appState.sessions = [active]
+        harness.appState.activeSessionId = active.id
+        let opened = await harness.appState.openSession(active.id)
+        XCTAssertTrue(opened)
+        XCTAssertEqual(harness.appState.messages.map(\.id), ["237106", "238263", "238280"])
+
+        harness.appState.handleScenePhase(.background)
+        await runSceneActivation(harness)
+
+        XCTAssertEqual(transcriptReads, 2)
+        XCTAssertEqual(harness.appState.messages.map(\.content), ["18:54 reply", "19:35 message", "19:36 reply", "19:50 note"])
+        XCTAssertEqual(harness.appState.messages.first?.id, "238304", "The newest copy's id stays addressable")
+        box.client.disconnect()
+    }
+    #endif
+
     /// A turn another surface STARTED while Conduit was idle-and-backgrounded
     /// is still running on foreground. Persisted history alone cannot supply
     /// the in-flight projection, so the authoritative attach runs: the compact

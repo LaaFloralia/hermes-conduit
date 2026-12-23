@@ -769,6 +769,10 @@ struct ChatMessage: Identifiable, Equatable {
     var laaAddressee: String? = nil
     /// Durable stock identity from history, even when the dispatch edge has no row ID yet.
     var laaStockItemID: String? = nil
+    /// Hermes' `message_uid`: the same message across context compactions,
+    /// which re-insert a kept row under a new `messages.id`. Set on every row
+    /// split from one persisted message. Nil on live rows and old gateways.
+    var laaMessageUID: String? = nil
 #endif
 
     // Non-codable because it contains closures in some uses; serialization

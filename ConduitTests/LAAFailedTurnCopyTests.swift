@@ -18,6 +18,31 @@ final class LAAFailedTurnCopyTests: XCTestCase {
                         ChatRuntimeFailure(.internal).localizedDescription, prose])
     }
 
+    /// 2026-12-23 08:05: three staff chats ended with `failure_reason=billing`
+    /// (the subscription window was spent) and read as an unknown failure.
+    func testGatewayFailureReasonsKeepTheirMeaning() {
+        let expected: [String: ChatRuntimeFailure.Code] = [
+            "billing": .quotaExhausted, "rate_limit": .quotaExhausted, "upstream_rate_limit": .quotaExhausted,
+            "model_not_found": .modelUnavailable, "model_entitlement": .modelUnavailable,
+            "timeout": .timeout, "overloaded": .runtimeUnavailable, "gateway_connection": .runtimeUnavailable,
+            "context_overflow": .contextOverflow, "payload_too_large": .contextOverflow,
+            "owner_reply_withheld": .replyWithheld, "session_busy": .rejected,
+            // The outcome is open: the notice must keep asking to check for finished actions.
+            "laa_pi_no_replay": .internal, "server_error": .internal, "loop_error": .internal, "unknown": .internal
+        ]
+        for (reason, code) in expected {
+            let live = HermesChatFailure.terminal(type: "message.complete", payload: [
+                "status": .string("error"), "failure_reason": .string(reason)
+            ])
+            XCTAssertEqual(live?.code, code, "live \(reason)")
+            let saved = MessageNormalizer.normalizeMessages([AnyCodable.from([
+                "role": "assistant", "text": "Your request was not processed.", "display_kind": "failed_turn",
+                "display_metadata": ["error_surface": ["layer": "provider", "code": reason, "retryable": false]]
+            ] as [String: Any])])
+            XCTAssertEqual(saved.map(\.content), [ChatRuntimeFailure(code).localizedDescription], "saved \(reason)")
+        }
+    }
+
     func testLiveFailureUsesStatusAndCodeInsteadOfText() {
         let prose = "Your request was not processed. Send it again if you still want me to carry it out."
         func parse(_ payload: [String: Any]) -> StreamEvent? {

@@ -5091,6 +5091,12 @@ enum MessageNormalizer {
                     ?? [:]
                 let rawUid = (obj["message_uid"]?.stringValue ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rawUid.isEmpty {
+                    for index in unitStartIndex..<messages.count { messages[index].laaMessageUID = rawUid }
+                    for tool in tools {
+                        if let toolId = tool.id { callsById[toolId]?.laaMessageUID = rawUid }
+                    }
+                }
                 let noteKeys = Self.laaCompletionNotes(in: metaObj)
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }

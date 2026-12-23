@@ -23560,7 +23560,14 @@ final class AppState: ObservableObject {
             }
             merged.append(row)
         }
+        #if LAA_BUILD
+        // Compaction re-inserts kept rows under new ids, so "after the
+        // newest held row" can include an old reply: it replaces the copy
+        // shown at its own time instead of landing under a newer message.
+        messages = PersistedTranscriptWindow.laaChronological(merged)
+        #else
         messages = merged
+        #endif
         // The bounded read just proved exactly which persisted rows were
         // missing and merged them: transcript freshness is restored, the
         // accepted page re-establishes the persisted ordering frontier, and
