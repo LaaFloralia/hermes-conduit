@@ -129,7 +129,7 @@ final class LAAReferenceMotionUITests: XCTestCase {
     private func pause(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
 
     private func still(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        let shot = XCTAttachment(screenshot: app.screenshot(), quality: .medium)
         shot.name = "reference-motion-" + name
         shot.lifetime = .keepAlways
         add(shot)

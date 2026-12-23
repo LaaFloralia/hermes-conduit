@@ -676,16 +676,15 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
             } else if let image = tab.artwork(selected: selected) {
                 // Drawn as a mask: an Image here (SF Symbol or UIImage) keeps its own spoken
                 // description ("Plain Text Document") beside the tab's name even when hidden.
-                Group {
-                    if selected, let accent = tab.selectedAccent {
-                        ZStack {
-                            tabMask(image, size: size)
-                            tabMask(accent, size: size).foregroundStyle(palette.second)
-                        }
-                    } else {
-                        tabMask(image, size: size)
+                ZStack {
+                    tabMask(image, size: size)
+                    if let accent = tab.selectedAccent {
+                        tabMask(accent, size: size).foregroundStyle(palette.second).opacity(selected ? 1 : 0)
                     }
                 }
+                // The drawing changes at once: fading the resting glyph out under one whose part is already
+                // moving shows two of them.
+                .transaction(value: selected) { $0.animation = nil }
                 .accessibilityHidden(true)
             }
         }
