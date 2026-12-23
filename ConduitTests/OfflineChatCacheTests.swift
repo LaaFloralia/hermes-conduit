@@ -1849,10 +1849,24 @@ final class OfflineChatCacheTests: XCTestCase {
     func testQueueHandsTheMessageToHermesAndKeepsTheReplyStreaming() async throws {
         let plain = SentPrompts()
         let queued = SentPrompts()
+        #if LAA_BUILD
+        let redirected = SentPrompts()
+        var operations = ChatResumeLifecycleOperations(
+            sendPrompt: { _, sessionID, text in
+                plain.prompts.append((sessionID, text))
+                return .accepted
+            },
+            redirect: { _, sessionID, text in
+                redirected.prompts.append((sessionID, text))
+                return .redirected
+            }
+        )
+        #else
         var operations = ChatResumeLifecycleOperations(sendPrompt: { _, sessionID, text in
             plain.prompts.append((sessionID, text))
             return .accepted
         })
+        #endif
         operations.sendQueuedPrompt = { _, sessionID, text in
             queued.prompts.append((sessionID, text))
             return .queued
@@ -1871,9 +1885,18 @@ final class OfflineChatCacheTests: XCTestCase {
         let sent = await appState.submitComposer(text: "Next one", busyMode: .queue)
 
         XCTAssertTrue(sent)
+        #if LAA_BUILD
+        // LAA routes Queue to its immediate active-turn redirect instead of
+        // queueing behind the reply.
+        XCTAssertEqual(redirected.prompts.map { $0.text }, ["Next one"])
+        XCTAssertEqual(redirected.prompts.map { $0.sessionID }, ["stored-a"])
+        XCTAssertTrue(queued.prompts.isEmpty)
+        XCTAssertTrue(plain.prompts.isEmpty)
+        #else
         XCTAssertEqual(queued.prompts.map { $0.text }, ["Next one"])
         XCTAssertEqual(queued.prompts.map { $0.sessionID }, ["stored-a"])
         XCTAssertTrue(plain.prompts.isEmpty, "Queue never goes as a plain send, which would steer or interrupt")
+        #endif
         XCTAssertEqual(appState.messages.last?.content, "Next one")
         XCTAssertEqual(appState.streamingText, "Partial answer")
         XCTAssertEqual(appState.turnState, .running)
@@ -1887,6 +1910,17 @@ final class OfflineChatCacheTests: XCTestCase {
         let queued = SentPrompts()
         let uploads = SentPrompts()
         let steers = SentPrompts()
+        #if LAA_BUILD
+        let interrupts = SentPrompts()
+        var operations = ChatResumeLifecycleOperations(
+            sendPrompt: { _, sessionID, text in
+                plain.prompts.append((sessionID, text))
+                return .accepted
+            },
+            steer: { _, sessionID, text in steers.prompts.append((sessionID, text)) },
+            interrupt: { _, sessionID in interrupts.prompts.append((sessionID, "")) }
+        )
+        #else
         var operations = ChatResumeLifecycleOperations(
             sendPrompt: { _, sessionID, text in
                 plain.prompts.append((sessionID, text))
@@ -1894,6 +1928,7 @@ final class OfflineChatCacheTests: XCTestCase {
             },
             steer: { _, sessionID, text in steers.prompts.append((sessionID, text)) }
         )
+        #endif
         operations.sendQueuedPrompt = { _, sessionID, text in
             queued.prompts.append((sessionID, text))
             return .queued
@@ -1918,14 +1953,27 @@ final class OfflineChatCacheTests: XCTestCase {
             kind: .image
         )
 
+        #if LAA_BUILD
+        XCTAssertEqual(appState.composerAction(hasText: true, hasAttachments: true), .interrupt)
+        #else
         XCTAssertEqual(appState.composerAction(hasText: true, hasAttachments: true), .queue)
+        #endif
         let sent = await appState.submitComposer(text: "What is this?", attachments: [photo])
 
         XCTAssertTrue(sent)
         XCTAssertEqual(uploads.prompts.map { $0.text }, ["photo.jpg"])
+        #if LAA_BUILD
+        // LAA interrupts the running reply and sends a busy attachment as a
+        // normal prompt, whatever the busy mode.
+        XCTAssertEqual(interrupts.prompts.map { $0.sessionID }, ["stored-a"])
+        XCTAssertEqual(plain.prompts.map { $0.text }, ["What is this?"])
+        XCTAssertTrue(queued.prompts.isEmpty)
+        XCTAssertTrue(steers.prompts.isEmpty, "Steer takes text alone")
+        #else
         XCTAssertEqual(queued.prompts.map { $0.text }, ["What is this?"])
         XCTAssertTrue(steers.prompts.isEmpty, "Steer takes text alone")
         XCTAssertTrue(plain.prompts.isEmpty, "Never a plain send, which would steer or interrupt")
+        #endif
         XCTAssertEqual(appState.messages.last?.attachments?.map(\.name), ["photo.jpg"])
         XCTAssertEqual(appState.turnState, .running)
         XCTAssertNil(appState.errorMessage)
@@ -1937,6 +1985,9 @@ final class OfflineChatCacheTests: XCTestCase {
         var operations = ChatResumeLifecycleOperations(sendPrompt: { _, _, _ in .accepted })
         operations.sendQueuedPrompt = { _, _, _ in throw HermesClient.QueueUnsupportedError() }
         operations.uploadAttachment = { _, _, _ in nil }
+        #if LAA_BUILD
+        operations.interrupt = { _, _ in }
+        #endif
         let (appState, _, _) = makeAppState(lifecycleOperations: operations)
         let connection = HermesConnection(baseUrl: "https://one.example", ticket: "ticket")
         appState.connection = connection
@@ -1960,8 +2011,16 @@ final class OfflineChatCacheTests: XCTestCase {
 
         let sent = await appState.submitComposer(text: "", attachments: [photo])
 
+        #if LAA_BUILD
+        // LAA never queues a busy attachment, so a host without Queue still
+        // receives it through interrupt-and-send.
+        XCTAssertTrue(sent)
+        XCTAssertFalse(shown.contains(HermesClient.QueueUnsupportedError.attachmentsMessage), "\(shown)")
+        XCTAssertNil(appState.errorMessage)
+        #else
         XCTAssertFalse(sent, "The composer keeps the files")
         XCTAssertTrue(shown.contains(HermesClient.QueueUnsupportedError.attachmentsMessage), "\(shown)")
+        #endif
     }
 
     /// A message an earlier run left waiting comes back as a draft at

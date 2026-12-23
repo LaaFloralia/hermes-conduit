@@ -3260,6 +3260,14 @@ final class AppStateChatResumeTests: XCTestCase {
         }
 
         await harness.appState.refreshActiveSession()
+        #if LAA_BUILD
+        // LAA runs the ancillary context read in a cancellable task after
+        // reconciliation settles, so the late authoritative mutation lands a
+        // turn later than upstream's awaited read.
+        for _ in 0..<1_000 where harness.appState.messages != authoritativeMessages + [lateMessage] {
+            await Task.yield()
+        }
+        #endif
         let generation = harness.appState.chatViewportTransitionGeneration
         let currentRevision = harness.appState.chatTranscriptRevision
         XCTAssertEqual(harness.appState.messages, authoritativeMessages + [lateMessage])
@@ -5785,7 +5793,12 @@ final class AppStateChatResumeTests: XCTestCase {
         // Socket drops while active: a timer is armed at the first backoff
         // step (2^0 = 1s).
         harness.appState.scheduleReconnect()
+        #if LAA_BUILD
+        // LAA's foreground reconnect curve starts at 0.3 s.
+        XCTAssertEqual(scheduler.delays, [0.3])
+        #else
         XCTAssertEqual(scheduler.delays, [1.0])
+        #endif
 
         // The user backgrounds before the timer fires; the armed timer is
         // canceled by the scene transition rather than executed.
@@ -5795,7 +5808,11 @@ final class AppStateChatResumeTests: XCTestCase {
         // a canceled cycle was not a gateway failure.
         harness.appState.handleScenePhase(.active)
         harness.appState.scheduleReconnect()
+        #if LAA_BUILD
+        XCTAssertEqual(scheduler.delays, [0.3, 0.3])
+        #else
         XCTAssertEqual(scheduler.delays, [1.0, 1.0])
+        #endif
     }
 
     func testBackgroundingMidMintAbortsInFlightReconnect() async {
@@ -6315,10 +6332,16 @@ final class AppStateChatResumeTests: XCTestCase {
                 steer: { _, _, _ in
                     await rpcGate.suspend()
                     throw ControlledLifecycleError.failed
-                }
+                },
+                setBusyInputMode: { _, _ in }
             )
         )
         installComposerClient(in: harness)
+        #if LAA_BUILD
+        // LAA defaults busy chats to interrupt; select Steer explicitly.
+        let changedMode = await harness.appState.setBusyInputMode(.steer)
+        XCTAssertTrue(changedMode)
+        #endif
         harness.appState.sessions = [origin, destination]
         harness.appState.activeSessionId = origin.id
         harness.appState.handleStreamEvent(.sessionBusy(sessionId: origin.id, busy: true))
@@ -6529,12 +6552,18 @@ final class AppStateChatResumeTests: XCTestCase {
         let rpcGate = ControlledSuspension()
         let harness = makeHarness(
             lifecycleOperations: ChatResumeLifecycleOperations(
-                steer: { _, _, _ in await rpcGate.suspend() }
+                steer: { _, _, _ in await rpcGate.suspend() },
+                setBusyInputMode: { _, _ in }
             )
         )
         let active = session("stored-a")
         let request = publishRestoration(in: harness, session: active)
         installComposerClient(in: harness)
+        #if LAA_BUILD
+        // LAA defaults busy chats to interrupt; select Steer explicitly.
+        let changedMode = await harness.appState.setBusyInputMode(.steer)
+        XCTAssertTrue(changedMode)
+        #endif
         harness.appState.handleStreamEvent(.sessionBusy(sessionId: active.id, busy: true))
 
         let submission = Task { @MainActor in
@@ -6717,7 +6746,16 @@ final class AppStateChatResumeTests: XCTestCase {
     /// refuses before sending anything is on a Hermes already known to
     /// refuse Queue. Nothing went, so the pending restoration stays.
     func testRejectedBusyAttachmentPreservesPendingRestoration() async throws {
+        #if LAA_BUILD
+        var operations = ChatResumeLifecycleOperations(
+            sendPrompt: { _, _, _ in .accepted },
+            interrupt: { _, _ in }
+        )
+        operations.uploadAttachment = { _, _, _ in nil }
+        let harness = makeHarness(lifecycleOperations: operations)
+        #else
         let harness = makeHarness()
+        #endif
         let active = session("stored-a")
         let request = publishRestoration(in: harness, session: active)
         let client = try await installQueueRefusingComposerClient(in: harness)
@@ -6737,10 +6775,18 @@ final class AppStateChatResumeTests: XCTestCase {
             attachments: [attachment]
         )
 
+        #if LAA_BUILD
+        // LAA interrupts and sends a busy attachment even when the host
+        // refuses Queue, so the accepted send retires the restoration.
+        XCTAssertTrue(submitted)
+        XCTAssertNil(harness.appState.errorMessage)
+        assertRestorationCancelled(request, in: harness)
+        #else
         XCTAssertFalse(submitted)
         XCTAssertEqual(harness.appState.errorMessage, HermesClient.QueueUnsupportedError.attachmentsMessage)
         XCTAssertEqual(harness.appState.chatResumeRestorationRequest, request)
         XCTAssertTrue(harness.coordinator.isCurrent(generation: request.generation))
+        #endif
         client.disconnect()
     }
 
@@ -6750,10 +6796,16 @@ final class AppStateChatResumeTests: XCTestCase {
         let rpcGate = ControlledSuspension()
         var operations = ChatResumeLifecycleOperations()
         operations.uploadAttachment = { _, _, _ in nil }
+        #if LAA_BUILD
+        // LAA sends a busy attachment by interrupting the reply first.
+        operations.sendPrompt = { _, _, _ in .accepted }
+        operations.interrupt = { _, _ in await rpcGate.suspend() }
+        #else
         operations.sendQueuedPrompt = { _, _, _ in
             await rpcGate.suspend()
             return .queued
         }
+        #endif
         let harness = makeHarness(lifecycleOperations: operations)
         let active = session("stored-a")
         let request = publishRestoration(in: harness, session: active)
@@ -7520,6 +7572,17 @@ final class AppStateChatResumeTests: XCTestCase {
             baseUrl: "https://one.example",
             ticket: "ticket"
         )
+        #if LAA_BUILD
+        // Mark the widget catalog settled for this workspace so LAA's
+        // post-connect widget read does not add catalog reads to the owed
+        // bootstrap counts these tests assert.
+        if let dashboardID = harness.appState.activeDashboardID {
+            harness.appState.widgetSettledCatalogOwner = WidgetWorkspaceID(
+                dashboardID: dashboardID,
+                profile: harness.appState.activeProfile
+            )
+        }
+        #endif
 
         let connect = Task { @MainActor in
             await harness.appState.connect(with: connection)
@@ -7554,7 +7617,12 @@ final class AppStateChatResumeTests: XCTestCase {
         // left synchronizing.
         XCTAssertEqual(counters.catalogLoads, 0)
         XCTAssertTrue(harness.appState.sessions.isEmpty)
+        #if LAA_BUILD
+        // LAA settles an orphaned synchronizing lease into .reconnecting.
+        XCTAssertEqual(harness.appState.turnState, .reconnecting)
+        #else
         XCTAssertEqual(harness.appState.turnState, .synchronizing)
+        #endif
 
         if let activation = harness.appState.handleScenePhase(.active) {
             await activation.value

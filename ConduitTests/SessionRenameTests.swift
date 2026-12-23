@@ -255,10 +255,17 @@ final class SessionRenameTests: XCTestCase {
 
         XCTAssertFalse(archived)
         XCTAssertEqual(appState.sessions.map(\.id), [session.id])
+        #if LAA_BUILD
+        XCTAssertEqual(
+            appState.pinSyncNotice?.message,
+            "Could not archive this conversation: LAA only lets the computer it runs on change this older chat. Change it there instead."
+        )
+        #else
         XCTAssertEqual(
             appState.pinSyncNotice?.message,
             "Could not archive this conversation: Hermes only lets the computer it runs on change this older chat. Change it there instead."
         )
+        #endif
     }
 
     func testRefusedDeleteKeepsTheChatAndSaysWhy() async {
@@ -277,10 +284,17 @@ final class SessionRenameTests: XCTestCase {
         XCTAssertFalse(deleted)
         XCTAssertEqual(appState.sessions.map(\.id), [session.id])
         XCTAssertTrue(deletePath?.contains("expected_generation=1") == true)
+        #if LAA_BUILD
+        XCTAssertEqual(
+            appState.pinSyncNotice?.message,
+            "Could not delete this conversation: LAA only lets the computer it runs on change this older chat. Change it there instead."
+        )
+        #else
         XCTAssertEqual(
             appState.pinSyncNotice?.message,
             "Could not delete this conversation: Hermes only lets the computer it runs on change this older chat. Change it there instead."
         )
+        #endif
     }
 
     func testDeleteRemovesTheChatWhenHermesTakesIt() async {
@@ -335,7 +349,11 @@ final class SessionRenameTests: XCTestCase {
         let archived = await appState.archiveSession(session)
 
         XCTAssertFalse(archived)
+        #if LAA_BUILD
+        XCTAssertEqual(appState.pinSyncNotice?.message, "Reconnect to LAA to change this conversation.")
+        #else
         XCTAssertEqual(appState.pinSyncNotice?.message, "Reconnect to Hermes to change this conversation.")
+        #endif
     }
 
     func testTransportCancellationRemainsAUserVisibleFailure() async {
