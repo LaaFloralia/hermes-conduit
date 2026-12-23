@@ -12,8 +12,9 @@
 // from 1Password (ASC_KEY, ASC_KEY_ID, ASC_ISSUER_ID); nothing here reads a
 // file or prints a secret. A request prints {"status": <http status>,
 // "body": <parsed JSON or null>} on stdout and exits 0 for any answer the API
-// gave, 1 when the request itself failed. wait-build exits 0 only once the
-// build is VALID and the group can see it.
+// gave, 1 when the request itself failed. wait-build only reads. It exits 0
+// once the build is VALID, not expired, really linked to the group, and
+// IN_BETA_TESTING; anything else is 1, at once or at the deadline.
 import crypto from 'node:crypto';
 
 function resolveApiBase() {
@@ -53,8 +54,9 @@ function token() {
   return `${header}.${claims}.${signature}`;
 }
 
-/** One API call. A 404 or a 409 is an answer, not a failure. */
-async function call(method, path, body) {
+/** One API call. A 404 or a 409 is an answer, not a failure. A request that got
+ *  no answer ends the script, or with `tolerateNetwork` returns status 0. */
+async function call(method, path, body, { tolerateNetwork = false } = {}) {
   let url;
   try {
     url = new URL(path, API);
@@ -67,17 +69,19 @@ async function call(method, path, body) {
     process.exit(1);
   }
   let response;
+  let text;
   try {
     response = await fetch(url, {
       method,
       headers: { Authorization: `Bearer ${token()}`, 'Content-Type': 'application/json' },
       body,
     });
+    text = await response.text();
   } catch (error) {
+    if (tolerateNetwork) return { status: 0, body: null };
     console.error(`asc: ${method} ${url.pathname} failed: ${error.message}`);
     process.exit(1);
   }
-  const text = await response.text();
   let parsed = null;
   if (text) {
     try { parsed = JSON.parse(text); } catch { parsed = text; }
@@ -163,6 +167,8 @@ if (command === 'wait-build') {
   const deadline = Date.now() + Number(process.env.ASC_WAIT_SECONDS || 45 * 60) * 1000;
   let buildId = null;
   let lastState = null;
+  let group = null;
+  let lastProgress = null;
   while (Date.now() < deadline) {
     if (!buildId) {
       const listing = await call('GET',
@@ -187,32 +193,56 @@ if (command === 'wait-build') {
       console.log(`build ${buildNumber} (${buildId}): ${state}`);
       lastState = state;
     }
+    if (build.body?.data?.attributes?.expired) {
+      console.error(`asc: build ${buildNumber} is expired; upload a new build`);
+      process.exit(1);
+    }
     if (state === 'VALID') {
-      // A group with access to every build is assigned on its own; ask, so a
-      // build nobody can install is a failure here and not a surprise later.
+      // hasAccessToAllBuilds does not prove a link, and READY_FOR_BETA_TESTING
+      // has not reached testers (hq/tools/APP-RELEASE.md), so read back the
+      // link and the beta state. Both can lag behind VALID: keep waiting.
       // The key may not list a build's groups (GET /v1/builds/{id}/betaGroups
       // answered 403, 2026-10-29), so ask the group instead.
-      const group = await call('GET',
-        `/v1/betaGroups/${groupId}?fields[betaGroups]=name,isInternalGroup,hasAccessToAllBuilds`);
-      if (group.status !== 200) {
-        console.error(`asc: reading group ${groupId} answered ${group.status}`);
+      if (!group) {
+        const answer = await call('GET',
+          `/v1/betaGroups/${groupId}?fields[betaGroups]=name,isInternalGroup,hasAccessToAllBuilds`);
+        if (answer.status !== 200) {
+          console.error(`asc: reading group ${groupId} answered ${answer.status}`);
+          process.exit(1);
+        }
+        group = answer.body.data.attributes;
+      }
+      const linked = (await listAll(`/v1/betaGroups/${groupId}/relationships/builds?limit=200`))
+        .some((b) => b.id === buildId);
+      if (!linked && !(group.isInternalGroup && group.hasAccessToAllBuilds)) {
+        // Nothing links a build to such a group on its own; waiting is useless.
+        console.error(`asc: build ${buildNumber} is VALID but not available to ${group.name} (${groupId})`);
+        console.error('asc: add this build to the group in App Store Connect; a new upload is not needed');
         process.exit(1);
       }
-      const { name, isInternalGroup, hasAccessToAllBuilds } = group.body.data.attributes;
-      let available = Boolean(isInternalGroup && hasAccessToAllBuilds);
-      if (!available) {
-        const linked = await call('GET', `/v1/betaGroups/${groupId}/relationships/builds?limit=200`);
-        available = linked.status === 200 && (linked.body?.data ?? []).some((b) => b.id === buildId);
-      }
-      if (!available) {
-        console.error(`asc: build ${buildNumber} is VALID but not available to ${name} (${groupId})`);
-        console.error('asc: add the build to the group in App Store Connect, then upload again');
+      const detail = await call('GET', `/v1/builds/${buildId}/buildBetaDetail`, undefined, { tolerateNetwork: true });
+      const transient = [0, 404, 408, 429].includes(detail.status) || detail.status >= 500;
+      if (detail.status !== 200 && !transient) {
+        console.error(`asc: reading the beta detail of build ${buildNumber} answered ${detail.status}`);
         process.exit(1);
       }
-      const detail = await call('GET', `/v1/builds/${buildId}/buildBetaDetail`);
-      const internal = detail.body?.data?.attributes?.internalBuildState ?? 'unknown';
-      console.log(`build ${buildNumber} is VALID and available to ${name} (${groupId}); internal state ${internal}`);
-      process.exit(0);
+      const kind = group.isInternalGroup ? 'internal' : 'external';
+      const betaState = detail.status === 200
+        ? detail.body?.data?.attributes?.[`${kind}BuildState`] ?? 'unknown'
+        : `unread (${detail.status ? `HTTP ${detail.status}` : 'no answer'})`;
+      if (linked && betaState === 'IN_BETA_TESTING') {
+        console.log(`build ${buildNumber} is VALID and available to ${group.name} (${groupId}); ${kind} state ${betaState}`);
+        process.exit(0);
+      }
+      if (['MISSING_EXPORT_COMPLIANCE', 'PROCESSING_EXCEPTION', 'EXPIRED', 'BETA_REJECTED'].includes(betaState)) {
+        console.error(`asc: build ${buildNumber} cannot be tested: ${kind} state ${betaState}`);
+        process.exit(1);
+      }
+      const progress = `${linked ? 'linked' : 'not linked'} to ${group.name}, ${kind} state ${betaState}`;
+      if (progress !== lastProgress) {
+        console.log(`waiting: build ${buildNumber} is ${progress}`);
+        lastProgress = progress;
+      }
     }
     if (state === 'INVALID' || state === 'FAILED') {
       console.error(`asc: build ${buildNumber} is ${state}; App Store Connect says why in TestFlight`);
@@ -220,7 +250,8 @@ if (command === 'wait-build') {
     }
     await sleep(30_000);
   }
-  console.error(`asc: build ${buildNumber} was still ${lastState} at the deadline`);
+  console.error(`asc: build ${buildNumber} was still ${lastState}${lastProgress ? ` (${lastProgress})` : ''} at the deadline`);
+  if (lastProgress?.startsWith('not linked')) console.error('asc: add this build to the group in App Store Connect; a new upload is not needed');
   process.exit(1);
 }
 
