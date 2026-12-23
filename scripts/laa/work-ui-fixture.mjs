@@ -146,6 +146,21 @@ const sessions = [
     requested: { provider: 'codex', model: 'gpt-6-astra', effort: 'max' },
     observed: { provider: 'codex', model: 'gpt-6-astra', effort: 'max' }, observedFast: null },
 ];
+/// `WORK_FIXTURE_CHILDREN=1` adds a running parent with live, finished and
+/// archived subagents; `WORK_FIXTURE_CHILDREN_DELAY_MS` holds the parent's own
+/// children read back. Off by default, so the other tests keep their counts.
+const PARENT_ID = 'ses_c0c0c0c0c0c0c0c0';
+const childrenDelay = Number(process.env.WORK_FIXTURE_CHILDREN_DELAY_MS || 6000);
+const childSessions = process.env.WORK_FIXTURE_CHILDREN === '1' ? [
+  ['子｜画面の寸法を調べる', 'running', false], ['子｜見本を撮影する', 'running', false],
+  ['子｜文言を確かめる', 'awaiting_review', false], ['子｜余白を測る', 'awaiting_review', true],
+  ['子｜配色を比べる', 'awaiting_review', true],
+].map(([name, phase, archived], index) => ({
+  ...fixtureSession(`ses_c1c1c1c1c1c1c1c${index}`, name, phase), parentId: PARENT_ID,
+  archivedAt: archived ? '2026-11-06T01:00:00Z' : null,
+})) : [];
+if (childSessions.length) sessions.push({ ...fixtureSession(PARENT_ID, '画面の点検を進める', 'running') }, ...childSessions);
+
 const fable = { provider: 'claude', model: 'claude-fable-5-2' };
 const opus48 = { provider: 'claude', model: 'claude-opus-4-8' };
 // Each reply carries the model the Bridge saw writing it; the turn before the
@@ -923,6 +938,14 @@ const api = createLaneFixtureServer(async (req, res) => {
     events: [{ kind: 'started', at: at(1), count: 1 }, { kind: 'finished', at: at(7), count: 1 },
       { kind: 'archived', at: at(8), count: 1 }, { kind: 'started', at: at(9), count: 1 }],
   });
+  if (path === '/v1/sessions' && childSessions.length && url.searchParams.get('parentId')) {
+    // The detail's own children read is slow here, so a picture taken at the
+    // first frame shows what the page already knew when it opened.
+    await new Promise((resolve) => setTimeout(resolve, childrenDelay));
+    const parentId = url.searchParams.get('parentId');
+    const items = sessions.filter((s) => s.parentId === parentId);
+    return send(res, 200, { items, total: items.length, archivedTotal: 0, nextCursor: null });
+  }
   if (path === '/v1/sessions') {
     const archived = url.searchParams.get('archived') === 'only';
     const matching = sessions.filter((s) => Boolean(s.archivedAt) === archived);
