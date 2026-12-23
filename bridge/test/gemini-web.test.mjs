@@ -233,13 +233,22 @@ test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', a
   const geminiStateDir = join(dir, 'gemini-state');
   const queueDir = join(geminiStateDir, 'queue');
 
-  // This contract exercises Ultra2. The real CLI reads Usage preferences from HOME;
-  // a live Ultra1 preference must not redirect the test or reject its owner fallback.
+  // This contract exercises Ultra2. Under NODE_TEST_CONTEXT both Bridge and the real
+  // laa-gemini-task CLI honor LAA_ACCOUNT_PRIORITY_FILE; pin it explicitly to ultra2 so
+  // live host preferences or empty-config defaults cannot redirect owner-fallback to ultra1.
+  const priorityFile = join(dir, 'account-priority.json');
+  writeFileSync(priorityFile, JSON.stringify({
+    google: { accounts: { ultra: null, ultra2: null }, preferred: 'ultra2' },
+  }));
   const previousHome = process.env.HOME;
+  const previousPriorityFile = process.env.LAA_ACCOUNT_PRIORITY_FILE;
   process.env.HOME = dir;
+  process.env.LAA_ACCOUNT_PRIORITY_FILE = priorityFile;
   t.after(() => {
     if (previousHome === undefined) delete process.env.HOME;
     else process.env.HOME = previousHome;
+    if (previousPriorityFile === undefined) delete process.env.LAA_ACCOUNT_PRIORITY_FILE;
+    else process.env.LAA_ACCOUNT_PRIORITY_FILE = previousPriorityFile;
   });
   const bridge = await startBridge({ geminiWeb: { geminiStateDir, queueDir } });
   t.after(() => bridge.close());
