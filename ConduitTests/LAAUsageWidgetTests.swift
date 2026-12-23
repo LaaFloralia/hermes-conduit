@@ -65,10 +65,10 @@ final class LAAUsageWidgetTests: XCTestCase {
             item("claude", windows: [weekly(30)]),
             item("google-ai-pro-ultra", windows: [weekly(20)]),
         ]
-        // Only AI Ultra's rows: its weekly reading and 5h unknown. Claude Ultra
-        // is On Hold (2026-12-09) and has no row.
+        // Only active widget providers (AI Ultra and Claude Max) produce rows;
+        // retired providers (Jev, Google Cloud, Google Flow, nanoGPT) stay absent.
         XCTAssertEqual(LAAWidgetUsageBuilder.make(items: items, receivedAt: now).meters.map(\.label),
-                       ["AI Ultra 7d", "AI Ultra 5h"])
+                       ["AI Ultra 7d", "Claude Max 7d", "AI Ultra 5h", "Claude Max 5h"])
         // nanoGPT was cancelled (2026-11-11): neither the feed nor a saved row brings it back.
         let saved = WidgetUsageSnapshot(meters: [
             WidgetUsageMeter(id: "provider.nanogpt.quota.weekly", label: "nanoGPT", unit: .percent, amount: 80,
@@ -91,10 +91,11 @@ final class LAAUsageWidgetTests: XCTestCase {
             item("google-ai-pro-ultra", windows: [weekly(4)]),
             item("google-ai-pro-ultra2", windows: [weekly(48)]),
         ]
-        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items), 48)
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items), 8, "Active Claude Max moves the needle when lowest")
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items.filter { !$0.id.hasPrefix("provider.claude.") }), 48)
         XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(Array(items.prefix(5))), 4)
-        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(Array(items.prefix(4))), 64, "Active ChatGPT Pro moves the needle")
-        XCTAssertNil(LAAUsageGauge.lowestWeeklyRemaining(Array(items.dropFirst().prefix(3))), "On Hold Claude never moves the needle")
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(Array(items.prefix(4)).filter { !$0.id.hasPrefix("provider.claude.") }), 64, "Active ChatGPT Pro moves the needle")
+        XCTAssertNil(LAAUsageGauge.lowestWeeklyRemaining(Array(items.dropFirst(2).prefix(2))), "Retired nanoGPT and Magnific never move the needle")
         XCTAssertNil(LAAUsageGauge.lowestWeeklyRemaining([]))
         XCTAssertEqual([nil, 0, 20, 48, 70, 100].map(LAAUsageGauge.symbol), [
             "gauge.with.dots.needle.33percent", "gauge.with.dots.needle.0percent", "gauge.with.dots.needle.33percent",
@@ -304,6 +305,8 @@ final class LAAUsageWidgetTests: XCTestCase {
             "provider.google-ai-pro.quota.weekly",
             "provider.google-ai-pro-ultra2.quota.session",
             "provider.google-ai-pro-ultra2.quota.weekly",
+            "provider.claude.quota.session",
+            "provider.claude.quota.weekly",
         ])
         let text = String(decoding: try JSONEncoder().encode(decoded), as: UTF8.self)
         XCTAssertFalse(text.contains("@"))
@@ -318,8 +321,10 @@ final class LAAUsageWidgetTests: XCTestCase {
             "provider.google-ai-pro.quota.weekly",
             "provider.google-ai-pro-ultra2.quota.session",
             "provider.google-ai-pro-ultra2.quota.weekly",
+            "provider.claude.quota.session",
+            "provider.claude.quota.weekly",
         ])
-        XCTAssertEqual(partialRows.suffix(2).map(\.available), [false, false])
+        XCTAssertEqual(Array(partialRows[2...3]).map(\.available), [false, false])
     }
 }
 #endif
