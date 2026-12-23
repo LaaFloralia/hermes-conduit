@@ -91,7 +91,7 @@ struct LAAReferenceMotionFixture: View {
                 }
                 Text(verbatim: connecting ? "Connecting" : "Connected").accessibilityIdentifier("laa.reference.call")
                 Spacer()
-                Button(connecting ? "Answer" : "Again") { connecting.toggle() }
+                Button { connecting.toggle() } label: { Text(verbatim: connecting ? "Answer" : "Again") }
                     .accessibilityIdentifier("laa.reference.answer")
                     .padding(LAASpace.s32)
             }

@@ -12,12 +12,6 @@ enum LAALaunchStyle: String, CaseIterable, Identifiable, Sendable {
 
     static let defaultStyle = LAALaunchStyle.rise
     var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .rise: "Staff Rise"
-        case .parcel: "Parcel"
-        }
-    }
 }
 
 @Observable
@@ -75,7 +69,8 @@ struct LAAAppearanceLaunchRow: View {
                 Haptics.selection()
                 store.select(next)
             })) {
-                ForEach(LAALaunchStyle.allCases) { Text(verbatim: $0.title).tag($0) }
+                Text(verbatim: "Staff Rise").tag(LAALaunchStyle.rise)
+                Text(verbatim: "Parcel").tag(LAALaunchStyle.parcel)
             } label: {
                 Text(verbatim: "Opening")
             }
