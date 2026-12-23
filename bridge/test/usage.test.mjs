@@ -687,3 +687,53 @@ test('pi-google pool status rejects invalid poolState as unavailable without lea
   assert.equal(item.nullReason, 'fetch_failed');
   assert.equal(item.detail, undefined);
 });
+
+test('deepinfra prepaid balance projects grantedAmount and fails closed when unavailable', async (t) => {
+  const payload = feed();
+  payload.providers.push({
+    id: 'deepinfra',
+    name: 'DeepInfra',
+    kind: 'balance',
+    source: 'live',
+    available: true,
+    updatedAt: '2026-10-29T04:49:10Z',
+    currency: 'USD',
+    amount: 9.52,
+    grantedAmount: 20.0,
+    autoTopUp: false,
+  });
+  const api = await bridgeWithFeed(payload);
+  t.after(() => api.close());
+  const token = await api.token(usageRead.scopes);
+  const res = await api.request('/v1/usage', { token });
+  assert.equal(res.status, 200);
+  const item = res.body.data.items.find((row) => row.id === 'provider.deepinfra.balance');
+  assert.ok(item);
+  assertItemShape(item, 'deepinfra');
+  assert.equal(item.kind, 'balance');
+  assert.equal(item.label, 'DeepInfra');
+  assert.equal(item.unit, 'usd');
+  assert.equal(item.availability, 'available');
+  assert.equal(item.value, 9.52);
+  assert.equal(item.detail?.grantedAmount, 20);
+
+  const unavailablePayload = feed();
+  unavailablePayload.providers.push({
+    id: 'deepinfra',
+    name: 'DeepInfra',
+    kind: 'balance',
+    available: false,
+    reason: 'stale_snapshot',
+  });
+  const apiDown = await bridgeWithFeed(unavailablePayload);
+  t.after(() => apiDown.close());
+  const tokenDown = await apiDown.token(usageRead.scopes);
+  const resDown = await apiDown.request('/v1/usage', { token: tokenDown });
+  assert.equal(resDown.status, 200);
+  const itemDown = resDown.body.data.items.find((row) => row.id === 'provider.deepinfra.balance');
+  assert.ok(itemDown);
+  assertItemShape(itemDown, 'deepinfra-down');
+  assert.equal(itemDown.availability, 'unavailable');
+  assert.equal(itemDown.value, null);
+  assert.equal(itemDown.detail, undefined);
+});

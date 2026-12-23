@@ -59,8 +59,55 @@ final class LAAModelCatalogTests: XCTestCase {
         XCTAssertFalse(LAAWorkSessionStyle.displayModel("DS1214 — DeepSeek V4.1 Flash 1214 (Direct ZDR)").contains("DeepInfra"))
         XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "laa-pi", model: "muse-ember-1.1"))
         XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "laa-pi", model: "deepseek-v4.1-flash-fast"))
+        XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "pi-opencode-go", model: "deepseek-v4.1-flash"))
+        XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "opencode-go", model: "deepseek-v4.1-flash"))
         XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-deepinfra", model: "deepseek-ai/DeepSeek-V4.1-Flash-1214"))
+        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-fireworks", model: "accounts/fireworks/models/deepseek-v4p1-flash-1214"))
+        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-fireworks", model: "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast"))
         XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "opencode-free", model: "deepseek-v4.1-flash-free"))
+    }
+
+    func testDeepInfraAndFireworksDS1214ParityInSessionAndChatSelection() {
+        // Both DeepInfra and Fireworks DS1214 are metered manual routes and never auto-default parents.
+        XCTAssertTrue(LAAHarness.metered(workProvider: "pi-deepinfra"))
+        XCTAssertTrue(LAAHarness.metered(workProvider: "pi-fireworks"))
+
+        let deepinfra = profile("pi-deepinfra-deepseek-flash-high", "pi-deepinfra",
+                                "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+                                "DS1214 — DeepSeek V4.1 Flash 1214 (Direct ZDR)", "high", available: true)
+        let fireworksStd = profile("pi-fireworks-deepseek-flash-high", "pi-fireworks",
+                                   "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+                                   "DS1214 Standard — Fireworks Nexus (ZDR)", "high", available: true)
+        let fireworksFast = profile("pi-fireworks-deepseek-flash-ultrafast-high", "pi-fireworks",
+                                    "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
+                                    "DS1214 UltraFast — Fireworks Nexus (ZDR)", "high", available: true)
+        for ds in [deepinfra, fireworksStd, fireworksFast] {
+            XCTAssertTrue(LAAWorkModelSelection.metered(ds), "\(ds.provider) must be metered")
+            XCTAssertFalse(LAAWorkModelSelection.isAllowedInitialDefault(ds), "\(ds.provider) must never be initial default")
+        }
+
+        // Chat catalog ZDR parity: neither DeepInfra nor Fireworks defaults to nonConfidential=true,
+        // while OpenCode Go remains nonConfidential=true when Bridge metadata is absent.
+        let providers = [
+            ProviderInfo(name: "pi-deepinfra", models: [ModelInfo(id: "deepseek-ai/DeepSeek-V4.1-Flash-1214", label: nil, reasoningCapable: true)]),
+            ProviderInfo(name: "pi-fireworks", models: [
+                ModelInfo(id: "accounts/fireworks/models/deepseek-v4p1-flash-1214", label: nil, reasoningCapable: true),
+                ModelInfo(id: "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast", label: nil, reasoningCapable: true),
+            ]),
+            ProviderInfo(name: "opencode-go", models: [ModelInfo(id: "deepseek-v4.1-flash", label: nil, reasoningCapable: true)]),
+        ]
+        let choices = LAAChatModelCatalog.choices(
+            providers,
+            visibility: ModelVisibility(),
+            runningModel: nil,
+            runningProvider: nil,
+            allowed: nil,
+            profile: "laa-monet"
+        )
+        let byProvider = Dictionary(grouping: choices, by: \.provider)
+        XCTAssertEqual(byProvider["pi-deepinfra"]?.map(\.nonConfidential), [false])
+        XCTAssertEqual(byProvider["pi-fireworks"]?.map(\.nonConfidential), [false, false])
+        XCTAssertEqual(byProvider["opencode-go"]?.map(\.nonConfidential), [true])
     }
 
     func testNewSessionUsesPromotedDirectHighOnlyWhenAvailable() {
