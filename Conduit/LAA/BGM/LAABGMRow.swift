@@ -8,12 +8,57 @@ struct LAABGMRow: View {
     @ObservedObject var player: LAABGMPlayer
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaPalette) private var palette
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @ObservedObject private var appActivity = LAAAppActivity.shared
+    /// The deck slides out of the row while there is a tape in it.
+    @State private var direction = 1
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     var body: some View {
+        VStack(spacing: 0) {
+            row
+            if player.isActive, let tape {
+                GeometryReader { proxy in
+                    LAABGMCassetteBay(item: tape, state: player.state, progress: progress(tape), direction: direction,
+                                      animates: !reduceMotion && scenePhase == .active && appActivity.isVisibleActive && windowOnScreen,
+                                      reduceMotion: reduceMotion, width: proxy.size.width)
+                        .contentShape(Rectangle())
+                        .onTapGesture { player.toggle(bridge: bridge) }
+                }
+                .aspectRatio(CGFloat(1.46), contentMode: .fit)
+                .frame(maxWidth: 260)
+                .padding(.bottom, LAASpace.s12)
+                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                .accessibilityIdentifier("laa.tabbar.bgm.cassette")
+            }
+        }
+        .clipped()
+        .animation(reduceMotion ? .easeInOut(duration: LAAMotionToken.quick)
+                       : .spring(response: LAAMotionToken.soft.response, dampingFraction: LAAMotionToken.soft.damping), value: player.isActive)
+    }
+
+    private var tape: LAABGMDeckItem? {
+        if player.source == .official {
+            let id = player.currentOfficialTrack?.id ?? player.selectedOfficialTrackID
+            return (player.officialTracks.first { $0.id == id } ?? player.officialTracks.first).map(LAABGMDeckItem.init(track:))
+        }
+        return (player.currentStation ?? LAABGMCatalog.stations.first).map(LAABGMDeckItem.init(station:))
+    }
+
+    private func progress(_ tape: LAABGMDeckItem) -> Double {
+        guard let duration = tape.durationSec, duration > 0.5 else { return 0.5 }
+        return min(1, max(0, player.elapsedSeconds.truncatingRemainder(dividingBy: duration) / duration))
+    }
+
+    private var row: some View {
         let hit = LAAPlatform.current == .mac ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea
         let iconSize = LAAPlatform.current == .mac ? LAAIconSize.inline : LAAIconSize.row
 
-        LAASettingsCardRow("Work BGM", icon: .audio) {
+        return LAASettingsCardRow("Work BGM", icon: .audio) {
             HStack(spacing: LAASpace.s4) {
                 trackIndicator
                 HStack(spacing: 0) {

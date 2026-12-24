@@ -73,7 +73,9 @@ struct LAAAppShell: View {
 
     private var interruptRise: Bool {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["CONDUIT_UITEST"] == "1" || LAATab.launched != nil { return true }
+        // A test that names an opening is there to see it.
+        if !ProcessInfo.processInfo.arguments.contains("-laa-launch-style"),
+           ProcessInfo.processInfo.environment["CONDUIT_UITEST"] == "1" || LAATab.launched != nil { return true }
         #endif
         if requiresLogin || employeeCalls.snapshot != nil || employeeCalls.isShowingCall || appState.waitingCall != nil
             || appState.isVoiceCallInProgress || appState.isVoiceCallScreenPresented { return true }
