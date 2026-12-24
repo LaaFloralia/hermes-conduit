@@ -2888,6 +2888,10 @@ final class AppState: ObservableObject {
     func requestSettingsDismissal() {
         settingsDismissRequest &+= 1
     }
+    #if LAA_BUILD
+    // A successful restore may retire only its own banner, never a later send failure.
+    private var lastRestoreFailure: String?
+    #endif
     @Published var errorMessage: String?
     /// A reasoning write is in flight, from the composer chip or the Model
     /// sheet; both wait for it so picks land in order.
@@ -18941,6 +18945,7 @@ final class AppState: ObservableObject {
                 && (chatResumeLifecycleOperations.persistedTranscript != nil || bridge != nil)
             var result: SessionResumeResult
             var transcript: PersistedSessionTranscript?
+            var retainingKnownPage = false
             if compactResume {
                 async let resumedSession = openChatResumeSession(
                     sessionId,
@@ -19008,8 +19013,26 @@ final class AppState: ObservableObject {
                             profile: conversationScopeProfile
                         )
                     } catch {
+                        #if LAA_BUILD
+                        // The compact attach already succeeded. An older server may
+                        // refuse its subsequent full read. Keep the current page
+                        // only when the UI, request and response share its owner.
+                        guard (error as? RpcError)?.code == 4130,
+                              result.messages.isEmpty, !messages.isEmpty,
+                              let current = activeSessionId,
+                              let page = persistedTranscriptWindow,
+                              page.trustedSessionIDs.contains(current),
+                              page.trustedSessionIDs.contains(sessionId),
+                              page.trustedSessionIDs.contains(result.sessionId),
+                              page.profile == (conversationScopeProfile ?? profile) else {
+                            resumeRPCFailedSessionNotFound = (error as? RpcError)?.code == 4007
+                            throw error
+                        }
+                        retainingKnownPage = true
+                        #else
                         resumeRPCFailedSessionNotFound = (error as? RpcError)?.code == 4007
                         throw error
+                        #endif
                     }
                 case .failed(let error):
                     // An unrelated history failure must not be papered over by
@@ -19272,7 +19295,13 @@ final class AppState: ObservableObject {
             ) ? priorWindow : nil
             let presentationResult: SessionResumeResult
             var graftedBackfilledPrefix = false
-            if let transcript, shouldUsePersistedTranscript {
+            if retainingKnownPage {
+                presentationResult = SessionResumeResult(
+                    sessionId: result.sessionId, storedSessionId: result.storedSessionId,
+                    messages: previousTranscriptMessages, snapshot: result.snapshot
+                )
+                durablePersistedRowIDs = savedDurablePersistedRowIDs
+            } else if let transcript, shouldUsePersistedTranscript {
                 // A re-reconciliation replaces only the newest page. Keep
                 // everything "Load earlier messages" already backfilled by
                 // re-anchoring the refreshed tail onto the older prefix;
@@ -19340,7 +19369,7 @@ final class AppState: ObservableObject {
                         refreshedTailIDs: transcript.durableRowIDs
                     ) : []
                 )
-            } else {
+            } else if !retainingKnownPage {
                 persistedTranscriptWindow = nil
             }
 
@@ -19476,6 +19505,10 @@ final class AppState: ObservableObject {
                 // in a cancellable per-session slot so a slow context RPC never holds
                 // buffered events or delays composer unlock.
                 #if LAA_BUILD
+                if let failure = lastRestoreFailure, errorMessage == failure {
+                    errorMessage = nil
+                }
+                lastRestoreFailure = nil
                 if laaOpeningEmployeeChat == nil {
                     scheduleContextBreakdownRefresh(sessionId: result.sessionId, using: client)
                 }
@@ -19541,9 +19574,16 @@ final class AppState: ObservableObject {
                 reconciliationWasKanbanWorker = true
                 reconciliationSessionWasNotFound = true
                 errorMessage = AppLocalization.string("This chat is a Kanban task's worker, so only the board can run it. Open the task on the Kanban board and check its Worker Log.")
+            #if LAA_BUILD
+            case let rpcError as RpcError where rpcError.code == 4130:
+                errorMessage = "会話が長いため、最新の履歴を読み込めませんでした。履歴は保存されています。"
+            #endif
             default:
                 errorMessage = AppLocalization.string("Failed to restore this conversation: \(UserFacingError.message(for: error))")
             }
+            #if LAA_BUILD
+            lastRestoreFailure = errorMessage
+            #endif
             settleReconciliation(token, automaticSyncOperationID: automaticSyncOperationID)
             chatResumeCoordinator.abandonPendingAutomaticSync()
             return false

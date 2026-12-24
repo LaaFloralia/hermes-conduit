@@ -24,6 +24,54 @@ final class CompactResumeTranscriptTests: XCTestCase {
     }
 
     #if LAA_BUILD
+    func testFullHistoryRefusalKeepsOnlyPreviouslyHydratedPageAfterCompactAttach() async throws {
+        let unavailable = Flag()
+        let active = session("stored-a", alternateIDs: ["runtime-a"])
+        let recorder = ResumeCallRecorder()
+        let harness = try makeHarness(
+            openSession: { _, sessionID, compact in
+                recorder.record(sessionID: sessionID, compact: compact)
+                guard compact else { throw RpcError(code: 4130, message: "Too long") }
+                return SessionResumeResult(sessionId: "runtime-a", messages: [],
+                    snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)]))
+            },
+            persistedTranscript: { _, _, _ in
+                if unavailable.isOn { return .unavailable }
+                return self.tailPagePayload(sessionId: "stored-a", rows: self.syntheticRows(1880..<2000), offset: 0)
+            },
+            additionalOperations: { ops in
+                ops.connectClient = { _ in }
+                ops.loadCatalog = { _, _ in [active] }
+                ops.loadProfiles = {}
+                ops.loadBusyInputMode = { _ in }
+                ops.loadProfileDisplayPreferences = {}
+                ops.loadSlashCommands = {}
+            }
+        )
+        harness.appState.sessions = [active]
+        let opened = await harness.appState.openSession("stored-a")
+        XCTAssertTrue(opened)
+        unavailable.isOn = true
+        harness.coordinator.rememberSession(.dashboard(profile: "default", sessionID: "stored-a"), for: "default")
+        await harness.appState.connect(with: HermesConnection(baseUrl: "https://one.example", ticket: "reconnect"))
+        XCTAssertEqual(recorder.calls.map { $0.compact }, [true, true, false])
+        XCTAssertEqual(harness.appState.messages.last?.content, "Row 1999")
+        XCTAssertEqual(harness.appState.persistedTranscriptWindow?.nextOffset, 120)
+        XCTAssertNil(harness.appState.shownErrorMessage)
+    }
+
+    func testFullHistoryRefusalWithoutPriorPageDoesNotInventAnEmptySuccess() async throws {
+        let harness = try makeHarness(openSession: { _, _, compact in
+            guard compact else { throw RpcError(code: 4130, message: "Too long; terminal instructions") }
+            return SessionResumeResult(sessionId: "runtime-a", messages: [],
+                snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)]))
+        }, persistedTranscript: { _, _, _ in .unavailable })
+        harness.appState.sessions = [session("stored-a", alternateIDs: ["runtime-a"])]
+        let opened = await harness.appState.openSession("stored-a")
+        XCTAssertFalse(opened)
+        XCTAssertFalse(harness.appState.errorMessage?.contains("terminal instructions") ?? false)
+    }
+
     func testDeliveryUnknownMarkedAfterHistoryHydrationSettlesWithoutAnotherReload() async throws {
         try await checkDeliveryUnknownAfterHistoryHydration(durableEvidence: true)
     }
