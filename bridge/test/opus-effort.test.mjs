@@ -8,20 +8,31 @@ import { sessionOptionsFrom } from '../src/sessions/options.mjs';
 
 const base = '/Users/laa/hq/harness/';
 const registry = JSON.parse(readFileSync(base + 'models.json', 'utf8'));
-for (const state of ['healthy', 'exhausted']) {
-  test('Opus 5.6 design and effort policy on ' + state, (t) => {
-    const old = process.env.LAA_GOOGLE_STATE;
-    process.env.LAA_GOOGLE_STATE = state;
-    t.after(() => { if (old === undefined) delete process.env.LAA_GOOGLE_STATE; else process.env.LAA_GOOGLE_STATE = old; });
-    const normal = state === 'healthy' ? 'neon-high' : 'opus-medium';
+for (const [label, googleState, gptState, opusFallback] of [
+  ['healthy', 'healthy', 'healthy', false],
+  ['google-only exhausted', 'exhausted', 'healthy', false],
+  ['exhausted', 'exhausted', 'exhausted', true],
+]) {
+  test('Opus 5.6 design and effort policy on ' + label, (t) => {
+    const oldGoogle = process.env.LAA_GOOGLE_STATE;
+    const oldGpt = process.env.LAA_GPT_STATE;
+    process.env.LAA_GOOGLE_STATE = googleState;
+    process.env.LAA_GPT_STATE = gptState;
+    t.after(() => {
+      if (oldGoogle === undefined) delete process.env.LAA_GOOGLE_STATE; else process.env.LAA_GOOGLE_STATE = oldGoogle;
+      if (oldGpt === undefined) delete process.env.LAA_GPT_STATE; else process.env.LAA_GPT_STATE = oldGpt;
+    });
+    const normal = opusFallback ? 'opus-medium' : 'neon-high';
     const flow = loadFlowConfig({ file: base + 'requirement-flow.json', apiOverride: false, claudeMax: true });
     assert.equal(flow.implementation.defaultProfile, normal);
-    assert.ok([normal, 'pi-' + normal].includes(sessionOptionsFrom(registry).defaultProfile));
+    // 2026-12-24 owner rule: standing Session picker default never flips to Opus 5.6; stays neon-high / pi-neon-high.
+    const pickerDefault = registry.picker.defaultProfile;
+    assert.ok([pickerDefault, 'pi-' + pickerDefault].includes(sessionOptionsFrom(registry).defaultProfile));
     for (const [prompt, expected] of [
       ['通常の実装', normal], ['カレンダーのUIデザイン', 'opus-medium'],
       ['3D制作', 'opus-medium'], ['重要ではない3D制作', 'opus-medium'],
       ['難しい3D制作', 'opus-high'], ['重要な3D制作', 'opus-xhigh'], ['最重要3D制作 Max', 'opus-xhigh'],
-      ['GazaniaのUIデザイン', 'opus-xhigh'], ['Gazania', state === 'healthy' ? 'neon-xhigh' : 'opus-xhigh'],
+      ['GazaniaのUIデザイン', 'opus-xhigh'], ['Gazania', opusFallback ? 'opus-xhigh' : 'neon-xhigh'],
     ]) {
       const grade = gradeSession({ prompt });
       const route = planRoute(grade, { registry });
