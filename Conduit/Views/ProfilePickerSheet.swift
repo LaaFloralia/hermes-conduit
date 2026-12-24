@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct ProfilePickerSheet: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
@@ -289,7 +290,7 @@ private struct ProfilePickerRow: View {
     /// color is picked here; Automatic goes back to the photo's color.
     private var glowLine: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sparkles")
+            LAASymbol("sparkles")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)

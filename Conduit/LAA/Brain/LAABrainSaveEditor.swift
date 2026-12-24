@@ -317,7 +317,7 @@ struct LAABrainSaveEditor: View {
                 Text("中断した保存を確認してください。ファイルには原本、下書き、入れ替え時の内容が含まれている可能性があります。編集を再開する前に保存してください。")
                 ForEach(pending) { item in
                     Button { Task { await preserve(item) } } label: {
-                        Label("中断した内容を保存", systemImage: "tray.and.arrow.down")
+                        Label { Text("中断した内容を保存") } icon: { LAASymbol("tray.and.arrow.down") }
                     }
                     .disabled(busy)
                     .accessibilityIdentifier("laa.brain.recovery.preserve")

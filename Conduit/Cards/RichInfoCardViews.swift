@@ -12,6 +12,7 @@ import Charts
 import CryptoKit
 import SwiftUI
 import UserNotifications
+import LAAKit
 
 /// A card's heading and its "where it's from" line around its content.
 struct RichInfoCardFrame<Content: View>: View {
@@ -50,7 +51,7 @@ struct RichInfoSourceLine: View {
                     Label {
                         Text("Source: \(source.name)").underline()
                     } icon: {
-                        Image(systemName: "link")
+                        LAASymbol("link")
                     }
                 }
                 .buttonStyle(.plain)
@@ -58,13 +59,13 @@ struct RichInfoSourceLine: View {
                 Label {
                     Text("Source: \(source.name)")
                 } icon: {
-                    Image(systemName: "doc.text")
+                    LAASymbol("doc.text")
                 }
             } else {
                 Label {
                     Text("From Hermes")
                 } icon: {
-                    Image(systemName: "text.bubble")
+                    LAASymbol("text.bubble")
                 }
             }
         }

@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// One requirement's own page, opened from its line in the project: the full
@@ -69,7 +70,7 @@ struct LAAWorkRequirementDetail<SessionView: View>: View {
                             .foregroundStyle(LAAColor.attention)
                             .accessibilityIdentifier("laa.work.requirement.lockBadge")
                     } else if requirement.isOwnerApproved {
-                        Label { Text(verbatim: LAACopy.WorkProject.approvalApproved) } icon: { Image(systemName: "lock.open.fill") }
+                        Label { Text(verbatim: LAACopy.WorkProject.approvalApproved) } icon: { LAASymbol("lock.open.fill") }
                             .laaTextStyle(.secondary).fontWeight(.semibold)
                             .foregroundStyle(LAAColor.link)
                             .accessibilityIdentifier("laa.work.requirement.approvedBadge")
@@ -115,7 +116,7 @@ struct LAAWorkRequirementDetail<SessionView: View>: View {
                 HStack(spacing: LAASpacing.x4) {
                     if !requirement.isApprovalLocked && requirement.status != .completed {
                         Button { setApproval("lock") } label: {
-                            Label { Text(verbatim: requirement.isOwnerApproved ? LAACopy.WorkProject.lockAgain : LAACopy.WorkProject.requireApproval) } icon: { Image(systemName: "lock.fill") }
+                            Label { Text(verbatim: requirement.isOwnerApproved ? LAACopy.WorkProject.lockAgain : LAACopy.WorkProject.requireApproval) } icon: { LAASymbol("lock.fill") }
                                 .laaTextStyle(.secondary)
                                 .frame(minHeight: LAASpacing.minimumTouchTarget)
                         }
@@ -168,7 +169,7 @@ struct LAAWorkRequirementDetail<SessionView: View>: View {
                 if locked && canChange {
                     HStack(spacing: LAASpacing.x3) {
                         Button { setApproval("approve") } label: {
-                            Label { Text(verbatim: LAACopy.WorkProject.approveStart) } icon: { Image(systemName: "lock.open.fill") }
+                            Label { Text(verbatim: LAACopy.WorkProject.approveStart) } icon: { LAASymbol("lock.open.fill") }
                                 .laaTextStyle(.secondary).fontWeight(.semibold)
                                 .foregroundStyle(LAAColor.link)
                                 .frame(minHeight: LAASpacing.minimumTouchTarget)
@@ -178,7 +179,7 @@ struct LAAWorkRequirementDetail<SessionView: View>: View {
                         .disabled(busy)
                         .accessibilityIdentifier("laa.work.requirement.approve")
                         Button { setApproval("unlock") } label: {
-                            Label { Text(verbatim: LAACopy.WorkProject.unlockApproval) } icon: { Image(systemName: "lock.open") }
+                            Label { Text(verbatim: LAACopy.WorkProject.unlockApproval) } icon: { LAASymbol("lock.open") }
                                 .laaTextStyle(.secondary)
                                 .foregroundStyle(LAAColor.secondaryText)
                                 .frame(minHeight: LAASpacing.minimumTouchTarget)

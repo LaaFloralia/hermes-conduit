@@ -13,6 +13,7 @@
 
 import Combine
 import SwiftUI
+import LAAKit
 
 /// The shell's four destinations.
 enum V2Tab: String, Identifiable, Hashable {
@@ -1102,7 +1103,7 @@ private struct V2SplitPlaceholder: View {
         ZStack {
             V2Backdrop(drifts: false)
             VStack(spacing: 18) {
-                Image(systemName: offersNewChat ? V2Tab.chats.symbol : V2Tab.bots.symbol)
+                LAASymbol(offersNewChat ? V2Tab.chats.symbol : V2Tab.bots.symbol)
                     .font(.system(size: 44, weight: .regular))
                     .foregroundStyle(.conduitTertiary)
                     .accessibilityHidden(true)
@@ -1111,7 +1112,7 @@ private struct V2SplitPlaceholder: View {
                         Haptics.medium()
                         appState.startNewChat()
                     } label: {
-                        Label(AppLocalization.string("Start a new conversation"), systemImage: "square.and.pencil")
+                        Label { Text(verbatim: AppLocalization.string("Start a new conversation")) } icon: { LAASymbol("square.and.pencil") }
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 18)
                             .padding(.vertical, 12)
@@ -1143,7 +1144,7 @@ struct V2NoticeBanner: View {
     var body: some View {
         Button(action: dismiss) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: notice.systemImage)
+                LAASymbol(notice.systemImage)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color.conduitAccent)
                     .accessibilityHidden(true)
@@ -1189,7 +1190,7 @@ private struct V2CapsuleTabBar: View {
                     }
                 } label: {
                     VStack(spacing: 2) {
-                        Image(systemName: tab.symbol)
+                        LAASymbol(tab.symbol)
                             .font(.system(size: 17, weight: .semibold))
                             .conduitFixedGlyph()
                         Text(tab.title)
@@ -1211,7 +1212,7 @@ private struct V2CapsuleTabBar: View {
                 .accessibilityLabel(tab.title)
                 .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
                 .accessibilityShowsLargeContentViewer {
-                    Label(tab.title, systemImage: tab.symbol)
+                    Label { Text(verbatim: tab.title) } icon: { LAASymbol(tab.symbol) }
                 }
             }
         }

@@ -1,4 +1,5 @@
 import SwiftUI
+import LAAKit
 
 /// New Bot / Edit Bot: Desktop's bot editor, minus its generated block faces.
 /// Pictures and colors are stored on the gateway (see `BotManagement`), so
@@ -176,7 +177,7 @@ struct BotEditorSheet: View {
                     Haptics.light()
                     showingImagePicker = true
                 } label: {
-                    Label(AppLocalization.string("Choose Photo"), systemImage: "photo")
+                    Label { Text(verbatim: AppLocalization.string("Choose Photo")) } icon: { LAASymbol("photo") }
                 }
                 .buttonStyle(.bordered)
                 if canGeneratePictures == true {
@@ -184,7 +185,7 @@ struct BotEditorSheet: View {
                         Haptics.light()
                         showingGenerator = true
                     } label: {
-                        Label(AppLocalization.string("Generate"), systemImage: "sparkles")
+                        Label { Text(verbatim: AppLocalization.string("Generate")) } icon: { LAASymbol("sparkles") }
                     }
                     .buttonStyle(.bordered)
                 }

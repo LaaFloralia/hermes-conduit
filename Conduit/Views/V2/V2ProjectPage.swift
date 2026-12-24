@@ -9,6 +9,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct V2ProjectPage: View {
     @EnvironmentObject private var appState: AppState
@@ -244,7 +245,7 @@ struct V2ProjectPage: View {
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(isCollapsed ? 0 : 90))
                     .frame(width: 12)
-                Image(systemName: "folder")
+                LAASymbol("folder")
                     .font(.subheadline)
                     .foregroundStyle(V2ProjectTile.color(for: project))
                 Text(lane.title)

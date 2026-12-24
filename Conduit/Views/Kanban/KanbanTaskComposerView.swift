@@ -1,4 +1,5 @@
 import SwiftUI
+import LAAKit
 
 /// Mobile-native New Task composer (Kanban V2).
 ///
@@ -301,7 +302,7 @@ struct KanbanTaskComposerView: View {
                 Button {
                     showParentSheet = true
                 } label: {
-                    Label("Change…", systemImage: "arrow.triangle.2.circlepath")
+                    Label { Text("Change…") } icon: { LAASymbol("arrow.triangle.2.circlepath") }
                 }
             }
         } header: {
@@ -323,7 +324,7 @@ struct KanbanTaskComposerView: View {
 
     private var laneSection: some View {
         Section {
-            Label(statusPresentation.displayName, systemImage: statusPresentation.systemImage)
+            Label { Text(verbatim: statusPresentation.displayName) } icon: { LAASymbol(statusPresentation.systemImage) }
                 .foregroundStyle(statusPresentation.tint)
             Text("The board selection is local to this device; creating this task will not switch Hermes' global board.")
                 .font(.caption)

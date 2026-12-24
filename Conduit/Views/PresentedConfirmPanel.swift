@@ -9,6 +9,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct PresentedConfirmOverlay: View {
     @ObservedObject var sync: PresentedScreensSync
@@ -94,7 +95,7 @@ struct PresentedConfirmPanel: View {
             }
 
             if inCall {
-                Label(spokenHint, systemImage: "waveform")
+                Label { Text(verbatim: spokenHint) } icon: { LAASymbol("waveform") }
                     .font(.footnote)
                     .foregroundStyle(Color.conduitAura)
             }

@@ -413,7 +413,7 @@ struct LAAInCallBar: View {
             LAAGlassClusterScope(spacing: LAASpace.s8) {
                 Button(action: calls.showCall) {
                     HStack(spacing: LAASpacing.x2) {
-                        Image(systemName: "phone.fill")
+                        LAASymbol("phone.fill")
                             .font(.system(size: LAAIconSize.inline * LAAType.platformScale, weight: .regular))
                             .foregroundStyle(LAAColor.link)
                         if case .failed = snapshot.phase {

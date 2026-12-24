@@ -8,6 +8,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 enum CapabilitiesTab: String, CaseIterable, Identifiable {
     case skills
@@ -66,7 +67,7 @@ struct CapabilityRowLabel: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 11) {
-            Image(systemName: symbol)
+            LAASymbol(symbol)
                 .font(.caption.weight(.semibold))
                 .conduitFixedGlyph()
                 .foregroundStyle(active ? Color.conduitAccent : Color.secondary)
@@ -264,7 +265,7 @@ struct CapabilityEmptyState: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: symbol)
+            LAASymbol(symbol)
                 .font(.title2)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)

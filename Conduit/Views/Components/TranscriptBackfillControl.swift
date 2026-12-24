@@ -1,4 +1,5 @@
 import SwiftUI
+import LAAKit
 
 /// Transcript-top affordance for bounded history: "Load earlier messages",
 /// or a progress row while the older page is on its way. Shared by Chat and
@@ -25,7 +26,7 @@ struct TranscriptBackfillControl: View {
                 .padding(.vertical, 4)
             } else {
                 Button(action: action) {
-                    Label("Load earlier messages", systemImage: "clock.arrow.circlepath")
+                    Label { Text("Load earlier messages") } icon: { LAASymbol("clock.arrow.circlepath") }
                         .font(.footnote.weight(.semibold))
                         .labelStyle(.titleAndIcon)
                 }

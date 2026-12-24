@@ -9,6 +9,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// What the call is doing, as the sheet draws it.
 enum LiveVoiceCallPhase: Equatable {
@@ -551,7 +552,7 @@ struct LiveVoiceBillingBadge: View {
         Label {
             Text(verbatim: billing.badge)
         } icon: {
-            Image(systemName: billing == .api ? "creditcard" : "person.crop.circle")
+            LAASymbol(billing == .api ? "creditcard" : "person.crop.circle")
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(tint)
@@ -634,7 +635,7 @@ private struct LiveVoiceAskFirstButton: View {
         Button {
             jobs.setAsksBeforeSending(!isOn)
         } label: {
-            Image(systemName: isOn ? "hand.raised.fill" : "hand.raised.slash")
+            LAASymbol(isOn ? "hand.raised.fill" : "hand.raised.slash")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(isOn ? Color.conduitAccent : Color.secondary)
                 .frame(width: 44, height: 44)

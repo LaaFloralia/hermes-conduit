@@ -18,6 +18,7 @@ import Contacts
 import ContactsUI
 import MessageUI
 import SwiftUI
+import LAAKit
 
 /// Card pictures share the bounded download and decode used by Markdown.
 struct RichCardImage<Content: View>: View {
@@ -358,12 +359,12 @@ private struct RichAudioRow: View {
                         if case .success(let image) = phase {
                             image.resizable().scaledToFill()
                         } else {
-                            Image(systemName: "waveform")
+                            LAASymbol("waveform")
                                 .foregroundStyle(Color.conduitAccent)
                         }
                     }
                 } else {
-                    Image(systemName: "waveform")
+                    LAASymbol("waveform")
                         .foregroundStyle(Color.conduitAccent)
                 }
             }
@@ -601,7 +602,7 @@ private struct RichPersonAction: View {
             Label {
                 title
             } icon: {
-                Image(systemName: symbol)
+                LAASymbol(symbol)
                     .accessibilityHidden(true)
             }
             .font(.caption.weight(.semibold))
@@ -732,7 +733,7 @@ struct RichStatusCard: View {
                                 Label {
                                     Text(verbatim: eta)
                                 } icon: {
-                                    Image(systemName: "clock")
+                                    LAASymbol("clock")
                                         .accessibilityHidden(true)
                                 }
                                 .font(.subheadline.weight(.semibold))

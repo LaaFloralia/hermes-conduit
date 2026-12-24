@@ -13,7 +13,7 @@ struct LAASearchSettingsRow: View {
                         .laaTextStyle(.body)
                         .foregroundStyle(LAAColor.text)
                 } icon: {
-                    Image(systemName: "sparkle.magnifyingglass")
+                    LAASymbol("sparkle.magnifyingglass")
                         .foregroundStyle(LAAColor.link)
                 }
             }

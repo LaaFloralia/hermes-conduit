@@ -10,6 +10,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct CapabilityConnectorsTab: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
@@ -437,10 +438,11 @@ struct ConnectorDetailPage: View {
             message = nil
             Task { await store.probe(server.name) }
         } label: {
-            Label(
-                state == .checking ? AppLocalization.string("Testing…") : AppLocalization.string("Test Connection"),
-                systemImage: "arrow.clockwise"
-            )
+            Label {
+                Text(verbatim: state == .checking ? AppLocalization.string("Testing…") : AppLocalization.string("Test Connection"))
+            } icon: {
+                LAASymbol("arrow.clockwise")
+            }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
             .frame(minHeight: 44)

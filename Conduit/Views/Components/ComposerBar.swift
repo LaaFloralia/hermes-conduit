@@ -1404,10 +1404,11 @@ struct ComposerBar: View, Equatable {
             }
             .buttonStyle(.plain)
             .accessibilityShowsLargeContentViewer {
-                Label(
-                    AppLocalization.string("Context \(contextPercentLabel)"),
-                    systemImage: "chart.pie"
-                )
+                Label {
+                    Text(verbatim: AppLocalization.string("Context \(contextPercentLabel)"))
+                } icon: {
+                    LAASymbol("chart.pie")
+                }
             }
             .accessibilityLabel("Context usage, \(Int(appState.runtime.contextPercent.rounded())) percent")
 
@@ -1443,10 +1444,11 @@ struct ComposerBar: View, Equatable {
                 }
                 .buttonStyle(.plain)
                 .accessibilityShowsLargeContentViewer {
-                    Label(
-                        AppLocalization.string("Delegate agents, \(Int(appState.activeAgents)) active"),
-                        systemImage: "person.2"
-                    )
+                    Label {
+                        Text(verbatim: AppLocalization.string("Delegate agents, \(Int(appState.activeAgents)) active"))
+                    } icon: {
+                        LAASymbol("person.2")
+                    }
                 }
                 .accessibilityLabel(AppLocalization.string("Delegate agents, \(Int(appState.activeAgents)) active"))
             }
@@ -1542,7 +1544,7 @@ struct ComposerBar: View, Equatable {
                     Haptics.light()
                     repairContext = appState.beginConnectionRepair()
                 } label: {
-                    Label("Repair Connection", systemImage: "wrench.and.screwdriver")
+                    Label { Text("Repair Connection") } icon: { LAASymbol("wrench.and.screwdriver") }
                     #if !LAA_BUILD
                         .font(.footnote.weight(.semibold))
                         .frame(maxWidth: .infinity)
@@ -1580,7 +1582,7 @@ struct ComposerBar: View, Equatable {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                 case .offered, .ready:
-                    Image(systemName: takeover.owner == .otherBot ? "person.2" : "desktopcomputer")
+                    LAASymbol(takeover.owner == .otherBot ? "person.2" : "desktopcomputer")
                         .foregroundStyle(.secondary)
                 }
                 Text(Self.chatTakeoverMessage(takeover))
@@ -1954,7 +1956,7 @@ struct ComposerBar: View, Equatable {
                 Label {
                     Text(actionTitle ?? label)
                 } icon: {
-                    Image(systemName: actionSymbol(for: currentAction))
+                    LAASymbol(actionSymbol(for: currentAction))
                 }
             }
             .accessibilityLabel(label)
@@ -2429,7 +2431,7 @@ struct ComposerBar: View, Equatable {
     /// Why a waiting message came back, until the next edit or send.
     private func composerNoticeLine(_ notice: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: appState.composerNoticeSystemImage)
+            LAASymbol(appState.composerNoticeSystemImage)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             Text(notice)
@@ -2506,7 +2508,7 @@ struct ComposerBar: View, Equatable {
         return Button {
             openVoiceFromComposer()
         } label: {
-            Image(systemName: voiceAvailable ? "waveform" : "waveform.slash")
+            LAASymbol(voiceAvailable ? "waveform" : "waveform.slash")
                 .composerControlGlyph()
                 .foregroundStyle(canOpenVoice ? Color.accentColor : Color.secondary)
                 .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
@@ -2521,7 +2523,7 @@ struct ComposerBar: View, Equatable {
         )
         .frame(width: ComposerShared.controlSize, height: ComposerShared.controlSize)
         .accessibilityShowsLargeContentViewer {
-            Label("Start voice conversation", systemImage: "waveform")
+            Label { Text("Start voice conversation") } icon: { LAASymbol("waveform") }
         }
         .accessibilityLabel(Text("Start voice conversation"))
         #if LAA_BUILD
@@ -2576,7 +2578,7 @@ struct ComposerBar: View, Equatable {
             Label {
                 dictateTitle(isCapturing: isCapturing)
             } icon: {
-                Image(systemName: isCapturing ? "mic.fill" : "mic")
+                LAASymbol(isCapturing ? "mic.fill" : "mic")
             }
         }
         .accessibilityLabel(dictateTitle(isCapturing: isCapturing))

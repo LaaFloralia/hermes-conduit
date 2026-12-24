@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// Pairing and reachability are separate: saved credentials alone do not
@@ -49,7 +50,7 @@ struct LAAMacSettingsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
             HStack(spacing: LAASpacing.x3) {
-                Image(systemName: "desktopcomputer")
+                LAASymbol("desktopcomputer")
                     .foregroundStyle(LAAColor.link)
                 Text(verbatim: LAACopy.mac)
                     .laaTextStyle(.body)

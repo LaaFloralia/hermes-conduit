@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// Ship the original notices with the app and make them readable in Settings.
@@ -21,7 +22,7 @@ struct LAAOpenSourceLicenses: View {
                 .padding(.top, LAASpacing.x3)
                 .accessibilityIdentifier("laa.licenses.text")
         } label: {
-            Label(LAACopy.openSourceLicenses, systemImage: "doc.text")
+            Label { Text(verbatim: LAACopy.openSourceLicenses) } icon: { LAASymbol("doc.text") }
                 .laaTextStyle(.body)
                 .foregroundStyle(LAAColor.text)
         }

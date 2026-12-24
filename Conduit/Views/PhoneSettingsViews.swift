@@ -10,6 +10,7 @@
 
 import SwiftUI
 import UIKit
+import LAAKit
 
 struct PhoneSettingsPage: View {
     @EnvironmentObject private var appState: AppState
@@ -127,7 +128,7 @@ struct PhoneSettingsPage: View {
                 .font(.subheadline)
         }
         if engine.isSyncing {
-            Label("Syncing…", systemImage: "arrow.triangle.2.circlepath")
+            Label { Text("Syncing…") } icon: { LAASymbol("arrow.triangle.2.circlepath") }
                 .font(.caption)
                 .foregroundStyle(.secondary)
         } else if let pause = engine.state.pause {
@@ -175,7 +176,7 @@ struct PhoneSettingsPage: View {
                 }
             }
             Toggle(isOn: binding(\.reminders)) {
-                Label("Reminders", systemImage: "checklist")
+                Label { Text("Reminders") } icon: { LAASymbol("checklist") }
             }
             .accessibilityIdentifier("settings.phone.reminders")
             if choices.reminders {
@@ -271,7 +272,7 @@ struct PhoneSettingsPage: View {
     private var phoneSection: some View {
         ConduitSettingsSection(title: AppLocalization.string("Focus and phone status"), symbol: "iphone", tint: .conduitAccent) {
             Toggle(isOn: binding(\.focus)) {
-                Label("Focus", systemImage: "moon")
+                Label { Text("Focus") } icon: { LAASymbol("moon") }
             }
             .accessibilityIdentifier("settings.phone.focus")
             Text("Add Conduit to a Focus in Settings > Focus > Focus Filters, give it a name for Hermes such as Work, and choose whether Hermes holds its calls while it's on.")
@@ -292,7 +293,7 @@ struct PhoneSettingsPage: View {
     private var alarmsSection: some View {
         ConduitSettingsSection(title: AppLocalization.string("Alarms and timers"), symbol: "alarm", tint: .conduitAccent) {
             Toggle(isOn: binding(\.alarms)) {
-                Label("Let Hermes set alarms and timers", systemImage: "alarm")
+                Label { Text("Let Hermes set alarms and timers") } icon: { LAASymbol("alarm") }
             }
             .accessibilityIdentifier("settings.phone.alarms")
             Text("They ring like the Clock app's, even in Silent mode or a Focus. Hermes asks each time unless new items go in without asking, and always asks before cancelling one. Hermes sees only the alarms it set.")
@@ -304,7 +305,7 @@ struct PhoneSettingsPage: View {
     private var peopleSection: some View {
         ConduitSettingsSection(title: AppLocalization.string("People"), symbol: "person.2", tint: .conduitAccent) {
             Toggle(isOn: binding(\.contacts)) {
-                Label("Share the people you pick", systemImage: "person.2")
+                Label { Text("Share the people you pick") } icon: { LAASymbol("person.2") }
             }
             .accessibilityIdentifier("settings.phone.contacts")
             Text("Pick the people Hermes should know, and say who they are to you, such as wife or boss, so \"text my wife\" or \"Mum's birthday\" just works. Hermes gets their name, phone numbers, email addresses and birthday. Conduit doesn't read your contacts: only the people you pick here.")
@@ -453,7 +454,7 @@ struct PhoneSettingsPage: View {
                         loadCalendars()
                     }
                 } label: {
-                    Label("Sync now", systemImage: "arrow.triangle.2.circlepath")
+                    Label { Text("Sync now") } icon: { LAASymbol("arrow.triangle.2.circlepath") }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6).frame(minHeight: 48)
                 }
@@ -656,11 +657,11 @@ struct PhoneSharingConsentSheet: View {
                         .accessibilityHidden(true)
                     Text("Share your calendar and phone with Hermes?")
                         .font(.title2.weight(.semibold))
-                    Label(AppLocalization.string("Conduit sends what you chose to the \(profile) profile on \(host), sealed end to end. It never goes through Conduit's notification relay, and Conduit's developer can't see it."), systemImage: "lock.shield")
-                    Label("Your agent reads it when you ask, or when a task you set up needs it. Whatever it reads goes to the AI model provider your Hermes uses, under that provider's terms. If your Hermes is hosted by someone else, such as Hermes Cloud, they can read it too.", systemImage: "sparkles")
-                    Label("Events can include other people's names. Notes, attendees and email addresses stay on this iPhone unless you turn them on.", systemImage: "person.2")
-                    Label("Hermes can only ask for calendar changes. You approve each one unless you choose to let new items in without asking, and changes or deletions always ask.", systemImage: "hand.raised")
-                    Label("Alarms and timers Hermes sets ring even in Silent mode or a Focus. People are shared only if you pick them.", systemImage: "alarm")
+                    Label { Text(verbatim: AppLocalization.string("Conduit sends what you chose to the \(profile) profile on \(host), sealed end to end. It never goes through Conduit's notification relay, and Conduit's developer can't see it.")) } icon: { LAASymbol("lock.shield") }
+                    Label { Text("Your agent reads it when you ask, or when a task you set up needs it. Whatever it reads goes to the AI model provider your Hermes uses, under that provider's terms. If your Hermes is hosted by someone else, such as Hermes Cloud, they can read it too.") } icon: { LAASymbol("sparkles") }
+                    Label { Text("Events can include other people's names. Notes, attendees and email addresses stay on this iPhone unless you turn them on.") } icon: { LAASymbol("person.2") }
+                    Label { Text("Hermes can only ask for calendar changes. You approve each one unless you choose to let new items in without asking, and changes or deletions always ask.") } icon: { LAASymbol("hand.raised") }
+                    Label { Text("Alarms and timers Hermes sets ring even in Silent mode or a Focus. People are shared only if you pick them.") } icon: { LAASymbol("alarm") }
                     Label("You can turn sharing off at any time in Settings > Calendar & phone and delete what was sent from the host.", systemImage: "calendar.badge.minus")
                 }
                 .font(.subheadline)
@@ -798,7 +799,7 @@ struct PhoneChangeCard: View {
     var body: some View {
         let change = prompt.change
         VStack(alignment: .leading, spacing: 10) {
-            Label(PhoneChangeWording.headline(change), systemImage: PhoneChangeWording.symbol(change.kind))
+            Label { Text(verbatim: PhoneChangeWording.headline(change)) } icon: { LAASymbol(PhoneChangeWording.symbol(change.kind)) }
                 .font(.subheadline.weight(.semibold))
             let detail = prompt.alarmTitle ?? PhoneChangeWording.detail(change)
             if !detail.isEmpty {
@@ -867,7 +868,7 @@ struct PhoneAutoAddedBanner: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: added.isAlarm ? "alarm" : added.isEvent ? "calendar.badge.checkmark" : "checklist.checked")
+            LAASymbol(added.isAlarm ? "alarm" : added.isEvent ? "calendar.badge.checkmark" : "checklist.checked")
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(added.isAlarm ? AppLocalization.string("Hermes set \(added.title)")

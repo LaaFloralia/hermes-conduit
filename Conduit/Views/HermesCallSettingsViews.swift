@@ -12,6 +12,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// What Settings needs to show the profile's call settings.
 struct HermesCallSettingsModel {
@@ -116,12 +117,12 @@ struct HermesCallsHowToSection: View {
             VStack(alignment: .leading, spacing: 8) {
                 Label("Ask in any chat or voice call: “Call me when the tests finish.” Your iPhone rings once the job is done, and answering opens voice in that chat.", systemImage: "phone.arrow.down.left")
                 if settings?.decides != nil {
-                    Label("To be called when something happens, ask Hermes to watch for it: “Check my homelab every 5 minutes and call me if it's down for more than 10 minutes.” Hermes sets up a scheduled check that calls you.", systemImage: "binoculars")
+                    Label { Text("To be called when something happens, ask Hermes to watch for it: “Check my homelab every 5 minutes and call me if it's down for more than 10 minutes.” Hermes sets up a scheduled check that calls you.") } icon: { LAASymbol("binoculars") }
                 }
                 if settings?.rules != nil {
-                    Label("To let Hermes call on its own, turn on Hermes decides when to call and write what's worth a call. Hermes checks your note before each call it decides to make.", systemImage: "sparkles")
+                    Label { Text("To let Hermes call on its own, turn on Hermes decides when to call and write what's worth a call. Hermes checks your note before each call it decides to make.") } icon: { LAASymbol("sparkles") }
                 } else if settings?.decides != nil {
-                    Label("To let Hermes call on its own when news can't wait, turn on Hermes decides when to call.", systemImage: "sparkles")
+                    Label { Text("To let Hermes call on its own when news can't wait, turn on Hermes decides when to call.") } icon: { LAASymbol("sparkles") }
                 }
                 if hearsMissedCalls {
                     Label("If you decline or miss a call, Hermes knows the next time you write in that chat.", systemImage: "phone.down")
@@ -334,7 +335,7 @@ struct HermesCallSettingsSection: View {
                         Label {
                             Text(verbatim: place.name)
                         } icon: {
-                            Image(systemName: place.kind.symbol)
+                            LAASymbol(place.kind.symbol)
                         }
                     }
                 }
@@ -368,7 +369,7 @@ struct HermesCallSettingsSection: View {
     private func testCallRow(_ start: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button(action: start) {
-                Label(AppLocalization.string("Try a test call"), systemImage: "phone.fill")
+                Label { Text(verbatim: AppLocalization.string("Try a test call")) } icon: { LAASymbol("phone.fill") }
             }
             .buttonStyle(.settings)
             .accessibilityIdentifier("settings.hermesCallsTest")
@@ -381,7 +382,7 @@ struct HermesCallSettingsSection: View {
     private func watchRow(_ start: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button(action: start) {
-                Label(AppLocalization.string("Have Hermes watch for this"), systemImage: "binoculars.fill")
+                Label { Text(verbatim: AppLocalization.string("Have Hermes watch for this")) } icon: { LAASymbol("binoculars.fill") }
             }
             .buttonStyle(.settings)
             .accessibilityIdentifier("settings.hermesCallsWatch")

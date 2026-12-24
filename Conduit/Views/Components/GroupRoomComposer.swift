@@ -641,7 +641,7 @@ struct GroupRoomComposer: View {
             Label {
                 dictateTitle(isCapturing: isCapturing)
             } icon: {
-                Image(systemName: isCapturing ? "mic.fill" : "mic")
+                LAASymbol(isCapturing ? "mic.fill" : "mic")
             }
         }
         .accessibilityLabel(dictateTitle(isCapturing: isCapturing))

@@ -756,7 +756,7 @@ struct LAABrainView: View {
             if local.isReady && hasRecoveryItems { recoveryAction }
         } label: {
             HStack(spacing: LAASpace.s4) {
-                Image(systemName: "folder")
+                LAASymbol("folder")
                     .foregroundStyle(LAAColor.link)
                     .accessibilityHidden(true)
                 Text(verbatim: local.location?.rawValue ?? "Source")
@@ -802,13 +802,13 @@ struct LAABrainView: View {
             Button {
                 localCreate = LAABrainLocalCreateTarget(parent: parent, kind: .note, ensureParent: ensureParent)
             } label: {
-                Label { Text(verbatim: "新規ノート") } icon: { Image(systemName: "square.and.pencil") }
+                Label { Text(verbatim: "新規ノート") } icon: { LAASymbol("square.and.pencil") }
             }
             .accessibilityIdentifier("laa.brain.localCreate.note")
             Button {
                 localCreate = LAABrainLocalCreateTarget(parent: parent, kind: .folder, ensureParent: ensureParent)
             } label: {
-                Label { Text(verbatim: "新規フォルダ") } icon: { Image(systemName: "folder.badge.plus") }
+                Label { Text(verbatim: "新規フォルダ") } icon: { LAASymbol("folder.badge.plus") }
             }
             .accessibilityIdentifier("laa.brain.localCreate.folder")
         }
@@ -898,7 +898,7 @@ struct LAABrainView: View {
             setFolderSort(folderSort.toggled)
         } label: {
             HStack(spacing: LAASpace.s4) {
-                Image(systemName: "arrow.up.arrow.down")
+                LAASymbol("arrow.up.arrow.down")
                     .font(.system(size: LAAType.canvas.label, weight: .regular))
                     .accessibilityHidden(true)
                 Text(verbatim: folderSort.shortLabel)
@@ -944,13 +944,13 @@ struct LAABrainView: View {
     private var todayDailyRow: some View {
         Button { dailyRequest.enqueue() } label: {
             HStack(spacing: LAASpacing.x3) {
-                Image(systemName: "calendar").foregroundStyle(LAAColor.link)
+                LAASymbol("calendar").foregroundStyle(LAAColor.link)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: "Daily Note").laaTextStyle(.body).foregroundStyle(LAAColor.text)
                     Text(verbatim: LAADateText.string(.now, .day)).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                 }
                 Spacer()
-                Image(systemName: "square.and.pencil").foregroundStyle(LAAColor.secondaryText)
+                LAASymbol("square.and.pencil").foregroundStyle(LAAColor.secondaryText)
             }
             .padding(.vertical, LAASpacing.x2)
             .frame(minHeight: LAACanvas.iphone.rowMinHeight)
@@ -983,7 +983,7 @@ struct LAABrainView: View {
 
     private func rootFolderContent(_ title: String, systemImage: String = "folder") -> some View {
         HStack(spacing: LAASpacing.x3) {
-            Image(systemName: systemImage).foregroundStyle(LAAColor.link)
+            LAASymbol(systemImage).foregroundStyle(LAAColor.link)
             Text(verbatim: title).laaTextStyle(.body).foregroundStyle(LAAColor.text)
             Spacer(minLength: 0)
             Image(systemName: "chevron.forward")
@@ -1057,7 +1057,7 @@ struct LAABrainView: View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             HStack {
                 Label { Text(verbatim: local.isSelected ? LAACopy.Brain.localFolder : LAACopy.Brain.macConnection) }
-                    icon: { Image(systemName: local.isSelected ? "folder" : "desktopcomputer") }
+                    icon: { LAASymbol(local.isSelected ? "folder" : "desktopcomputer") }
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                 Spacer()
                 Button { chooseFolder = true } label: {
@@ -1293,7 +1293,7 @@ struct LAABrainView: View {
         let target = LAABrainItemTarget.folder(path: child, name: name)
         Button { open(.folder(child)) } label: {
             HStack(spacing: LAASpacing.x3) {
-                Image(systemName: "folder").foregroundStyle(LAAColor.link)
+                LAASymbol("folder").foregroundStyle(LAAColor.link)
                 Text(verbatim: name).laaTextStyle(.body).foregroundStyle(LAAColor.text)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.forward")
@@ -1357,7 +1357,7 @@ struct LAABrainView: View {
             .disabled(deleting)
             .accessibilityIdentifier(target.isFolder ? "laa.brain.folder.delete" : "laa.brain.note.delete")
             Button { renameTarget = target } label: {
-                Label { Text(verbatim: "名前を変更") } icon: { Image(systemName: "pencil") }
+                Label { Text(verbatim: "名前を変更") } icon: { LAASymbol("pencil") }
             }
             .tint(LAAColor.link)
             .disabled(deleting)
@@ -1370,7 +1370,7 @@ struct LAABrainView: View {
         itemPinButton(target)
         if local.isReady {
             Button { renameTarget = target } label: {
-                Label { Text(verbatim: "名前を変更") } icon: { Image(systemName: "pencil") }
+                Label { Text(verbatim: "名前を変更") } icon: { LAASymbol("pencil") }
             }
             .disabled(deleting)
             Divider()
@@ -1386,14 +1386,14 @@ struct LAABrainView: View {
         let pinned = pins.contains(key)
         return Button { togglePin(key) } label: {
             Label { Text(verbatim: pinned ? LAACopy.Brain.unpin : LAACopy.Brain.pin) }
-                icon: { Image(systemName: pinned ? "pin.slash" : "pin") }
+                icon: { LAASymbol(pinned ? "pin.slash" : "pin") }
         }
         .accessibilityIdentifier(target.isFolder ? "laa.brain.folder.pin" : "laa.brain.note.pin")
     }
 
     private func noteRowContent(_ file: LAABrainFile) -> some View {
         HStack(alignment: .top, spacing: LAASpacing.x4) {
-            Image(systemName: "doc.text").foregroundStyle(LAAColor.link)
+            LAASymbol("doc.text").foregroundStyle(LAAColor.link)
             VStack(alignment: .leading, spacing: LAASpacing.x1) {
                 Text(verbatim: LAADateText.noteTitle(file.title)).laaTextStyle(.body).foregroundStyle(LAAColor.text)
                 if !local.isReady { Text(verbatim: file.path).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText) }
@@ -1506,7 +1506,7 @@ struct LAABrainView: View {
         } else {
             NavigationLink(value: LAABrainRoute.folder(child)) {
                 HStack(spacing: LAASpacing.x3) {
-                    Image(systemName: "folder").foregroundStyle(LAAColor.link)
+                    LAASymbol("folder").foregroundStyle(LAAColor.link)
                     Text(verbatim: name).laaTextStyle(.body).foregroundStyle(LAAColor.text)
                     Spacer(minLength: 0)
                 }

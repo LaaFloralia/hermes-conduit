@@ -109,7 +109,7 @@ struct LAAStudioWorkBody: View {
                         ForEach(versions) { item in
                             NavigationLink { LAAStudioItemView(items: versions, startIndex: versions.firstIndex { $0.id == item.id } ?? 0,
                                 project: current, snapshot: activeSnapshot, reviews: detail?.reviews ?? [], driveURL: driveURL, allowsReview: detail != nil) } label: {
-                                Label(item.name, systemImage: item.symbol).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                                Label { Text(verbatim: item.name) } icon: { LAASymbol(item.symbol) }.frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                             }
                         }
                         if let url = LAAStudioMedia.driveURL(driveURL) {
@@ -119,7 +119,7 @@ struct LAAStudioWorkBody: View {
                                     UIApplication.shared.open(url)
                                 }
                             } label: {
-                                Label(String("Open in Drive"), systemImage: "folder")
+                                Label { Text(verbatim: String("Open in Drive")) } icon: { LAASymbol("folder") }
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             }
                             .buttonStyle(LAATactilePressButtonStyle())

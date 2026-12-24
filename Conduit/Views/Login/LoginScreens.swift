@@ -8,6 +8,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 // MARK: - The address step
 
@@ -126,7 +127,7 @@ struct LoginAddressStep: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
             HStack(spacing: 10) {
-                Image(systemName: "link")
+                LAASymbol("link")
                     .font(.body.weight(.medium))
                     .conduitFixedGlyph()
                     .foregroundStyle(.secondary)
@@ -386,7 +387,7 @@ struct LoginCredentialsPage: View {
                         focusedField = nil
                         Task { await flow.signInWithBrowserInstead() }
                     } label: {
-                        Label(AppLocalization.string("Sign in with browser instead"), systemImage: "safari")
+                        Label { Text(verbatim: AppLocalization.string("Sign in with browser instead")) } icon: { LAASymbol("safari") }
                             .font(.callout.weight(.semibold))
                             .foregroundStyle(Color.conduitAccent)
                             .frame(minHeight: 44)
@@ -406,7 +407,7 @@ struct LoginCredentialsPage: View {
 
     private func targetCard(_ target: LoginTarget) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "server.rack")
+            LAASymbol("server.rack")
                 .font(.body.weight(.medium))
                 .conduitFixedGlyph()
                 .foregroundStyle(Color.conduitAccent)
@@ -475,7 +476,7 @@ struct LoginCredentialsPage: View {
                     revealsPassword.toggle()
                     focusedField = .password
                 } label: {
-                    Image(systemName: revealsPassword ? "eye.slash" : "eye")
+                    LAASymbol(revealsPassword ? "eye.slash" : "eye")
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .frame(width: 44, height: 44)
@@ -855,7 +856,7 @@ struct LoginRowLabel: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: icon)
+            LAASymbol(icon)
                 .font(.body.weight(.medium))
                 .conduitFixedGlyph()
                 .foregroundStyle(Color.conduitAccent)

@@ -11,6 +11,7 @@
 
 import SwiftUI
 import UIKit
+import LAAKit
 
 struct V2TopBar<Trailing: View, LowerLeading: View>: View {
     @EnvironmentObject private var appState: AppState
@@ -529,7 +530,7 @@ struct V2CapsuleIcon: View {
     var tint: Color? = nil
 
     var body: some View {
-        Image(systemName: systemImage)
+        LAASymbol(systemImage)
             .font(.system(size: 16, weight: .semibold))
             .conduitFixedGlyph()
             .foregroundStyle(tint ?? Color.primary)

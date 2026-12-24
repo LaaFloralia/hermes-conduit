@@ -478,7 +478,7 @@ struct LAAWorkProjectPage: View {
             if archivedCount != 0 {
                 Button(action: actions.toggleArchived) {
                     Label { Text(verbatim: showArchived ? LAACopy.WorkProject.hideArchived : archivedTitle) }
-                        icon: { Image(systemName: showArchived ? "arrow.uturn.left" : "archivebox") }
+                        icon: { LAASymbol(showArchived ? "arrow.uturn.left" : "archivebox") }
                         .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
                         .frame(minHeight: LAASpacing.minimumTouchTarget)
                 }
@@ -573,7 +573,7 @@ struct LAAWorkProjectPage: View {
                     ForEach(files) { file in
                         Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
                         HStack(spacing: LAASpace.s12) {
-                            Image(systemName: Self.icon(file)).foregroundStyle(LAAColor.link).frame(width: LAASpace.s24)
+                            LAASymbol(Self.icon(file)).foregroundStyle(LAAColor.link).frame(width: LAASpace.s24)
                             Text(verbatim: file.name).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: LAASpace.s8)
                             Text(verbatim: file.size.map(Self.size) ?? "").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)

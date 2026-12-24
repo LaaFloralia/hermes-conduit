@@ -27,7 +27,7 @@ struct LAARefreshGlyph: View {
     @State private var angle: Double = 0
 
     var body: some View {
-        Image(systemName: "arrow.clockwise")
+        LAASymbol("arrow.clockwise")
             .font(.system(size: size, weight: .regular))
             .rotationEffect(.degrees(angle))
             .onChange(of: spinning, initial: true) { _, now in

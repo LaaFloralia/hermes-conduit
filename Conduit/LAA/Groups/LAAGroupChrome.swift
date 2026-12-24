@@ -814,7 +814,7 @@ enum LAAGroupMenuAvatar {
         let renderer = ImageRenderer(content: LAAGroupAvatar(profile: profile, name: staff.name, size: LAASpace.s24))
         renderer.scale = 3
         guard let image = renderer.uiImage?.withRenderingMode(.alwaysOriginal) else {
-            return Image(systemName: "person.crop.circle")
+            return LAASymbol("person.crop.circle")
         }
         let made = Image(uiImage: image).renderingMode(.original)
         images[profile] = made

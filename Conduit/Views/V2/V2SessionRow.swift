@@ -12,6 +12,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// A row's status, in V2's colors. Every status is a symbol and a word,
 /// never color alone.
@@ -115,7 +116,7 @@ struct V2SessionIcon: View {
     var isUnread = false
 
     var body: some View {
-        Image(systemName: symbol)
+        LAASymbol(symbol)
             .font(.callout.weight(.semibold))
             .conduitFixedGlyph()
             .foregroundStyle(tint)
@@ -212,7 +213,7 @@ struct V2SessionRow: View {
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     Spacer(minLength: 4)
                     if isStarred {
-                        Image(systemName: "star.fill")
+                        LAASymbol("star.fill")
                             .font(.caption2)
                             .foregroundStyle(Color.conduitAccent)
                             .accessibilityHidden(true)
@@ -340,7 +341,7 @@ struct V2ContentMatchRow: View {
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     Spacer(minLength: 4)
                     if isStarred {
-                        Image(systemName: "star.fill")
+                        LAASymbol("star.fill")
                             .font(.caption2)
                             .foregroundStyle(Color.conduitAccent)
                             .accessibilityHidden(true)

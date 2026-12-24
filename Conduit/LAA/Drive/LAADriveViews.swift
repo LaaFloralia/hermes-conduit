@@ -158,7 +158,7 @@ struct LAADriveDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.x6) {
                 Label { Text(verbatim: item.name).font(LAAType.screenTitle) } icon: {
-                    Image(systemName: item.symbol).foregroundStyle(LAAColor.link)
+                    LAASymbol(item.symbol).foregroundStyle(LAAColor.link)
                 }.foregroundStyle(LAAColor.text)
                 if loading { ProgressView() }
                 if let error {
@@ -332,7 +332,7 @@ struct LAADrivePreviewView: View {
                                 ForEach(siblings) { file in
                                     Button { currentMediaID = file.id } label: {
                                         HStack(spacing: LAASpacing.x2) {
-                                            Image(systemName: file.symbol)
+                                            LAASymbol(file.symbol)
                                                 .font(.system(size: LAAIconSize.row * LAAType.platformScale))
                                                 .foregroundStyle(LAAColor.link)
                                             Text(verbatim: file.name)

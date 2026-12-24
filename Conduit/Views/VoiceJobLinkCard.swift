@@ -9,6 +9,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct VoiceJobLinkCard: View {
     let note: VoiceJobLinkNote
@@ -46,7 +47,7 @@ struct VoiceJobLinkCard: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .center, spacing: 12) {
-                Image(systemName: symbol)
+                LAASymbol(symbol)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.conduitAccent)
                     .frame(width: 32, height: 32)

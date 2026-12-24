@@ -1,4 +1,5 @@
 import SwiftUI
+import LAAKit
 
 /// Generate Picture: Hermes' own image generation (`image.generate`) makes
 /// a bot's or a group chat's picture, from the user's description or, left
@@ -51,7 +52,7 @@ struct GeneratePictureSheet: View {
                             if isGenerating {
                                 ProgressView()
                             } else {
-                                Image(systemName: "sparkles")
+                                LAASymbol("sparkles")
                                     .accessibilityHidden(true)
                             }
                             Text(isGenerating

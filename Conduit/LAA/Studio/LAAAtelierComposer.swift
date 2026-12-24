@@ -764,7 +764,7 @@ private struct LAAAtelierMediaPickerSheet: View {
                                 onDismiss()
                             } label: {
                                 HStack(spacing: LAASpacing.x3) {
-                                    Image(systemName: item.symbol)
+                                    LAASymbol(item.symbol)
                                         .font(.system(size: 16, weight: .semibold))
                                         .foregroundStyle(item.isCurrent ? LAAColor.link : LAAColor.secondaryText)
                                         .frame(width: 24)

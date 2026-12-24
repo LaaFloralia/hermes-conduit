@@ -860,7 +860,7 @@ struct LAATodayRoutineView: View {
                         Button {
                             renamingTag = active
                         } label: {
-                            Label(LAACopy.Today.renameTag, systemImage: "pencil")
+                            Label { Text(verbatim: LAACopy.Today.renameTag) } icon: { LAASymbol("pencil") }
                         }
                         if active.id != LAAOwnerRoutineTag.weekdayID {
                             Button(role: .destructive) {

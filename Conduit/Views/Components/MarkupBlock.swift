@@ -19,6 +19,7 @@ import CryptoKit
 import SwiftUI
 import UIKit
 import WebKit
+import LAAKit
 
 enum MarkupKind: Hashable {
     case mermaid
@@ -145,7 +146,7 @@ struct MarkupBlock: View {
             Button {
                 UIPasteboard.general.string = source
                 Haptics.light()
-            } label: { Label("Copy source", systemImage: "doc.on.doc").font(.caption2.weight(.semibold)) }
+            } label: { Label { Text("Copy source") } icon: { LAASymbol("doc.on.doc") }.font(.caption2.weight(.semibold)) }
                 .tint(.conduitAccent)
             // A failed page has nothing to zoom; Try again is the way on.
             if draws, !hasFailed {
@@ -225,7 +226,7 @@ struct MarkupBlock: View {
             Button {
                 attempt += 1
             } label: {
-                Label("Try again", systemImage: "arrow.clockwise").font(.caption.weight(.semibold))
+                Label { Text("Try again") } icon: { LAASymbol("arrow.clockwise") }.font(.caption.weight(.semibold))
             }
             .tint(.conduitAccent)
         }

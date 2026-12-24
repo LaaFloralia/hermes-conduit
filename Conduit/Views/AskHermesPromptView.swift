@@ -9,6 +9,7 @@
 
 import SwiftUI
 import UIKit
+import LAAKit
 
 struct AskHermesPromptView: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
@@ -26,7 +27,7 @@ struct AskHermesPromptView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: "sparkles")
+            Label { Text(verbatim: title) } icon: { LAASymbol("sparkles") }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.conduitAccent)
 
@@ -51,7 +52,7 @@ struct AskHermesPromptView: View {
                     lastCopiedPrompt = prompt
                     copyCount += 1
                 } label: {
-                    Label("Copy Prompt", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label { Text("Copy Prompt") } icon: { LAASymbol(copied ? "checkmark" : "doc.on.doc") }
                 }
                 .buttonStyle(.settings)
                 .accessibilityIdentifier("setup.copy-prompt")

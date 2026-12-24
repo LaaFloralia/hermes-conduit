@@ -102,7 +102,7 @@ struct LAASourceAvatarTile: View {
                 .fill(LAAColor.subtleSurface)
             Circle()
                 .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
-            Image(systemName: symbolName)
+            LAASymbol(symbolName)
                 .font(.system(size: size * 0.45, weight: .medium))
                 .foregroundStyle(LAAColor.secondaryText)
         }

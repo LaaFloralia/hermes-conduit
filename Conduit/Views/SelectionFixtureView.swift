@@ -1,6 +1,7 @@
 #if DEBUG
 import SwiftUI
 import UIKit
+import LAAKit
 
 /// DEBUG-only verification surface for cross-block Markdown selection,
 /// launched with `-conduitSelectionFixture` (manual simulator passes and the
@@ -45,7 +46,7 @@ struct SelectionFixtureView: View {
             Button {
                 _ = MarkdownSelectionCoordinator.copyActiveSelectionToPasteboard()
             } label: {
-                Label("Copy selection", systemImage: "doc.on.doc")
+                Label { Text("Copy selection") } icon: { LAASymbol("doc.on.doc") }
                     .font(.footnote.weight(.semibold))
                     .frame(maxWidth: .infinity)
             }

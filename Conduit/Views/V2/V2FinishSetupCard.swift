@@ -10,6 +10,7 @@
 
 import SwiftUI
 import UIKit
+import LAAKit
 
 struct V2FinishSetupCard: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
@@ -222,7 +223,7 @@ private struct FinishSetupRow<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: icon)
+            LAASymbol(icon)
                 .font(.body.weight(.medium))
                 .conduitFixedGlyph()
                 .foregroundStyle(Color.conduitAccent)

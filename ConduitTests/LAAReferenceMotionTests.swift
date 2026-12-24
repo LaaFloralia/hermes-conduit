@@ -136,16 +136,20 @@ final class LAAReferenceMotionTests: XCTestCase {
         XCTAssertNotNil(UIImage(named: "LAAParcelKraft"))
     }
 
-    func testOpeningIsRememberedAndFallsBackToStaffRise() throws {
+    func testOpeningIsRememberedAndFallsBackToParcel() throws {
         let suite = "laa.launch.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = LAALaunchStyleStore(defaults: defaults)
-        XCTAssertEqual(store.style, .rise)
+        XCTAssertEqual(store.style, .parcel)
+        store.select(.off)
+        XCTAssertEqual(LAALaunchStyleStore(defaults: defaults).style, .off, "Off round-trips")
+        store.select(.rise)
+        XCTAssertEqual(LAALaunchStyleStore(defaults: defaults).style, .rise)
         store.select(.parcel)
         XCTAssertEqual(LAALaunchStyleStore(defaults: defaults).style, .parcel)
         defaults.set("gone", forKey: LAALaunchStyleStore.defaultsKey)
-        XCTAssertEqual(LAALaunchStyleStore(defaults: defaults).style, .rise)
+        XCTAssertEqual(LAALaunchStyleStore(defaults: defaults).style, .parcel, "unknown stored value falls back to the parcel opening")
     }
 
     // MARK: Today and the player
@@ -212,13 +216,11 @@ final class LAAReferenceMotionTests: XCTestCase {
 
     // MARK: Tab icons
 
-    func testSelectedTabGlyphSplitsIntoInkAndItsMovingPart() throws {
-        for kind in LAAMotionTabKind.allCases {
-            let ink = try coverage(LAAMotionTabArtwork(kind: kind, selected: true, progress: 1, size: 24, layer: .ink))
-            let part = try coverage(LAAMotionTabArtwork(kind: kind, selected: true, progress: 1, size: 24, layer: .part))
-            XCTAssertGreaterThan(ink, 0, kind.rawValue)
-            XCTAssertGreaterThan(part, 0, kind.rawValue)
-            XCTAssertLessThan(part, ink, "\(kind.rawValue): one part, not the glyph")
+    func testSelectedTabArtworkDrawsAtLeastThreeHues() throws {
+        for tab in LAATab.destinations {
+            let glyph = try XCTUnwrap(LAAFloraData.glyphs[tab.flora], "\(tab.rawValue) has no Floralia glyph")
+            XCTAssertGreaterThanOrEqual(try hues(LAAFloraArtwork(glyph, size: 24, selected: true, progress: 1)), 3,
+                                        "\(tab.flora) selected artwork must draw at least 3 distinct hues")
         }
     }
 
@@ -227,28 +229,67 @@ final class LAAReferenceMotionTests: XCTestCase {
     func testTabIconLensArrivalWaitAndSettleFitWithinObservationWindow() {
         let hops = [(from: 0, to: 1), (from: 2, to: 0)]
         for tab in LAATab.destinations {
-            guard let kind = LAAMotionTabKind.motionKind(for: tab) else { continue }
+            let glyph = try? XCTUnwrap(LAAFloraData.glyphs[tab.flora], "\(tab.rawValue) has no Floralia glyph")
+            guard let glyph else { XCTFail("\(tab.rawValue) has no Floralia glyph"); continue }
             for hop in hops {
                 let delay = LAAGlassTabBarLayout.lensArrivalDelay(from: hop.from, to: hop.to, reduceMotion: false)
                 XCTAssertGreaterThan(delay, 0, "\(tab) hop \(hop.from)->\(hop.to)")
                 XCTAssertEqual(LAAGlassTabBarLayout.lensArrivalDelay(from: hop.from, to: hop.to, reduceMotion: true), 0,
                                "\(tab) Reduce Motion lights at once")
-                XCTAssertLessThan(delay + kind.settleDuration, 0.85,
+                // The Floralia glyph plays on the selection change itself, not after the lens arrives, so its own
+                // settle is what has to finish inside the 0.9 s UI-test capture window.
+                XCTAssertLessThan(glyph.duration, 0.85,
                                   "\(tab) hop \(hop.from)->\(hop.to) settles inside the 0.9 s capture")
             }
         }
     }
 
-    private func coverage(_ view: some View) throws -> Int {
+    // MARK: Action icons
+
+    func testActionSpecFloraliaGlyphsMatchTheirMeaning() {
+        for kind in [LAAMotionActionKind.call, .search, .new, .refresh, .filter, .settings] {
+            let flora = LAAMotionActionSpec(kind: kind).flora
+            XCTAssertEqual(flora, kind.rawValue)
+            XCTAssertNotNil(flora.flatMap { LAAFloraData.glyphs[$0] }, "\(kind.rawValue) has no Floralia glyph")
+        }
+        XCTAssertEqual(LAAMotionActionSpec(kind: .favorite, selected: true).flora, "favorite")
+        XCTAssertEqual(LAAMotionActionSpec(kind: .favorite, selected: false).flora, "favorite-off")
+        XCTAssertNotNil(LAAFloraData.glyphs["favorite"])
+        XCTAssertNotNil(LAAFloraData.glyphs["favorite-off"])
+        XCTAssertEqual(LAAMotionActionSpec(kind: .lock, open: false).flora, "lock")
+        XCTAssertEqual(LAAMotionActionSpec(kind: .lock, open: true).flora, "lock-open")
+        XCTAssertNotNil(LAAFloraData.glyphs["lock"])
+        XCTAssertNotNil(LAAFloraData.glyphs["lock-open"])
+        for kind in [LAAMotionActionKind.close, .fast, .share, .back, .next, .send] {
+            XCTAssertNil(LAAMotionActionSpec(kind: kind).flora, "\(kind.rawValue) is a sign and stays one colour")
+        }
+    }
+
+    /// How many distinct hue bins (30° each) carry at least 4 opaque pixels.
+    private func hues(_ view: some View) throws -> Int {
         let renderer = ImageRenderer(content: view.foregroundStyle(.black))
-        renderer.scale = 3
+        renderer.scale = 2
         let image = try XCTUnwrap(renderer.cgImage)
-        let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-                                              bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try XCTUnwrap(CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let data = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
-        return (0..<(image.width * image.height)).reduce(0) { $0 + (data[$1 * 4 + 3] > 100 ? 1 : 0) }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var bins = [Int](repeating: 0, count: 12)
+        for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 3] > 200 {
+            let r = Double(pixels[i]) / 255, g = Double(pixels[i + 1]) / 255, b = Double(pixels[i + 2]) / 255
+            let high = max(r, g, b), low = min(r, g, b), chroma = high - low
+            guard chroma > 0.08 else { continue }
+            var hue: Double
+            if high == r { hue = ((g - b) / chroma).truncatingRemainder(dividingBy: 6) }
+            else if high == g { hue = (b - r) / chroma + 2 }
+            else { hue = (r - g) / chroma + 4 }
+            hue /= 6
+            if hue < 0 { hue += 1 }
+            bins[min(11, Int(hue * 12))] += 1
+        }
+        return bins.filter { $0 >= 4 }.count
     }
 }
 #endif

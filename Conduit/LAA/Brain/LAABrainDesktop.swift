@@ -244,7 +244,7 @@ struct LAABrainDesktopNoteRow: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: LAASpacing.x3) {
-                Image(systemName: "doc.text")
+                LAASymbol("doc.text")
                     .foregroundStyle(isSelected ? LAAColor.link : LAAColor.secondaryText)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: LAASpacing.x1) {
@@ -270,7 +270,7 @@ struct LAABrainDesktopNoteRow: View {
                         .lineLimit(1)
                 }
                 if isPinned {
-                    Image(systemName: "pin.fill").font(.caption).foregroundStyle(LAAColor.secondaryText)
+                    LAASymbol("pin.fill").font(.caption).foregroundStyle(LAAColor.secondaryText)
                         .accessibilityHidden(true)
                 }
             }
@@ -321,7 +321,7 @@ struct LAABrainDesktopFolderRow: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: LAASpacing.x3) {
-                Image(systemName: "folder").foregroundStyle(LAAColor.link)
+                LAASymbol("folder").foregroundStyle(LAAColor.link)
                     .accessibilityHidden(true)
                 Text(verbatim: name).laaTextStyle(.body).foregroundStyle(LAAColor.text)
                 Spacer(minLength: 0)

@@ -1,4 +1,5 @@
 import SwiftUI
+import LAAKit
 
 /// V3B: Board administration editor — one native sheet for New Board and
 /// Board Settings.
@@ -126,7 +127,7 @@ struct KanbanBoardEditorView: View {
                 workspaceSection
                 if let effective = effectiveDirectory {
                     Section {
-                        Label(effective, systemImage: "folder")
+                        Label { Text(verbatim: effective) } icon: { LAASymbol("folder") }
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)

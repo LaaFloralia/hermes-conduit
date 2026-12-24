@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// Every Session belongs to a Project (owner, 2026-11-23): a new one is
@@ -84,7 +85,7 @@ struct LAAWorkProjectMoveMenu: View {
                 .accessibilityIdentifier("work.session.project.\(project.id)")
             }
         } label: {
-            Label { Text(verbatim: "Move Project") } icon: { Image(systemName: "folder") }
+            Label { Text(verbatim: "Move Project") } icon: { LAASymbol("folder") }
         }
         .disabled(LAAWorkSessionProjects.choices(projects).count < 2 && session.projectId != nil)
         .accessibilityIdentifier("work.session.project")

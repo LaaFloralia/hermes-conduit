@@ -13,6 +13,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// Where the voice button sits, which decides what a tap starts.
 enum V2VoiceContext: Equatable {
@@ -279,7 +280,7 @@ struct V2VoiceButton: View {
 #endif
         .macTooltip(label)
         .accessibilityShowsLargeContentViewer {
-            Label(label, systemImage: dictates || recordsMessage ? chatAction.symbol : "waveform")
+            Label { Text(verbatim: label) } icon: { LAASymbol(dictates || recordsMessage ? chatAction.symbol : "waveform") }
         }
     }
 
@@ -309,7 +310,7 @@ struct V2VoiceButton: View {
     private var circleFace: some View {
         Group {
             if dictates || recordsMessage {
-                Image(systemName: chatAction.symbol)
+                LAASymbol(chatAction.symbol)
                     .font(.system(size: 22, weight: .semibold))
                     .conduitFixedGlyph()
                     .foregroundStyle(Color.black.opacity(0.82))
@@ -586,7 +587,7 @@ struct V2NewChatButton: View {
                 await appState.createNewSession(cwd: path)
             }
         } label: {
-            Image(systemName: "square.and.pencil")
+            LAASymbol("square.and.pencil")
                 .font(.system(size: 21, weight: .semibold))
                 .conduitFixedGlyph()
                 .foregroundStyle(Color.black.opacity(0.82))
@@ -600,7 +601,7 @@ struct V2NewChatButton: View {
         .accessibilityLabel(label)
         .macTooltip(label)
         .accessibilityShowsLargeContentViewer {
-            Label(label, systemImage: "square.and.pencil")
+            Label { Text(verbatim: label) } icon: { LAASymbol("square.and.pencil") }
         }
     }
 }

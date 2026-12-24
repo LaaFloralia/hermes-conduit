@@ -401,7 +401,7 @@ private struct LAAStockTrayRow: View {
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if item.imageCount > 0 {
-                Label { Text(verbatim: "\(item.imageCount)") } icon: { Image(systemName: "photo") }
+                Label { Text(verbatim: "\(item.imageCount)") } icon: { LAASymbol("photo") }
                     .labelStyle(.titleAndIcon)
                     .laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
                     .accessibilityLabel(Text(verbatim: "画像\(item.imageCount)枚"))

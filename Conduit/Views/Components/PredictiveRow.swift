@@ -9,6 +9,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct PredictiveRow: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
@@ -146,7 +147,7 @@ struct PredictiveRow: View {
                 Haptics.selection()
                 store.unfold()
             } label: {
-                Image(systemName: "sparkles")
+                LAASymbol("sparkles")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color.conduitAura)
                     .frame(width: 44, height: 32)
@@ -191,7 +192,7 @@ struct PredictiveFollowUpTag: View {
             Button {
                 showsWhy.toggle()
             } label: {
-                Label("Hermes followed up", systemImage: "sparkle")
+                Label { Text("Hermes followed up") } icon: { LAASymbol("sparkle") }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.conduitAura)
             }

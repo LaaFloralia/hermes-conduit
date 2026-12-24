@@ -105,7 +105,7 @@ struct LAAStudioCreateView: View {
                 Menu {
                     Button(String("Choose Photo"), systemImage: "photo") { upload = true }
                     Button(String("Choose from Drive"), systemImage: "folder") { referencePicker = true }
-                } label: { Label(String("Attach Reference"), systemImage: "paperclip").frame(minHeight: 44) }
+                } label: { Label { Text(verbatim: String("Attach Reference")) } icon: { LAASymbol("paperclip") }.frame(minHeight: 44) }
                     .disabled(draft.pending || sending || storageBlocked)
                 if let references = draft.references, !references.isEmpty {
                     ForEach(references, id: \.self) { reference in

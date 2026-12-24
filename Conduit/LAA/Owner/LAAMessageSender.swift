@@ -261,7 +261,7 @@ struct LAAAgentPlaceholderAvatar: View {
                 .fill(LAAColor.subtleSurface)
             Circle()
                 .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
-            Image(systemName: "sparkle")
+            LAASymbol("sparkle")
                 .font(.system(size: size * 0.45, weight: .semibold))
                 .foregroundStyle(LAAColor.secondaryText)
         }

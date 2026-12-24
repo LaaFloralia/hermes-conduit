@@ -903,7 +903,7 @@ struct LAAWorkSessionRow: View {
                         .foregroundStyle(LAAColor.text).lineLimit(2).truncationMode(.middle)
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("work.session.\(session.id)")
-                    if session.isFavorite { Image(systemName: "pin.fill").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText) }
+                    if session.isFavorite { LAASymbol("pin.fill").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText) }
                 }
                 Text(verbatim: detail).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
                 if let reviewer = session.reviewer {

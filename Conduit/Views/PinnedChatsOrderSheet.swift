@@ -9,6 +9,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// Which profile's pinned chats the sheet orders.
 struct PinnedChatsOrderTarget: Identifiable, Equatable {
@@ -28,7 +29,7 @@ struct PinnedChatsOrderSheet: View {
             List {
                 Section {
                     ForEach(Array(chats.enumerated()), id: \.element.id) { index, session in
-                        Label(session.title, systemImage: appState.sessionCategory(for: session).iconName)
+                        Label { Text(verbatim: session.title) } icon: { LAASymbol(appState.sessionCategory(for: session).iconName) }
                             .lineLimit(2)
                             .accessibilityActions {
                                 if index > 0 {
@@ -76,7 +77,7 @@ extension View {
                     // Next turn, as Rename: the sheet waits for the menu to close.
                     DispatchQueue.main.async { open() }
                 } label: {
-                    Label(AppLocalization.string("Reorder pinned chats"), systemImage: "arrow.up.arrow.down")
+                    Label { Text(verbatim: AppLocalization.string("Reorder pinned chats")) } icon: { LAASymbol("arrow.up.arrow.down") }
                 }
             }
             .accessibilityAction(named: Text(AppLocalization.string("Reorder pinned chats")), open)

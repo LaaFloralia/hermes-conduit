@@ -8,6 +8,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// What "What Conduit sends" shows: the text added to the live model's
 /// instructions, and the greeting turn sent when a call connects.
@@ -186,7 +187,7 @@ struct LiveVoiceStyleSettingsSection: View {
                 flushPendingSave()
                 showsPreview = true
             } label: {
-                Label(AppLocalization.string("What Conduit sends"), systemImage: "doc.text.magnifyingglass")
+                Label { Text(verbatim: AppLocalization.string("What Conduit sends")) } icon: { LAASymbol("doc.text.magnifyingglass") }
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
             }

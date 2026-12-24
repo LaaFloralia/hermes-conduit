@@ -1516,7 +1516,7 @@ struct LAAPaymentServiceIcon: View {
                     .aspectRatio(contentMode: .fit)
                     .frame(width: size * 0.86, height: size * 0.86)
             } else {
-                Image(systemName: glyph.symbol)
+                LAASymbol(glyph.symbol)
                     .font(.system(size: max(14, size * 0.58), weight: .regular))
                     .foregroundStyle(glyph.usesAccent ? LAAColor.link : LAAColor.secondaryText)
             }

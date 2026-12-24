@@ -97,7 +97,7 @@ struct LAAMarkdownFormatBar: View {
     }
 
     private func glyph(_ symbol: String, selected: Bool) -> some View {
-        Image(systemName: symbol)
+        LAASymbol(symbol)
             .laaTextStyle(.body).fontWeight(.regular)
             .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
             .frame(maxWidth: .infinity, minHeight: desktop ? LAAControl.Mac.secondary.height : LAASpacing.minimumTouchTarget)

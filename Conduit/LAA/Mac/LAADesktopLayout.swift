@@ -87,7 +87,7 @@ struct LAAMacEmptyDetail: View {
 
     var body: some View {
         VStack(spacing: LAASpacing.x3) {
-            Image(systemName: symbol)
+            LAASymbol(symbol)
                 .font(.system(size: LAACanvas.mac.number, weight: .light))
                 .foregroundStyle(LAAColor.secondaryText)
                 .accessibilityHidden(true)

@@ -581,7 +581,7 @@ struct LAAGroupFaces: View {
         ZStack(alignment: .topLeading) {
             switch faces.count {
             case 0:
-                Image(systemName: "person.2.fill").laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
+                LAASymbol("person.2.fill").laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
                     .frame(width: size, height: size)
             case 1:
                 face(faces[0], diameter: size)

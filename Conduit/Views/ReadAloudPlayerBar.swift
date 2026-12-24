@@ -58,7 +58,7 @@ struct ReadAloudPlayerBar: View {
     private func row(_ reading: MessageReadAloudController.NowReading) -> some View {
         HStack(spacing: 6) {
             HStack(spacing: 10) {
-                Image(systemName: "speaker.wave.2.fill")
+                LAASymbol("speaker.wave.2.fill")
 #if LAA_BUILD
                     .font(.system(size: LAAIconSize.inline * LAAType.platformScale, weight: .regular))
                     .foregroundStyle(LAAColor.link)

@@ -4,7 +4,7 @@ import XCTest
 
 final class FloraTests: XCTestCase {
     func testEveryGlyphParsesInsideTheGridAndUsesSeveralColours() {
-        XCTAssertGreaterThanOrEqual(LAAFloraData.glyphs.count, 38)
+        XCTAssertGreaterThanOrEqual(LAAFloraData.glyphs.count, 71)
         for (name, glyph) in LAAFloraData.glyphs {
             XCTAssertGreaterThan(glyph.duration, 0.2, name)
             XCTAssertLessThanOrEqual(glyph.duration, 0.85, name)
@@ -36,7 +36,7 @@ final class FloraTests: XCTestCase {
 
     func testSymbolsPointAtGlyphsAndLeaveSignsAlone() {
         for (symbol, glyph) in LAAFloraData.symbols { XCTAssertNotNil(LAAFloraData.glyphs[glyph], symbol) }
-        for sign in ["trash", "checkmark", "xmark", "chevron.right", "exclamationmark.triangle", "arrow.up", "terminal"] {
+        for sign in ["trash", "checkmark", "xmark", "chevron.right", "exclamationmark.triangle", "arrow.up", "play.fill", "paperplane"] {
             XCTAssertNil(LAAFloraData.symbols[sign], sign)
         }
     }

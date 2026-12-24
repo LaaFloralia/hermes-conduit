@@ -10,6 +10,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// One job's card: what it is, how it is going, and a tap to read it.
 struct LiveVoiceJobCard: View {
@@ -128,7 +129,7 @@ struct LiveVoiceScreenCardRow: View {
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 10) {
-                Image(systemName: "rectangle.on.rectangle")
+                LAASymbol("rectangle.on.rectangle")
                     .foregroundStyle(Color.conduitAccent)
                     .frame(width: 22, height: 22)
                 VStack(alignment: .leading, spacing: 2) {

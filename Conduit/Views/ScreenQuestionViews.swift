@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// Over a voice sheet: the screenshot waiting on the call's chat. Its
 /// remove button throws it away, so it never leaves the phone.
@@ -57,7 +58,7 @@ struct ScreenshotNewChatButton: View {
             Haptics.selection()
             action()
         } label: {
-            Label("New Chat", systemImage: "square.and.pencil")
+            Label { Text("New Chat") } icon: { LAASymbol("square.and.pencil") }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.conduitAccent)
                 .padding(.horizontal, 10)
@@ -85,9 +86,9 @@ struct ScreenQuestionHowItWorksSection: View {
             tint: .conduitAccent
         ) {
             VStack(alignment: .leading, spacing: 8) {
-                Label("The screenshot opens in your voice mode. Close voice to type instead; the screenshot stays attached.", systemImage: "waveform")
-                Label("It joins the chat you used in the last 5 minutes, or a new chat. Tap New Chat beside the screenshot to move it to a fresh one.", systemImage: "square.and.pencil")
-                Label("To always use a new chat, open the shortcut in Shortcuts, tap Show More, and set Chat to New Chat.", systemImage: "slider.horizontal.3")
+                Label { Text("The screenshot opens in your voice mode. Close voice to type instead; the screenshot stays attached.") } icon: { LAASymbol("waveform") }
+                Label { Text("It joins the chat you used in the last 5 minutes, or a new chat. Tap New Chat beside the screenshot to move it to a fresh one.") } icon: { LAASymbol("square.and.pencil") }
+                Label { Text("To always use a new chat, open the shortcut in Shortcuts, tap Show More, and set Chat to New Chat.") } icon: { LAASymbol("slider.horizontal.3") }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -178,10 +179,10 @@ struct ScreenQuestionSettingsSection: View {
             Text("Other ways to run it")
                 .font(.subheadline.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
-            Label("Siri: say “Ask Hermes About Screen”.", systemImage: "mic")
-            Label("Back Tap: Settings, Accessibility, Touch, Back Tap.", systemImage: "hand.tap")
+            Label { Text("Siri: say “Ask Hermes About Screen”.") } icon: { LAASymbol("mic") }
+            Label { Text("Back Tap: Settings, Accessibility, Touch, Back Tap.") } icon: { LAASymbol("hand.tap") }
             Label("Control Center: add a Shortcut control and pick it.", systemImage: "switch.2")
-            Label("Home Screen: in Shortcuts, touch and hold it, then Share, Add to Home Screen.", systemImage: "apps.iphone")
+            Label { Text("Home Screen: in Shortcuts, touch and hold it, then Share, Add to Home Screen.") } icon: { LAASymbol("apps.iphone") }
         }
         .font(.caption)
         .foregroundStyle(.secondary)

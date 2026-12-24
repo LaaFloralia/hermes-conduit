@@ -19,6 +19,7 @@
 
 import SwiftUI
 import UIKit
+import LAAKit
 
 /// Entry point used by `MarkdownText` when the source meets the large-
 /// document policy. Settled messages open collapsed with a bounded preview;
@@ -837,7 +838,7 @@ struct LargeMarkdownCallout: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(detail.title, systemImage: detail.icon)
+            Label { Text(verbatim: detail.title) } icon: { LAASymbol(detail.icon) }
                 .font(.caption.weight(.bold))
                 .foregroundStyle(detail.color)
             ForEach(Array(content.pieceBlocks.enumerated()), id: \.offset) { index, blocks in
@@ -1080,7 +1081,7 @@ struct LargeCodeBlockView: View {
                     copied = false
                 }
             } label: {
-                Label(copyLabel, systemImage: copied ? "checkmark" : "doc.on.doc")
+                Label { Text(verbatim: copyLabel) } icon: { LAASymbol(copied ? "checkmark" : "doc.on.doc") }
                     .font(.caption2.weight(.semibold))
             }
             .tint(codeAccent)

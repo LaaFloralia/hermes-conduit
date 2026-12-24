@@ -12,6 +12,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct SavedDashboardsSettingsDetail: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
@@ -199,7 +200,7 @@ struct SavedDashboardRowLabel: View {
                     Text(verbatim: row.dashboard.label)
                         .font(.subheadline.weight(.semibold))
                     if let quantumSafe = notificationsEncryption {
-                        Image(systemName: quantumSafe ? "lock.shield.fill" : "lock.fill")
+                        LAASymbol(quantumSafe ? "lock.shield.fill" : "lock.fill")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .accessibilityLabel(quantumSafe

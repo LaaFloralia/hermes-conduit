@@ -1,5 +1,5 @@
 {
-  "commit": "118388a1f1f1a30d7604bb7d4771a1f9aeb13bab",
+  "commit": "d3d2d6f42ef508382634775a655fb6dcb80c3cb5",
   "files": {
     "LICENSES.md": "41d821817bce8a51a37a8a9c01791092d79bb4c79865e7c94e7baf94b9e82365",
     "Package.swift": "bd5633c7965dee359a5e114965572580a5b25a3d267f55ab7fa601281eedef4f",
@@ -51,7 +51,7 @@
     "Sources/LAAKit/Type/LAAType.swift": "eac24791b300882f3e5e6933db5659f26ad885f055f918db04bb16783dd22517",
     "Sources/LAAKit/Usage/LAAUsageCard.swift": "8899d15b700f6d1b813e1211f63546d1ec7d9e0525bfcd8b70101a2b6595cd07",
     "Sources/LAAKit/Working/LAAWorkingStrip.swift": "483528d7a17110e6b013ab89c909d767078a9ac3604b8593bd3a3581486a38dd",
-    "Sources/LAATokens/LAAFlora.generated.swift": "49919820c3eeecb55cd80a658e06e829b3a45cf1a5627287419a08ebe7eb8eb9",
+    "Sources/LAATokens/LAAFlora.generated.swift": "d8c949f3c882a1aa516d0c93fa2772e773e34ef9f91285ef61b6793d63743782",
     "Sources/LAATokens/LAAFlora.swift": "99946c2b00388970c1dcf3cf9950fbabe5b06fbce2ba052e61012653d58a00ec",
     "Sources/LAATokens/LAAIcon.generated.swift": "da6b0bac8c75e5613749cd6fb437f50ff29a4698cc0856179da6b70c0a645e5d",
     "Sources/LAATokens/LAAIconImage.swift": "ad3fa2a4bd90620d6375374bc310bd9ad274b814b552557158ab57bdd633675c",
@@ -67,10 +67,10 @@
     "Tests/LAAKitTests/OrbTests.swift": "b1eacce8601b18126fd93a6f88c3beaa886a947414043ea4c1a2feb412bd7c04",
     "Tests/LAAKitTests/OwnerProfileStoreTests.swift": "670b45b256929bf8d7e64ad1a81c7c86031b48011d3d5cb90992fbc8f227a838",
     "Tests/LAAKitTests/PickerTests.swift": "b998575793f7b7a5baf8dc936dc5597b7abfefb7618b183c1dbc51c1fd418cd7",
-    "Tests/LAATokensTests/FloraTests.swift": "a07b5bbbce94c8743cc2d27f37bd81d1fe32cda9cadf2048b28aa41b468c1afe",
+    "Tests/LAATokensTests/FloraTests.swift": "865641e2458cb795933520a4e6ff37cf4f8f43e4c5703f0dbbe98fd437893f8b",
     "Tests/LAATokensTests/TokenTests.swift": "585e0deed64e30ee12a0a46f5412c1d491234cc9124ffe7e5f7103d81ec16334",
     "VERSION": "dc24feb5bd35084d8ae32a4eafbec12352707d4662401fcbcc9bbd696cde77a9",
-    "kit.lock.json": "bad4e99a22038a6ca516308ee89740fd76a74c10aa8dbc3b52c5bceaea85c3ee"
+    "kit.lock.json": "225f176738093f856ec9697ba54ede9ea5f2c593df45772ea75f61d0b8ebeccc"
   },
   "kitVersion": "0.10.0",
   "products": [

@@ -9,6 +9,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct SpeechServerSettingsView: View {
     @ObservedObject var service: HermesVoiceConfigurationService
@@ -30,7 +31,7 @@ struct SpeechServerSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Your voice is recognized by a server you run, such as Hugging Face speech-to-speech or the one Hermes Live Voice starts. Hermes connects to it for Conduit, so it can run on another machine on your network.", systemImage: "server.rack")
+            Label { Text("Your voice is recognized by a server you run, such as Hugging Face speech-to-speech or the one Hermes Live Voice starts. Hermes connects to it for Conduit, so it can run on another machine on your network.") } icon: { LAASymbol("server.rack") }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 

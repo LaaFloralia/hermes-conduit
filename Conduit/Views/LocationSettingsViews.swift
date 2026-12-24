@@ -13,6 +13,7 @@
 import CoreLocation
 import MapKit
 import SwiftUI
+import LAAKit
 
 enum LocationSettingsText {
     static func precisionTitle(_ precision: LocationPrecision) -> String {
@@ -399,7 +400,7 @@ struct LocationSettingsPage: View {
                     editingPlace = LocationPlaceDraft(place)
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: place.kind.symbol)
+                        LAASymbol(place.kind.symbol)
                             .frame(width: 24)
                             .foregroundStyle(Color.conduitAccent)
                         VStack(alignment: .leading, spacing: 2) {
@@ -411,7 +412,7 @@ struct LocationSettingsPage: View {
                         }
                         Spacer()
                         if place.isPrivate {
-                            Image(systemName: "lock.fill")
+                            LAASymbol("lock.fill")
                                 .foregroundStyle(.secondary)
                                 .accessibilityLabel(Text("Private"))
                         }
@@ -818,26 +819,26 @@ struct LocationSharingConsentSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Image(systemName: "location.circle")
+                    LAASymbol("location.circle")
                         .font(.system(size: 44))
                         .foregroundStyle(.blue)
                         .accessibilityHidden(true)
                     Text("Share your location with Hermes?")
                         .font(.title2.weight(.semibold))
-                    Label(AppLocalization.string("Conduit sends your location, at the detail you choose, to the \(profile) profile on \(host), sealed end to end. It never goes through Conduit's notification relay, and Conduit's developer can't see it."), systemImage: "lock.shield")
+                    Label { Text(verbatim: AppLocalization.string("Conduit sends your location, at the detail you choose, to the \(profile) profile on \(host), sealed end to end. It never goes through Conduit's notification relay, and Conduit's developer can't see it.")) } icon: { LAASymbol("lock.shield") }
                     if otherProfiles {
-                        Label(AppLocalization.string("Other Hermes profiles on \(host) that are paired with this iPhone can read it too. You can turn this off in Settings > Location."), systemImage: "person.2")
+                        Label { Text(verbatim: AppLocalization.string("Other Hermes profiles on \(host) that are paired with this iPhone can read it too. You can turn this off in Settings > Location.")) } icon: { LAASymbol("person.2") }
                     }
-                    Label("Your iPhone's time zone is always sent too, at every level of detail, so Hermes knows your local time. At Area and Precise, so are distances to your saved places, except private ones.", systemImage: "clock")
-                    Label("Your agent reads it when you ask, or when a task or place rule needs it. Whatever it reads goes to the AI model provider your Hermes uses, under that provider's terms.", systemImage: "sparkles")
+                    Label { Text("Your iPhone's time zone is always sent too, at every level of detail, so Hermes knows your local time. At Area and Precise, so are distances to your saved places, except private ones.") } icon: { LAASymbol("clock") }
+                    Label { Text("Your agent reads it when you ask, or when a task or place rule needs it. Whatever it reads goes to the AI model provider your Hermes uses, under that provider's terms.") } icon: { LAASymbol("sparkles") }
                     if isHermesCloud {
                         Label("This Hermes runs on Hermes Cloud, so Nous Research hosts what Conduit sends.", systemImage: "cloud")
                             .foregroundStyle(.orange)
                     } else {
-                        Label("If your Hermes is hosted by someone else, such as Hermes Cloud, they can read it too.", systemImage: "cloud")
+                        Label { Text("If your Hermes is hosted by someone else, such as Hermes Cloud, they can read it too.") } icon: { LAASymbol("cloud") }
                     }
-                    Label("Every read is listed in Settings > Location. You can pause sharing, turn it off and delete what was sent at any time.", systemImage: "eye")
-                    Label("Your location is never used for advertising and isn't stored in iCloud by Conduit.", systemImage: "hand.raised")
+                    Label { Text("Every read is listed in Settings > Location. You can pause sharing, turn it off and delete what was sent at any time.") } icon: { LAASymbol("eye") }
+                    Label { Text("Your location is never used for advertising and isn't stored in iCloud by Conduit.") } icon: { LAASymbol("hand.raised") }
                 }
                 .font(.subheadline)
                 .padding(20)
@@ -966,7 +967,7 @@ struct LocationPlaceEditor: View {
                         Button {
                             useCurrentLocation()
                         } label: {
-                            Label(isLocating ? AppLocalization.string("Finding you…") : AppLocalization.string("Use my current location"), systemImage: "location.fill")
+                            Label { Text(verbatim: isLocating ? AppLocalization.string("Finding you…") : AppLocalization.string("Use my current location")) } icon: { LAASymbol("location.fill") }
                         }
                         .disabled(isLocating)
                     }

@@ -11,6 +11,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import LAAKit
 
 struct SpeechServerVoiceSettingsView: View {
     @ObservedObject var service: HermesVoiceConfigurationService
@@ -29,7 +30,7 @@ struct SpeechServerVoiceSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if showsIntro {
-                Label(AppLocalization.string("Your speech server speaks the replies in its own voice, so one server listens and speaks. It uses the address set under Speech to text."), systemImage: "server.rack")
+                Label { Text(verbatim: AppLocalization.string("Your speech server speaks the replies in its own voice, so one server listens and speaks. It uses the address set under Speech to text.")) } icon: { LAASymbol("server.rack") }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -94,7 +95,7 @@ struct SpeechServerVoiceSettingsView: View {
                 Self.copy(setup)
                 UIAccessibility.post(notification: .announcement, argument: AppLocalization.string("Copied"))
             } label: {
-                Label(AppLocalization.string("Copy setup for your agent"), systemImage: "doc.on.doc")
+                Label { Text(verbatim: AppLocalization.string("Copy setup for your agent")) } icon: { LAASymbol("doc.on.doc") }
             }
             .buttonStyle(.settingsPrimary)
             .accessibilityIdentifier("voice.speechServerVoice.copySetup")
@@ -145,7 +146,7 @@ struct SpeechServerVoiceSettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.green)
         } else {
-            Label(AppLocalization.string("Your speech server hasn't asked for words yet. Set the address and key on it, then restart it."), systemImage: "clock")
+            Label { Text(verbatim: AppLocalization.string("Your speech server hasn't asked for words yet. Set the address and key on it, then restart it.")) } icon: { LAASymbol("clock") }
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

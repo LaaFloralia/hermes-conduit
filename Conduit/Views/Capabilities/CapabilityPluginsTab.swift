@@ -10,6 +10,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct CapabilityPluginsTab: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
@@ -292,7 +293,7 @@ struct PluginRestartCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(AppLocalization.string("Restart the gateway to apply plugin changes."), systemImage: "arrow.triangle.2.circlepath")
+            Label { Text(verbatim: AppLocalization.string("Restart the gateway to apply plugin changes.")) } icon: { LAASymbol("arrow.triangle.2.circlepath") }
                 .font(.subheadline.weight(.semibold))
             Button {
                 confirmingRestart = true

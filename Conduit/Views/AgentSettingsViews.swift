@@ -11,6 +11,7 @@
 
 import SwiftUI
 import UIKit
+import LAAKit
 
 /// The banner over the main screen and the review sheet it opens.
 struct AgentSettingsBanner: View {
@@ -88,7 +89,7 @@ struct AgentSettingsBanner: View {
         perform: @escaping () -> Void, close: @escaping () -> Void
     ) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol)
+            LAASymbol(symbol)
                 .foregroundStyle(Color.conduitAura)
                 .accessibilityHidden(true)
             Text(verbatim: text)

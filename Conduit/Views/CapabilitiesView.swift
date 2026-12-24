@@ -1,4 +1,5 @@
 import SwiftUI
+import LAAKit
 
 /// Settings > Capabilities, as Hermes Desktop's: Skills, Tools, Connectors
 /// and Plugins, each its own tab. Scoped to the active Hermes profile. Skills
@@ -97,7 +98,7 @@ struct CapabilitiesView: View {
     private var searchField: some View {
         HStack(spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
+                LAASymbol("magnifyingglass")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)

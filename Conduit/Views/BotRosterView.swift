@@ -1,4 +1,5 @@
 import SwiftUI
+import LAAKit
 
 /// The Bots roster. Every row is a Hermes profile; selecting one resolves
 /// (or, only when genuinely missing, creates) the profile's ONE canonical
@@ -567,7 +568,7 @@ private struct BotRosterRow: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         if bot.isPinned {
-                            Image(systemName: "pin.fill")
+                            LAASymbol("pin.fill")
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(Color.primary.opacity(0.35))
                         }
@@ -788,7 +789,7 @@ struct RosterIconRow<Icon: View>: View {
             }
             Spacer(minLength: 4)
             if let trailingSymbol {
-                Image(systemName: trailingSymbol)
+                LAASymbol(trailingSymbol)
                     .font(.caption)
                     .foregroundStyle(.conduitTertiary)
                     .accessibilityHidden(true)

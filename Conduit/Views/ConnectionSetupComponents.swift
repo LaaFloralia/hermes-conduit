@@ -9,6 +9,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// A step's header: its glyph in a gold well, the "Step N of 2" label and
 /// progress bar for the numbered questions, then the title and its
@@ -24,7 +25,7 @@ struct ConnectionSetupHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
-                Image(systemName: symbol)
+                LAASymbol(symbol)
                     .font(.title3.weight(.semibold))
                     .conduitFixedGlyph()
                     .foregroundStyle(Color.conduitAccent)
@@ -147,7 +148,7 @@ struct ConnectionSetupChoiceRow: View {
         } label: {
             HStack(spacing: 14) {
                 if let icon {
-                    Image(systemName: icon)
+                    LAASymbol(icon)
                         .font(.body.weight(.medium))
                         .conduitFixedGlyph()
                         .foregroundStyle(Color.conduitAccent)
@@ -278,7 +279,7 @@ struct ConnectionSetupNote: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: symbol)
+            LAASymbol(symbol)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
@@ -317,7 +318,7 @@ struct ConnectionSetupAddressCard: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "server.rack")
+            LAASymbol("server.rack")
                 .font(.body.weight(.medium))
                 .conduitFixedGlyph()
                 .foregroundStyle(Color.conduitAccent)

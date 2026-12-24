@@ -6,6 +6,7 @@
 import AVFoundation
 import SwiftUI
 import UIKit
+import LAAKit
 
 struct VoiceSettingsRoute: View {
     @StateObject private var service: HermesVoiceConfigurationService
@@ -497,7 +498,7 @@ struct VoiceSettingsView: View {
             Button {
                 Task { await load() }
             } label: {
-                Label(service.isLoading ? AppLocalization.string("Checking…") : AppLocalization.string("Check again"), systemImage: "arrow.clockwise")
+                Label { Text(verbatim: service.isLoading ? AppLocalization.string("Checking…") : AppLocalization.string("Check again")) } icon: { LAASymbol("arrow.clockwise") }
             }
             .buttonStyle(.settings)
             .disabled(service.isLoading || isApplyingDefaults)
@@ -697,7 +698,7 @@ struct VoiceSettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             AdaptiveStack(spacing: 10) {
                 Button { runTest(kind: .stt) } label: {
-                    Label(AppLocalization.string("Test listening"), systemImage: "mic")
+                    Label { Text(verbatim: AppLocalization.string("Test listening")) } icon: { LAASymbol("mic") }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6).frame(minHeight: 46)
                 }
@@ -706,7 +707,7 @@ struct VoiceSettingsView: View {
                 .accessibilityHint(AppLocalization.string("Records a short sample and shows what speech to text heard"))
 
                 Button { runTest(kind: .tts) } label: {
-                    Label(AppLocalization.string("Test speaking"), systemImage: "speaker.wave.2")
+                    Label { Text(verbatim: AppLocalization.string("Test speaking")) } icon: { LAASymbol("speaker.wave.2") }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6).frame(minHeight: 46)
                 }
@@ -1130,7 +1131,7 @@ struct VoiceSettingsView: View {
                         Text(AppLocalization.string("Advanced"))
                             .foregroundStyle(.primary)
                     } icon: {
-                        Image(systemName: "slider.horizontal.3")
+                        LAASymbol("slider.horizontal.3")
                             .foregroundStyle(Color.conduitAccent)
                             .accessibilityHidden(true)
                     }
@@ -1445,7 +1446,7 @@ struct VoiceSettingsView: View {
 
     private var iPhoneVoiceDetail: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(AppLocalization.string("Replies are spoken with the voices built into iOS, on this iPhone. Nothing to set up or pay for on Hermes."), systemImage: "iphone")
+            Label { Text(verbatim: AppLocalization.string("Replies are spoken with the voices built into iOS, on this iPhone. Nothing to set up or pay for on Hermes.")) } icon: { LAASymbol("iphone") }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Text(AppLocalization.string("For a more natural voice, download an Enhanced or Premium voice in iPhone Settings > Accessibility: search Settings for “Voices” to find them. Conduit uses the best one installed for the reply's language."))
@@ -1463,7 +1464,7 @@ struct VoiceSettingsView: View {
                 valueColor: isReady ? .green : (appleSpeechAvailability.canAttemptRecognition ? .orange : .secondary),
                 statusDot: isReady ? .green : nil
             )
-            Label("Uses Apple's system-managed speech model. Captured audio stays on this iPhone.", systemImage: "iphone")
+            Label { Text("Uses Apple's system-managed speech model. Captured audio stays on this iPhone.") } icon: { LAASymbol("iphone") }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if let localeIdentifier = appleSpeechAvailability.localeIdentifier {
@@ -1511,7 +1512,7 @@ struct VoiceSettingsView: View {
                 .foregroundStyle(.secondary)
         }
         if descriptor.id == "local", descriptor.kind == .stt {
-            Label("Runs on the Hermes host using its local Whisper installation—not on this iPhone.", systemImage: "server.rack")
+            Label { Text("Runs on the Hermes host using its local Whisper installation—not on this iPhone.") } icon: { LAASymbol("server.rack") }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -2294,7 +2295,7 @@ struct VoiceCallSaveStatusSection: View {
             Button {
                 Task { await model.saveNow() }
             } label: {
-                Label(model.isSaving ? AppLocalization.string("Saving…") : AppLocalization.string("Save Now"), systemImage: "arrow.clockwise")
+                Label { Text(verbatim: model.isSaving ? AppLocalization.string("Saving…") : AppLocalization.string("Save Now")) } icon: { LAASymbol("arrow.clockwise") }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6).frame(minHeight: 44)
             }

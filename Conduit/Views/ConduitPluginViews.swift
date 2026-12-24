@@ -10,6 +10,7 @@
 
 import SwiftUI
 import UIKit
+import LAAKit
 
 /// One-line status for the Settings home row.
 enum NotifierPluginSummary {
@@ -554,7 +555,7 @@ struct NotifierPluginUpdateBanner: View {
             if row != nil, row?.symbol == nil {
                 ProgressView().controlSize(.small)
             } else {
-                Image(systemName: row?.symbol ?? "puzzlepiece.extension")
+                LAASymbol(row?.symbol ?? "puzzlepiece.extension")
                     .foregroundStyle(row?.tint ?? Color.conduitAura)
                     .accessibilityHidden(true)
             }

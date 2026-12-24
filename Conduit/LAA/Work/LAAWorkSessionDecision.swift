@@ -78,7 +78,7 @@ struct LAAWorkSessionDecision: View {
             } else { LAALoadingDots() }
             if let failure { Text(verbatim: failure).foregroundStyle(LAAColor.attention) }
             Button { Task { await load() } } label: {
-                Label { Text(verbatim: "Refresh") } icon: { Image(systemName: "arrow.clockwise") }
+                Label { Text(verbatim: "Refresh") } icon: { LAASymbol("arrow.clockwise") }
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
                     .frame(minHeight: LAASpacing.minimumTouchTarget)
                     .contentShape(Rectangle())

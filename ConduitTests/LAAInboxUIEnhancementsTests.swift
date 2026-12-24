@@ -91,14 +91,16 @@ final class LAAInboxUIEnhancementsTests: XCTestCase {
     // MARK: - #3 Surgical 1.5pt Stroke Micro-Animated Tab Icons
 
     func testMotionTabIconMapsPrimaryTabsAndRendersAtExactFrame() {
-        XCTAssertEqual(LAAMotionTabKind(tab: .chats), .chat)
-        XCTAssertEqual(LAAMotionTabKind(tab: .work), .work)
-        XCTAssertEqual(LAAMotionTabKind(tab: .today), .today)
-        XCTAssertEqual(LAAMotionTabKind(tab: .studio), .console)
-        XCTAssertEqual(LAAMotionTabKind(tab: .usage), .usage)
-
-        for kind in LAAMotionTabKind.allCases {
-            let icon = LAAMotionTabIcon(kind: kind, isSelected: true, size: 20)
+        // Every destination tab draws a Floralia glyph of its own: none borrows
+        // the star or the terminal sign.
+        XCTAssertEqual(LAATab.destinations.map(\.flora), ["chat", "work", "today", "focus", "studio"])
+        XCTAssertEqual(LAATab.focus.flora, "focus")
+        for tab in LAATab.destinations {
+            XCTAssertTrue(LAAFloraIcon.has(tab.flora), "\(tab.rawValue) has no Floralia glyph")
+            XCTAssertNotNil(LAAFloraData.glyphs[tab.flora], "\(tab.rawValue) has no Floralia glyph")
+            XCTAssertNotEqual(tab.flora, "favorite", "\(tab.rawValue) must not borrow the star")
+            XCTAssertNotEqual(tab.flora, "terminal", "\(tab.rawValue) must not borrow the terminal")
+            let icon = LAAFloraIcon(tab.flora, size: 20, selected: true)
                 .environment(\.laaForceReduceMotion, true)
             let renderer = ImageRenderer(content: icon)
             renderer.render { size, _ in

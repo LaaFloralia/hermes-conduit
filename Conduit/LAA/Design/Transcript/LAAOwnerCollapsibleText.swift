@@ -575,7 +575,7 @@ private struct LAAOwnerCollapseToggleLabel: View {
     var body: some View {
         HStack(spacing: LAASpacing.x1) {
             if !photos.isEmpty {
-                Image(systemName: "photo.on.rectangle").accessibilityHidden(true)
+                LAASymbol("photo.on.rectangle").accessibilityHidden(true)
                 Text(verbatim: photos).monospacedDigit().padding(.trailing, LAASpacing.x1)
             }
             Text(verbatim: expanded ? "Collapse" : "Expand")
