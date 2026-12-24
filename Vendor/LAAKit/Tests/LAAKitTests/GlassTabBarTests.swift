@@ -227,6 +227,52 @@ struct GlassTabBarTests {
         #expect(tab.badge == 2)
     }
 
+    /// The destination tab waits for the lens: instant under Reduce Motion or without a selection change,
+    /// 0.18 s for an adjacent hop and 0.22 s for two or more hops.
+    @Test func lensArrivalDelayMatchesHopDistance() {
+        #expect(LAAGlassTabBarLayout.lensArrivalDelay(from: 0, to: 1, reduceMotion: true) == 0)
+        #expect(LAAGlassTabBarLayout.lensArrivalDelay(from: 2, to: 0, reduceMotion: true) == 0)
+        #expect(LAAGlassTabBarLayout.lensArrivalDelay(from: 1, to: 1, reduceMotion: false) == 0)
+        #expect(LAAGlassTabBarLayout.lensArrivalDelay(from: 1, to: 1, reduceMotion: true) == 0)
+        #expect(LAAGlassTabBarLayout.lensArrivalDelay(from: 0, to: 1, reduceMotion: false) == 0.18)
+        #expect(LAAGlassTabBarLayout.lensArrivalDelay(from: 3, to: 2, reduceMotion: false) == 0.18)
+        #expect(LAAGlassTabBarLayout.lensArrivalDelay(from: 2, to: 0, reduceMotion: false) == 0.22)
+        #expect(LAAGlassTabBarLayout.lensArrivalDelay(from: 0, to: 4, reduceMotion: false) == 0.22)
+    }
+
+    /// A horizontal scrub that already moved the lens shortens the wait by the elapsed time, never below zero,
+    /// and bad elapsed values (negative, NaN, infinite) cannot extend or corrupt it.
+    @Test func remainingLensArrivalDelayClampsAndHandlesBadElapsed() {
+        let base = LAAGlassTabBarLayout.lensArrivalDelay(from: 0, to: 1, reduceMotion: false)
+        #expect(base == 0.18)
+        #expect(LAAGlassTabBarLayout.remainingLensArrivalDelay(from: 0, to: 1, elapsed: 0, reduceMotion: false) == base)
+        #expect(abs(LAAGlassTabBarLayout.remainingLensArrivalDelay(from: 0, to: 1, elapsed: 0.05, reduceMotion: false) - (base - 0.05)) < 1e-9)
+        #expect(LAAGlassTabBarLayout.remainingLensArrivalDelay(from: 0, to: 1, elapsed: 0.5, reduceMotion: false) == 0)
+        #expect(LAAGlassTabBarLayout.remainingLensArrivalDelay(from: 0, to: 1, elapsed: 5, reduceMotion: false) == 0)
+        #expect(LAAGlassTabBarLayout.remainingLensArrivalDelay(from: 0, to: 1, elapsed: -1, reduceMotion: false) == base)
+        #expect(LAAGlassTabBarLayout.remainingLensArrivalDelay(from: 0, to: 1, elapsed: .nan, reduceMotion: false) == base)
+        #expect(LAAGlassTabBarLayout.remainingLensArrivalDelay(from: 0, to: 1, elapsed: .infinity, reduceMotion: false) == base)
+        #expect(LAAGlassTabBarLayout.remainingLensArrivalDelay(from: 0, to: 1, elapsed: 0.1, reduceMotion: true) == 0)
+        #expect(abs(LAAGlassTabBarLayout.remainingLensArrivalDelay(from: 0, to: 4, elapsed: 0.05, reduceMotion: false) - 0.17) < 1e-9)
+        #expect(LAAGlassTabBarLayout.remainingLensArrivalDelay(from: 1, to: 1, elapsed: 0.05, reduceMotion: false) == 0)
+    }
+
+    /// The lens counts as arrived only once its live animated center is within 12% of a slot width of the target;
+    /// degenerate geometry stays safe (true) so a tab can never stick neutral.
+    @Test func lensHasReachedRequiresGeometricProximity() {
+        #expect(!LAAGlassTabBarLayout.lensHasReached(center: 36, target: 100, itemWidth: 64))
+        #expect(!LAAGlassTabBarLayout.lensHasReached(center: 80, target: 100, itemWidth: 64))
+        #expect(!LAAGlassTabBarLayout.lensHasReached(center: 92.0, target: 100, itemWidth: 64))
+        #expect(LAAGlassTabBarLayout.lensHasReached(center: 92.5, target: 100, itemWidth: 64))
+        #expect(LAAGlassTabBarLayout.lensHasReached(center: 100, target: 100, itemWidth: 64))
+        #expect(LAAGlassTabBarLayout.lensHasReached(center: 103, target: 100, itemWidth: 64))
+        #expect(LAAGlassTabBarLayout.lensHasReached(center: 50, target: 100, itemWidth: 0))
+        #expect(LAAGlassTabBarLayout.lensHasReached(center: 50, target: 100, itemWidth: -64))
+        #expect(LAAGlassTabBarLayout.lensHasReached(center: .nan, target: 100, itemWidth: 64))
+        #expect(LAAGlassTabBarLayout.lensHasReached(center: 100, target: .infinity, itemWidth: 64))
+        #expect(LAAGlassTabBarLayout.lensHasReached(center: .infinity, target: 100, itemWidth: 64))
+    }
+
     /// The accent is drawn in `second` over the selected tab only, and a bar without one draws no `second`.
     /// Ink fills the left part of each glyph, the accent the right part. This is a still: the rule that two
     /// frames of a glyph never cross-fade is a transaction and is judged on a recording.

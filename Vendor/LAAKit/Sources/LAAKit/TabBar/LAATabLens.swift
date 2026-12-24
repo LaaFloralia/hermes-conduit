@@ -7,6 +7,9 @@ struct LAATabLens: ViewModifier, Animatable {
     nonisolated var center: Double
     nonisolated var lift: Double
     nonisolated var stretch: Double
+    var targetCenter: Double? = nil
+    var arrivalSerial: Int = 0
+    var onArrive: ((Int) -> Void)? = nil
     @Environment(\.laaPalette) private var palette
     @Environment(\.colorScheme) private var scheme
     @LAAReduceTransparency private var reduceTransparency
@@ -32,8 +35,17 @@ struct LAATabLens: ViewModifier, Animatable {
     // Command-line SwiftPM and hosts without a metallib retain native glass.
     private static let hasLibrary = Bundle.module.url(forResource: "default", withExtension: "metallib") != nil
 
+    private struct ArrivalCheck: Equatable {
+        let serial: Int
+        let reached: Bool
+    }
+
     func body(content: Content) -> some View {
-        content
+        let reached = targetCenter.map {
+            LAAGlassTabBarLayout.lensHasReached(center: center, target: $0, itemWidth: item)
+        } ?? true
+        let arrivalCheck = ArrivalCheck(serial: arrivalSerial, reached: reached)
+        return content
             .layerEffect(ShaderLibrary.bundle(.module).laaTabRefraction(
                 .float2(center, LAATabBarToken.height / 2), .float2(size), .float(amount), .color(palette.bg)),
                 maxSampleOffset: CGSize(width: LAASpace.s8, height: LAASpace.s8),
@@ -55,6 +67,9 @@ struct LAATabLens: ViewModifier, Animatable {
                 .offset(x: center - size.width / 2)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+            }
+            .onChange(of: arrivalCheck) { _, next in
+                if next.serial > 0, next.reached { onArrive?(next.serial) }
             }
     }
 }

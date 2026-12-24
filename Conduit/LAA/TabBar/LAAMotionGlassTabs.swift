@@ -155,9 +155,7 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
     @StateObject private var cache = LAAMotionTabCache()
     @State private var activeEvent: LAAMotionTabEvent?
     @State private var activeFrame: Int = 0
-    @State private var lensArrived: Bool = true
     @State private var eventSerial: Int = 0
-    @State private var lastFiredSelection: LAATab?
 
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
@@ -169,17 +167,6 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
         "\(displayScale)-\(shouldPrepare)-\(reduceMotion)-\(cache.purgeCount)"
     }
 
-    private var motionSelection: Binding<LAATab> {
-        Binding(
-            get: { selection },
-            set: { next in
-                let previous = selection
-                selection = next
-                if next != previous { fire(next) }
-            }
-        )
-    }
-
     private var motionTabs: [LAAGlassTab<LAATab>] {
         let badge = fallbackTabs.first(where: { $0.id == .work })?.badge ?? 0
         let useMotion = cache.readyScale == displayScale
@@ -188,10 +175,6 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
             if useMotion, let kind,
                let pair = cache.staticImages[.init(kind: kind, scale: displayScale)] {
                 let regular = Image(uiImage: pair.regular).renderingMode(.template)
-                if let event = activeEvent, event.tab == tab, event.kind == kind, !lensArrived {
-                    return LAAGlassTab(tab, title: tab.title, image: regular, selectedImage: regular,
-                                       selectedAccent: nil, badge: tab == .work ? badge : 0)
-                }
                 let selected: LAAMotionTabCache.Selected
                 if let event = activeEvent, event.tab == tab, event.kind == kind,
                    let strip = cache.strips[.init(kind: kind, scale: displayScale)],
@@ -213,8 +196,9 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .laaGlassTabBar(motionTabs, selection: motionSelection, isExpanded: $isExpanded,
-                            isHidden: isHidden, app: app, onReselect: onReselect) {
+            .laaGlassTabBar(motionTabs, selection: $selection, isExpanded: $isExpanded,
+                            isHidden: isHidden, app: app, onReselect: onReselect,
+                            onLensArrival: { arrived in fire(arrived) }) {
                 card()
             }
             .task(id: prepareID) {
@@ -224,9 +208,7 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
             .task(id: activeEvent) {
                 await runEvent()
             }
-            .onChange(of: selection) { _, next in
-                if next != lastFiredSelection { fire(next) }
-            }
+            .onChange(of: selection) { _, next in if activeEvent?.tab != next { cancel() } }
             .onChange(of: reduceMotion) { _, reduce in if reduce { cancel() } }
             .onChange(of: scenePhase) { _, phase in if phase != .active { cancel() } }
             .onChange(of: visibleActive) { _, active in if !active { cancel() } }
@@ -236,29 +218,24 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
     }
 
     private func fire(_ next: LAATab) {
-        guard next != lastFiredSelection else { return }
-        lastFiredSelection = next
         guard !reduceMotion, scenePhase == .active, visibleActive, !isHidden, !isExpanded else { return }
         guard let kind = LAAMotionTabKind.motionKind(for: next) else { return }
         guard cache.readyScale == displayScale,
               let strip = cache.strips[.init(kind: kind, scale: displayScale)], strip.count > 1 else { return }
         eventSerial &+= 1
         activeFrame = 0
-        lensArrived = false
         activeEvent = LAAMotionTabEvent(serial: eventSerial, tab: next, kind: kind)
     }
 
     private func cancel() {
         activeEvent = nil
         activeFrame = 0
-        lensArrived = true
     }
 
     private func clearEvent(_ event: LAAMotionTabEvent) {
         guard activeEvent == event else { return }
         activeEvent = nil
         activeFrame = 0
-        lensArrived = true
     }
 
     @MainActor
@@ -268,13 +245,9 @@ struct LAAMotionGlassTabBarModifier<Card: View>: ViewModifier {
             clearEvent(event)
             return
         }
-        let clock = ContinuousClock()
-        let arrivalLeadIn: Double = 0.12
-        do { try await clock.sleep(until: clock.now + .seconds(arrivalLeadIn), tolerance: .milliseconds(2)) } catch { return }
-        guard !Task.isCancelled, activeEvent == event, selection == event.tab else { return }
-        lensArrived = true
         let n = strip.count - 1
         let duration = event.kind.settleDuration
+        let clock = ContinuousClock()
         let start = clock.now
         var index = 0
         while index <= n {

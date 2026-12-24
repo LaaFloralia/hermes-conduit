@@ -222,6 +222,23 @@ final class LAAReferenceMotionTests: XCTestCase {
         }
     }
 
+    /// The strip waits for the lens to near the tab, then settles inside the 0.9 s UI-test capture window:
+    /// positive wait for adjacent and distant hops, instant under Reduce Motion.
+    func testTabIconLensArrivalWaitAndSettleFitWithinObservationWindow() {
+        let hops = [(from: 0, to: 1), (from: 2, to: 0)]
+        for tab in LAATab.destinations {
+            guard let kind = LAAMotionTabKind.motionKind(for: tab) else { continue }
+            for hop in hops {
+                let delay = LAAGlassTabBarLayout.lensArrivalDelay(from: hop.from, to: hop.to, reduceMotion: false)
+                XCTAssertGreaterThan(delay, 0, "\(tab) hop \(hop.from)->\(hop.to)")
+                XCTAssertEqual(LAAGlassTabBarLayout.lensArrivalDelay(from: hop.from, to: hop.to, reduceMotion: true), 0,
+                               "\(tab) Reduce Motion lights at once")
+                XCTAssertLessThan(delay + kind.settleDuration, 0.85,
+                                  "\(tab) hop \(hop.from)->\(hop.to) settles inside the 0.9 s capture")
+            }
+        }
+    }
+
     private func coverage(_ view: some View) throws -> Int {
         let renderer = ImageRenderer(content: view.foregroundStyle(.black))
         renderer.scale = 3

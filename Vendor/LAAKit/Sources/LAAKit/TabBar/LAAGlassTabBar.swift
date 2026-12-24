@@ -251,6 +251,37 @@ public enum LAAGlassTabBarLayout {
 
     /// The coordinate space of the slide gesture: the tab capsule.
     static let trackSpace = "laa.tabbar.track"
+
+    // MARK: Lens arrival timing (tab icons light when the sliding lens nears the target)
+
+    /// How long the destination tab waits before its active tint and `selectedAccent` light: none under
+    /// Reduce Motion or when the selection did not change, `0.18` s for an adjacent hop, `0.22` s for two or more.
+    public static func lensArrivalDelay(from: Int, to: Int, reduceMotion: Bool) -> Double {
+        if reduceMotion || from == to { return 0 }
+        let hops = abs(to - from)
+        return hops <= 1 ? 0.18 : 0.22
+    }
+
+    /// The part of `lensArrivalDelay` still left after `elapsed` seconds of the finger's scrub (horizontal
+    /// slide) already moved the lens toward the target. Clamped at zero; negative or non-finite elapsed is safe.
+    public static func remainingLensArrivalDelay(from: Int, to: Int, elapsed: Double = 0,
+                                                 reduceMotion: Bool) -> Double {
+        let base = lensArrivalDelay(from: from, to: to, reduceMotion: reduceMotion)
+        if base <= 0 || !elapsed.isFinite { return base }
+        return max(0, base - max(0, elapsed))
+    }
+
+    /// Fraction of one slot width within which the animated lens `center` counts as having arrived at `target`.
+    public static let lensArrivalToleranceFraction: Double = 0.12
+
+    /// Safety ceiling (seconds) for arrival completion if SwiftUI suppresses intermediate `Animatable` frames.
+    public static let lensArrivalFallbackDelay: Double = 0.50
+
+    /// True once the animated lens' live `center` is within `lensArrivalToleranceFraction * itemWidth` of `target`.
+    public static func lensHasReached(center: Double, target: Double, itemWidth: Double) -> Bool {
+        guard center.isFinite, target.isFinite, itemWidth > 0 else { return true }
+        return abs(center - target) <= itemWidth * lensArrivalToleranceFraction
+    }
 }
 
 public extension View {
@@ -261,11 +292,12 @@ public extension View {
     /// `laaTabBarClearance(_:)` to each tab's root.
     func laaGlassTabBar<ID: Hashable, Card: View>(
         _ tabs: [LAAGlassTab<ID>], selection: Binding<ID>, isExpanded: Binding<Bool>, isHidden: Bool = false,
-        app: LAAAppIdentity, onReselect: ((ID) -> Void)? = nil, @ViewBuilder card: @escaping () -> Card
+        app: LAAAppIdentity, onReselect: ((ID) -> Void)? = nil, onLensArrival: ((ID) -> Void)? = nil,
+        @ViewBuilder card: @escaping () -> Card
     ) -> some View {
         overlay {
             LAAGlassTabBarOverlay(tabs: tabs, selection: selection, isExpanded: isExpanded, isHidden: isHidden,
-                                  app: app, onReselect: onReselect, card: card)
+                                  app: app, onReselect: onReselect, onLensArrival: onLensArrival, card: card)
         }
     }
 
@@ -329,6 +361,7 @@ struct LAAGlassTabBarOverlay<ID: Hashable, Card: View>: View {
     let isHidden: Bool
     let app: LAAAppIdentity
     let onReselect: ((ID) -> Void)?
+    var onLensArrival: ((ID) -> Void)? = nil
     let card: () -> Card
     /// The keyboard came up for a field inside the open card: it must not hide the bar it belongs to.
     @State private var keyboardOwnedByCard = false
@@ -362,7 +395,7 @@ struct LAAGlassTabBarOverlay<ID: Hashable, Card: View>: View {
                 if !hidden {
                     LAAGlassTabBar(tabs: tabs, selection: $selection, isExpanded: $isExpanded, app: app,
                                    available: available, maxCardHeight: proxy.size.height * LAATabBarToken.Card.maxHeight,
-                                   onReselect: onReselect, card: card)
+                                   onReselect: onReselect, onLensArrival: onLensArrival, card: card)
                         .scaleEffect(x: arrived || reduceMotion ? 1 : 0.94,
                                      y: arrived || reduceMotion ? 1 : 0.82, anchor: .bottom)
                         .offset(y: arrived || reduceMotion ? 0 : LAASpace.s16)
@@ -428,6 +461,7 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
     let available: Double
     let maxCardHeight: Double
     let onReselect: ((ID) -> Void)?
+    let onLensArrival: ((ID) -> Void)?
     let card: () -> Card
 
     @Namespace private var space
@@ -452,10 +486,23 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
     @GestureState private var fingerDown = false
     @State private var pull = LAATabBarPull()
     @GestureState private var cardPull = LAATabBarPull()
+    /// The tab whose icon is currently lit (active tint + `selectedAccent`). During a lens slide it stays on the
+    /// old tab only while the finger is down, then is nil until the lens reaches the destination.
+    @State private var litSelection: ID?
+    /// A destination waiting for the lens to near it before it lights; serial discards stale sleeps.
+    @State private var pendingArrival: ArrivalRequest?
+    @State private var arrivalSerial: Int = 0
+    /// Set when the finger already dragged the lens onto the target: that selection lights at once.
+    @State private var skipNextArrivalDelayForID: ID?
+
+    private struct ArrivalRequest: Equatable {
+        let serial: Int
+        let id: ID
+    }
 
     public init(tabs: [LAAGlassTab<ID>], selection: Binding<ID>, isExpanded: Binding<Bool>, app: LAAAppIdentity,
                 available: Double, maxCardHeight: Double = 520, onReselect: ((ID) -> Void)? = nil,
-                @ViewBuilder card: @escaping () -> Card) {
+                onLensArrival: ((ID) -> Void)? = nil, @ViewBuilder card: @escaping () -> Card) {
         self.tabs = Array(tabs.prefix(LAATabBarToken.maxTabs))
         _selection = selection
         _isExpanded = isExpanded
@@ -463,7 +510,9 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         self.available = available
         self.maxCardHeight = maxCardHeight
         self.onReselect = onReselect
+        self.onLensArrival = onLensArrival
         self.card = card
+        _litSelection = State(initialValue: selection.wrappedValue)
     }
 
     private var widths: (bar: Double, item: Double) {
@@ -524,6 +573,35 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         .animation(morph, value: isExpanded)
         .animation(lift > 0 ? nil : press, value: lift)
         .sensoryFeedback(.selection, trigger: selection)
+        .onAppear { if pendingArrival == nil { litSelection = selection } }
+        .onChange(of: selection) { old, new in
+            let skip = (skipNextArrivalDelayForID == new)
+            skipNextArrivalDelayForID = nil
+            if reduceMotion || skip || old == new {
+                arrivalSerial &+= 1
+                pendingArrival = nil
+                litSelection = new
+                onLensArrival?(new)
+            } else {
+                litSelection = nil
+                arrivalSerial &+= 1
+                pendingArrival = ArrivalRequest(serial: arrivalSerial, id: new)
+            }
+        }
+        .task(id: pendingArrival) {
+            guard let request = pendingArrival else { return }
+            do {
+                try await ContinuousClock().sleep(for: .seconds(LAAGlassTabBarLayout.lensArrivalFallbackDelay),
+                                                 tolerance: .milliseconds(10))
+            } catch { return }
+            completeArrival(serial: request.serial)
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            if reduced {
+                pendingArrival = nil
+                litSelection = selection
+            }
+        }
         .task(id: tapLift) {
             guard tapLift != nil else { return }
             do { try await Task.sleep(for: .seconds(LAAMotionToken.quick)) } catch { return }
@@ -533,6 +611,8 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
             guard expanded else { return }
             tapLift = nil
             endSlide()
+            pendingArrival = nil
+            litSelection = selection
             headerFocused = true
         }
         .onChange(of: fingerDown) { _, down in
@@ -563,6 +643,7 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         let center = dragX.map { LAAGlassTabBarLayout.clampedCenterX($0, count: tabs.count, itemWidth: item) }
             ?? LAAGlassTabBarLayout.centerX(ofIndex: index, itemWidth: item)
         let lifted = pull.axis != .vertical && (isDragging || tapLift != nil) && !reduceMotion && !reduceTransparency
+        let targetCenter = pendingArrival != nil ? LAAGlassTabBarLayout.centerX(ofIndex: index, itemWidth: item) : nil
         let state = IndicatorState(index: index, dragX: dragX, lifted: lifted, stretch: dragStretch)
         return HStack(spacing: 0) {
             ForEach(tabs) { tab in
@@ -571,7 +652,9 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         }
         .padding(LAATabBarToken.inset)
         .frame(height: LAATabBarToken.height)
-        .modifier(LAATabLens(item: item, center: center, lift: lifted ? 1 : 0, stretch: dragStretch))
+        .modifier(LAATabLens(item: item, center: center, lift: lifted ? 1 : 0, stretch: dragStretch,
+                             targetCenter: targetCenter, arrivalSerial: pendingArrival?.serial ?? 0,
+                             onArrive: { serial in completeArrival(serial: serial) }))
         .animation(reduceMotion ? nil : (isDragging ? follow : press), value: state)
         // laa-design:allow pill The hit shape of the OS glass tab capsule (not a fill).
         .contentShape(Capsule())
@@ -620,7 +703,10 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
                 }
                 let target = tabID(atX: value.location.x, item: item) ?? selection
                 let reselect = target == selection && dragStartID == selection && !dragLeftStart
-                if target != selection { selection = target }
+                if target != selection {
+                    skipNextArrivalDelayForID = (pull.axis == .horizontal && dragHoverID == target) ? target : nil
+                    selection = target
+                }
                 if reselect { onReselect?(target) }
             }
     }
@@ -634,6 +720,15 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         dragLeftStart = false
     }
 
+    /// Finish a pending arrival if the serial and selection still match (called by the lens' geometric
+    /// arrival or the fallback timeout; idempotent so a late caller is ignored).
+    private func completeArrival(serial: Int) {
+        guard let pending = pendingArrival, pending.serial == serial, selection == pending.id else { return }
+        pendingArrival = nil
+        litSelection = pending.id
+        onLensArrival?(pending.id)
+    }
+
     /// VoiceOver, Switch Control and Full Keyboard Access activate a tab directly.
     private func activate(_ id: ID) {
         if id == selection {
@@ -645,8 +740,14 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
 
     private func tabItem(_ tab: LAAGlassTab<ID>) -> some View {
         let selected = tab.id == selection
-        // While a finger is on the bar the tab under it is lit; otherwise the selected one.
-        let lit = (dragHoverID ?? selection) == tab.id
+        // While a horizontal finger drags across the bar, the tab under it is lit; otherwise only the tab the
+        // lens has reached (`litSelection`) is lit, never the destination before the lens arrives.
+        let lit: Bool
+        if pull.axis == .horizontal, let hover = dragHoverID {
+            lit = hover == tab.id
+        } else {
+            lit = litSelection == tab.id
+        }
         // Every icon keeps one identity whatever is selected (it pairs only with the Close circle's icon when
         // the bar opens). Switching the pairing on with the selection re-created both icons and flew a ghost
         // of each between the two slots on every tab change.
