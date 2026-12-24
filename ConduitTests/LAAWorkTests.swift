@@ -2375,7 +2375,7 @@ final class LAAWorkTests: XCTestCase {
     }
 
     func testReviewerMergedHistoryDurationsAndFailureCopy() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let now = Date(timeIntervalSince1970: 1_800_043_200)
         let events: [LAAReviewerSnapshot.Event] = [
             .init(at: isoDate(now.addingTimeInterval(-120)), kind: "started", count: 2),
             .init(at: isoDate(now.addingTimeInterval(-1560)), kind: "finished", count: 1),
@@ -2533,7 +2533,7 @@ final class LAAWorkTests: XCTestCase {
         )
         let tally = LAAWorkReviewerTally(sessions: verifying)
         let line2 = LAAWorkReviewerCopy.headerLine2(snapshot: running, sessions: verifying, tally: tally, now: now)
-        XCTAssertEqual(line2.full, "S12, S15, S18 · 1m")
+        XCTAssertEqual(line2.full, "S12 +2 · 1m")
         XCTAssertEqual(LAAWorkReviewerCopy.stateWord(running).text, "Verifying 3")
         XCTAssertEqual(LAAWorkReviewerCopy.stateWord(running).tone, .link)
         XCTAssertEqual(LAAWorkReviewerCopy.hero(running, sessions: verifying, now: now).sentence,

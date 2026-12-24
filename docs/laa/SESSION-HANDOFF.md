@@ -2,6 +2,19 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
+## 2026-12-24｜Work › Sessions Ultra 1優先・Ultra 1/2・Colab・Web Gemini省行数表示とVeritas UI/UX刷新（master統合・Bridge稼働反映・アプリは次回結合ビルド収録待ち：`req_f0ee42b2fc65`）
+
+- Change:
+  - **Backend Ultra 1 → Ultra 2 優先ルーティング (`hq/harness/{subscription_routing.py,quota_gate.py,google_quota_state.py}`)**: `selected='ultra2'` 固定既定を除去し `google_accounts_for()` による `ultra` → `ultra2` 優先・自動フェイルオーバーを全経路へ統一（`account-priority.json` `preferred: "ultra"`, `computePreferred: "ultra"` 適用済）。
+  - **Bridge Compute & Veritas Telemetry (`bridge/src/{sessions/{google-pools.mjs,colab-status.mjs,daemon.mjs,reviewer-state.mjs},routes/{sessions.mjs,index.mjs}}`)**: `GET /v1/sessions/reviewer` に `compute` (`laa.google-compute.v1`: `google` 優先/実稼働/フェイルオーバー理由/残枠/`endsOn`、`colab` Ultra 1/2 実枠・CU・Colab LLM、`web` Web Gemini 24h実行・稼働・制限) と弱ETag 304安定化（`observedAt`/Colab `updatedAt` 除外、CU整数丸め）を追加。`GET /v1/sessions` に open `pi-colab-llm` の `colab` (`account` 含む) および事前切捨て前の `checkedCount`/`unmetCount`/`residualCount` を付与。
+  - **Hortensia Sessions & Veritas UI/UX (`Conduit/LAA/Work/{LAAWorkCompute,LAAWorkReviewer,LAAWorkSessionParts,LAAWorkSessionsSection,LAAWorkDesktop,LAAWorkModels}.swift`)**: 既存4行ヘッダー・既存Session行数を一切増やさず2行目右セルに `Ultra 1` / `Ultra 1 → 2` + `Web ...` + `Colab U1 x/5 · U2 y/5`（タップで `Google` 詳細シート）を統合。行メタデータでモデル名末尾省略時に `Ultra 1`/`Ultra 2`/`Colab U1`/`Colab U2` を保護。`Veritas` セル・タップ後の検収シート・行内表示・詳細 `LAAWorkReviewerInspectionCard` を再設計（日本語状態文・5列集計・クリック遷移・履歴統合・未達コード日本語化）。
+- Evidence:
+  - **HQ Harness**: `test_account_priority` / `test_subscription_routing` / `test_google_quota_state` / `test_agy_pool` / `test_pi_google_pool` 155/155 PASS + `test_subscription_admission` Google 5/5 PASS。ライブ `laa-agy-pool pick` / `laa-quota-gate` / `google_quota_state` 実証済。
+  - **Bridge**: `google-pools` / `colab-status` / `sessions` 71/71 PASS、`smoke:stability:offline` PASS、本番再起動後 `smoke:stability` 8/8 PASS + ライブ `GET /v1/sessions/reviewer` で `Ultra 1 → 2`・Colab U1/U2・Web Gemini・304 ETag 実測確認。
+  - **Grok Build Mac VM** (`gvm-20261224T134828Z-40dde7f919`, `https://cursor.com/agents/bc-c4d7f1bd-2256-4365-97d6-babbede82af8`, `bc029ab74`, `macOS 26.6.2 arm64` / `Xcode 27.2` / `iPhone 18 Pro iOS 27.2`, `$0` extra / `0` Xcode Cloud min): weak-date PASS (`11` binaries)、Catalyst build & `LAAMacCatalystTests/testWorkReviewerComputeFixturesAndFormattingOnMacCatalyst` PASS (`1/1`)、iOS XCTests `129/131` PASS（`LAAWorkSessionsUXCaptureUITests` 6/6、`LAAWorkDotsUITests`・`LAAHarnessSelectionTests`・`LAABridgeRecoveryTests`・`LAADesignTokensTests` 全PASS；残り2件は新規テスト側の期待値誤り `S12 +2`・UTC日付跨ぎを修正済）、全25枚（iPhone 21枚 + Mac Catalyst 4枚）および製品6ファイルが `laa-design check --surface app` error 0 / warning 0（背景余白 87.2%〜96.7%）。
+  - **設計検証**: Claude Opus 5.6 XHigh Iris 設計正本（`iris-ux-spec.md` §1〜11）準拠。撮影後の独立 Opus 5.6 XHigh `delivery-design-review` は Claude 5h 枠枯渇＋`work-engine` ドレイン中のため本ターン未実施（25枚の実撮影は Neon XHigh が §10 全11項目＋Before比較で視覚照合済）。
+- Release: Bridge は本番即時再起動・稼働確認済。Hortensia アプリ変更は `master` 統合済、Xcode Cloud 2026-12 無料枠 0.0 分のため次回結合ビルド（2027-01-01 UTC リセット後）で配信収録。物理 iPhone 実機確認なし。
+
 ## 2026-12-24｜Floralia icons, Parcel opening by default, cassette deck (`req_dd00ea8aa561`, `req_hortensia_ux_atalanta_20261224`)
 
 - Change:
