@@ -2,6 +2,26 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
+## 2026-12-24｜Floralia icons, Parcel opening by default, cassette deck (`req_dd00ea8aa561`, `req_hortensia_ux_atalanta_20261224`)
+
+- Change:
+  - **Floralia glyphs**: 71 hand-drawn, multi-color, animated icons from one source, `design/flora.json` in laa-brand-system (author script `scripts/flora_author.py`), generated into `LAAFlora.generated.swift`. They replace the star (Focus) and terminal (Studio) tab icons and the single-color symbols on every screen. Ink follows the caller's foreground, leaf the theme accent, petal the theme second. Unselected is quiet, selected is full color. `LAAIconImage.flora(_:)` maps system symbol names to glyphs.
+  - **Stay system symbols on purpose**: chevrons, arrows, ticks, crosses, warnings, trash, play/stop, icons whose color is a state (the mic while recording), system-drawn menus, widgets, Watch and App Intents.
+  - **Opening**: Parcel is the default. Parcel / Staff Rise / Off is in Settings › Appearance › Opening; a saved choice is kept.
+  - **Cassette**: `LAABGMCassette.swift`; the tape loads, its reels turn, and the deck keys hang under it in the Profile card and in the player.
+  - **Text**: multi-line fields draw their placeholder with `laaInputPlaceholder(_:shown:)`, because the system prompt cut the tops off Japanese; the search words sit in the glass.
+- **Plan on phones narrower than 440 pt**: the day grid and Routine measured themselves and kept a 440 pt page; they now take the width they are offered.
+- Kit: pinned to laa-brand-system `8118500`, synced with `scripts/snapshot.py`. Its `VERSION` says 0.10.0, and so does another commit on kit master (motion icons for Triteleia and Gazania); the two were merged there as **0.11.0**. Go by the commit, and take 0.11.0 at the next sync.
+- Film harness: `ConduitUITests/LAALaunchFilmUITests.swift` and `scripts/laa/lab/vm-film.sh` record 20+ named shots on the Grok VM. `FILM_MARK` is written BEFORE the tap and a slow VM can tap seconds later, so read presses from the picture, not from the marks.
+- **Flora and Morgan** (J19 art, J46 bundling): `laa/staff-flora-morgan-20261224` (`3ebfebdc1`) merged without conflicts; after any change of adopted art run `scripts/laa/staff_3d/widget_stills.py --check`.
+- Evidence: Grok Build Mac VM, Xcode 27.2, $0.00 additional use.
+  - Run 3 (`13fd1a9d3`): 80/80 unit tests; 20 of 22 films on a 440 pt phone, the other two stopped at one stale test line.
+  - Run 4 (`5f1f0bae1`): 115/115 unit tests, on a 402 pt iPhone 18 Pro. It showed Plan running off both edges below 440 pt (on master since 2026-12-06).
+  - Run 5 (`f95a554ab`, receipt `gvm-20261224T102829Z-9af3d01122`, iPhone 16 Pro Max): 207/207 unit tests, 8 of 8 films, Flora and Morgan included. Stills read by eye, light and dark.
+  - After run 5 only master's `9f20dcc0b` (call receipt, `asc.mjs`) was merged in: iOS and Catalyst type checks clean, its call fixture and 17 script tests pass. That merge itself has not run on a simulator.
+  - Not seen in a picture: the narrow-phone fix (covered by `LAATodayPhoneWidthTests` at 375, 390, 402 and 440 pt) and Reduce Motion. No physical iPhone check.
+- Release: Merged first; TestFlight and the Mac mini follow from the merge commit under J17. Read the build number and state from App Store Connect.
+
 ## 2026-12-24｜Hortensia UI/UX・ボタン/アイコン正規化・Liquid Glass・J15スプリング・0ms子Agentピル（master統合・次回結合ビルド収録待ち：`req_2bef2e203abe`, `req_f628e97911d5`, `req_5ca2e11760d3`, `req_50a91129038a`, `req_b6ad7b6d2864`）
 
 - Change:
