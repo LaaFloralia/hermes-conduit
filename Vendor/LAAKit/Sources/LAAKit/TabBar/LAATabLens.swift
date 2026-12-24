@@ -10,6 +10,7 @@ struct LAATabLens: ViewModifier, Animatable {
     var targetCenter: Double? = nil
     var arrivalSerial: Int = 0
     var onArrive: ((Int) -> Void)? = nil
+    @State private var arrivalTracker = LAAGlassTabBarArrivalTracker()
     @Environment(\.laaPalette) private var palette
     @Environment(\.colorScheme) private var scheme
     @LAAReduceTransparency private var reduceTransparency
@@ -69,7 +70,9 @@ struct LAATabLens: ViewModifier, Animatable {
                 .accessibilityHidden(true)
             }
             .onChange(of: arrivalCheck) { _, next in
-                if next.serial > 0, next.reached { onArrive?(next.serial) }
+                if arrivalTracker.observe(serial: next.serial, reached: next.reached) {
+                    onArrive?(next.serial)
+                }
             }
     }
 }

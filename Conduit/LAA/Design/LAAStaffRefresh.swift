@@ -316,12 +316,6 @@ private struct LAAStaffRefreshScene: View {
 
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
-    /// Under Reduce Motion the working figure is a still picture; only pulling and leaving need the clock.
-    private var holdsStill: Bool {
-        guard reduceMotion, case .working = model.phase else { return false }
-        return true
-    }
-
     var body: some View {
         let shown = model.phase != .idle
         GeometryReader { proxy in
@@ -329,7 +323,8 @@ private struct LAAStaffRefreshScene: View {
                 let safeTop = LAAStaffRefreshProbe.windowSafeTop
                 let hasIsland = LAAStaffRefreshFrame.hasIsland(safeTop: safeTop)
                 let edge = LAAStaffRefreshFrame.islandEdge(safeTop: safeTop)
-                TimelineView(.animation(paused: holdsStill)) { context in
+                // Runs under Reduce Motion too: the figure's floor follows the closing list.
+                TimelineView(.animation) { context in
                     LAAStaffRefreshFrame(pose: pose(at: context.date), portrait: portrait, spark: palette.accent, hasIsland: hasIsland,
                                          opening: hasIsland ? edge - LAAStaffRefreshFrame.islandSize.height / 2 : edge)
                 }

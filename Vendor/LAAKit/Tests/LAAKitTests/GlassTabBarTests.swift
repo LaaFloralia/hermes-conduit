@@ -273,6 +273,68 @@ struct GlassTabBarTests {
         #expect(LAAGlassTabBarLayout.lensHasReached(center: .infinity, target: 100, itemWidth: 64))
     }
 
+    /// The arrival tracker never accepts the pre-animation target snapshot: a new serial must first be observed
+    /// away from its target before a reached frame can complete arrival. Mid-flight frames stay unlit and the
+    /// 12% tolerance still decides the arrival frame.
+    @Test func arrivalTrackerBlocksPreAnimationTargetSnapshot() {
+        var tracker = LAAGlassTabBarArrivalTracker()
+        #expect(tracker.armedSerial == 0)
+        #expect(!tracker.sawAwayFromTarget)
+        // Frame 0: selection changed, body evaluated with the final target center before interpolation starts.
+        var arrived = tracker.observe(serial: 1, center: 100, target: 100, itemWidth: 64)
+        #expect(!arrived)
+        #expect(tracker.armedSerial == 1)
+        #expect(!tracker.sawAwayFromTarget)
+        // Departure frame: the lens is still at the previous tab.
+        arrived = tracker.observe(serial: 1, center: 36, target: 100, itemWidth: 64)
+        #expect(!arrived)
+        #expect(tracker.sawAwayFromTarget)
+        // Mid-flight frames stay unlit.
+        arrived = tracker.observe(serial: 1, center: 60, target: 100, itemWidth: 64)
+        #expect(!arrived)
+        arrived = tracker.observe(serial: 1, center: 80, target: 100, itemWidth: 64)
+        #expect(!arrived)
+        arrived = tracker.observe(serial: 1, center: 92.0, target: 100, itemWidth: 64)
+        #expect(!arrived)
+        // Arrival within the 12% tolerance lights the tab.
+        arrived = tracker.observe(serial: 1, center: 92.5, target: 100, itemWidth: 64)
+        #expect(arrived)
+        arrived = tracker.observe(serial: 1, center: 100, target: 100, itemWidth: 64)
+        #expect(arrived)
+    }
+
+    /// Serial 0 (no pending arrival) never fires, and a rapid double-tap mid-flight resets the tracker so the
+    /// new serial's frame-0 target snapshot is blocked until the lens is observed away from the new target.
+    @Test func arrivalTrackerIgnoresZeroSerialAndResetsOnRapidRetarget() {
+        var tracker = LAAGlassTabBarArrivalTracker()
+        var arrived = tracker.observe(serial: 0, reached: true)
+        #expect(!arrived)
+        arrived = tracker.observe(serial: -1, reached: true)
+        #expect(!arrived)
+        #expect(tracker.armedSerial == 0)
+        #expect(!tracker.sawAwayFromTarget)
+        // Serial 1: away, then reached.
+        arrived = tracker.observe(serial: 1, reached: false)
+        #expect(!arrived)
+        arrived = tracker.observe(serial: 1, reached: true)
+        #expect(arrived)
+        // Rapid double-tap mid-flight: serial 2 arms fresh and blocks a frame-0 target snapshot.
+        arrived = tracker.observe(serial: 2, reached: true)
+        #expect(!arrived)
+        #expect(tracker.armedSerial == 2)
+        #expect(!tracker.sawAwayFromTarget)
+        // Still blocked until the lens is observed away from the new target.
+        arrived = tracker.observe(serial: 2, reached: true)
+        #expect(!arrived)
+        arrived = tracker.observe(serial: 2, reached: false)
+        #expect(!arrived)
+        #expect(tracker.sawAwayFromTarget)
+        arrived = tracker.observe(serial: 2, reached: true)
+        #expect(arrived)
+        // The fallback safety net stays long enough for a mount stall plus the spring travel.
+        #expect(LAAGlassTabBarLayout.lensArrivalFallbackDelay == 1.20)
+    }
+
     /// The accent is drawn in `second` over the selected tab only, and a bar without one draws no `second`.
     /// Ink fills the left part of each glyph, the accent the right part. This is a still: the rule that two
     /// frames of a glyph never cross-fade is a transaction and is judged on a recording.

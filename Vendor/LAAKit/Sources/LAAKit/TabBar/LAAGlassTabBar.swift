@@ -279,12 +279,48 @@ public enum LAAGlassTabBarLayout {
     public static let lensArrivalToleranceFraction: Double = 0.12
 
     /// Safety ceiling (seconds) for arrival completion if SwiftUI suppresses intermediate `Animatable` frames.
-    public static let lensArrivalFallbackDelay: Double = 0.50
+    /// Long enough that a main-thread tab mount stall (~0.3–0.5 s) plus the spring travel (~0.35 s) never beats
+    /// the live geometric arrival, while still lighting a tab if the bar is off-screen and never animates.
+    public static let lensArrivalFallbackDelay: Double = 1.20
 
     /// True once the animated lens' live `center` is within `lensArrivalToleranceFraction * itemWidth` of `target`.
     public static func lensHasReached(center: Double, target: Double, itemWidth: Double) -> Bool {
         guard center.isFinite, target.isFinite, itemWidth > 0 else { return true }
         return abs(center - target) <= itemWidth * lensArrivalToleranceFraction
+    }
+}
+
+/// Two-phase geometric arrival guard for the sliding lens. A selection change can evaluate the lens body once
+/// with the final target `center` before `Animatable` interpolation starts from the previous tab, so a bare
+/// proximity check would report arrival on frame 0. The tracker arms on a new serial, requires the lens to be
+/// observed away from the target at least once, and only then accepts a reached frame.
+public struct LAAGlassTabBarArrivalTracker: Equatable, Sendable {
+    /// The serial currently armed; `0` means no pending arrival.
+    public private(set) var armedSerial: Int = 0
+    /// True once the lens has been observed away from the armed serial's target.
+    public private(set) var sawAwayFromTarget: Bool = false
+
+    public init() {}
+
+    /// Records one lens observation for `serial` and returns true only when the lens was seen away from the
+    /// target for this serial and is now within tolerance. A serial <= 0 never arrives.
+    public mutating func observe(serial: Int, reached: Bool) -> Bool {
+        guard serial > 0 else { return false }
+        if serial != armedSerial {
+            armedSerial = serial
+            sawAwayFromTarget = false
+        }
+        if !reached {
+            sawAwayFromTarget = true
+            return false
+        }
+        return sawAwayFromTarget
+    }
+
+    /// Convenience: evaluates `LAAGlassTabBarLayout.lensHasReached` for the live center and target.
+    public mutating func observe(serial: Int, center: Double, target: Double, itemWidth: Double) -> Bool {
+        observe(serial: serial,
+                reached: LAAGlassTabBarLayout.lensHasReached(center: center, target: target, itemWidth: itemWidth))
     }
 }
 
