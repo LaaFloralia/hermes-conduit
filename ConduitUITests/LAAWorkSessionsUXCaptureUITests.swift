@@ -19,6 +19,9 @@ final class LAAWorkSessionsUXCaptureUITests: XCTestCase {
             "-AppleLanguages", "(ja)",
             "-AppleLocale", "ja_JP",
         ]
+        if fixture != "unknown" {
+            args += ["-laa-work-dots-fixture", "dual-active", "-laa-work-build-env-fixture", "idle"]
+        }
         args += extra
         app.launchArguments = args
         app.launchEnvironment["LAA_BRIDGE_DEFAULT_ADDRESS"] = "http://127.0.0.1:1"

@@ -2137,7 +2137,7 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(nowHeader.accessible, "実行中")
 
         let limitedHeader = LAAWorkComputePresentation.webHeader(
-            web(webAccount(limited: true, lastSubmitAt: now.addingTimeInterval(-19 * 3600))), now: now)
+            web(webAccount(lastSubmitAt: now.addingTimeInterval(-19 * 3600), limited: true)), now: now)
         XCTAssertEqual(limitedHeader.full, "Web Limited")
         XCTAssertEqual(limitedHeader.tone, .text)
 
@@ -2345,7 +2345,7 @@ final class LAAWorkTests: XCTestCase {
         let compute = LAAReviewerSnapshot.Compute(
             schema: "1",
             google: googleCompute(preferred: "ultra1", active: "ultra2", reason: "weekly", accounts: [
-                googleAccount("ultra1", weekly: 0, fiveDisabled: true, fiveHour: 100),
+                googleAccount("ultra1", weekly: 0, fiveHour: 100, fiveDisabled: true),
                 googleAccount("ultra2", weekly: 44, fiveHour: 52),
             ]),
             colab: .init(preferred: "ultra1", fresh: true, accounts: [
@@ -2439,7 +2439,7 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertTrue(LAAWorkReviewerCopy.hasDetails(LAAWorkSession.ReviewerState(status: "rework", unmetCount: 1)))
 
         let full = LAAWorkSession.ReviewerState(
-            status: "rework", note: "直してください", stage: "旧ステージ",
+            status: "rework", stage: "旧ステージ", note: "直してください",
             checkedCount: 4, unmetCount: 2, residualCount: 1)
         XCTAssertEqual(LAAWorkReviewerCopy.rowCount(full)?.english, "Unmet 2")
         XCTAssertEqual(LAAWorkReviewerCopy.collapsedCounts(full), "Checked 4 · Unmet 2 · Residual 1")

@@ -214,7 +214,7 @@ struct LAAWorkSessionsSection: View {
         let index = renderIndexCache.index(sessions: displayedSessions, projects: projects, query: searchText, projectOrder: projectOrder)
         return VStack(alignment: .leading, spacing: LAASpace.s12) {
             sessionsHeader
-            if let failure { LAAWorkFailure(text: failure) { Task { await load(userInitiated: true) } } }
+            if let failure, !showsReviewerFixture { LAAWorkFailure(text: failure) { Task { await load(userInitiated: true) } } }
             if engineDown && failure == nil { LAAWorkEngineDownLine() }
             if loading && !hasLoaded && displayedSessions.isEmpty { LAALoadingDots() }
 

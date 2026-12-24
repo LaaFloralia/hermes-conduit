@@ -566,7 +566,7 @@ struct LAAWorkDesktopSessionsView: View {
                                 .accessibilityIdentifier("work.sessions.archivedTotal")
                         }
                     }
-                    if let failure {
+                    if let failure, !showsReviewerFixture {
                         LAAWorkFailure(text: failure) { Task { await load(userInitiated: true) } }
                     }
                     if engineDown && failure == nil { LAAWorkEngineDownLine() }
