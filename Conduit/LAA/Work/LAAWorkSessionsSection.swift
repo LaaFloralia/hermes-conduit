@@ -30,6 +30,7 @@ struct LAAWorkSessionsSection: View {
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
     @State private var search = ""
     @State private var linkedSessionID: String?
+    @State private var linkedSessionFocusReviewer = false
     @State private var sessions: [LAAWorkSession] = []
     @State private var projects: [LAAWorkProject] = []
     @State private var options: LAAWorkSessionOptions?
@@ -136,7 +137,8 @@ struct LAAWorkSessionsSection: View {
             LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts,
                                  seed: displayedSessions.first { $0.id == id } ?? recentArchived.first { $0.id == id },
                                  initialChildren: (displayedSessions + recentArchived).filter { $0.parentId == id },
-                                 cacheDeviceID: bridge.deviceID)
+                                 cacheDeviceID: bridge.deviceID,
+                                 focusReviewer: linkedSessionFocusReviewer)
         }
         .onChange(of: createID, initial: true) { _, value in
             guard value > 0 else { return }; showLauncher = true; onCreateConsumed()
@@ -295,6 +297,7 @@ struct LAAWorkSessionsSection: View {
                     sessions: displayedSessions,
                     onOpenSession: { sessionID in
                         linkRequest.dismissPhoneSessionLink()
+                        linkedSessionFocusReviewer = true
                         linkedSessionID = sessionID
                     },
                     compact: true
@@ -306,6 +309,7 @@ struct LAAWorkSessionsSection: View {
                 showTopRule: true
             ) { sessionID in
                 linkRequest.dismissPhoneSessionLink()
+                linkedSessionFocusReviewer = false
                 linkedSessionID = sessionID
             }
             LAAWorkBuildEnvStrip(
@@ -343,8 +347,8 @@ struct LAAWorkSessionsSection: View {
 
     @ViewBuilder private var headerStatusTrailing: some View {
         // Only running Sessions are 実行中; the rest wait (BUS-508).
-        if !showArchived && hasLoaded {
-            LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: sessions), compact: true)
+        if !showArchived && (hasLoaded || (showsReviewerFixture && !displayedSessions.isEmpty)) {
+            LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: displayedSessions), compact: true)
         } else if showArchived && hasLoaded,
                   let total = LAAWorkRecentArchive.resolvedTotal(reported: archivedTotalCount, loadedCount: sessions.count) {
             Text(verbatim: total.formatted())
@@ -518,6 +522,7 @@ struct LAAWorkSessionsSection: View {
             // Pop an existing detail only for this tap, never on a later tab restore.
             guard linkRequest.claimPhoneSessionsList(generation: generation) else { return }
             opened = nil
+            linkedSessionFocusReviewer = false
             linkedSessionID = nil
             projectHome = nil
             showArchived = false
@@ -530,7 +535,9 @@ struct LAAWorkSessionsSection: View {
         }
         switch result {
         case .ignored: break
-        case .open(let id): linkedSessionID = id
+        case .open(let id):
+            linkedSessionFocusReviewer = false
+            linkedSessionID = id
         case .notFound: failure = "リンク先の会話を確認できません。"
         case .unavailable: failure = "リンク先の会話を読み取れません。再接続して確認してください。"
         }

@@ -37,6 +37,7 @@ struct LAAWorkTranscriptScrollState: Equatable {
     private(set) var didInitialScroll = false
     private(set) var userDragged = false
     private(set) var parkedOnDecision = false
+    private(set) var parkedOnReviewer = false
     private(set) var followsConversation = true
     private(set) var measuredContent: CGFloat = 0
     private(set) var measuredViewport: CGFloat = 0
@@ -51,6 +52,7 @@ struct LAAWorkTranscriptScrollState: Equatable {
         didInitialScroll = false
         userDragged = false
         parkedOnDecision = false
+        parkedOnReviewer = false
         followsConversation = true
         measuredContent = 0
         measuredViewport = 0
@@ -61,6 +63,7 @@ struct LAAWorkTranscriptScrollState: Equatable {
     mutating func userStartedDrag() {
         userDragged = true
         parkedOnDecision = false
+        parkedOnReviewer = false
         lastAutoBottomContent = nil
         lastAutoBottomViewport = nil
     }
@@ -68,6 +71,7 @@ struct LAAWorkTranscriptScrollState: Equatable {
     mutating func returnToEnd() {
         userDragged = false
         parkedOnDecision = false
+        parkedOnReviewer = false
         followsConversation = true
         didInitialScroll = true
         lastAutoBottomContent = nil
@@ -106,6 +110,7 @@ struct LAAWorkTranscriptScrollState: Equatable {
         _ geometry: LAAWorkTranscriptGeometry,
         openingReady: Bool,
         needsDecision: Bool,
+        focusReviewer: Bool = false,
         isUserScrolling: Bool,
         isScrollIdle: Bool
     ) -> LAAWorkScrollTarget? {
@@ -123,8 +128,11 @@ struct LAAWorkTranscriptScrollState: Equatable {
             userDragged = false
             lastAutoBottomContent = nil
             lastAutoBottomViewport = nil
-            if parkedOnDecision && needsDecision {
+            if (parkedOnDecision && needsDecision) || (parkedOnReviewer && focusReviewer) {
                 return nil
+            }
+            if focusReviewer {
+                parkedOnReviewer = true
             }
             return needsInitial ? .top : nil
         }
@@ -139,12 +147,24 @@ struct LAAWorkTranscriptScrollState: Equatable {
             return nil
         }
 
+        if parkedOnReviewer && focusReviewer {
+            followsConversation = geometry.distanceFromBottom <= Self.nearBottomTolerance
+            return nil
+        }
+
         if parkedOnDecision && needsDecision {
             followsConversation = geometry.distanceFromBottom <= Self.nearBottomTolerance
             return nil
         }
 
         didInitialScroll = true
+        if focusReviewer {
+            parkedOnReviewer = true
+            followsConversation = false
+            lastAutoBottomContent = nil
+            lastAutoBottomViewport = nil
+            return .top
+        }
         if needsDecision {
             parkedOnDecision = true
             followsConversation = false
@@ -176,15 +196,22 @@ struct LAAWorkTranscriptScrollState: Equatable {
         contentHeight: CGFloat,
         viewportHeight: CGFloat,
         openingReady: Bool,
-        needsDecision: Bool
+        needsDecision: Bool,
+        focusReviewer: Bool = false
     ) -> LAAWorkScrollTarget? {
         measuredContent = contentHeight
         measuredViewport = viewportHeight
         guard openingReady, viewportHeight > 0, contentHeight > 0 else { return nil }
         guard !userDragged else { return nil }
+        guard !(parkedOnReviewer && focusReviewer) else { return nil }
         guard !(parkedOnDecision && needsDecision) else { return nil }
         if contentHeight > viewportHeight + 1 {
             didInitialScroll = true
+            if focusReviewer {
+                parkedOnReviewer = true
+                followsConversation = false
+                return .top
+            }
             if needsDecision {
                 parkedOnDecision = true
                 followsConversation = false
@@ -195,7 +222,12 @@ struct LAAWorkTranscriptScrollState: Equatable {
         }
         let needsInitial = !didInitialScroll
         didInitialScroll = true
-        followsConversation = true
+        if focusReviewer {
+            parkedOnReviewer = true
+            followsConversation = false
+        } else {
+            followsConversation = true
+        }
         return needsInitial ? .top : nil
     }
 

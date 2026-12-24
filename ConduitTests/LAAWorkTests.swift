@@ -2558,7 +2558,21 @@ final class LAAWorkTests: XCTestCase {
             "検収中3件。S12、S15。手直し1件、判断待ち2件。")
 
         XCTAssertEqual(LAAWorkReviewerCopy.headerLine2(snapshot: idle, sessions: [], tally: LAAWorkReviewerTally(), now: now).full, "Last 3m")
-        XCTAssertEqual(LAAWorkReviewerCopy.hero(idle, sessions: [], now: now).sentence, "検収を待っているSessionはありません。")
+        XCTAssertEqual(LAAWorkReviewerCopy.hero(idle, sessions: [], now: now).sentence, "現在、検収処理は動いていません。")
+        XCTAssertEqual(
+            LAAWorkReviewerCopy.requiredSurfacesText(["iphone_testflight", "mac_app", "custom_surface"]),
+            "iPhone（TestFlight）、Macアプリ、その他の対象面 1件"
+        )
+        var reviewerScroll = LAAWorkTranscriptScrollState()
+        let tall = LAAWorkTranscriptGeometry(contentHeight: 2400, containerHeight: 700, contentOffsetY: 0, bottomInset: 0)
+        XCTAssertEqual(
+            reviewerScroll.applyGeometry(tall, openingReady: true, needsDecision: false, focusReviewer: true, isUserScrolling: false, isScrollIdle: true),
+            .top
+        )
+        XCTAssertTrue(reviewerScroll.parkedOnReviewer)
+        XCTAssertNil(
+            reviewerScroll.applyGeometry(tall, openingReady: true, needsDecision: false, focusReviewer: true, isUserScrolling: false, isScrollIdle: true)
+        )
         XCTAssertEqual(LAAWorkReviewerCopy.hero(LAAReviewerSnapshot(state: "limited", open: 3), sessions: [], now: now).sentence,
                        "上限に達したため、検収の起動を止めています。")
         XCTAssertEqual(LAAWorkReviewerCopy.hero(LAAReviewerSnapshot(state: "limited", open: 3), sessions: [], now: now).second, "3件が待機中")

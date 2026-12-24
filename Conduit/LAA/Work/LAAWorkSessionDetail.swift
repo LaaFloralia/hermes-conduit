@@ -371,11 +371,13 @@ struct LAAWorkSessionDetail: View {
     private let cacheDeviceID: String?
 
     let paneDepth: Int
+    let focusReviewer: Bool
     let onSession: ((LAAWorkPaneHeadings.Entry, Bool) -> Void)?
 
     init(id: String, projects: [LAAWorkProject], workspaces: [LAAWorkWorkspace], drafts: ComposerDraftStore,
          seed: LAAWorkSession? = nil, initialChildren: [LAAWorkSession] = [], cacheDeviceID: String? = nil,
-         paneDepth: Int = 0, onSession: ((LAAWorkPaneHeadings.Entry, Bool) -> Void)? = nil) {
+         paneDepth: Int = 0, focusReviewer: Bool = false,
+         onSession: ((LAAWorkPaneHeadings.Entry, Bool) -> Void)? = nil) {
         self.id = id; self.projects = projects; self.workspaces = workspaces; self.drafts = drafts
         let validSeed = seed?.id == id ? seed : nil
         self.seed = validSeed
@@ -391,6 +393,7 @@ struct LAAWorkSessionDetail: View {
             _workChildren = State(initialValue: cached.filter { $0.parentId == id })
         }
         self.paneDepth = paneDepth
+        self.focusReviewer = focusReviewer
         self.onSession = onSession
     }
 
@@ -723,7 +726,7 @@ struct LAAWorkSessionDetail: View {
                     if let notice { Label(notice, systemImage: "exclamationmark.triangle.fill").foregroundStyle(LAAColor.attention).workCard() }
                     if let failure {
                         VStack(alignment: .leading) {
-                            Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(LAAColor.attention)
+                            Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(LAAColor.end)
                             LAAWorkTextAction(title: LAACopy.WorkTab.reconnect) { observationEpoch += 1 }
                         }.workCard()
                     }
@@ -1024,6 +1027,7 @@ struct LAAWorkSessionDetail: View {
             geometry,
             openingReady: openingReady,
             needsDecision: session?.needsDecision == true,
+            focusReviewer: focusReviewer && session?.reviewer != nil,
             isUserScrolling: interacting,
             isScrollIdle: idle
         )
@@ -1039,7 +1043,8 @@ struct LAAWorkSessionDetail: View {
             contentHeight: height,
             viewportHeight: viewport,
             openingReady: openingReady,
-            needsDecision: session?.needsDecision == true
+            needsDecision: session?.needsDecision == true,
+            focusReviewer: focusReviewer && session?.reviewer != nil
         )
         syncScrollJump()
         if let target {

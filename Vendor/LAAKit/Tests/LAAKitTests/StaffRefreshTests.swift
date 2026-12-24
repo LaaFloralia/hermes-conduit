@@ -64,9 +64,14 @@ struct StaffRefreshTests {
         #expect(LAAStaffRefreshFrame.islandEdge(safeTop: 0) == 0)
 
         let rect = CGRect(origin: .zero, size: LAAStaffRefreshFrame.islandSize)
-        let flat = LAAIslandShape(lip: 0).path(in: rect).boundingRect
+        // Zero lip draws nothing so the system hardware Dynamic Island silhouette never widens.
+        #expect(LAAIslandShape(lip: 0).path(in: rect).isEmpty)
         let bulged = LAAIslandShape(lip: 5).path(in: rect).boundingRect
-        #expect(bulged.maxY > flat.maxY + 3.5)
+        #expect(bulged.maxY > rect.maxY + 3.5)
+        // Central lower-lip bulge stays well inside the 95 pt iPhone 18 Pro pill width.
+        #expect(bulged.width <= 65)
+        #expect(bulged.minX > rect.minX + 20)
+        #expect(bulged.maxX < rect.maxX - 20)
     }
 
     @Test func trimmedStripsTransparentPaddingAndFloorShadow() throws {
@@ -153,7 +158,7 @@ struct StaffRefreshTests {
     }
 
     @Test @MainActor
-    func heldPullWaitsForReleaseBeforeCountingShortestStay() async {
+    func heldPullWaitsForReleaseBeforeCountingShortestStay() async throws {
         let model = LAAStaffRefreshModel()
         model.windowSafeTopOverride = 62
         model.touched(true)
@@ -179,8 +184,56 @@ struct StaffRefreshTests {
         } else {
             Issue.record("Expected .working phase 0.45s after release, got \(model.phase)")
         }
+        // Measure first transition into .leaving separately from crouch/exit tail.
+        var leftAt: Date?
+        let leaveDeadline = Date().addingTimeInterval(LAAStaffRefreshMotion.shortestStay + 1.5)
+        while Date() < leaveDeadline {
+            if case .leaving = model.phase {
+                leftAt = Date()
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        let firstLeaving = try #require(leftAt)
+        #expect(firstLeaving.timeIntervalSince(releasedAt) >= LAAStaffRefreshMotion.shortestStay - 0.03)
         await runTask.value
-        let stayAfterRelease = Date().timeIntervalSince(releasedAt)
-        #expect(stayAfterRelease >= LAAStaffRefreshMotion.shortestStay)
+        let idleDeadline = Date().addingTimeInterval(LAAStaffRefreshMotion.exit + 1.0)
+        while model.phase != .idle, Date() < idleDeadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(model.phase == .idle)
+    }
+
+    @MainActor
+    @Test func reverseDragCancelPullResetsTouchSoSubsequentVoiceOverRefreshDoesNotStrand() async {
+        let model = LAAStaffRefreshModel()
+        model.windowSafeTopOverride = 62
+        var runs = 0
+
+        // Below-threshold drag reversed back to 0: cancelPull must reset touching as well as phase.
+        model.touched(true)
+        model.pulled(30, manualThresholdCue: true)
+        #expect(model.phase == .pulling)
+        model.cancelPull()
+        #expect(model.phase == .idle)
+        #expect(runs == 0)
+
+        // Above-threshold drag reversed back to 0 before lift: zero reloads and clean reset.
+        model.touched(true)
+        model.pulled(LAAStaffRefreshMotion.pullThreshold + 16, manualThresholdCue: true)
+        model.cancelPull()
+        #expect(model.phase == .idle)
+        #expect(runs == 0)
+
+        // Subsequent VoiceOver Refresh action (no finger touch) must complete .working -> .leaving -> .idle without stranding.
+        let startedAt = Date()
+        await model.run { runs += 1 }
+        #expect(runs == 1)
+        let deadline = Date().addingTimeInterval(LAAStaffRefreshMotion.exit + 1.0)
+        while model.phase != .idle, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(model.phase == .idle)
+        #expect(Date().timeIntervalSince(startedAt) < LAAStaffRefreshMotion.shortestStay + LAAStaffRefreshMotion.exit + 1.5)
     }
 }

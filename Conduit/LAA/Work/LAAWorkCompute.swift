@@ -719,10 +719,10 @@ struct LAAWorkComputeCell: View {
 
     private func line1(google: [LAAWorkComputeSegment], web: String, webTone: LAAWorkTone, compactShape: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: LAASpace.s4) {
-            segments(google)
+            segments(google, style: .secondary)
             Spacer(minLength: LAASpace.s4)
             Text(verbatim: web)
-                .laaTextStyle(.note).fontWeight(.medium)
+                .laaTextStyle(.note).fontWeight(.medium).monospacedDigit()
                 .foregroundStyle(webTone.color)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -736,11 +736,12 @@ struct LAAWorkComputeCell: View {
         }
     }
 
-    private func segments(_ runs: [LAAWorkComputeSegment], fixed: Bool = true) -> some View {
+    private func segments(_ runs: [LAAWorkComputeSegment], style: LAATextStyle = .note, fixed: Bool = true) -> some View {
         HStack(spacing: 0) {
             ForEach(Array(runs.enumerated()), id: \.offset) { _, run in
                 Text(verbatim: run.text)
-                    .laaTextStyle(.note)
+                    .laaTextStyle(style)
+                    .monospacedDigit()
                     .fontWeight(run.medium ? .medium : .regular)
                     .foregroundStyle(run.tone.color)
                     .lineLimit(fixed ? 1 : nil)
@@ -788,6 +789,7 @@ struct LAAWorkGoogleSheet: View {
         }
         .padding(LAASpace.s24)
         .background(LAAColor.background)
+        .laaPaletteMatchesAppearance()
         .accessibilityIdentifier("work.sessions.compute.detail")
     }
 
@@ -907,6 +909,7 @@ struct LAAWorkGoogleSheet: View {
                 }
             }
         }
+        .laaPaletteMatchesAppearance()
         .accessibilityElement(children: .combine)
     }
 
@@ -919,6 +922,7 @@ struct LAAWorkGoogleSheet: View {
                 .laaTextStyle(.note).monospacedDigit().foregroundStyle(LAAColor.text)
             Spacer(minLength: 0)
         }
+        .laaPaletteMatchesAppearance()
         .accessibilityElement(children: .combine)
     }
 

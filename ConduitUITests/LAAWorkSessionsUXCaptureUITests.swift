@@ -125,16 +125,17 @@ final class LAAWorkSessionsUXCaptureUITests: XCTestCase {
         capture(app, "attention-veritas-sheet-\(theme)")
 
         let openSession = app.buttons["work.sessions.reviewer.openSession.ses_fixture_s18"].firstMatch
-        if openSession.waitForExistence(timeout: 3) {
-            openSession.tap()
-        } else {
-            dismissSheet(app, detail: veritas)
-            let row = app.staticTexts["work.session.ses_fixture_s18"].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5))
-            row.tap()
-        }
+        XCTAssertTrue(openSession.waitForExistence(timeout: 5), "review jump button for S18 must exist")
+        openSession.tap()
+        let dismissed = NSPredicate(format: "exists == false")
+        expectation(for: dismissed, evaluatedWith: veritas)
+        waitForExpectations(timeout: 5)
         let card = app.descendants(matching: .any)["work.session.ses_fixture_s18.reviewerCard"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))
+        let toggle = app.buttons["work.session.ses_fixture_s18.reviewerCard.toggle"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertTrue(toggle.isHittable, "reviewer inspection card header must stay visible and hittable below nav bar")
+        XCTAssertTrue(hasText(app, containing: "iPhone（TestFlight）"), "translated surface label must be visible")
         capture(app, "attention-detail-\(theme)")
     }
 
@@ -203,7 +204,7 @@ final class LAAWorkSessionsUXCaptureUITests: XCTestCase {
         let app = launchSessions(
             fixture: "failover",
             theme: "light",
-            extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityLarge"]
+            extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         )
         defer { app.terminate() }
 
@@ -211,6 +212,8 @@ final class LAAWorkSessionsUXCaptureUITests: XCTestCase {
         let compute = app.buttons["work.sessions.compute"].firstMatch
         XCTAssertTrue(reviewer.waitForExistence(timeout: 20))
         XCTAssertTrue(compute.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(reviewer.frame.maxY, compute.frame.minY + 1,
+                                 "AX large text must stack Veritas above Google compute cell")
         capture(app, "failover-ax-sessions-light")
 
         reviewer.tap()

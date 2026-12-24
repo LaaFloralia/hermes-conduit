@@ -145,10 +145,14 @@ public struct LAAIslandShape: Shape {
     }
 
     public func path(in rect: CGRect) -> Path {
-        let body = Path(roundedRect: rect, cornerRadius: rect.height / 2, style: .continuous)
-        guard lip > 0.1 else { return body }
+        // Keep the system Dynamic Island hardware silhouette untouched: draw only the central
+        // lower-lip extension with a short vertical overlap into the black hardware pill.
+        // Total lip width (max 64 pt) stays strictly inside both 95 pt (iPhone 18 Pro) and
+        // 126 pt Islands so neither side widens or snaps; zero lip draws nothing.
+        guard lip > 0.1 else { return Path() }
         var path = Path()
-        let half: CGFloat = 40, root = rect.maxY - 5
+        let half = min(CGFloat(32), rect.width * 0.34)
+        let root = rect.maxY - 6
         path.move(to: CGPoint(x: rect.midX - half, y: root))
         path.addCurve(to: CGPoint(x: rect.midX, y: rect.maxY + lip),
                       control1: CGPoint(x: rect.midX - half * 0.6, y: root),
@@ -157,8 +161,7 @@ public struct LAAIslandShape: Shape {
                       control1: CGPoint(x: rect.midX + half * 0.5, y: rect.maxY + lip),
                       control2: CGPoint(x: rect.midX + half * 0.6, y: root))
         path.closeSubpath()
-        // Filled together: overlapping the other way round would cut a hole.
-        return body.union(path)
+        return path
     }
 }
 
@@ -197,8 +200,8 @@ public struct LAAStaffRefreshFrame: View {
                     // Whatever is above the opening is still inside.
                     .mask(alignment: .top) { Rectangle().padding(.top, opening) }
             }
-            if hasIsland {
-                // laa-design:allow hard-colour The Dynamic Island is the hardware's black.
+            if hasIsland, pose.lip > 0.1 {
+                // laa-design:allow hard-colour The Dynamic Island lip extension matches the hardware's black.
                 LAAIslandShape(lip: pose.lip).fill(.black)
                     .frame(width: Self.islandSize.width, height: Self.islandSize.height)
                     .offset(y: Self.islandTop)
@@ -801,7 +804,7 @@ private struct LAAStaffPullDownObserver: UIViewRepresentable {
                     model.commitManualPullIfReady(action: action)
                 } else if pull <= 1 {
                     kvoPullActive = false
-                    model.pulled(0, manualThresholdCue: true)
+                    model.cancelPull()
                 }
             }
         }
@@ -848,9 +851,16 @@ private struct LAAStaffPullDownObserver: UIViewRepresentable {
                 if dy > 1 {
                     model.touched(true)
                     model.pulled(dy, manualThresholdCue: true)
+                } else if model.phase == .pulling {
+                    model.cancelPull()
                 }
             case .ended:
-                model.commitManualPullIfReady(action: action)
+                if dy <= 1 {
+                    model.cancelPull()
+                } else {
+                    model.pulled(dy, manualThresholdCue: true)
+                    model.commitManualPullIfReady(action: action)
+                }
             case .cancelled, .failed:
                 model.cancelPull()
             default:
@@ -862,8 +872,11 @@ private struct LAAStaffPullDownObserver: UIViewRepresentable {
 
 private struct LAAStaffRefreshModifier: ViewModifier {
     let artwork: LAAStaffRefreshArtwork
+    let visiting: Binding<Bool>?
     let action: @MainActor @Sendable () async -> Void
     @State private var model = LAAStaffRefreshModel()
+
+    private var isVisiting: Bool { model.phase != .idle }
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
@@ -875,7 +888,13 @@ private struct LAAStaffRefreshModifier: ViewModifier {
                 .onScrollPhaseChange { _, phase in model.touched(phase == .tracking || phase == .interacting) }
                 .background { LAAStaffRefreshProbe(model: model) }
                 .overlay { LAAStaffRefreshScene(model: model, artwork: artwork) }
-                .onDisappear { model.disappeared() }
+                .onChange(of: isVisiting, initial: true) { _, active in
+                    visiting?.wrappedValue = active
+                }
+                .onDisappear {
+                    model.disappeared()
+                    visiting?.wrappedValue = false
+                }
         } else {
             // iOS 17 has no scroll-geometry pull hook; keep the system's own refresh spinner.
             content.refreshable { await action() }
@@ -931,10 +950,11 @@ public extension View {
     @ViewBuilder
     func laaStaffRefreshable(
         _ artwork: LAAStaffRefreshArtwork,
+        visiting: Binding<Bool>? = nil,
         action: @escaping @MainActor @Sendable () async -> Void
     ) -> some View {
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        modifier(LAAStaffRefreshModifier(artwork: artwork, action: action))
+        modifier(LAAStaffRefreshModifier(artwork: artwork, visiting: visiting, action: action))
         #else
         refreshable { await action() }
         #endif

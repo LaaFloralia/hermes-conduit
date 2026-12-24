@@ -499,7 +499,7 @@ enum LAAWorkReviewerCopy {
             case "deferred":
                 parts.append((snapshot.deferred ?? snapshot.open).map { "再試行待ち\($0)件" } ?? "再試行待ち")
             case "limited": parts.append("上限で停止中")
-            case "idle": parts.append("待機なし")
+            case "idle": parts.append("現在、検収処理は動いていません")
             case "disabled": parts.append("停止中")
             case "stale": parts.append("状態が遅れています")
             default: parts.append("状態を確認できません")
@@ -556,7 +556,7 @@ enum LAAWorkReviewerCopy {
             let second = snapshot.open.flatMap { $0 > 0 ? "\($0)件が待機中" : nil }
             return Hero(sentence: "上限に達したため、検収の起動を止めています。", second: second)
         case "idle":
-            return Hero(sentence: "検収を待っているSessionはありません。", second: nil)
+            return Hero(sentence: "現在、検収処理は動いていません。", second: nil)
         case "disabled":
             return Hero(sentence: "検収は停止中です。", second: nil)
         case "stale":
@@ -749,6 +749,32 @@ enum LAAWorkReviewerCopy {
             messages.append("そのほかの未達 \(unmet)件")
         }
         return messages
+    }
+
+    static func surfaceLabel(_ raw: String) -> String? {
+        switch raw {
+        case "iphone_testflight": return "iPhone（TestFlight）"
+        case "mac_app": return "Macアプリ"
+        case "web": return "Web"
+        case "watch_app": return "Apple Watch"
+        default: return nil
+        }
+    }
+
+    static func requiredSurfacesText(_ required: [String]) -> String? {
+        guard !required.isEmpty else { return nil }
+        var labels: [String] = []
+        var seen = Set<String>()
+        var unknown = 0
+        for raw in required {
+            if let label = surfaceLabel(raw) {
+                if seen.insert(label).inserted { labels.append(label) }
+            } else {
+                unknown += 1
+            }
+        }
+        if unknown > 0 { labels.append("その他の対象面 \(unknown)件") }
+        return labels.isEmpty ? nil : labels.joined(separator: "、")
     }
 
     static func metadata(_ reviewer: LAAWorkSession.ReviewerState) -> String? {
@@ -1041,15 +1067,18 @@ struct LAAWorkReviewerInspectionCard: View {
             Rectangle().fill(LAAColor.separator)
                 .frame(height: LAAStroke.rule)
                 .accessibilityHidden(true)
-            Button {
-                guard hasDetails else { return }
-                withAnimation(LAAGlassMotion.event(.bar)) { expanded.toggle() }
-            } label: {
+            if hasDetails {
+                Button {
+                    withAnimation(LAAGlassMotion.event(.bar)) { expanded.toggle() }
+                } label: {
+                    collapsed
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("work.session.\(sessionID).reviewerCard.toggle")
+                .accessibilityHint(Text(verbatim: expanded ? "閉じる" : "開く"))
+            } else {
                 collapsed
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("work.session.\(sessionID).reviewerCard.toggle")
-            .accessibilityHint(Text(verbatim: expanded ? "閉じる" : "開く"))
             if expanded && hasDetails {
                 Rectangle().fill(LAAColor.separator)
                     .frame(height: LAAStroke.rule)
@@ -1186,8 +1215,9 @@ struct LAAWorkReviewerInspectionCard: View {
                                 .fontWeight(.semibold)
                                 .foregroundStyle(surface.ok ? LAAColor.link : LAAColor.attention)
                         }
-                        if let required = surface.required, !required.isEmpty {
-                            Text(verbatim: "対象面: \(required.joined(separator: "、"))")
+                        if let required = surface.required,
+                           let text = LAAWorkReviewerCopy.requiredSurfacesText(required) {
+                            Text(verbatim: "対象面: \(text)")
                                 .laaTextStyle(.secondary)
                                 .foregroundStyle(LAAColor.text)
                                 .fixedSize(horizontal: false, vertical: true)

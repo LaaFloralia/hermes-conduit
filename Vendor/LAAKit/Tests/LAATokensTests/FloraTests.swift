@@ -41,6 +41,12 @@ final class FloraTests: XCTestCase {
         }
     }
 
+    /// Both can sit on one screen, so they must not be the same drawing.
+    func testSyncAndRefreshAreDifferentDrawings() throws {
+        let paths = { (name: String) in try XCTUnwrap(LAAFloraData.glyphs[name]).layers.map(\.data) }
+        XCTAssertNotEqual(try paths("sync"), try paths("refresh"))
+    }
+
     func testConceptsUsedAsTabsHaveGlyphs() {
         for icon in [LAAIcon.chat, .work, .calendar, .studio, .usage, .brain, .image] { XCTAssertTrue(LAAFloraIcon.has(icon.rawValue)) }
         XCTAssertTrue(LAAFloraIcon.has("focus"))
