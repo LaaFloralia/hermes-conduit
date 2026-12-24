@@ -68,7 +68,7 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
     const visual = is3D(topic) || /UI|UX|デザイン|visual design/iu.test(topic) || isStudioProduction(topic) || VISUAL.test(topic);
     const critical = size === 'XL' || ownerAskedXhigh(request) || /Gazania|Triteleia|トレード|自動売買|trading/iu.test(topic);
     const hard = size === 'L' || /難所|難しい|複雑|全面刷新|\bcomplex\b/iu.test(topic);
-    const interim = googleExhausted({ enabled: true, activation: 'google_exhausted' });
+    const interim = googleExhausted({ enabled: true, activation: 'other_meters_exhausted' });
     const profile = visual || interim
       ? (important3D(topic) || critical ? 'opus-xhigh' : hard ? 'opus-high' : 'opus-medium')
       : (critical || hard ? 'neon-xhigh' : 'neon-high');

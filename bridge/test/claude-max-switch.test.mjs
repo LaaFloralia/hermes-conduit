@@ -165,19 +165,26 @@ test('Claude Max uses Pi for every Work model and preset, including cold and leg
 
 test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow config, routing, and picker invariants', (t) => {
   const original = process.env.LAA_GOOGLE_STATE;
+  const originalGpt = process.env.LAA_GPT_STATE;
   process.env.LAA_GOOGLE_STATE = 'exhausted';
-  t.after(() => { if (original === undefined) delete process.env.LAA_GOOGLE_STATE; else process.env.LAA_GOOGLE_STATE = original; });
+  process.env.LAA_GPT_STATE = 'exhausted';
+  t.after(() => {
+    if (original === undefined) delete process.env.LAA_GOOGLE_STATE; else process.env.LAA_GOOGLE_STATE = original;
+    if (originalGpt === undefined) delete process.env.LAA_GPT_STATE; else process.env.LAA_GPT_STATE = originalGpt;
+  });
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
   assert.equal(claudeMaxEnabled(liveTable), true);
   const opts = sessionOptionsFrom(liveTable);
-  // req_521cef655654: DeepSeek/DS1214 is subagent-only and never the default Session parent.
-  assert.equal(opts.defaultProfile, 'opus-medium');
+  // req_956108db291e / req_891ce1e1da64: Opus 5.6 is banned as normal Work Parent (default Neon);
+  // Claude API ($100 cap) and Devin Cloud ($200 cap) are active manual picker entries.
+  assert.equal(opts.defaultProfile, 'neon-high');
   assertIndependentPickerRoutes(opts);
   assert.deepEqual(opts.chat.models.filter(m => m.provider === 'claude').map(m => m.model), ['claude-opus-5-6', 'claude-sonnet-5-6']);
   assert.ok(opts.chat.models.filter(m => m.provider === 'claude').every(m => m.chatProvider === 'laa-pi'));
   assert.ok(!opts.harnesses.some((h) => h.id === 'devin'));
   assert.ok(!opts.harnesses.some(h => h.id === 'claude'));
-  assert.ok(!opts.profiles.some((p) => p.provider === 'pi-claude-api'));
+  assert.ok(opts.profiles.some((p) => p.provider === 'pi-claude-api' && p.manual === true && p.metered === true));
+  assert.ok(opts.profiles.some((p) => p.provider === 'devin-cloud' && p.manual === true && p.metered === true));
   assert.ok(!opts.profiles.some((p) => p.id.startsWith('agy-sonnet-')));
   assert.ok(opts.profiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
   assert.ok(!opts.profiles.some((p) => p.id === 'dots-max' || p.provider === 'dots'), 'Dots is retired from Hortensia');
@@ -223,7 +230,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   const parent = 'opus-medium';
   // Automatic implementation packages are parents, not attached workers.
   assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-xhigh');
-  assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-xhigh' }), null);
+  assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-xhigh' }), 'neon-xhigh');
   assert.deepEqual(cfg.problems, []);
   assert.deepEqual(cfg.implementation.allowedProfiles, [parent, 'opus-high', 'opus-xhigh', 'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-xhigh']);
   assert.equal(cfg.implementation.defaultProfile, parent);

@@ -966,8 +966,8 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(ultraOpus.manual, true);
   assert.equal(Boolean(ultraOpus.metered), false);
   assert.match(ultraOpus.label, /Google AI Ultra/);
-  assert.equal(data.models.length, 18 + orchestratorPresets.length);
-  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 18);
+  assert.equal(data.models.length, 21 + orchestratorPresets.length);
+  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 21);
   const presetModels = data.models.filter((m) => String(m.model).startsWith('preset:'));
   assert.deepEqual(presetModels.map(m => m.model).sort(), orchestratorPresets.map(p => p.id.replace(/^preset-/, 'preset:')).sort());
   assert.equal(new Set(presetModels.map((m) => m.label)).size, presetModels.length, 'all preset labels must be unique');
@@ -980,9 +980,15 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
       `preset label must not match legacy displayModel rewrite prefixes: ${label}`,
     );
   }
-  assert.equal(data.chat.models.length, 16);
+  assert.equal(data.chat.models.length, 18);
   assert.equal(data.chat.models.some((m) => m.chatModel === 'gemini-pro-orchestrator-neon'), false);
   assert.equal(data.models.some((m) => m.provider === 'pi-openai-api'), false, 'paid OpenAI API must be absent');
+  const claudeApiRows = data.models.filter((m) => m.provider === 'pi-claude-api');
+  assert.equal(claudeApiRows.length, 2, 'expected Claude Opus 5.6 (API) & Sonnet 5.6 (API)');
+  assert.ok(claudeApiRows.every((m) => m.label.endsWith(' (API)') && m.manual === true && m.metered === true));
+  const devinCloudRows = data.models.filter((m) => m.provider === 'devin-cloud');
+  assert.equal(devinCloudRows.length, 1, 'expected Devin Cloud (Devin) row');
+  assert.ok(devinCloudRows[0].label.endsWith('(Devin)') && devinCloudRows[0].manual === true && devinCloudRows[0].metered === true);
   const geminiApiRows = data.models.filter((m) => m.provider === 'pi-gemini-api');
   assert.ok(geminiApiRows.length > 0, 'expected pi-gemini-api rows');
   assert.ok(geminiApiRows.every((m) => m.label.endsWith(' (API)')), 'pi-gemini-api labels must end with (API)');
