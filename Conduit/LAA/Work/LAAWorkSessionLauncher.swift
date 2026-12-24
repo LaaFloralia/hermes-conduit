@@ -571,7 +571,7 @@ struct LAAWorkSessionLauncher: View {
                             .laaControlHitTarget()
                     }
                     .buttonStyle(.plain)
-                    .disabled(profileItem == nil)
+                    .disabled(profileItem == nil || profileItem?.effort.lowercased() == "max")
                     .contextMenu {
                         Button(role: .destructive) { removeFavorite(item) } label: {
                             Label { Text(verbatim: "お気に入りから外す") } icon: { Image(systemName: "star.slash") }
@@ -605,11 +605,12 @@ struct LAAWorkSessionLauncher: View {
         persistent = false
         guard let options else { profile = ""; return }
         if let model = choices.model {
-            guard options.profiles.contains(where: model.matches) else {
+            guard let matched = options.profiles.first(where: model.matches),
+                  matched.effort.lowercased() != "max" else {
                 profile = ""; fast = false
                 error = "前のモデルの利用条件が変わりました。選び直してください。"; return
             }
-            profile = model.id; fast = selected?.supportsPersistent != true && model.fast; pickedHarness = model.harness
+            profile = matched.id; fast = selected?.supportsPersistent != true && model.fast; pickedHarness = model.harness
             return
         }
         if applyProjectDefault() { return }
@@ -623,7 +624,7 @@ struct LAAWorkSessionLauncher: View {
 
     @discardableResult private func applyProjectDefault() -> Bool {
         guard !starting, let id = projects.first(where: { $0.id == projectID })?.defaultProfile else { return false }
-        guard options?.profiles.contains(where: { $0.id == id && $0.available != false && !LAAWorkModelSelection.metered($0) && $0.onHold != true && $0.uncensored != true && !LAAModelFilter.isHiddenByPolicy(model: $0.model, provider: $0.provider) }) == true else {
+        guard options?.profiles.contains(where: { $0.id == id && $0.available != false && $0.effort.lowercased() != "max" && !LAAWorkModelSelection.metered($0) && $0.onHold != true && $0.uncensored != true && !LAAModelFilter.isHiddenByPolicy(model: $0.model, provider: $0.provider) }) == true else {
             profile = ""; fast = false
             error = "プロジェクトの既定モデルは現在選べません。別のモデルを選んでください。"
             return true
@@ -642,6 +643,7 @@ struct LAAWorkSessionLauncher: View {
     }
 
     private func choose(_ id: String) {
+        if options?.profiles.first(where: { $0.id == id })?.effort.lowercased() == "max" { return }
         let enteringAstra = selected?.supportsPersistent != true
         profile = id
         if selected?.supportsPersistent != true { persistent = false }

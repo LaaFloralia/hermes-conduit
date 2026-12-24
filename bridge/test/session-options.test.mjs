@@ -137,7 +137,7 @@ test('the options carry the efforts Paseo lists per model; a provider it cannot 
   assert.equal(first.status, 200);
   assert.equal(first.body.data.profiles.length, 5);
   assert.deepEqual(first.body.data.efforts, [
-    { provider: 'claude', model: 'claude-fable-5-2', efforts: ['low', 'high', 'max'] },
+    { provider: 'claude', model: 'claude-fable-5-2', efforts: ['low', 'high'] },
     { provider: 'claude', model: 'claude-opus-5-5', efforts: ['medium', 'high'] },
   ]);
   // Within a minute Paseo is not asked again for a provider it answered.
@@ -226,7 +226,7 @@ test('provider discovery coalesces cold calls, refreshes stale rows and backs of
     calls++;
     await gate;
     if (fail) throw new Error('offline');
-    return { models: [{ id: 'model', thinkingOptions: [{ id: 'max' }] }] };
+    return { models: [{ id: 'model', thinkingOptions: [{ id: 'max' }, { id: 'high' }] }] };
   } };
   const adapter = daemonAdapter({ connect: async () => client, now: () => clock });
   const a = adapter.efforts('claude'), b = adapter.efforts('claude');
@@ -236,7 +236,7 @@ test('provider discovery coalesces cold calls, refreshes stale rows and backs of
   assert.deepEqual(await a, await b);
   clock = 61_000;
   gate = new Promise(resolve => { release = resolve; });
-  assert.deepEqual(await adapter.efforts('claude'), [{ model: 'model', efforts: ['max'] }]);
+  assert.deepEqual(await adapter.efforts('claude'), [{ model: 'model', efforts: ['high'] }]);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls, 2);
   fail = true; release();

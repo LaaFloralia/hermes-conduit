@@ -174,14 +174,14 @@ test('h1: staff route projects all 12 C-Suite employees + dispatch soap without 
   }
 });
 
-test('h1: Astra enforces its five native owner choices, Neon reaches xhigh, retired/disabled routes excluded, Dots retired, uncensored stays explicit', () => {
+test('h1: Astra enforces its four permitted owner choices (Max banned), Neon reaches xhigh, retired/disabled routes excluded, Dots retired, uncensored stays explicit', () => {
   const table = buildAcceptanceRegistry();
   const options = sessionOptionsFrom(table);
 
   const astraProfiles = options.profiles.filter((p) => p.model === 'gpt-6.3-astra');
-  assert.deepEqual(astraProfiles.map((p) => p.effort), ['low', 'medium', 'high', 'xhigh', 'max']);
-  table.models['gpt-6.3-astra'].effortPolicy.allowed = ['high', 'max'];
-  assert.deepEqual(sessionOptionsFrom(table).profiles.filter(p => p.provider === 'pi').map(p => p.effort), ['high', 'max']);
+  assert.deepEqual(astraProfiles.map((p) => p.effort), ['low', 'medium', 'high', 'xhigh']);
+  table.models['gpt-6.3-astra'].effortPolicy.allowed = ['high', 'xhigh'];
+  assert.deepEqual(sessionOptionsFrom(table).profiles.filter(p => p.provider === 'pi').map(p => p.effort), ['high', 'xhigh']);
   assert.ok(astraProfiles.every((p) => p.fast === true && p.provider === 'pi'));
 
   // Neon reaches supported max effort xhigh on both antigravity and pi-google
@@ -265,7 +265,7 @@ test('h1: quota block, refusal non-fallback, and Iris Astra Max hold', async (t)
     blockedService.createSession({
       deviceId: 'h1-test',
       owner: true,
-      body: { requestId: 'req-blocked-1', prompt: 'Design review', profile: 'pi-gpt-6.3-astra-max' },
+      body: { requestId: 'req-blocked-1', prompt: 'Design review', profile: 'pi-gpt-6.3-astra-high' },
     }),
     (err) => err.status === 429 || err.status === 503 || /hold|quota|blocked/i.test(`${err.code} ${err.message}`),
   );

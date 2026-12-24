@@ -477,8 +477,8 @@ enum LAAChatModelCatalog {
         return nil
     }
 
-    /// The efforts offered: Low to Max, and a level Hermes reports outside
-    /// them ("minimal"), listed to be read.
+    /// The efforts offered: Low to XHigh (Max is forbidden), and a level
+    /// Hermes reports outside them ("minimal"), listed to be read.
     static func efforts(current: String?, model: String? = nil, provider: String? = nil,
                         table: LAAChatModelAllowList? = nil) -> [String] {
         // The model table's range when the Bridge gave one (D-21 E6), scoped to provider when known.
@@ -490,10 +490,10 @@ enum LAAChatModelCatalog {
             let gemini = lowerModel.contains("carbon")
                 ? ["low", "medium", "high"]
                 : ["low", "medium", "high", "xhigh"]
-            guard let current, !current.isEmpty, !gemini.contains(current) else { return gemini }
+            guard let current, !current.isEmpty, current.lowercased() != "max", !gemini.contains(current) else { return gemini }
             return gemini + [current]
         }
-        guard let current, !current.isEmpty, !LAAEffort.order.contains(current) else { return LAAEffort.order }
+        guard let current, !current.isEmpty, current.lowercased() != "max", !LAAEffort.order.contains(current) else { return LAAEffort.order }
         return LAAEffort.order + [current]
     }
 
@@ -724,7 +724,7 @@ struct LAAChatModelAllowList: Equatable, Codable {
         var seen = Set<String>()
         return raw
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty && seen.insert($0).inserted }
+            .filter { !$0.isEmpty && $0.lowercased() != "max" && seen.insert($0).inserted }
             .sorted { LAAEffort.rank($0) < LAAEffort.rank($1) }
     }
 

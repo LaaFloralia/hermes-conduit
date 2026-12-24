@@ -163,7 +163,8 @@ final class LAAHarnessSelectionTests: XCTestCase {
         XCTAssertEqual(groups.map(\.harness.name), ["Claude Code", "DSH Orchestrator", "DSH Worker"])
         XCTAssertEqual(groups.map(\.harness.kind), [.claudeCode, .dshOrchestrator, .dsh])
         XCTAssertEqual(LAAWorkModelSelection.group(of: "deepseek-uncensored-high", fast: false, in: groups)?.harness.name, "DSH Orchestrator")
-        XCTAssertEqual(LAAWorkModelSelection.group(of: "deepseek-flash-max", fast: false, in: groups)?.harness.name, "DSH Worker")
+        XCTAssertNil(LAAWorkModelSelection.group(of: "deepseek-flash-max", fast: false, in: groups), "Max profile is never selectable")
+        XCTAssertEqual(LAAWorkModelSelection.group(of: "deepseek-flash-high", fast: false, in: groups)?.harness.name, "DSH Worker")
         // The running harness leads the menu.
         XCTAssertEqual(LAAWorkHarnessMenu.ordered(groups, current: groups[2]).first?.harness.name, "DSH Worker")
         // Chat's efforts come from the table (D-21 E6): Opus offers Medium alone.

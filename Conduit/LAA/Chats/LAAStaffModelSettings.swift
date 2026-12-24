@@ -627,8 +627,8 @@ struct LAAStaffModelSettings: View {
         let standardChoices: [[String: Any]] = [
             ["provider": "laa-pi", "model": "gemini-4-neon", "efforts": ["medium", "high", "xhigh"], "supports_fast": false],
             ["provider": "laa-agy", "model": "gemini-4-carbon", "efforts": ["low", "medium", "high"], "supports_fast": false],
-            ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": true],
-            ["provider": "laa-agy", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": true],
+            ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "xhigh"], "supports_fast": true],
+            ["provider": "laa-agy", "model": "gpt-6.3-astra", "efforts": ["high", "xhigh"], "supports_fast": true],
         ]
         let uncensoredChoices: [[String: Any]] = [
             ["provider": "laa-monet-uncensored", "model": "deepseek-v4.1-flash-abliterated", "efforts": ["high"], "supports_fast": false],
@@ -645,10 +645,10 @@ struct LAAStaffModelSettings: View {
             ("laa-cto", ("laa-pi", "gpt-6.3-astra", "high", false), ("laa-agy", "gpt-6.3-astra", "high", false)),
             ("laa-clo", equalNeon.0, equalNeon.1),
             ("laa-cso", equalNeon.0, equalNeon.1),
-            ("laa-design", ("laa-pi", "gpt-6.3-astra", "max", true), ("laa-pi", "gemini-4-neon", "high", false)),
+            ("laa-design", ("laa-pi", "gpt-6.3-astra", "xhigh", true), ("laa-pi", "gemini-4-neon", "high", false)),
             ("laa-researcher", equalNeon.0, equalNeon.1),
             ("laa-reviewer", equalNeon.0, equalNeon.1),
-            ("laa-argus", ("laa-pi", "gpt-6.3-astra", "max", false), ("laa-pi", "gpt-6.3-astra", "max", false)),
+            ("laa-argus", ("laa-pi", "gpt-6.3-astra", "xhigh", false), ("laa-pi", "gpt-6.3-astra", "xhigh", false)),
             ("laa-cro", equalNeon.0, equalNeon.1),
             ("laa-monet-uncensored", ("laa-monet-uncensored", "deepseek-v4.1-flash-abliterated", "high", false),
                                      ("laa-monet-uncensored", "deepseek-v4.1-flash-abliterated", "high", false)),
@@ -723,7 +723,7 @@ private struct LAAStaffModelRow: View {
     private var offeredEfforts: [String] {
         guard fixedRuntime == nil, let current = row.current else { return [] }
         var seen = Set<String>()
-        return current.efforts.filter { seen.insert($0).inserted }
+        return current.efforts.filter { $0.lowercased() != "max" && seen.insert($0).inserted }
     }
 
     private var modelLockReason: String? {
@@ -1198,7 +1198,8 @@ private struct LAAStaffBulkModelSheet: View {
             if let top = effortCounts.max(by: { $0.value < $1.value })?.key {
                 return top
             }
-            return LAAEffort.carried(nil, into: choice.efforts) ?? choice.efforts.first ?? ""
+            return LAAEffort.carried(nil, into: choice.efforts)
+                ?? choice.efforts.first(where: { $0.lowercased() != "max" }) ?? ""
         }()
         let initialFast: Bool = {
             guard let choice = initialChoice, choice.supportsFast else { return false }
@@ -1213,7 +1214,7 @@ private struct LAAStaffBulkModelSheet: View {
     private var offeredEfforts: [String] {
         guard let selectedChoice else { return [] }
         var seen = Set<String>()
-        return selectedChoice.efforts.filter { seen.insert($0).inserted }
+        return selectedChoice.efforts.filter { $0.lowercased() != "max" && seen.insert($0).inserted }
     }
 
     private var scopeDescription: String {
@@ -1383,7 +1384,8 @@ private struct LAAStaffBulkModelSheet: View {
         ) { picked in
             guard let next = choicesByKey[picked.id] else { return }
             selectedChoice = next
-            selectedEffort = LAAEffort.carried(selectedEffort, into: next.efforts) ?? next.efforts.first ?? ""
+            selectedEffort = LAAEffort.carried(selectedEffort, into: next.efforts)
+                ?? next.efforts.first(where: { $0.lowercased() != "max" }) ?? ""
             if !next.supportsFast { selectedFast = false }
         }
     }

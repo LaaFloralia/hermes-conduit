@@ -210,6 +210,23 @@ export function createSessionService({
   const startedAt = now();
   try { sessionStore.reconcileDaemonTombstones?.(); } catch { /* Best-effort legacy tombstone reconcile. */ }
   const switcher = createModelSwitcher({ store: sessionStore, daemon, history, choices, now, sleep, ...modelSwitchOptions });
+  // Effort Max is forbidden for every model (owner decision 2026-12-24);
+  // only a Dots provider without maxForbidden could ever still use it.
+  function maxEffortForbidden(provider) {
+    let table = null;
+    try {
+      table = typeof choices.registry === 'function' ? choices.registry() : null;
+    } catch {
+      table = null;
+    }
+    return table?.dispatch?.effortRules?.maxForbidden === true || provider !== 'dots';
+  }
+  function assertMaxEffortAllowed(effort, provider) {
+    if (typeof effort === 'string' && effort.trim().toLowerCase() === 'max' && maxEffortForbidden(provider)) {
+      throw badRequest('effort_max_forbidden', 'Effort Max is forbidden; choose low, medium, high or xhigh');
+    }
+    return effort;
+  }
 
   function sessionIdFor(requestId) {
     return `ses_${sha(`laa-bridge|${requestId}`).slice(0, 16)}`;
@@ -266,6 +283,7 @@ export function createSessionService({
     if (persistent && (fast || body.effort !== undefined || body.profile == null)) {
       throw badRequest('persistent_unsupported', 'Persistent requires an explicit Astra profile, Fast off and no effort override');
     }
+    if (body.effort !== undefined) assertMaxEffortAllowed(body.effort, null);
     const projectId = body.projectId === undefined || body.projectId === null
       ? null
       : asText(body.projectId, 'projectId', { max: 100 });
@@ -463,6 +481,7 @@ export function createSessionService({
     }
     // Dots is retired from Hortensia (owner, 2026-12-14); ChatGPT.app uses the dots-bridge directly.
     if (offered.provider === 'dots') throw badRequest('model_choice_invalid', 'Dots is not offered in Hortensia');
+    assertMaxEffortAllowed(offered.effort, offered.provider);
     const isDsh = offered.provider === 'dsh';
     const isRefuseless = offered.provider === 'dsh-refuseless' || offered.provider === 'pi-refuseless';
     const isColabLlm = offered.provider === 'pi-colab-llm';
@@ -1806,13 +1825,17 @@ export function createSessionService({
     const name = body.name === undefined ? undefined : asText(body.name, 'name', { max: MAX_NAME_LENGTH });
     if (name !== undefined && !owner) assertOwnerSurface(name, 'name');
     const nameSource = owner ? 'owner' : 'agent';
-    const effort = body.effort === undefined ? undefined : parseEffort(body.effort);
+    const effortMaxRequested = typeof body.effort === 'string' && body.effort.trim().toLowerCase() === 'max';
+    const effort = body.effort === undefined ? undefined : (effortMaxRequested ? 'max' : parseEffort(body.effort));
     const fast = body.fast === undefined ? undefined : parseBoolean(body.fast, 'fast');
     const model = body.model === undefined ? undefined : parseModel(body.model);
     const hasDotsUsage = body.dotsUsage !== undefined;
     const nextDotsUsage = hasDotsUsage ? parseDotsUsage(body.dotsUsage, new Date(now()).toISOString(), existing.dotsUsage ?? null) : undefined;
     if (body.persistent !== undefined || (existing.persistent && [model, effort, fast].some(value => value !== undefined))) {
       throw conflict('persistent_fixed', 'Persistent is a creation setting; its model, reasoning and speed are fixed');
+    }
+    if (effortMaxRequested) {
+      assertMaxEffortAllowed(effort, existing.observed?.provider ?? existing.requested?.provider ?? null);
     }
     if (favorite === undefined && archived === undefined && name === undefined && effort === undefined && fast === undefined
       && model === undefined && !hasDotsUsage) {
@@ -1965,6 +1988,7 @@ export function createSessionService({
       });
     }
     if (effectiveEffort !== undefined) {
+      assertMaxEffortAllowed(effectiveEffort, effectiveProvider ?? existing.observed?.provider ?? existing.requested?.provider ?? null);
       if (!daemon || typeof existing.delegate?.sessionId !== 'string') {
         throw new BridgeError(409, 'effort_unsupported', 'effort can only be changed for a Paseo session');
       }

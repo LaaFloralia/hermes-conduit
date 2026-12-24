@@ -289,12 +289,13 @@ struct LAAWorkSessionControls: View {
                               canChangeModel: Bool, canSwitchProvider: Bool) -> LAAWorkSessionOptions.Profile? {
         let allowed = (model.provider == observedProvider && canChangeModel)
             || (model.provider != observedProvider && canSwitchProvider)
-        guard allowed, !model.profiles.isEmpty else { return nil }
-        if let carried = LAAEffort.carried(currentEffort, into: model.profiles.map(\.effort)),
-           let match = model.profiles.first(where: { $0.effort == carried }) {
+        let selectable = model.profiles.filter { $0.effort.lowercased() != "max" }
+        guard allowed, !selectable.isEmpty else { return nil }
+        if let carried = LAAEffort.carried(currentEffort, into: selectable.map(\.effort)),
+           let match = selectable.first(where: { $0.effort == carried }) {
             return match
         }
-        return model.profiles.first
+        return selectable.first
     }
 
     private func switchDisabledReason(for model: LAAWorkModelSelection.Model) -> String? {

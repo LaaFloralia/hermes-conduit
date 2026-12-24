@@ -203,8 +203,8 @@ final class LAASettingsSixItemsTests: XCTestCase {
     ) throws -> LAAStaffModelSetting {
         let choices: [[String: Any]] = [
             ["provider": "laa-pi", "model": "gemini-4-neon", "efforts": ["medium", "high", "xhigh"], "supports_fast": false],
-            ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": true],
-            ["provider": "laa-agy", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": true],
+            ["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "xhigh"], "supports_fast": true],
+            ["provider": "laa-agy", "model": "gpt-6.3-astra", "efforts": ["high", "xhigh"], "supports_fast": true],
         ]
         let raw: [[String: Any]] = [[
             "profile": profile,
@@ -333,7 +333,7 @@ final class LAASettingsSixItemsTests: XCTestCase {
 
         let modelDiff = try staffSetting(profile: "laa-monet", revision: "1", model: "gemini-4-neon", provider: "laa-pi", effort: "high", fast: true)
         let providerDiff = try staffSetting(profile: "laa-monet", revision: "1", model: "gpt-6.3-astra", provider: "laa-agy", effort: "high", fast: true)
-        let effortDiff = try staffSetting(profile: "laa-monet", revision: "1", model: "gpt-6.3-astra", provider: "laa-pi", effort: "max", fast: true)
+        let effortDiff = try staffSetting(profile: "laa-monet", revision: "1", model: "gpt-6.3-astra", provider: "laa-pi", effort: "xhigh", fast: true)
         let fastDiff = try staffSetting(profile: "laa-monet", revision: "1", model: "gpt-6.3-astra", provider: "laa-pi", effort: "high", fast: false)
         let profileDiff = try staffSetting(profile: "laa-cmo", revision: "1", model: "gpt-6.3-astra", provider: "laa-pi", effort: "high", fast: true)
 

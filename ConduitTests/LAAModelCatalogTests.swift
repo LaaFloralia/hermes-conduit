@@ -135,9 +135,11 @@ final class LAAModelCatalogTests: XCTestCase {
         let listed = LAAWorkModelSelection.models(opts)
         XCTAssertEqual(listed.count, 1)
         let model = try XCTUnwrap(listed.first)
-        XCTAssertEqual(model.profiles.count, 2, "duplicate effort profile must be collapsed")
-        XCTAssertEqual(model.profiles.map(\.id), ["ds-fast-max", "ds-fast-high-2"], "efforts sort high-to-low and available duplicate replaces unavailable one")
+        XCTAssertEqual(model.profiles.count, 1, "duplicate effort profile is collapsed and Max is never selectable")
+        XCTAssertEqual(model.profiles.map(\.id), ["ds-fast-high-2"], "available duplicate replaces unavailable one")
+        XCTAssertFalse(model.profiles.contains { $0.effort.lowercased() == "max" }, "Max profile must be excluded")
         XCTAssertEqual(model.profiles.first(where: { $0.effort.lowercased() == "high" })?.id, "ds-fast-high-2", "available duplicate replaces unavailable one")
+        XCTAssertFalse(LAAWorkModelSelection.isAllowedInitialDefault(fastMax))
         XCTAssertTrue(model.label.lowercased().contains("fast"), "Fast suffix must be preserved: \(model.label)")
 
         let uncensored = profile("unc", "antigravity", "custom-unc", "Unc", "high", uncensored: true)

@@ -69,6 +69,8 @@ enum LAAWorkModelSelection {
         var seenEfforts: [String: Int] = [:]
         for item in options.profiles {
             if LAAModelFilter.isHiddenByPolicy(model: item.model, provider: item.provider) { continue }
+            // Effort Max is forbidden everywhere; historical max profiles stay non-selectable.
+            if item.effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "max" { continue }
             let key = item.provider + "\u{1F}" + item.model
             let effortKey = key + "\u{1F}" + item.effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if byKey[key] == nil { order.append(key) }
@@ -96,14 +98,15 @@ enum LAAWorkModelSelection {
     /// The profile after switching to `model`: the same effort when it has
     /// it, else High, else the nearest (LAAEffort.carried).
     static func profile(switchingTo model: Model, from current: LAAWorkSessionOptions.Profile?) -> LAAWorkSessionOptions.Profile? {
-        let available = model.profiles.filter { $0.available != false }
+        let available = model.profiles.filter { $0.available != false && $0.effort.lowercased() != "max" }
         guard let effort = LAAEffort.carried(current?.effort, into: available.map(\.effort)) else { return nil }
         return available.first { $0.effort == effort }
     }
 
     /// The profile of the same model at `effort`.
     static func profile(effort: String, of profileID: String, in options: LAAWorkSessionOptions?) -> LAAWorkSessionOptions.Profile? {
-        model(of: profileID, in: options)?.profiles.first { $0.effort == effort }
+        guard effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "max" else { return nil }
+        return model(of: profileID, in: options)?.profiles.first { $0.effort == effort }
     }
 
     /// Menu sections: one per provider, in the table's order.
@@ -184,6 +187,7 @@ extension LAAWorkModelSelection {
     /// never be chosen as New Session's initial default (owner, 2026-11-29).
     static func isAllowedInitialDefault(_ profile: LAAWorkSessionOptions.Profile) -> Bool {
         if profile.available == false { return false }
+        if profile.effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "max" { return false }
         if LAAModelFilter.isHiddenByPolicy(model: profile.model, provider: profile.provider) { return false }
         if metered(profile) || profile.manual == true || profile.onHold == true || profile.uncensored == true { return false }
         if profile.model.lowercased().hasPrefix("gemini-pro-orchestrator") { return false }
@@ -198,6 +202,7 @@ extension LAAWorkModelSelection {
     /// mandatory Pi-Google-first routing (`mandatoryAllRoutes == true`).
     private static func isAllowedPromotedDefault(_ profile: LAAWorkSessionOptions.Profile) -> Bool {
         profile.available != false
+            && profile.effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "max"
             && !metered(profile)
             && profile.onHold != true
             && !profile.model.lowercased().hasPrefix("gemini-pro-orchestrator")

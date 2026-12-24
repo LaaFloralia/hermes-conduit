@@ -347,6 +347,15 @@ export function buildCanonicalCatalog(table, optionsResult, { now = new Date(), 
   for (const cm of chatModels) {
     chatWinnerByKey.set(`${cm.chatProvider}\0${cm.chatModel}`, cm);
   }
+  const maxForbidden = table?.dispatch?.effortRules?.maxForbidden === true;
+  const stripMax = (list) => {
+    const deduped = dedupeEfforts(list);
+    return maxForbidden ? deduped.filter((effort) => effort.toLowerCase() !== 'max') : deduped;
+  };
+  const stripMaxDefault = (effort, efforts) => {
+    if (!maxForbidden || typeof effort !== 'string' || effort.toLowerCase() !== 'max') return effort;
+    return efforts.includes('high') ? 'high' : (efforts[0] ?? null);
+  };
 
   const entries = [];
   const seenIds = new Set();
@@ -377,7 +386,7 @@ export function buildCanonicalCatalog(table, optionsResult, { now = new Date(), 
             : modelId;
           const winner = chatWinnerByKey.get(`${chatProvider}\0${chatModelKey}`);
           if (winner && winner.provider === row.provider) {
-            chatEfforts = dedupeEfforts(winner.efforts);
+            chatEfforts = stripMax(winner.efforts);
           } else if (winner) {
             supersededBy = canonicalModelId(winner.provider, winner.chatModel);
           }
@@ -390,6 +399,7 @@ export function buildCanonicalCatalog(table, optionsResult, { now = new Date(), 
         { chatProvider, supersededBy, isOrchestrator },
       );
 
+      const entryEfforts = stripMax(row.efforts);
       entries.push({
         id,
         modelKey: mkey,
@@ -403,9 +413,9 @@ export function buildCanonicalCatalog(table, optionsResult, { now = new Date(), 
         poolGroup: pool?.group ?? null,
         poolExpired: isPoolExpired(pool, now),
         surfaces: [...row.surfaces],
-        efforts: dedupeEfforts(row.efforts),
+        efforts: entryEfforts,
         chatEfforts,
-        defaultEffort: row.defaultEffort,
+        defaultEffort: stripMaxDefault(row.defaultEffort, entryEfforts),
         profiles: [...row.profiles],
         chatProvider: supersededBy ? null : chatProvider,
         supersededBy,
@@ -423,7 +433,11 @@ export function buildCanonicalCatalog(table, optionsResult, { now = new Date(), 
       seenIds.add(id);
     }
 
-    const workerEntries = collectWorkerOnlyEntries(table, seenIds, disabledHarnesses, now);
+    const workerEntries = collectWorkerOnlyEntries(table, seenIds, disabledHarnesses, now).map((entry) => {
+      if (!maxForbidden) return entry;
+      const efforts = stripMax(entry.efforts);
+      return { ...entry, efforts, defaultEffort: stripMaxDefault(entry.defaultEffort, efforts) };
+    });
     entries.push(...workerEntries);
   }
 

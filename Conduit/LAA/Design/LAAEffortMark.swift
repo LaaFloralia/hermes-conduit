@@ -4,7 +4,9 @@ import SwiftUI
 /// The effort values and their names, shared by Work and Chat. Rendering
 /// only: the wire values ("xhigh") are not changed.
 enum LAAEffort {
-    static let order = ["low", "medium", "high", "xhigh", "max"]
+    /// Selectable efforts only. Max is forbidden everywhere (2026-12-24) and
+    /// stays renderable by name/step for historical observations, never here.
+    static let order = ["low", "medium", "high", "xhigh"]
 
     static func rank(_ value: String) -> Int { value == "ultracode" ? 5 : order.firstIndex(of: value) ?? 9 }
 
@@ -13,12 +15,14 @@ enum LAAEffort {
 
     /// The effort kept when the model changes: the same one if the new model
     /// has it, else High, else the nearest by rank (the lower on a tie). Nil
-    /// only when the new model offers none.
+    /// only when the new model offers none. Max is never carried into.
     static func carried(_ effort: String?, into available: [String]) -> String? {
-        if let effort, available.contains(effort) { return effort }
-        if available.contains("high") { return "high" }
+        let selectable = available.filter { $0.lowercased() != "max" }
+        guard !selectable.isEmpty else { return nil }
+        if let effort, effort.lowercased() != "max", selectable.contains(effort) { return effort }
+        if selectable.contains("high") { return "high" }
         let target = rank(effort ?? "high") == 9 ? rank("high") : rank(effort ?? "high")
-        return available.min { lhs, rhs in
+        return selectable.min { lhs, rhs in
             let left = abs(rank(lhs) - target), right = abs(rank(rhs) - target)
             return left != right ? left < right : rank(lhs) < rank(rhs)
         }

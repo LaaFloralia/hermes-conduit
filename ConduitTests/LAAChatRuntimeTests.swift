@@ -14,8 +14,9 @@ final class LAAChatRuntimeTests: XCTestCase {
 
     func testAstraOffersOnlySupportedRouteEffortsAfterSwitch() {
         XCTAssertEqual(LAAChatModelCatalog.efforts(current: "high", model: "gpt-6-astra", provider: "openai-codex"),
-                       ["low", "medium", "high", "xhigh", "max"])
+                       ["low", "medium", "high", "xhigh"])
         XCTAssertEqual(LAAChatModelCatalog.efforts(current: "high", model: "claude-mythos-5-2", provider: "claude"), LAAEffort.order)
+        XCTAssertFalse(LAAEffort.order.contains("max"))
     }
 
     func testModelAndEffortAsHermesReportsThem() {

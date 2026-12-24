@@ -220,7 +220,7 @@ function pickerOptions(table, availability) {
       if (profile?.model !== model || Object.hasOwn(table.aliases ?? {}, id) || typeof profile.effort !== 'string') continue;
       const { harness: provider, effort } = profile;
       if (table.dispatch?.effortRules?.maxForbidden === true && effort === 'max') continue;
-      if (provider === 'pi' && (modelId !== 'gpt-6.3-astra' || !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)
+      if (provider === 'pi' && (modelId !== 'gpt-6.3-astra' || !['low', 'medium', 'high', 'xhigh'].includes(effort)
         || !table.models[model].effortPolicy?.allowed?.includes(effort) || profile.pool !== 'chatgpt-sub'
         || id !== `pi-${modelId}-${effort}`)) continue;
       const pool = table.pools?.[profile.pool];
@@ -300,9 +300,12 @@ function pickerOptions(table, availability) {
       const mappedProvider = table.employees?.providers?.[provider] ?? (provider === 'dsh' ? 'laa-dsh' : null);
       if (typeof mappedProvider === 'string' && mappedProvider) chatProviders.push(mappedProvider);
     }
-    const chatEfforts = Array.isArray(row.chatEfforts) && row.chatEfforts.length
+    const rawChatEfforts = Array.isArray(row.chatEfforts) && row.chatEfforts.length
       ? dedupeEfforts(row.chatEfforts)
       : [...efforts];
+    const chatEfforts = (table.dispatch?.effortRules?.maxForbidden === true || provider !== 'dots')
+      ? rawChatEfforts.filter((effort) => effort.toLowerCase() !== 'max')
+      : rawChatEfforts;
     for (const chatProvider of chatProviders) {
       const chatModel = chatProvider === 'laa-pi' && (provider === 'pi-openai-api' || provider === 'pi-gemini-api' || provider === 'pi-claude-api')
         ? `${provider}/${modelId}`
@@ -459,6 +462,7 @@ export function sessionOptionsFrom(table, availability = null) {
       && profile.harness !== 'pi-openai-api'
       && !disabledHarnesses.has(profile.harness)
       && !['retired', 'stopped', 'on_hold'].includes(table?.pools?.[profile.pool]?.status)
+      && !(table?.dispatch?.effortRules?.maxForbidden === true && profile.effort === 'max')
       && (profile.manual !== true || (!paidRoute(profile) && manualProfiles.has(id)) || entranceExists(table, profile, ['manual'])))
     .filter(([, profile]) => WORK_HARNESSES.includes(profile.harness) &&
       (!paidRoute(profile) || profile.manual === true) && typeof profile.effort === 'string');

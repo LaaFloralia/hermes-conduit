@@ -32,6 +32,15 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(LAAEffort.carried(nil, into: ["max", "medium"]), "medium", "unknown counts as High")
         XCTAssertEqual(LAAEffort.carried("minimal", into: ["low", "max"]), "low")
         XCTAssertNil(LAAEffort.carried("high", into: []), "no effort offered, none chosen")
+        // Effort Max is forbidden: never carried into, even when a stale list names it.
+        XCTAssertNil(LAAEffort.carried("high", into: ["max"]))
+        XCTAssertNil(LAAEffort.carried("max", into: ["max"]))
+        XCTAssertEqual(LAAEffort.carried("max", into: ["high", "max"]), "high")
+        XCTAssertEqual(LAAEffort.carried("max", into: ["xhigh", "max"]), "xhigh")
+        XCTAssertEqual(LAAEffort.order, ["low", "medium", "high", "xhigh"])
+        for effort in ["low", "medium", "high", "xhigh"] {
+            XCTAssertEqual(LAAEffort.carried(effort, into: LAAEffort.order), effort)
+        }
     }
 
     func testColabDisplayNamesKeepHardwareAndDistinguishWireIDsFromPaths() {
@@ -45,7 +54,9 @@ final class LAAModelEffortSelectionTests: XCTestCase {
     func testModelsGroupTheProfilesInTableOrder() {
         let models = LAAWorkModelSelection.models(options)
         XCTAssertEqual(models.map(\.label), ["Opus 5.5", "Mythos 5.2", "GPT-6 Astra", "DeepSeek V4.1 Flash"])
-        XCTAssertEqual(models[2].efforts, ["xhigh", "max"], "lowest effort first")
+        XCTAssertEqual(models[2].efforts, ["xhigh"], "Max profile is never selectable")
+        XCTAssertFalse(models[2].efforts.contains("max"))
+        XCTAssertFalse(models[2].profiles.contains { $0.id == "astra-max" })
         XCTAssertEqual(LAAWorkModelSelection.providers(models).map(\.name), ["Claude", "GPT", "DeepSeek"])
         XCTAssertTrue(LAAWorkModelSelection.models(nil).isEmpty)
     }
@@ -60,6 +71,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(LAAWorkModelSelection.profile(switchingTo: models[0], from: nil)?.id, "opus-high")
         XCTAssertEqual(LAAWorkModelSelection.profile(effort: "xhigh", of: "opus-high", in: options)?.id, "opus-xhigh")
         XCTAssertNil(LAAWorkModelSelection.profile(effort: "max", of: "opus-high", in: options))
+        XCTAssertNil(LAAWorkModelSelection.profile(effort: "max", of: "astra-xhigh", in: options))
         XCTAssertNil(LAAWorkModelSelection.model(of: "gone", in: options))
     }
 
@@ -406,8 +418,8 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertFalse(dots.contains { $0.model == "muse" })
         XCTAssertEqual(LAAChatModelCatalog.efforts(current: "high", model: "gemini-4-neon", provider: "antigravity"),
                        ["low", "medium", "high", "xhigh"])
-        XCTAssertEqual(LAAChatModelCatalog.efforts(current: "max", model: "gemini-4-neon"), ["low", "medium", "high", "xhigh", "max"],
-                       "a reported level outside Gemini's four is listed")
+        XCTAssertEqual(LAAChatModelCatalog.efforts(current: "max", model: "gemini-4-neon"), ["low", "medium", "high", "xhigh"],
+                       "Max is forbidden and never listed")
         XCTAssertEqual(LAAModelCapsule.readableName("gemini-4-neon-high"), "Gemini 4 Neon")
         XCTAssertEqual(LAAModelCapsule.readableName("openai-api:gpt-5.4-mini"), "GPT 5.4 Mini")
         XCTAssertEqual(LAAModelCapsule.readableName("gpt-6.1-sol"), "GPT 6.1 Sol")
@@ -733,7 +745,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         )
         let allow = try XCTUnwrap(LAAChatModelAllowList(options: options))
         // Per-provider efforts keep the 3 Claude Opus routes distinct
-        XCTAssertEqual(LAAChatModelCatalog.efforts(current: "medium", model: "claude-opus-5-5[1m]", provider: "claude-subscription-directsdk-experimental", table: allow), ["medium", "high", "xhigh", "max"])
+        XCTAssertEqual(LAAChatModelCatalog.efforts(current: "medium", model: "claude-opus-5-5[1m]", provider: "claude-subscription-directsdk-experimental", table: allow), ["medium", "high", "xhigh"])
         XCTAssertEqual(LAAChatModelCatalog.efforts(current: "medium", model: "claude-opus-5-5", provider: "laa-agy", table: allow), ["low", "medium", "high"])
         XCTAssertEqual(LAAChatModelCatalog.efforts(current: "medium", model: "claude-opus-5-5", provider: "laa-pi", table: allow), ["medium"])
         XCTAssertEqual(LAAChatModelCatalog.efforts(current: "high", model: "gemini-4-carbon", provider: "laa-agy", table: allow), ["low", "medium", "high"])
@@ -741,7 +753,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(LAAChatModelCatalog.efforts(current: "high", model: "gemini-4-neon", provider: "laa-agy", table: nil), ["low", "medium", "high", "xhigh"])
         XCTAssertNotNil(LAAChatModelCatalog.effortCeilingNote(model: "gemini-4-carbon"))
         XCTAssertNil(LAAChatModelCatalog.effortCeilingNote(model: "gemini-4-neon"))
-        XCTAssertEqual(LAAChatModelCatalog.efforts(current: "high", model: "minimax-m4", provider: "laa-pi", table: allow), ["high", "xhigh", "max"])
+        XCTAssertEqual(LAAChatModelCatalog.efforts(current: "high", model: "minimax-m4", provider: "laa-pi", table: allow), ["high", "xhigh"])
 
         // Live Hermes providers including legacy duplicate providers (openai-codex, claude-api, laa-dsh)
         func info(_ id: String) -> ModelInfo { ModelInfo(id: id, label: nil, reasoningCapable: true) }
@@ -1168,10 +1180,12 @@ final class LAAModelEffortSelectionTests: XCTestCase {
     }
 
     @MainActor func testDotsIsAlwaysNonConfidentialAndNeverInitialDefault() throws {
-        let dots = profile("dots-max", "dots", "dots", "Dots", "max")
+        let dotsMax = profile("dots-max", "dots", "dots", "Dots", "max")
+        let dots = profile("dots-high", "dots", "dots", "Dots", "high")
         let neon = profile("neon-high", "antigravity", "gemini-4-neon", "Gemini 4 Neon", "high")
-        let opts = LAAWorkSessionOptions(profiles: [dots, neon], defaultProfile: "dots-max", defaultMode: "bypass")
-        let dotsModel = try XCTUnwrap(LAAWorkModelSelection.model(of: "dots-max", in: opts))
+        let opts = LAAWorkSessionOptions(profiles: [dotsMax, dots, neon], defaultProfile: "dots-max", defaultMode: "bypass")
+        XCTAssertNil(LAAWorkModelSelection.model(of: "dots-max", in: opts), "Max profile is never selectable")
+        let dotsModel = try XCTUnwrap(LAAWorkModelSelection.model(of: "dots-high", in: opts))
         XCTAssertTrue(dotsModel.nonConfidential, "Dots must remain non-confidential even without Bridge metadata")
         let groups = LAAWorkModelSelection.harnesses(LAAWorkModelSelection.models(opts), picker: opts)
         var picked: String?
@@ -1182,10 +1196,66 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         let row = try XCTUnwrap(sheet.categories.flatMap(\.items).first { $0.model == "dots" })
         XCTAssertFalse(row.isDisabled)
         row.onSelect()
-        XCTAssertEqual(picked, "dots-max")
+        XCTAssertEqual(picked, "dots-high")
         XCTAssertFalse(LAAWorkModelSelection.isAllowedInitialDefault(dots), "Dots must never be chosen as initial default")
         let initial = LAAWorkModelSelection.initialDefaultProfile(in: opts, last: .init(profile: "dots-max", fast: false))
         XCTAssertEqual(initial.profile, "neon-high")
+    }
+
+    /// 2026-12-24 owner policy: Effort Max cannot be selected in Work, Chat or
+    /// Staff settings; low/medium/high/xhigh stay selectable and a historical
+    /// Max observation renders only as the disabled current value.
+    func testEffortMaxIsNeverSelectableInWorkChatOrStaffSettings() throws {
+        let opts = options
+        let astra = try XCTUnwrap(LAAWorkModelSelection.models(opts).first { $0.model == "gpt-6-astra" })
+        XCTAssertEqual(astra.efforts, ["xhigh"])
+        XCTAssertFalse(astra.efforts.contains("max"))
+        XCTAssertNil(LAAWorkModelSelection.profile(effort: "max", of: "astra-xhigh", in: opts))
+
+        var withMax = opts
+        withMax.efforts = [.init(provider: "claude", model: "claude-opus-5-5", efforts: ["low", "medium", "high", "xhigh", "max"])]
+        let offered = LAAWorkSessionStyle.offeredEfforts(provider: "claude", model: "claude-opus-5-5", options: withMax)
+        XCTAssertEqual(offered, ["low", "medium", "high", "xhigh"])
+        XCTAssertFalse(offered.contains("max"))
+
+        func workSession(effort: String) throws -> LAAWorkSession {
+            let json: [String: Any] = [
+                "id": "s1", "name": "s1", "requestId": "s1", "workspaceId": "ws_test", "profile": "opus-high",
+                "requested": ["provider": "claude", "model": "claude-opus-5-5", "effort": effort],
+                "observed": ["provider": "claude", "model": "claude-opus-5-5", "effort": effort],
+                "phase": "running", "createdAt": "2026-12-24T00:00:00Z", "updatedAt": "2026-12-24T00:00:00Z",
+                "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"],
+            ]
+            return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let highSession = try workSession(effort: "high")
+        XCTAssertEqual(LAAWorkSessionStyle.effortChoices(highSession, options: withMax), ["low", "medium", "high", "xhigh"])
+        let maxSession = try workSession(effort: "max")
+        let maxChoices = LAAWorkSessionStyle.effortChoices(maxSession, options: withMax)
+        XCTAssertTrue(maxChoices.contains("max"), "historical current value may still be shown")
+        XCTAssertFalse(offered.contains("max"), "but it is never offered or selectable")
+        let opusModel = try XCTUnwrap(LAAWorkModelSelection.models(withMax).first { $0.model == "claude-opus-5-5" })
+        XCTAssertNotEqual(LAAWorkSessionControls.targetProfile(opusModel, observedProvider: "claude", currentEffort: "max",
+                                                              canChangeModel: true, canSwitchProvider: true)?.effort, "max")
+
+        // Chat choices from fallbacks and the Bridge table exclude Max.
+        XCTAssertFalse(LAAChatModelCatalog.efforts(current: "max", model: "gemini-4-neon").contains("max"))
+        XCTAssertFalse(LAAChatModelCatalog.efforts(current: "high", model: "gpt-6-astra", provider: "openai-codex").contains("max"))
+        let chatJSON = #"{"profiles":[],"chat":{"models":[{"chatProvider":"laa-pi","chatModel":"minimax-m4","efforts":["high","xhigh","max"]}]}}"#
+        let chatOptions = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(chatJSON.utf8))
+        let allow = try XCTUnwrap(LAAChatModelAllowList(options: chatOptions))
+        XCTAssertEqual(LAAChatModelCatalog.efforts(current: "high", model: "minimax-m4", provider: "laa-pi", table: allow),
+                       ["high", "xhigh"])
+
+        // Staff model settings choices exclude Max too.
+        let raw: [[String: Any]] = [[
+            "profile": "laa-monet", "revision": "1", "provider": "laa-pi", "model": "gpt-6.3-astra",
+            "effort": "high", "fast": false,
+            "choices": [["provider": "laa-pi", "model": "gpt-6.3-astra", "efforts": ["high", "max"], "supports_fast": false]],
+        ]]
+        let setting = try XCTUnwrap(LAAStaffModelSetting.decode(["staff_settings": raw]).first)
+        XCTAssertEqual(setting.current?.efforts ?? [], ["high"])
+        XCTAssertNotNil(setting.params)
     }
 
     /// 2026-12-15 owner policy: Refuseless API restored as DS1214 Abliterated

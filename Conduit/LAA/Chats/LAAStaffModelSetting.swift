@@ -43,7 +43,7 @@ struct LAAStaffModelSetting: Decodable, Identifiable, Equatable, Sendable {
             var seenEfforts = Set<String>()
             let normalizedEfforts = choice.efforts
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                .filter { !$0.isEmpty && seenEfforts.insert($0).inserted }
+                .filter { !$0.isEmpty && $0 != "max" && seenEfforts.insert($0).inserted }
             let normalized = Choice(model: choice.model, provider: choice.provider,
                                     efforts: normalizedEfforts, supportsFast: choice.supportsFast)
             if let existing = firstByKey[key] {

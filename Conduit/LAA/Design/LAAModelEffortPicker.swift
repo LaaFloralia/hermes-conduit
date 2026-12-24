@@ -710,7 +710,8 @@ struct LAAEffortCapsule: View {
 
     private var known: String? { effort.flatMap { LAAEffort.name($0) == nil ? nil : $0 } }
     // Ultra Code is a ranked finish without adding a sixth general effort.
-    var ranked: String? { known.flatMap { LAAEffort.order.contains($0) || $0 == "ultracode" ? $0 : nil } }
+    // Max stays renderable (never selectable) for historical observations.
+    var ranked: String? { known.flatMap { LAAEffort.order.contains($0) || $0 == "ultracode" || $0 == "max" ? $0 : nil } }
 
     var body: some View {
         content(motion: current ? .live(start) : .frozen(elapsed: nil, light: nil))

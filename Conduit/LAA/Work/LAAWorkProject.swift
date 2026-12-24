@@ -201,7 +201,7 @@ struct LAAWorkProjectEditor: View {
                     }
                 )
             }) {
-                ForEach(model?.efforts ?? [], id: \.self) { effort in
+                ForEach((model?.efforts ?? []).filter { $0.lowercased() != "max" }, id: \.self) { effort in
                     LAAEffortMenu.Row(effort: effort, selected: effort == selected?.effort) {
                         if let next = LAAWorkModelSelection.profile(effort: effort, of: defaultProfile, in: choices) { defaultProfile = next.id }
                     }

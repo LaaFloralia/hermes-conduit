@@ -50,18 +50,17 @@ test('service xhigh gate rejects agent-authored "xhigh" self-authorization, clam
   assert.equal(spoofed.session.profile, 'neon-high');
   assert.equal(spoofed.session.quotaSubstitution.reason, 'xhigh_downgraded_by_difficulty');
 
-  // 2) Child under Claude parent asking for opus-max on simple task -> Rule G forbids Antigravity substitution (never agy-opus-medium / neon-high!).
+  // 2) Child under Claude parent asking for opus-max is rejected: Effort Max is forbidden everywhere.
   const claudeParent = await service.createSession({
     body: { requestId: 'c-parent', prompt: 'parent', profile: 'opus-high' },
     deviceId: 'owner-1',
     owner: true,
   });
-  const claudeChild = await service.createSession({
+  await assert.rejects(service.createSession({
     body: { requestId: 'c-child', parentId: claudeParent.session.id, prompt: 'fix a.mjs', profile: 'opus-max' },
     deviceId: 'agent-1',
     owner: false,
-  });
-  assert.notEqual(claudeChild.session.requested.provider, 'antigravity');
+  }), { code: 'effort_max_forbidden' });
 
   // 3) Owner-authored requirement explicitly requesting Neon XHigh -> honored!
   const ownerAsked = await service.createSession({

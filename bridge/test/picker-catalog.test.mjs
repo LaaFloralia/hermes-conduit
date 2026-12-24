@@ -162,7 +162,8 @@ test('Bridge HTTP lane returns only HQ options in both response variants', async
     assert.equal(row.chatProvider, hermesProviders[row.provider]);
     assert.equal(row.chatModel, row.model === go ? flash : row.model);
     const session = options.models.find(({ provider, model }) => provider === row.provider && model === row.model);
-    assert.deepEqual([row.efforts, row.defaultEffort], [session.efforts, session.defaultEffort]);
+    assert.ok(!row.efforts.includes('max'), 'Chat efforts never offer Max');
+    assert.deepEqual([row.efforts, row.defaultEffort], [session.efforts.filter((e) => e !== 'max'), session.defaultEffort]);
   }
   assert.equal(options.chat.models.filter(({ provider }) => provider === 'dsh').length, 1);
   writeFileSync(modelsFile, '{}');
@@ -501,7 +502,7 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
     [['high', 'xhigh', 'max'], 'high', true, undefined, true]);
   const chatMm = opt.chat.models.find((m) => m.provider === 'pi-opencode-go' && m.chatModel === 'minimax-m4');
   assert.deepEqual([chatMm.chatProvider, chatMm.efforts, chatMm.manual, chatMm.metered, chatMm.nonConfidential],
-    ['laa-pi', ['high', 'xhigh', 'max'], true, undefined, true]);
+    ['laa-pi', ['high', 'xhigh'], true, undefined, true]);
 
   const sessionRef = opt.models.find((m) => m.provider === 'pi-refuseless' && m.model === 'deepseek-v4.1-flash-abliterated');
   assert.deepEqual([sessionRef.uncensored, sessionRef.nonConfidential, sessionRef.manual, sessionRef.billing],

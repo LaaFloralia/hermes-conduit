@@ -981,9 +981,11 @@ final class LAAWorkTests: XCTestCase {
         let fable = try session("f", name: "f", updated: "x",
                                 requested: ["provider": "claude", "model": "claude-mythos-5-2", "effort": "high"],
                                 observed: ["provider": "claude", "model": "claude-fable-5-2", "effort": "high"])
-        XCTAssertEqual(LAAWorkSessionStyle.effortChoices(fable, options: options), ["low", "medium", "high", "xhigh", "max"])
+        XCTAssertEqual(LAAWorkSessionStyle.effortChoices(fable, options: options), ["low", "medium", "high", "xhigh"])
         XCTAssertEqual(LAAWorkSessionStyle.offeredEfforts(provider: "claude", model: "claude-mythos-5-2", options: options),
-                       ["low", "medium", "high", "xhigh", "max"])
+                       ["low", "medium", "high", "xhigh"])
+        XCTAssertFalse(LAAWorkSessionStyle.effortChoices(fable, options: options).contains("max"))
+        XCTAssertFalse(LAAWorkSessionStyle.offeredEfforts(provider: "claude", model: "claude-mythos-5-2", options: options).contains("max"))
         // Paseo listed the model for another provider only, or nothing at all:
         // the table's profiles.
         options.efforts = [.init(provider: "codex", model: "claude-fable-5-2", efforts: ["minimal"])]

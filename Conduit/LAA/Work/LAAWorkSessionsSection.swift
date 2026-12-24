@@ -1223,15 +1223,19 @@ enum LAAWorkSessionStyle {
     /// High only, also after switching away from Mythos (owner, 2026-11-13).
     static func offeredEfforts(provider: String?, model: String?, options: LAAWorkSessionOptions?) -> Set<String> {
         guard let options, let model else { return [] }
-        let listed = options.efforts?.first { $0.provider == provider && $0.model == model }?.efforts ?? []
+        let listed = (options.efforts?.first { $0.provider == provider && $0.model == model }?.efforts ?? [])
+            .filter { $0.lowercased() != "max" }
         if !listed.isEmpty { return Set(listed) }
-        return Set(options.profiles.filter { $0.provider == provider && $0.model == model }.map(\.effort))
+        return Set(options.profiles.filter {
+            $0.provider == provider && $0.model == model && $0.effort.lowercased() != "max"
+        }.map(\.effort))
     }
 
     /// The effort menu of a running session, lowest first. Empty when the
     /// model is unknown or nothing is offered for it: no menu from a guess.
     /// The daemon's current value is always listed, even when it is not
-    /// offered, so the menu shows what is applied.
+    /// offered, so the menu shows what is applied (a historical Max stays
+    /// disabled because offeredEfforts never contains it).
     static func effortChoices(_ session: LAAWorkSession, options: LAAWorkSessionOptions?) -> [String] {
         guard let observed = session.observed else { return [] }
         var values = offeredEfforts(provider: observed.provider, model: observed.model, options: options)

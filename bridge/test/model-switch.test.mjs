@@ -626,7 +626,7 @@ test('mid-session switch rejects pi-refuseless and pi-opencode-go manual models 
     await assert.rejects(() => service.updateSession({ id: 'ses_conf000000000001', owner: true, body }), (e) => e.code === 'model_choice_invalid');
     await assert.rejects(() => service.updateSession({ id: 'ses_parent0000000001', owner: false, body }), (e) => e.code === 'model_choice_invalid');
   }
-  const deepinfraTarget = { provider: 'pi-deepinfra', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', effort: 'max' };
+  const deepinfraTarget = { provider: 'pi-deepinfra', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', effort: 'medium' };
   await assert.rejects(() => service.updateSession({ id: 'ses_conf000000000001', owner: false, body: deepinfraTarget }), (e) => e.code === 'model_choice_invalid');
   await assert.rejects(() => service.updateSession({ id: 'ses_parent0000000001', owner: false, body: deepinfraTarget }), (e) => e.code === 'model_choice_invalid');
   const retiredOrForbiddenTargets = [

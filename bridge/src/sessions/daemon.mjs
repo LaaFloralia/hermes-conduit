@@ -208,7 +208,8 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
           const listed = await c.listProviderModels(provider);
           return (Array.isArray(listed?.models) ? listed.models : [])
             .map((m) => ({ model: m?.id, efforts: (Array.isArray(m?.thinkingOptions) ? m.thinkingOptions : [])
-              .map((o) => o?.id).filter((id) => typeof id === 'string' && id !== '') }))
+              .map((o) => o?.id).filter((id) => typeof id === 'string' && id !== ''
+                && (provider === 'dots' || id.toLowerCase() !== 'max')) }))
             .filter((row) => typeof row.model === 'string' && row.efforts.length > 0);
         }).then((rows) => {
           effortCache.set(provider, { at: now(), rows });
