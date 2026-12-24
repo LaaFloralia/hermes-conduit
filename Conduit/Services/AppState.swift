@@ -19576,7 +19576,7 @@ final class AppState: ObservableObject {
                 errorMessage = AppLocalization.string("This chat is a Kanban task's worker, so only the board can run it. Open the task on the Kanban board and check its Worker Log.")
             #if LAA_BUILD
             case let rpcError as RpcError where rpcError.code == 4130:
-                errorMessage = "会話が長いため、最新の履歴を読み込めませんでした。履歴は保存されています。"
+                errorMessage = AppLocalization.string("This response is too large to load safely.")
             #endif
             default:
                 errorMessage = AppLocalization.string("Failed to restore this conversation: \(UserFacingError.message(for: error))")
