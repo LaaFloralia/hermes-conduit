@@ -49,7 +49,7 @@ public struct LAANotificationBadge: View {
                 .fixedSize()
                 .padding(.horizontal, count < 10 ? 0 : 5 * layoutScale)
                 .frame(minWidth: height, minHeight: height, maxHeight: height)
-                .background(style == .prominent ? palette.accent : palette.surface, in: shape)
+                .background(style == .prominent ? palette.accentFill : palette.surface, in: shape)
                 .overlay {
                     if style == .subtle {
                         let hairline = 1 / max(1, displayScale)

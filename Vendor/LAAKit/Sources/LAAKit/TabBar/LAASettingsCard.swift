@@ -229,6 +229,9 @@ public struct LAASettingsCardModeRow<ID: Hashable>: View {
                 .init(light, "Light"),
                 .init(dark, "Dark"),
             ])
+            // On iPhone the words' 44 pt hit areas leave the choice almost no give, so the row would size it first,
+            // at an equal share, and cut the words to "Au…" beside empty space.
+            .layoutPriority(1)
         }
         .accessibilityIdentifier("laa.tabbar.mode")
     }
