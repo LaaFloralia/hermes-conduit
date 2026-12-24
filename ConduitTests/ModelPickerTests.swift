@@ -177,7 +177,11 @@ final class ModelPickerTests: XCTestCase {
 
         let result = await runModelPickerSwitch(to: "big-model", confirmed: false, setModel: gateway.setModel)
 
+        #if LAA_BUILD
+        XCTAssertEqual(result, .needsConfirmation("LAA asks you to confirm switching to big-model."))
+        #else
         XCTAssertEqual(result, .needsConfirmation("Hermes asks you to confirm switching to big-model."))
+        #endif
     }
 
     @MainActor

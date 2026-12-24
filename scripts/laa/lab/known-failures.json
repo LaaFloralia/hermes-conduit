@@ -168,12 +168,6 @@
    "class": "not-applicable",
    "reason": "Asserts upstream copy that the LAA brand layer replaces; verified in the default build by the upstream suite. Exact substitution: baseline xcresult equality."
   },
-  "ConduitTests/ModelPickerTests/testGuardWithoutAMessageNamesTheModel": {
-   "result": "Failed",
-   "fingerprint": "35611d5267e6",
-   "class": "not-applicable",
-   "reason": "Asserts upstream copy that the LAA brand layer replaces; verified in the default build by the upstream suite. Exact substitution: baseline xcresult equality."
-  },
   "ConduitTests/VoiceConversationControllerTests/testOnDevicePermissionPreparationRefusesWhileTheApplicationIsBackgrounded": {
    "result": "Failed",
    "fingerprint": "228bbda0ab5f",
