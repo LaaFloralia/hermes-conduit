@@ -54,10 +54,10 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   // Antigravity Ultra reverted to Opus 5.5, Pi Sonnet 5.6 (sub + API) removed (-2).
   const presetCount = table.orchestratorPresets.length;
   const nonPresetSession = rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:'));
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 17 + presetCount);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 17 + presetCount);
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 18 + presetCount);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 18 + presetCount);
   assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => id.includes(':preset:')).length, presetCount);
-  assert.equal(nonPresetSession.length, 17);
+  assert.equal(nonPresetSession.length, 18);
   assert.ok(nonPresetSession.includes('antigravity:claude-opus-5-5'));
   assert.ok(!nonPresetSession.includes('antigravity:claude-opus-5-6'));
   assert.ok(!nonPresetSession.includes('claude:claude-sonnet-5-6'));
