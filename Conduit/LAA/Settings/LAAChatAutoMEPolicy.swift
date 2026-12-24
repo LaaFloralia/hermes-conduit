@@ -127,12 +127,12 @@ enum LAAChatAutoMEPolicy {
     static let policyRules: [Recommendation] = [
         Recommendation(
             category: .design,
-            model: "gpt-6.3-astra",
-            provider: "pi",
+            model: "claude-opus-5-6",
+            provider: "claude",
             effort: "high",
             tier: "Design",
-            presetLabel: "preset-helium-astra",
-            reason: "UI/UX・デザイン・ロゴ・配色・動画・3D・Astrantia は Astra（Design/Review/Adviser 専用）"
+            presetLabel: "preset-opus-ds1214",
+            reason: "UI/UX・デザイン・ロゴ・配色・動画・3D・Astrantia は Claude Opus 5.6（Medium〜XHigh、Max禁止）"
         ),
         Recommendation(
             category: .review,
@@ -140,17 +140,17 @@ enum LAAChatAutoMEPolicy {
             provider: "pi",
             effort: "high",
             tier: "Review",
-            presetLabel: "preset-helium-astra",
-            reason: "レビュー・監査・検収は Veritas 独立検収（Astra High／重大は Max）"
+            presetLabel: "preset-astra-ds1214",
+            reason: "レビュー・監査・検収・RSI は Veritas 独立検収（Astra High 固定、Max禁止）"
         ),
         Recommendation(
             category: .trading,
-            model: "gemini-4-carbon",
+            model: "gemini-4-neon",
             provider: "antigravity",
-            effort: "high",
+            effort: "xhigh",
             tier: "Trading",
-            presetLabel: "preset-carbon-astra-helium",
-            reason: "Gazania・Triteleia の売買・検証は Carbon High（Adviser は Astra Max）"
+            presetLabel: "preset-neon-astra-helium",
+            reason: "Gazania・Triteleia の売買・検証は Neon XHigh（最難関の手動選択時は preset-carbon-flagship）"
         ),
         Recommendation(
             category: .security,
@@ -177,7 +177,7 @@ enum LAAChatAutoMEPolicy {
             effort: "high",
             tier: "S / M",
             presetLabel: "preset-helium-ds1214",
-            reason: "実装は Helium High 親 + サブ実装ワーカー DS1214（pi-fireworks ZDR High／難所は Max）"
+            reason: "小規模実装は Helium High + サブ実装ワーカー DS1214（中規模は Neon High、難関実装は Astra High、Max禁止）"
         ),
         Recommendation(
             category: .research,
@@ -186,7 +186,7 @@ enum LAAChatAutoMEPolicy {
             effort: "high",
             tier: "S / M",
             presetLabel: "preset-helium-ds1214",
-            reason: "調査・比較・出典は Helium High（公開/合成データは Colab Muse Glimmer 1.5 30B 任意）"
+            reason: "調査・比較・出典は Helium High（公開調査は Gemini Web Neon / Dots / Duet 併用）"
         ),
         Recommendation(
             category: .japanese,
@@ -256,7 +256,7 @@ enum LAAChatAutoMEPolicy {
 
         if matches(trimmed, anyOf: designKeywords) {
             let major = matches(trimmed, anyOf: majorDesignKeywords)
-            return adjusted(.design, effort: major ? "max" : "high")
+            return adjusted(.design, effort: major ? "xhigh" : "high")
         }
         if matches(trimmed, anyOf: reviewKeywords) {
             return rule(for: .review)

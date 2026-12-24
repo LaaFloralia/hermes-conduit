@@ -160,7 +160,8 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
   const dsPrimary = dsRoute.primary === 'pi-fireworks' ? 'pi-fireworks' : 'pi-deepinfra';
   const dsPrimaryProfiles = dsRoute.profiles?.[dsPrimary] ?? {};
   const pickDs = (effort) => {
-    const nativeEffort = ['max', 'medium'].includes(effort) ? effort : 'high';
+    const maxForbidden = resolved.registry?.dispatch?.effortRules?.maxForbidden === true;
+    const nativeEffort = (!maxForbidden && effort === 'max') ? 'max' : effort === 'medium' ? 'medium' : 'high';
     const preferred = dsPrimaryProfiles?.[nativeEffort];
     if (preferred && resolved.registry?.profiles?.[preferred]) return preferred;
     const fw = `pi-fireworks-deepseek-flash-${nativeEffort}`;
@@ -170,8 +171,8 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
     return resolved.registry?.profiles?.['pi-deepinfra-deepseek-flash-high'] ? 'pi-deepinfra-deepseek-flash-high' : null;
   };
   const maxWork = resolved.registry?.dispatch?.claudeWork;
-  const gateRole = advising || ['review', 'reviewer', 'critical_implementation', 'important_implementation'].includes(role)
-    || (domain === 'review' && !studio && !threeD);
+  const isReviewRole = ['review', 'reviewer'].includes(role) || (domain === 'review' && !advising && !studio && !threeD);
+  const gateRole = advising || isReviewRole || ['critical_implementation', 'important_implementation'].includes(role);
   const visual = !gateRole && (studio || domain === 'design' || threeD);
   const critical = domain === 'trading' || tier === 'Critical';
   const hard = hardTask || tier === 'L' || domain === 'security';
@@ -188,14 +189,20 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
     const spec = resolved.registry.orchestratorPresets?.find(p => p.id === preset);
     const worker = pickDs(effort === 'medium' ? 'medium' : 'high');
     const seat = resolved.registry.profiles?.[profile];
-    if (!spec || !isStandingProfile(profile, resolved) || spec.parentProfile !== profile
-      || spec.harnessId !== 'claude' || !worker || spec.workers?.[0] !== worker
+    const allowedOpusParents = new Set([
+      spec?.parentProfile,
+      ...Object.values(spec?.effortProfiles ?? {}),
+      spec?.designProfile,
+    ].filter((x) => typeof x === 'string' && x));
+    if (!spec || !isStandingProfile(profile, resolved) || !allowedOpusParents.has(profile)
+      || spec.harnessId !== 'claude' || !worker || !spec.workers?.includes(worker)
       || seat?.model !== 'claude-opus-5-6' || seat.effort !== effort || seat.pool !== 'claude-ultra') return { hold };
     return isChild ? { profile, fallback: null, worker: null, advisor: null }
       : { profile, fallback: null, worker, advisor: spec.adviser, preset };
   }
   if (gateRole && astraActive) {
-    const profile = hard || advising || role === 'critical_implementation' ? ASTRA_XHIGH : ASTRA;
+    // Owner 2026-12-24: Veritas review/RSI is strictly Astra High across all tiers; Adviser/critical_implementation allow XHigh.
+    const profile = isReviewRole ? ASTRA : (hard || advising || role === 'critical_implementation' ? ASTRA_XHIGH : ASTRA);
     if (!hasAstra(resolved.registry, profile)) return { hold: 'advisor_route_unavailable' };
     return { profile, fallback: null, worker: null, advisor: null };
   }

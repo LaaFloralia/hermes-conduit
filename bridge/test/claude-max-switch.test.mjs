@@ -152,7 +152,7 @@ test('Claude Max uses Pi for every Work model and preset, including cold and leg
     assert.ok(options.harnesses.some(h => h.id === 'pi' && h.kind === 'pi'));
     const rows = options.models.filter(row => row.provider === 'claude');
     assert.deepEqual(rows.filter(row => !row.preset).map(row => row.model), ['claude-opus-5-6', 'claude-sonnet-5-6']);
-    assert.equal(rows.filter(row => row.preset).length, 6);
+    assert.equal(rows.filter(row => row.preset).length, 1);
     assert.ok(rows.every(row => row.harnessId === 'pi' && row.harness === 'pi'));
     for (const profiles of [options.profiles, options.switchProfiles]) {
       const max = profiles.filter(p => p.provider === 'claude');
@@ -194,25 +194,27 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     ['pi-deepseek-1214-abliterated-fast-high', 'pi-refuseless', 'deepseek-v4.1-flash-abliterated-fast', true, true],
     ['pi-colab-muse-glimmer-chips-medium', 'pi-colab-llm', 'laa-colab-open-llm-muse-glimmer-chips', true, true],
     ['pi-colab-muse-glimmer-chips-high', 'pi-colab-llm', 'laa-colab-open-llm-muse-glimmer-chips', true, true],
-    ['preset-uncensored-pro', 'pi-refuseless', 'preset:uncensored-pro', true, true],
-    ['preset-uncensored-fast-pro', 'pi-refuseless', 'preset:uncensored-fast-pro', true, true],
-    ['preset-uncensored-light', 'pi-refuseless', 'preset:uncensored-light', true, true],
-    ['preset-uncensored-fast-light', 'pi-refuseless', 'preset:uncensored-fast-light', true, true],
+    ['preset-uncensored-abliterated', 'pi-refuseless', 'preset:uncensored-abliterated', true, true],
   ]);
   const allPresets = opts.profiles.filter((p) => p.preset === true);
-  // HQ can publish the Iris presets independently of the Bridge rollout.
-  const iris = liveTable.orchestratorPresets.some(p => p.id === 'preset-opus56-xhigh');
   const expected = [
-    'preset-opus-work-xhigh', 'preset-opus-work-max',
-    'preset-opus-ds1214-medium', 'preset-opus-ds1214-high',
-    'preset-helium-ds1214', 'preset-helium-astra', 'preset-neon-ds1214',
-    'preset-neon-astra-helium', 'preset-astra-ds1214',
-    'preset-uncensored-pro', 'preset-uncensored-fast-pro', 'preset-uncensored-light', 'preset-uncensored-fast-light',
-    ...(iris ? ['preset-opus56-xhigh', 'preset-opus56-max'] : ['preset-carbon-astra-helium']),
+    'preset-carbon-flagship',
+    'preset-neon-astra-helium',
+    'preset-neon-ds1214',
+    'preset-helium-ds1214',
+    'preset-opus-ds1214-medium',
+    'preset-opus-ds1214',
+    'preset-opus-ds1214-xhigh',
+    'preset-astra-ds1214',
+    'preset-uncensored-abliterated',
   ].sort();
   assert.deepEqual(allPresets.map(p => p.id).sort(), expected);
   assert.deepEqual(opts.switchProfiles.filter(p => p.preset === true).map(p => p.id).sort(), expected);
-  assert.ok(allPresets.some((p) => p.id === 'preset-helium-astra' && p.provider === 'antigravity'), 'Design & Astra preset present under Antigravity');
+  assert.equal(opts.models.filter(m => m.preset === true).length, 7, 'exactly 7 Orchestrator+Swarm preset rows in Model Picker');
+  const opusPresetRow = opts.models.find(m => m.presetId === 'preset-opus-ds1214');
+  assert.deepEqual(opusPresetRow?.efforts, ['medium', 'high', 'xhigh']);
+  assert.ok(!opts.profiles.some(p => p.effort === 'max'), 'Effort: Max is strictly forbidden across all picker profiles');
+  assert.ok(allPresets.some((p) => p.id === 'preset-carbon-flagship' && p.provider === 'antigravity' && p.manual === true), 'Apex Carbon preset present under Antigravity');
   assert.ok(!opts.chat.models.some((m) => String(m.model).startsWith('preset:')), 'presets never leak into Staff Chat');
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
@@ -240,15 +242,12 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   const allowedManualDeepInfraSession = new Set([
     'pi-deepinfra-deepseek-flash-medium',
     'pi-deepinfra-deepseek-flash-high',
-    'pi-deepinfra-deepseek-flash-max',
   ]);
   const allowedManualFireworksSession = new Set([
     'pi-fireworks-deepseek-flash-ultrafast-medium',
     'pi-fireworks-deepseek-flash-ultrafast-high',
-    'pi-fireworks-deepseek-flash-ultrafast-max',
     'pi-fireworks-deepseek-flash-medium',
     'pi-fireworks-deepseek-flash-high',
-    'pi-fireworks-deepseek-flash-max',
   ]);
   const allowedManualSessionDeepSeekEmber = new Set([
     ...allowedManualGoSession,
@@ -289,8 +288,8 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     assert.equal(refHit.uncensored, true);
     assert.notEqual(refHit.id, opts.defaultProfile);
     assert.ok(
-      !profiles.some(({ id, model, preset, provider }) => !allowedManualSessionDeepSeekEmber.has(id) && !(preset === true && (provider === 'antigravity' || (provider === 'claude' && /^preset-opus-ds1214-(medium|high)$/.test(id)) || (provider === 'pi' && id === 'preset-astra-ds1214' && model === 'preset:astra-ds1214'))) && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
-      'only DeepInfra DS1214, On-Hold OpenCode Go DS1214 Fast/Ember 1.1, Refuseless DS1214 Abliterated, and approved Antigravity, Claude or Astra Orchestrator+Swarm presets may reference DS1214',
+      !profiles.some(({ id, model, preset, provider }) => !allowedManualSessionDeepSeekEmber.has(id) && !(preset === true && (provider === 'antigravity' || (provider === 'claude' && /^preset-opus-ds1214(?:-(medium|xhigh))?$/.test(id)) || (provider === 'pi' && id === 'preset-astra-ds1214' && model === 'preset:astra-ds1214'))) && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
+      'only DeepInfra/Fireworks DS1214, On-Hold OpenCode Go DS1214 Fast/Ember 1.1, Refuseless DS1214 Abliterated, and approved Antigravity, Claude or Astra Orchestrator+Swarm presets may reference DS1214',
     );
     assert.ok(
       !profiles.some(({ id, provider, model }) => /pi-local|colab-qwen|colab-gemma|laa-colab-open-llm-(?:qwen|gemma)|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i.test(`${id} ${provider} ${model}`)),
@@ -326,22 +325,16 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   }
   assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable}).profile, 'opus-high');
   assert.equal(planRoute({domain: 'design', threeD: true, important3D: true, tier: 'M'}, {registry: liveTable}).profile, 'opus-56-xhigh');
-  if (iris) {
-    for (const effort of ['xhigh','max']) {
-      const id = 'opus-56-' + effort;
-      for (const rows of [opts.profiles, opts.switchProfiles]) {
-        assert.ok(rows.some(row => row.id === id && row.model === 'claude-opus-5-6' && row.effort === effort && row.provider === 'claude'));
-      }
-      const missing = structuredClone(liveTable);
-      delete missing.profiles[id];
-      const planned = planRoute({domain:'design', threeD:true, important3D:true, tier:'Critical'}, {registry:missing});
-      if (effort === 'max') assert.equal(planned.profile, 'opus-56-xhigh');
-      else assert.deepEqual(planned, {hold:'studio_route_unavailable'});
-    }
+  for (const rows of [opts.profiles, opts.switchProfiles]) {
+    assert.ok(rows.some(row => row.id === 'opus-56-xhigh' && row.model === 'claude-opus-5-6' && row.effort === 'xhigh' && row.provider === 'claude'));
+    assert.ok(!rows.some(row => row.id === 'opus-56-max' || row.id === 'opus-max'));
   }
+  const missingDesign = structuredClone(liveTable);
+  delete missingDesign.profiles['opus-56-xhigh'];
+  assert.deepEqual(planRoute({domain:'design', threeD:true, important3D:true, tier:'Critical'}, {registry:missingDesign}), {hold:'studio_route_unavailable'});
   const small = planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable});
   assert.equal(small.profile, 'opus-medium');
-  assert.equal(small.preset, 'preset-opus-ds1214-medium');
+  assert.equal(small.preset, 'preset-opus-ds1214');
   assert.equal(small.worker, 'pi-fireworks-deepseek-flash-medium');
   assert.equal(planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable, isChild: true, parentProvider: 'claude'}).profile, small.worker);
   const normal = structuredClone(liveTable);
@@ -356,7 +349,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     ['security', 'S', 'pi-fireworks-deepseek-flash-high'],
     ['implementation', 'Hard', 'pi-fireworks-deepseek-flash-high'],
     ['design', 'M', 'opus-medium'],
-    ['review', 'Hard', 'pi-gpt-6.3-astra-xhigh'],
+    ['review', 'Hard', 'pi-gpt-6.3-astra-high'],
   ]) {
     assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google' }), { profile: expectedChild, fallback: null, worker: null, advisor: null });
   }

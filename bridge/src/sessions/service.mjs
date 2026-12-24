@@ -412,12 +412,25 @@ export function createSessionService({
       profile = plan.profile;
       autoRoute = { ...grade, policy: ROUTE_POLICY, worker: plan.worker, advisor: plan.advisor, ...(plan.preset ? { preset: plan.preset } : {}) };
     }
+    if (!automatic && typeof profile === 'string'
+        && !options.profiles.some((p) => p.id === profile)
+        && !options.switchProfiles?.some((p) => p.id === profile)) {
+      const legacyPresetChoiceMap = {
+        'preset-opus-ds1214-high': 'preset-opus-ds1214',
+        'preset-opus-work-xhigh': 'preset-opus-ds1214-xhigh',
+        'preset-opus56-xhigh': 'preset-opus-ds1214-xhigh',
+      };
+      const mapped = legacyPresetChoiceMap[profile] ?? registry?.dispatch?.legacyPresetAliases?.[profile];
+      if (typeof mapped === 'string' && (options.profiles.some((p) => p.id === mapped) || options.switchProfiles?.some((p) => p.id === mapped))) {
+        profile = mapped;
+      }
+    }
     const launchProfileId = profile;
     const matchesProfile = (item) => item.id === profile;
     let offered;
     if (automatic) {
       offered = admission.offered;
-    } else if (projectPin === profile) {
+    } else if (projectPin === profile || projectPin === body.profile) {
       offered = (options.switchProfiles ?? options.profiles).find(matchesProfile) ?? choices.retainedProfile?.(profile, { savedPin: true });
       if (!offered) throw conflict('project_default_unavailable', 'the project model is no longer offered; choose another model');
     } else {
@@ -427,12 +440,13 @@ export function createSessionService({
       }
     }
     if (!offered) throw badRequest('model_choice_invalid', 'choose a listed Session profile');
-    // Owner 2026-12-20: resolve Orchestrator+Swarm preset (manual pick or automatic tier preset)
+    // Owner 2026-12-20 / 2026-12-24: resolve Orchestrator+Swarm preset (manual pick or automatic tier preset)
     // to its real underlying parent profile while preserving launchProfileId & preset contract.
     let presetSpec = null;
     if (offered.preset === true && typeof offered.presetParentProfile === 'string') {
+      const targetPresetId = offered.presetId ?? offered.id;
       presetSpec = (Array.isArray(registry?.orchestratorPresets) ? registry.orchestratorPresets : [])
-        .find((item) => item?.id === offered.id) ?? null;
+        .find((item) => item?.id === targetPresetId) ?? null;
       const realOffered = lookup(offered.presetParentProfile);
       if (!presetSpec || !realOffered) throw badRequest('model_choice_invalid', 'preset parent profile is unavailable');
       offered = realOffered;
@@ -1814,8 +1828,9 @@ export function createSessionService({
       let requestedTarget = switcher.choice(body, existing);
       if (requestedTarget.preset === true && typeof requestedTarget.presetParentProfile === 'string') {
         const reg = typeof choices.registry === 'function' ? choices.registry() : null;
+        const targetPresetId = requestedTarget.presetId ?? requestedTarget.id;
         switchPresetSpec = (Array.isArray(reg?.orchestratorPresets) ? reg.orchestratorPresets : [])
-          .find((item) => item?.id === requestedTarget.id) ?? null;
+          .find((item) => item?.id === targetPresetId) ?? null;
         const catalog = choices();
         const allCandidates = [...(catalog.switchProfiles ?? []), ...(catalog.profiles ?? [])];
         const realTarget = allCandidates.find((item) => item.id === requestedTarget.presetParentProfile && item.preset !== true);

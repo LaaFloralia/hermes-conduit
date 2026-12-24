@@ -219,6 +219,7 @@ function pickerOptions(table, availability) {
       const profile = table.profiles?.[id];
       if (profile?.model !== model || Object.hasOwn(table.aliases ?? {}, id) || typeof profile.effort !== 'string') continue;
       const { harness: provider, effort } = profile;
+      if (table.dispatch?.effortRules?.maxForbidden === true && effort === 'max') continue;
       if (provider === 'pi' && (modelId !== 'gpt-6.3-astra' || !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)
         || !table.models[model].effortPolicy?.allowed?.includes(effort) || profile.pool !== 'chatgpt-sub'
         || id !== `pi-${modelId}-${effort}`)) continue;
@@ -327,9 +328,11 @@ function pickerOptions(table, availability) {
       }
     }
   }
-  // Owner 2026-12-20: publish Orchestrator+Swarm presets (4 standard + 4 uncensored) as
+  // Owner 2026-12-24: publish the 7 approved Orchestrator+Swarm presets (6 standard + 1 uncensored) as
   // Session-only selectable rows in Hortensia New Session without colliding on wire model IDs
-  // or leaking into Staff Chat / mid-session model switch lists.
+  // or leaking into Staff Chat. Multi-effort presets (`effortProfiles`, e.g. `preset-opus-ds1214`)
+  // group under a single Model Picker row with Medium / High / XHigh in the Effort Picker.
+  const maxForbidden = table.dispatch?.effortRules?.maxForbidden === true;
   const presetModels = [];
   for (const preset of Array.isArray(table.orchestratorPresets) ? table.orchestratorPresets : []) {
     if (!preset || typeof preset.id !== 'string' || typeof preset.label !== 'string'
@@ -338,6 +341,7 @@ function pickerOptions(table, availability) {
     const parentModel = parentProf ? table.models?.[parentProf.model] : null;
     const pool = parentProf ? table.pools?.[parentProf.pool] : null;
     if (!parentProf || !parentModel || typeof parentModel.modelId !== 'string' || typeof parentProf.effort !== 'string') continue;
+    if (maxForbidden && parentProf.effort === 'max') continue;
     const provider = parentProf.harness;
     if (RETIRED_PROVIDERS.has(provider) || disabledHarnesses.has(provider)
       || isRetiredLocalOrFree(provider, parentModel.modelId)
@@ -347,49 +351,78 @@ function pickerOptions(table, availability) {
     const uncensored = preset.uncensored === true;
     const nonConfidential = preset.nonConfidential === true || NON_CONFIDENTIAL_ROUTES.has(provider);
     const manual = preset.manual === true || parentProf.manual === true;
-    const choice = withAvailability({
-      id: preset.id,
-      label: preset.label,
-      provider,
-      model: wire,
-      effort: parentProf.effort,
-      fast: false,
-      preset: true,
-      presetParentProfile: preset.parentProfile,
-      presetParentModel: parentModel.modelId,
-      ...(uncensored ? { uncensored: true } : { uncensored: false }),
-      ...(nonConfidential ? { nonConfidential: true } : {}),
-      ...(manual ? { manual: true, metered: false } : {}),
-    }, availability?.(provider) ?? null);
-    // An Iris preset can use an effort absent from the shared Chat picker. Keep the
-    // real Session parent resolvable for both launch and switch, without widening Chat.
-    if (provider === 'claude' && preset.harnessId === 'claude' && parentProf.pool === 'claude-ultra'
-        && parentModel.modelId === 'claude-opus-5-6' && (!manual || parentProf.effort === 'max') && !uncensored && !nonConfidential
-        && ['xhigh', 'max'].includes(parentProf.effort) && preset.id === `preset-opus56-${parentProf.effort}`
-        && preset.parentProfile === `opus-56-${parentProf.effort}` && !profiles.has(preset.parentProfile)) {
-      profiles.set(preset.parentProfile, withAvailability({
-        id: preset.parentProfile, provider, model: wireModel(provider, parentModel.modelId),
-        label: parentModel.label ?? parentModel.modelId, effort: parentProf.effort, fast: false,
+    const effortMapEntries = (preset.effortProfiles && typeof preset.effortProfiles === 'object' && !Array.isArray(preset.effortProfiles))
+      ? Object.entries(preset.effortProfiles).filter(([effKey, pid]) => {
+        if (maxForbidden && effKey === 'max') return false;
+        const ep = table.profiles?.[pid];
+        return ep && ep.harness === provider && ep.pool === parentProf.pool && ep.effort === effKey;
+      })
+      : [[parentProf.effort, preset.parentProfile]];
+    if (effortMapEntries.length === 0) continue;
+    const presetChoiceIds = [];
+    const presetEfforts = [];
+    let primaryChoice = null;
+    for (const [effKey, effParentId] of effortMapEntries) {
+      const effProf = table.profiles[effParentId];
+      const effModel = table.models?.[effProf.model] ?? parentModel;
+      const choiceId = effParentId === preset.parentProfile ? preset.id : `${preset.id}-${effKey}`;
+      const choice = withAvailability({
+        id: choiceId,
+        label: preset.label,
+        provider,
+        model: wire,
+        effort: effProf.effort,
+        fast: false,
+        preset: true,
+        presetId: preset.id,
+        presetParentProfile: effParentId,
+        presetParentModel: effModel.modelId,
+        ...(uncensored ? { uncensored: true } : { uncensored: false }),
+        ...(nonConfidential ? { nonConfidential: true } : {}),
         ...(manual ? { manual: true, metered: false } : {}),
+      }, availability?.(provider) ?? null);
+      if (!profiles.has(effParentId)) {
+        profiles.set(effParentId, withAvailability({
+          id: effParentId, provider, model: wireModel(provider, effModel.modelId),
+          label: effModel.label ?? effModel.modelId, effort: effProf.effort, fast: false,
+          ...(effProf.manual === true ? { manual: true, metered: false } : {}),
+        }, availability?.(provider) ?? null));
+      }
+      profiles.set(choice.id, choice);
+      presetChoiceIds.push(choice.id);
+      presetEfforts.push(effProf.effort);
+      if (effParentId === preset.parentProfile || !primaryChoice) primaryChoice = choice;
+    }
+    // Keep designProfile (e.g. opus-56-xhigh) resolvable for Session launch/switch without widening Chat.
+    for (const extraPid of [preset.designProfile, ...(Array.isArray(preset.alternateParentProfiles) ? preset.alternateParentProfiles : [])]) {
+      if (typeof extraPid !== 'string' || !extraPid || profiles.has(extraPid)) continue;
+      const extraProf = table.profiles?.[extraPid];
+      const extraModel = extraProf ? table.models?.[extraProf.model] : null;
+      if (!extraProf || !extraModel || (maxForbidden && extraProf.effort === 'max')) continue;
+      if (extraProf.harness !== provider || extraProf.pool !== parentProf.pool) continue;
+      profiles.set(extraPid, withAvailability({
+        id: extraPid, provider, model: wireModel(provider, extraModel.modelId),
+        label: extraModel.label ?? extraModel.modelId, effort: extraProf.effort, fast: false,
+        ...(extraProf.manual === true ? { manual: true, metered: false } : {}),
       }, availability?.(provider) ?? null));
     }
-    profiles.set(choice.id, choice);
     presetModels.push({
-      harnessId: pickerHarness(choice, preset.harnessId),
-      ...(choice.harness ? { harness: choice.harness } : {}),
+      harnessId: pickerHarness(primaryChoice, preset.harnessId),
+      ...(primaryChoice.harness ? { harness: primaryChoice.harness } : {}),
       provider,
       model: wire,
       label: preset.label,
       preset: true,
+      presetId: preset.id,
       presetParentProfile: preset.parentProfile,
       presetParentModel: parentModel.modelId,
-      ...(choice.available === false ? { available: false, unavailableReason: choice.unavailableReason } : {}),
+      ...(primaryChoice.available === false ? { available: false, unavailableReason: primaryChoice.unavailableReason } : {}),
       ...(uncensored ? { uncensored: true } : { uncensored: false }),
       ...(nonConfidential ? { nonConfidential: true } : {}),
       ...(manual ? { manual: true } : {}),
-      efforts: [parentProf.effort],
+      efforts: dedupeEfforts(presetEfforts),
       defaultEffort: parentProf.effort,
-      profiles: [preset.id],
+      profiles: presetChoiceIds,
       surfaces: ['session'],
     });
   }
@@ -488,6 +521,7 @@ export function sessionOptionsReader({ file = resolveModelsFile(), availability 
     const profile = table?.profiles?.[id];
     const disabledHarnesses = disabledClaudeHarnesses(table);
     if (!table?.picker || !profile || Object.hasOwn(table.aliases ?? {}, id)) return null;
+    if (table.dispatch?.effortRules?.maxForbidden === true && profile.effort === 'max') return null;
     const pool = table.pools?.[profile.pool];
     const model = table.models?.[profile.model];
     if (RETIRED_PROVIDERS.has(profile.harness)

@@ -1250,9 +1250,9 @@ test('New Session keeps DS1214 as an explicit owner pick only; automatic parents
   const autoProfile = ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile;
   assert.doesNotMatch(autoProfile, /deepseek|deepinfra|ember/i);
   assert.equal(grants.at(-1).role, 'parent');
-  // req_5699478d3e9c: the owner's manual New Session picks of Workspace DS1214 work at every offered effort,
-  // in confidential and non-confidential Sessions (DeepInfra direct is ZDR / private-data approved).
-  for (const [i, profile] of ['pi-deepinfra-deepseek-flash-medium', 'pi-deepinfra-deepseek-flash-high', 'pi-deepinfra-deepseek-flash-max'].entries()) {
+  // req_5699478d3e9c / 2026-12-24: the owner's manual New Session picks of Workspace DS1214 work at Medium & High
+  // (Effort: Max is strictly forbidden), in confidential and non-confidential Sessions.
+  for (const [i, profile] of ['pi-deepinfra-deepseek-flash-medium', 'pi-deepinfra-deepseek-flash-high'].entries()) {
     for (const confidential of [false, true]) {
       const key = `ds-${i}-${confidential}`;
       const result = await createSession(ctx, { profile, requestId: key, confidential }, key);
@@ -1260,6 +1260,8 @@ test('New Session keeps DS1214 as an explicit owner pick only; automatic parents
       assert.equal(ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile, profile);
     }
   }
+  const dsMaxBlocked = await createSession(ctx, { profile: 'pi-deepinfra-deepseek-flash-max', requestId: 'ds-max-ban' }, 'ds-max-ban');
+  assert.equal(dsMaxBlocked.status, 400);
   // On Hold OpenCode Go Ember 1.1 is removed from Model Selection (owner 2026-12-20);
   // non-confidential Refuseless DS1214 stays an explicit owner pick blocked on confidential Sessions.
   const ember = await createSession(ctx, { profile: 'pi-muse-ember-1.1-go-high', requestId: 'ember-open' }, 'ember-open');

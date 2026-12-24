@@ -520,7 +520,7 @@ test('only GPT-6.3 Astra via Pi is active for Session and Chat', async () => {
     piGptModels.map((m) => [m.harnessId, m.model, m.label, m.billing, m.metered ?? false, m.onHold]),
     [
       ['pi', 'gpt-6.3-astra', 'GPT-6.3 Astra', undefined, false, false],
-      ['pi', 'preset:astra-ds1214', 'Astra + V4.1 Flash (H)', undefined, false, undefined],
+      ['pi', 'preset:astra-ds1214', 'GPT Priority: Astra High + V4.1 Flash', undefined, false, undefined],
     ],
   );
   // GPT-6.2 Astra is retired; paid OpenAI API (gpt-6.3-astra-api-high / pi-openai-api) must NOT appear as an active choice.
@@ -528,7 +528,7 @@ test('only GPT-6.3 Astra via Pi is active for Session and Chat', async () => {
     || m.model === 'gpt-6-luna' || m.model === 'gpt-6.2-astra'));
   assert.ok(!options.profiles.some((p) => p.id === 'gpt-6.3-astra-api-high' || p.provider === 'pi-openai-api'));
   const chatPiGpt = options.chat.models.filter((m) => m.provider === 'pi');
-  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const levels = ['low', 'medium', 'high', 'xhigh'];
   for (const row of [piGptModels[0], chatPiGpt[0]]) {
     assert.deepEqual(row.efforts, levels);
     assert.equal(row.defaultEffort, 'high');
@@ -1005,7 +1005,7 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.ok(data.chat.models.some((m) => m.chatProvider === 'laa-pi' && m.chatModel === 'laa-colab-open-llm-muse-glimmer-std' && m.uncensored === false));
   assert.ok(data.chat.models.some((m) => m.chatProvider === 'laa-monet-uncensored' && m.chatModel === 'laa-colab-open-llm-muse-glimmer-chips' && m.uncensored === true));
 
-  // Uncensored models on Session surface: Refuseless DS1214 Abliterated (+Fast & 4 presets) + Muse Glimmer 1.5 30B CHiPS-Abliterated.
+  // Uncensored models on Session surface: Refuseless DS1214 Abliterated (+Fast & unified preset) + Muse Glimmer 1.5 30B CHiPS-Abliterated.
   const uncensoredSessionModels = sessionModels.filter((m) => m.uncensored === true);
   assert.deepEqual(
     uncensoredSessionModels.map((m) => [m.provider, m.model, m.manual, m.nonConfidential, m.efforts]),
@@ -1013,10 +1013,7 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
       ['pi-refuseless', 'deepseek-v4.1-flash-abliterated', true, true, ['high']],
       ['pi-refuseless', 'deepseek-v4.1-flash-abliterated-fast', true, true, ['high']],
       ['pi-colab-llm', 'laa-colab-open-llm-muse-glimmer-chips', true, true, ['medium', 'high']],
-      ['pi-refuseless', 'preset:uncensored-pro', true, true, ['high']],
-      ['pi-refuseless', 'preset:uncensored-fast-pro', true, true, ['high']],
-      ['pi-refuseless', 'preset:uncensored-light', true, true, ['high']],
-      ['pi-refuseless', 'preset:uncensored-fast-light', true, true, ['high']],
+      ['pi-refuseless', 'preset:uncensored-abliterated', true, true, ['high']],
     ],
   );
   const refProfile = data.profiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');

@@ -49,12 +49,12 @@ struct LAASessionMSARow: Identifiable, Equatable, Sendable {
 /// `orchestratorPresets`). Read-only reference data for Settings; no routing
 /// logic and no live capacity here.
 enum LAASessionMSAMatrix {
-    static let policyVersion = "bridge-subscriptions-v2 (2026-12-22)"
+    static let policyVersion = "bridge-subscriptions-v2 (2026-12-24)"
 
     static let invariants: [String] = [
-        "Claude Opus 5.6: デザイン・3Dは常に担当。ほかの親はGoogle枠切れ時だけ（自動はXHighまで・Maxは手動のみ）",
-        "GPT-6.3 Astra: レビュー・助言・重要な実装の専用（通常の補助実装には使わない・Maxは自動で選ばない）",
-        "Gemini Helium / Carbon: この表の自動選定では使わない",
+        "Claude Opus 5.6: デザイン・3Dは常に担当。ほかの親はGoogle枠切れ時・Claude優先指示時（EffortをMedium〜XHighで自動調整・Maxは全モデル全面禁止）",
+        "GPT-6.3 Astra: Veritas検収（Astra High固定）・助言・難関実装の専用（Astra XHighは最適化Adviser専用・Maxは禁止）",
+        "Gemini Helium / Carbon: 自動選定表では使わない（小規模プリセット Helium High・最難関プリセット Carbon High は7プリセットから選択）",
         "定期作業: Sはコードだけで実行。Hard / Criticalは自動で起動せず、親の確認を待つ",
         "有料 OpenAI API（pi-openai-api）: 停止中（自動選定の対象外）",
     ]
@@ -102,7 +102,7 @@ enum LAASessionMSAMatrix {
             adviserSeat: "Astra XHigh",
             preset: "preset-neon-astra-helium"
         ),
-        // `dispatch.claudeWork.activation == google_exhausted`: Opus 5.6 parents.
+        // `dispatch.claudeWork.activation == google_exhausted`: Opus 5.6 parents under unified `preset-opus-ds1214`.
         LAASessionMSARow(
             id: "exhausted-standard",
             route: .googleExhausted,
@@ -110,8 +110,8 @@ enum LAASessionMSAMatrix {
             tier: "S / M",
             mainSeat: "Opus 5.6 Medium",
             subSeat: "DS1214 Medium",
-            adviserSeat: "Astra XHigh",
-            preset: "preset-opus-ds1214-medium"
+            adviserSeat: "Astra High",
+            preset: "preset-opus-ds1214"
         ),
         LAASessionMSARow(
             id: "exhausted-hard",
@@ -120,8 +120,8 @@ enum LAASessionMSAMatrix {
             tier: "L / Hard（セキュリティは S から）",
             mainSeat: "Opus 5.6 High",
             subSeat: "DS1214 High",
-            adviserSeat: "Astra XHigh",
-            preset: "preset-opus-ds1214-high"
+            adviserSeat: "Astra High",
+            preset: "preset-opus-ds1214"
         ),
         LAASessionMSARow(
             id: "exhausted-critical",
@@ -130,8 +130,8 @@ enum LAASessionMSAMatrix {
             tier: "Critical（トレードは全Tier）",
             mainSeat: "Opus 5.6 XHigh",
             subSeat: "DS1214 High",
-            adviserSeat: "Astra XHigh",
-            preset: "preset-opus-work-xhigh"
+            adviserSeat: "Astra High",
+            preset: "preset-opus-ds1214"
         ),
         // Same outcome in both Google states.
         LAASessionMSARow(
@@ -141,8 +141,8 @@ enum LAASessionMSAMatrix {
             tier: "S / M",
             mainSeat: "Opus 5.6 Medium",
             subSeat: "DS1214 Medium",
-            adviserSeat: "Astra XHigh",
-            preset: "preset-opus-ds1214-medium"
+            adviserSeat: "Astra High",
+            preset: "preset-opus-ds1214"
         ),
         LAASessionMSARow(
             id: "design-hard",
@@ -151,8 +151,8 @@ enum LAASessionMSAMatrix {
             tier: "L / Hard（セキュリティを含めば S から）",
             mainSeat: "Opus 5.6 High",
             subSeat: "DS1214 High",
-            adviserSeat: "Astra XHigh",
-            preset: "preset-opus-ds1214-high"
+            adviserSeat: "Astra High",
+            preset: "preset-opus-ds1214"
         ),
         LAASessionMSARow(
             id: "design-critical",
@@ -161,25 +161,15 @@ enum LAASessionMSAMatrix {
             tier: "Critical（重要な3D・トレードを含めば全Tier）",
             mainSeat: "Opus 5.6 XHigh",
             subSeat: "DS1214 High",
-            adviserSeat: "Astra XHigh",
-            preset: "preset-opus56-xhigh"
+            adviserSeat: "Astra High",
+            preset: "preset-opus-ds1214"
         ),
         LAASessionMSARow(
             id: "review",
             route: .common,
-            caseTitle: "レビュー・検収",
-            tier: "S / M",
+            caseTitle: "レビュー・検収（Veritas）",
+            tier: "全Tier",
             mainSeat: "Astra High",
-            subSeat: LAASessionMSARow.none,
-            adviserSeat: LAASessionMSARow.none,
-            preset: LAASessionMSARow.none
-        ),
-        LAASessionMSARow(
-            id: "review-hard",
-            route: .common,
-            caseTitle: "難所のレビュー・検収",
-            tier: "L / Hard / Critical",
-            mainSeat: "Astra XHigh",
             subSeat: LAASessionMSARow.none,
             adviserSeat: LAASessionMSARow.none,
             preset: LAASessionMSARow.none
@@ -212,16 +202,13 @@ enum LAASessionMSAMatrix {
 
     /// `orchestratorPresets[].label` for the presets the router can attach.
     static let presetTitles: [String: String] = [
-        "preset-neon-ds1214": "Pro: Neon + V4.1 Flash (H)",
-        "preset-neon-astra-helium": "Flagship: Neon + Astra + V4.1 Flash",
-        "preset-opus-ds1214-medium": "Claude · Opus 5.6 + V4.1 Flash (M)",
-        "preset-opus-ds1214-high": "Claude · Opus 5.6 + V4.1 Flash (H)",
-        "preset-opus-work-xhigh": "Claude · Opus 5.6 XHigh + V4.1 Flash (H)",
-        "preset-opus56-xhigh": "Claude · Opus 5.6 XHigh + V4.1 Flash (Iris design)",
+        "preset-neon-ds1214": "Medium: Neon High + V4.1 Flash",
+        "preset-neon-astra-helium": "Large: Neon XHigh + Astra & V4.1 Flash",
+        "preset-opus-ds1214": "Claude Priority: Opus 5.6 + V4.1 Flash",
     ]
 
     /// Sub implementation workers are a separate note, never a router row.
-    static let workersNote = "DS1214（V4.1 Flash）通常版 · Medium / High — 非機密の作業だけ。pi-fireworks が使えない時は pi-deepinfra、両方不可なら待機。Max は難所で親が選ぶ時だけ、UltraFast は手動専用。"
+    static let workersNote = "DS1214（V4.1 Flash）通常版 · Medium / High — 通常実装の委譲先。pi-fireworks が使えない時は pi-deepinfra、両方不可なら待機。Effort: Max は全モデル全面禁止、UltraFast は手動専用。"
 
     /// Colab is a separate note, never an automatic router row.
     static let colabNote = "Muse Glimmer 1.5 30B · Colab L4 — 公開・合成データのみ。通常版はGPUの空きを確認できた時だけ補助に使用。CHiPS-Abliterated は手動専用。"
