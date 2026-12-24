@@ -28,6 +28,10 @@ struct LocalLiveReceipt {
         var op: String?
         var key: String?
         var outcome: Outcome = .checking
+        /// Failed lookups of the same kind this one was started after.
+        var retries: [String] = []
+        /// Reads change nothing, so a failed one never leaves a write in doubt.
+        var isLookup: Bool { op == "read" || op == "followups" }
     }
     private var invocations: [String: Invocation] = [:]
     private var requested = false
@@ -55,13 +59,17 @@ struct LocalLiveReceipt {
         let token = id ?? ""
         guard invocations[token] == nil else { return }
         let args = input.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
-        invocations[token] = Invocation(op: args?["op"] as? String, key: args?["key"] as? String)
+        var invocation = Invocation(op: args?["op"] as? String, key: args?["key"] as? String)
+        if invocation.isLookup {
+            invocation.retries = invocations.filter { $0.value.op == invocation.op && $0.value.outcome == .failed }.map(\.key)
+        }
+        invocations[token] = invocation
     }
 
     mutating func complete(id: String?, output: String?, profile: String?) {
         let token = id ?? ""
         guard let invocation = invocations[token], invocation.outcome == .checking else { return }
-        invocations[token]?.outcome = .unconfirmed
+        invocations[token]?.outcome = invocation.isLookup ? .failed : .unconfirmed
         guard let output, output.utf8.count <= 32768,
               let result = try? JSONDecoder().decode(Result.self, from: Data(output.utf8)) else { return }
         if !result.ok {
@@ -71,12 +79,12 @@ struct LocalLiveReceipt {
         }
         guard let profile, let staff = LAAStaff(profile: profile), staff != .monetUncensored else { return }
         if invocation.op == "followups" {
-            if let items = result.items, let total = result.totalMatched, total >= items.count { invocations[token]?.outcome = .read }
+            if let items = result.items, let total = result.totalMatched, total >= items.count { confirmLookup(token) }
             return
         }
         guard result.group == "all-staff" else { return }
         if invocation.op == "read" {
-            if let items = result.messages, result.count == items.count { invocations[token]?.outcome = .read }
+            if let items = result.messages, result.count == items.count { confirmLookup(token) }
             return
         }
         guard !token.isEmpty, invocation.op == "post", result.speaker == profile,
@@ -84,6 +92,13 @@ struct LocalLiveReceipt {
               invocation.key == nil || invocation.key == key,
               let posted = result.posted, let duplicate = result.duplicate, posted != duplicate else { return }
         invocations[token]?.outcome = .posted(row)
+    }
+
+    /// A lookup that worked replaces the failures it retried, so the answer is
+    /// spoken. Denials, parallel failures and writes keep their own outcome.
+    private mutating func confirmLookup(_ token: String) {
+        invocations[token]?.outcome = .read
+        for failed in invocations[token]?.retries ?? [] { invocations[failed] = nil }
     }
 }
 #endif

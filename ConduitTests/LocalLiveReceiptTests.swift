@@ -98,5 +98,50 @@ final class LocalLiveReceiptTests: XCTestCase {
             XCTAssertEqual(item.outcome, .unconfirmed)
         }
     }
+
+    private let list = #"{"ok":true,"group":"all-staff","count":1,"messages":[{"id":4}]}"#
+    private let timeout = #"{"error":"all_staff_timeout","ok":false,"failureClass":"timeout","status":"unconfirmed","retryable":true}"#
+
+    func testRetriedLookupIsAnsweredInsteadOfReportedAsFailed() async throws {
+        let runner = try await start()
+        runner.observe(.toolStart(sessionId: "rt", toolName: "laa_all_staff", toolInput: #"{"op":"read"}"#, toolID: "first"))
+        runner.observe(.toolComplete(sessionId: "rt", toolName: "laa_all_staff", toolOutput: timeout, toolID: "first"))
+        XCTAssertEqual(runner.allStaffOutcome, .failed)
+        runner.observe(.toolStart(sessionId: "rt", toolName: "laa_all_staff", toolInput: #"{"op":"read"}"#, toolID: "again"))
+        runner.observe(.toolComplete(sessionId: "rt", toolName: "laa_all_staff", toolOutput: list, toolID: "again"))
+        XCTAssertEqual(runner.allStaffOutcome, .read)
+        runner.observe(.messageComplete(sessionId: "rt", messageId: "m", content: "新しい共有は1件です。", reasoning: nil))
+        XCTAssertEqual(spoken, ["新しい共有は1件です。"])
+    }
+
+    func testFailedLookupNeverSoundsLikeAnUnconfirmedPost() {
+        for op in ["read", "followups"] {
+            // A pre-tool block arrives as a bare error without `ok`.
+            for output in [timeout, #"{"error":"Voice-turn gather limit reached."}"#, "busy"] {
+                var receipt = LocalLiveReceipt()
+                receipt.start(id: "one", input: #"{"op":"\#(op)"}"#)
+                receipt.complete(id: "one", output: output, profile: "laa-cto")
+                XCTAssertEqual(receipt.outcome, .failed)
+            }
+        }
+    }
+
+    func testLookupDoesNotClearDenialParallelFailureOrPost() {
+        func outcome(op: String, output: String, parallel: Bool = false) -> LocalLiveReceipt.Outcome? {
+            var receipt = LocalLiveReceipt()
+            receipt.start(id: "one", input: #"{"op":"\#(op)"}"#)
+            if parallel { receipt.start(id: "two", input: #"{"op":"read"}"#) }
+            receipt.complete(id: "one", output: output, profile: "laa-cto")
+            if !parallel { receipt.start(id: "two", input: #"{"op":"read"}"#) }
+            receipt.complete(id: "two", output: list, profile: "laa-cto")
+            return receipt.outcome
+        }
+        XCTAssertEqual(outcome(op: "read", output: timeout), .read)
+        XCTAssertEqual(outcome(op: "read", output: #"{"ok":false,"status":"denied"}"#), .denied)
+        XCTAssertEqual(outcome(op: "read", output: timeout, parallel: true), .failed)
+        XCTAssertEqual(outcome(op: "followups", output: timeout), .failed)
+        XCTAssertEqual(outcome(op: "post", output: timeout), .unconfirmed)
+        XCTAssertEqual(outcome(op: "post", output: #"{"ok":false,"status":"failed"}"#), .failed)
+    }
 }
 #endif
