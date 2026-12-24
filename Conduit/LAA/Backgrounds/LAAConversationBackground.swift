@@ -39,12 +39,15 @@ enum LAAConversationScope {
 
 @MainActor
 private struct LAAConversationBackgroundModifier: ViewModifier {
+    // A nil preview key must never fall through to a different live conversation.
+    var opening = false
+    var previewKey: LAABackgroundKey? = nil
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var store = LAABackgroundStore.shared
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let key = LAAConversationScope.current(appState)
+        let key = opening ? previewKey : LAAConversationScope.current(appState)
         let value = key.map { store.setting(for: $0) } ?? LAABackground()
         let _ = store.revision
         if value.kind == .paper {
@@ -371,27 +374,23 @@ struct LAABackgroundPicker: View {
                         }
                     } header: { Text(verbatim: LAACopy.chatPhotoAdjustments) }
                 }
-                // Bubbles belong to an employee's chat; a group room's
-                // bubbles keep their own look.
-                if key.surface == .chat {
-                    Section {
-                        ForEach(LAABackground.Bubble.allCases, id: \.self) { bubble in
-                            Button { select(bubble) } label: {
-                                HStack {
-                                    Text(label(bubble))
-                                    Spacer()
-                                    if value.bubble == bubble { Image(systemName: "checkmark") }
-                                }
+                Section {
+                    ForEach(LAABackground.Bubble.allCases, id: \.self) { bubble in
+                        Button { select(bubble) } label: {
+                            HStack {
+                                Text(label(bubble))
+                                Spacer()
+                                if value.bubble == bubble { Image(systemName: "checkmark") }
                             }
-                            .accessibilityIdentifier("bubble.choice.\(bubble.rawValue)")
-                            .accessibilityValue(Text(verbatim: value.bubble == bubble ? LAACopy.chatSelected : ""))
                         }
-                    } header: {
-                        Text("吹き出し")
-                    } footer: {
-                        if reduceTransparency && value.bubble == .glass {
-                            Text("「透明度を下げる」がオンの間は、不透明の吹き出しで表示します。")
-                        }
+                        .accessibilityIdentifier("bubble.choice.\(bubble.rawValue)")
+                        .accessibilityValue(Text(verbatim: value.bubble == bubble ? LAACopy.chatSelected : ""))
+                    }
+                } header: {
+                    Text("吹き出し")
+                } footer: {
+                    if reduceTransparency && value.bubble == .glass {
+                        Text("「透明度を下げる」がオンの間は、不透明の吹き出しで表示します。")
                     }
                 }
                 if let error { Text(error).foregroundStyle(LAAColor.critical) }
@@ -633,6 +632,9 @@ private struct LAAToolbarGlass: ViewModifier {
 extension View {
     func laaConversationBackground() -> some View { modifier(LAAConversationBackgroundModifier()) }
     func laaConversationFeatures() -> some View { modifier(LAAConversationFeaturesModifier()) }
+    func laaOpeningBackground(_ key: LAABackgroundKey?) -> some View {
+        modifier(LAAConversationBackgroundModifier(opening: true, previewKey: key))
+    }
     func laaChatReadingSurface(_ tone: LAAChatReadingTone, radius: CGFloat, fallback: Color? = nil) -> some View {
         modifier(LAAChatReadingSurface(tone: tone, radius: radius, fallback: fallback))
     }

@@ -1648,7 +1648,7 @@ extension View {
     /// A member's bubble: a wash of the bot's color, else the neutral one.
     func groupMemberBubbleSurface(tint: CustomAccentColor?) -> some View {
 #if LAA_BUILD
-        background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.bubble, style: .continuous))
+        laaChatReadingSurface(.reply, radius: LAARadius.bubble, fallback: LAAColor.surface)
             .foregroundStyle(LAAColor.text)
 #else
         let fill = tint.map { Color(uiColor: $0.readableColor).opacity(0.10) } ?? Color.primary.opacity(0.06)

@@ -3424,6 +3424,21 @@ extension HermesClientTests {
         client.disconnect()
     }
 
+    func testChangingKeepaliveCadenceDuringPingDoesNotCloseTheSocket() async throws {
+        let sent = Gate()
+        let (client, socket) = try await connectKeepaliveClient(
+            onSend: { sent.signal() }, backgroundInterval: 60
+        )
+        defer { client.disconnect() }
+        try await sent.wait("a pending foreground ping")
+        client.setKeepaliveBackgrounded(true)
+        await flushMainActor()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(socket.cancelled)
+        XCTAssertTrue(client.isConnected)
+        XCTAssertEqual(socket.sentTexts.filter { $0.contains("\"ping\"") }.count, 1)
+    }
+
     func testUnansweredKeepalivePingsCloseTheSocketAndReportTheDrop() async throws {
         let (client, socket) = try await connectKeepaliveClient()
         let dropped = Gate()

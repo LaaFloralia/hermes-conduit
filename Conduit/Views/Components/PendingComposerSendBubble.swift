@@ -43,7 +43,7 @@ struct PendingComposerSendBubble: View {
                     Text(verbatim: "送信中…").font(.caption)
                     Button("編集") { Haptics.selection(); appState.editPendingComposerSend() }
                         .font(.caption.weight(.semibold)).frame(minHeight: 44)
-                }.foregroundStyle(LAAColor.secondaryText)
+                }.foregroundStyle(LAAColor.secondaryText).laaPhotoSupportingText()
             }
         }.laaChatColumn(.trailing)
             .id(Self.scrollID).accessibilityIdentifier("pending-composer-send")

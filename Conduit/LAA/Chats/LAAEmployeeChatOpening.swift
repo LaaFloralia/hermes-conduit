@@ -49,6 +49,12 @@ struct LAAEmployeeChatOpeningView: View {
     private var messages: [ChatMessage] {
         LAAEmployeeChatPreview.renderable(preview.presentation?.displayedMessages ?? retainedMessages)
     }
+    private var openingBackgroundKey: LAABackgroundKey? {
+        guard let workspace = preview.workspace, workspace.profile == profile,
+              let session = preview.queueTargetSessionID, !session.isEmpty else { return nil }
+        return LAABackgroundKey(dashboard: workspace.dashboardID, profile: profile,
+                                conversation: session, surface: .chat)
+    }
     private var draftKey: ComposerDraftKey? {
         guard let workspace = preview.workspace else { return nil }
         return ComposerDraftKey(profile: profile,
@@ -207,12 +213,12 @@ struct LAAEmployeeChatOpeningView: View {
                             } content: {
                                 switch LAAChatDigest.presentation(for: message) {
                                 case .plain:
-                                    MarkdownText(source: message.content)
+                                    MarkdownText(source: message.content).laaChatProse()
                                 case .card(let digest):
                                     LAAChatDigestCard(messageID: message.id, model: digest)
                                 case .proseWithEmbeddedCard(let prose, let digest):
                                     VStack(alignment: .leading, spacing: LAAChatDigestCard.embeddedSpacing) {
-                                        MarkdownText(source: prose)
+                                        MarkdownText(source: prose).laaChatProse()
                                         LAAChatDigestCard(messageID: message.id, model: digest)
                                     }
                                 }
@@ -257,7 +263,6 @@ struct LAAEmployeeChatOpeningView: View {
                         identifier: "laa.chats.opening.connecting") }
                     #endif
             }
-            .background(LAAColor.background.ignoresSafeArea())
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: LAASpacing.x2) {
                     if preview.failure != nil || isStalled {
@@ -268,7 +273,7 @@ struct LAAEmployeeChatOpeningView: View {
                             appState.laaRetryEmployeeChat()
                         } label: {
                             Label { Text(verbatim: LAAConnectionWait.retry) } icon: { LAASymbol("arrow.clockwise") }
-                        }.accessibilityIdentifier("laa.chats.preview.retry")
+                        }.laaPhotoSupportingText().accessibilityIdentifier("laa.chats.preview.retry")
                     }
                     previewComposer
                         .padding(.horizontal, LAASpace.s16).padding(.vertical, LAASpace.s12)
@@ -297,6 +302,7 @@ struct LAAEmployeeChatOpeningView: View {
                     }
                 }.fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20).padding(.vertical, 8)
             }
+            .laaOpeningBackground(openingBackgroundKey)
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 // Keep the route mounted through connection completion until

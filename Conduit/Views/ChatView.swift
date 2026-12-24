@@ -3748,10 +3748,14 @@ struct SystemBubble: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+        #if LAA_BUILD
+        .laaChatReadingSurface(.notice, radius: LAARadius.card, fallback: Color.conduitAccent.opacity(0.06))
+        #else
         .background(
             Color.conduitAccent.opacity(0.06),
             in: RoundedRectangle(cornerRadius: 16, style: .continuous)
         )
+        #endif
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.conduitAccent.opacity(0.15), lineWidth: 1)
@@ -6193,12 +6197,13 @@ struct V2SoftTopScrollEdge: ViewModifier {
 }
 
 extension View {
-    /// A card inside the transcript (a question, an approval, a call): a
-    /// faint fill in its tint with a hairline, like the settings cards. Not
-    /// glass: glass redraws what is behind it on every frame the content
-    /// under it moves, so each glass card cost a redraw per frame of scroll.
+    /// Keep the status tint and controls above the conversation's own surface.
     func chatCard(cornerRadius: CGFloat, tint: Color = .clear) -> some View {
         background(tint, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            #if LAA_BUILD
+            .laaChatReadingSurface(.notice, radius: LAARadius.card, fallback: LAAColor.surface)
+            #else
             .settingsCard(cornerRadius: cornerRadius)
+            #endif
     }
 }

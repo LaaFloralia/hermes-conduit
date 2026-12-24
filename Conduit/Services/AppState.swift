@@ -1668,6 +1668,7 @@ final class AppState: ObservableObject {
             if errorMessage == nil {
                 #if LAA_BUILD
                 errorMessage = LAAChatLabels.syncTimedOut
+                lastRestoreFailure = errorMessage
                 #else
                 errorMessage = AppLocalization.string("Failed to restore this conversation: \(UserFacingError.message(for: HermesError.timeout("sync")))")
                 #endif

@@ -1614,12 +1614,16 @@ final class HermesClient: ObservableObject {
             } catch HermesError.connectionClosed, HermesError.notConnected {
                 return
             } catch {
-                guard self.socket === socket, !closedIntentionally else { return }
+                // Switching foreground/background replaces this loop and cancels
+                // its pending RPC. Cancellation isn't evidence of a missed pong.
+                guard !Task.isCancelled, !(error is CancellationError),
+                      self.socket === socket, !closedIntentionally else { return }
                 // Any frame since the probe began proves the socket alive.
                 if lastInboundAt > probeStarted { return }
             }
         }
-        guard self.socket === socket, !closedIntentionally, requestsBeingWritten.isEmpty else { return }
+        guard !Task.isCancelled, self.socket === socket, !closedIntentionally,
+              requestsBeingWritten.isEmpty else { return }
         logger.error("Keepalive ping unanswered; closing the socket")
         socket.cancel(with: .goingAway, reason: nil)
     }
