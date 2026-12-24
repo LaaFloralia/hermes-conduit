@@ -21,6 +21,10 @@ command -v xcodegen >/dev/null || brew install xcodegen
 command -v node >/dev/null || brew install node
 command -v ffmpeg >/dev/null || brew install ffmpeg
 
+# The films are framed for a 440 pt phone, and one machine came with an iPhone 18 Pro only.
+xcrun simctl list devices available | grep -q "Pro Max" ||
+  xcrun simctl create "iPhone 16 Pro Max" com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro-Max ||
+  xcrun simctl create "iPhone 18 Pro Max" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro-Max
 UDID=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
 rows = [(d["name"] != "iPhone 16 Pro Max", "Pro Max" not in d["name"], d["name"], d["udid"])

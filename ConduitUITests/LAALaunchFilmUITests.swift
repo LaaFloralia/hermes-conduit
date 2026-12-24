@@ -163,7 +163,8 @@ final class LAALaunchFilmUITests: XCTestCase {
     func testFilmFields() {
         let words = "ごきげんな窓辺の花を、朝の光で。"
         func write(_ name: String, _ app: XCUIApplication, _ identifier: String) {
-            let field = app.descendants(matching: .any)[identifier].firstMatch
+            let kinds = [XCUIElement.ElementType.textView.rawValue, XCUIElement.ElementType.textField.rawValue]
+            let field = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND elementType IN %@", identifier, kinds)).firstMatch
             guard field.waitForExistence(timeout: 20) else { return XCTFail("no \(identifier)") }
             pause(1.5); still(app, "field-\(name)-empty")
             field.tap(); pause(0.8); field.typeText(words); pause(1); still(app, "field-\(name)-typed")

@@ -346,11 +346,11 @@ struct LAAAtelierComposer: View {
             TextField("", text: limitedPrompt, axis: .vertical)
                 .lineLimit(desktop ? 2...6 : 1...5)
                 .laaInputTextFont()
-                .laaInputPlaceholder("どんな作品を作りますか？", shown: session.prompt.isEmpty)
-                .accessibilityLabel(Text(verbatim: "どんな作品を作りますか？"))
                 .foregroundStyle(LAAColor.text)
                 .focused(focused)
+                .accessibilityLabel(Text(verbatim: "どんな作品を作りますか？"))
                 .accessibilityIdentifier("laa.atelier.prompt")
+                .laaInputPlaceholder("どんな作品を作りますか？", shown: session.prompt.isEmpty)
             if session.prompt.utf16.count > 5000 {
                 Text(verbatim: "\(session.prompt.utf16.count) / 6,000")
                     .laaTextStyle(.secondary).monospacedDigit().foregroundStyle(LAAColor.secondaryText)

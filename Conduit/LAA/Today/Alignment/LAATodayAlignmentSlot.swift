@@ -1072,9 +1072,9 @@ struct LAATodayAlignmentEditorSheet: View {
                         Text(verbatim: "内容・やること（日本語）")
                     }
                     .laaInputTextFont()
+                    .accessibilityIdentifier("laa.today.alignment.editor.body")
                     .laaInputPlaceholder("内容・やること（日本語）", shown: draft.bodyJa.isEmpty)
                     .lineLimit(3...6)
-                    .accessibilityIdentifier("laa.today.alignment.editor.body")
                     TextField(text: $draft.detailJa, prompt: Text(verbatim: ""), axis: .vertical) {
                         Text(verbatim: "補足・最初の一歩（任意）")
                     }

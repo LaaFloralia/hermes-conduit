@@ -94,10 +94,10 @@ struct LAAStudioCreateView: View {
             VStack(alignment: .leading, spacing: LAASpacing.x6) {
                 TextField("", text: $draft.prompt, axis: .vertical)
                     .laaInputTextFont().lineLimit(6...14).focused($promptFocused)
-                    .laaInputPlaceholder("何を作りますか", shown: draft.prompt.isEmpty)
                     .accessibilityLabel(Text(verbatim: "何を作りますか"))
-                    .disabled(draft.pending || sending || storageBlocked)
                     .accessibilityIdentifier("laa.studio.composer.field")
+                    .laaInputPlaceholder("何を作りますか", shown: draft.prompt.isEmpty)
+                    .disabled(draft.pending || sending || storageBlocked)
                 // One row while it fits; at large text the chips stack
                 // rather than breaking a word one character per line.
                 ViewThatFits(in: .horizontal) {
@@ -186,13 +186,13 @@ struct LAAStudioCreateView: View {
             }
             TextField("", text: $draft.prompt, axis: .vertical)
                 .laaInputTextFont().lineLimit(1...8).focused($promptFocused).disabled(editingBlocked)
-                .laaInputPlaceholder(initialProject == nil ? "何を作りますか" : "直してほしい点", shown: draft.prompt.isEmpty)
                 .accessibilityLabel(Text(verbatim: initialProject == nil ? "何を作りますか" : "直してほしい点"))
+                .accessibilityIdentifier("laa.studio.composer.field")
+                .laaInputPlaceholder(initialProject == nil ? "何を作りますか" : "直してほしい点", shown: draft.prompt.isEmpty)
                 .padding(.horizontal, LAASpace.s16)
                 .padding(.vertical, LAASpace.s12)
                 .frame(minHeight: LAASpacing.minimumTouchTarget)
                 .laaComposerGlass(in: LAAComposerShape.field, interactive: false)
-                .accessibilityIdentifier("laa.studio.composer.field")
             LAAComposerControlsRow(spacing: LAASpacing.x2) {
                 attachMenu
                 LAAWrapRow(spacing: LAASpacing.x2, lineSpacing: LAASpacing.x2) {

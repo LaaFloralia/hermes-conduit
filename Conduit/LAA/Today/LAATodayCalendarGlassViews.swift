@@ -1474,6 +1474,9 @@ struct LAATodayDayTimelineView: View {
                 }
             }
         }
+        // Take the width offered, never the grid's own: the grid is drawn from this measure, and would keep
+        // its first guess (a 440 pt phone's) on every narrower one.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if abs(measuredWidth - width) > 0.5 { measuredWidth = width }
         }

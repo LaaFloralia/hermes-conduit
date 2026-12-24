@@ -137,6 +137,8 @@ struct LAAAppSettingsCard: View {
                     .laaFont(LAAPlatform.current.canvas.small)
                     .foregroundStyle(palette.textMuted)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.trailing, -LAASpace.s8)
                 let hit = LAAPlatform.current == .mac ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea
                 let needsAttention = bridge.status != .paired || !appState.isConnected
                 let spinReconnect = appState.isConnecting && !reduceMotion && scenePhase == .active && visibleActive
