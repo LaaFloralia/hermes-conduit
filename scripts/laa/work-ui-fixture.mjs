@@ -101,6 +101,7 @@ const fixtureModel = { provider: 'claude', model: 'claude-opus-5-5', effort: 'hi
 const fixtureSession = (id, name, phase, pending = null) => ({
   id, ref: SESSION_REFS[id] ?? null, name, nameSource: 'agent', delegateSessionId: `agent-${id}`, requestId: id,
   parentId: null, projectId: null, workspaceId: 'ws_fixture', cwd: '/Users/laa', profile: 'opus-high',
+  account: 'ultra2',
   requested: fixtureModel, observed: fixtureModel, runtimeVerified: true, phase, pending,
   resumedFrom: null, resumedTo: null, instructionVersion: null, instructionHash: null,
   createdAt: '2026-11-06T00:00:00Z', updatedAt: '2026-11-06T00:00:00Z', observedAt: '2026-11-06T00:00:00Z',
@@ -112,7 +113,17 @@ const fixtureSession = (id, name, phase, pending = null) => ({
 // model the options table does not know, so its name is the long raw one.
 const longModel = { provider: 'other', model: 'claude-opus-5-5', effort: 'max' };
 const sessions = [
-  fixtureSession(SESSION_IDS.empty, '空の会話', 'awaiting_review'),
+  { ...fixtureSession(SESSION_IDS.empty, '空の会話', 'awaiting_review'),
+    reviewer: {
+      reviewer: 'Veritas', profile: 'laa-reviewer', status: 'rework',
+      note: '撮影が古い版のままです。440幅の画面も不足しています。',
+      evidence: 'スクリーンショット3枚とログを確認しました。',
+      checkedItems: ['Sessions の並び', '計算セル', '検収シート', '詳細シート'],
+      surfaceTruth: { ok: false, required: ['iphone_testflight', 'mac_app'],
+        failedCodes: ['surface_truth_ios_unverified', 'surface_truth_missing_proof'] },
+      verifierBy: 'reviewer', reworkCount: 2, updatedAt: at(12),
+      checkedCount: 4, unmetCount: 2, residualCount: 1,
+    } },
   fixtureSession(SESSION_IDS.decision, '判断待ち', 'awaiting_decision', { count: 1, kinds: ['question'] }),
   fixtureSession(SESSION_IDS.long, '長い履歴', 'awaiting_review'),
   // The last read could not reach Paseo: values are the last confirmed ones.
@@ -937,6 +948,37 @@ const api = createLaneFixtureServer(async (req, res) => {
     state: 'running', open: 3, deferred: 1, batchSize: 1, checkedAt: at(1), lastArchivedAt: at(8),
     events: [{ kind: 'started', at: at(1), count: 1 }, { kind: 'finished', at: at(7), count: 1 },
       { kind: 'archived', at: at(8), count: 1 }, { kind: 'started', at: at(9), count: 1 }],
+    compute: {
+      schema: '1',
+      google: {
+        preferred: 'ultra1', active: 'ultra2', failoverActive: true, reason: 'weekly', fresh: true,
+        accounts: [
+          { id: 'ultra1', endsOn: '2026-12-27', available: true, fresh: true, activeSessions: 0,
+            fiveHour: { remaining: 100, resetsAt: at(-60), disabled: true },
+            weekly: { remaining: 0, resetsAt: at(-2880), disabled: false } },
+          { id: 'ultra2', endsOn: null, available: true, fresh: true, activeSessions: 15,
+            fiveHour: { remaining: 52, resetsAt: at(-60), disabled: false },
+            weekly: { remaining: 44, resetsAt: at(-8640), disabled: false } },
+        ],
+      },
+      colab: {
+        preferred: 'ultra1', fresh: true,
+        accounts: [
+          { id: 'ultra1', active: 2, limit: 5, balance: 1799, rate: 2.43, fresh: true },
+          { id: 'ultra2', active: 3, limit: 5, balance: 2253, rate: 1.84, fresh: true },
+        ],
+        llm: { state: 'stopped', gpu: null, account: null },
+      },
+      web: {
+        activeAccount: 'ultra1', fresh: true,
+        accounts: [
+          { id: 'ultra1', running: 0, queued: 0, submits24h: 4, lastSubmitAt: at(19 * 60),
+            lastModel: 'carbon', limited: false, fresh: true },
+          { id: 'ultra2', running: 0, queued: 0, submits24h: 0, lastSubmitAt: null,
+            lastModel: null, limited: false, fresh: true },
+        ],
+      },
+    },
   });
   if (path === '/v1/sessions' && childSessions.length && url.searchParams.get('parentId')) {
     // The detail's own children read is slow here, so a picture taken at the

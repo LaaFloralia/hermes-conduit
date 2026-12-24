@@ -299,6 +299,9 @@ test('sessionColabView distinguishes session-linked pi-colab-llm vs account-wide
     activeCount: 5,
     concurrencyLimit: 10,
     gpu: null,
+    account: null,
+    ultra1Active: null,
+    ultra2Active: null,
     updatedAt: activeSnap.updatedAt,
     freshUntil: activeSnap.freshUntil,
   });
@@ -311,6 +314,7 @@ test('sessionColabView distinguishes session-linked pi-colab-llm vs account-wide
     activeCount: 1,
     concurrencyLimit: 10,
     gpu: 'L4',
+    account: 'ultra2',
     updatedAt: activeSnap.llmRuntime.updatedAt,
     freshUntil: activeSnap.llmRuntime.freshUntil,
   });
@@ -321,6 +325,19 @@ test('sessionColabView distinguishes session-linked pi-colab-llm vs account-wide
   assert.equal(stoppedView.state, 'idle');
   assert.equal(stoppedView.scope, 'session');
   assert.equal(stoppedView.activeCount, 0);
+  assert.equal(stoppedView.account, null);
+
+  // Account-wide view exposes per-account active assignments when present.
+  const withAccounts = sessionColabView({ phase: 'running', observed: { provider: 'antigravity' } }, {
+    ...activeSnap,
+    accounts: [
+      { id: 'ultra1', activeAssignments: 2 },
+      { id: 'ultra2', activeAssignments: 3 },
+    ],
+  });
+  assert.equal(withAccounts.account, null);
+  assert.equal(withAccounts.ultra1Active, 2);
+  assert.equal(withAccounts.ultra2Active, 3);
 
   // Archived pi-colab-llm session never claims session-linked active.
   const archivedView = sessionColabView({ phase: 'closed', archivedAt: iso(BASE_MS - 1000), observed: { provider: 'pi-colab-llm' } }, activeSnap);

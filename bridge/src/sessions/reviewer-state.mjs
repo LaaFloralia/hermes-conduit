@@ -92,6 +92,9 @@ export function createReviewerStateReader({ inbox = null, flows = null, projects
       let checkedItems = [];
       let surfaceTruth = null;
       let verifierBy = null;
+      let checkedCount = null;
+      let unmetCount = null;
+      let residualCount = null;
 
       const extractVerdictDetails = (ev) => {
         const v = ev?.verdict ?? null;
@@ -100,17 +103,31 @@ export function createReviewerStateReader({ inbox = null, flows = null, projects
         if (typeof v.note === 'string' && v.note.trim()) note = clip(v.note, 200);
         if (typeof v.evidence === 'string' && v.evidence.trim()) evidence = clip(v.evidence, 360);
         if (Array.isArray(v.checkedItems)) {
+          checkedCount = v.checkedItems.length;
           checkedItems = v.checkedItems
             .map((it) => clip(typeof it === 'string' ? it : (it?.item ?? it?.text ?? ''), 120))
             .filter(Boolean)
             .slice(0, 6);
         }
         if (v.surfaceTruth && typeof v.surfaceTruth === 'object') {
+          if (Array.isArray(v.surfaceTruth.failedCodes)) unmetCount = v.surfaceTruth.failedCodes.length;
           surfaceTruth = {
             ok: v.surfaceTruth.ok === true,
             required: Array.isArray(v.surfaceTruth.required) ? v.surfaceTruth.required.slice(0, 6) : [],
             failedCodes: Array.isArray(v.surfaceTruth.failedCodes) ? v.surfaceTruth.failedCodes.slice(0, 6) : [],
           };
+        }
+        const disposition = v.residualDisposition;
+        if (Array.isArray(disposition)) {
+          residualCount = disposition.filter((entry) => {
+            const action = typeof entry === 'string' ? entry : (entry?.disposition ?? entry?.action ?? null);
+            return action !== 'drop';
+          }).length;
+        } else if (disposition && typeof disposition === 'object') {
+          residualCount = Object.values(disposition).filter((entry) => {
+            const action = typeof entry === 'string' ? entry : (entry?.disposition ?? entry?.action ?? null);
+            return action !== 'drop';
+          }).length;
         }
       };
 
@@ -182,10 +199,17 @@ export function createReviewerStateReader({ inbox = null, flows = null, projects
       if (!status) return null;
       // A package, gate or Monet verdict can clear intake without proving
       // independent review. Do not turn it into a Veritas success badge.
+      const checksPassedCount = checkedItems.length;
+      const exactCounts = {
+        ...(checkedCount !== null ? { checkedCount } : {}),
+        ...(unmetCount !== null ? { unmetCount } : {}),
+        ...(residualCount !== null ? { residualCount } : {}),
+      };
       if (['verified', 'archived'].includes(status) && (verifierBy !== 'reviewer'
         || (version && Date.parse(updatedAt) < Date.parse(version)))) {
         if (!returned) return null;
-        return { reviewer: 'Veritas', profile: 'laa-reviewer', status: 'queued', stage: STAGE_LABELS.queued };
+        return { reviewer: 'Veritas', profile: 'laa-reviewer', status: 'queued', stage: STAGE_LABELS.queued,
+          checksPassedCount, ...exactCounts };
       }
 
       return {
@@ -200,6 +224,8 @@ export function createReviewerStateReader({ inbox = null, flows = null, projects
         ...(verifierBy ? { verifierBy } : {}),
         ...(reworkCount > 0 ? { reworkCount } : {}),
         ...(updatedAt ? { updatedAt } : {}),
+        checksPassedCount,
+        ...exactCounts,
       };
     }
 
@@ -216,7 +242,42 @@ export function createReviewerStateReader({ inbox = null, flows = null, projects
       return counts;
     }
 
-    return { forSession, summarize };
+    const REVIEW_PRIORITY = Object.freeze({ verifying: 0, rework: 1, needs_owner: 2, queued: 3, verified: 4 });
+
+    function listReviews(views, limit = 8) {
+      const max = Number.isInteger(limit) && limit >= 0 ? limit : 8;
+      if (max === 0) return [];
+      const rows = (Array.isArray(views) ? views : [])
+        .filter((view) => view?.reviewer && view.reviewer.status !== 'archived' && !view.archivedAt)
+        .map((view) => ({ view, r: view.reviewer }));
+      rows.sort((a, b) => {
+        const pa = REVIEW_PRIORITY[a.r.status] ?? 5;
+        const pb = REVIEW_PRIORITY[b.r.status] ?? 5;
+        if (pa !== pb) return pa - pb;
+        const ta = Date.parse(a.r.updatedAt ?? a.view.updatedAt ?? '') || 0;
+        const tb = Date.parse(b.r.updatedAt ?? b.view.updatedAt ?? '') || 0;
+        if (ta !== tb) return tb - ta;
+        return String(a.view.id ?? '').localeCompare(String(b.view.id ?? ''));
+      });
+      return rows.slice(0, max).map(({ view, r }) => ({
+        sessionId: view.id,
+        ref: view.ref ?? null,
+        name: clip(view.name, 80) ?? view.id,
+        status: r.status,
+        stage: r.stage ?? r.status,
+        ...(r.note ? { note: r.note } : {}),
+        ...(r.evidence ? { evidence: clip(r.evidence, 180) } : {}),
+        checksPassedCount: Number.isInteger(r.checksPassedCount) ? r.checksPassedCount
+          : (Number.isInteger(r.checkedCount) ? r.checkedCount : (r.checkedItems?.length ?? 0)),
+        residualCount: Number.isInteger(r.residualCount) ? r.residualCount
+          : (Number.isInteger(r.unmetCount) ? r.unmetCount : (r.surfaceTruth?.failedCodes?.length ?? 0)),
+        ...(r.surfaceTruth ? { surfaceTruthOk: r.surfaceTruth.ok === true } : {}),
+        ...(r.reworkCount > 0 ? { reworkCount: r.reworkCount } : {}),
+        ...(r.updatedAt ? { updatedAt: r.updatedAt } : {}),
+      }));
+    }
+
+    return { forSession, summarize, listReviews };
   }
 
   return {

@@ -15,6 +15,7 @@ import { sessionRefItem } from '../refs/items.mjs';
 import { buildEnvEtag, createBuildEnvReader } from '../sessions/build-env.mjs';
 import { colabStatusEtag, createColabStatusReader, sessionColabView } from '../sessions/colab-status.mjs';
 import { createDotsActivityReader, dotsActivityEtag } from '../sessions/dots-activity.mjs';
+import { createGooglePoolsReader, googlePoolsStableForEtag, resolveGooglePoolsDirs } from '../sessions/google-pools.mjs';
 import { activeReviewVersions, readReviewerStatus } from '../supervisor-status.mjs';
 import { conditionalJson, etagForJson } from './etag.mjs';
 import { parseObjectBody } from './state-file.mjs';
@@ -52,7 +53,51 @@ export function sessionsEtag(data, nowMs) {
   return etagForJson({ body: stable, bucket: Math.floor(nowMs / SESSION_ETAG_BUCKET_MS) });
 }
 
-export function createSessionRoutes({ sessions, sessionOptions, refreshProviders, supervisorFile, retainedUsage = null, refs = null, daemon = null, reviewerState = null, dotsActivity = null, buildEnv = null, colabStatus = null, now = () => Date.now() }) {
+function etagProjection(value) {
+  if (Array.isArray(value)) return value.map(etagProjection);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, child] of Object.entries(value)) {
+      if (key === 'observedAt') continue;
+      if (key === 'balance' && typeof child === 'number' && Number.isFinite(child)) {
+        out[key] = Math.round(child);
+        continue;
+      }
+      if (key === 'rate' && typeof child === 'number' && Number.isFinite(child)) {
+        out[key] = Math.round(child * 10) / 10;
+        continue;
+      }
+      out[key] = etagProjection(child);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function reviewerResponseEtag(data) {
+  if (!data || typeof data !== 'object') return etagForJson(data);
+  const stable = { ...data };
+  if (stable.googlePools && typeof stable.googlePools === 'object') {
+    stable.googlePools = googlePoolsStableForEtag(stable.googlePools);
+  }
+  return etagForJson(etagProjection(stable));
+}
+
+export function createSessionRoutes({ sessions, sessionOptions, refreshProviders, supervisorFile, retainedUsage = null, refs = null, daemon = null, reviewerState = null, dotsActivity = null, buildEnv = null, colabStatus = null, googlePools = null, now = () => Date.now() }) {
+  const googlePoolsConfig = googlePools && typeof googlePools === 'object' && typeof googlePools.read !== 'function'
+    ? googlePools : null;
+  const readGooglePools = typeof googlePools === 'function'
+    ? googlePools
+    : (googlePools && typeof googlePools === 'object' && typeof googlePools.read === 'function'
+      ? googlePools.read.bind(googlePools)
+      : ((googlePoolsConfig || supervisorFile)
+        ? createGooglePoolsReader({ supervisorFile, now, ...(googlePoolsConfig ?? {}) })
+        : null));
+  const googlePoolsDirs = resolveGooglePoolsDirs({ supervisorFile, ...(googlePoolsConfig ?? {}) });
+  const includeGooglePools = Boolean(readGooglePools) && (typeof googlePools === 'function'
+    || Boolean(googlePoolsConfig)
+    || Boolean(googlePoolsDirs.agyStateDir || googlePoolsDirs.usageStateDir || googlePoolsDirs.colabStateDir
+      || googlePoolsDirs.colabLlmStateDir || googlePoolsDirs.geminiTaskStateDir));
   const readDotsActivity = typeof dotsActivity === 'function'
     ? dotsActivity
     : createDotsActivityReader({ supervisorFile, sessions, refs, now, ...(dotsActivity && typeof dotsActivity === 'object' ? dotsActivity : {}) });
@@ -111,7 +156,24 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
     });
     observeVisible();
     const snap = reviewerState?.snapshot?.(await activeReviewVersions(supervisorFile, now)) ?? null;
-    const decorated = sessions.views(page.items).map((item) => decorate(item, snap));
+    const decoratedBase = sessions.views(page.items).map((item) => decorate(item, snap));
+    const isOpenColabLlm = (item) => {
+      const provider = item?.observed?.provider ?? item?.requested?.provider ?? null;
+      if (provider !== 'pi-colab-llm') return false;
+      if (item.archivedAt || item.daemonArchivedAt) return false;
+      return !(typeof item.phase === 'string' && ['closed', 'stopped', 'retired'].includes(item.phase));
+    };
+    let colabSnapshot = null;
+    if (decoratedBase.some(isOpenColabLlm)) {
+      colabSnapshot = await readColabStatus().catch(() => null);
+    }
+    const decorated = colabSnapshot
+      ? decoratedBase.map((item) => {
+        if (!isOpenColabLlm(item)) return item;
+        const colab = sessionColabView(item, colabSnapshot);
+        return colab ? { ...item, colab } : item;
+      })
+      : decoratedBase;
     const reviewerSummary = snap ? snap.summarize(decorated) : null;
     const data = {
       items: decorated,
@@ -278,8 +340,57 @@ export function createSessionRoutes({ sessions, sessionOptions, refreshProviders
     // Separate from list ETags: a review can start/finish without a row change.
     { method: 'GET', path: '/v1/sessions/reviewer', auth: true, scope: 'sessions:read',
       handler: async ({ req }) => {
-        const [reviewer, ultra2] = await Promise.all([readReviewerStatus(supervisorFile, now), retainedUsage?.()]);
-        return conditionalJson(req, ultra2 ? { ...reviewer, ultra2 } : reviewer);
+        const [reviewer, retained] = await Promise.all([readReviewerStatus(supervisorFile, now), retainedUsage?.()]);
+        let ultra2 = retained ?? null;
+        let sessionAccountCounts = null;
+        try {
+          const counts = {};
+          for (const record of sessions.visibleRecords?.() ?? []) {
+            if (!record || record.archivedAt || record.daemonArchivedAt) continue;
+            if (['closed', 'stopped', 'retired'].includes(record.phase)) continue;
+            const raw = typeof record.account === 'string' ? record.account.trim() : '';
+            if (!raw) continue;
+            const account = raw === 'ultra' ? 'ultra1' : raw;
+            if (!['ultra1', 'ultra2', 'sub4'].includes(account)) continue;
+            counts[account] = (counts[account] ?? 0) + 1;
+          }
+          sessionAccountCounts = counts;
+        } catch { sessionAccountCounts = {}; }
+        const colabSnapshot = await readColabStatus().catch(() => null);
+        const pools = readGooglePools
+          ? await readGooglePools({ sessionAccountCounts, colabSnapshot, retainedUltra2: ultra2 }).catch(() => null)
+          : null;
+        const colabUltra2 = pools?.colab?.accounts?.ultra2 ?? null;
+        if (!ultra2 && colabUltra2 && colabUltra2.active != null && colabUltra2.limit != null
+          && colabUltra2.balance != null && colabUltra2.rate != null) {
+          const observedMs = Date.parse(colabUltra2.updatedAt ?? '');
+          ultra2 = {
+            active: colabUltra2.active,
+            limit: colabUltra2.limit,
+            balance: colabUltra2.balance,
+            rate: colabUltra2.rate,
+            observedAt: Number.isFinite(observedMs) ? observedMs : now(),
+          };
+        }
+        let reviews = [];
+        if (reviewerState) {
+          try {
+            const snap = reviewerState.snapshot?.(await activeReviewVersions(supervisorFile, now)) ?? null;
+            if (snap) {
+              const records = sessions.visibleRecords?.() ?? [];
+              const decorated = sessions.views(records).map((item) => decorate(item, snap));
+              reviews = snap.listReviews(decorated, 8);
+            }
+          } catch { reviews = []; }
+        }
+        const payload = {
+          ...reviewer,
+          ...(ultra2 ? { ultra2 } : {}),
+          ...(pools && includeGooglePools ? { googlePools: pools } : {}),
+          ...(pools && includeGooglePools && pools.compute ? { compute: pools.compute } : {}),
+          ...(reviews.length ? { reviews } : {}),
+        };
+        return conditionalJson(req, payload, { etag: reviewerResponseEtag(payload) });
       } },
     // Separate from list ETags: Dots seat activity changes independently of session rows.
     { method: 'GET', path: '/v1/sessions/dots', auth: true, scope: 'sessions:read',
