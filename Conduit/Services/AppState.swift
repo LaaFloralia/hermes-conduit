@@ -11116,7 +11116,7 @@ final class AppState: ObservableObject {
             profile: targetProfile,
             stillWanted: stillWanted
         ) {
-            try await client.sendPrompt(target, text: text)
+            try await client.sendPrompt(target, text: text, surface: AppState.spokenPromptSurface, voiceTurn: true)
         }
         switch outcome {
         case .accepted:

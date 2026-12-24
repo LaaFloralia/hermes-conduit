@@ -30,7 +30,7 @@ import Foundation
             (.missingVoice, "この社員の参照音声を利用できません", false, false),
             (.speechSettings, "社員電話の音声設定とモデルの導入状況を確認してください", false, false),
             (.quotaExhausted, "OpenAI APIの残高不足または利用上限に達しています。OpenAI側の残高・上限を確認するか、社員電話の設定でLocal Liveに切り替えてください", false, false),
-            (.rateLimited, "OpenAI APIのレート制限に達しています。少し待ってから再試行するか、社員電話の設定でLocal Liveに切り替えてください", true, false),
+            (.rateLimited, "OpenAI APIのレート制限に達しています。少し待ってから再試行するか、社員電話の設定でLocal Liveに切り替えてください", false, false),
             (.unknown, "音声に接続できませんでした", true, true),
         ]
 
