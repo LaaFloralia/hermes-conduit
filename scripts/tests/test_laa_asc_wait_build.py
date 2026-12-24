@@ -38,11 +38,17 @@ globalThis.fetch = async (input, { method }) => {
   writeFileSync(process.env.FIXTURE_LOG, JSON.stringify(requests));
   if (method !== 'GET') throw new Error('wait-build must stay read-only');
   if (config.advance?.path === url.pathname) now += config.advance.ms;
-  const attributes = { version: '7', processingState: config.processing, expired: config.expired };
+  // Like App Store Connect, answer only the attributes named in fields[builds].
+  const names = (url.searchParams.get('fields[builds]') ?? '').split(',');
+  const attributes = Object.fromEntries(Object.entries({ version: '7', processingState: config.processing,
+    expired: config.expired, expirationDate: config.expirationDate }).filter(([name]) => names.includes(name)));
   const poll = () => config.polls[Math.min(Math.max(round, 0), config.polls.length - 1)];
   switch (url.pathname) {
     case '/v1/builds': return json(200, { data: [{ id: 'b-1', attributes }] });
-    case '/v1/builds/b-1': round += 1; return json(200, { data: { id: 'b-1', attributes } });
+    case '/v1/builds/b-1':
+      round += 1;
+      if (config.buildStatus !== 200) return json(config.buildStatus, { errors: [{ detail: 'fixture' }] });
+      return json(200, { data: { id: 'b-1', attributes } });
     case '/v1/betaGroups/g-1': return json(200, { data: { attributes: {
       name: 'LAA Internal', isInternalGroup: config.internal, hasAccessToAllBuilds: config.allBuilds } } });
     case '/v1/betaGroups/g-1/relationships/builds': {
@@ -77,7 +83,7 @@ class WaitBuildTests(unittest.TestCase):
 
     def run_wait(self, *polls, **overrides):
         config = {
-            "processing": "VALID", "expired": False, "internal": True, "allBuilds": True,
+            "processing": "VALID", "expired": False, "expirationDate": None, "buildStatus": 200, "internal": True, "allBuilds": True,
             "linkStatus": 200, "secondPage": False, "advance": None, "polls": polls or [LIVE],
         } | overrides
         with tempfile.TemporaryDirectory() as tmp:
@@ -121,6 +127,32 @@ class WaitBuildTests(unittest.TestCase):
         for processing in ("VALID", "PROCESSING"):
             with self.subTest(processing):
                 self.assert_failed(self.run_wait(expired=True, processing=processing), "build 7 is expired")
+
+    def test_reached_expiration_date_is_refused_while_the_flag_is_false(self):
+        # The fixture clock starts at 2023-11-14T14:13:20-08:00.
+        for processing in ("VALID", "PROCESSING"):
+            with self.subTest(processing):
+                self.assert_failed(self.run_wait(expirationDate="2023-11-14T14:13:20-08:00", processing=processing),
+                                   "build 7 is expired")
+                self.assertEqual(self.count(DETAIL), 0)
+        for date in ("2023-11-14T14:13:20.001-08:00", None, "not a date"):
+            with self.subTest(date):
+                self.assertEqual(self.run_wait(expirationDate=date).returncode, 0, self.output)
+
+    def test_build_that_expires_while_waiting_is_refused(self):
+        ready = {"linked": True, "state": "READY_FOR_BETA_TESTING"}
+        self.assert_failed(self.run_wait(ready, LIVE, expirationDate="2023-11-14T14:13:50-08:00"), "build 7 is expired")
+        self.assertEqual(self.count(DETAIL), 1)
+
+    def test_unreadable_build_is_not_success(self):
+        for status in (403, 503):
+            with self.subTest(status):
+                self.assert_failed(self.run_wait(buildStatus=status), "still UNKNOWN at the deadline")
+                self.assertEqual(self.count(DETAIL), 0)
+
+    def test_unlinked_ready_build_in_all_builds_group_is_not_success(self):
+        self.assert_failed(self.run_wait({"linked": False, "state": "READY_FOR_BETA_TESTING"}),
+                           r"not linked to LAA Internal, internal state READY_FOR_BETA_TESTING\) at the deadline")
 
     def test_unlinked_all_builds_group_fails_at_the_deadline(self):
         self.assert_failed(self.run_wait({"linked": False, "state": "IN_BETA_TESTING"}),

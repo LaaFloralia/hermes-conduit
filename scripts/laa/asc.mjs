@@ -187,13 +187,15 @@ if (command === 'wait-build') {
       }
       buildId = match.id;
     }
-    const build = await call('GET', `/v1/builds/${buildId}?fields[builds]=version,processingState,expired`);
-    const state = build.body?.data?.attributes?.processingState ?? 'UNKNOWN';
+    const build = await call('GET', `/v1/builds/${buildId}?fields[builds]=version,processingState,expirationDate,expired`);
+    const attributes = build.body?.data?.attributes;
+    const state = attributes?.processingState ?? 'UNKNOWN';
     if (state !== lastState) {
       console.log(`build ${buildNumber} (${buildId}): ${state}`);
       lastState = state;
     }
-    if (build.body?.data?.attributes?.expired) {
+    // Either signal refuses the build; without a readable expirationDate the flag alone decides.
+    if (attributes?.expired || Date.parse(attributes?.expirationDate) <= Date.now()) {
       console.error(`asc: build ${buildNumber} is expired; upload a new build`);
       process.exit(1);
     }
