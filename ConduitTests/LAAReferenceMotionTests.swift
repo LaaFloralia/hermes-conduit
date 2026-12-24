@@ -10,8 +10,8 @@ import XCTest
 final class LAAReferenceMotionTests: XCTestCase {
     // MARK: Pull to refresh
 
-    private func refresh(_ phase: LAAStaffRefreshPhase, _ elapsed: Double, pull: CGFloat = 60, still: Bool = false) -> LAAStaffRefreshPose {
-        LAAStaffRefreshMotion.pose(phase, elapsed: elapsed, clock: 0, pull: pull, island: 51, floor: 170, still: still)
+    private func refresh(_ phase: Conduit.LAAStaffRefreshPhase, _ elapsed: Double, pull: CGFloat = 60, still: Bool = false) -> Conduit.LAAStaffRefreshPose {
+        Conduit.LAAStaffRefreshMotion.pose(phase, elapsed: elapsed, clock: 0, pull: pull, island: 51, floor: 170, still: still)
     }
 
     func testRefreshFigureHangsFallsLandsAndLeavesWithoutJumping() {
@@ -19,7 +19,7 @@ final class LAAReferenceMotionTests: XCTestCase {
         XCTAssertEqual(refresh(.pulling, 0, pull: 0).bottom, 51, "it starts inside the island")
         XCTAssertGreaterThan(refresh(.pulling, 0, pull: 120).bottom, refresh(.pulling, 0, pull: 40).bottom)
         let hanging = refresh(.pulling, 0, pull: 120)
-        XCTAssertLessThanOrEqual(hanging.bottom, 51 + LAAStaffRefreshMotion.size, "its top stays in the island")
+        XCTAssertLessThanOrEqual(hanging.bottom, 51 + Conduit.LAAStaffRefreshMotion.size, "its top stays in the island")
 
         let from = hanging.bottom
         var last = refresh(.working(from: from), 0)
@@ -30,10 +30,10 @@ final class LAAReferenceMotionTests: XCTestCase {
             XCTAssertLessThanOrEqual(next.bottom, 170.001, "never through the list")
             last = next
         }
-        XCTAssertLessThan(refresh(.working(from: from), LAAStaffRefreshMotion.fall + 0.01).stretch, -0.2, "it lands squashed")
+        XCTAssertLessThan(refresh(.working(from: from), Conduit.LAAStaffRefreshMotion.fall + 0.01).stretch, -0.2, "it lands squashed")
 
         XCTAssertEqual(refresh(.leaving(from: 170), 0).bottom, 170)
-        let gone = refresh(.leaving(from: 170), LAAStaffRefreshMotion.exit)
+        let gone = refresh(.leaving(from: 170), Conduit.LAAStaffRefreshMotion.exit)
         XCTAssertEqual(gone.opacity, 0)
         XCTAssertLessThan(gone.bottom, 51, "it ends inside the island")
         XCTAssertLessThan(abs(gone.lip), 0.5)
@@ -50,7 +50,7 @@ final class LAAReferenceMotionTests: XCTestCase {
     }
 
     func testRefreshRunsItsActionOnceAndReturnsToRest() async {
-        let model = LAAStaffRefreshModel()
+        let model = Conduit.LAAStaffRefreshModel()
         model.touched(true)
         model.pulled(30)
         XCTAssertEqual(model.phase, .pulling)
@@ -58,7 +58,7 @@ final class LAAReferenceMotionTests: XCTestCase {
         var runs = 0
         await model.run { runs += 1 }
         XCTAssertEqual(runs, 1)
-        try? await Task.sleep(for: .seconds(LAAStaffRefreshMotion.exit + 0.1))
+        try? await Task.sleep(for: .seconds(Conduit.LAAStaffRefreshMotion.exit + 0.1))
         XCTAssertEqual(model.phase, .idle)
         // A pull that is let go early never starts a refresh.
         model.touched(true)
