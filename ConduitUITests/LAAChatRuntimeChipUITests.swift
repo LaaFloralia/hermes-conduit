@@ -115,12 +115,13 @@ final class LAAChatRuntimeChipUITests: XCTestCase {
         XCTAssertTrue(astra.waitForExistence(timeout: 5)); astra.tap()
         waitValue(model, "GPT 6.2 Astra")
         effort.tap()
-        let max = menuRow("Max", app)
-        XCTAssertTrue(max.waitForExistence(timeout: 5))
+        let xhigh = menuRow("XHigh", app)
+        XCTAssertTrue(xhigh.waitForExistence(timeout: 5))
+        XCTAssertFalse(menuRow("Max", app).exists, "Effort Max is forbidden and hidden in the effort menu")
         XCTAssertFalse(menuRow("Ultra", app).exists)
         capture(app, "astra-efforts-after-switch")
-        max.tap(); waitValue(effort, "Max")
-        capture(app, "astra-max-saved")
+        xhigh.tap(); waitValue(effort, "XHigh")
+        capture(app, "astra-xhigh-saved")
         model.tap(); menuRow("Mythos 5.2", app).tap()
         let confirm = app.buttons["切り替える"]
         if confirm.waitForExistence(timeout: 3) { confirm.tap() }
@@ -316,10 +317,29 @@ final class LAAChatRuntimeChipUITests: XCTestCase {
         dismissMenu(app)
         let effort = any("composer.runtime.effort", app)
         effort.tap()
-        let max = menuRow("Max", app)
-        XCTAssertTrue(max.waitForExistence(timeout: 5))
-        max.tap()
+        let xhigh = menuRow("XHigh", app)
+        XCTAssertTrue(xhigh.waitForExistence(timeout: 5))
+        XCTAssertFalse(menuRow("Max", app).exists, "Effort Max is forbidden and hidden in the effort menu")
+        xhigh.tap()
+        waitValue(effort, "XHigh")
+        app.terminate()
+    }
+
+    /// 2026-12-24 owner policy: a legacy/stored Max runtime effort renders safely
+    /// on the capsule without crashing, remains hidden from the effort menu, and
+    /// allows switching cleanly to an allowed effort tier (XHigh).
+    func testLegacyMaxRuntimeEffortRendersSafelyAndHidesMaxInPicker() {
+        let app = launch(profile: "laa-monet", runtime: "gpt-6.2-astra,openai-codex,max", models: "astra")
+        let effort = any("composer.runtime.effort", app)
+        XCTAssertTrue(effort.waitForExistence(timeout: 10))
         waitValue(effort, "Max")
+        effort.tap()
+        let xhigh = menuRow("XHigh", app)
+        XCTAssertTrue(xhigh.waitForExistence(timeout: 5))
+        XCTAssertTrue(menuRow("High", app).exists)
+        XCTAssertFalse(menuRow("Max", app).exists, "Effort Max must stay hidden even when legacy runtime reports max")
+        xhigh.tap()
+        waitValue(effort, "XHigh")
         app.terminate()
     }
 
