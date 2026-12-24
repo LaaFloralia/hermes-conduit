@@ -55,51 +55,33 @@ final class LAAChatRuntimeChipUITests: XCTestCase {
         waitForExpectations(timeout: 10)
     }
 
-    /// The harness first (owner, 2026-11-26): the capsule ahead of the model
-    /// names what runs this chat's Hermes provider; the model menu lists only
-    /// that harness's models; another harness's model is picked in its own
-    /// submenu and switches this chat through Hermes, read back.
+    /// D-21 E (owner 2026-11-27): the harness is no capsule of its own.
+    /// The model capsule names the harness and model, and the unified model
+    /// sheet holds the models across harnesses.
     func testHarnessCapsuleLeadsAndNarrowsTheModels() {
         for dark in [false, true] {
             let app = launch(profile: "laa-monet", runtime: "gemini-4-neon,laa-agy,high", dark: dark, models: "harness")
-            let harness = any("composer.runtime.harness", app), model = any("composer.runtime.model", app)
-            let effort = any("composer.runtime.effort", app)
-            XCTAssertTrue(harness.waitForExistence(timeout: 10))
-            waitValue(harness, "Antigravity")
-            waitValue(model, "Gemini 4 Neon")
-            XCTAssertEqual(harness.label, "Harness")
-            XCTAssertEqual(harness.frame.midY, model.frame.midY, accuracy: 1, "the harness sits on the model's line")
-            XCTAssertEqual(harness.frame.height, model.frame.height, accuracy: 1, "at the model's height")
-            XCTAssertLessThanOrEqual(harness.frame.maxX, model.frame.minX, "and leads it")
-            XCTAssertLessThanOrEqual(model.frame.maxX, effort.frame.minX)
+            let model = any("composer.runtime.model", app), effort = any("composer.runtime.effort", app)
+            XCTAssertTrue(model.waitForExistence(timeout: 10))
+            waitValue(model, "Hermes, Gemini 4 Neon")
+            waitValue(effort, "High")
+            XCTAssertFalse(any("composer.runtime.harness", app).exists, "the harness has no capsule of its own")
+            XCTAssertEqual(model.frame.midY, effort.frame.midY, accuracy: 1, "the model capsule shares the effort's line")
+            XCTAssertEqual(model.frame.height, effort.frame.height, accuracy: 1, "and a height")
+            XCTAssertLessThanOrEqual(model.frame.maxX, effort.frame.minX, "the effort follows the model")
             capture(app, "chat-harness-\(dark ? "dark" : "light")")
             guard !dark else { app.terminate(); continue }
 
             model.tap()
-            XCTAssertTrue(menuRow("Gemini 4 Neon", app).waitForExistence(timeout: 5))
-            XCTAssertFalse(menuRow("Opus 5.5", app).exists, "the model menu lists the running harness's models only")
-            dismissMenu(app)
-
-            harness.tap()
-            // One level: each harness is a heading over its own models.
-            for name in ["Antigravity", "Hermes", "DSH", "Claude Code"] {
-                XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name))
-                    .firstMatch.waitForExistence(timeout: 5), name)
+            for name in ["Gemini 4 Neon", "Opus 5.5", "GPT 6.2 Sol", "DeepSeek V4.1 Flash"] {
+                XCTAssertTrue(menuRow(name, app).waitForExistence(timeout: 5), name)
             }
-            capture(app, "chat-harness-menu")
-            // A menu row does not carry its identifier into the tree on iOS:
-            // found by identifier where present, else by label.
-            let opus = app.buttons.matching(NSPredicate(
-                format: "identifier == %@ OR (label CONTAINS %@ AND NOT (identifier BEGINSWITH %@))",
-                "composer.runtime.harness.claudeCode.claude-opus-5-5", "Opus 5.5", "composer.runtime.model")).firstMatch
-            if !opus.waitForExistence(timeout: 5) {
-                let tree = XCTAttachment(string: app.debugDescription)
-                tree.name = "tree-chat-harness-menu"; tree.lifetime = .keepAlways; add(tree)
-                XCTFail("no Opus row under Claude Code"); app.terminate(); return
-            }
+            capture(app, "chat-model-sheet")
+            let opus = menuRow("Opus 5.5", app)
+            XCTAssertTrue(opus.exists)
             opus.tap()
-            waitValue(model, "Claude Opus 5.5")
-            waitValue(harness, "Claude Code")
+            waitValue(model, "Hermes, Claude Opus 5.5")
+            XCTAssertEqual(effort.value as? String, "High", "the effort is left alone")
             capture(app, "chat-harness-switched")
             app.terminate()
         }
@@ -113,7 +95,7 @@ final class LAAChatRuntimeChipUITests: XCTestCase {
         model.tap()
         let astra = menuRow("GPT 6.2 Astra", app)
         XCTAssertTrue(astra.waitForExistence(timeout: 5)); astra.tap()
-        waitValue(model, "GPT 6.2 Astra")
+        waitValue(model, "Hermes, GPT 6.2 Astra")
         effort.tap()
         let xhigh = menuRow("XHigh", app)
         XCTAssertTrue(xhigh.waitForExistence(timeout: 5))
@@ -125,7 +107,7 @@ final class LAAChatRuntimeChipUITests: XCTestCase {
         model.tap(); menuRow("Mythos 5.2", app).tap()
         let confirm = app.buttons["切り替える"]
         if confirm.waitForExistence(timeout: 3) { confirm.tap() }
-        waitValue(model, "Claude Mythos 5.2")
+        waitValue(model, "Hermes, Claude Mythos 5.2")
         effort.tap(); menuRow("High", app).tap(); waitValue(effort, "High")
         app.terminate()
     }
@@ -137,7 +119,7 @@ final class LAAChatRuntimeChipUITests: XCTestCase {
         let app = launch(profile: "laa-monet", runtime: "claude-mythos-5-2,claude,ultracode", dark: true, models: "astra")
         let model = any("composer.runtime.model", app)
         XCTAssertTrue(model.waitForExistence(timeout: 10))
-        waitValue(model, "Claude Mythos 5.2")
+        waitValue(model, "Hermes, Claude Mythos 5.2")
         let effort = any("composer.runtime.effort", app), action = any("composer.action", app)
         let attach = any("composer.attach", app), window = app.windows.firstMatch.frame
         XCTAssertTrue(action.exists && attach.exists)
@@ -270,7 +252,7 @@ final class LAAChatRuntimeChipUITests: XCTestCase {
             let theme = dark ? "dark" : "light"
             let model = any("composer.runtime.model", app)
             let effort = any("composer.runtime.effort", app)
-            XCTAssertEqual(chipValue(app), "Claude Opus 5.5 · High")
+            XCTAssertEqual(chipValue(app), "Hermes, Claude Opus 5.5 · High")
 
             model.tap()
             let sonnet = app.buttons["Sonnet 5.5"].firstMatch
@@ -278,7 +260,7 @@ final class LAAChatRuntimeChipUITests: XCTestCase {
             XCTAssertFalse(menuRow("XHigh", app).exists, "the model menu lists models only")
             capture(app, "chat-model-menu-\(theme)")
             sonnet.tap()
-            waitValue(model, "Claude Sonnet 5.5")
+            waitValue(model, "Hermes, Claude Sonnet 5.5")
             XCTAssertEqual(effort.value as? String, "High", "the effort is left alone")
 
             // Mythos asks first, as Hermes' confirm_required does.
@@ -287,9 +269,9 @@ final class LAAChatRuntimeChipUITests: XCTestCase {
             let confirm = app.alerts.buttons["切り替える"]
             XCTAssertTrue(confirm.waitForExistence(timeout: 5), "the confirmation must come up")
             capture(app, "chat-model-confirm-\(theme)")
-            XCTAssertEqual(model.value as? String, "Claude Sonnet 5.5", "nothing changes before the confirmation")
+            XCTAssertEqual(model.value as? String, "Hermes, Claude Sonnet 5.5", "nothing changes before the confirmation")
             confirm.tap()
-            waitValue(model, "Claude Mythos 5.2")
+            waitValue(model, "Hermes, Claude Mythos 5.2")
 
             effort.tap()
             let xhigh = menuRow("XHigh", app)
@@ -298,7 +280,7 @@ final class LAAChatRuntimeChipUITests: XCTestCase {
             capture(app, "chat-effort-menu-\(theme)")
             xhigh.tap()
             waitValue(effort, "XHigh")
-            XCTAssertEqual(model.value as? String, "Claude Mythos 5.2")
+            XCTAssertEqual(model.value as? String, "Hermes, Claude Mythos 5.2")
             capture(app, "chat-changed-\(theme)")
             app.terminate()
         }
@@ -360,10 +342,10 @@ final class LAAChatRuntimeChipUITests: XCTestCase {
 
     func testEachEmployeeShowsItsOwnRunningModelAndEffort() {
         let cases: [(profile: String, runtime: String?, expected: String)] = [
-            ("laa-monet", "claude-opus-5-5,claude,high", "Claude Opus 5.5 · High"),
-            ("laa-cto", "deepseek-v4.1-flash,laa-dsh,xhigh", "DeepSeek V4.1 Flash · XHigh"),
-            ("laa-cfo", "deepseek-v4.1-flash,laa-dsh,", "DeepSeek V4.1 Flash · Unknown"),
-            ("laa-cso", nil, "Unknown · Unknown"),
+            ("laa-monet", "claude-opus-5-5,claude,high", "Hermes, Claude Opus 5.5 · High"),
+            ("laa-cto", "deepseek-v4.1-flash,laa-dsh,xhigh", "Hermes, DeepSeek V4.1 Flash · XHigh"),
+            ("laa-cfo", "deepseek-v4.1-flash,laa-dsh,", "Hermes, DeepSeek V4.1 Flash · 不明"),
+            ("laa-cso", nil, "Hermes, 未確認 · 未確認"),
         ]
         for (profile, runtime, expected) in cases {
             for dark in [false, true] {

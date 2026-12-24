@@ -7,10 +7,12 @@ final class LAABackgroundFixture: ObservableObject {
     let state: AppState
     let room: GroupRoom
     let bots: [BotProfile]
+    let conversationID: String
     @Published var createdName: String?
 
     init(chatFixtureOverride: String? = nil, defaultsSuiteName: String = "LAABackgroundUITestFixture",
          conversationID: String = "fixture-chat") {
+        self.conversationID = conversationID
         let chaired = ProcessInfo.processInfo.arguments.contains("-LAA_FIXTURE_CHAIRED_MEETING")
         var members = [
             GroupMember(memberID: "laa-monet", profile: "laa-monet", handle: "monet", displayName: "Monet", target: nil, extra: [:]),
@@ -275,7 +277,9 @@ final class LAABackgroundFixture: ObservableObject {
             app.messages = Self.routineFixtureMessages(now: now)
         }
         if args.contains("-LAA_FIXTURE_PREVIEW_FAILED"), let dashboardID = app.activeDashboardID {
-            let link = WidgetLaunchLink(action: .employeeChat, workspace: .init(dashboardID: dashboardID, profile: employee), reference: nil)!
+            let reference = WidgetConversationReference(kind: .dashboard, scopeProfile: employee, botName: nil,
+                                                        botLabel: nil, sessionID: conversationID, isUnverified: false)
+            let link = WidgetLaunchLink(action: .employeeChat, workspace: .init(dashboardID: dashboardID, profile: employee), reference: reference)!
             app.widgetLaunchPendingLinkChanged(link)
             app.laaEmployeeChatLaunchEnded(link, outcome: .failed("fixture unavailable"))
         }
@@ -500,9 +504,12 @@ struct LAABackgroundUITestFixtureScreen: View {
                     Button {
                         // The fixture performs the same successful launch handoff,
                         // with no credentials or live employee state.
-                        if let workspace = fake.state.laaEmployeeChatPreview.workspace,
-                           let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil) {
-                            fake.state.laaEmployeeChatLaunchEnded(link, outcome: .handled)
+                        if let workspace = fake.state.laaEmployeeChatPreview.workspace {
+                            let reference = WidgetConversationReference(kind: .dashboard, scopeProfile: workspace.profile, botName: nil,
+                                                                        botLabel: nil, sessionID: fake.conversationID, isUnverified: false)
+                            if let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: reference) {
+                                fake.state.laaEmployeeChatLaunchEnded(link, outcome: .handled)
+                            }
                         }
                     } label: { Text(verbatim: "接続を復元") }.accessibilityIdentifier("fixture.preview.recover")
                 }
@@ -562,8 +569,8 @@ private final class LAAChatModelFixture {
             // Hermes' rows as the gateway names them (hq/logs/refuseless-route-20261126.md §1).
             providers = [
                 ProviderInfo(name: "claude-subscription-directsdk-experimental", models: ["claude-opus-5-5"].map(info)),
-                ProviderInfo(name: "openai-codex", models: ["gpt-6.2-sol"].map(info)),
-                ProviderInfo(name: "laa-dsh", models: ["deepseek-v4.1-flash"].map(info)),
+                ProviderInfo(name: "laa-pi", models: ["gpt-6.2-sol"].map(info)),
+                ProviderInfo(name: "pi-fireworks", models: ["deepseek-v4.1-flash"].map(info)),
                 ProviderInfo(name: "laa-agy", models: ["gemini-4-neon"].map(info)),
             ]
             return
@@ -575,7 +582,7 @@ private final class LAAChatModelFixture {
         LAAChatModelOperations(
             options: { [self] _ in
                 var rows = providers
-                if variant == "astra", let astra = ProviderInfo(from: AnyCodable(jsonObject: ["slug": "openai-codex", "models": ["gpt-6.2-astra"], "capabilities": ["gpt-6.2-astra": ["reasoning": true]]])) { rows.append(astra) }
+                if variant == "astra", let astra = ProviderInfo(from: AnyCodable(jsonObject: ["slug": "laa-pi", "models": ["gpt-6.2-astra"], "capabilities": ["gpt-6.2-astra": ["reasoning": true]]])) { rows.append(astra) }
                 return (model, provider, rows)
             },
             setModel: { [self] _, model, provider, confirmed in
