@@ -427,7 +427,7 @@ final class LAAChatWorkingTests: XCTestCase {
     func testMetricsFollowTheControlContract() {
         #if !targetEnvironment(macCatalyst)
         XCTAssertEqual(LAAWorkingControlMetrics.pillHeight, 42)
-        XCTAssertEqual(LAAWorkingControlMetrics.jumpDiameter, 42)
+        XCTAssertEqual(LAAWorkingControlMetrics.jumpDiameter, LAAButtonMetrics.chromeIcon.visual)
         XCTAssertEqual(LAAWorkingControlMetrics.jumpIcon, 20)
         XCTAssertEqual(LAAWorkingControlMetrics.orb, 24)
         XCTAssertEqual(LAAWorkingControlMetrics.labelSize, 14)
