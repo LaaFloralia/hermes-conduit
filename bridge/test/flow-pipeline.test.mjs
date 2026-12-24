@@ -85,6 +85,7 @@ function harness(t, { config: over = {}, claudeMax, staff = null, reporterFails 
         const error = new Error(spec.code);
         error.message = spec.code;
         if (spec.retryAt) error.retryAt = spec.retryAt;
+        if (spec.details) error.details = spec.details;
         throw error;
       }
       const id = `ses_${createHash('sha256').update(input.requestId).digest('hex').slice(0, 16)}`;
@@ -440,6 +441,67 @@ test('an adviser that cannot take a session: the next enabled one is used; Neon 
   assert.deepEqual(alone.calls.start.map((call) => call.profile), ['mythos-high']);
 });
 
+
+test('an adviser blocked by quota moves to the next enabled adviser at once without failing the flow', async (t) => {
+  const h = harness(t, { claudeMax: true, config: { advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'neon-xhigh', enabled: false, reason: 'waiting for contract' }, { profile: 'opus-high', enabled: true }] } });
+  h.failStart.set('mythos-high', { code: 'quota_exhausted', details: { kind: 'usage_limit', reason: 'claude_exhausted' } });
+  const { flow } = await h.start({ size: 'M', dryStaff: true });
+  await h.settle(); await h.settle(); await h.settle();
+  const current = h.flows.get(flow.id);
+  assert.equal(current.state, 'advising');
+  assert.equal(current.failure, null);
+  assert.equal(current.retryAt, null);
+  assert.equal(current.advisor.profile, 'opus-high');
+  assert.equal(current.advisor.attempt, 1);
+  assert.deepEqual(h.calls.start.map((call) => [call.profile, call.requestId]), [['mythos-high', `${flow.id}:advise`], ['opus-high', `${flow.id}:advise:1`]]);
+  assert.equal(h.inbox.list({ kind: 'flow.step' }).length, 0);
+});
+
+test('a route_refused quota block also advances to the next enabled adviser', async (t) => {
+  const h = harness(t, { claudeMax: true, config: { advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'opus-high', enabled: true }] } });
+  h.failStart.set('mythos-high', { code: 'quota_exhausted', details: { kind: 'route_refused', reason: 'manual_only' } });
+  const { flow } = await h.start({ size: 'M', dryStaff: true });
+  await h.settle(); await h.settle(); await h.settle();
+  const current = h.flows.get(flow.id);
+  assert.equal(current.state, 'advising');
+  assert.equal(current.advisor.profile, 'opus-high');
+  assert.deepEqual(h.calls.start.map((call) => call.profile), ['mythos-high', 'opus-high']);
+});
+
+test('an unreadable quota meter retries the same adviser once, then falls back to the next enabled one', async (t) => {
+  const h = harness(t, { claudeMax: true, config: { advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'opus-high', enabled: true }] } });
+  h.failStart.set('mythos-high', { code: 'quota_exhausted', details: { kind: 'probe_unavailable', reason: 'meter_unreadable' } });
+  const { flow } = await h.start({ size: 'M', dryStaff: true });
+  await h.settle();
+  let current = h.flows.get(flow.id);
+  assert.equal(current.state, 'advising');
+  assert.equal(current.advisor.profile, 'mythos-high');
+  assert.deepEqual([current.failure?.step, current.failure?.code, current.failure?.count], ['advise', 'quota_exhausted', 1]);
+  assert.deepEqual(h.calls.start.map((call) => call.profile), ['mythos-high']);
+  // Second attempt: the same profile is tried once more, then the next enabled adviser takes over.
+  await h.settle();
+  current = h.flows.get(flow.id);
+  assert.equal(current.state, 'advising');
+  assert.equal(current.failure, null);
+  assert.equal(current.advisor.profile, 'opus-high');
+  assert.equal(current.advisor.attempt, 1);
+  assert.deepEqual(h.calls.start.map((call) => [call.profile, call.requestId]), [['mythos-high', `${flow.id}:advise`], ['mythos-high', `${flow.id}:advise`]]);
+  await h.settle();
+  assert.deepEqual(h.calls.start.map((call) => [call.profile, call.requestId]), [['mythos-high', `${flow.id}:advise`], ['mythos-high', `${flow.id}:advise`], ['opus-high', `${flow.id}:advise:1`]]);
+});
+
+test('when every advisor profile is quota-blocked the flow fails cleanly', async (t) => {
+  const h = harness(t, { claudeMax: true, config: { advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'opus-high', enabled: true }] } });
+  for (const profile of ['mythos-high', 'opus-high']) h.failStart.set(profile, { code: 'quota_exhausted', details: { kind: 'usage_limit', reason: 'exhausted' } });
+  const { flow } = await h.start({ size: 'M', dryStaff: true });
+  for (let i = 0; i < 8; i += 1) await h.settle();
+  const current = h.flows.get(flow.id);
+  assert.equal(current.state, 'failed');
+  assert.deepEqual([current.failure.step, current.failure.code, current.failure.count], ['advise', 'quota_exhausted', 2]);
+  assert.deepEqual(h.calls.start.map((call) => call.profile), ['mythos-high', 'opus-high', 'opus-high']);
+  const notices = h.inbox.list({ kind: 'flow.step' });
+  assert.deepEqual(notices.map((event) => [event.key, event.handler, event.packet.state]), [[`${flow.id}:failed`, 'monet', 'failed']]);
+});
 
 test('a quota-blocked package defers until the gate retryAt instead of the generic retry clock', async (t) => {
   const h = harness(t);

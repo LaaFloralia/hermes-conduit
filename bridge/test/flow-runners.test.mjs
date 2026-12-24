@@ -152,10 +152,20 @@ test('the staff one-shot runs hermes with the profile and the prompt, bounds the
   const run = (code, extra = {}) => runHermesOneshot({ bin: process.execPath, profile: 'laa-cto', prompt: 'P', timeoutMs: 5000,
     spawnImpl: (bin, args, options) => { seen.push(args); return spawnNode(bin, script(code), options); }, ...extra });
   const seen = [];
+  const envs = [];
+  const runWithEnv = (code, extra = {}) => runHermesOneshot({ bin: process.execPath, profile: 'laa-cto', prompt: 'P', timeoutMs: 5000,
+    spawnImpl: (bin, args, options) => { seen.push(args); envs.push(options.env); return spawnNode(bin, script(code), options); }, ...extra });
   const { spawn: spawnNode } = await import('node:child_process');
   const ok = await run('process.stdout.write("POSITION: ok")');
   assert.deepEqual([ok.state, ok.text], ['done', 'POSITION: ok']);
   assert.deepEqual(seen[0], ['-p', 'laa-cto', '-z', 'P']);
+  // Under launchd the staff one-shot still needs the user-level tool directories on PATH.
+  const okEnv = await runWithEnv('process.stdout.write("POSITION: ok")', { env: { HOME: '/tmp', PATH: '/usr/bin:/bin' } });
+  assert.equal(okEnv.state, 'done');
+  assert.deepEqual(envs.at(-1).PATH.split(':'), ['/Users/laa/.local/bin', '/opt/homebrew/bin', '/usr/bin', '/bin']);
+  const keptEnv = await runWithEnv('process.stdout.write("POSITION: ok")', { env: { HOME: '/tmp', PATH: '/opt/homebrew/bin:/custom/bin' } });
+  assert.equal(keptEnv.state, 'done');
+  assert.deepEqual(envs.at(-1).PATH.split(':'), ['/Users/laa/.local/bin', '/opt/homebrew/bin', '/custom/bin']);
   assert.deepEqual((await run('process.exit(3)')).state, 'absent');
   assert.deepEqual((await run('')).reason, 'empty_reply');
   const slow = await run('setTimeout(() => {}, 60000)', { timeoutMs: 200 });
