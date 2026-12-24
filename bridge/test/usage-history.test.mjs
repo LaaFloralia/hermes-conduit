@@ -30,7 +30,7 @@ test('history requires usage:read, keeps the live feed separate and projects onl
   assert.equal(res.headers.get('cache-control'), 'no-store');
   assert.equal(res.body.data.providers[1].usage.total, 100);
   assert.equal(res.body.data.providers[0].usage, null);
-  assert.equal(res.body.data.providers.length, 9);
+  assert.equal(res.body.data.providers.length, 10);
   assert.ok(res.body.data.providers.some(p => p.id === 'googleOther' && p.usage === null));
   assert.ok(!JSON.stringify(res.body).includes('private'));
   assert.equal(reads, 1);

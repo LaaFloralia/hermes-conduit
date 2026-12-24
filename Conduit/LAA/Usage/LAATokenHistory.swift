@@ -49,6 +49,7 @@ struct LAATokenHistory: Decodable {
             case "googleUltra": "Google AI Ultra"
             case "googleOther": "Antigravity（未分類）"
             case "geminiApi": "Gemini API"
+            case "opengateway": "OpenGateway"
             case "deepinfra": "DeepInfra"
             case "opencode": "OpenCode"
             case "refuseless": "Refuseless"

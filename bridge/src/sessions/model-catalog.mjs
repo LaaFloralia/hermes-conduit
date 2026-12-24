@@ -43,6 +43,7 @@ const METERED_PROVIDERS = new Set([
   'hermes-openai-api',
   'pi-refuseless',
   'pi-openrouter',
+  'pi-opengateway',
   'pi-deepinfra',
   'pi-fireworks',
   'devin-cloud',
@@ -226,13 +227,15 @@ function collectWorkerOnlyEntries(table, seenIds, disabledHarnesses, now) {
           staffVoice: 'forbidden',
           ownerOnly: false,
           requiresOfficialClient: provider === 'opencode-free',
-          requiresPrepaidBalance: provider === 'pi-openrouter' || provider === 'pi-deepinfra',
+          requiresPrepaidBalance: provider === 'pi-openrouter' || provider === 'pi-deepinfra' || provider === 'pi-opengateway',
           separateFromGo: provider === 'opencode-free',
           reason: provider === 'opencode-free'
             ? '公式OpenCode CLIの非機密worker専用です（Work親Session禁止・Go枠非消費）'
-            : provider === 'pi-deepinfra'
-              ? '前払いDeepInfra直結クレジット（ZDR）の非機密worker専用です（Work親Session禁止）'
-              : '前払いOpenRouterクレジット（DeepInfra FP8 ZDR）の非機密worker専用です（Work親Session禁止）',
+            : provider === 'pi-opengateway'
+              ? '前払いOpenGatewayクレジット（sionic-ai韓国ZDR固定・PRC deepseek不可・Santa 12/27 23:45 JST自動遮断→Eco）'
+              : provider === 'pi-deepinfra'
+                ? '前払いDeepInfra直結クレジット（ZDR）の非機密worker専用です（Work親Session禁止）'
+                : '前払いOpenRouterクレジット（DeepInfra FP8 ZDR）の非機密worker専用です（Work親Session禁止）',
         },
       };
       grouped.set(id, bucket);
@@ -281,6 +284,10 @@ function restrictionSummaryForPickerRow(row, { chatProvider, supersededBy, isOrc
     workParent = 'design_review_adviser_only';
     workChild = 'design_review_adviser_only';
     reason = 'デザイン・レビュー（Veritas 3段階）・Adviser専用です（サブ実装ワーカー禁止）';
+  } else if (provider === 'pi-opengateway') {
+    workParent = 'manual';
+    workChild = 'allowed';
+    reason = 'OpenGateway DS1214（sionic-ai韓国ZDR固定・PRC deepseekフォールバック禁止・前払$10・自動チャージOFF）。Santa（99%オフ）は2026-12-27 23:45 JSTで自動遮断しEco（常時90%オフ・256K入力ガード）へ切替';
   } else if (provider === 'pi-deepinfra') {
     workParent = 'manual';
     workChild = 'allowed';

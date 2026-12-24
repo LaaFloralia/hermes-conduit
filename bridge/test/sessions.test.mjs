@@ -1250,9 +1250,14 @@ test('New Session keeps DS1214 as an explicit owner pick only; automatic parents
   const autoProfile = ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile;
   assert.doesNotMatch(autoProfile, /deepseek|deepinfra|ember/i);
   assert.equal(grants.at(-1).role, 'parent');
-  // req_5699478d3e9c / 2026-12-24: the owner's manual New Session picks of Workspace DS1214 work at Medium & High
-  // (Effort: Max is strictly forbidden), in confidential and non-confidential Sessions.
-  for (const [i, profile] of ['pi-deepinfra-deepseek-flash-medium', 'pi-deepinfra-deepseek-flash-high'].entries()) {
+  // 2026-12-24 (fup_92fc50424811): the owner's manual New Session picks of OpenGateway sionic-ai ZDR DS1214 (Santa/Eco)
+  // work at Medium & High (Effort: Max is strictly forbidden), while retired DeepInfra/Fireworks DS1214 are rejected.
+  for (const [i, profile] of [
+    'pi-opengateway-deepseek-flash-santa-medium',
+    'pi-opengateway-deepseek-flash-santa-high',
+    'pi-opengateway-deepseek-flash-eco-medium',
+    'pi-opengateway-deepseek-flash-eco-high',
+  ].entries()) {
     for (const confidential of [false, true]) {
       const key = `ds-${i}-${confidential}`;
       const result = await createSession(ctx, { profile, requestId: key, confidential }, key);
@@ -1260,7 +1265,11 @@ test('New Session keeps DS1214 as an explicit owner pick only; automatic parents
       assert.equal(ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile, profile);
     }
   }
-  const dsMaxBlocked = await createSession(ctx, { profile: 'pi-deepinfra-deepseek-flash-max', requestId: 'ds-max-ban' }, 'ds-max-ban');
+  for (const retiredDs of ['pi-deepinfra-deepseek-flash-high', 'pi-fireworks-deepseek-flash-high', 'pi-fireworks-deepseek-flash-ultrafast-high']) {
+    const retiredRes = await createSession(ctx, { profile: retiredDs, requestId: `ret-${retiredDs}` }, `ret-${retiredDs}`);
+    assert.equal(retiredRes.status, 400);
+  }
+  const dsMaxBlocked = await createSession(ctx, { profile: 'pi-opengateway-deepseek-flash-santa-max', requestId: 'ds-max-ban' }, 'ds-max-ban');
   assert.equal(dsMaxBlocked.status, 400);
   // On Hold OpenCode Go Ember 1.1 is removed from Model Selection (owner 2026-12-20);
   // non-confidential Refuseless DS1214 stays an explicit owner pick blocked on confidential Sessions.
@@ -1271,7 +1280,7 @@ test('New Session keeps DS1214 as an explicit owner pick only; automatic parents
   const refConfidential = await createSession(ctx, { profile: 'pi-deepseek-1214-abliterated-high', requestId: 'ref-conf', confidential: true }, 'ref-conf');
   assert.equal(refConfidential.status, 400);
   assert.match(refConfidential.body.error.message, /confidential/);
-  // Non-owner automated parent calls must not explicitly select DeepInfra DS1214 (req_521cef655654);
+  // Non-owner automated parent calls must not explicitly select OpenGateway DS1214;
   // read-only High advisors remain allowed.
   const { createSessionService } = await import('../src/sessions/service.mjs');
   const { createSessionStore } = await import('../src/sessions/store.mjs');
@@ -1286,7 +1295,7 @@ test('New Session keeps DS1214 as an explicit owner pick only; automatic parents
     () => svc.createSession({
       deviceId: 'agent-dispatch',
       owner: false,
-      body: createBody(ctx, { profile: 'pi-deepinfra-deepseek-flash-high', requestId: 'ds-non-owner-parent' }),
+      body: createBody(ctx, { profile: 'pi-opengateway-deepseek-flash-santa-high', requestId: 'ds-non-owner-parent' }),
     }),
     (err) => err?.code === 'model_choice_invalid' && /owner manual pick/.test(err.message),
   );
@@ -1295,7 +1304,7 @@ test('New Session keeps DS1214 as an explicit owner pick only; automatic parents
     owner: false,
     flow: true,
     launchRole: 'advisor',
-    body: createBody(ctx, { profile: 'pi-deepinfra-deepseek-flash-high', requestId: 'ds-advisor-high' }),
+    body: createBody(ctx, { profile: 'pi-opengateway-deepseek-flash-eco-high', requestId: 'ds-advisor-high' }),
   });
-  assert.equal(advisorRes.session.profile, 'pi-deepinfra-deepseek-flash-high');
+  assert.equal(advisorRes.session.profile, 'pi-opengateway-deepseek-flash-eco-high');
 });

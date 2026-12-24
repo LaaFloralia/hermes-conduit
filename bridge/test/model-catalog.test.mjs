@@ -50,16 +50,16 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(rec.valid, true);
   assert.equal(rec.sessionNewEqualsSwitch, true);
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
-  // Owner 2026-12-24: +2 Claude API (Opus 5.6 / Sonnet 5.6, $100 cap) & +1 Devin Cloud ($200 cap, Session-only)
+  // Owner 2026-12-24: +2 Claude API, +1 Devin Cloud, OpenGateway Santa/Eco replaces DeepInfra + 2 Fireworks (-1 net)
   const presetCount = table.orchestratorPresets.length;
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 20 + presetCount);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 20 + presetCount);
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 19 + presetCount);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 19 + presetCount);
   assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => id.includes(':preset:')).length, presetCount);
-  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 20);
-  assert.equal(rec.entrances.chatRegular.eligibleCount, 15);
+  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 19);
+  assert.equal(rec.entrances.chatRegular.eligibleCount, 14);
   assert.equal(rec.entrances.chatUncensored.eligibleCount, 3);
-  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 15);
-  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 15);
+  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 14);
+  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 14);
   for (const entrance of ['chatRegular', 'chatUncensored', 'staffBulkChat', 'staffBulkVoice']) {
     assert.ok(!rec.entrances[entrance].eligibleIds.some((id) => /opencode-go/i.test(id)), `${entrance} must not offer On Hold`);
   }
@@ -117,31 +117,28 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(ref.chatProvider, 'laa-monet-uncensored');
   assert.equal(ref.restrictions.workParent, 'manual_owner_nonconfidential');
 
-  // DeepInfra direct ZDR DS1214 (req_4b588f9a4183) is active manual/metered/non-confidential on Session + laa-pi Chat.
-  const deepinfra = opts.catalog.entries.find((e) => e.id === 'pi-deepinfra:deepseek-ai/DeepSeek-V4.1-Flash-1214');
-  assert.ok(deepinfra);
-  assert.equal(deepinfra.metered, true);
-  assert.equal(deepinfra.manual, true);
-  assert.equal(Boolean(deepinfra.nonConfidential), false);
-  assert.equal(deepinfra.onHold, false);
-  assert.equal(deepinfra.chatProvider, 'laa-pi');
-  assert.ok(rec.entrances.sessionNew.eligibleIds.includes(deepinfra.id));
-  assert.ok(rec.entrances.chatRegular.eligibleIds.includes(deepinfra.id));
-  assert.ok(rec.entrances.sessionConfidential.eligibleIds.includes(deepinfra.id));
-
-  // Fireworks Nexus ZDR DS1214 UltraFast & Standard (2026-12-20 free week primary) are active manual/metered on Session + laa-pi Chat.
-  for (const fwId of [
+  // OpenGateway sionic-ai ZDR DS1214 Santa & Eco (2026-12-24 fup_92fc50424811) replace retired DeepInfra & Fireworks DS1214.
+  for (const ogId of [
+    'pi-opengateway:deepseek/deepseek-v4.1-flash-santa',
+    'pi-opengateway:deepseek/deepseek-v4.1-flash-eco',
+  ]) {
+    const og = opts.catalog.entries.find((e) => e.id === ogId);
+    assert.ok(og, ogId);
+    assert.equal(og.metered, true);
+    assert.equal(og.manual, true);
+    assert.equal(Boolean(og.nonConfidential), false);
+    assert.equal(og.onHold, false);
+    assert.equal(og.chatProvider, 'laa-pi');
+    assert.ok(rec.entrances.sessionNew.eligibleIds.includes(og.id));
+    assert.ok(rec.entrances.chatRegular.eligibleIds.includes(og.id));
+    assert.ok(rec.entrances.sessionConfidential.eligibleIds.includes(og.id));
+  }
+  for (const retiredId of [
+    'pi-deepinfra:deepseek-ai/DeepSeek-V4.1-Flash-1214',
     'pi-fireworks:accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast',
     'pi-fireworks:accounts/fireworks/models/deepseek-v4p1-flash-1214',
   ]) {
-    const fw = opts.catalog.entries.find((e) => e.id === fwId);
-    assert.ok(fw, fwId);
-    assert.equal(fw.metered, true);
-    assert.equal(fw.manual, true);
-    assert.equal(fw.onHold, false);
-    assert.equal(fw.chatProvider, 'laa-pi');
-    assert.ok(rec.entrances.sessionNew.eligibleIds.includes(fw.id));
-    assert.ok(rec.entrances.chatRegular.eligibleIds.includes(fw.id));
+    assert.equal(opts.catalog.entries.find((e) => e.id === retiredId), undefined, `${retiredId} must be retired`);
   }
 
   // DS1214 Free and OpenRouter standby are worker-only (separate from Go, never in Session/Chat eligible lists).

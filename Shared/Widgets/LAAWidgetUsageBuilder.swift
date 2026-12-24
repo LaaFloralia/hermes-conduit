@@ -46,8 +46,10 @@ enum LAAWidgetUsageBuilder {
         Slot(provider: benefitsGroup, name: aiUltraOthersName, reading: .benefits, showsInWidget: false),
         // Unified Muse entry (owner, 2026-12-07): single consolidated weekly Free allowance card.
         Slot(provider: "muse", name: "Muse", reading: .weeklyQuota, showsInWidget: false),
-        // DeepInfra prepaid credit balance (owner, 2026-12-18): active Usage card with periodic
-        // /payment/checklist balance refresh ($20 prepaid, Auto Top-Up OFF).
+        // OpenGateway prepaid credit balance (owner, 2026-12-24): active Usage card with periodic
+        // /v1/credits balance refresh ($10 prepaid, Auto Top-Up OFF, sionic-ai ZDR).
+        Slot(provider: "opengateway", name: "OpenGateway", reading: .balance, showsInWidget: false, isOnHold: false),
+        // DeepInfra prepaid credit balance (retired from active model picker 2026-12-24).
         Slot(provider: "deepinfra", name: "DeepInfra", reading: .balance, showsInWidget: false, isOnHold: false),
         // Refuseless /v1/credits balance (owner, 2026-12-14): restored to active Usage;
         // renders an honest unconfigured state when no API key is configured.

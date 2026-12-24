@@ -25,7 +25,7 @@ export function modelFamily(profile) {
   if (/^(?:agy-)?(?:opus|sonnet|mythos|haiku|claude)(?:[-_.]|$)|^pi-claude(?:[-_.]|$)/.test(p)) return 'anthropic';
   if (/^(?:agy-)?(?:neon|helium|hydrogen|gemini)(?:[-_.]|$)|^pi-(?:api-)?(?:neon|helium|hydrogen|gemini)(?:[-_.]|$)/.test(p)) return 'google';
   if (/^(?:pi-)?(?:gpt|codex|astra|sol|luna|terra|openai)(?:[-_.]|$)/.test(p)) return 'openai';
-  if (/^(?:deepseek|dsh)(?:[-_.]|$)|^pi-(?:opencode-go|deepinfra|fireworks)(?:[-_.]|$)/.test(p)) return 'deepseek';
+  if (/^(?:deepseek|dsh)(?:[-_.]|$)|^pi-(?:opencode-go|opengateway|deepinfra|fireworks)(?:[-_.]|$)/.test(p)) return 'deepseek';
   if (/^(?:swe|devin)(?:[-_.]|$)/.test(p)) return 'devin';
   if (/^lab(?:[-_.]|$)/.test(p)) return 'lab';
   return null;

@@ -246,20 +246,25 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     'pi-muse-ember-1.1-go-high',
     'pi-muse-ember-1.1-go-xhigh',
   ]);
-  const allowedManualDeepInfraSession = new Set([
+  const retiredDeepInfraSession = new Set([
     'pi-deepinfra-deepseek-flash-medium',
     'pi-deepinfra-deepseek-flash-high',
   ]);
-  const allowedManualFireworksSession = new Set([
+  const retiredFireworksSession = new Set([
     'pi-fireworks-deepseek-flash-ultrafast-medium',
     'pi-fireworks-deepseek-flash-ultrafast-high',
     'pi-fireworks-deepseek-flash-medium',
     'pi-fireworks-deepseek-flash-high',
   ]);
+  const allowedManualOpenGatewaySession = new Set([
+    'pi-opengateway-deepseek-flash-santa-medium',
+    'pi-opengateway-deepseek-flash-santa-high',
+    'pi-opengateway-deepseek-flash-eco-medium',
+    'pi-opengateway-deepseek-flash-eco-high',
+  ]);
   const allowedManualSessionDeepSeekEmber = new Set([
     ...allowedManualGoSession,
-    ...allowedManualDeepInfraSession,
-    ...allowedManualFireworksSession,
+    ...allowedManualOpenGatewaySession,
     'pi-deepseek-1214-abliterated-high',
     'pi-deepseek-1214-abliterated-fast-high',
   ]);
@@ -267,25 +272,17 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     for (const pid of allowedManualGoSession) {
       assert.equal(profiles.find((p) => p.id === pid), undefined, `On Hold Session profile ${pid} must be excluded (2026-12-20)`);
     }
-    for (const pid of allowedManualDeepInfraSession) {
-      const hit = profiles.find((p) => p.id === pid);
-      assert.ok(hit, `expected owner-manual DeepInfra Session profile ${pid}`);
-      assert.equal(hit.provider, 'pi-deepinfra');
-      assert.equal(hit.manual, true);
-      assert.equal(Boolean(hit.nonConfidential), false);
-      assert.equal(Boolean(hit.onHold), false);
-      assert.ok(!/DeepInfra/.test(hit.label), 'Session picker model label must not expose DeepInfra');
-      assert.ok(!/DeepInfra/.test(hit.billing ?? ''), 'Session picker billing label must not expose DeepInfra');
-      assert.notEqual(hit.id, opts.defaultProfile, 'DS1214 is an owner pick, never the default parent (req_521cef655654)');
+    for (const pid of [...retiredDeepInfraSession, ...retiredFireworksSession]) {
+      assert.equal(profiles.find((p) => p.id === pid), undefined, `Retired DeepInfra/Fireworks DS1214 profile ${pid} must be excluded (2026-12-24)`);
     }
-    for (const pid of allowedManualFireworksSession) {
+    for (const pid of allowedManualOpenGatewaySession) {
       const hit = profiles.find((p) => p.id === pid);
-      assert.ok(hit, `expected owner-manual Fireworks Session profile ${pid}`);
-      assert.equal(hit.provider, 'pi-fireworks');
+      assert.ok(hit, `expected owner-manual OpenGateway Session profile ${pid}`);
+      assert.equal(hit.provider, 'pi-opengateway');
       assert.equal(hit.manual, true);
       assert.equal(Boolean(hit.nonConfidential), false);
       assert.equal(Boolean(hit.onHold), false);
-      assert.notEqual(hit.id, opts.defaultProfile, 'Fireworks DS1214 is an owner pick, never the default parent');
+      assert.notEqual(hit.id, opts.defaultProfile, 'OpenGateway DS1214 is an owner pick, never the default parent');
     }
     const refHit = profiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');
     assert.ok(refHit, 'expected sole uncensored Refuseless Session profile');
@@ -326,7 +323,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   for (const [domain, tier, profile] of [['architecture','S','opus-medium'],['implementation','M','opus-medium'],['security','Hard','opus-high'],['design','L','opus-high'],['trading','L','opus-xhigh']]) {
     const result = planRoute({ domain, tier }, { registry: liveTable });
     assert.equal(result.profile, profile);
-    assert.equal(result.worker, 'pi-fireworks-deepseek-flash-' + (profile === 'opus-medium' ? 'medium' : 'high'));
+    assert.equal(result.worker, 'pi-opengateway-deepseek-flash-santa-' + (profile === 'opus-medium' ? 'medium' : 'high'));
     assert.equal(result.fallback, null);
     assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude' }).profile, domain === 'design' ? profile : result.worker);
   }
@@ -342,7 +339,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   const small = planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable});
   assert.equal(small.profile, 'opus-medium');
   assert.equal(small.preset, 'preset-opus-ds1214');
-  assert.equal(small.worker, 'pi-fireworks-deepseek-flash-medium');
+  assert.equal(small.worker, 'pi-opengateway-deepseek-flash-santa-medium');
   assert.equal(planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable, isChild: true, parentProvider: 'claude'}).profile, small.worker);
   const normal = structuredClone(liveTable);
   normal.dispatch.claudeWork.surge = false;
@@ -352,9 +349,9 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     assert.ok(pair.worker.endsWith('-' + effort));
   }
   for (const [domain, tier, expectedChild] of [
-    ['architecture', 'S', 'pi-fireworks-deepseek-flash-high'],
-    ['security', 'S', 'pi-fireworks-deepseek-flash-high'],
-    ['implementation', 'Hard', 'pi-fireworks-deepseek-flash-high'],
+    ['architecture', 'S', 'pi-opengateway-deepseek-flash-santa-high'],
+    ['security', 'S', 'pi-opengateway-deepseek-flash-santa-high'],
+    ['implementation', 'Hard', 'pi-opengateway-deepseek-flash-santa-high'],
     ['design', 'M', 'opus-medium'],
     ['review', 'Hard', 'pi-gpt-6.3-astra-high'],
   ]) {

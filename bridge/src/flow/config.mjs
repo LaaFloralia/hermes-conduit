@@ -99,7 +99,7 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
   if (Object.keys(impl).some((key) => !['allowedProfiles', 'defaultProfile', 'comment'].includes(key))) throw new Error('unknown_implementation_key');
   const rawAllowed = Array.isArray(impl.allowedProfiles) ? impl.allowedProfiles : [];
   // Implementation packages create Work parents, not attached text workers.
-  if (!rawAllowed.length || !rawAllowed.every(p => usable(p) && !/deepinfra|deepseek|ember/i.test(p))) {
+  if (!rawAllowed.length || !rawAllowed.every(p => usable(p) && !/opengateway|deepinfra|fireworks|deepseek|ember/i.test(p))) {
     throw new Error('implementation_allowedProfiles_invalid');
   }
   if (!rawAllowed.includes(impl.defaultProfile)) throw new Error('implementation_defaultProfile_invalid');

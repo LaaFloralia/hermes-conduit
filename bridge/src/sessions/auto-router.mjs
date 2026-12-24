@@ -157,11 +157,23 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
   const advising = role === 'advisor' || role === 'adviser';
   const astraActive = hasAstra(resolved.registry, ASTRA) || hasAstra(resolved.registry, ASTRA_XHIGH);
   const dsRoute = resolved.registry?.dispatch?.deepseekRoute ?? {};
-  const dsPrimary = dsRoute.primary === 'pi-fireworks' ? 'pi-fireworks' : 'pi-deepinfra';
+  const dsPrimary = dsRoute.primary === 'pi-opengateway'
+    ? 'pi-opengateway'
+    : dsRoute.primary === 'pi-fireworks' ? 'pi-fireworks' : 'pi-deepinfra';
   const dsPrimaryProfiles = dsRoute.profiles?.[dsPrimary] ?? {};
+  const santaCutoffMs = Date.parse(dsRoute.santaHardCutoffUtc ?? '2026-12-27T14:45:00Z');
+  const santaOpen = !Number.isFinite(santaCutoffMs) || Date.now() < santaCutoffMs;
   const pickDs = (effort) => {
     const maxForbidden = resolved.registry?.dispatch?.effortRules?.maxForbidden === true;
     const nativeEffort = (!maxForbidden && effort === 'max') ? 'max' : effort === 'medium' ? 'medium' : 'high';
+    if (dsPrimary === 'pi-opengateway') {
+      const ogPref = santaOpen
+        ? (dsPrimaryProfiles?.[nativeEffort] ?? `pi-opengateway-deepseek-flash-santa-${nativeEffort}`)
+        : (dsPrimaryProfiles?.[nativeEffort === 'medium' ? 'ecoMedium' : 'ecoHigh'] ?? `pi-opengateway-deepseek-flash-eco-${nativeEffort}`);
+      if (ogPref && resolved.registry?.profiles?.[ogPref]) return ogPref;
+      const ecoFallback = `pi-opengateway-deepseek-flash-eco-${nativeEffort}`;
+      if (resolved.registry?.profiles?.[ecoFallback]) return ecoFallback;
+    }
     const preferred = dsPrimaryProfiles?.[nativeEffort];
     if (preferred && resolved.registry?.profiles?.[preferred]) return preferred;
     const fw = `pi-fireworks-deepseek-flash-${nativeEffort}`;

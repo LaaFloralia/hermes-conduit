@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 
 const ENGINE_RELOAD_WAIT_SHORT = 'エンジン反映待ち';
 const ENGINE_RELOAD_WAIT_REASON = '稼働中のWorkエンジンに未反映のため、エンジン再起動後に利用できます';
-const WORK_DYNAMIC_PROVIDERS = new Set(['pi-colab-llm', 'pi-deepinfra', 'pi-fireworks', 'pi-opencode-go', 'pi-refuseless', 'pi-claude-api', 'pi-gemini-api', 'pi-google', 'devin-cloud']);
+const WORK_DYNAMIC_PROVIDERS = new Set(['pi-colab-llm', 'pi-opengateway', 'pi-deepinfra', 'pi-fireworks', 'pi-opencode-go', 'pi-refuseless', 'pi-claude-api', 'pi-gemini-api', 'pi-google', 'devin-cloud']);
 
 export function providerAvailability({ bin, ttlMs = 30_000, timeoutMs = 10_000, run = execFile, now = Date.now } = {}) {
   let byId = new Map();

@@ -249,7 +249,8 @@ test('new sessions forward explicit owner-manual Refuseless, DeepInfra DS1214, M
   const calls = [];
   const requested = {
     'pi-deepseek-1214-abliterated-high': { provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated', effort: 'high' },
-    'pi-deepinfra-deepseek-flash-high': { provider: 'pi-deepinfra', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', effort: 'high' },
+    'pi-opengateway-deepseek-flash-santa-high': { provider: 'pi-opengateway', model: 'deepseek/deepseek-v4.1-flash-santa', effort: 'high' },
+    'pi-opengateway-deepseek-flash-eco-high': { provider: 'pi-opengateway', model: 'deepseek/deepseek-v4.1-flash-eco', effort: 'high' },
     'pi-colab-muse-glimmer-std-medium': { provider: 'pi-colab-llm', model: 'laa-colab-open-llm-muse-glimmer-std', effort: 'medium' },
     'pi-colab-muse-glimmer-chips-medium': { provider: 'pi-colab-llm', model: 'laa-colab-open-llm-muse-glimmer-chips', effort: 'medium' },
     'pi-neon-high': { provider: 'pi-google', model: 'gemini-4-neon', effort: 'high' },
@@ -966,8 +967,8 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(ultraOpus.manual, true);
   assert.equal(Boolean(ultraOpus.metered), false);
   assert.match(ultraOpus.label, /Google AI Ultra/);
-  assert.equal(data.models.length, 21 + orchestratorPresets.length);
-  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 21);
+  assert.equal(data.models.length, 20 + orchestratorPresets.length);
+  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 20);
   const presetModels = data.models.filter((m) => String(m.model).startsWith('preset:'));
   assert.deepEqual(presetModels.map(m => m.model).sort(), orchestratorPresets.map(p => p.id.replace(/^preset-/, 'preset:')).sort());
   assert.equal(new Set(presetModels.map((m) => m.label)).size, presetModels.length, 'all preset labels must be unique');
@@ -980,7 +981,7 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
       `preset label must not match legacy displayModel rewrite prefixes: ${label}`,
     );
   }
-  assert.equal(data.chat.models.length, 18);
+  assert.equal(data.chat.models.length, 17);
   assert.equal(data.chat.models.some((m) => m.chatModel === 'gemini-pro-orchestrator-neon'), false);
   assert.equal(data.models.some((m) => m.provider === 'pi-openai-api'), false, 'paid OpenAI API must be absent');
   const claudeApiRows = data.models.filter((m) => m.provider === 'pi-claude-api');
