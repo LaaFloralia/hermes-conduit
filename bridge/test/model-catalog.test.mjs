@@ -50,16 +50,26 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(rec.valid, true);
   assert.equal(rec.sessionNewEqualsSwitch, true);
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
-  // Owner 2026-12-24: +2 Claude API, +1 Devin Cloud, OpenGateway Santa/Eco replaces DeepInfra + 2 Fireworks (-1 net)
+  // Owner 2026-12-24: OpenGateway Santa/Eco replaces DeepInfra + 2 Fireworks (-1),
+  // Antigravity Ultra reverted to Opus 5.5, Pi Sonnet 5.6 (sub + API) removed (-2).
   const presetCount = table.orchestratorPresets.length;
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 19 + presetCount);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 19 + presetCount);
+  const nonPresetSession = rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:'));
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 17 + presetCount);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 17 + presetCount);
   assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => id.includes(':preset:')).length, presetCount);
-  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 19);
-  assert.equal(rec.entrances.chatRegular.eligibleCount, 14);
+  assert.equal(nonPresetSession.length, 17);
+  assert.ok(nonPresetSession.includes('antigravity:claude-opus-5-5'));
+  assert.ok(!nonPresetSession.includes('antigravity:claude-opus-5-6'));
+  assert.ok(!nonPresetSession.includes('claude:claude-sonnet-5-6'));
+  assert.ok(!nonPresetSession.includes('pi-claude-api:claude-sonnet-5-6'));
+  assert.ok(nonPresetSession.includes('pi-opengateway:deepseek/deepseek-v4.1-flash-santa'));
+  assert.ok(nonPresetSession.includes('pi-opengateway:deepseek/deepseek-v4.1-flash-eco'));
+  assert.equal(rec.entrances.chatRegular.eligibleCount, 12);
   assert.equal(rec.entrances.chatUncensored.eligibleCount, 3);
-  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 14);
-  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 14);
+  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 12);
+  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 12);
+  assert.ok(!rec.entrances.chatRegular.eligibleIds.includes('claude:claude-sonnet-5-6'));
+  assert.ok(!rec.entrances.chatRegular.eligibleIds.includes('pi-claude-api:claude-sonnet-5-6'));
   for (const entrance of ['chatRegular', 'chatUncensored', 'staffBulkChat', 'staffBulkVoice']) {
     assert.ok(!rec.entrances[entrance].eligibleIds.some((id) => /opencode-go/i.test(id)), `${entrance} must not offer On Hold`);
   }
@@ -94,9 +104,11 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.ok(glimmerStd && glimmerStd.uncensored === false && glimmerStd.chatProvider === 'laa-pi');
   const claudeApiOpus = opts.catalog.entries.find((e) => e.id === 'pi-claude-api:claude-opus-5-6');
   const claudeApiSonnet = opts.catalog.entries.find((e) => e.id === 'pi-claude-api:claude-sonnet-5-6');
+  const claudeSubSonnet = opts.catalog.entries.find((e) => e.id === 'claude:claude-sonnet-5-6');
   const devinCloud = opts.catalog.entries.find((e) => e.id === 'devin-cloud:devin-cloud');
   assert.ok(claudeApiOpus && claudeApiOpus.label.endsWith(' (API)') && claudeApiOpus.manual === true && claudeApiOpus.metered === true);
-  assert.ok(claudeApiSonnet && claudeApiSonnet.label.endsWith(' (API)') && claudeApiSonnet.manual === true && claudeApiSonnet.metered === true);
+  assert.equal(claudeApiSonnet, undefined, 'Pi Sonnet 5.6 API removed');
+  assert.equal(claudeSubSonnet, undefined, 'Pi Sonnet 5.6 subscription removed');
   assert.ok(devinCloud && devinCloud.label.endsWith('(Devin)') && devinCloud.manual === true && devinCloud.metered === true);
   assert.equal(devinCloud.restrictions.workParent, 'manual_owner_nonconfidential');
   assert.equal(devinCloud.restrictions.workChild, 'forbidden');

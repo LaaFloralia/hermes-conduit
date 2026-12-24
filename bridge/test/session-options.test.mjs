@@ -961,17 +961,27 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(data.models.every((m) => m.billing === undefined), true, 'Session models carry no billing subtitle');
   assert.equal(data.chat.models.every((m) => m.billing === undefined), true, 'Chat models carry no billing subtitle');
   const { orchestratorPresets } = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
-  const ultraOpus = data.models.find(m => m.provider === 'antigravity' && m.model === 'claude-opus-5-6');
+  const ultraOpus = data.models.find(m => m.provider === 'antigravity' && m.model === 'claude-opus-5-5');
+  assert.ok(ultraOpus, 'Antigravity Google AI Ultra Opus 5.5 must be present');
   assert.deepEqual(ultraOpus.efforts, ['medium', 'high']);
   assert.equal(ultraOpus.defaultEffort, 'medium');
   assert.equal(ultraOpus.manual, true);
   assert.equal(Boolean(ultraOpus.metered), false);
   assert.match(ultraOpus.label, /Google AI Ultra/);
-  assert.equal(data.models.length, 20 + orchestratorPresets.length);
-  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 20);
+  assert.equal(data.models.length, 18 + orchestratorPresets.length);
+  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 18);
+  assert.equal(data.models.some(m => m.provider === 'antigravity' && m.model === 'claude-opus-5-6'), false, 'Antigravity Opus 5.6 reverted to 5.5 while unavailable');
+  assert.equal(data.models.some(m => m.model === 'claude-sonnet-5-6'), false, 'Pi Sonnet 5.6 (sub and API) removed');
+  assert.equal(data.chat.models.some(m => m.model === 'claude-sonnet-5-6' || m.chatModel === 'claude-sonnet-5-6'), false, 'Pi Sonnet 5.6 removed from chat');
+  for (const m of data.models.filter(m => m.provider === 'antigravity')) {
+    assert.equal(String(m.label).includes('通常枠'), false, `Antigravity label must not append （通常枠）: ${m.label}`);
+  }
   const presetModels = data.models.filter((m) => String(m.model).startsWith('preset:'));
   assert.deepEqual(presetModels.map(m => m.model).sort(), orchestratorPresets.map(p => p.id.replace(/^preset-/, 'preset:')).sort());
   assert.equal(new Set(presetModels.map((m) => m.label)).size, presetModels.length, 'all preset labels must be unique');
+  assert.equal(presetModels.find(m => m.presetId === 'preset-opus-ds1214')?.label, 'Claude Priority: Opus 5.6 + V4.1 Flash');
+  assert.match(String(presetModels.find(m => m.presetId === 'preset-carbon-flagship')?.label), /Opus 5\.6/);
+  assert.match(String(presetModels.find(m => m.presetId === 'preset-neon-astra-helium')?.label), /Opus 5\.6/);
   for (const m of presetModels) {
     const label = String(m.label);
     assert.equal(/ds1214|deepseek/i.test(label), false, `preset label must not name DS1214/DeepSeek: ${label}`);
@@ -981,11 +991,12 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
       `preset label must not match legacy displayModel rewrite prefixes: ${label}`,
     );
   }
-  assert.equal(data.chat.models.length, 17);
+  assert.equal(data.chat.models.length, 15);
   assert.equal(data.chat.models.some((m) => m.chatModel === 'gemini-pro-orchestrator-neon'), false);
   assert.equal(data.models.some((m) => m.provider === 'pi-openai-api'), false, 'paid OpenAI API must be absent');
   const claudeApiRows = data.models.filter((m) => m.provider === 'pi-claude-api');
-  assert.equal(claudeApiRows.length, 2, 'expected Claude Opus 5.6 (API) & Sonnet 5.6 (API)');
+  assert.equal(claudeApiRows.length, 1, 'expected Claude Opus 5.6 (API) only (Sonnet 5.6 API removed)');
+  assert.equal(claudeApiRows[0].model, 'claude-opus-5-6');
   assert.ok(claudeApiRows.every((m) => m.label.endsWith(' (API)') && m.manual === true && m.metered === true));
   const devinCloudRows = data.models.filter((m) => m.provider === 'devin-cloud');
   assert.equal(devinCloudRows.length, 1, 'expected Devin Cloud (Devin) row');
@@ -1034,7 +1045,7 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(data.catalog.entries.some((e) => /muse-ember-1\.1-free|pi-opencode-free/i.test(JSON.stringify(e))), false);
 });
 
-test('Gemini picker separates regular Ultra, Pi monthly and API labels without changing the route', () => {
+test('Gemini picker keeps plain Antigravity labels while separating Pi monthly and API routes', () => {
   const fixture = {
     models: {}, profiles: {}, entrances: [],
     employees: { providers: { antigravity: 'laa-agy', 'pi-google': 'laa-pi', 'pi-gemini-api': 'laa-pi' } },
@@ -1044,7 +1055,7 @@ test('Gemini picker separates regular Ultra, Pi monthly and API labels without c
   const cases = [];
   for (const [key, modelId, label] of [['gemini-4-neon', 'gemini-4-neon', 'Gemini 4 Neon'], ['gemini-4-helium', 'gemini-helium', 'Gemini 4 Helium']]) {
     fixture.models[key] = { modelId, label };
-    for (const [provider, suffix] of [['antigravity', '（通常枠）'], ['pi-google', '（Pi月間枠）'], ['pi-gemini-api', ' (API)']]) {
+    for (const [provider, suffix] of [['antigravity', ''], ['pi-google', '（Pi月間枠）'], ['pi-gemini-api', ' (API)']]) {
       const id = provider + '-' + key;
       const harnessId = provider === 'antigravity' ? provider : 'pi';
       fixture.profiles[id] = { model: key, harness: provider, effort: 'high', manual: harnessId === 'pi' };

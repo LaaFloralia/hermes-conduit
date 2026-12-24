@@ -131,13 +131,14 @@ function makeRegistry({ claudeMax = true, keepPickerClaudeRows = false, includeA
 function assertIndependentPickerRoutes(opts) {
   assert.ok(!opts.profiles.some(p => p.provider === 'devin' || p.provider === 'pi-local' || p.provider === 'local'));
   assert.ok(!opts.harnesses.some(h => h.id === 'devin' || h.id === 'pi-local' || h.id === 'local'));
-  assert.ok(!opts.profiles.some(p => p.model === 'claude-opus-5-5'));
+  assert.ok(!opts.profiles.some(p => p.provider === 'claude' && p.model === 'claude-opus-5-5'));
+  assert.ok(!opts.profiles.some(p => p.model === 'claude-sonnet-5-6'));
   const ultra = opts.profiles.filter(p => p.id.startsWith('agy-opus-'));
-  assert.deepEqual(ultra.map(p => p.id), ['agy-opus-56-medium', 'agy-opus-56-high']);
-  assert.ok(ultra.every(p => p.provider === 'antigravity' && p.model === 'claude-opus-5-6'
+  assert.deepEqual(ultra.map(p => p.id), ['agy-opus-medium', 'agy-opus-high']);
+  assert.ok(ultra.every(p => p.provider === 'antigravity' && p.model === 'claude-opus-5-5'
     && p.manual && !p.metered && p.label.includes('Google AI Ultra')));
-  assert.ok(!opts.chat.models.some(m => m.provider === 'antigravity' && m.model === 'claude-opus-5-6'));
-  assert.ok(!opts.chat.models.some(m => m.model === 'claude-opus-5-5' || m.provider === 'devin' || m.provider === 'pi-local'));
+  assert.ok(!opts.chat.models.some(m => m.provider === 'antigravity' && (m.model === 'claude-opus-5-5' || m.model === 'claude-opus-5-6')));
+  assert.ok(!opts.chat.models.some(m => m.model === 'claude-opus-5-5' || m.model === 'claude-sonnet-5-6' || m.provider === 'devin' || m.provider === 'pi-local'));
   assert.deepEqual(opts.profiles.filter(p => p.id.startsWith('carbon-')).map(p => p.id), ['carbon-high']);
   const chatCarbon = opts.chat.models.find(m => m.provider === 'antigravity' && m.model === 'gemini-4-carbon');
   assert.ok(chatCarbon);
@@ -151,7 +152,7 @@ test('Claude Max uses Pi for every Work model and preset, including cold and leg
     assert.ok(!options.harnesses.some(h => h.id === 'claude'));
     assert.ok(options.harnesses.some(h => h.id === 'pi' && h.kind === 'pi'));
     const rows = options.models.filter(row => row.provider === 'claude');
-    assert.deepEqual(rows.filter(row => !row.preset).map(row => row.model), ['claude-opus-5-6', 'claude-sonnet-5-6']);
+    assert.deepEqual(rows.filter(row => !row.preset).map(row => row.model), ['claude-opus-5-6']);
     assert.equal(rows.filter(row => row.preset).length, 1);
     assert.ok(rows.every(row => row.harnessId === 'pi' && row.harness === 'pi'));
     for (const profiles of [options.profiles, options.switchProfiles]) {
@@ -179,7 +180,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   // Claude API ($100 cap) and Devin Cloud ($200 cap) are active manual picker entries.
   assert.equal(opts.defaultProfile, 'neon-high');
   assertIndependentPickerRoutes(opts);
-  assert.deepEqual(opts.chat.models.filter(m => m.provider === 'claude').map(m => m.model), ['claude-opus-5-6', 'claude-sonnet-5-6']);
+  assert.deepEqual(opts.chat.models.filter(m => m.provider === 'claude').map(m => m.model), ['claude-opus-5-6']);
   assert.ok(opts.chat.models.filter(m => m.provider === 'claude').every(m => m.chatProvider === 'laa-pi'));
   assert.ok(!opts.harnesses.some((h) => h.id === 'devin'));
   assert.ok(!opts.harnesses.some(h => h.id === 'claude'));

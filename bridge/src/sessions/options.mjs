@@ -113,9 +113,8 @@ function pickerDisplayLabel(provider, modelId, label) {
   if (typeof label !== 'string' || !label) return label;
   // The same Ultra account has independent Antigravity and third-party
   // allowances. Keep the distinction in the title used by installed clients.
-  if (provider === 'antigravity' && modelId === 'claude-opus-5-6') return label + '（Google AI Ultra）';
+  if (provider === 'antigravity' && (modelId === 'claude-opus-5-5' || modelId === 'claude-opus-5-6')) return label + '（Google AI Ultra）';
   if (modelId === 'gemini-4-neon' || modelId === 'gemini-helium') {
-    if (provider === 'antigravity') return `${label}（通常枠）`;
     if (provider === 'pi-google') return `${label}（Pi月間枠）`;
   }
   if (provider === 'devin-cloud') {
