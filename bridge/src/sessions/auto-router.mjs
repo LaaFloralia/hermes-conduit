@@ -173,6 +173,8 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
       if (ogPref && resolved.registry?.profiles?.[ogPref]) return ogPref;
       const ecoFallback = `pi-opengateway-deepseek-flash-eco-${nativeEffort}`;
       if (resolved.registry?.profiles?.[ecoFallback]) return ecoFallback;
+      // Retired Fireworks/DeepInfra routes are never fallbacks while OpenGateway is primary.
+      return null;
     }
     const preferred = dsPrimaryProfiles?.[nativeEffort];
     if (preferred && resolved.registry?.profiles?.[preferred]) return preferred;

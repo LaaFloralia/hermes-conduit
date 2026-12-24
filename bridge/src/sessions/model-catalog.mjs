@@ -234,7 +234,7 @@ function collectWorkerOnlyEntries(table, seenIds, disabledHarnesses, now) {
             : provider === 'pi-opengateway'
               ? '前払いOpenGatewayクレジット（sionic-ai韓国ZDR固定・PRC deepseek不可・Santa 12/27 23:45 JST自動遮断→Eco）'
               : provider === 'pi-deepinfra'
-                ? '前払いDeepInfra直結クレジット（ZDR）の非機密worker専用です（Work親Session禁止）'
+                ? '旧DeepInfra直結クレジット（2026-12-24削除済み・fail-closed）。通常入口はOpenGateway（pi-opengateway）のみ'
                 : '前払いOpenRouterクレジット（DeepInfra FP8 ZDR）の非機密worker専用です（Work親Session禁止）',
         },
       };
@@ -291,11 +291,11 @@ function restrictionSummaryForPickerRow(row, { chatProvider, supersededBy, isOrc
   } else if (provider === 'pi-deepinfra') {
     workParent = 'manual';
     workChild = 'allowed';
-    reason = 'Workspace直結 ZDR（DS1214）。全サブ実装ワーカー第2経路（High標準・難所Max・Helium/Astraへフォールバック禁止）';
+    reason = 'Retired 2026-12-24（旧Workspace直結 ZDR DS1214・fail-closed）。通常入口はOpenGateway（pi-opengateway）のみ';
   } else if (provider === 'pi-fireworks') {
     workParent = 'manual';
     workChild = 'allowed';
-    reason = 'Fireworks Nexus Pro（ZDR・DS1214 UltraFast/Standard・12/27まで無料）。全サブ実装ワーカー主経路（High標準・難所Max・pi-deepinfraのみフェイルオーバー）';
+    reason = 'Retired 2026-12-24（旧Fireworks Nexus Pro DS1214・fail-closed）。通常入口はOpenGateway（pi-opengateway）のみ';
   } else if (provider === 'devin-cloud') {
     workParent = 'manual_owner_nonconfidential';
     workChild = 'forbidden';
