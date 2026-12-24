@@ -131,7 +131,7 @@ struct LAATodayView: View {
 
     @State private var section: LAATodaySection
     @StateObject private var calendar: LAATodayCalendar
-    @StateObject private var payments = LAATodayPaymentsStore()
+    @StateObject private var payments: LAATodayPaymentsStore
     @StateObject private var routine = LAATodayRoutineStore()
     @State private var showPairing = false
     @State private var showNewEvent = false
@@ -195,6 +195,7 @@ struct LAATodayView: View {
         self.automaticallyRefresh = !useFixture
         _section = State(initialValue: initialSection ?? LAATodaySection.launched ?? .schedule)
         _calendar = StateObject(wrappedValue: useFixture ? LAATodayCalendar.debugFixture() : LAATodayCalendar())
+        _payments = StateObject(wrappedValue: useFixture ? LAATodayPaymentsStore.debugFixture() : LAATodayPaymentsStore())
         let args = ProcessInfo.processInfo.arguments
         if let selIdx = args.firstIndex(of: "-laa-today-selected"), args.indices.contains(selIdx + 1) {
             var selection = LAATodayDesktopSelection.EventSelection()
@@ -205,6 +206,7 @@ struct LAATodayView: View {
         self.automaticallyRefresh = true
         _section = State(initialValue: initialSection ?? .schedule)
         _calendar = StateObject(wrappedValue: LAATodayCalendar())
+        _payments = StateObject(wrappedValue: LAATodayPaymentsStore())
         #endif
     }
 

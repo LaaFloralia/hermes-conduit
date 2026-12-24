@@ -198,5 +198,59 @@ final class LAATodayUITests: XCTestCase {
             app.terminate()
         }
     }
+
+    func testPaymentsSubscriptionCalendarInteractions() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CONDUIT_UITEST"] = "1"
+        app.launchArguments += [
+            "-laa-tab", "today",
+            "-laa-today-section", "payments",
+            "-LAA_UI_TEST_ISOLATED_BRIDGE",
+            "-LAA_UI_TEST_TODAY_FIXTURE",
+            "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"
+        ]
+        app.launchInLab()
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "laa.today.payments.root").firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "laa.today.payments.calendar").firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["laa.today.payments.monthTitle"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["laa.today.payments.upcomingTotal"].exists)
+        XCTAssertTrue(app.buttons["laa.today.payments.sort"].exists)
+
+        // Tap multi-subscription day 11 to open cell-anchored detail panel, then tap again to close.
+        let day11 = app.buttons["laa.today.payments.day.11"]
+        XCTAssertTrue(day11.waitForExistence(timeout: 5))
+        day11.tap()
+        let panelTitle = app.staticTexts["laa.today.payments.selectedDayTitle"]
+        XCTAssertTrue(panelTitle.waitForExistence(timeout: 5))
+        let openShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        openShot.name = "payments-ui-day11-open"
+        openShot.lifetime = .keepAlways
+        add(openShot)
+        day11.tap()
+        XCTAssertTrue(panelTitle.waitForNonExistence(timeout: 5))
+
+        // Step to next month, verify This Month appears inside the glass switcher, and return.
+        let next = app.buttons["laa.today.payments.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        next.tap()
+        let thisMonth = app.buttons["laa.today.payments.today"]
+        XCTAssertTrue(thisMonth.waitForExistence(timeout: 5))
+        let nextShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        nextShot.name = "payments-ui-next-month"
+        nextShot.lifetime = .keepAlways
+        add(nextShot)
+        thisMonth.tap()
+        XCTAssertTrue(thisMonth.waitForNonExistence(timeout: 5))
+
+        // Toggle Year overview and return to Month.
+        let periodToggle = app.buttons["laa.today.payments.periodToggle"]
+        XCTAssertTrue(periodToggle.waitForExistence(timeout: 5))
+        periodToggle.tap()
+        XCTAssertTrue(app.buttons["laa.today.payments.annual.1"].waitForExistence(timeout: 5))
+        periodToggle.tap()
+        XCTAssertTrue(app.buttons["laa.today.payments.day.11"].waitForExistence(timeout: 5))
+    }
 }
 #endif

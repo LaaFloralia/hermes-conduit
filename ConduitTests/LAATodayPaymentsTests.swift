@@ -1,4 +1,9 @@
 #if LAA_BUILD
+import LAAKit
+import SwiftUI
+#if !targetEnvironment(macCatalyst)
+import UIKit
+#endif
 import XCTest
 @testable import Conduit
 
@@ -360,5 +365,394 @@ final class LAATodayPaymentsTests: XCTestCase {
             XCTAssertFalse(hasJapanese(text), "Japanese characters leaked into English error copy: \(text)")
         }
     }
+
+    // MARK: - Subscription Calendar Redesign & Liquid Glass Unit Tests
+
+    func testPageTurnGeometryClampsTiltFlapAndRingsInFront() {
+        let size = CGSize(width: 358, height: 316)
+        let limit = LAAPaymentsPageTurn.flapLimit(roomAbove: 136, pageHeight: 316)
+        XCTAssertLessThanOrEqual(limit, 136.0 / 316.0 + 0.0001)
+        XCTAssertLessThanOrEqual(limit, 0.55)
+        XCTAssertEqual(LAAPaymentsPageTurn.flapLimit(roomAbove: 500, pageHeight: 316), 0.55, accuracy: 0.0001)
+        XCTAssertEqual(LAAPaymentsPageTurn.flapLimit(roomAbove: 100, pageHeight: 0), 0)
+
+        // Resting at curl 0: fold sits at the foot of the page, no tilt, no flap.
+        let rest = LAAPaymentsPageTurn(curl: 0, tuck: 0, flapLimit: limit)
+        XCTAssertTrue(rest.isResting)
+        XCTAssertFalse(rest.ringsInFront)
+        XCTAssertEqual(rest.foldY(x: 0, in: size), size.height, accuracy: 0.001)
+        XCTAssertEqual(rest.foldY(x: size.width, in: size), size.height, accuracy: 0.001)
+        XCTAssertEqual(rest.flapHeight(in: size), 0, accuracy: 0.001)
+
+        // Below pi * curlRadius (~0.2513), no underside back flap is exposed yet.
+        let early = LAAPaymentsPageTurn(curl: 0.20, tuck: 0, flapLimit: limit)
+        XCTAssertEqual(early.flapHeight(in: size), 0, accuracy: 0.001)
+        // Right side leans slightly higher than left side mid-curl.
+        XCTAssertLessThan(early.foldY(x: size.width, in: size), early.foldY(x: 0, in: size))
+
+        // Mid-turn exposes underside flap, bounded by flapLimit.
+        let mid = LAAPaymentsPageTurn(curl: 0.80, tuck: 0, flapLimit: limit)
+        XCTAssertGreaterThan(mid.flapHeight(in: size), 0)
+        XCTAssertLessThanOrEqual(mid.flapHeight(in: size), size.height * limit + 0.01)
+        XCTAssertFalse(mid.ringsInFront)
+
+        // Rings switch in front only once curl crosses 0.97; tuck 1 returns to rest.
+        let nearTop = LAAPaymentsPageTurn(curl: 0.96, tuck: 0, flapLimit: limit)
+        let atTop = LAAPaymentsPageTurn(curl: 0.98, tuck: 0, flapLimit: limit)
+        XCTAssertFalse(nearTop.ringsInFront)
+        XCTAssertTrue(atTop.ringsInFront)
+
+        let tucked = LAAPaymentsPageTurn(curl: 1.04, tuck: 1.02, flapLimit: limit)
+        XCTAssertTrue(tucked.isResting)
+        XCTAssertEqual(tucked.clampedCurl, 1.0)
+        XCTAssertEqual(tucked.clampedTuck, 1.0)
+        XCTAssertEqual(tucked.foldY(x: 0, in: size), 0, accuracy: 0.001)
+        XCTAssertEqual(tucked.foldY(x: size.width, in: size), 0, accuracy: 0.001)
+        XCTAssertEqual(tucked.flapHeight(in: size), 0, accuracy: 0.001)
+
+        // Negative overshoot clamps cleanly to 0.
+        let neg = LAAPaymentsPageTurn(curl: -0.05, tuck: -0.02, flapLimit: limit)
+        XCTAssertEqual(neg.clampedCurl, 0)
+        XCTAssertEqual(neg.clampedTuck, 0)
+
+        // Detail reveal expands to full width within spreadHeight (24pt) before text appears.
+        let detailSize = CGSize(width: 334, height: 168)
+        let cellRange = 190.0...238.0
+        let atZero = LAAPaymentsDetailReveal.span(progress: 0, cell: cellRange, in: detailSize)
+        XCTAssertEqual(atZero.lowerBound, cellRange.lowerBound, accuracy: 0.01)
+        XCTAssertEqual(atZero.upperBound, cellRange.upperBound, accuracy: 0.01)
+        let afterSpread = LAAPaymentsDetailReveal.span(progress: 0.25, cell: cellRange, in: detailSize)
+        XCTAssertEqual(afterSpread.lowerBound, 0, accuracy: 0.01)
+        XCTAssertEqual(afterSpread.upperBound, detailSize.width, accuracy: 0.01)
+    }
+
+    func testCalendarGridFillsOutsideMonthDaysAndMinimumFiveWeeks() {
+        let dec2026 = LAATodayPaymentsEngine.project(items: [], paidOverrides: [:], year: 2026, month: 12, today: jstDate(2026, 12, 17))
+        let decWeeks = LAAPaymentsCalendarGrid.weeks(from: dec2026)
+        XCTAssertEqual(decWeeks.count, 5)
+        XCTAssertEqual(decWeeks[0][0].day, 30)
+        XCTAssertTrue(decWeeks[0][0].isOutsideMonth)
+        XCTAssertEqual(decWeeks[0][1].day, 1)
+        XCTAssertFalse(decWeeks[0][1].isOutsideMonth)
+        XCTAssertEqual(decWeeks[4][4].day, 1)
+        XCTAssertTrue(decWeeks[4][4].isOutsideMonth)
+        XCTAssertEqual(decWeeks[4][6].day, 3)
+        XCTAssertTrue(decWeeks[4][6].isOutsideMonth)
+
+        let jan2027 = LAATodayPaymentsEngine.project(items: [], paidOverrides: [:], year: 2027, month: 1, today: jstDate(2026, 12, 17))
+        let janWeeks = LAAPaymentsCalendarGrid.weeks(from: jan2027)
+        XCTAssertEqual(janWeeks.count, 5)
+        XCTAssertEqual(janWeeks[0][0...3].map(\.day), [28, 29, 30, 31])
+        XCTAssertTrue(janWeeks[0][0...3].allSatisfy(\.isOutsideMonth))
+        XCTAssertEqual(janWeeks[0][4].day, 1)
+        XCTAssertFalse(janWeeks[0][4].isOutsideMonth)
+        XCTAssertEqual(janWeeks[4][6].day, 31)
+        XCTAssertFalse(janWeeks[4][6].isOutsideMonth)
+
+        // February 2027 starts on Monday (4 natural weeks) and pads cleanly to 5 rows.
+        let feb2027 = LAATodayPaymentsEngine.project(items: [], paidOverrides: [:], year: 2027, month: 2, today: jstDate(2026, 12, 17))
+        let febWeeks = LAAPaymentsCalendarGrid.weeks(from: feb2027)
+        XCTAssertEqual(febWeeks.count, 5)
+        XCTAssertEqual(febWeeks[0][0].day, 1)
+        XCTAssertEqual(febWeeks[3][6].day, 28)
+        XCTAssertEqual(febWeeks[4].map(\.day), [1, 2, 3, 4, 5, 6, 7])
+        XCTAssertTrue(febWeeks[4].allSatisfy(\.isOutsideMonth))
+
+        // August 2027 starts on Sunday (6 weeks).
+        let aug2027 = LAATodayPaymentsEngine.project(items: [], paidOverrides: [:], year: 2027, month: 8, today: jstDate(2026, 12, 17))
+        let augWeeks = LAAPaymentsCalendarGrid.weeks(from: aug2027)
+        XCTAssertEqual(augWeeks.count, 6)
+    }
+
+    func testSortAndFilterPreserveAllOccurrencesAndOrderUnscheduled() {
+        let items = [
+            makePayment(id: "p_paid", name: "X Premium", source: .personal, billingYen: 980, billingDay: 4),
+            makePayment(id: "p_up_small", name: "Cloudflare", source: .ledger, billingYen: 800, billingDay: 18),
+            makePayment(id: "p_up_big", name: "Claude Ultra", source: .ledger, billingYen: 34100, billingDay: 24),
+            makePayment(id: "p_unset", name: "TBD Service", source: .personal, amount: nil, billingYen: nil, monthlyYen: nil, billingDay: nil),
+        ]
+        let summary = LAATodayPaymentsEngine.project(items: items, paidOverrides: [:], year: 2026, month: 12, today: jstDate(2026, 12, 17))
+
+        let byDate = LAAPaymentsCalendarGrid.groupAndSort(occurrences: summary.occurrences, sort: .byDate, filter: .all)
+        XCTAssertFalse(byDate.primaryIsPaidOnly)
+        XCTAssertEqual(byDate.primary.map(\.payment.id), ["p_up_small", "p_up_big", "p_unset"])
+        XCTAssertEqual(byDate.secondaryPaid.map(\.payment.id), ["p_paid"])
+        XCTAssertEqual(byDate.primary.count + byDate.secondaryPaid.count, summary.occurrences.count)
+
+        let byAmount = LAAPaymentsCalendarGrid.groupAndSort(occurrences: summary.occurrences, sort: .byAmount, filter: .all)
+        XCTAssertEqual(byAmount.primary.map(\.payment.id), ["p_up_big", "p_paid", "p_up_small", "p_unset"])
+        XCTAssertTrue(byAmount.secondaryPaid.isEmpty)
+
+        let companyOnly = LAAPaymentsCalendarGrid.groupAndSort(occurrences: summary.occurrences, sort: .byDate, filter: .company)
+        XCTAssertEqual(companyOnly.primary.map(\.payment.id), ["p_up_small", "p_up_big"])
+        XCTAssertTrue(companyOnly.secondaryPaid.isEmpty)
+
+        // Past month with only paid items promotes Paid as the sole primary section.
+        let pastSummary = LAATodayPaymentsEngine.project(items: [items[0]], paidOverrides: [:], year: 2026, month: 11, today: jstDate(2026, 12, 17))
+        let pastGrouped = LAAPaymentsCalendarGrid.groupAndSort(occurrences: pastSummary.occurrences, sort: .byDate, filter: .all)
+        XCTAssertTrue(pastGrouped.primaryIsPaidOnly)
+        XCTAssertEqual(pastGrouped.primary.count, 1)
+        XCTAssertTrue(pastGrouped.secondaryPaid.isEmpty)
+    }
+
+    @MainActor
+    func testHeroPeriodRelativeDayLocalizedCopyAndDayPanelLifecycle() {
+        let today = jstDate(2026, 12, 17)
+        XCTAssertEqual(LAAPaymentsCalendarGrid.heroPeriod(year: 2026, month: 12, showAnnual: false, today: today), .currentMonth)
+        XCTAssertEqual(LAAPaymentsCalendarGrid.heroPeriod(year: 2027, month: 1, showAnnual: false, today: today), .futureMonth)
+        XCTAssertEqual(LAAPaymentsCalendarGrid.heroPeriod(year: 2026, month: 11, showAnnual: false, today: today), .pastMonth)
+        XCTAssertEqual(LAAPaymentsCalendarGrid.heroPeriod(year: 2026, month: 12, showAnnual: true, today: today), .annual)
+        XCTAssertFalse(LAAPaymentsHero.rollsHeroDigits)
+
+        XCTAssertEqual(LAAPaymentsCalendarGrid.relativeDay(year: 2026, month: 12, day: 16, today: today), .yesterday)
+        XCTAssertEqual(LAAPaymentsCalendarGrid.relativeDay(year: 2026, month: 12, day: 17, today: today), .today)
+        XCTAssertEqual(LAAPaymentsCalendarGrid.relativeDay(year: 2026, month: 12, day: 18, today: today), .tomorrow)
+        XCTAssertNil(LAAPaymentsCalendarGrid.relativeDay(year: 2027, month: 1, day: 17, today: today))
+
+        let ja = AppLanguage.localization("ja")
+        let en = AppLanguage.localization("en")
+        let japanesePattern = "\\p{sc=Han}|\\p{sc=Hiragana}|\\p{sc=Katakana}"
+        XCTAssertEqual(LAATodayPaymentsCopy.remainingThisMonth(language: ja), "今月の残り")
+        XCTAssertEqual(LAATodayPaymentsCopy.dueInMonth(1, language: ja), "1月の支払い予定")
+        XCTAssertEqual(LAATodayPaymentsCopy.paymentsInMonth(11, language: ja), "11月の支払い")
+        XCTAssertEqual(LAATodayPaymentsCopy.relativeDayLabel(.tomorrow, language: ja), "明日")
+
+        let enStrings = [
+            LAATodayPaymentsCopy.remainingThisMonth(language: en),
+            LAATodayPaymentsCopy.dueInMonth(1, language: en),
+            LAATodayPaymentsCopy.paymentsInMonth(11, language: en),
+            LAATodayPaymentsCopy.relativeDayLabel(.today, language: en),
+            LAATodayPaymentsCopy.relativeDayLabel(.tomorrow, language: en),
+            LAATodayPaymentsCopy.relativeDayLabel(.yesterday, language: en),
+        ]
+        for value in enStrings {
+            XCTAssertFalse(value.isEmpty)
+            XCTAssertNil(value.range(of: japanesePattern, options: .regularExpression), "Japanese leaked into EN: \(value)")
+        }
+
+        let store = LAATodayPaymentsStore.debugFixture(today: today)
+        XCTAssertFalse(store.isDayPanelOpen)
+        store.toggleDayPanel(for: 11)
+        XCTAssertTrue(store.isDayPanelOpen)
+        XCTAssertEqual(store.selectedDay, 11)
+        // Tapping the same day closes the panel.
+        store.toggleDayPanel(for: 11)
+        XCTAssertFalse(store.isDayPanelOpen)
+        // Switching months always collapses an open panel.
+        store.toggleDayPanel(for: 18)
+        XCTAssertTrue(store.isDayPanelOpen)
+        store.moveMonth(by: 1)
+        XCTAssertFalse(store.isDayPanelOpen)
+        XCTAssertEqual(store.displayYear, 2027)
+        XCTAssertEqual(store.displayMonth, 1)
+    }
+
+    #if DEBUG && !targetEnvironment(macCatalyst)
+    @MainActor
+    func testSubscriptionCalendarLiquidGlassSnapshots() throws {
+        let anchorDate = jstDate(2026, 12, 17)
+        let previousLang = AppLanguageStore.shared.selection
+        defer { AppLanguageStore.shared.select(previousLang) }
+
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let previous = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+        let scene = try XCTUnwrap(previous?.windowScene ?? scenes.first)
+        let insets = previous?.safeAreaInsets ?? .zero
+        let glassTabs = LAATab.destinations.map { LAAGlassTab($0, title: $0.title, icon: $0.icon) }
+        let outDir = ProcessInfo.processInfo.environment["LAA_SNAPSHOT_OUT_DIR"]
+
+        let emptyCal = LAATodayCalendar(eventsForTesting: [])
+
+        func renderShot(
+            name: String,
+            width: CGFloat,
+            height: CGFloat,
+            style: UIUserInterfaceStyle,
+            language: AppLanguage = .localization("ja"),
+            sizeCategory: UIContentSizeCategory = .large,
+            reduceMotion: Bool = false,
+            reduceTransparency: Bool = false,
+            highContrast: Bool = false,
+            view: AnyView
+        ) throws {
+            AppLanguageStore.shared.select(language)
+            let localeID = language == .localization("en") ? "en_US" : "ja_JP"
+            let wrapped = NavigationStack { view }
+                .environment(\.laaTabBarVisible, true)
+                .laaGlassTabBar(
+                    glassTabs,
+                    selection: .constant(.today),
+                    isExpanded: .constant(false),
+                    isHidden: false,
+                    app: .owner(version: "")
+                ) {
+                    EmptyView()
+                }
+                .environmentObject(LAABridgeSession(statusForTesting: .paired))
+                .environment(\.laaDesktop, false)
+                .environment(\.locale, Locale(identifier: localeID))
+                .environment(\.laaForceReduceMotion, reduceMotion)
+                .environment(\.laaForceReduceTransparency, reduceTransparency)
+                .environment(\.laaPalette, LAAPalette(theme: LAAThemeSets.set(id: nil), dark: style == .dark, increasedContrast: highContrast))
+                .preferredColorScheme(style == .dark ? .dark : .light)
+
+            let host = UIHostingController(rootView: wrapped)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: width + insets.left + insets.right, height: height)
+            window.traitOverrides.horizontalSizeClass = .compact
+            window.traitOverrides.verticalSizeClass = .regular
+            window.traitOverrides.userInterfaceStyle = style
+            window.traitOverrides.preferredContentSizeCategory = sizeCategory
+            if highContrast {
+                window.traitOverrides.accessibilityContrast = .high
+            }
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
+
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            host.view.layoutIfNeeded()
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 3
+            format.opaque = true
+            let rendered = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+            }
+            let crop = CGRect(x: host.view.safeAreaInsets.left * 3, y: 0, width: width * 3, height: height * 3)
+            let cgImage = try XCTUnwrap(rendered.cgImage?.cropping(to: crop))
+            let image = UIImage(cgImage: cgImage, scale: 3, orientation: .up)
+            XCTAssertEqual(image.size, CGSize(width: width, height: height))
+
+            if let outDir, !outDir.isEmpty, let png = image.pngData() {
+                try png.write(to: URL(fileURLWithPath: outDir).appendingPathComponent("\(name).png"), options: .atomic)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+
+        // 1. Resting state at 390x844 (adopted Iris width) & 440x956 (iPhone 16 Pro Max), Light & Dark
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let suffix = style == .dark ? "dark" : "light"
+            let restStore = LAATodayPaymentsStore.debugFixture(today: anchorDate)
+            try renderShot(
+                name: "subcal-390-rest-\(suffix)",
+                width: 390, height: 844, style: style,
+                view: AnyView(LAATodayView(snapshot: emptyCal, section: .payments, paymentsSnapshot: restStore))
+            )
+            try renderShot(
+                name: "subcal-440-rest-\(suffix)",
+                width: 440, height: 956, style: style,
+                view: AnyView(LAATodayView(snapshot: emptyCal, section: .payments, paymentsSnapshot: restStore))
+            )
+
+            // 2. Future month (Jan 2027) showing [ This Month | < | > ] glass switcher
+            let futureStore = LAATodayPaymentsStore.debugFixture(today: anchorDate)
+            futureStore.moveMonth(by: 1)
+            try renderShot(
+                name: "subcal-390-next-\(suffix)",
+                width: 390, height: 844, style: style,
+                view: AnyView(LAATodayView(snapshot: emptyCal, section: .payments, paymentsSnapshot: futureStore))
+            )
+
+            // 3. Multi-subscription Day 11 (3 items: 2 icons + '+1') open anchored detail
+            let openStore = LAATodayPaymentsStore.debugFixture(today: anchorDate)
+            openStore.toggleDayPanel(for: 11)
+            try renderShot(
+                name: "subcal-390-open-multi-\(suffix)",
+                width: 390, height: 844, style: style,
+                view: AnyView(LAATodayView(snapshot: emptyCal, section: .payments, paymentsSnapshot: openStore))
+            )
+        }
+
+        // 4. Empty day panel open & mid-reveal (progress 0.45) at 390pt
+        let emptyDayStore = LAATodayPaymentsStore.debugFixture(today: anchorDate)
+        emptyDayStore.toggleDayPanel(for: 9)
+        try renderShot(
+            name: "subcal-390-open-empty-light",
+            width: 390, height: 844, style: .light,
+            view: AnyView(LAATodayView(snapshot: emptyCal, section: .payments, paymentsSnapshot: emptyDayStore))
+        )
+
+        let midRevealStore = LAATodayPaymentsStore.debugFixture(today: anchorDate)
+        midRevealStore.toggleDayPanel(for: 11)
+        try renderShot(
+            name: "subcal-390-reveal-mid-light",
+            width: 390, height: 844, style: .light,
+            view: AnyView(
+                LAATodayPaymentsView(
+                    store: midRevealStore, createID: 0, onCreateConsumed: {}, onConnect: {},
+                    debugDetailProgress: 0.45
+                )
+                .padding(.horizontal, LAASpacing.horizontal)
+                .background(LAAColor.background.ignoresSafeArea())
+            )
+        )
+
+        // 5. Mid-page-turn frames (curl 0.63 light, curl 0.80 dark, tuck 0.05 light)
+        let decSummary = LAATodayPaymentsStore.debugFixture(today: anchorDate).summary
+        let janStore = LAATodayPaymentsStore.debugFixture(today: anchorDate)
+        janStore.moveMonth(by: 1)
+        let limit = LAAPaymentsPageTurn.flapLimit(roomAbove: 136, pageHeight: 316)
+        for (label, turn, style) in [
+            ("subcal-390-turn-curl63-light", LAAPaymentsPageTurn(curl: 0.63, tuck: 0, flapLimit: limit), UIUserInterfaceStyle.light),
+            ("subcal-390-turn-curl80-dark", LAAPaymentsPageTurn(curl: 0.80, tuck: 0, flapLimit: limit), UIUserInterfaceStyle.dark),
+            ("subcal-390-turn-tuck05-light", LAAPaymentsPageTurn(curl: 1.0, tuck: 0.05, flapLimit: limit), UIUserInterfaceStyle.light),
+        ] {
+            try renderShot(
+                name: label,
+                width: 390, height: 844, style: style,
+                view: AnyView(
+                    LAATodayPaymentsView(
+                        store: janStore, createID: 0, onCreateConsumed: {}, onConnect: {},
+                        debugTurn: turn, debugLeafSummary: decSummary
+                    )
+                    .padding(.horizontal, LAASpacing.horizontal)
+                    .background(LAAColor.background.ignoresSafeArea())
+                )
+            )
+        }
+
+        // 6. Year overview (3x4 grid), English longest month (September 2027), and accessibility modes at 390pt
+        let yearStore = LAATodayPaymentsStore.debugFixture(today: anchorDate)
+        yearStore.showAnnualOverview = true
+        try renderShot(
+            name: "subcal-390-year-light",
+            width: 390, height: 844, style: .light,
+            view: AnyView(LAATodayView(snapshot: emptyCal, section: .payments, paymentsSnapshot: yearStore))
+        )
+
+        let septStore = LAATodayPaymentsStore.debugFixture(today: anchorDate)
+        septStore.jumpToMonth(year: 2027, month: 9)
+        try renderShot(
+            name: "subcal-390-en-september-light",
+            width: 390, height: 844, style: .light, language: .localization("en"),
+            view: AnyView(LAATodayView(snapshot: emptyCal, section: .payments, paymentsSnapshot: septStore))
+        )
+
+        let axStore = LAATodayPaymentsStore.debugFixture(today: anchorDate)
+        try renderShot(
+            name: "subcal-390-ax5-light",
+            width: 390, height: 844, style: .light, sizeCategory: .accessibilityExtraExtraExtraLarge,
+            view: AnyView(LAATodayView(snapshot: emptyCal, section: .payments, paymentsSnapshot: axStore))
+        )
+        try renderShot(
+            name: "subcal-390-reduce-motion-light",
+            width: 390, height: 844, style: .light, reduceMotion: true,
+            view: AnyView(LAATodayView(snapshot: emptyCal, section: .payments, paymentsSnapshot: axStore))
+        )
+        try renderShot(
+            name: "subcal-390-reduce-transparency-light",
+            width: 390, height: 844, style: .light, reduceTransparency: true,
+            view: AnyView(LAATodayView(snapshot: emptyCal, section: .payments, paymentsSnapshot: axStore))
+        )
+        try renderShot(
+            name: "subcal-390-high-contrast-light",
+            width: 390, height: 844, style: .light, highContrast: true,
+            view: AnyView(LAATodayView(snapshot: emptyCal, section: .payments, paymentsSnapshot: axStore))
+        )
+    }
+    #endif
 }
 #endif

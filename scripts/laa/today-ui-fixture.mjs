@@ -307,6 +307,27 @@ const api = createLaneFixtureServer(async (req, res) => {
   if (path === '/v1/decisions') return send(res, 200, { items: [], fetchedAt: new Date().toISOString() });
   if (path === '/v1/projects') return send(res, 200, { items: [], nextCursor: null });
   if (path === '/v1/usage') return send(res, 200, { items: [] });
+  if (path === '/v1/payments' && req.method === 'GET') {
+    const month = url.searchParams.get('month') || '2026-12';
+    return send(res, 200, {
+      month,
+      ratesDate: '2026-12-17',
+      usdJpyRate: 155,
+      ledgerError: null,
+      items: [
+        { id: 'pay_x_fixture', source: 'personal', editable: true, name: 'X Premium', plan: 'Plus', category: 'media', iconKey: 'x', amount: 980, currency: 'JPY', billingYen: 980, monthlyYen: 980, cadence: 'monthly', billingDay: 4, billingMonth: null, nextDate: null, status: 'active', note: '', attention: [] },
+        { id: 'contract:cloudflare:laa-inc-registrar', source: 'ledger', editable: false, name: 'Cloudflare Registrar', plan: '.com', category: 'cloud', iconKey: 'cloudflare', amount: 5.16, currency: 'USD', billingYen: 800, monthlyYen: 800, cadence: 'monthly', billingDay: 11, billingMonth: null, nextDate: null, status: 'active', note: '', attention: [] },
+        { id: 'pay_yt_fixture', source: 'personal', editable: true, name: 'YouTube Premium', plan: 'Personal', category: 'media', iconKey: 'youtube', amount: 1280, currency: 'JPY', billingYen: 1280, monthlyYen: 1280, cadence: 'monthly', billingDay: 11, billingMonth: null, nextDate: null, status: 'active', note: '', attention: [] },
+        { id: 'contract:onepassword', source: 'ledger', editable: false, name: '1Password', plan: 'Teams', category: 'productivity', iconKey: 'onepassword', amount: 3.4, currency: 'USD', billingYen: 528, monthlyYen: 528, cadence: 'monthly', billingDay: 11, billingMonth: null, nextDate: null, status: 'active', note: '', attention: [] },
+        { id: 'contract:claude-subscription', source: 'ledger', editable: false, name: 'Claude（Ultra）', plan: 'Max 20x', category: 'ai', iconKey: 'claude', amount: 220, currency: 'USD', billingYen: 34100, monthlyYen: 34100, cadence: 'monthly', billingDay: 18, billingMonth: null, nextDate: null, status: 'active', note: '', attention: [] },
+        { id: 'contract:github', source: 'ledger', editable: false, name: 'GitHub', plan: 'Team', category: 'dev', iconKey: 'github', amount: 19, currency: 'USD', billingYen: 2945, monthlyYen: 2945, cadence: 'monthly', billingDay: 21, billingMonth: null, nextDate: null, status: 'active', note: '', attention: [] },
+        { id: 'contract:chatgpt', source: 'ledger', editable: false, name: 'ChatGPT', plan: 'Pro', category: 'ai', iconKey: 'chatgpt', amount: 20, currency: 'USD', billingYen: 3100, monthlyYen: 3100, cadence: 'monthly', billingDay: 21, billingMonth: null, nextDate: null, status: 'active', note: '', attention: [] },
+        { id: 'contract:google-ai-ultra', source: 'ledger', editable: false, name: 'Google AI Ultra', plan: '30 TB', category: 'ai', iconKey: 'google', amount: 32000, currency: 'JPY', billingYen: 32000, monthlyYen: 32000, cadence: 'monthly', billingDay: 24, billingMonth: null, nextDate: null, status: 'active', note: '', attention: [] },
+        { id: 'contract:softbank', source: 'ledger', editable: false, name: 'ソフトバンク', plan: '通信プラン', category: 'telecom', iconKey: 'softbank', amount: 10000, currency: 'JPY', billingYen: 10000, monthlyYen: 10000, cadence: 'monthly', billingDay: 28, billingMonth: null, nextDate: null, status: 'active', note: '', attention: [] },
+      ],
+      paidOverrides: {},
+    });
+  }
   if (path === '/v1/owner-payments') return send(res, 200, { items: [], fetchedAt: new Date().toISOString() });
   if (path === '/v1/owner-goals') return send(res, 200, { items: [], monthlyTarget: null, fetchedAt: new Date().toISOString() });
 

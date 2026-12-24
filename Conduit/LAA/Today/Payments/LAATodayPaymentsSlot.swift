@@ -17,7 +17,10 @@ import SwiftUI
     @Published var displayYear: Int
     @Published var displayMonth: Int
     @Published var selectedDay: Int?
+    @Published var isDayPanelOpen = false
     @Published var showAnnualOverview = false
+    @Published var sortMode: LAAPaymentsSortMode = .byDate
+    @Published var sourceFilter: LAAPaymentsSourceFilter = .all
 
     static let cacheTTL: TimeInterval = 60
 
@@ -153,15 +156,29 @@ import SwiftUI
         return computed
     }
 
+    var currentTodayDate: Date {
+        todayProvider()
+    }
+
     var isCurrentMonth: Bool {
         let ym = LAATodayPaymentsEngine.yearMonth(from: todayProvider())
         return ym.year == displayYear && ym.month == displayMonth
+    }
+
+    func toggleDayPanel(for day: Int) {
+        if isDayPanelOpen && selectedDay == day {
+            isDayPanelOpen = false
+        } else {
+            selectedDay = day
+            isDayPanelOpen = true
+        }
     }
 
     func moveMonth(by delta: Int) {
         let next = LAATodayPaymentsEngine.shiftMonth(year: displayYear, month: displayMonth, by: delta)
         displayYear = next.year
         displayMonth = next.month
+        isDayPanelOpen = false
         let ym = LAATodayPaymentsEngine.yearMonth(from: todayProvider())
         if ym.year == next.year && ym.month == next.month {
             selectedDay = LAATodayPaymentsEngine.calendar.component(.day, from: todayProvider())
@@ -174,6 +191,7 @@ import SwiftUI
         displayYear = year
         displayMonth = month
         showAnnualOverview = false
+        isDayPanelOpen = false
         let ym = LAATodayPaymentsEngine.yearMonth(from: todayProvider())
         if ym.year == year && ym.month == month {
             selectedDay = LAATodayPaymentsEngine.calendar.component(.day, from: todayProvider())
@@ -189,6 +207,7 @@ import SwiftUI
         displayMonth = ym.month
         selectedDay = LAATodayPaymentsEngine.calendar.component(.day, from: now)
         showAnnualOverview = false
+        isDayPanelOpen = false
     }
 
     func refresh(bridge: LAABridgeSession, force: Bool = false, now: Date = Date()) async {
@@ -398,13 +417,104 @@ import SwiftUI
     }
 
     #if DEBUG
-    func setForTesting(items: [LAARecurringPayment], paidOverrides: [String: Bool] = [:], year: Int? = nil, month: Int? = nil, selectedDay: Int? = nil) {
+    func setForTesting(
+        items: [LAARecurringPayment],
+        paidOverrides: [String: Bool] = [:],
+        year: Int? = nil,
+        month: Int? = nil,
+        selectedDay: Int? = nil,
+        isDayPanelOpen: Bool = false
+    ) {
         self.items = items
         self.paidOverrides = paidOverrides
         if let year { self.displayYear = year }
         if let month { self.displayMonth = month }
         if let selectedDay { self.selectedDay = selectedDay }
+        self.isDayPanelOpen = isDayPanelOpen
         invalidateProjectionCache()
+    }
+
+    /// Rich sample recurring payments for DEBUG-only UI tests and snapshot captures (`-LAA_UI_TEST_TODAY_FIXTURE`).
+    /// Never compiled into Release binaries.
+    static func debugFixture(today: Date? = nil) -> LAATodayPaymentsStore {
+        let anchorDate: Date = today ?? {
+            var comps = DateComponents()
+            comps.calendar = LAATodayPaymentsEngine.calendar
+            comps.timeZone = TimeZone(identifier: "Asia/Tokyo")
+            comps.year = 2026
+            comps.month = 12
+            comps.day = 17
+            comps.hour = 9
+            return comps.date ?? Date()
+        }()
+        let store = LAATodayPaymentsStore(todayProvider: { anchorDate })
+        let items: [LAARecurringPayment] = [
+            LAARecurringPayment(
+                id: "pay_x_fixture", source: .personal, editable: true,
+                name: "X Premium", plan: "Plus", category: "media", iconKey: "x",
+                amount: 980, currency: "JPY", billingYen: 980, monthlyYen: 980,
+                cadence: "monthly", billingDay: 4, billingMonth: nil,
+                nextDate: nil, status: "active", note: "", attention: []
+            ),
+            LAARecurringPayment(
+                id: "contract:cloudflare:laa-inc-registrar", source: .ledger, editable: false,
+                name: "Cloudflare Registrar", plan: ".com", category: "cloud", iconKey: "cloudflare",
+                amount: 5.16, currency: "USD", billingYen: 800, monthlyYen: 800,
+                cadence: "monthly", billingDay: 11, billingMonth: nil,
+                nextDate: nil, status: "active", note: "", attention: []
+            ),
+            LAARecurringPayment(
+                id: "pay_yt_fixture", source: .personal, editable: true,
+                name: "YouTube Premium", plan: "Personal", category: "media", iconKey: "youtube",
+                amount: 1280, currency: "JPY", billingYen: 1280, monthlyYen: 1280,
+                cadence: "monthly", billingDay: 11, billingMonth: nil,
+                nextDate: nil, status: "active", note: "", attention: []
+            ),
+            LAARecurringPayment(
+                id: "contract:onepassword", source: .ledger, editable: false,
+                name: "1Password", plan: "Teams", category: "productivity", iconKey: "onepassword",
+                amount: 3.40, currency: "USD", billingYen: 528, monthlyYen: 528,
+                cadence: "monthly", billingDay: 11, billingMonth: nil,
+                nextDate: nil, status: "active", note: "", attention: []
+            ),
+            LAARecurringPayment(
+                id: "contract:claude-subscription", source: .ledger, editable: false,
+                name: "Claude（Ultra）", plan: "Max 20x", category: "ai", iconKey: "claude",
+                amount: 220, currency: "USD", billingYen: 34100, monthlyYen: 34100,
+                cadence: "monthly", billingDay: 18, billingMonth: nil,
+                nextDate: nil, status: "active", note: "", attention: []
+            ),
+            LAARecurringPayment(
+                id: "contract:github", source: .ledger, editable: false,
+                name: "GitHub", plan: "Team", category: "dev", iconKey: "github",
+                amount: 19, currency: "USD", billingYen: 2945, monthlyYen: 2945,
+                cadence: "monthly", billingDay: 21, billingMonth: nil,
+                nextDate: nil, status: "active", note: "", attention: []
+            ),
+            LAARecurringPayment(
+                id: "contract:chatgpt", source: .ledger, editable: false,
+                name: "ChatGPT", plan: "Pro", category: "ai", iconKey: "chatgpt",
+                amount: 20, currency: "USD", billingYen: 3100, monthlyYen: 3100,
+                cadence: "monthly", billingDay: 21, billingMonth: nil,
+                nextDate: nil, status: "active", note: "", attention: []
+            ),
+            LAARecurringPayment(
+                id: "contract:google-ai-ultra", source: .ledger, editable: false,
+                name: "Google AI Ultra", plan: "30 TB", category: "ai", iconKey: "google",
+                amount: 32000, currency: "JPY", billingYen: 32000, monthlyYen: 32000,
+                cadence: "monthly", billingDay: 24, billingMonth: nil,
+                nextDate: nil, status: "active", note: "", attention: []
+            ),
+            LAARecurringPayment(
+                id: "contract:softbank", source: .ledger, editable: false,
+                name: "ソフトバンク", plan: "通信プラン", category: "telecom", iconKey: "softbank",
+                amount: 10000, currency: "JPY", billingYen: 10000, monthlyYen: 10000,
+                cadence: "monthly", billingDay: 28, billingMonth: nil,
+                nextDate: nil, status: "active", note: "", attention: []
+            ),
+        ]
+        store.setForTesting(items: items, paidOverrides: [:], year: 2026, month: 12, selectedDay: 17, isDayPanelOpen: false)
+        return store
     }
     #endif
 }
@@ -491,6 +601,37 @@ enum LAATodayPaymentsCopy {
 
     static func deleteFailed(language: AppLanguage = AppLanguage.current) -> String {
         isJapanese(language) ? "削除できませんでした。" : "Couldn't delete it."
+    }
+
+    static func remainingThisMonth(language: AppLanguage = AppLanguage.current) -> String {
+        isJapanese(language) ? "今月の残り" : "Remaining this month"
+    }
+
+    static func dueInMonth(_ month: Int, language: AppLanguage = AppLanguage.current) -> String {
+        if isJapanese(language) {
+            return "\(month)月の支払い予定"
+        }
+        let monthName = LAATodayMonthAccessibility.monthTitle(month: month, language: language, style: .full)
+        return "Due in \(monthName)"
+    }
+
+    static func paymentsInMonth(_ month: Int, language: AppLanguage = AppLanguage.current) -> String {
+        if isJapanese(language) {
+            return "\(month)月の支払い"
+        }
+        let monthName = LAATodayMonthAccessibility.monthTitle(month: month, language: language, style: .full)
+        return "Payments in \(monthName)"
+    }
+
+    static func relativeDayLabel(_ kind: LAAPaymentsRelativeDay, language: AppLanguage = AppLanguage.current) -> String {
+        switch kind {
+        case .today:
+            return isJapanese(language) ? "今日" : "Today"
+        case .tomorrow:
+            return isJapanese(language) ? "明日" : "Tomorrow"
+        case .yesterday:
+            return isJapanese(language) ? "昨日" : "Yesterday"
+        }
     }
 
     static func errorMessage(
@@ -620,23 +761,27 @@ struct LAATodayPaymentsView: View {
     let createID: Int
     let onCreateConsumed: () -> Void
     let onConnect: () -> Void
+    #if DEBUG
+    var debugTurn: LAAPaymentsPageTurn? = nil
+    var debugLeafSummary: LAAPaymentsMonthSummary? = nil
+    var debugDetailProgress: Double? = nil
+    #endif
 
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject private var appLanguage = AppLanguageStore.shared
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
-    @ScaledMetric(relativeTo: .title2) private var heroTotalSize: CGFloat = 32
-    @ScaledMetric(relativeTo: .title3) private var monthTitleSize: CGFloat = 22
 
     @State private var showCreateSheet = false
     @State private var editingPayment: LAARecurringPayment?
     @State private var inspectedOccurrence: LAAPaymentOccurrence?
     @State private var desktopSelectedID: String?
     @State private var userClearedSelection = false
+    @State private var isUserScrolling = false
+    @State private var highlightedDayFromScroll: Int?
+    @State private var tileLiftTask: Task<Void, Never>?
     @FocusState private var listFocused: Bool
-
-    private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: LAASpace.s8), count: 7)
 
     nonisolated static func rowScrollID(_ occurrenceID: String) -> String {
         "laa.today.payments.row.\(occurrenceID)"
@@ -726,12 +871,11 @@ struct LAATodayPaymentsView: View {
                     return .handled
                 }
             } else {
-                ScrollView(.vertical) {
-                    mainColumn(summary: summary, annualTotals: annualTotals)
-                        .padding(.vertical, LAASpace.s12)
-                }
-                .scrollIndicators(.hidden)
+                phoneScrollColumn(summary: summary, annualTotals: annualTotals)
             }
+        }
+        .onDisappear {
+            tileLiftTask?.cancel()
         }
         .onChange(of: occurrenceIDs, initial: true) { _, ids in
             guard desktop else { return }
@@ -820,36 +964,219 @@ struct LAATodayPaymentsView: View {
         }
     }
 
-    // MARK: - Primary Column (Hero Total + Icon Calendar + Selected Day + Default Monthly List)
+    // MARK: - Primary Column (Hero Total + Spiral Pad + Pinned Editorial List)
+
+    @ViewBuilder
+    private func phoneScrollColumn(
+        summary: LAAPaymentsMonthSummary,
+        annualTotals: [LAAPaymentsYearMonthTotal]
+    ) -> some View {
+        let baseScroll = ScrollView(.vertical) {
+            mainColumn(summary: summary, annualTotals: annualTotals)
+                .padding(.vertical, LAASpace.s12)
+        }
+        .scrollIndicators(.hidden)
+
+        if #available(iOS 18.0, macOS 15.0, *) {
+            baseScroll.onScrollPhaseChange { _, phase in
+                isUserScrolling = phase == .interacting || phase == .decelerating
+            }
+        } else {
+            baseScroll
+        }
+    }
 
     private func mainColumn(
         summary: LAAPaymentsMonthSummary,
         annualTotals: [LAAPaymentsYearMonthTotal]
     ) -> some View {
-        VStack(alignment: .leading, spacing: LAASpace.s16) {
-            if bridge.status != .paired {
-                pairingBanner
+        let still = reduceMotion || forceReduceMotion
+        let groups = LAAPaymentsCalendarGrid.groupAndSort(
+            occurrences: summary.occurrences,
+            sort: store.sortMode,
+            filter: store.sourceFilter
+        )
+        let listTitle = groups.primaryIsPaidOnly ? LAACopy.Today.paid : LAACopy.Today.upcoming
+
+        return LazyVStack(alignment: .leading, spacing: LAASpace.s24, pinnedViews: [.sectionHeaders]) {
+            VStack(alignment: .leading, spacing: LAASpace.s16) {
+                if bridge.status != .paired {
+                    pairingBanner
+                }
+
+                if let error = store.errorMessage {
+                    Text(verbatim: error)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.attention)
+                        .accessibilityIdentifier("laa.today.payments.error")
+                }
+
+                // Hero sits above the pad (.zIndex(2)) so turning calendar leaves pass cleanly behind
+                // the static, immediately legible amount without obscuring figures.
+                LAAPaymentsHero(
+                    summary: summary,
+                    annualTotals: annualTotals,
+                    showAnnual: store.showAnnualOverview,
+                    today: store.currentTodayDate,
+                    language: appLanguage.selection,
+                    onToggleAnnual: {
+                        LAAGlassMotion.perform(.bar, reduceMotion: still) {
+                            store.showAnnualOverview.toggle()
+                        }
+                    }
+                )
+                .zIndex(2)
+
+                calendarPad(summary: summary, annualTotals: annualTotals)
+                    .zIndex(1)
             }
 
-            if let error = store.errorMessage {
-                Text(verbatim: error)
-                    .laaTextStyle(.secondary)
-                    .foregroundStyle(LAAColor.attention)
-                    .accessibilityIdentifier("laa.today.payments.error")
+            Section {
+                listSectionContent(summary: summary, groups: groups)
+            } header: {
+                LAAPaymentsListHeader(
+                    title: listTitle,
+                    unconfirmedCount: summary.unconfirmedCount,
+                    sortMode: $store.sortMode,
+                    sourceFilter: $store.sourceFilter,
+                    desktop: desktop,
+                    language: appLanguage.selection
+                )
             }
-
-            monthHeaderAndTotals(summary: summary, annualTotals: annualTotals)
-
-            if store.showAnnualOverview {
-                annualOverviewCard(months: annualTotals)
-            } else {
-                iconCalendarCard(summary: summary)
-                selectedDaySection(summary: summary)
-            }
-
-            monthlySummaryList(summary: summary)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("laa.today.payments.monthlyList")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func calendarPad(
+        summary: LAAPaymentsMonthSummary,
+        annualTotals: [LAAPaymentsYearMonthTotal]
+    ) -> some View {
+        #if DEBUG
+        return LAAPaymentsPad(
+            store: store,
+            summary: summary,
+            annualTotals: annualTotals,
+            highlightedDayFromScroll: highlightedDayFromScroll,
+            desktopSelectedID: desktopSelectedID,
+            language: appLanguage.selection,
+            onSelectOccurrence: selectOccurrence,
+            onAddForDay: { showCreateSheet = true },
+            debugTurn: debugTurn,
+            debugLeafSummary: debugLeafSummary,
+            debugDetailProgress: debugDetailProgress
+        )
+        #else
+        return LAAPaymentsPad(
+            store: store,
+            summary: summary,
+            annualTotals: annualTotals,
+            highlightedDayFromScroll: highlightedDayFromScroll,
+            desktopSelectedID: desktopSelectedID,
+            language: appLanguage.selection,
+            onSelectOccurrence: selectOccurrence,
+            onAddForDay: { showCreateSheet = true }
+        )
+        #endif
+    }
+
+    @ViewBuilder
+    private func listSectionContent(
+        summary: LAAPaymentsMonthSummary,
+        groups: LAAPaymentsListGroups
+    ) -> some View {
+        let still = reduceMotion || forceReduceMotion
+        if summary.occurrences.isEmpty {
+            VStack(alignment: .leading, spacing: LAASpace.s8) {
+                if store.isLoading {
+                    LAALoadingDots()
+                } else {
+                    Text(verbatim: LAATodayPaymentsCopy.noPaymentsForMonth(language: appLanguage.selection))
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.secondaryText)
+                    Button {
+                        showCreateSheet = true
+                    } label: {
+                        Text(verbatim: LAACopy.Today.addPayment)
+                    }
+                    .laaButton(.secondary)
+                    .accessibilityIdentifier("laa.today.payments.emptyAdd")
+                }
+            }
+            .padding(.vertical, LAASpace.s12)
+        } else if groups.isEmpty {
+            Text(verbatim: LAATodayPaymentsCopy.noPaymentsForMonth(language: appLanguage.selection))
+                .laaTextStyle(.secondary)
+                .foregroundStyle(LAAColor.secondaryText)
+                .padding(.vertical, LAASpace.s12)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(groups.primary) { occ in
+                    LAAPaymentsListRow(
+                        occurrence: occ,
+                        today: store.currentTodayDate,
+                        highlighted: desktop && desktopSelectedID == occ.id,
+                        desktop: desktop,
+                        language: appLanguage.selection,
+                        isUserScrolling: isUserScrolling,
+                        onTap: { selectOccurrence(occ) },
+                        onScrollEnter: triggerTileLift
+                    )
+                    .id(Self.rowScrollID(occ.id))
+                }
+
+                if !groups.secondaryPaid.isEmpty {
+                    Text(verbatim: LAACopy.Today.paid)
+                        .laaTextStyle(.secondary)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .padding(.top, LAASpace.s16)
+                        .padding(.bottom, LAASpace.s4)
+
+                    ForEach(groups.secondaryPaid) { occ in
+                        LAAPaymentsListRow(
+                            occurrence: occ,
+                            today: store.currentTodayDate,
+                            highlighted: desktop && desktopSelectedID == occ.id,
+                            desktop: desktop,
+                            language: appLanguage.selection,
+                            isUserScrolling: isUserScrolling,
+                            onTap: { selectOccurrence(occ) },
+                            onScrollEnter: triggerTileLift
+                        )
+                        .id(Self.rowScrollID(occ.id))
+                    }
+                }
+            }
+            .animation(LAAGlassMotion.spring(.bar, reduceMotion: still), value: store.sortMode)
+            .animation(LAAGlassMotion.spring(.bar, reduceMotion: still), value: store.sourceFilter)
+        }
+    }
+
+    private func selectOccurrence(_ occ: LAAPaymentOccurrence) {
+        if desktop {
+            userClearedSelection = false
+            desktopSelectedID = occ.id
+        } else {
+            inspectedOccurrence = occ
+        }
+        if let day = occ.day {
+            store.selectedDay = day
+        }
+    }
+
+    private func triggerTileLift(for day: Int) {
+        guard !(reduceMotion || forceReduceMotion) else { return }
+        tileLiftTask?.cancel()
+        highlightedDayFromScroll = day
+        tileLiftTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(260))
+            guard !Task.isCancelled else { return }
+            if highlightedDayFromScroll == day {
+                highlightedDayFromScroll = nil
+            }
+        }
     }
 
     private var pairingBanner: some View {
@@ -870,589 +1197,6 @@ struct LAATodayPaymentsView: View {
             RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
                 .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
         )
-    }
-
-    private func monthHeaderAndTotals(
-        summary: LAAPaymentsMonthSummary,
-        annualTotals: [LAAPaymentsYearMonthTotal]
-    ) -> some View {
-        VStack(alignment: .leading, spacing: LAASpace.s12) {
-            HStack(alignment: .center, spacing: LAASpace.s8) {
-                HStack(spacing: LAASpace.s4) {
-                    Text(verbatim: LAATodayPaymentsAccessibility.periodTitle(
-                        year: store.displayYear,
-                        month: store.displayMonth,
-                        showAnnual: store.showAnnualOverview,
-                        language: appLanguage.selection
-                    ))
-                        .font(LAAType.display(desktop ? monthTitleSize * LAAType.platformScale : monthTitleSize))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .foregroundStyle(LAAColor.text)
-                        .accessibilityIdentifier("laa.today.payments.monthTitle")
-                    if !store.showAnnualOverview {
-                        Text(verbatim: "\(store.displayYear)")
-                            .laaTextStyle(.secondary)
-                            .monospacedDigit()
-                            .foregroundStyle(LAAColor.secondaryText)
-                    }
-                }
-
-                Spacer(minLength: LAASpace.s8)
-
-                if !store.isCurrentMonth {
-                    Button {
-                        store.jumpToToday()
-                    } label: {
-                        Text(verbatim: LAACopy.Today.thisMonth)
-                            .laaTextStyle(.note)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(LAAColor.link)
-                            .padding(.horizontal, LAASpace.s8)
-                            .frame(minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("laa.today.payments.today")
-                }
-
-                HStack(spacing: LAASpace.s4) {
-                    Button {
-                        if store.showAnnualOverview {
-                            store.displayYear -= 1
-                        } else {
-                            store.moveMonth(by: -1)
-                        }
-                    } label: {
-                        Image(systemName: "arrow.left")
-                            .renderingMode(.template)
-                            .resizable()
-                            .scaledToFit()
-                            .fontWeight(.regular)
-                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
-                                   height: LAAIconSize.inline * LAAType.platformScale)
-                            .foregroundStyle(LAAColor.text)
-                            .frame(minWidth: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea,
-                                   minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: AppLocalization.string("Previous", language: appLanguage.selection)))
-                    .accessibilityIdentifier("laa.today.payments.prev")
-
-                    Button {
-                        if store.showAnnualOverview {
-                            store.displayYear += 1
-                        } else {
-                            store.moveMonth(by: 1)
-                        }
-                    } label: {
-                        Image(systemName: "arrow.right")
-                            .renderingMode(.template)
-                            .resizable()
-                            .scaledToFit()
-                            .fontWeight(.regular)
-                            .frame(width: LAAIconSize.inline * LAAType.platformScale,
-                                   height: LAAIconSize.inline * LAAType.platformScale)
-                            .foregroundStyle(LAAColor.text)
-                            .frame(minWidth: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea,
-                                   minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: AppLocalization.string("Next", language: appLanguage.selection)))
-                    .accessibilityIdentifier("laa.today.payments.next")
-                }
-
-                Button {
-                    let still = reduceMotion || forceReduceMotion
-                    if still {
-                        store.showAnnualOverview.toggle()
-                    } else {
-                        withAnimation(LAAGlassMotion.spring(.bar, reduceMotion: still)) {
-                            store.showAnnualOverview.toggle()
-                        }
-                    }
-                } label: {
-                    Text(verbatim: store.showAnnualOverview ? LAACopy.Today.monthLabel : LAACopy.Today.yearLabel)
-                        .laaTextStyle(.secondary)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(store.showAnnualOverview ? LAAColor.filledButtonText : LAAColor.text)
-                        .padding(.horizontal, LAASpace.s12)
-                        .frame(minWidth: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea,
-                               minHeight: desktop ? LAAControl.Mac.secondary.height : 32)
-                        .background(
-                            store.showAnnualOverview ? LAAColor.link : LAAColor.subtleSurface,
-                            in: RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
-                        )
-                        .frame(minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: store.showAnnualOverview ? LAACopy.Today.monthLabel : LAACopy.Today.yearLabel))
-                .accessibilityIdentifier("laa.today.payments.periodToggle")
-            }
-
-            // Hero summary row (mirrors screenshot: count, large total on left, upcoming/paid on right)
-            let annualSum = store.showAnnualOverview ? annualTotals.reduce(0) { $0 + $1.totalYen } : 0
-            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
-                VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    Text(verbatim: store.showAnnualOverview ? LAACopy.Today.annualTotal : LAATodayPaymentsAccessibility.countLabel(summary.itemCount, language: appLanguage.selection))
-                        .laaTextStyle(.note)
-                        .monospacedDigit()
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .accessibilityIdentifier("laa.today.payments.count")
-                    Text(verbatim: LAATodayPaymentsEngine.formatYen(store.showAnnualOverview ? annualSum : summary.totalYen))
-                        .font(LAAType.display(desktop ? heroTotalSize * LAAType.platformScale : heroTotalSize))
-                        .monospacedDigit()
-                        .foregroundStyle(LAAColor.text)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .accessibilityIdentifier("laa.today.payments.monthlyTotal")
-                }
-
-                Spacer(minLength: LAASpace.s8)
-
-                VStack(alignment: .trailing, spacing: LAASpace.s4) {
-                    if store.showAnnualOverview {
-                        Text(verbatim: "\(LAACopy.Today.monthlyAverage) \(LAATodayPaymentsEngine.formatYen(annualSum / 12))")
-                            .laaTextStyle(.secondary)
-                            .monospacedDigit()
-                            .foregroundStyle(LAAColor.secondaryText)
-                    } else {
-                        Text(verbatim: "\(LAACopy.Today.upcoming) \(LAATodayPaymentsEngine.formatYen(summary.upcomingYen))")
-                            .laaTextStyle(.secondary)
-                            .monospacedDigit()
-                            .foregroundStyle(LAAColor.link)
-                            .accessibilityIdentifier("laa.today.payments.upcomingTotal")
-                        Text(verbatim: "\(LAACopy.Today.paid) \(LAATodayPaymentsEngine.formatYen(summary.paidYen))")
-                            .laaTextStyle(.note)
-                            .monospacedDigit()
-                            .foregroundStyle(LAAColor.secondaryText)
-                            .accessibilityIdentifier("laa.today.payments.paidTotal")
-                    }
-                }
-            }
-        }
-        .padding(.vertical, LAASpace.s8)
-        .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
-    }
-
-    // MARK: - Icon Calendar Grid
-
-    private func iconCalendarCard(summary: LAAPaymentsMonthSummary) -> some View {
-        VStack(alignment: .leading, spacing: LAASpace.s12) {
-            let weekdayShort = LAATodayPaymentsAccessibility.weekdaySymbols(language: appLanguage.selection)
-            let weekdayFull = LAATodayPaymentsAccessibility.weekdayAccessibilitySymbols(language: appLanguage.selection)
-            LazyVGrid(columns: gridColumns, spacing: LAASpace.s8) {
-                ForEach(Array(weekdayShort.enumerated()), id: \.offset) { index, label in
-                    Text(verbatim: label)
-                        .laaTextStyle(.note)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityLabel(Text(verbatim: weekdayFull.indices.contains(index) ? weekdayFull[index] : label))
-                }
-            }
-
-            LazyVGrid(columns: gridColumns, spacing: LAASpace.s8) {
-                ForEach(summary.cells) { cell in
-                    calendarDayCell(cell)
-                }
-            }
-        }
-        .padding(LAASpace.s12)
-        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
-                .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("laa.today.payments.calendar")
-    }
-
-    @ViewBuilder
-    private func calendarDayCell(_ cell: LAAPaymentsDayCell) -> some View {
-        if let day = cell.day {
-            let isSelected = store.selectedDay == day
-            let count = cell.occurrences.count
-            Button {
-                let still = reduceMotion || forceReduceMotion
-                if still {
-                    store.selectedDay = day
-                } else {
-                    withAnimation(LAAGlassMotion.spring(.week, reduceMotion: still)) {
-                        store.selectedDay = day
-                    }
-                }
-                if desktop, let first = cell.occurrences.first {
-                    userClearedSelection = false
-                    desktopSelectedID = first.id
-                }
-            } label: {
-                VStack(spacing: LAASpace.s4) {
-                    ZStack {
-                        if count > 1 {
-                            // Stacked back-card peek for multi-payment days (inspired by screenshot)
-                            RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
-                                .fill(LAAColor.subtleSurface)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
-                                        .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
-                                )
-                                .rotationEffect(.degrees(-6))
-                                .offset(x: -2, y: -2)
-                        }
-
-                        RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
-                            .fill(cellBackground(hasItems: count > 0, isSelected: isSelected, isToday: cell.isToday))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
-                                    .strokeBorder(
-                                        isSelected ? LAAColor.link : (count > 0 ? LAAColor.separator : Color.clear),
-                                        lineWidth: isSelected ? LAAStroke.ruleStrong : LAAStroke.rule
-                                    )
-                            )
-
-                        if let first = cell.occurrences.first {
-                            LAAPaymentServiceIcon(
-                                iconKey: first.payment.iconKey,
-                                name: first.payment.name,
-                                size: desktop ? 22 : 24
-                            )
-                            .overlay(alignment: .topTrailing) {
-                                if count > 1 {
-                                    LAANotificationBadge(count: count, size: .compact, separationRing: true)
-                                        .offset(x: 8, y: -8)
-                                }
-                            }
-                        } else {
-                            Text(verbatim: "\(day)")
-                                .laaTextStyle(.secondary)
-                                .monospacedDigit()
-                                .fontWeight(cell.isToday || isSelected ? .semibold : .regular)
-                                .foregroundStyle(cell.isToday || isSelected ? LAAColor.link : LAAColor.secondaryText)
-                        }
-                    }
-                    .frame(height: desktop ? 38 : 42)
-
-                    // Crisp bottom accent bar for today / selected date (mirrors reference screenshot)
-                    Rectangle()
-                        .fill(isSelected ? LAAColor.link : (cell.isToday ? LAAColor.attention : Color.clear))
-                        .frame(width: 16, height: 3)
-                        .accessibilityHidden(true)
-                }
-                .frame(minHeight: desktop ? LAACanvas.mac.touchTarget : LAASpacing.minimumTouchTarget)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: dayAccessibilityLabel(day: day, occurrences: cell.occurrences, isToday: cell.isToday)))
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-            .accessibilityIdentifier("laa.today.payments.day.\(day)")
-        } else {
-            Color.clear
-                .frame(height: desktop ? 44 : 48)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func cellBackground(hasItems: Bool, isSelected: Bool, isToday: Bool) -> Color {
-        if isSelected { return LAAColor.selectionFill }
-        if hasItems { return LAAColor.background }
-        if isToday { return LAAColor.selectionFill.opacity(0.6) }
-        return LAAColor.subtleSurface
-    }
-
-    private func dayAccessibilityLabel(day: Int, occurrences: [LAAPaymentOccurrence], isToday: Bool) -> String {
-        LAATodayPaymentsAccessibility.dayLabel(
-            year: store.displayYear,
-            month: store.displayMonth,
-            day: day,
-            paymentNames: occurrences.map(\.payment.name),
-            isToday: isToday,
-            language: appLanguage.selection
-        )
-    }
-
-    // MARK: - Selected Day Detail Section
-
-    @ViewBuilder
-    private func selectedDaySection(summary: LAAPaymentsMonthSummary) -> some View {
-        if let day = store.selectedDay {
-            let dayItems = summary.scheduledByDay[day] ?? []
-            let dayTotal = dayItems.compactMap(\.amountYen).reduce(0, +)
-            let weekday = LAATodayPaymentsEngine.weekdayLabel(year: summary.year, month: summary.month, day: day, language: appLanguage.selection)
-            let dateText = LAATodayPaymentsAccessibility.monthDayLabel(
-                year: summary.year,
-                month: summary.month,
-                day: day,
-                language: appLanguage.selection,
-                timeZone: LAATodayPaymentsEngine.calendar.timeZone
-            )
-            let isToday = summary.cells.first(where: { $0.day == day })?.isToday ?? false
-
-            VStack(alignment: .leading, spacing: LAASpace.s8) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(verbatim: "\(dateText) \(weekday)" + (isToday ? " · \(LAACopy.Today.todayBadge)" : ""))
-                        .laaTextStyle(.body)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(LAAColor.text)
-                        .accessibilityIdentifier("laa.today.payments.selectedDayTitle")
-                    Spacer(minLength: LAASpace.s8)
-                    if !dayItems.isEmpty {
-                        Text(verbatim: LAATodayPaymentsEngine.formatYen(dayTotal))
-                            .laaTextStyle(.secondary)
-                            .monospacedDigit()
-                            .fontWeight(.semibold)
-                            .foregroundStyle(LAAColor.text)
-                    }
-                }
-
-                if dayItems.isEmpty {
-                    HStack {
-                        Text(verbatim: LAATodayPaymentsCopy.noPaymentsForDay(language: appLanguage.selection))
-                            .laaTextStyle(.secondary)
-                            .foregroundStyle(LAAColor.secondaryText)
-                        Spacer(minLength: LAASpace.s8)
-                        Button {
-                            showCreateSheet = true
-                        } label: {
-                            Text(verbatim: LAACopy.Today.add)
-                                .laaTextStyle(.secondary)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(LAAColor.link)
-                                .frame(minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("laa.today.payments.dayAdd")
-                    }
-                    .padding(.vertical, LAASpace.s8)
-                    .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
-                } else {
-                    VStack(spacing: LAASpace.s8) {
-                        ForEach(dayItems) { occ in
-                            paymentTicketRow(occ, highlighted: desktop && desktopSelectedID == occ.id)
-                        }
-                    }
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("laa.today.payments.selectedDay")
-        }
-    }
-
-    // MARK: - Annual Overview Card
-
-    private func annualOverviewCard(months: [LAAPaymentsYearMonthTotal]) -> some View {
-        let maxTotal = max(months.map(\.totalYen).max() ?? 1, 1)
-        return VStack(alignment: .leading, spacing: LAASpace.s8) {
-            ForEach(months) { row in
-                Button {
-                    store.jumpToMonth(year: store.displayYear, month: row.month)
-                } label: {
-                    HStack(spacing: LAASpace.s12) {
-                        Text(verbatim: LAATodayMonthAccessibility.monthTitle(
-                            month: row.month,
-                            language: appLanguage.selection,
-                            style: .abbreviated
-                        ))
-                            .laaTextStyle(.body)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .foregroundStyle(LAAColor.text)
-                            .frame(width: 44, alignment: .leading)
-
-                        GeometryReader { proxy in
-                            let ratio = CGFloat(row.totalYen) / CGFloat(maxTotal)
-                            ZStack(alignment: .leading) {
-                                Rectangle()
-                                    .fill(LAAColor.separator)
-                                    .frame(height: LAAStroke.rule)
-                                Rectangle()
-                                    .fill(LAAColor.link)
-                                    .frame(width: max(row.totalYen > 0 ? 4 : 0, proxy.size.width * ratio), height: 4)
-                            }
-                            .frame(maxHeight: .infinity, alignment: .center)
-                        }
-                        .frame(height: 20)
-
-                        Text(verbatim: LAATodayPaymentsEngine.formatYen(row.totalYen))
-                            .laaTextStyle(.secondary)
-                            .monospacedDigit()
-                            .foregroundStyle(LAAColor.text)
-                            .frame(minWidth: 76, alignment: .trailing)
-                    }
-                    .frame(minHeight: LAASpacing.minimumRowHeight)
-                    .contentShape(Rectangle())
-                    .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("laa.today.payments.annual.\(row.month)")
-            }
-        }
-        .padding(.vertical, LAASpace.s8)
-        .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
-    }
-
-    // MARK: - Default Monthly Breakdown & Full List
-
-    private func monthlySummaryList(summary: LAAPaymentsMonthSummary) -> some View {
-        VStack(alignment: .leading, spacing: LAASpace.s8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(verbatim: "\(LAACopy.Today.sectionPayments) · \(LAATodayMonthAccessibility.monthTitle(month: summary.month, language: appLanguage.selection, style: .abbreviated))")
-                    .laaTextStyle(.body)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(LAAColor.text)
-                Spacer(minLength: LAASpace.s8)
-                Text(verbatim: LAATodayPaymentsAccessibility.countLabel(summary.itemCount, language: appLanguage.selection))
-                    .laaTextStyle(.note)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.secondaryText)
-            }
-
-            HStack(spacing: LAASpace.s8) {
-                Text(verbatim: "\(LAACopy.Today.paid) \(LAATodayPaymentsEngine.formatYen(summary.paidYen))")
-                    .laaTextStyle(.note)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.secondaryText)
-                Text(verbatim: "·")
-                    .laaTextStyle(.note)
-                    .foregroundStyle(LAAColor.secondaryText)
-                Text(verbatim: "\(LAACopy.Today.upcoming) \(LAATodayPaymentsEngine.formatYen(summary.upcomingYen))")
-                    .laaTextStyle(.note)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.link)
-                if summary.unconfirmedCount > 0 {
-                    Text(verbatim: "· ▲ \(LAACopy.Today.unconfirmed) \(summary.unconfirmedCount)")
-                        .laaTextStyle(.note)
-                        .foregroundStyle(LAAColor.attention)
-                }
-            }
-
-            if summary.occurrences.isEmpty {
-                VStack(alignment: .leading, spacing: LAASpace.s8) {
-                    if store.isLoading {
-                        LAALoadingDots()
-                    } else {
-                        Text(verbatim: LAATodayPaymentsCopy.noPaymentsForMonth(language: appLanguage.selection))
-                            .laaTextStyle(.secondary)
-                            .foregroundStyle(LAAColor.secondaryText)
-                        Button {
-                            showCreateSheet = true
-                        } label: {
-                            Text(verbatim: LAACopy.Today.addPayment)
-                        }
-                        .laaButton(.secondary)
-                        .accessibilityIdentifier("laa.today.payments.emptyAdd")
-                    }
-                }
-                .padding(.vertical, LAASpace.s12)
-            } else {
-                LazyVStack(spacing: 0) {
-                    ForEach(summary.occurrences) { occ in
-                        paymentTicketRow(occ, highlighted: desktop && desktopSelectedID == occ.id)
-                            .id(Self.rowScrollID(occ.id))
-                    }
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("laa.today.payments.monthlyList")
-    }
-
-    private func paymentTicketRow(_ occ: LAAPaymentOccurrence, highlighted: Bool) -> some View {
-        Button {
-            if desktop {
-                userClearedSelection = false
-                desktopSelectedID = occ.id
-            } else {
-                inspectedOccurrence = occ
-            }
-            if let day = occ.day {
-                store.selectedDay = day
-            }
-        } label: {
-            HStack(spacing: LAASpace.s12) {
-                LAAPaymentServiceIcon(
-                    iconKey: occ.payment.iconKey,
-                    name: occ.payment.name,
-                    size: 26
-                )
-                .frame(width: 32, height: 32)
-
-                VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    HStack(spacing: LAASpace.s8) {
-                        Text(verbatim: occ.payment.name)
-                            .laaTextStyle(.body)
-                            .fontWeight(.medium)
-                            .foregroundStyle(LAAColor.text)
-                            .lineLimit(1)
-                        Text(verbatim: occ.payment.source.title)
-                            .laaTextStyle(.note)
-                            .foregroundStyle(LAAColor.secondaryText)
-                    }
-
-                    HStack(spacing: LAASpace.s8) {
-                        if let day = occ.day {
-                            let wd = LAATodayPaymentsEngine.weekdayLabel(year: occ.year, month: occ.month, day: day, language: appLanguage.selection)
-                            let dateText = LAATodayPaymentsAccessibility.monthDayLabel(
-                                year: occ.year,
-                                month: occ.month,
-                                day: day,
-                                language: appLanguage.selection,
-                                timeZone: LAATodayPaymentsEngine.calendar.timeZone
-                            )
-                            Text(verbatim: "\(dateText) \(wd)")
-                                .laaTextStyle(.note)
-                                .monospacedDigit()
-                                .foregroundStyle(LAAColor.secondaryText)
-                        } else {
-                            Text(verbatim: LAACopy.Today.notSet)
-                                .laaTextStyle(.note)
-                                .foregroundStyle(LAAColor.attention)
-                        }
-                        Text(verbatim: occ.isPaid ? "● \(LAACopy.Today.paid)" : "○ \(LAACopy.Today.upcoming)")
-                            .laaTextStyle(.note)
-                            .foregroundStyle(occ.isPaid ? LAAColor.secondaryText : LAAColor.link)
-                    }
-                }
-
-                Spacer(minLength: LAASpace.s8)
-
-                VStack(alignment: .trailing, spacing: LAASpace.s4) {
-                    if let yen = occ.amountYen {
-                        Text(verbatim: LAATodayPaymentsEngine.formatYen(yen))
-                            .laaTextStyle(.body)
-                            .fontWeight(.semibold)
-                            .monospacedDigit()
-                            .foregroundStyle(LAAColor.text)
-                    } else {
-                        Text(verbatim: LAACopy.Today.unconfirmed)
-                            .laaTextStyle(.note)
-                            .foregroundStyle(LAAColor.attention)
-                    }
-                    if let orig = LAATodayPaymentsEngine.formatOriginalCurrency(amount: occ.payment.amount, currency: occ.payment.parsedCurrency) {
-                        Text(verbatim: orig)
-                            .laaTextStyle(.note)
-                            .monospacedDigit()
-                            .foregroundStyle(LAAColor.secondaryText)
-                    }
-                }
-            }
-            .padding(.horizontal, highlighted ? LAASpace.s8 : 0)
-            .padding(.vertical, LAASpace.s12)
-            .frame(minHeight: LAACanvas.iphone.rowTwoLine, alignment: .leading)
-            .background(
-                highlighted ? LAAColor.selectionFill : Color.clear,
-                in: RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
-            )
-            .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(LAATactilePressButtonStyle())
-        .accessibilityIdentifier("laa.today.payments.item.\(occ.payment.id)")
     }
 
     // MARK: - Desktop Detail Column
