@@ -59,12 +59,12 @@ struct LAAStaffArtMetrics: Equatable, Sendable {
             thinking: LAAStaffArtBox(height: 0.587891, centerX: 0.500000, bottom: 0.808594)
         ),
         "cmo": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.730469, centerX: 0.500000, bottom: 0.890625),
-            thinking: LAAStaffArtBox(height: 0.631836, centerX: 0.479004, bottom: 0.830078)
+            still: LAAStaffArtBox(height: 0.669922, centerX: 0.500000, bottom: 0.849609),
+            thinking: LAAStaffArtBox(height: 0.677734, centerX: 0.479981, bottom: 0.851563)
         ),
         "cfo": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.673828, centerX: 0.499023, bottom: 0.835938),
-            thinking: LAAStaffArtBox(height: 0.599609, centerX: 0.499023, bottom: 0.816406)
+            still: LAAStaffArtBox(height: 0.703125, centerX: 0.500000, bottom: 0.867188),
+            thinking: LAAStaffArtBox(height: 0.705078, centerX: 0.500000, bottom: 0.869141)
         ),
         "cpo": LAAStaffArtMetrics(
             still: LAAStaffArtBox(height: 0.882813, centerX: 0.500000, bottom: 0.941406),
@@ -83,8 +83,8 @@ struct LAAStaffArtMetrics: Equatable, Sendable {
             thinking: LAAStaffArtBox(height: 0.612305, centerX: 0.500000, bottom: 0.824219)
         ),
         "design": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.705078, centerX: 0.500000, bottom: 0.861328),
-            thinking: LAAStaffArtBox(height: 0.615234, centerX: 0.472656, bottom: 0.828125)
+            still: LAAStaffArtBox(height: 0.751953, centerX: 0.500000, bottom: 0.884766),
+            thinking: LAAStaffArtBox(height: 0.707031, centerX: 0.499512, bottom: 0.865234)
         ),
         "researcher": LAAStaffArtMetrics(
             still: LAAStaffArtBox(height: 0.755859, centerX: 0.500000, bottom: 0.886719),
