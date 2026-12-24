@@ -462,9 +462,17 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
           flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, profile, launchNonce: (advisor.launchNonce ?? 0) + 1, reason: `${profile}:request_id_conflict_retry` } });
           return;
         }
-        const next = code !== 'owner_approval_required' && NO_RETRY.includes(code) ? pickAdvisor(config(), { after: profile }) : null;
+        // A quota block is not a retry of the same exhausted adviser: a usage limit
+        // or a refused route moves to the next enabled one at once. An unreadable
+        // meter (`probe_unavailable`) does not mean the quota is used up, so it
+        // gets one retry on the same profile before the next enabled one is used.
+        const probe = code === 'quota_exhausted' && error?.details?.kind === 'probe_unavailable'
+          && !(flow.failure?.step === 'advise' && flow.failure?.code === 'quota_exhausted');
+        const advance = code !== 'owner_approval_required'
+          && (NO_RETRY.includes(code) || (code === 'quota_exhausted' && !probe));
+        const next = advance ? pickAdvisor(config(), { after: profile }) : null;
         // This adviser cannot take a session now: the next enabled one is the configured fallback.
-        if (next) flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, profile: next, attempt: advisor.attempt + 1, reason: `${profile}:${code}` } });
+        if (next) flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, profile: next, attempt: advisor.attempt + 1, reason: `${profile}:${code}` }, ...ok });
         else fail(flow.id, 'advise', error, { final: code === 'owner_approval_required' });
       }
       return;

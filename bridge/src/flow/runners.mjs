@@ -11,7 +11,17 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parseMeetingReply } from './parse.mjs';
 
 // The Bridge runs under launchd with PATH=/usr/bin:/bin:/usr/sbin:/sbin, so the
-// binary is always an absolute path from the configuration.
+// binary is always an absolute path from the configuration. The staff member's
+// own tools still need the user-level bin directories on PATH.
+const TOOL_PATH = ['/Users/laa/.local/bin', '/opt/homebrew/bin'];
+const FALLBACK_PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+function pathWithTools(value) {
+  const parts = typeof value === 'string' ? value.split(':').filter(Boolean) : [];
+  const base = parts.length ? parts : FALLBACK_PATH;
+  const missing = TOOL_PATH.filter((entry) => !base.includes(entry));
+  return [...missing, ...base].join(':');
+}
+
 export function runHermesOneshot({ bin, profile, prompt, timeoutMs, outputLimitBytes = 65_536, toolsets = null, modelArgs = [], spawnImpl = spawn, env = process.env }) {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -19,7 +29,7 @@ export function runHermesOneshot({ bin, profile, prompt, timeoutMs, outputLimitB
     if (!bin || !existsSync(bin)) { done('absent', '', 'hermes_missing'); return; }
     let child;
     try {
-      child = spawnImpl(bin, ['-p', profile, ...modelArgs, ...(toolsets ? ['-t', toolsets] : []), '-z', prompt], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, HOME: env.HOME } });
+      child = spawnImpl(bin, ['-p', profile, ...modelArgs, ...(toolsets ? ['-t', toolsets] : []), '-z', prompt], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, HOME: env.HOME, PATH: pathWithTools(env.PATH) } });
     } catch { done('absent', '', 'spawn_failed'); return; }
     let out = '', size = 0, settled = false;
     const finish = (state, reason) => { if (settled) return; settled = true; clearTimeout(timer); done(state, out, reason); };
