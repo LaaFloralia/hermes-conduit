@@ -50,7 +50,7 @@ final class LAALaunchFilmUITests: XCTestCase {
         XCTAssertTrue(play.waitForExistence(timeout: 8))
         pause(1.2); still(app, "card"); mark("play"); play.tap()
         pause(4); still(app, "cassette-playing")
-        XCTAssertEqual(play.label, "Stop")
+        XCTAssertEqual(play.label, "Pause")   // the deck's own keys, named like the player's
         mark("next"); app.buttons["laa.tabbar.bgm.next"].tap()
         pause(3.5); still(app, "cassette-next")
         mark("stop"); play.tap(); pause(1.6)
@@ -157,6 +157,24 @@ final class LAALaunchFilmUITests: XCTestCase {
         let drive = launch(["-laa-tab", "studio", "-laa-studio-fixture", "v2", "-laa-assets-fixture", "normal"])
         let entry = drive.buttons["studio.drive"]
         if entry.waitForExistence(timeout: 15) { entry.tap(); pause(2.5); still(drive, "screen-drive") }
+    }
+
+    /// Japanese in the writing fields: whole at the top, on the same line empty and typed.
+    func testFilmFields() {
+        let words = "ごきげんな窓辺の花を、朝の光で。"
+        func write(_ name: String, _ app: XCUIApplication, _ identifier: String) {
+            let field = app.descendants(matching: .any)[identifier].firstMatch
+            guard field.waitForExistence(timeout: 20) else { return XCTFail("no \(identifier)") }
+            pause(1.5); still(app, "field-\(name)-empty")
+            field.tap(); pause(0.8); field.typeText(words); pause(1); still(app, "field-\(name)-typed")
+            app.terminate()
+        }
+        write("studio", launch(["-laa-tab", "studio", "-laa-studio-fixture", "v2"]), "laa.atelier.prompt")
+        let work = launch(["-laa-tab", "work", "-laa-work-section", "sessions"])
+        let row = work.descendants(matching: .any)["work.session.ses_c0c0c0c0c0c0c0c0"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        for _ in 0..<6 where !row.isHittable { work.swipeUp() }
+        row.tap(); write("session", work, "work.composer.field")
     }
 
     // MARK: - Helpers

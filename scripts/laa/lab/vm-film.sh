@@ -77,7 +77,7 @@ PY
 }
 for theme in ${LAA_FILM_THEMES:-light dark}; do
   xcrun simctl ui "$UDID" appearance "$theme"
-  for shot in ${LAA_FILM_SHOTS:-Parcel Tabs Cassette Deck Plan Chat Refresh Call Work Screens Theme}; do shoot "$theme" "$shot"; done
+  for shot in ${LAA_FILM_SHOTS:-Parcel Tabs Cassette Deck Plan Chat Refresh Call Work Screens Theme Fields}; do shoot "$theme" "$shot"; done
 done
 xcrun simctl ui "$UDID" appearance light
 

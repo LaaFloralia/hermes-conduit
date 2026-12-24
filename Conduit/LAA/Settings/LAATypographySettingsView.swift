@@ -178,13 +178,15 @@ extension View {
 }
 
 extension View {
-    /// The words shown in an empty multi-line field. The field sizes its empty line for the Latin serif, so its
-    /// own prompt cut the tops off Japanese; drawn over the field on the same baseline, nothing is cut.
+    /// The words shown in an empty multi-line field, on the line the typing starts on. The field sizes its line for
+    /// the Latin serif and cuts the tops off Japanese, both in its own prompt and in what is typed, so its lines
+    /// get the room here. (An empty field reports no usable baseline: align to its top.)
     func laaInputPlaceholder(_ words: String, shown: Bool) -> some View {
-        overlay(alignment: Alignment(horizontal: .leading, vertical: .firstTextBaseline)) {
+        laaInputLineRoom().overlay(alignment: .topLeading) {
             if shown {
                 Text(verbatim: words)
                     .laaInputTextFont()
+                    .laaInputLineRoom()
                     .foregroundStyle(LAAColor.secondaryText)
                     .lineLimit(1)
                     .fixedSize(horizontal: false, vertical: true)
@@ -192,6 +194,11 @@ extension View {
                     .accessibilityHidden(true)
             }
         }
+    }
+
+    @ViewBuilder
+    private func laaInputLineRoom() -> some View {
+        if #available(iOS 26, *) { lineHeight(.multiple(factor: 1.28)) } else { self }
     }
 }
 

@@ -51,6 +51,18 @@ final class ComposerPasteTextViewTests: XCTestCase {
 #endif
     }
 
+#if LAA_BUILD
+    func testOneLineSitsInTheMiddleOfTheField() {
+        for size in ChatTextSize.allCases {
+            let line = ChatTypography.inputFont(for: nil, size: size).lineHeight
+            let inset = ComposerPasteTextView.lineInset(for: nil, size: size), field = ComposerPasteTextView.minimumHeight(for: nil, size: size)
+            XCTAssertGreaterThanOrEqual(inset, 8)
+            XCTAssertLessThanOrEqual(inset * 2 + line, field + 1, "one line never makes the field grow")
+            XCTAssertEqual(inset + line / 2, field / 2, accuracy: 1.5, "\(size)")
+        }
+    }
+#endif
+
     // Tests that mutate UIPasteboard.general wrap their body in
     // withClearedGeneralPasteboard so they start from a known-empty clipboard
     // and leave nothing behind. A suite-wide setUp()/tearDown()
