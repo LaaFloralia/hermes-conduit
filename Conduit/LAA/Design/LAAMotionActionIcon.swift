@@ -74,6 +74,17 @@ struct LAAMotionActionSpec: Equatable, Sendable {
     let open: Bool
 
     var duration: TimeInterval { kind.duration }
+
+    /// The Floralia glyph of this action. Signs (close, back, next, send, share, fast) have none and stay one colour.
+    var flora: String? {
+        switch kind {
+        case .call, .search, .new, .refresh, .filter, .settings: kind.rawValue
+        case .favorite: selected ? "favorite" : "favorite-off"
+        case .lock: open ? "lock-open" : "lock"
+        case .close, .fast, .share, .back, .next, .send: nil
+        }
+    }
+
     var glyph: LAAMotionActionGlyph { LAAMotionActionGlyph(kind: kind, selected: selected, open: open) }
 
     init(kind: LAAMotionActionKind, selected: Bool = false, open: Bool = false) {
@@ -522,8 +533,11 @@ struct LAAMotionActionIcon: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.laaChromePressActive) private var pressActive
 
+    @Environment(\.laaIconMono) private var mono
+
     @State private var activeEvent: LAAMotionActionEvent?
     @State private var generation: Int = 0
+    @State private var floraPlays = 0
     @State private var sawImpulse = false
 
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
@@ -533,7 +547,9 @@ struct LAAMotionActionIcon: View {
     var body: some View {
         let mirrored = spec.kind.mirrorsInRTL && isRTL
         ZStack {
-            if let event = activeEvent, event.kind == spec.kind {
+            if !mono, let flora = spec.flora {
+                LAAFloraIcon(flora, size: size, trigger: floraPlays)
+            } else if let event = activeEvent, event.kind == spec.kind {
                 LAAMotionActionDetailView(event: event, size: size, strokeWidth: strokeWidth,
                                           reduceMotion: reduceMotion, onComplete: complete)
                     .id(event.serial)
@@ -580,6 +596,10 @@ struct LAAMotionActionIcon: View {
     private func trigger(kind: LAAMotionActionKind, selected: Bool, open: Bool,
                          direction: LAAMotionActionDirection, duration: TimeInterval) {
         guard !reduceMotion, scenePhase == .active, visibleActive else { return }
+        if !mono, spec.flora != nil {
+            floraPlays += 1
+            return
+        }
         generation &+= 1
         let event = LAAMotionActionEvent(serial: generation, kind: kind, selected: selected,
                                          open: open, direction: direction, duration: duration)

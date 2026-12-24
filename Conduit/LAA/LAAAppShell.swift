@@ -449,7 +449,7 @@ struct LAAAppShell: View {
         // back navigation; they never switch the bottom tab bar (owner, 2026-12-02).
         // Kit 0.5.0's bar draws the owner's picture in the right capsule and the card's header
         // (owner name + Administration) itself; the host supplies only the rows.
-        .laaMotionGlassTabBar(glassTabs, selection: $selectedTab, isExpanded: $settingsCardOpen,
+        .laaGlassTabBar(glassTabs, selection: $selectedTab, isExpanded: $settingsCardOpen,
                               isHidden: barHidden, app: .owner(version: "")) {
             LAAAppSettingsCard(openSettings: { settingsCardOpen = false; onRequestSettings() },
                                showsSettingsEntry: false)
@@ -467,10 +467,7 @@ struct LAAAppShell: View {
 
     private var glassTabs: [LAAGlassTab<LAATab>] {
         LAATab.destinations.map { tab in
-            if let artwork = tab.barArtwork {
-                return LAAGlassTab(tab, title: tab.title, image: artwork.regular, selectedImage: artwork.selected)
-            }
-            return LAAGlassTab(tab, title: tab.title, icon: tab.icon, badge: tab == .work ? decisionCount : 0)
+            LAAGlassTab(tab, title: tab.title, icon: tab.icon, flora: tab.flora, badge: tab == .work ? decisionCount : 0)
         }
     }
 

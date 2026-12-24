@@ -36,6 +36,7 @@ public struct LAAButtonStyle: ButtonStyle {
             .padding(.horizontal, kind == .text ? 0 : s.paddingH)
             .frame(minHeight: s.height)
             .foregroundStyle(foreground)
+            .environment(\.laaIconMono, kind == .primary)
             .background {
                 switch kind {
                 case .primary: shape.fill(palette.accentFill.opacity(configuration.isPressed ? 0.85 : 1))

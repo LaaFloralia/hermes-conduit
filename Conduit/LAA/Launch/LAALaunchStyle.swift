@@ -9,8 +9,10 @@ enum LAALaunchStyle: String, CaseIterable, Identifiable, Sendable {
     case rise
     /// A stickered parcel torn open (`LAAParcelLaunch`).
     case parcel
+    /// Straight to the app.
+    case off
 
-    static let defaultStyle = LAALaunchStyle.rise
+    static let defaultStyle = LAALaunchStyle.parcel
     var id: String { rawValue }
 }
 
@@ -50,6 +52,7 @@ struct LAALaunchOpening: View {
         switch style {
         case .rise: LAAStaffRise(interrupted: interrupted, dismissed: $dismissed)
         case .parcel: LAAParcelLaunch(interrupted: interrupted, dismissed: $dismissed)
+        case .off: Color.clear.allowsHitTesting(false).onAppear { dismissed = true }
         }
     }
 }
@@ -69,8 +72,9 @@ struct LAAAppearanceLaunchRow: View {
                 Haptics.selection()
                 store.select(next)
             })) {
-                Text(verbatim: "Staff Rise").tag(LAALaunchStyle.rise)
                 Text(verbatim: "Parcel").tag(LAALaunchStyle.parcel)
+                Text(verbatim: "Staff Rise").tag(LAALaunchStyle.rise)
+                Text(verbatim: "Off").tag(LAALaunchStyle.off)
             } label: {
                 Text(verbatim: "Opening")
             }

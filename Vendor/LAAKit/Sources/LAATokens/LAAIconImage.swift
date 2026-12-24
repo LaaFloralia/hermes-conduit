@@ -5,14 +5,15 @@ import UIKit
 import AppKit
 #endif
 
-/// A Phosphor glyph (or the mapped SF Symbol) at one of the four icon sizes (16/18/20/24).
+/// The Floralia glyph of a concept, else its Phosphor glyph (or mapped SF Symbol), at one of the four icon
+/// sizes (16/18/20/24). On a filled ground (`laaIconMono`) always the one-colour glyph.
 /// Regular by default; `selected` draws the fill weight. Colour comes from `foregroundStyle`
 /// (default `textMuted`; `accent` for tappable/selected per DESIGN.md).
 public struct LAAIconImage: View {
     public let icon: LAAIcon
     public let size: Double
     public let selected: Bool
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaIconMono) private var mono
 
     public init(_ icon: LAAIcon, size: Double = LAAIconSize.default, selected: Bool = false) {
         self.icon = icon
@@ -22,7 +23,9 @@ public struct LAAIconImage: View {
 
     public var body: some View {
         Group {
-            if icon.prefersSFSymbol {
+            if !mono, LAAFloraIcon.has(icon.rawValue) {
+                LAAFloraIcon(icon.rawValue, size: size, selected: selected)
+            } else if icon.prefersSFSymbol {
                 Image(systemName: Self.symbolName(icon.sfSymbol, selected: selected))
                     .font(.system(size: size * 0.85, weight: .regular))
                     .frame(width: size, height: size)

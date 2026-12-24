@@ -21,11 +21,14 @@ public struct LAAGlassTab<ID: Hashable>: Identifiable {
     public let selectedImage: Image?
     /// One part of the selected artwork, drawn over it in `second`.
     public let selectedAccent: Image?
+    /// A Floralia glyph by name, for a destination with no concept of its own in `LAAIcon`.
+    public let flora: String?
     public var badge: Int
 
-    /// A kit icon (Phosphor regular, fill when selected).
-    public init(_ id: ID, title: String, icon: LAAIcon, badge: Int = 0) {
+    /// A kit icon: its Floralia glyph, which moves once when the lens lands on it.
+    public init(_ id: ID, title: String, icon: LAAIcon, flora: String? = nil, badge: Int = 0) {
         self.id = id; self.title = title; self.icon = icon; self.image = nil; self.selectedImage = nil
+        self.flora = flora
         self.selectedAccent = nil; self.badge = badge
     }
 
@@ -33,6 +36,7 @@ public struct LAAGlassTab<ID: Hashable>: Identifiable {
     public init(_ id: ID, title: String, image: Image, selectedImage: Image, selectedAccent: Image? = nil,
                 badge: Int = 0) {
         self.id = id; self.title = title; self.icon = nil; self.image = image; self.selectedImage = selectedImage
+        self.flora = nil
         self.selectedAccent = selectedAccent; self.badge = badge
     }
 
@@ -772,7 +776,9 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
     @ViewBuilder
     private func tabIcon(_ tab: LAAGlassTab<ID>, selected: Bool, size: Double = LAATabBarToken.icon) -> some View {
         Group {
-            if let icon = tab.icon {
+            if let flora = tab.flora, LAAFloraIcon.has(flora) {
+                LAAFloraIcon(flora, size: size, selected: selected)
+            } else if let icon = tab.icon {
                 LAAIconImage(icon, size: size, selected: selected)
             } else if let image = tab.artwork(selected: selected) {
                 // Drawn as a mask: an Image here (SF Symbol or UIImage) keeps its own spoken
