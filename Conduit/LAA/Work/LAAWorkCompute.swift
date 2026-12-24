@@ -789,7 +789,6 @@ struct LAAWorkGoogleSheet: View {
         }
         .padding(LAASpace.s24)
         .background(LAAColor.background)
-        .laaPaletteMatchesAppearance()
         .accessibilityIdentifier("work.sessions.compute.detail")
     }
 
@@ -909,7 +908,6 @@ struct LAAWorkGoogleSheet: View {
                 }
             }
         }
-        .laaPaletteMatchesAppearance()
         .accessibilityElement(children: .combine)
     }
 
@@ -922,7 +920,6 @@ struct LAAWorkGoogleSheet: View {
                 .laaTextStyle(.note).monospacedDigit().foregroundStyle(LAAColor.text)
             Spacer(minLength: 0)
         }
-        .laaPaletteMatchesAppearance()
         .accessibilityElement(children: .combine)
     }
 
@@ -1312,7 +1309,7 @@ enum LAAWorkReviewerFixture {
                         "checkedItems": ["Sessions の並び", "計算セル", "検収シート", "詳細シート"],
                         "surfaceTruth": [
                             "ok": false,
-                            "required": ["iphone_testflight", "mac_app"],
+                            "required": ["ios_testflight", "mac_app"],
                             "failedCodes": ["surface_truth_ios_unverified", "surface_truth_missing_proof"],
                         ],
                         "checkedCount": 4, "unmetCount": 2, "residualCount": 1,
@@ -1323,7 +1320,7 @@ enum LAAWorkReviewerFixture {
                     reviewer: [
                         "status": "needs_owner", "verifierBy": "reviewer",
                         "note": longDecisionNote,
-                        "surfaceTruth": ["ok": true, "required": ["iphone_testflight"], "failedCodes": []],
+                        "surfaceTruth": ["ok": true, "required": ["ios_testflight"], "failedCodes": []],
                         "checkedCount": 3, "unmetCount": 0, "residualCount": 0,
                         "updatedAt": at(now, 900),
                     ]),

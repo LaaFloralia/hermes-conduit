@@ -424,6 +424,7 @@ struct LAAWorkDesktopSessionsView: View {
     @State private var selectedID: String?
     #endif
     @State private var scrollTargetID: String?
+    @State private var reviewFocusID: String?
     @State private var userClearedSelection = false
     @State private var failure: String?
     @State private var engineDown = false
@@ -497,6 +498,7 @@ struct LAAWorkDesktopSessionsView: View {
     /// the Mac, the one detail column otherwise. Nil empties it.
     private func select(_ id: String?) {
         if scrollTargetID != nil { scrollTargetID = nil }
+        if reviewFocusID != nil { reviewFocusID = nil }
         userClearedSelection = (id == nil)
         #if targetEnvironment(macCatalyst)
         if let id { panes.open(id) } else { panes.clear() }
@@ -539,7 +541,7 @@ struct LAAWorkDesktopSessionsView: View {
                                     tally: LAAWorkReviewerTally(sessions: displayedSessions),
                                     sessions: displayedSessions,
                                     onOpenSession: { sessionID in
-                                        openResolvedSession(sessionID, archived: false)
+                                        openResolvedSession(sessionID, archived: false, focusReviewer: true)
                                     },
                                     compact: true, inline: true
                                 )
@@ -550,7 +552,7 @@ struct LAAWorkDesktopSessionsView: View {
                                     tally: LAAWorkReviewerTally(sessions: displayedSessions),
                                     sessions: displayedSessions,
                                     onOpenSession: { sessionID in
-                                        openResolvedSession(sessionID, archived: false)
+                                        openResolvedSession(sessionID, archived: false, focusReviewer: true)
                                     },
                                     compact: true
                                 )
@@ -674,14 +676,16 @@ struct LAAWorkDesktopSessionsView: View {
             #if targetEnvironment(macCatalyst)
             LAAWorkPaneArea(layout: $panes, sessions: allKnownSessions, projects: projects, options: options, drafts: drafts,
                             canCreate: bridge.status == .paired, onNewSession: { showLauncher = true },
-                            onModalPresentedChange: { paneModalPresented = $0 })
+                            onModalPresentedChange: { paneModalPresented = $0 },
+                            reviewFocusID: reviewFocusID)
                 .environment(\.laaMacModalPresented, effectiveModalPresented)
             #else
             if let selected {
                 NavigationStack {
                     LAAWorkSessionDetail(id: selected.id, projects: projects, workspaces: [], drafts: drafts,
                                          seed: selected, initialChildren: allKnownSessions.filter { $0.parentId == selected.id },
-                                         cacheDeviceID: bridge.deviceID)
+                                         cacheDeviceID: bridge.deviceID,
+                                         focusReviewer: reviewFocusID == selected.id)
                         .id(selected.id)
                 }
             } else {
@@ -949,7 +953,7 @@ struct LAAWorkDesktopSessionsView: View {
         #endif
     }
 
-    @MainActor private func openResolvedSession(_ id: String, archived: Bool) {
+    @MainActor private func openResolvedSession(_ id: String, archived: Bool, focusReviewer: Bool = false) {
         ensurePanesRestored()
         #if targetEnvironment(macCatalyst)
         knownIDs.insert(id)
@@ -957,6 +961,7 @@ struct LAAWorkDesktopSessionsView: View {
         if showArchived != archived { showArchived = archived }
         if searching { search = "" }
         select(id)
+        reviewFocusID = focusReviewer ? id : nil
         scrollTargetID = id
     }
 

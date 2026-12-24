@@ -119,7 +119,7 @@ const sessions = [
       note: '撮影が古い版のままです。440幅の画面も不足しています。',
       evidence: 'スクリーンショット3枚とログを確認しました。',
       checkedItems: ['Sessions の並び', '計算セル', '検収シート', '詳細シート'],
-      surfaceTruth: { ok: false, required: ['iphone_testflight', 'mac_app'],
+      surfaceTruth: { ok: false, required: ['ios_testflight', 'mac_app'],
         failedCodes: ['surface_truth_ios_unverified', 'surface_truth_missing_proof'] },
       verifierBy: 'reviewer', reworkCount: 2, updatedAt: at(12),
       checkedCount: 4, unmetCount: 2, residualCount: 1,

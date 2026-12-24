@@ -1303,6 +1303,60 @@ final class LAAWorkTests: XCTestCase {
         )
     }
 
+    func testWorkTranscriptScrollShortReviewerPageStaysParkedUntilJumpToEnd() {
+        var scroll = LAAWorkTranscriptScrollState()
+        let short = LAAWorkTranscriptGeometry(contentHeight: 300, containerHeight: 700, contentOffsetY: 0, bottomInset: 0)
+        XCTAssertEqual(
+            scroll.applyGeometry(short, openingReady: true, needsDecision: false, focusReviewer: true, isUserScrolling: false, isScrollIdle: true),
+            .top
+        )
+        XCTAssertTrue(scroll.parkedOnReviewer)
+        XCTAssertTrue(scroll.followsConversation)
+        XCTAssertFalse(scroll.newArrival(needsDecision: false))
+
+        // History lands and the page grows: still parked on the review, not sent to bottom.
+        let tall = LAAWorkTranscriptGeometry(contentHeight: 2400, containerHeight: 700, contentOffsetY: 0, bottomInset: 0)
+        XCTAssertNil(
+            scroll.applyGeometry(tall, openingReady: true, needsDecision: false, focusReviewer: true, isUserScrolling: false, isScrollIdle: true)
+        )
+        XCTAssertTrue(scroll.parkedOnReviewer)
+        XCTAssertFalse(scroll.newArrival(needsDecision: false))
+
+        // Jumping to the end clears the park and resumes following without re-parking.
+        scroll.returnToEnd()
+        XCTAssertFalse(scroll.parkedOnReviewer)
+        XCTAssertTrue(scroll.followsConversation)
+        XCTAssertTrue(scroll.newArrival(needsDecision: false))
+        let atBottom = LAAWorkTranscriptGeometry(contentHeight: 2400, containerHeight: 700, contentOffsetY: 1700, bottomInset: 0)
+        XCTAssertNil(
+            scroll.applyGeometry(atBottom, openingReady: true, needsDecision: false, focusReviewer: true, isUserScrolling: false, isScrollIdle: true)
+        )
+        XCTAssertTrue(scroll.followsConversation)
+        XCTAssertFalse(scroll.parkedOnReviewer)
+
+        // iOS 17 legacy path: a short reviewer page keeps following true but stays parked.
+        var legacy = LAAWorkTranscriptScrollState()
+        XCTAssertEqual(
+            legacy.applyLegacyGeometry(contentHeight: 300, viewportHeight: 700, openingReady: true, needsDecision: false, focusReviewer: true),
+            .top
+        )
+        XCTAssertTrue(legacy.parkedOnReviewer)
+        XCTAssertTrue(legacy.followsConversation)
+        XCTAssertFalse(legacy.showsJump)
+        XCTAssertFalse(legacy.newArrival(needsDecision: false))
+
+        // parkOnReviewer resets drag/follow state and returnToEnd clears the park.
+        var parked = LAAWorkTranscriptScrollState()
+        parked.userStartedDrag()
+        parked.parkOnReviewer()
+        XCTAssertTrue(parked.parkedOnReviewer)
+        XCTAssertFalse(parked.userDragged)
+        XCTAssertFalse(parked.followsConversation)
+        parked.returnToEnd()
+        XCTAssertFalse(parked.parkedOnReviewer)
+        XCTAssertTrue(parked.followsConversation)
+    }
+
     /// A busy picture of `pixels` drawn as `tile`-pixel squares in a fixed pseudo-random order,
     /// held at `scale` (3 is an iPhone screenshot as UIKit hands it over).
     private func busyPicture(pixels: CGSize, tile: CGFloat, scale: CGFloat) -> UIImage {
@@ -1320,6 +1374,7 @@ final class LAAWorkTests: XCTestCase {
             while y < points.height {
                 var x: CGFloat = 0
                 while x < points.width {
+                    // laa-design:allow hard-colour Random pixel colours for the screenshot fixture.
                     UIColor(red: next(), green: next(), blue: next(), alpha: 1).setFill()
                     context.fill(CGRect(x: x, y: y, width: step, height: step))
                     x += step
@@ -1403,7 +1458,7 @@ final class LAAWorkTests: XCTestCase {
             "reviewer": {
               "status": "verified",
               "verifierBy": "reviewer",
-              "surfaceTruth": { "ok": true, "required": ["iphone_testflight"] }
+              "surfaceTruth": { "ok": true, "required": ["ios_testflight"] }
             }
           }
         ]
@@ -2415,7 +2470,7 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(LAAWorkReviewerCopy.failureMessage("something_else"), "そのほかの未達 1件")
         let reviewer = LAAWorkSession.ReviewerState(
             status: "rework",
-            surfaceTruth: .init(ok: false, required: ["iphone_testflight"],
+            surfaceTruth: .init(ok: false, required: ["ios_testflight"],
                                 failedCodes: ["surface_truth_ios_unverified", "something_else"]),
             checkedCount: 4, unmetCount: 2, residualCount: 1
         )
@@ -2560,7 +2615,7 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(LAAWorkReviewerCopy.headerLine2(snapshot: idle, sessions: [], tally: LAAWorkReviewerTally(), now: now).full, "Last 3m")
         XCTAssertEqual(LAAWorkReviewerCopy.hero(idle, sessions: [], now: now).sentence, "現在、検収処理は動いていません。")
         XCTAssertEqual(
-            LAAWorkReviewerCopy.requiredSurfacesText(["iphone_testflight", "mac_app", "custom_surface"]),
+            LAAWorkReviewerCopy.requiredSurfacesText(["ios_testflight", "mac_app", "custom_surface"]),
             "iPhone（TestFlight）、Macアプリ、その他の対象面 1件"
         )
         var reviewerScroll = LAAWorkTranscriptScrollState()
@@ -2588,6 +2643,26 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(LAAWorkReviewerCopy.stateWord(LAAReviewerSnapshot(state: "stale")).tone, .attention)
         XCTAssertEqual(LAAWorkReviewerCopy.stateWord(LAAReviewerSnapshot(state: "disabled")).text, "Off")
         XCTAssertEqual(LAAWorkReviewerCopy.stateWord(LAAReviewerSnapshot(state: "deferred", open: 2)).text, "Waiting 2")
+    }
+
+    func testReviewerSurfaceLabelsCoverEveryBridgeSurfaceKey() {
+        // Every surface key emitted by bridge/src/flow/surface-truth.mjs.
+        let bridgeKeys = [
+            "ios_testflight", "mac_app", "web_top_route", "web_explicit_route",
+            "web_route", "web_visual_asset", "drive_video",
+        ]
+        for key in bridgeKeys {
+            let label = LAAWorkReviewerCopy.surfaceLabel(key)
+            XCTAssertNotNil(label, "Missing Japanese label for bridge surface key \(key)")
+            XCTAssertNotEqual(label ?? "", "その他", "Bridge surface key \(key) fell back to その他")
+        }
+        let text = LAAWorkReviewerCopy.requiredSurfacesText(bridgeKeys)
+        XCTAssertNotNil(text)
+        XCTAssertFalse(text?.contains("その他") ?? true, "Bridge surface keys must not produce その他: \(text ?? "nil")")
+        XCTAssertEqual(
+            LAAWorkReviewerCopy.requiredSurfacesText(["ios_testflight", "mac_app", "web_top_route", "web_explicit_route", "web_visual_asset", "drive_video"]),
+            "iPhone（TestFlight）、Macアプリ、Webトップ、Webページ、Webの画像・3D、動画（Drive）"
+        )
     }
 
     func testReviewerFixturesCoverAllSixAcceptanceStates() throws {

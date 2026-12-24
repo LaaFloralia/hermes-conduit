@@ -4,7 +4,9 @@ import SwiftUI
 /// `caution`, under 10 % `critical`; no reading = the rule only (no text). Not for Usage cards (LAAUsageBar).
 public struct LAAMeter: View {
     let remaining: Double?
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @LAAReduceMotion private var reduceMotion
     @State private var shown: Double = 0
 
@@ -36,7 +38,9 @@ public struct LAAMeter: View {
 /// The Usage bar: 4 pt, square ends, `rule` track, the value in accent/caution/critical. Usage and widgets only.
 public struct LAAUsageBar: View {
     let remaining: Double?
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @LAAReduceMotion private var reduceMotion
     @State private var shown: Double = 0
 
@@ -83,7 +87,9 @@ struct LAAMeterArrival: ViewModifier {
 public struct LAAStatusMark: View {
     public enum State: Sendable { case running, attention, waiting, done, failed }
     let state: State
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
 
     public init(_ state: State) { self.state = state }
 

@@ -38,6 +38,9 @@ struct LAAWorkTranscriptScrollState: Equatable {
     private(set) var userDragged = false
     private(set) var parkedOnDecision = false
     private(set) var parkedOnReviewer = false
+    /// The reviewer focus has already parked once; a later jump to the end or
+    /// drag must not send the page back to the top on the next geometry pass.
+    private var reviewerFocusApplied = false
     private(set) var followsConversation = true
     private(set) var measuredContent: CGFloat = 0
     private(set) var measuredViewport: CGFloat = 0
@@ -53,6 +56,7 @@ struct LAAWorkTranscriptScrollState: Equatable {
         userDragged = false
         parkedOnDecision = false
         parkedOnReviewer = false
+        reviewerFocusApplied = false
         followsConversation = true
         measuredContent = 0
         measuredViewport = 0
@@ -78,6 +82,15 @@ struct LAAWorkTranscriptScrollState: Equatable {
         lastAutoBottomViewport = nil
     }
 
+    mutating func parkOnReviewer() {
+        parkedOnReviewer = true
+        reviewerFocusApplied = true
+        userDragged = false
+        followsConversation = false
+        lastAutoBottomContent = nil
+        lastAutoBottomViewport = nil
+    }
+
     mutating func parkOnDecision(explicit: Bool) -> Bool {
         if !explicit && (!didInitialScroll || userDragged) {
             return false
@@ -96,7 +109,7 @@ struct LAAWorkTranscriptScrollState: Equatable {
     }
 
     mutating func newArrival(needsDecision: Bool) -> Bool {
-        guard didInitialScroll, !userDragged, followsConversation, !needsDecision else {
+        guard didInitialScroll, !userDragged, !parkedOnReviewer, followsConversation, !needsDecision else {
             return false
         }
         lastAutoBottomContent = nil
@@ -131,8 +144,9 @@ struct LAAWorkTranscriptScrollState: Equatable {
             if (parkedOnDecision && needsDecision) || (parkedOnReviewer && focusReviewer) {
                 return nil
             }
-            if focusReviewer {
+            if focusReviewer && !reviewerFocusApplied {
                 parkedOnReviewer = true
+                reviewerFocusApplied = true
             }
             return needsInitial ? .top : nil
         }
@@ -158,8 +172,9 @@ struct LAAWorkTranscriptScrollState: Equatable {
         }
 
         didInitialScroll = true
-        if focusReviewer {
+        if focusReviewer && !reviewerFocusApplied {
             parkedOnReviewer = true
+            reviewerFocusApplied = true
             followsConversation = false
             lastAutoBottomContent = nil
             lastAutoBottomViewport = nil
@@ -207,8 +222,9 @@ struct LAAWorkTranscriptScrollState: Equatable {
         guard !(parkedOnDecision && needsDecision) else { return nil }
         if contentHeight > viewportHeight + 1 {
             didInitialScroll = true
-            if focusReviewer {
+            if focusReviewer && !reviewerFocusApplied {
                 parkedOnReviewer = true
+                reviewerFocusApplied = true
                 followsConversation = false
                 return .top
             }
@@ -222,12 +238,13 @@ struct LAAWorkTranscriptScrollState: Equatable {
         }
         let needsInitial = !didInitialScroll
         didInitialScroll = true
-        if focusReviewer {
+        if focusReviewer && !reviewerFocusApplied {
             parkedOnReviewer = true
-            followsConversation = false
-        } else {
-            followsConversation = true
+            reviewerFocusApplied = true
         }
+        // A short reviewer page has nothing to scroll; the parked flag alone
+        // keeps new arrivals from sending it to the bottom.
+        followsConversation = true
         return needsInitial ? .top : nil
     }
 

@@ -109,18 +109,23 @@ struct LAAIslandShape: Shape {
     var lip: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let body = Path(roundedRect: rect, cornerRadius: rect.height / 2, style: .continuous)
-        guard lip > 0.1 else { return body }
+        // Keep the system Dynamic Island hardware silhouette untouched: draw only the central
+        // lower-lip extension with a short vertical overlap into the black hardware pill.
+        // Total lip width (max 64 pt) stays strictly inside both 95 pt (iPhone 18 Pro) and
+        // 126 pt Islands so neither side widens or snaps; zero lip draws nothing.
+        guard lip > 0.1 else { return Path() }
         var path = Path()
-        let half: CGFloat = 40, root = rect.maxY - 5
+        let half = min(CGFloat(32), rect.width * 0.34)
+        let root = rect.maxY - 6
         path.move(to: CGPoint(x: rect.midX - half, y: root))
-        path.addCurve(to: CGPoint(x: rect.midX, y: rect.maxY + lip), control1: CGPoint(x: rect.midX - half * 0.6, y: root),
+        path.addCurve(to: CGPoint(x: rect.midX, y: rect.maxY + lip),
+                      control1: CGPoint(x: rect.midX - half * 0.6, y: root),
                       control2: CGPoint(x: rect.midX - half * 0.5, y: rect.maxY + lip))
-        path.addCurve(to: CGPoint(x: rect.midX + half, y: root), control1: CGPoint(x: rect.midX + half * 0.5, y: rect.maxY + lip),
+        path.addCurve(to: CGPoint(x: rect.midX + half, y: root),
+                      control1: CGPoint(x: rect.midX + half * 0.5, y: rect.maxY + lip),
                       control2: CGPoint(x: rect.midX + half * 0.6, y: root))
         path.closeSubpath()
-        // Filled together: overlapping the other way round would cut a hole.
-        return body.union(path)
+        return path
     }
 }
 
@@ -149,8 +154,8 @@ struct LAAStaffRefreshFrame: View {
                     // Whatever is above the opening is still inside.
                     .mask(alignment: .top) { Rectangle().padding(.top, opening) }
             }
-            if hasIsland {
-                // laa-design:allow hard-colour The Dynamic Island is the hardware's black.
+            if hasIsland, pose.lip > 0.1 {
+                // laa-design:allow hard-colour The Dynamic Island lip extension matches the hardware's black.
                 LAAIslandShape(lip: pose.lip).fill(.black)
                     .frame(width: Self.islandSize.width, height: Self.islandSize.height)
                     .offset(y: Self.islandTop)

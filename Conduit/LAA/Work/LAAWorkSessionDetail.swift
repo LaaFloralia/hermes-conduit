@@ -596,6 +596,12 @@ struct LAAWorkSessionDetail: View {
                     placeLegacy(scrollController.state.measuredContent, scrollController.state.measuredViewport)
                 }
             }
+            .onChange(of: focusReviewer) { _, focus in
+                guard focus, session?.reviewer != nil else { return }
+                scrollController.state.parkOnReviewer()
+                syncScrollJump()
+                scrollRequest.move(to: .top)
+            }
             .onChange(of: historyReady) { _, ready in
                 if ready {
                     endOpenSignpost()
@@ -733,7 +739,7 @@ struct LAAWorkSessionDetail: View {
                     if session.needsDecision { LAAWorkSessionDecision(sessionID: id, drafts: drafts) { observationEpoch += 1 }.id("decision-start") }
                     if conversationUnavailable {
                         Text(verbatim: "履歴の応答がありません。接続を確認し、もう一度お試しください。")
-                            .foregroundStyle(LAAColor.attention)
+                            .foregroundStyle(LAAColor.end)
                     } else if !historyReady {
                         // Header and field are usable at once; only the
                         // history is still on its way (BUS-575). The wait is
@@ -1027,7 +1033,7 @@ struct LAAWorkSessionDetail: View {
             geometry,
             openingReady: openingReady,
             needsDecision: session?.needsDecision == true,
-            focusReviewer: focusReviewer && session?.reviewer != nil,
+            focusReviewer: (focusReviewer || scrollController.state.parkedOnReviewer) && session?.reviewer != nil,
             isUserScrolling: interacting,
             isScrollIdle: idle
         )
@@ -1044,7 +1050,7 @@ struct LAAWorkSessionDetail: View {
             viewportHeight: viewport,
             openingReady: openingReady,
             needsDecision: session?.needsDecision == true,
-            focusReviewer: focusReviewer && session?.reviewer != nil
+            focusReviewer: (focusReviewer || scrollController.state.parkedOnReviewer) && session?.reviewer != nil
         )
         syncScrollJump()
         if let target {

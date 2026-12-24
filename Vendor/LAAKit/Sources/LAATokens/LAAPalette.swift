@@ -50,6 +50,16 @@ public struct LAAPalette: Sendable, Equatable {
     }
 }
 
+public extension LAAPalette {
+    /// This palette, resolved for the given appearance. Returns the palette unchanged when it already
+    /// matches the appearance; otherwise keeps the theme set and Increase Contrast.
+    func matching(_ scheme: ColorScheme) -> LAAPalette {
+        let dark = scheme == .dark
+        return isDark == dark ? self
+            : LAAPalette(theme: LAAThemeSets.set(id: themeID), dark: dark, increasedContrast: increasedContrast)
+    }
+}
+
 private struct LAAPaletteKey: EnvironmentKey {
     static let defaultValue = LAAPalette()
 }
@@ -89,9 +99,7 @@ private struct LAAPaletteAppearanceMatch: ViewModifier {
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let dark = scheme == .dark
-        content.environment(\.laaPalette, palette.isDark == dark ? palette
-            : LAAPalette(theme: LAAThemeSets.set(id: palette.themeID), dark: dark, increasedContrast: palette.increasedContrast))
+        content.environment(\.laaPalette, palette.matching(scheme))
     }
 }
 

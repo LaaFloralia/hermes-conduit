@@ -753,10 +753,12 @@ enum LAAWorkReviewerCopy {
 
     static func surfaceLabel(_ raw: String) -> String? {
         switch raw {
-        case "iphone_testflight": return "iPhone（TestFlight）"
+        case "ios_testflight": return "iPhone（TestFlight）"
         case "mac_app": return "Macアプリ"
-        case "web": return "Web"
-        case "watch_app": return "Apple Watch"
+        case "web_top_route": return "Webトップ"
+        case "web_explicit_route", "web_route": return "Webページ"
+        case "web_visual_asset": return "Webの画像・3D"
+        case "drive_video": return "動画（Drive）"
         default: return nil
         }
     }

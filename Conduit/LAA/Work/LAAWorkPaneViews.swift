@@ -21,6 +21,7 @@ struct LAAWorkPaneArea: View {
     let canCreate: Bool
     let onNewSession: () -> Void
     var onModalPresentedChange: (Bool) -> Void = { _ in }
+    var reviewFocusID: String? = nil
 
     private struct InitialInstructionTarget: Identifiable {
         let id: String
@@ -76,6 +77,7 @@ struct LAAWorkPaneArea: View {
                         canSplitRight: Self.canSplit(pane.id, axis: .horizontal, canSplitLayout: layout.canSplit, size: size, frames: layoutFrames),
                         canSplitDown: Self.canSplit(pane.id, axis: .vertical, canSplitLayout: layout.canSplit, size: size, frames: layoutFrames),
                         canCreate: canCreate,
+                        focusReviewer: pane.sessionID != nil && pane.sessionID == reviewFocusID,
                         onFocus: { if layout.focusedID != pane.id { layout.focus(pane.id) } },
                         onSplit: { edge in withAnimation(LAAGlassMotion.event(.bar)) { _ = layout.split(pane.id, edge: edge) } },
                         onClose: { withAnimation(LAAGlassMotion.event(.bar)) { layout.close(pane.id) } },
@@ -251,6 +253,7 @@ private struct LAAWorkPaneView: View {
     let canSplitRight: Bool
     let canSplitDown: Bool
     let canCreate: Bool
+    let focusReviewer: Bool
     let onFocus: () -> Void
     let onSplit: (LAAWorkPaneLayout.Edge) -> Void
     let onClose: () -> Void
@@ -320,7 +323,8 @@ private struct LAAWorkPaneView: View {
             NavigationStack {
                 LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts,
                                      seed: listed, initialChildren: sessions.filter { $0.parentId == id },
-                                     cacheDeviceID: bridge.deviceID) { entry, visible in
+                                     cacheDeviceID: bridge.deviceID,
+                                     focusReviewer: focusReviewer) { entry, visible in
                     headings.update(entry, visible: visible)
                 }
                     // The pane's heading names the session; the bar would
