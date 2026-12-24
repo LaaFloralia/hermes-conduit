@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// A file row in the desktop list: the name, then kind, updated and size on a
@@ -37,7 +38,7 @@ struct LAADriveDesktopRow: View {
 
     private var stacked: some View {
         HStack(spacing: LAASpacing.x3) {
-            Image(systemName: entry.item.symbol).foregroundStyle(LAAColor.link).accessibilityHidden(true)
+            LAASymbol(entry.item.symbol).foregroundStyle(LAAColor.link).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: LAASpacing.x1) {
                 Text(verbatim: entry.item.name).laaTextStyle(.body).foregroundStyle(LAAColor.text)
                     .lineLimit(2).multilineTextAlignment(.leading)

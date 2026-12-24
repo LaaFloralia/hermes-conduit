@@ -9,6 +9,7 @@
 
 import GameController
 import SwiftUI
+import LAAKit
 
 /// What the user typed into a model search. Every word has to appear in the
 /// model's id or label or in its provider's names, so "sonnet openrouter"
@@ -78,7 +79,7 @@ struct ModelSearchResultText: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             HStack(spacing: 4) {
-                Image(systemName: "cube.transparent")
+                LAASymbol("cube.transparent")
                     .accessibilityHidden(true)
                 Text(verbatim: provider)
                     .lineLimit(1)

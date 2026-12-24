@@ -233,7 +233,7 @@ struct GroupChatView: View {
                                 } label: {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(LAAChatLabels.text("Delivery is unknown. Check this chat before sending again."))
-                                        Label(LAAChatLabels.text("Retry"), systemImage: "arrow.clockwise")
+                                        Label { Text(verbatim: LAAChatLabels.text("Retry")) } icon: { LAASymbol("arrow.clockwise") }
                                     }
                                     .font(.caption.weight(.semibold))
                                     #if LAA_BUILD
@@ -516,7 +516,7 @@ struct GroupChatView: View {
 #if LAA_BUILD
     private var roomCallButton: some View {
         Button {} label: {
-            Image(systemName: "phone")
+            LAASymbol("phone")
                 .foregroundStyle(LAAColor.secondaryText)
                 .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
         }
@@ -600,13 +600,13 @@ struct GroupRoomActionItems: View {
             Button {
                 onChoosePicture(.choose)
             } label: {
-                Label(LAAChatLabels.groupAction("Choose Group Picture"), systemImage: "photo")
+                Label { Text(verbatim: LAAChatLabels.groupAction("Choose Group Picture")) } icon: { LAASymbol("photo") }
             }
             if appState.canGeneratePictures {
                 Button {
                     onChoosePicture(.generate)
                 } label: {
-                    Label(LAAChatLabels.groupAction("Generate Group Picture"), systemImage: "sparkles")
+                    Label { Text(verbatim: LAAChatLabels.groupAction("Generate Group Picture")) } icon: { LAASymbol("sparkles") }
                 }
             }
             if appState.hasCustomGroupRoomPicture(roomID: roomID) {
@@ -1464,7 +1464,7 @@ struct GroupRoomIcon: View {
             } else if members.isEmpty {
                 ZStack {
                     Circle().fill(Color.primary.opacity(0.08))
-                    Image(systemName: "person.3")
+                    LAASymbol("person.3")
                         .font(.system(size: size * 0.32))
                         .foregroundStyle(.secondary)
                 }

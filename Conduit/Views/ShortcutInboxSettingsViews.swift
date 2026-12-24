@@ -8,6 +8,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct ShortcutInboxSettingsPage: View {
     @EnvironmentObject private var appState: AppState
@@ -29,7 +30,7 @@ struct ShortcutInboxSettingsPage: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if waitingCount > 0 {
-                    Label(AppLocalization.string("\(waitingCount) waiting on this iPhone for the next run"), systemImage: "clock")
+                    Label { Text(verbatim: AppLocalization.string("\(waitingCount) waiting on this iPhone for the next run")) } icon: { LAASymbol("clock") }
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -81,7 +82,7 @@ struct ShortcutInboxSettingsPage: View {
     private func row(_ entry: ShortcutInboxEntry) -> some View {
         HStack(alignment: .top, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: Self.symbol(entry.kind))
+                LAASymbol(Self.symbol(entry.kind))
                     .foregroundStyle(.secondary)
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {

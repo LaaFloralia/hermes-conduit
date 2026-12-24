@@ -148,6 +148,8 @@ struct LAAChromeIconSurface: View {
                 LAAMotionActionIcon(spec: spec, size: metrics.glyph, impulse: impulse, pressFeedback: pressFeedback)
             } else if let icon {
                 LAAIconImage(icon, size: metrics.glyph)
+            } else if let flora = LAAFloraData.symbols[systemName] {
+                LAAFloraIcon(flora, size: Double(metrics.glyph), trigger: impulse)
             } else {
                 Image(systemName: systemName)
                     .renderingMode(.template)

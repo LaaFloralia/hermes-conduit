@@ -10,6 +10,7 @@
 
 import SwiftUI
 import UIKit
+import LAAKit
 
 /// Pins or unpins a reply from its text: the selection menu's Pin takes
 /// just the selected passage and Pin reply all of it (#1147), as does
@@ -152,7 +153,7 @@ struct PinnedReplyBar: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
-                    Image(systemName: "pin.fill")
+                    LAASymbol("pin.fill")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
@@ -346,7 +347,7 @@ struct PinnedRepliesSheet: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     // A passage reads as a quote of its reply.
                     if pin.isPassage {
-                        Image(systemName: "text.quote")
+                        LAASymbol("text.quote")
                             .font(.caption)
                             .foregroundStyle(Color.conduitAccent)
                             .accessibilityHidden(true)

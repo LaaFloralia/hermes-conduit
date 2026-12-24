@@ -155,7 +155,7 @@ struct GatewayDiagnosticsSheet: View {
                     UIPasteboard.general.string = report
                     copiedTimelineReport = report
                 } label: {
-                    Label("Copy", systemImage: copiedTimelineReport == report ? "checkmark" : "doc.on.doc")
+                    Label { Text("Copy") } icon: { LAASymbol(copiedTimelineReport == report ? "checkmark" : "doc.on.doc") }
                 }
                 .buttonStyle(.settings)
                 .accessibilityLabel("Copy connection timeline")
@@ -582,7 +582,7 @@ private struct DeviceReportsSection: View {
                     ProgressView().controlSize(.small)
                 } else if let exportURL = loaded?.exportURL {
                     ShareLink(item: exportURL) {
-                        Label("Share device reports", systemImage: "square.and.arrow.up")
+                        Label { Text("Share device reports") } icon: { LAASymbol("square.and.arrow.up") }
                     }
                     .buttonStyle(.settings)
                     .accessibilityLabel(AppLocalization.string("Share device reports"))
@@ -594,7 +594,7 @@ private struct DeviceReportsSection: View {
                         .font(.footnote)
                         .foregroundStyle(.red)
                     Button { Task { await load() } } label: {
-                        Label("Try again", systemImage: "arrow.clockwise")
+                        Label { Text("Try again") } icon: { LAASymbol("arrow.clockwise") }
                     }
                     .buttonStyle(.settings)
                     .accessibilityIdentifier("diagnostics.retryDeviceReports")

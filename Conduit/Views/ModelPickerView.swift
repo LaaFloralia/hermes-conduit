@@ -7,6 +7,7 @@
 
 import SwiftUI
 import UIKit
+import LAAKit
 
 /// Whether a tapped row should ask Hermes to switch models. Re-sending the
 /// current model (re-tapping the checked row) would re-trigger the gateway's
@@ -401,7 +402,7 @@ struct ModelPickerView: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
+            LAASymbol("magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             TextField(AppLocalization.string("Search providers or models"), text: $searchQuery)
@@ -559,7 +560,7 @@ struct ModelPickerView: View {
                 }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "cube.transparent")
+                    LAASymbol("cube.transparent")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.conduitAccent)
                         .frame(width: 20)

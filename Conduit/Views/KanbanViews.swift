@@ -1,4 +1,5 @@
 import SwiftUI
+import LAAKit
 
 enum KanbanPollingPolicy {
     static let boardIntervalNanoseconds = nanoseconds(PollCadence.kanbanBoard)
@@ -1017,7 +1018,7 @@ struct KanbanView: View {
         .disabled(!store.isSelectedSnapshotLoaded)
         .overlay(alignment: .top) {
             if !store.isSelectedSnapshotLoaded {
-                Label("Loading \(store.selectedBoardMetadata?.name ?? store.resolvedSelectedBoardSlug)…", systemImage: "hourglass")
+                Label { Text("Loading \(store.selectedBoardMetadata?.name ?? store.resolvedSelectedBoardSlug)…") } icon: { LAASymbol("hourglass") }
                     .font(.caption)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -1064,7 +1065,7 @@ struct KanbanView: View {
             }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: summary.systemImage)
+                LAASymbol(summary.systemImage)
                     .font(.caption2)
                 Text(summary.title)
                     .font(.caption.weight(isCurrent ? .bold : .semibold))
@@ -1182,7 +1183,7 @@ struct KanbanView: View {
                 .disabled(!store.isSelectedSnapshotLoaded)
                 .overlay(alignment: .top) {
                     if !store.isSelectedSnapshotLoaded {
-                        Label("Loading \(store.selectedBoardMetadata?.name ?? store.resolvedSelectedBoardSlug)…", systemImage: "hourglass")
+                        Label { Text("Loading \(store.selectedBoardMetadata?.name ?? store.resolvedSelectedBoardSlug)…") } icon: { LAASymbol("hourglass") }
                             .font(.caption)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
@@ -1346,7 +1347,7 @@ struct KanbanView: View {
         Button {
             stageBulk(.archive)
         } label: {
-            Label("Archive…", systemImage: "archivebox")
+            Label { Text("Archive…") } icon: { LAASymbol("archivebox") }
         }
         .disabled(!canRunBulk || bulkBusy)
         Button(role: .destructive) {
@@ -1824,7 +1825,7 @@ struct KanbanView: View {
                     }
                 }
             } label: {
-                Image(systemName: "square.grid.2x2")
+                LAASymbol("square.grid.2x2")
                     .frame(width: 36, height: 36)
             }
             .conduitGlassControl(cornerRadius: 14)
@@ -1909,7 +1910,7 @@ struct KanbanView: View {
             Button {
                 Task { await store.refresh(includeArchived: includeArchived) }
             } label: {
-                Image(systemName: store.isLoading ? "arrow.triangle.2.circlepath" : "arrow.clockwise")
+                LAASymbol(store.isLoading ? "arrow.triangle.2.circlepath" : "arrow.clockwise")
                     .frame(width: 36, height: 36)
             }
             .conduitGlassControl(cornerRadius: 14)
@@ -1968,7 +1969,7 @@ struct KanbanView: View {
 
     private var searchAndFilterCapsule: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
+            LAASymbol("magnifyingglass")
                 .foregroundStyle(.secondary)
             TextField("Search tasks", text: $searchText)
                 .textFieldStyle(.plain)
@@ -1988,7 +1989,7 @@ struct KanbanView: View {
             Button {
                 showFilters = true
             } label: {
-                Image(systemName: filtersActive
+                LAASymbol(filtersActive
                     ? "line.3.horizontal.decrease.circle.fill"
                     : "line.3.horizontal.decrease.circle")
                     .foregroundStyle(filtersActive ? Color.conduitAccent : Color.secondary)
@@ -2247,7 +2248,7 @@ private struct KanbanCardView: View {
                 Label("no heartbeat", systemImage: "heartbeat.slash")
                     .foregroundStyle(.orange)
             } else if task.status == "running", let elapsed = KanbanCardLiveness.elapsedText(startedAt: task.startedAt) {
-                Label(elapsed, systemImage: "timer")
+                Label { Text(verbatim: elapsed) } icon: { LAASymbol("timer") }
                     .foregroundStyle(KanbanStatusPresentation.forStatus("running").tint)
             }
             if task.status == "ready", (task.assignee ?? "").isEmpty, !hasDispatcherFallback {
@@ -2255,14 +2256,14 @@ private struct KanbanCardView: View {
                     .foregroundStyle(.orange)
             }
             if let progress = task.progress, progress.total > 0 {
-                Label("\(String(progress.done))/\(String(progress.total))", systemImage: "checklist")
+                Label { Text("\(String(progress.done))/\(String(progress.total))") } icon: { LAASymbol("checklist") }
             }
             if let comments = task.commentCount, comments > 0 {
-                Label(String(comments), systemImage: "bubble.left")
+                Label { Text(verbatim: String(comments)) } icon: { LAASymbol("bubble.left") }
             }
             let links = (task.linkCounts?.parents ?? 0) + (task.linkCounts?.children ?? 0)
             if links > 0 {
-                Label(String(links), systemImage: "arrow.triangle.branch")
+                Label { Text(verbatim: String(links)) } icon: { LAASymbol("arrow.triangle.branch") }
             }
             if let priority = task.priority, priority > 0 {
                 Label(String(priority), systemImage: "flag.fill")

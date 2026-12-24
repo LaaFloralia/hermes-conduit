@@ -68,7 +68,7 @@ struct LAAGroupListIcon: View {
     var body: some View {
         switch LAAGroupRowIconModel.resolve(for: group) {
         case .routinesIcon:
-            Image(systemName: "clock.arrow.2.circlepath")
+            LAASymbol("clock.arrow.2.circlepath")
                 .laaTextStyle(.rowTitle)
                 .foregroundStyle(LAAColor.link)
                 .frame(width: size, height: size)
@@ -110,7 +110,7 @@ struct LAAGroupMemberFaces: View {
         ZStack(alignment: .topLeading) {
             switch items.count {
             case 0:
-                Image(systemName: "person.2.fill")
+                LAASymbol("person.2.fill")
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.link)
                     .frame(width: size, height: size)

@@ -343,12 +343,14 @@ struct LAAAtelierComposer: View {
 
     private var promptField: some View {
         VStack(alignment: .trailing, spacing: LAASpacing.x1) {
-            TextField(String("どんな作品を作りますか？"), text: limitedPrompt, axis: .vertical)
+            TextField("", text: limitedPrompt, axis: .vertical)
                 .lineLimit(desktop ? 2...6 : 1...5)
                 .laaInputTextFont()
                 .foregroundStyle(LAAColor.text)
                 .focused(focused)
+                .accessibilityLabel(Text(verbatim: "どんな作品を作りますか？"))
                 .accessibilityIdentifier("laa.atelier.prompt")
+                .laaInputPlaceholder("どんな作品を作りますか？", shown: session.prompt.isEmpty)
             if session.prompt.utf16.count > 5000 {
                 Text(verbatim: "\(session.prompt.utf16.count) / 6,000")
                     .laaTextStyle(.secondary).monospacedDigit().foregroundStyle(LAAColor.secondaryText)
@@ -764,7 +766,7 @@ private struct LAAAtelierMediaPickerSheet: View {
                                 onDismiss()
                             } label: {
                                 HStack(spacing: LAASpacing.x3) {
-                                    Image(systemName: item.symbol)
+                                    LAASymbol(item.symbol)
                                         .font(.system(size: 16, weight: .semibold))
                                         .foregroundStyle(item.isCurrent ? LAAColor.link : LAAColor.secondaryText)
                                         .frame(width: 24)

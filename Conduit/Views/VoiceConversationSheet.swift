@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// The sheet is deliberately presentation-only. AppState remains responsible
 /// for submitting, interrupting, and rendering the associated Hermes turn.
@@ -103,7 +104,7 @@ struct VoiceConversationSheet: View {
     private var statusCard: some View {
         ConduitSettingsSection(title: AppLocalization.string("\(profileDisplayName) voice"), symbol: stateSymbol, tint: stateTint) {
             HStack(spacing: 12) {
-                Image(systemName: stateSymbol)
+                LAASymbol(stateSymbol)
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(stateTint)
                     .frame(width: 44, height: 44)
@@ -229,14 +230,14 @@ struct VoiceConversationSheet: View {
             AdaptiveStack(spacing: 10) {
                 if controller.isPushToTalkActive {
                     VoicePushToTalkControl(controller: controller) { cancelling in
-                        Label(pushToTalkTitle(cancelling: cancelling), systemImage: pushToTalkSymbol(cancelling: cancelling))
+                        Label { Text(verbatim: pushToTalkTitle(cancelling: cancelling)) } icon: { LAASymbol(pushToTalkSymbol(cancelling: cancelling)) }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6).frame(minHeight: 48)
                             .conduitGlassControl(cornerRadius: 17, tint: controller.isPushToTalkHeld ? .conduitAccent.opacity(0.4) : .conduitAccent.opacity(0.16))
                     }
                 } else {
                     Button { microphoneTapped() } label: {
-                        Label(microphoneLabel, systemImage: microphoneSymbol)
+                        Label { Text(verbatim: microphoneLabel) } icon: { LAASymbol(microphoneSymbol) }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6).frame(minHeight: 48)
                     }
@@ -246,7 +247,7 @@ struct VoiceConversationSheet: View {
                 }
 
                 Button { controller.setOutputMuted(!controller.isOutputMuted) } label: {
-                    Label(controller.isOutputMuted ? AppLocalization.string("Unmute") : AppLocalization.string("Mute"), systemImage: controller.isOutputMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    Label { Text(verbatim: controller.isOutputMuted ? AppLocalization.string("Unmute") : AppLocalization.string("Mute")) } icon: { LAASymbol(controller.isOutputMuted ? "speaker.slash.fill" : "speaker.wave.2.fill") }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6).frame(minHeight: 48)
                 }

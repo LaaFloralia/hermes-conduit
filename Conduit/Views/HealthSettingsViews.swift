@@ -8,6 +8,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct HealthSettingsPage: View {
     @EnvironmentObject private var appState: AppState
@@ -124,7 +125,7 @@ struct HealthSettingsPage: View {
                 .font(.subheadline)
         }
         if engine.isSyncing {
-            Label("Syncing…", systemImage: "arrow.triangle.2.circlepath")
+            Label { Text("Syncing…") } icon: { LAASymbol("arrow.triangle.2.circlepath") }
                 .font(.caption)
                 .foregroundStyle(.secondary)
         } else if let pause = engine.state.pause {
@@ -209,7 +210,7 @@ struct HealthSettingsPage: View {
             ForEach(HealthCategory.allCases) { category in
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(isOn: categoryBinding(category)) {
-                        Label(category.title, systemImage: category.symbol)
+                        Label { Text(verbatim: category.title) } icon: { LAASymbol(category.symbol) }
                     }
                     // The last category stays on while sharing is on: turning
                     // sharing off is the button below.
@@ -269,7 +270,7 @@ struct HealthSettingsPage: View {
                             ? DashboardTicketBridgeError.notReady.errorDescription : nil
                     }
                 } label: {
-                    Label("Sync now", systemImage: "arrow.triangle.2.circlepath")
+                    Label { Text("Sync now") } icon: { LAASymbol("arrow.triangle.2.circlepath") }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6).frame(minHeight: 48)
                 }
@@ -414,9 +415,9 @@ struct HealthSharingConsentSheet: View {
                         .accessibilityHidden(true)
                     Text("Share health data with Hermes?")
                         .font(.title2.weight(.semibold))
-                    Label(AppLocalization.string("Conduit sends the health data you chose to the \(profile) profile on \(host), sealed end to end. It never goes through Conduit's notification relay, and Conduit's developer can't see it."), systemImage: "lock.shield")
-                    Label("Your agent reads it when you ask, or when a task needs it. Whatever it reads goes to the AI model provider your Hermes uses, under that provider's terms. If your Hermes is hosted by someone else, such as Hermes Cloud, they can read it too.", systemImage: "sparkles")
-                    Label("Health data is never used for advertising and is not stored in iCloud by Conduit.", systemImage: "hand.raised")
+                    Label { Text(verbatim: AppLocalization.string("Conduit sends the health data you chose to the \(profile) profile on \(host), sealed end to end. It never goes through Conduit's notification relay, and Conduit's developer can't see it.")) } icon: { LAASymbol("lock.shield") }
+                    Label { Text("Your agent reads it when you ask, or when a task needs it. Whatever it reads goes to the AI model provider your Hermes uses, under that provider's terms. If your Hermes is hosted by someone else, such as Hermes Cloud, they can read it too.") } icon: { LAASymbol("sparkles") }
+                    Label { Text("Health data is never used for advertising and is not stored in iCloud by Conduit.") } icon: { LAASymbol("hand.raised") }
                     Label("You can turn sharing off at any time in Settings > Health and delete what was sent from the host.", systemImage: "heart.slash")
                 }
                 .font(.subheadline)

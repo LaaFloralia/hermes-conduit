@@ -1186,7 +1186,7 @@ struct LAAModelPickerSheet: View {
                                 onDismiss()
                             } label: {
                                 if let image = action.systemImage {
-                                    Label { Text(verbatim: action.title) } icon: { Image(systemName: image) }
+                                    Label { Text(verbatim: action.title) } icon: { LAASymbol(image) }
                                 } else {
                                     Text(verbatim: action.title)
                                 }

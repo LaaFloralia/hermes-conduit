@@ -279,7 +279,7 @@ private struct LegacySettingsView: View {
                     isReconnecting = false
                 }
             } label: {
-                Label(isReconnecting ? AppLocalization.string("Reconnecting…") : AppLocalization.string("Reconnect"), systemImage: "arrow.clockwise")
+                Label { Text(verbatim: isReconnecting ? AppLocalization.string("Reconnecting…") : AppLocalization.string("Reconnect")) } icon: { LAASymbol("arrow.clockwise") }
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6).frame(minHeight: 44)
@@ -393,7 +393,7 @@ private struct LegacySettingsView: View {
             }
         } label: {
             VStack(spacing: 5) {
-                Image(systemName: symbol)
+                LAASymbol(symbol)
                     .font(.subheadline.weight(.semibold))
                 Text(title)
                     .font(.caption.weight(.semibold))
@@ -1557,10 +1557,9 @@ private struct SettingsHome: View {
     }
     private func laaLink(_ destination: SettingsDestination, icon: String, title: String, identifier: String = "") -> some View {
         LAAListRow(action: { path.append(destination) }) {
-            HStack(spacing: 12) {
-                // 24 pt at least; a larger glyph widens it rather than
-                // running into the title.
-                Image(systemName: icon).foregroundStyle(LAAColor.link).frame(minWidth: 24).accessibilityHidden(true)
+            // The same columns as `LAASettingsRow`, so titles and rules line up from section to section.
+            HStack(spacing: LAASpace.s8 * LAAType.platformScale) {
+                LAASymbol(icon).foregroundStyle(LAAColor.link).frame(minWidth: 24 * LAAType.platformScale).accessibilityHidden(true)
                 Text(verbatim: title)
                 Spacer(minLength: 0)
             }
@@ -1719,7 +1718,7 @@ private struct SettingsHome: View {
     /// text column.
     private func v2RowLabel(icon: String, title: String, detail: String, statusDot: Color? = nil, first: Bool) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: icon)
+            LAASymbol(icon)
                 .font(.body.weight(.medium))
                 .conduitFixedGlyph()
                 .foregroundStyle(Color.conduitAccent)
@@ -1848,7 +1847,7 @@ private struct SettingsHome: View {
 
     private func settingsRowLabel(icon: String, title: String, detail: String, statusDot: Color? = nil) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).font(.subheadline.weight(.semibold)).conduitFixedGlyph().foregroundStyle(.conduitAccent).frame(width: 25)
+            LAASymbol(icon).font(.subheadline.weight(.semibold)).conduitFixedGlyph().foregroundStyle(.conduitAccent).frame(width: 25)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold))
                 HStack(spacing: 5) {
@@ -2298,7 +2297,7 @@ private struct NotifierPluginUpdateNotice: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Button(action: open) {
-                Label(AppLocalization.string("Open Conduit plugin"), systemImage: "puzzlepiece.extension")
+                Label { Text(verbatim: AppLocalization.string("Open Conduit plugin")) } icon: { LAASymbol("puzzlepiece.extension") }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                     .frame(minHeight: 44)
@@ -2862,7 +2861,7 @@ private struct DelegationPauseSettings: View {
                 Text("This Hermes can't pause delegation, or Conduit isn't connected.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button { Task { await reload() } } label: {
-                    Label("Try again", systemImage: "arrow.clockwise")
+                    Label { Text("Try again") } icon: { LAASymbol("arrow.clockwise") }
                 }
                 .buttonStyle(.settings)
             } else {
@@ -3412,7 +3411,7 @@ struct ProfileConfigSettingsPage: View {
                     drafts[field.key] = id
                     commitText(field, value: id)
                 } label: {
-                    Label(deviceCopy(AppLocalization.string("Use this iPhone's time zone (\(id))")), systemImage: "location")
+                    Label { Text(verbatim: deviceCopy(AppLocalization.string("Use this iPhone's time zone (\(id))"))) } icon: { LAASymbol("location") }
                         .font(.subheadline.weight(.medium))
                 }
                 .disabled(savingKey != nil)
@@ -3422,7 +3421,7 @@ struct ProfileConfigSettingsPage: View {
                     drafts[field.key] = ""
                     commitText(field, value: "")
                 } label: {
-                    Label(AppLocalization.string("Use the server's local time"), systemImage: "server.rack")
+                    Label { Text(verbatim: AppLocalization.string("Use the server's local time")) } icon: { LAASymbol("server.rack") }
                         .font(.subheadline.weight(.medium))
                 }
                 .disabled(savingKey != nil)
@@ -3541,7 +3540,7 @@ private struct GatewaySettingsDetail: View {
             ConduitSettingsSection(title: AppLocalization.string("Connection"), symbol: "radio", tint: .conduitAura) {
                 SettingsMetricRow(label: AppLocalization.string("Server"), value: snapshot.server ?? "—", lineLimit: 1)
                 SettingsMetricRow(label: AppLocalization.string("Status"), value: connected ? AppLocalization.string("Connected") : AppLocalization.string("Disconnected"), valueColor: connected ? .green : .red, statusDot: connected ? .green : .red)
-                Button { Task { reconnecting = true; connected = await reconnect(); reconnecting = false } } label: { Label(reconnecting ? AppLocalization.string("Reconnecting…") : AppLocalization.string("Reconnect"), systemImage: "arrow.clockwise").frame(maxWidth: .infinity).padding(.vertical, 6).frame(minHeight: 44) }
+                Button { Task { reconnecting = true; connected = await reconnect(); reconnecting = false } } label: { Label { Text(verbatim: reconnecting ? AppLocalization.string("Reconnecting…") : AppLocalization.string("Reconnect")) } icon: { LAASymbol("arrow.clockwise") }.frame(maxWidth: .infinity).padding(.vertical, 6).frame(minHeight: 44) }
                     .disabled(reconnecting).conduitGlassControl(cornerRadius: 16, tint: .conduitAura.opacity(0.12))
                 Button { confirmingRestart = true } label: { Label("Restart Gateway", systemImage: "restart").frame(maxWidth: .infinity).padding(.vertical, 6).frame(minHeight: 44) }
                     .disabled(snapshot.server == nil || !appState.canRestartGateway)
@@ -3556,7 +3555,7 @@ private struct GatewaySettingsDetail: View {
                     GatewayDiagnosticsSheet(embedded: true)
                         .v2TabBarClearance()
                 } label: {
-                    Label(AppLocalization.string("Diagnostics & logs"), systemImage: "doc.text.magnifyingglass")
+                    Label { Text(verbatim: AppLocalization.string("Diagnostics & logs")) } icon: { LAASymbol("doc.text.magnifyingglass") }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(minHeight: 44)
                 }
@@ -3987,7 +3986,7 @@ private struct AccentSwatchFrame: ViewModifier {
 private struct AccentPreview: View {
     var body: some View {
         HStack(spacing: 12) {
-            Label("Highlights", systemImage: "sparkles")
+            Label { Text("Highlights") } icon: { LAASymbol("sparkles") }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.conduitAccent)
             Spacer(minLength: 8)
@@ -4486,10 +4485,11 @@ private struct NotificationsSettingsDetail: View {
                 pairing = false
             }
         } label: {
-            Label(
-                pairing ? AppLocalization.string("Pairing…") : deviceCopy(AppLocalization.string("Pair \(profile) with this iPhone")),
-                systemImage: "link"
-            )
+            Label {
+                Text(verbatim: pairing ? AppLocalization.string("Pairing…") : deviceCopy(AppLocalization.string("Pair \(profile) with this iPhone")))
+            } icon: {
+                LAASymbol("link")
+            }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6).frame(minHeight: 46)
         }
@@ -4570,16 +4570,17 @@ private struct NotificationsSettingsDetail: View {
             #endif
             // The shield replaces the padlock once the key came from an
             // ML-KEM rotation: quantum-safe end to end.
-            Label(
-                quantumSafe
+            Label {
+                Text(verbatim: quantumSafe
                     ? deviceCopy(AppLocalization.string("End-to-end encrypted and quantum-safe, with a key from \(date). Only this iPhone can read these notifications; the relay sees when they arrive, not what they say. The key changes every 7 days."))
                     : !rotates
                         ? noRotation
                         : NotificationKeyRotation.supportsPQ
                             ? deviceCopy(AppLocalization.string("End-to-end encrypted with a key from \(date). Only this iPhone can read these notifications; the relay sees when they arrive, not what they say. The key changes every 7 days."))
-                            : deviceCopy(AppLocalization.string("End-to-end encrypted with a key from \(date). Only this iPhone can read these notifications; the relay sees when they arrive, not what they say. The key changes every 7 days; update to iOS 26 to make it quantum-safe.")),
-                systemImage: quantumSafe ? "lock.shield.fill" : "lock.fill"
-            )
+                            : deviceCopy(AppLocalization.string("End-to-end encrypted with a key from \(date). Only this iPhone can read these notifications; the relay sees when they arrive, not what they say. The key changes every 7 days; update to iOS 26 to make it quantum-safe.")))
+            } icon: {
+                LAASymbol(quantumSafe ? "lock.shield.fill" : "lock.fill")
+            }
             .font(.footnote)
             .foregroundStyle(.secondary)
         } else if case .overdue = assurance {
@@ -4587,17 +4588,17 @@ private struct NotificationsSettingsDetail: View {
                 .font(.footnote)
                 .foregroundStyle(.orange)
         } else if case .mismatched = assurance {
-            Label(deviceCopy(AppLocalization.string("This host's encryption key doesn't match this iPhone's, so its notifications show only generic text. Conduit sets up a new key the next time it connects to this dashboard.")), systemImage: "lock.open")
+            Label { Text(verbatim: deviceCopy(AppLocalization.string("This host's encryption key doesn't match this iPhone's, so its notifications show only generic text. Conduit sets up a new key the next time it connects to this dashboard."))) } icon: { LAASymbol("lock.open") }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } else if case .unconfirmed = assurance {
-            Label(deviceCopy(AppLocalization.string("End-to-end encryption is set up on this iPhone. Conduit checks it with the host the next time it connects to this dashboard.")), systemImage: "lock.open")
+            Label { Text(verbatim: deviceCopy(AppLocalization.string("End-to-end encryption is set up on this iPhone. Conduit checks it with the host the next time it connects to this dashboard."))) } icon: { LAASymbol("lock.open") }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } else if NotificationSharedSettings.keysProvisioned, notifications.encryptedGatewayIDs.isEmpty {
             // Keys were stored but none can be read (locked, or lost and
             // being set up again): every plaintext push shows generic text.
-            Label(AppLocalization.string("Setting up encryption again, so notifications from this host show only generic text for now."), systemImage: "lock.open")
+            Label { Text(verbatim: AppLocalization.string("Setting up encryption again, so notifications from this host show only generic text for now.")) } icon: { LAASymbol("lock.open") }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } else if NotificationSharedSettings.keysProvisioned,
@@ -4611,7 +4612,7 @@ private struct NotificationsSettingsDetail: View {
             Label {
                 Text(verbatim: LAACopy.pluginEncryptionUnavailable)
             } icon: {
-                Image(systemName: "lock.open")
+                LAASymbol("lock.open")
             }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -4621,7 +4622,7 @@ private struct NotificationsSettingsDetail: View {
                 .foregroundStyle(.secondary)
             #endif
         } else {
-            Label(AppLocalization.string("Not end-to-end encrypted yet, so the relay can read these notifications. Conduit turns encryption on by itself once notifications are on and this host's notifier supports it."), systemImage: "lock.open")
+            Label { Text(verbatim: AppLocalization.string("Not end-to-end encrypted yet, so the relay can read these notifications. Conduit turns encryption on by itself once notifications are on and this host's notifier supports it.")) } icon: { LAASymbol("lock.open") }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -4758,7 +4759,7 @@ struct NotificationSetupCommand: View {
                         .font(.system(.caption, design: .monospaced))
                         .multilineTextAlignment(.leading)
                     Spacer(minLength: 8)
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    LAASymbol(copied ? "checkmark" : "doc.on.doc")
                         .font(.caption.weight(.semibold))
                 }
                 .padding(12)

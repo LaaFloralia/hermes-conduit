@@ -1,4 +1,5 @@
 import SwiftUI
+import LAAKit
 
 /// Task operator detail (Kanban V2).
 ///
@@ -611,7 +612,7 @@ struct KanbanTaskDetailView: View {
                 } label: {
                     HStack {
                         Spacer()
-                        if isSpecifying { ProgressView() } else { Label("Specify Task", systemImage: "sparkles") }
+                        if isSpecifying { ProgressView() } else { Label { Text("Specify Task") } icon: { LAASymbol("sparkles") } }
                         Spacer()
                     }
                 }
@@ -770,7 +771,7 @@ struct KanbanTaskDetailView: View {
                 let command = action.payload?["command"]?.stringValue ?? action.label
                 KanbanClipboard.copy(command, announcement: AppLocalization.string("Recovery command copied"))
             } label: {
-                Label(action.label.isEmpty ? AppLocalization.string("Copy command") : action.label, systemImage: "doc.on.doc")
+                Label { Text(verbatim: action.label.isEmpty ? AppLocalization.string("Copy command") : action.label) } icon: { LAASymbol("doc.on.doc") }
             }
             .buttonStyle(.bordered)
         default:
@@ -823,7 +824,7 @@ struct KanbanTaskDetailView: View {
                     displayedTaskID = linkedID
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "link")
+                        LAASymbol("link")
                             .foregroundStyle(.conduitTertiary)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(linkedTaskTitle(for: linkedID))
@@ -1018,7 +1019,7 @@ struct KanbanTaskDetailView: View {
             }
             HStack(spacing: 8) {
                 if let profile = run.profile, !profile.isEmpty {
-                    Label(profile, systemImage: "person")
+                    Label { Text(verbatim: profile) } icon: { LAASymbol("person") }
                         .lineLimit(1)
                 }
                 if let pid = run.workerPID {
@@ -1054,7 +1055,7 @@ struct KanbanTaskDetailView: View {
                 .environment(store)
         } label: {
             HStack {
-                Label("Worker Log", systemImage: "doc.text.magnifyingglass")
+                Label { Text("Worker Log") } icon: { LAASymbol("doc.text.magnifyingglass") }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))

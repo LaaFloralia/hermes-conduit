@@ -423,6 +423,7 @@ export function sessionColabView(session, snapshot) {
         activeCount: 1,
         concurrencyLimit: snapshot.concurrencyLimit ?? null,
         gpu: llm.gpu ?? null,
+        account: llm.account ?? null,
         updatedAt: llm.updatedAt ?? null,
         freshUntil: llm.freshUntil ?? null,
       };
@@ -433,17 +434,27 @@ export function sessionColabView(session, snapshot) {
       activeCount: llm.state === 'idle' ? 0 : null,
       concurrencyLimit: snapshot.concurrencyLimit ?? null,
       gpu: null,
+      account: null,
       updatedAt: llm.updatedAt ?? null,
       freshUntil: null,
     };
   }
   if (snapshot.sourceStatus === 'unconfigured') return null;
+  const accountActive = (id) => {
+    const entry = Array.isArray(snapshot.accounts)
+      ? snapshot.accounts.find((account) => account?.id === id)
+      : null;
+    return Number.isInteger(entry?.activeAssignments) ? entry.activeAssignments : null;
+  };
   return {
     state: snapshot.state,
     scope: snapshot.scope,
     activeCount: snapshot.activeCount ?? null,
     concurrencyLimit: snapshot.concurrencyLimit ?? null,
     gpu: null,
+    account: null,
+    ultra1Active: accountActive('ultra1'),
+    ultra2Active: accountActive('ultra2'),
     updatedAt: snapshot.updatedAt ?? null,
     freshUntil: snapshot.freshUntil ?? null,
   };

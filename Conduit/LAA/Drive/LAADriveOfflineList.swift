@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// Shows only the current pairing's explicit saves. Before opening a record,
@@ -101,7 +102,7 @@ struct LAADriveOfflineList: View {
         return HStack(spacing: LAASpacing.x2) {
             Button { open(record) } label: {
                 HStack(alignment: .top, spacing: LAASpacing.x3) {
-                    Image(systemName: symbol(record)).foregroundStyle(LAAColor.link)
+                    LAASymbol(symbol(record)).foregroundStyle(LAAColor.link)
                         .frame(width: 28).frame(minHeight: LAASpacing.minimumTouchTarget)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: LAASpacing.x1) {

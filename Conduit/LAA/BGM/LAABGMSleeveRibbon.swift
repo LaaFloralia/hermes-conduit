@@ -12,7 +12,7 @@ import SwiftUI
 struct LAABGMSleevePlace: Equatable {
     static let pitch: CGFloat = 68
     /// Extra step from the player to its first neighbour, so that one still shows beside it.
-    static let clearance: CGFloat = 36
+    static let clearance: CGFloat = 64
     static let slope: Double = 26
     static let bend: CGFloat = 0.55
 
@@ -108,6 +108,12 @@ struct LAABGMSleeveArtwork: View, Equatable {
             Print(ground: night, first: rose, second: mint, detail: ivory),
         ]
     }()
+
+    /// Ground, first, second and detail of the cover this seed prints.
+    static func colours(seed: UInt64) -> [Color] {
+        let print = prints[Int(seed % UInt64(prints.count))]
+        return [print.ground, print.first, print.second, print.detail]
+    }
 
     var body: some View {
         let print = Self.prints[Int(seed % UInt64(Self.prints.count))]

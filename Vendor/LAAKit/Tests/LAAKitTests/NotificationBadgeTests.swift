@@ -1,4 +1,5 @@
-import LAAKit
+@testable import LAAKit
+import LAATokens
 import Testing
 #if os(macOS)
 import AppKit
@@ -46,6 +47,46 @@ struct NotificationBadgeTests {
             #expect(rects.allSatisfy { $0.minX == anchorX && !covers($0, current) && !covers($0, next) })
             #expect(rects[0].maxX < rects[1].maxX && rects[1].maxX < rects[2].maxX)
         }
+    }
+    /// The number is drawn on `accentFill`, the only fill the tokens promise 4.5:1 for `onAccent` on.
+    @MainActor @Test func prominentCountIsDrawnOnTheAccentFill() throws {
+        /// The colour at the top centre: inside the fill, above the number.
+        func top(_ view: some View) throws -> NSColor {
+            let bitmap = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: view).cgImage))
+            return try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: 1))
+        }
+        for theme in LAAThemeSets.all {
+            for dark in [false, true] {
+                let palette = LAAPalette(theme: theme, dark: dark)
+                let badge = LAANotificationBadge(count: 100, separationRing: false).environment(\.laaPalette, palette)
+                #expect(try top(badge) == top(palette.accentFill.frame(width: 30, height: 18)), "\(theme.id) dark \(dark)")
+            }
+        }
+    }
+
+    /// Drawn, not computed: the count leaves the tab's icon readable, and no count draws nothing.
+    @MainActor @Test(arguments: [0, 2, 12, 120]) func tabCountIsDrawnBesideTheIcon(count: Int) throws {
+        let icon = LAATabBarToken.icon, canvas = CGSize(width: 140, height: 80)
+        func pixels(_ count: Int) throws -> NSBitmapImageRep {
+            let view = Color.white.frame(width: icon, height: icon)
+                .overlay(alignment: .topTrailing) { LAATabCount(count: count) }
+                .frame(width: canvas.width, height: canvas.height).background(.white)
+            return NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: view).cgImage))
+        }
+        let drawn = try pixels(count)
+        var changed: CGRect = .null
+        for y in 0..<drawn.pixelsHigh {
+            for x in 0..<drawn.pixelsWide {
+                guard let color = drawn.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      color.redComponent + color.greenComponent + color.blueComponent < 2.5 else { continue }
+                changed = changed.union(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+        guard count > 0 else { #expect(changed.isNull); return }
+        let box = CGRect(x: (canvas.width - icon) / 2, y: (canvas.height - icon) / 2, width: icon, height: icon)
+        let covered = changed.intersection(box)
+        #expect(changed.midX > box.maxX && changed.midY < box.minY)
+        #expect(covered.isNull || covered.width * covered.height < 0.05 * box.width * box.height)
     }
     #endif
 }

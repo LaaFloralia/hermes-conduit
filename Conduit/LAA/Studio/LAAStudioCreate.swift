@@ -92,10 +92,12 @@ struct LAAStudioCreateView: View {
     private var form: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.x6) {
-                TextField(String("何を作りますか"), text: $draft.prompt, axis: .vertical)
+                TextField("", text: $draft.prompt, axis: .vertical)
                     .laaInputTextFont().lineLimit(6...14).focused($promptFocused)
-                    .disabled(draft.pending || sending || storageBlocked)
+                    .accessibilityLabel(Text(verbatim: "何を作りますか"))
                     .accessibilityIdentifier("laa.studio.composer.field")
+                    .laaInputPlaceholder("何を作りますか", shown: draft.prompt.isEmpty)
+                    .disabled(draft.pending || sending || storageBlocked)
                 // One row while it fits; at large text the chips stack
                 // rather than breaking a word one character per line.
                 ViewThatFits(in: .horizontal) {
@@ -105,7 +107,7 @@ struct LAAStudioCreateView: View {
                 Menu {
                     Button(String("Choose Photo"), systemImage: "photo") { upload = true }
                     Button(String("Choose from Drive"), systemImage: "folder") { referencePicker = true }
-                } label: { Label(String("Attach Reference"), systemImage: "paperclip").frame(minHeight: 44) }
+                } label: { Label { Text(verbatim: String("Attach Reference")) } icon: { LAASymbol("paperclip") }.frame(minHeight: 44) }
                     .disabled(draft.pending || sending || storageBlocked)
                 if let references = draft.references, !references.isEmpty {
                     ForEach(references, id: \.self) { reference in
@@ -182,14 +184,15 @@ struct LAAStudioCreateView: View {
                     }.laaTextStyle(.secondary)
                 }
             }
-            TextField(initialProject == nil ? String("何を作りますか") : String("直してほしい点"),
-                      text: $draft.prompt, axis: .vertical)
+            TextField("", text: $draft.prompt, axis: .vertical)
                 .laaInputTextFont().lineLimit(1...8).focused($promptFocused).disabled(editingBlocked)
+                .accessibilityLabel(Text(verbatim: initialProject == nil ? "何を作りますか" : "直してほしい点"))
+                .accessibilityIdentifier("laa.studio.composer.field")
+                .laaInputPlaceholder(initialProject == nil ? "何を作りますか" : "直してほしい点", shown: draft.prompt.isEmpty)
                 .padding(.horizontal, LAASpace.s16)
                 .padding(.vertical, LAASpace.s12)
                 .frame(minHeight: LAASpacing.minimumTouchTarget)
                 .laaComposerGlass(in: LAAComposerShape.field, interactive: false)
-                .accessibilityIdentifier("laa.studio.composer.field")
             LAAComposerControlsRow(spacing: LAASpacing.x2) {
                 attachMenu
                 LAAWrapRow(spacing: LAASpacing.x2, lineSpacing: LAASpacing.x2) {

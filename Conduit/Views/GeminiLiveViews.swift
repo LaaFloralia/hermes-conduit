@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// What Voice settings needs to show the Gemini Live option.
 struct GeminiLiveSettingsModel {
@@ -103,7 +104,7 @@ struct GeminiLiveSettingsSection: View {
                 Button {
                     Task { await check() }
                 } label: {
-                    Label(isChecking ? AppLocalization.string("Checking…") : (model.provider == .qwenLive ? AppLocalization.string("Check Qwen Live") : AppLocalization.string("Check Gemini Live")), systemImage: "arrow.clockwise")
+                    Label { Text(verbatim: isChecking ? AppLocalization.string("Checking…") : (model.provider == .qwenLive ? AppLocalization.string("Check Qwen Live") : AppLocalization.string("Check Gemini Live"))) } icon: { LAASymbol("arrow.clockwise") }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6).frame(minHeight: 44)
                 }

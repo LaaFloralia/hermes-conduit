@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import ImageIO
 import PDFKit
@@ -208,7 +209,7 @@ struct LAABrainEmbedView: View {
             case .note(let note, let file, let anchor):
                 VStack(alignment: .leading, spacing: LAASpacing.x3) {
                     Button { open(LAABrainReference(file: file, includeInbox: true, anchor: anchor)) } label: {
-                        Label { Text(verbatim: file.title) } icon: { Image(systemName: "doc.text") }
+                        Label { Text(verbatim: file.title) } icon: { LAASymbol("doc.text") }
                     }.accessibilityIdentifier("laa.brain.embed.note")
                     LAABrainRenderedDocument(note: note, files: files, local: local, isLocal: isLocal,
                                              visited: visited.union([file.path]), depth: depth + 1, open: open,

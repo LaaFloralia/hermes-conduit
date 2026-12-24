@@ -83,7 +83,24 @@ private struct LAAThemeModifier: ViewModifier {
     }
 }
 
+/// Puts right a palette that was resolved for the other appearance.
+private struct LAAPaletteAppearanceMatch: ViewModifier {
+    @Environment(\.laaPalette) private var palette
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let dark = scheme == .dark
+        content.environment(\.laaPalette, palette.isDark == dark ? palette
+            : LAAPalette(theme: LAAThemeSets.set(id: palette.themeID), dark: dark, increasedContrast: palette.increasedContrast))
+    }
+}
+
 public extension View {
+    /// The palette follows the appearance of this place. Debug test builds can hold this module twice (Xcode packs
+    /// LAAKit as a framework while LAAFonts links the tokens into the app): the kit then reads its own default,
+    /// light palette, and dark captures showed the bar and its card in light-theme colours. Archives hold it once.
+    func laaPaletteMatchesAppearance() -> some View { modifier(LAAPaletteAppearanceMatch()) }
+
     /// Resolves the palette for the theme set and the current appearance. Apply once near the root
     /// (and in each widget's entry view).
     func laaTheme(_ themeID: String?) -> some View { modifier(LAAThemeModifier(themeID: themeID)) }

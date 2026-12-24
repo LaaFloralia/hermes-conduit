@@ -1918,5 +1918,816 @@ final class LAAWorkTests: XCTestCase {
         // Four fit the Bridge's 4 MiB image budget.
         XCTAssertLessThanOrEqual(LAAWorkImageAttachment.maxPictures * LAAWorkImageAttachment.maxBytes, 4 * 1024 * 1024)
     }
+    // MARK: - Compute header & Google sheet (Iris spec)
+
+    private func decodeSnapshot(_ json: String) throws -> LAAReviewerSnapshot {
+        try JSONDecoder().decode(LAAReviewerSnapshot.self, from: Data(json.utf8))
+    }
+
+    private func isoDate(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+
+    private func computeSession(
+        _ id: String,
+        ref: String? = nil,
+        name: String = "Session",
+        phase: String = "running",
+        account: String? = nil,
+        updatedAt: String = "2026-12-14T04:00:00.000Z",
+        requested: [String: String] = ["provider": "antigravity", "model": "gemini-4-neon", "effort": "high"],
+        observed: [String: String]? = nil,
+        reviewer: [String: Any]? = nil,
+        colab: [String: Any]? = nil
+    ) throws -> LAAWorkSession {
+        var json: [String: Any] = [
+            "id": id, "name": name, "phase": phase,
+            "createdAt": updatedAt, "updatedAt": updatedAt,
+            "requested": requested, "observed": observed ?? requested,
+        ]
+        if let ref { json["ref"] = ref }
+        if let account { json["account"] = account }
+        if let reviewer { json["reviewer"] = reviewer }
+        if let colab { json["colab"] = colab }
+        return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func googleAccount(
+        _ id: String,
+        available: Bool? = true,
+        weekly: Double? = 50,
+        fiveHour: Double? = 50,
+        fiveDisabled: Bool = false,
+        weeklyDisabled: Bool = false,
+        weeklyReset: String? = nil
+    ) -> LAAReviewerSnapshot.Compute.Google.Account {
+        .init(
+            id: id, endsOn: nil, available: available, fresh: true, activeSessions: nil,
+            fiveHour: .init(remaining: fiveHour, resetsAt: nil, disabled: fiveDisabled),
+            weekly: .init(remaining: weekly, resetsAt: weeklyReset, disabled: weeklyDisabled)
+        )
+    }
+
+    private func googleCompute(
+        preferred: String?,
+        active: String?,
+        reason: String? = nil,
+        accounts: [LAAReviewerSnapshot.Compute.Google.Account]
+    ) -> LAAReviewerSnapshot.Compute.Google {
+        .init(preferred: preferred, active: active, failoverActive: preferred != active,
+              reason: reason, fresh: true, accounts: accounts)
+    }
+
+    func testReviewerSnapshotDecodesComputeResilientlyAndBackwardCompatible() throws {
+        let json = """
+        {
+          "state": "running", "open": 2, "deferred": 1, "batchSize": 2,
+          "checkedAt": "2026-12-14T04:00:00.000Z",
+          "events": [{"at": "2026-12-14T03:58:00.000Z", "kind": "started", "count": 2}],
+          "ultra2": {"active": 3, "limit": 5, "balance": 2342.71, "rate": 1.84, "observedAt": 1797933822840},
+          "compute": {
+            "schema": "1",
+            "google": {
+              "preferred": "ultra1", "active": "ultra2", "failoverActive": true, "reason": "weekly", "fresh": true,
+              "accounts": [
+                {"id": "ultra1", "endsOn": "2026-12-27", "available": true, "fresh": true, "activeSessions": 0,
+                 "fiveHour": {"remaining": 100, "resetsAt": "2026-12-14T05:00:00.000Z", "disabled": true},
+                 "weekly": {"remaining": 0, "resetsAt": "2026-12-16T07:03:00.000Z", "disabled": false}},
+                {"id": "ultra2", "endsOn": null, "available": true, "fresh": true, "activeSessions": 15,
+                 "fiveHour": {"remaining": 52, "resetsAt": "2026-12-14T05:00:00.000Z", "disabled": false},
+                 "weekly": {"remaining": 44, "resetsAt": "2026-12-20T00:00:00.000Z", "disabled": false}}
+              ]
+            },
+            "colab": {
+              "preferred": "ultra1", "fresh": true,
+              "accounts": [
+                {"id": "ultra1", "active": 2, "limit": 5, "balance": 1799, "rate": 2.43, "fresh": true},
+                {"id": "ultra2", "active": 3, "limit": 5, "balance": 2253, "rate": 1.84, "fresh": true}
+              ],
+              "llm": {"state": "running", "gpu": "A100", "account": "ultra1"}
+            },
+            "web": {
+              "activeAccount": "ultra1", "fresh": true,
+              "accounts": [
+                {"id": "ultra1", "running": 0, "queued": 0, "submits24h": 4,
+                 "lastSubmitAt": "2026-12-13T09:00:00.000Z", "lastModel": "carbon", "limited": false, "fresh": true}
+              ]
+            }
+          }
+        }
+        """
+        let snapshot = try decodeSnapshot(json)
+        XCTAssertEqual(snapshot.state, "running")
+        XCTAssertEqual(snapshot.ultra2?.active, 3)
+        XCTAssertEqual(snapshot.compute?.schema, "1")
+        XCTAssertEqual(snapshot.compute?.google?.preferred, "ultra1")
+        XCTAssertEqual(snapshot.compute?.google?.active, "ultra2")
+        XCTAssertEqual(snapshot.compute?.google?.failoverActive, true)
+        XCTAssertEqual(snapshot.compute?.google?.reason, "weekly")
+        XCTAssertEqual(snapshot.compute?.google?.accounts.first?.fiveHour?.disabled, true)
+        XCTAssertEqual(snapshot.compute?.google?.accounts.first?.fiveHour?.remaining, 100)
+        XCTAssertEqual(snapshot.compute?.google?.accounts.last?.fiveHour?.remaining, 52)
+        XCTAssertEqual(snapshot.compute?.google?.accounts.last?.weekly?.remaining, 44)
+        XCTAssertEqual(snapshot.compute?.google?.accounts.first?.endsOn, "2026-12-27")
+        XCTAssertEqual(snapshot.compute?.colab?.llm?.gpu, "A100")
+        XCTAssertEqual(snapshot.compute?.web?.accounts.first?.lastModel, "carbon")
+
+        let legacy = try decodeSnapshot(#"{"state":"queued","open":2,"events":[]}"#)
+        XCTAssertNil(legacy.compute)
+        XCTAssertEqual(legacy.state, "queued")
+        let malformed = try decodeSnapshot(#"{"state":"queued","events":[],"compute":"broken"}"#)
+        XCTAssertNil(malformed.compute)
+
+        let session = try computeSession(
+            "ses_counts", ref: "S18",
+            reviewer: ["status": "rework", "checkedCount": 4, "unmetCount": 2, "residualCount": 1],
+            colab: ["state": "active", "scope": "session", "account": "ultra1",
+                    "freshUntil": "2026-12-14T05:00:00.000Z"]
+        )
+        XCTAssertEqual(session.reviewer?.checkedCount, 4)
+        XCTAssertEqual(session.reviewer?.unmetCount, 2)
+        XCTAssertEqual(session.reviewer?.residualCount, 1)
+        XCTAssertEqual(session.colab?.account, "ultra1")
+    }
+
+    func testComputeGoogleHeaderFormatsFailoverPriorityLimitedProAndAfter1228() {
+        let failover = googleCompute(preferred: "ultra1", active: "ultra2", accounts: [
+            googleAccount("ultra1", weekly: 0), googleAccount("ultra2"),
+        ])
+        let failoverHeader = LAAWorkComputePresentation.googleHeader(failover)
+        XCTAssertEqual(failoverHeader.full.map(\.text).joined(), "Ultra 1 → 2")
+        XCTAssertEqual(failoverHeader.narrow.map(\.text).joined(), "U1 → U2")
+        XCTAssertEqual(failoverHeader.full.first?.tone, .secondaryText)
+        XCTAssertEqual(failoverHeader.full.last?.tone, .text)
+
+        let pro = googleCompute(preferred: "ultra1", active: "pro", accounts: [
+            googleAccount("ultra1"), googleAccount("pro"),
+        ])
+        XCTAssertEqual(LAAWorkComputePresentation.googleHeader(pro).full.map(\.text).joined(), "Ultra 1 → AI Pro")
+        XCTAssertEqual(LAAWorkComputePresentation.googleHeader(pro).narrow.map(\.text).joined(), "U1 → Pro")
+
+        let priority = googleCompute(preferred: "ultra1", active: "ultra1", accounts: [
+            googleAccount("ultra1"), googleAccount("ultra2"),
+        ])
+        XCTAssertEqual(LAAWorkComputePresentation.googleHeader(priority).full.map(\.text).joined(), "Ultra 1")
+        XCTAssertEqual(LAAWorkComputePresentation.googleHeader(priority).narrow.map(\.text).joined(), "U1")
+
+        let limited = googleCompute(preferred: "ultra1", active: nil, reason: "weekly", accounts: [
+            googleAccount("ultra1", available: false, weekly: 0), googleAccount("ultra2", available: false, weekly: 0),
+        ])
+        XCTAssertTrue(LAAWorkComputePresentation.allExhausted(limited))
+        XCTAssertEqual(LAAWorkComputePresentation.googleHeader(limited).full.map(\.text).joined(), "Ultra Limited")
+
+        let unknownUse = googleCompute(preferred: "ultra1", active: nil, accounts: [googleAccount("ultra1")])
+        XCTAssertEqual(LAAWorkComputePresentation.googleHeader(unknownUse).full.map(\.text).joined(), "Ultra 1")
+        XCTAssertEqual(LAAWorkComputePresentation.googleHeader(unknownUse).full.first?.tone, .secondaryText)
+
+        let after1228 = googleCompute(preferred: "ultra1", active: "ultra2", accounts: [googleAccount("ultra2")])
+        let afterHeader = LAAWorkComputePresentation.googleHeader(after1228)
+        XCTAssertEqual(afterHeader.full.map(\.text).joined(), "Ultra 2")
+        XCTAssertEqual(afterHeader.narrow.map(\.text).joined(), "U2")
+        XCTAssertFalse(afterHeader.full.map(\.text).joined().contains("Ultra 1"))
+        XCTAssertFalse(afterHeader.narrow.map(\.text).joined().contains("U1"))
+
+        XCTAssertEqual(LAAWorkComputePresentation.googleHeader(nil).full.map(\.text).joined(), "Ultra —")
+
+        // Status words and eligible ordering: pro only while in use; Ultra 1 above Ultra 2.
+        let withPro = googleCompute(preferred: "ultra1", active: "ultra1", accounts: [
+            googleAccount("ultra2"), googleAccount("pro"), googleAccount("ultra1"),
+        ])
+        let visible = LAAWorkComputePresentation.googleAccounts(withPro, active: "ultra1")
+        XCTAssertEqual(visible.map(\.id), ["ultra1", "ultra2"])
+        let inUse = LAAWorkComputePresentation.googleStatusWords(
+            accountId: "ultra1", active: "ultra1", preferred: "ultra1", account: visible[0])
+        XCTAssertEqual(inUse.map(\.text), ["In Use"])
+        XCTAssertEqual(inUse.first?.tone, .link)
+        let limitedWords = LAAWorkComputePresentation.googleStatusWords(
+            accountId: "ultra1", active: "ultra2", preferred: "ultra1",
+            account: googleAccount("ultra1", available: true, weekly: 0))
+        XCTAssertEqual(limitedWords.map(\.text), ["Priority", "Limited"])
+    }
+
+    func testComputeWebStatesAgesAndDetailFormatting() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func webAccount(
+            id: String = "ultra1",
+            running: Int? = 0,
+            queued: Int? = 0,
+            submits: Int? = 4,
+            lastSubmitAt: Date? = nil,
+            lastModel: String? = "carbon",
+            limited: Bool? = false,
+            fresh: Bool? = true
+        ) -> LAAReviewerSnapshot.Compute.Web.Account {
+            .init(id: id, running: running, queued: queued, submits24h: submits,
+                  lastSubmitAt: lastSubmitAt.map(isoDate), lastModel: lastModel,
+                  limited: limited, fresh: fresh)
+        }
+        func web(_ account: LAAReviewerSnapshot.Compute.Web.Account, fresh: Bool? = true) -> LAAReviewerSnapshot.Compute.Web {
+            .init(activeAccount: "ultra1", fresh: fresh, accounts: [account])
+        }
+
+        let nowHeader = LAAWorkComputePresentation.webHeader(
+            web(webAccount(running: 1, lastSubmitAt: now.addingTimeInterval(-600))), now: now)
+        XCTAssertEqual(nowHeader.full, "Web Now")
+        XCTAssertEqual(nowHeader.tone, .link)
+        XCTAssertEqual(nowHeader.shape, "●")
+        XCTAssertEqual(nowHeader.accessible, "実行中")
+
+        let limitedHeader = LAAWorkComputePresentation.webHeader(
+            web(webAccount(lastSubmitAt: now.addingTimeInterval(-19 * 3600), limited: true)), now: now)
+        XCTAssertEqual(limitedHeader.full, "Web Limited")
+        XCTAssertEqual(limitedHeader.tone, .text)
+
+        let queuedHeader = LAAWorkComputePresentation.webHeader(web(webAccount(queued: 2)), now: now)
+        XCTAssertEqual(queuedHeader.full, "Web Queued")
+
+        let ageHeader = LAAWorkComputePresentation.webHeader(
+            web(webAccount(lastSubmitAt: now.addingTimeInterval(-19 * 3600))), now: now)
+        XCTAssertEqual(ageHeader.full, "Web 19h")
+        XCTAssertEqual(ageHeader.accessible, "最後の使用は19時間前")
+        XCTAssertEqual(ageHeader.shape, "○")
+
+        let idleHeader = LAAWorkComputePresentation.webHeader(
+            web(webAccount(submits: 1, lastSubmitAt: now.addingTimeInterval(-2 * 86_400))), now: now)
+        XCTAssertEqual(idleHeader.full, "Web Idle")
+
+        let unreadHeader = LAAWorkComputePresentation.webHeader(
+            web(webAccount(running: 1, fresh: false)), now: now)
+        XCTAssertEqual(unreadHeader.full, "Web —")
+        XCTAssertEqual(unreadHeader.accessible, "未確認")
+        XCTAssertEqual(LAAWorkComputePresentation.webHeader(nil, now: now).full, "Web —")
+
+        XCTAssertEqual(LAAWorkComputePresentation.shortAge(180), "3m")
+        XCTAssertEqual(LAAWorkComputePresentation.shortAge(19 * 3600), "19h")
+        XCTAssertEqual(LAAWorkComputePresentation.shortAge(2 * 86_400), "2d")
+        XCTAssertEqual(LAAWorkComputePresentation.japaneseAge(fromShort: "19h"), "19時間")
+        XCTAssertEqual(LAAWorkComputePresentation.japaneseAge(fromShort: "3m"), "3分")
+        XCTAssertEqual(LAAWorkComputePresentation.japaneseAge(fromShort: "2d"), "2日")
+
+        XCTAssertEqual(LAAWorkComputePresentation.webDetail(webAccount()), "24h 4 · Carbon")
+        XCTAssertEqual(LAAWorkComputePresentation.webDetail(webAccount(running: 1, queued: 2)), "Running 1 · Queued 2 · 24h 4 · Carbon")
+        XCTAssertNil(LAAWorkComputePresentation.webDetail(webAccount(fresh: false)))
+        XCTAssertNil(LAAWorkComputePresentation.webDetail(webAccount(submits: nil, lastModel: nil)))
+        XCTAssertEqual(LAAWorkComputePresentation.webModelName("gemini-carbon"), "Carbon")
+        XCTAssertEqual(LAAWorkComputePresentation.webModelName("neon-high"), "Neon")
+        XCTAssertEqual(LAAWorkComputePresentation.webState(webAccount(fresh: false), now: now), .unreadable)
+        XCTAssertEqual(LAAWorkComputePresentation.webState(webAccount(limited: true), now: now), .limited)
+        XCTAssertEqual(LAAWorkComputePresentation.webState(webAccount(queued: 3), now: now), .queued)
+        XCTAssertEqual(LAAWorkComputePresentation.webState(webAccount(lastSubmitAt: now.addingTimeInterval(-120)), now: now), .age("2m"))
+        XCTAssertEqual(LAAWorkComputePresentation.webState(webAccount(), now: now), .idle)
+    }
+
+    func testComputeGoogleRemainingPercentConversionAndExhaustionThreshold() {
+        XCTAssertEqual(LAAWorkComputePresentation.remainingFraction(40.5), 0.405)
+        XCTAssertEqual(LAAWorkComputePresentation.remainingFraction(100), 1)
+        XCTAssertEqual(LAAWorkComputePresentation.remainingFraction(0), 0)
+        XCTAssertEqual(LAAWorkComputePresentation.remainingFraction(nil), nil)
+        XCTAssertEqual(LAAWorkComputePresentation.remainingFraction(140), 1)
+        XCTAssertEqual(LAAWorkComputePresentation.remainingFraction(-5), 0)
+        XCTAssertEqual(LAAWorkComputePresentation.remainingPercentText(40.5), "41%")
+        XCTAssertEqual(LAAWorkComputePresentation.remainingPercentText(98.3), "98%")
+        XCTAssertEqual(LAAWorkComputePresentation.remainingPercentText(0), "0%")
+        XCTAssertEqual(LAAWorkComputePresentation.remainingPercentText(100), "100%")
+        XCTAssertEqual(LAAWorkComputePresentation.remainingPercentText(nil), "—")
+
+        // Bridge treats <= 2% remaining as exhausted; available:false also exhausts.
+        XCTAssertTrue(LAAWorkComputePresentation.isAccountExhausted(googleAccount("ultra1", available: true, weekly: 2)))
+        XCTAssertTrue(LAAWorkComputePresentation.isAccountExhausted(googleAccount("ultra1", available: true, weekly: 0)))
+        XCTAssertFalse(LAAWorkComputePresentation.isAccountExhausted(googleAccount("ultra1", available: true, weekly: 3)))
+        XCTAssertTrue(LAAWorkComputePresentation.isAccountExhausted(googleAccount("ultra1", available: false, weekly: 50)))
+        XCTAssertFalse(LAAWorkComputePresentation.isAccountExhausted(
+            googleAccount("ultra1", available: true, weekly: 0, weeklyDisabled: true)))
+    }
+
+    func testComputeGoogleProSub4VisibilityAndNaming() {
+        XCTAssertEqual(LAAWorkComputePresentation.normalizeAccount("sub4"), "pro")
+        XCTAssertEqual(LAAWorkComputePresentation.accountName("sub4"), "AI Pro")
+        XCTAssertEqual(LAAWorkComputePresentation.shortAccountName("sub4"), "Pro")
+
+        let priority = googleCompute(preferred: "ultra1", active: "ultra1", accounts: [
+            googleAccount("ultra1"), googleAccount("sub4"),
+        ])
+        let hidden = LAAWorkComputePresentation.googleAccounts(priority, active: "ultra1")
+        XCTAssertEqual(hidden.map(\.id), ["ultra1"], "AI Pro stays hidden while not in use")
+
+        let proActive = googleCompute(preferred: "ultra1", active: "sub4", accounts: [
+            googleAccount("ultra1"), googleAccount("sub4"),
+        ])
+        let visible = LAAWorkComputePresentation.googleAccounts(proActive, active: "pro")
+        XCTAssertEqual(visible.map(\.id), ["ultra1", "sub4"])
+        XCTAssertEqual(visible.map { LAAWorkComputePresentation.accountName($0.id) }, ["Ultra 1", "AI Pro"])
+        let header = LAAWorkComputePresentation.googleHeader(proActive)
+        XCTAssertEqual(header.full.map(\.text).joined(), "Ultra 1 → AI Pro")
+        XCTAssertEqual(header.narrow.map(\.text).joined(), "U1 → Pro")
+        let words = LAAWorkComputePresentation.googleStatusWords(
+            accountId: "pro", active: "pro", preferred: "ultra1", account: googleAccount("sub4"))
+        XCTAssertEqual(words.map(\.text), ["In Use"])
+    }
+
+    func testComputeColabLineNarrowUnreadAndAtLimit() {
+        let colab = LAAReviewerSnapshot.Compute.Colab(
+            preferred: "ultra1", fresh: true,
+            accounts: [
+                .init(id: "ultra1", active: 2, limit: 5, balance: 1799, rate: 2.43, fresh: true),
+                .init(id: "ultra2", active: 3, limit: 5, balance: 2253, rate: 1.84, fresh: true),
+            ],
+            llm: .init(state: "running", gpu: "A100", account: "ultra1")
+        )
+        XCTAssertEqual(
+            LAAWorkComputePresentation.colabSegments(colab, narrow: false).map(\.text).joined(),
+            "Colab U1 2/5 · U2 3/5")
+        XCTAssertEqual(
+            LAAWorkComputePresentation.colabSegments(colab, narrow: true).map(\.text).joined(),
+            "Colab U1 2 · U2 3")
+        let values = LAAWorkComputePresentation.colabAccountValues(colab.accounts[0], colabFresh: true)
+        XCTAssertEqual(values.activeLimit, "2/5")
+        XCTAssertEqual(values.balanceRate, "1,799 CU · 2.43 CU/h")
+        XCTAssertEqual(LAAWorkComputePresentation.colabLLM(colab).text, "Running · A100 · Ultra 1")
+        XCTAssertEqual(LAAWorkComputePresentation.colabLLM(colab).tone, .link)
+        let activeLLM = LAAReviewerSnapshot.Compute.Colab(
+            preferred: "ultra1", fresh: true, accounts: [],
+            llm: .init(state: "active", gpu: "A100", account: "ultra1")
+        )
+        XCTAssertEqual(LAAWorkComputePresentation.colabLLM(activeLLM).text, "Running · A100 · Ultra 1")
+        XCTAssertEqual(LAAWorkComputePresentation.colabLLM(activeLLM).tone, .link)
+        let runningLLM = LAAReviewerSnapshot.Compute.Colab(
+            preferred: "ultra1", fresh: true, accounts: [],
+            llm: .init(state: "running", gpu: "A100", account: "ultra1")
+        )
+        XCTAssertEqual(LAAWorkComputePresentation.colabLLM(runningLLM).text, "Running · A100 · Ultra 1")
+        XCTAssertEqual(LAAWorkComputePresentation.colabLLM(runningLLM).tone, .link)
+
+        let unread = LAAReviewerSnapshot.Compute.Colab(
+            preferred: "ultra1", fresh: true,
+            accounts: [
+                .init(id: "ultra1", active: 2, limit: 5, balance: 1799, rate: 2.43, fresh: false),
+                .init(id: "ultra2", active: 3, limit: 5, balance: 2253, rate: 1.84, fresh: true),
+            ],
+            llm: .init(state: "stopped", gpu: nil, account: nil)
+        )
+        XCTAssertEqual(
+            LAAWorkComputePresentation.colabSegments(unread, narrow: false).map(\.text).joined(),
+            "Colab U1 — · U2 3/5")
+        XCTAssertEqual(LAAWorkComputePresentation.colabAccountValues(unread.accounts[0], colabFresh: true).activeLimit, "—")
+        XCTAssertEqual(LAAWorkComputePresentation.colabLLM(unread).text, "Stopped")
+
+        let full = LAAReviewerSnapshot.Compute.Colab(
+            preferred: "ultra1", fresh: true,
+            accounts: [
+                .init(id: "ultra1", active: 5, limit: 5, balance: 812, rate: 2.43, fresh: true),
+            ],
+            llm: nil
+        )
+        let segments = LAAWorkComputePresentation.colabSegments(full, narrow: false)
+        let accountSegment = segments.last
+        XCTAssertEqual(accountSegment?.text, "U1 5/5")
+        XCTAssertEqual(accountSegment?.medium, true)
+        XCTAssertEqual(accountSegment?.tone, .text)
+
+        XCTAssertEqual(
+            LAAWorkComputePresentation.colabSegments(nil, narrow: false).map(\.text).joined(),
+            "Colab —")
+    }
+
+    func testComputeGoogleLeadSentencesAndResetSecondLine() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let reset = isoDate(now.addingTimeInterval(2 * 86_400))
+        let failover = googleCompute(preferred: "ultra1", active: "ultra2", reason: "weekly", accounts: [
+            googleAccount("ultra1", weekly: 0, weeklyReset: reset), googleAccount("ultra2"),
+        ])
+        let weeklyLead = LAAWorkComputePresentation.googleLead(failover, now: now)
+        XCTAssertEqual(weeklyLead.sentence, "Ultra 1の週間枠を使い切ったため、Ultra 2で実行しています。")
+        XCTAssertTrue(weeklyLead.second?.contains("Ultra 1は") == true)
+        XCTAssertTrue(weeklyLead.second?.hasSuffix("に回復します。") == true)
+
+        let fiveHour = googleCompute(preferred: "ultra1", active: "ultra2", reason: "five_hour", accounts: [
+            googleAccount("ultra1", weekly: 50), googleAccount("ultra2"),
+        ])
+        XCTAssertEqual(
+            LAAWorkComputePresentation.googleLead(fiveHour, now: now).sentence,
+            "Ultra 1の5時間枠を使い切ったため、Ultra 2で実行しています。")
+        let other = googleCompute(preferred: "ultra1", active: "ultra2", reason: "other", accounts: [
+            googleAccount("ultra1"), googleAccount("ultra2"),
+        ])
+        XCTAssertEqual(
+            LAAWorkComputePresentation.googleLead(other, now: now).sentence,
+            "Ultra 1を使えないため、Ultra 2で実行しています。")
+
+        let priority = googleCompute(preferred: "ultra1", active: "ultra1", accounts: [
+            googleAccount("ultra1"), googleAccount("ultra2"),
+        ])
+        XCTAssertEqual(
+            LAAWorkComputePresentation.googleLead(priority, now: now).sentence,
+            "優先のUltra 1で実行しています。")
+        XCTAssertNil(LAAWorkComputePresentation.googleLead(priority, now: now).second)
+
+        let limited = googleCompute(preferred: "ultra1", active: nil, reason: "weekly", accounts: [
+            googleAccount("ultra1", available: false, weekly: 0), googleAccount("ultra2", available: false, weekly: 0),
+        ])
+        XCTAssertEqual(
+            LAAWorkComputePresentation.googleLead(limited, now: now).sentence,
+            "使えるGoogleの枠がありません。")
+
+        XCTAssertEqual(
+            LAAWorkComputePresentation.googleLead(nil, now: now).sentence,
+            "使用状況は確認できていません。")
+
+        let unknown = LAAWorkComputePresentation.accessibilityValue(nil, now: now)
+        XCTAssertTrue(unknown.contains("未確認"))
+        XCTAssertFalse(unknown.contains("0"))
+    }
+
+    func testComputeHeaderCompositionAndAccessibilityValue() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let compute = LAAReviewerSnapshot.Compute(
+            schema: "1",
+            google: googleCompute(preferred: "ultra1", active: "ultra2", reason: "weekly", accounts: [
+                googleAccount("ultra1", weekly: 0, fiveHour: 100, fiveDisabled: true),
+                googleAccount("ultra2", weekly: 44, fiveHour: 52),
+            ]),
+            colab: .init(preferred: "ultra1", fresh: true, accounts: [
+                .init(id: "ultra1", active: 2, limit: 5, balance: 1799, rate: 2.43, fresh: true),
+                .init(id: "ultra2", active: 3, limit: 5, balance: 2253, rate: 1.84, fresh: true),
+            ], llm: nil),
+            web: .init(activeAccount: "ultra1", fresh: true, accounts: [
+                .init(id: "ultra1", running: 0, queued: 0, submits24h: 4,
+                      lastSubmitAt: isoDate(now.addingTimeInterval(-19 * 3600)), lastModel: "carbon",
+                      limited: false, fresh: true),
+            ])
+        )
+        let header = LAAWorkComputePresentation.header(compute: compute, now: now)
+        XCTAssertEqual(header.googleFull.map(\.text).joined(), "Ultra 1 → 2")
+        XCTAssertEqual(header.googleNarrow.map(\.text).joined(), "U1 → U2")
+        XCTAssertEqual(header.webFull, "Web 19h")
+        XCTAssertEqual(header.colabFull.map(\.text).joined(), "Colab U1 2/5 · U2 3/5")
+        XCTAssertEqual(header.colabNarrow.map(\.text).joined(), "Colab U1 2 · U2 3")
+        XCTAssertEqual(
+            header.accessibilityValue,
+            "優先はUltra 1、現在はUltra 2で実行中。Colab、Ultra 1は5枠中2枠、残り1,799 CU、Ultra 2は5枠中3枠、残り2,253 CU。Web Gemini、最後の使用は19時間前。")
+
+        // Time helpers: reset labels and ends date.
+        XCTAssertEqual(LAAWorkComputePresentation.endsLabel("2026-12-27"), "12/27")
+        XCTAssertEqual(LAAWorkComputePresentation.endsLabel(nil), nil)
+        XCTAssertNotNil(LAAWorkComputePresentation.resetLabel(isoDate(now.addingTimeInterval(3600)), now: now))
+    }
+
+    func testReviewerMergedHistoryDurationsAndFailureCopy() {
+        let now = Date(timeIntervalSince1970: 1_800_043_200)
+        let events: [LAAReviewerSnapshot.Event] = [
+            .init(at: isoDate(now.addingTimeInterval(-120)), kind: "started", count: 2),
+            .init(at: isoDate(now.addingTimeInterval(-1560)), kind: "finished", count: 1),
+            .init(at: isoDate(now.addingTimeInterval(-1665)), kind: "started", count: 1),
+            .init(at: isoDate(now.addingTimeInterval(-7200)), kind: "archived", count: 1),
+            .init(at: isoDate(now.addingTimeInterval(-7280)), kind: "failed", count: 0),
+        ]
+        let rows = LAAWorkReviewerCopy.historyRows(events, now: now)
+        XCTAssertEqual(rows.map(\.text), [
+            "検収を開始（2件）",
+            "検収を完了（1件・1分45秒）",
+            "アーカイブしました（1件）",
+            "検収が中断しました",
+        ])
+        XCTAssertEqual(rows.map(\.isError), [false, false, false, true])
+        XCTAssertEqual(rows[1].time, LAADateText.string(now.addingTimeInterval(-1560), .time))
+
+        let shortPair: [LAAReviewerSnapshot.Event] = [
+            .init(at: isoDate(now), kind: "finished", count: 1),
+            .init(at: isoDate(now.addingTimeInterval(-38)), kind: "started", count: 1),
+        ]
+        XCTAssertEqual(LAAWorkReviewerCopy.historyRows(shortPair, now: now).map(\.text), ["検収を完了（1件・38秒）"])
+        XCTAssertEqual(LAAWorkReviewerCopy.durationLabel(105), "1分45秒")
+        XCTAssertEqual(LAAWorkReviewerCopy.durationLabel(38), "38秒")
+        XCTAssertEqual(LAAWorkReviewerCopy.durationLabel(3725), "1時間2分")
+
+        let mismatchedCount: [LAAReviewerSnapshot.Event] = [
+            .init(at: isoDate(now), kind: "finished", count: 2),
+            .init(at: isoDate(now.addingTimeInterval(-38)), kind: "started", count: 1),
+        ]
+        XCTAssertEqual(LAAWorkReviewerCopy.historyRows(mismatchedCount, now: now).map(\.text), [
+            "検収を完了（2件）", "検収を開始（1件）",
+        ])
+
+        XCTAssertEqual(LAAWorkReviewerCopy.failureMessage("surface_truth_ios_unverified"), "iPhone版を確認できていません")
+        XCTAssertEqual(LAAWorkReviewerCopy.failureMessage("surface_truth_missing_proof"), "依頼された画面の証跡がありません")
+        XCTAssertEqual(LAAWorkReviewerCopy.failureMessage("something_else"), "そのほかの未達 1件")
+        let reviewer = LAAWorkSession.ReviewerState(
+            status: "rework",
+            surfaceTruth: .init(ok: false, required: ["iphone_testflight"],
+                                failedCodes: ["surface_truth_ios_unverified", "something_else"]),
+            checkedCount: 4, unmetCount: 2, residualCount: 1
+        )
+        XCTAssertEqual(LAAWorkReviewerCopy.unmetMessages(reviewer), [
+            "iPhone版を確認できていません", "そのほかの未達 1件",
+        ])
+        let countOnly = LAAWorkSession.ReviewerState(status: "rework", unmetCount: 3)
+        XCTAssertEqual(LAAWorkReviewerCopy.unmetMessages(countOnly), ["そのほかの未達 3件"])
+    }
+
+    func testReviewerCountsHasDetailsAndRowCopy() {
+        let minimal = LAAWorkSession.ReviewerState(
+            status: "verified", verifierBy: "reviewer", updatedAt: "2026-12-14T04:00:00.000Z")
+        XCTAssertFalse(LAAWorkReviewerCopy.hasDetails(minimal),
+                       "verifier and date alone must not count as detail content")
+        XCTAssertTrue(LAAWorkReviewerCopy.hasDetails(LAAWorkSession.ReviewerState(status: "rework", note: "直してください")))
+        XCTAssertTrue(LAAWorkReviewerCopy.hasDetails(LAAWorkSession.ReviewerState(status: "verified", evidence: "ログ")))
+        XCTAssertTrue(LAAWorkReviewerCopy.hasDetails(LAAWorkSession.ReviewerState(status: "verified", checkedItems: ["確認"])))
+        XCTAssertTrue(LAAWorkReviewerCopy.hasDetails(LAAWorkSession.ReviewerState(status: "verified", surfaceTruth: .init(ok: true))))
+        XCTAssertTrue(LAAWorkReviewerCopy.hasDetails(LAAWorkSession.ReviewerState(status: "rework", residualCount: 1)))
+        XCTAssertTrue(LAAWorkReviewerCopy.hasDetails(LAAWorkSession.ReviewerState(status: "rework", unmetCount: 1)))
+
+        let full = LAAWorkSession.ReviewerState(
+            status: "rework", stage: "旧ステージ", note: "直してください",
+            checkedCount: 4, unmetCount: 2, residualCount: 1)
+        XCTAssertEqual(LAAWorkReviewerCopy.rowCount(full)?.english, "Unmet 2")
+        XCTAssertEqual(LAAWorkReviewerCopy.collapsedCounts(full), "Checked 4 · Unmet 2 · Residual 1")
+        XCTAssertEqual(LAAWorkReviewerCopy.reviewRowCounts(full), ["Unmet 2", "Residual 1", "Checked 4"])
+        XCTAssertEqual(LAAWorkReviewerCopy.rowNote(full), "直してください")
+        XCTAssertEqual(LAAWorkReviewerCopy.rowAccessibility(full), "Veritas、手直し、未達2件、直してください")
+
+        let residualOnly = LAAWorkSession.ReviewerState(status: "rework", checkedCount: 4, unmetCount: 0, residualCount: 1)
+        XCTAssertEqual(LAAWorkReviewerCopy.rowCount(residualOnly)?.english, "Residual 1")
+        let checkedOnly = LAAWorkSession.ReviewerState(status: "verified", verifierBy: "reviewer", checkedCount: 4)
+        XCTAssertEqual(LAAWorkReviewerCopy.rowCount(checkedOnly)?.english, "Passed 4")
+        XCTAssertEqual(LAAWorkReviewerCopy.collapsedCounts(checkedOnly), "Passed 4")
+        XCTAssertEqual(LAAWorkReviewerCopy.passedLabel(checkedOnly), "Passed")
+        XCTAssertEqual(LAAWorkReviewerCopy.passedLabel(LAAWorkSession.ReviewerState(status: "verified", checkedCount: 4)), "Checked")
+
+        // No stage fallback, and notes only for Rework & Decision.
+        let staged = LAAWorkSession.ReviewerState(status: "rework", stage: "差し戻し・手直し中")
+        XCTAssertNil(LAAWorkReviewerCopy.rowNote(staged))
+        XCTAssertNil(LAAWorkReviewerCopy.rowNote(LAAWorkSession.ReviewerState(status: "verified", note: "確認済み")))
+        XCTAssertEqual(LAAWorkReviewerCopy.rowNote(LAAWorkSession.ReviewerState(status: "needs_owner", note: "判断お願いします")), "判断お願いします")
+        XCTAssertEqual(LAAWorkReviewerCopy.verdict("needs_owner").label, "Decision")
+        XCTAssertTrue(LAAWorkReviewerCopy.verdict("rework").attention)
+        XCTAssertEqual(LAAWorkReviewerCopy.verdict("verified").tone, .secondaryText)
+    }
+
+    func testReviewerReviewRowsOrderCountsAndVerifiedLimit() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let sessions = try [
+            computeSession("v1", ref: "S1", name: "Verified old", phase: "awaiting_review",
+                           updatedAt: isoDate(now.addingTimeInterval(-9000)),
+                           reviewer: ["status": "verified", "verifierBy": "reviewer", "checkedCount": 3,
+                                      "updatedAt": isoDate(now.addingTimeInterval(-9000))]),
+            computeSession("q1", ref: "S2", name: "Queued", phase: "running",
+                           updatedAt: isoDate(now.addingTimeInterval(-100)),
+                           reviewer: ["status": "queued", "updatedAt": isoDate(now.addingTimeInterval(-100))]),
+            computeSession("r1", ref: "S3", name: "Rework", phase: "awaiting_review",
+                           updatedAt: isoDate(now.addingTimeInterval(-200)),
+                           reviewer: ["status": "rework", "note": "直してください", "stage": "旧",
+                                      "unmetCount": 2, "residualCount": 1,
+                                      "updatedAt": isoDate(now.addingTimeInterval(-200))]),
+            computeSession("d1", ref: "S4", name: "Decision", phase: "awaiting_decision",
+                           updatedAt: isoDate(now.addingTimeInterval(-300)),
+                           reviewer: ["status": "needs_owner", "note": "判断お願いします",
+                                      "updatedAt": isoDate(now.addingTimeInterval(-300))]),
+            computeSession("vf", ref: "S5", name: "Verifying", phase: "running",
+                           updatedAt: isoDate(now.addingTimeInterval(-400)),
+                           reviewer: ["status": "verifying", "updatedAt": isoDate(now.addingTimeInterval(-400))]),
+        ]
+        let rows = LAAWorkReviewerCopy.reviewRows(sessions, now: now)
+        XCTAssertEqual(rows.map(\.id), ["d1", "r1", "vf", "q1", "v1"])
+        XCTAssertEqual(rows[0].note, "判断お願いします")
+        XCTAssertEqual(rows[1].counts, ["Unmet 2", "Residual 1"])
+        XCTAssertEqual(rows[1].note, "直してください")
+        XCTAssertNil(rows[2].note)
+        XCTAssertNil(rows[3].note)
+        XCTAssertEqual(rows[4].counts, ["Passed 3"])
+        XCTAssertNotNil(rows[4].time)
+
+        let verified: [LAAWorkSession] = try (0..<12).map { index in
+            try computeSession("v\(index)", ref: "S\(index + 10)", name: "Verified \(index)",
+                               phase: "awaiting_review",
+                               updatedAt: isoDate(now.addingTimeInterval(-Double(index) * 60)),
+                               reviewer: ["status": "verified", "checkedCount": 2,
+                                          "updatedAt": isoDate(now.addingTimeInterval(-Double(index) * 60))])
+        }
+        let limited = LAAWorkReviewerCopy.reviewRows(verified, now: now)
+        XCTAssertEqual(limited.count, 10)
+        XCTAssertEqual(limited.map(\.id), (0..<10).map { "v\($0)" })
+    }
+
+    func testReviewerHeaderLine2HeroAndStateWords() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let verifying = try [
+            computeSession("s12", ref: "S12", phase: "running",
+                           updatedAt: isoDate(now), reviewer: ["status": "verifying"]),
+            computeSession("s15", ref: "S15", phase: "running",
+                           updatedAt: isoDate(now), reviewer: ["status": "verifying"]),
+            computeSession("s18", ref: "S18", phase: "running",
+                           updatedAt: isoDate(now), reviewer: ["status": "verifying"]),
+        ]
+        XCTAssertEqual(LAAWorkReviewerCopy.refsUnderReview(verifying), ["S12", "S15", "S18"])
+        XCTAssertEqual(LAAWorkReviewerCopy.formatRefs(["S12", "S15"]), "S12, S15")
+        XCTAssertEqual(LAAWorkReviewerCopy.formatRefs(["S12", "S15", "S18"]), "S12 +2")
+
+        let running = LAAReviewerSnapshot(
+            state: "running", open: 2, batchSize: 3, checkedAt: isoDate(now),
+            events: [
+                .init(at: isoDate(now.addingTimeInterval(-150)), kind: "started", count: 3),
+                .init(at: isoDate(now.addingTimeInterval(-90)), kind: "started", count: 2),
+            ]
+        )
+        let tally = LAAWorkReviewerTally(sessions: verifying)
+        let line2 = LAAWorkReviewerCopy.headerLine2(snapshot: running, sessions: verifying, tally: tally, now: now)
+        XCTAssertEqual(line2.full, "S12 +2 · 1m")
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(running).text, "Verifying 3")
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(running).tone, .link)
+        XCTAssertEqual(LAAWorkReviewerCopy.hero(running, sessions: verifying, now: now).sentence,
+                       "S12、S15、S18を検収しています。")
+        XCTAssertEqual(LAAWorkReviewerCopy.hero(running, sessions: verifying, now: now).second,
+                       "\(LAADateText.string(now.addingTimeInterval(-90), .time))に開始")
+
+        let two = Array(verifying.prefix(2))
+        XCTAssertEqual(LAAWorkReviewerCopy.hero(running, sessions: two, now: now).sentence, "S12とS15を検収しています。")
+        XCTAssertEqual(LAAWorkReviewerCopy.hero(running, sessions: [], now: now).sentence, "3件を検収しています。")
+
+        let attentionTally = LAAWorkReviewerTally(verifying: 0, queued: 0, rework: 1, verified: 0, needsOwner: 2)
+        let idle = LAAReviewerSnapshot(state: "idle", open: 0, checkedAt: isoDate(now), events: [
+            .init(at: isoDate(now.addingTimeInterval(-180)), kind: "finished", count: 1),
+        ])
+        let attentionLine = LAAWorkReviewerCopy.headerLine2(snapshot: idle, sessions: [], tally: attentionTally, now: now)
+        XCTAssertEqual(attentionLine.full, "▲ Rework 1 · Decision 2")
+        XCTAssertEqual(attentionLine.narrow, "▲ Decision 2")
+        XCTAssertEqual(attentionLine.tone, .attention)
+        XCTAssertEqual(
+            LAAWorkReviewerCopy.headerAccessibilityValue(snapshot: running, sessions: two, tally: attentionTally, now: now),
+            "検収中3件。S12、S15。手直し1件、判断待ち2件。")
+
+        XCTAssertEqual(LAAWorkReviewerCopy.headerLine2(snapshot: idle, sessions: [], tally: LAAWorkReviewerTally(), now: now).full, "Last 3m")
+        XCTAssertEqual(LAAWorkReviewerCopy.hero(idle, sessions: [], now: now).sentence, "検収を待っているSessionはありません。")
+        XCTAssertEqual(LAAWorkReviewerCopy.hero(LAAReviewerSnapshot(state: "limited", open: 3), sessions: [], now: now).sentence,
+                       "上限に達したため、検収の起動を止めています。")
+        XCTAssertEqual(LAAWorkReviewerCopy.hero(LAAReviewerSnapshot(state: "limited", open: 3), sessions: [], now: now).second, "3件が待機中")
+        XCTAssertEqual(LAAWorkReviewerCopy.hero(LAAReviewerSnapshot(state: "queued", open: 3), sessions: [], now: now).sentence,
+                       "3件が検収の順番を待っています。")
+        XCTAssertEqual(LAAWorkReviewerCopy.hero(LAAReviewerSnapshot(state: "deferred", open: 2), sessions: [], now: now).sentence,
+                       "2件が再試行を待っています。")
+        XCTAssertEqual(LAAWorkReviewerCopy.hero(nil, sessions: [], now: now).sentence,
+                       "検収の状態を確認できません。接続を確認してください。")
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(nil, loading: true).text, "Checking")
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(nil, loading: false).text, "Unavailable")
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(nil, loading: false).tone, .end)
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(LAAReviewerSnapshot(state: "stale")).tone, .attention)
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(LAAReviewerSnapshot(state: "disabled")).text, "Off")
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(LAAReviewerSnapshot(state: "deferred", open: 2)).text, "Waiting 2")
+    }
+
+    func testReviewerFixturesCoverAllSixAcceptanceStates() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let failover = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "failover", now: now))
+        XCTAssertEqual(failover.snapshot.state, "running")
+        XCTAssertEqual(failover.snapshot.compute?.google?.active, "ultra2")
+        XCTAssertEqual(LAAWorkReviewerCopy.refsUnderReview(failover.sessions), ["S12", "S15"])
+        let failoverHeader = LAAWorkComputePresentation.header(compute: failover.snapshot.compute, now: now)
+        XCTAssertEqual(failoverHeader.googleFull.map(\.text).joined(), "Ultra 1 → 2")
+        XCTAssertEqual(failoverHeader.webFull, "Web 19h")
+        XCTAssertEqual(failoverHeader.colabFull.map(\.text).joined(), "Colab U1 2/5 · U2 3/5")
+        XCTAssertEqual(LAAWorkComputePresentation.sessionsRow(failover.sessions, account: "ultra2", listLoaded: true), "Sessions 12")
+        XCTAssertNil(LAAWorkComputePresentation.sessionsRow(failover.sessions, account: "ultra1", listLoaded: true))
+        XCTAssertEqual(LAAWorkReviewerCopy.historyRows(failover.snapshot.events, now: now).map(\.text), [
+            "検収を開始（2件）",
+            "検収を完了（1件・1分45秒）",
+            "アーカイブしました（1件）",
+            "検収を完了（1件・38秒）",
+        ])
+
+        let priority = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "priority", now: now))
+        let priorityHeader = LAAWorkComputePresentation.header(compute: priority.snapshot.compute, now: now)
+        XCTAssertEqual(priorityHeader.googleFull.map(\.text).joined(), "Ultra 1")
+        XCTAssertEqual(priorityHeader.webFull, "Web Now")
+        XCTAssertEqual(LAAWorkComputePresentation.colabLLM(priority.snapshot.compute?.colab).text, "Running · A100 · Ultra 1")
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(priority.snapshot).text, "Idle")
+        let colabSession = try XCTUnwrap(priority.sessions.first { $0.id == "ses_fixture_colab" })
+        XCTAssertEqual(LAAWorkSessionStyle.colabBadge(colabSession, now: now), "Colab U1")
+        XCTAssertEqual(LAAWorkSessionStyle.accountText(colabSession, now: now), "Colab U1")
+        let longModelSession = try XCTUnwrap(priority.sessions.first { $0.id == "ses_fixture_longmodel" })
+        XCTAssertEqual(longModelSession.account, "ultra1")
+        XCTAssertEqual(LAAWorkSessionStyle.accountText(longModelSession, now: now), "Ultra 1")
+        XCTAssertTrue(LAAWorkSessionStyle.model(longModelSession, options: nil)?.contains("DeepSeek") == true)
+
+        let attention = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "attention", now: now))
+        let attentionTally = LAAWorkReviewerTally(sessions: attention.sessions)
+        XCTAssertEqual(attentionTally.rework, 1)
+        XCTAssertEqual(attentionTally.needsOwner, 2)
+        XCTAssertEqual(
+            LAAWorkReviewerCopy.headerLine2(snapshot: attention.snapshot, sessions: attention.sessions,
+                                            tally: attentionTally, now: now).full,
+            "▲ Rework 1 · Decision 2")
+        let attentionRows = LAAWorkReviewerCopy.reviewRows(attention.sessions, now: now)
+        XCTAssertEqual(attentionRows.map(\.id), [
+            "ses_fixture_s19", "ses_fixture_s20", "ses_fixture_s18", "ses_fixture_s22", "ses_fixture_s21",
+        ])
+        let rework = try XCTUnwrap(attention.sessions.first { $0.id == "ses_fixture_s18" }?.reviewer)
+        XCTAssertTrue(LAAWorkReviewerCopy.hasDetails(rework))
+        XCTAssertEqual(LAAWorkReviewerCopy.rowCount(rework)?.english, "Unmet 2")
+        XCTAssertTrue(rework.note?.isEmpty == false)
+        XCTAssertTrue(rework.evidence?.isEmpty == false)
+
+        let limited = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "limited", now: now))
+        let limitedHeader = LAAWorkComputePresentation.header(compute: limited.snapshot.compute, now: now)
+        XCTAssertEqual(limitedHeader.googleFull.map(\.text).joined(), "Ultra Limited")
+        XCTAssertEqual(limitedHeader.webFull, "Web Limited")
+        XCTAssertEqual(limitedHeader.colabFull.map(\.text).joined(), "Colab U1 5/5 · U2 5/5")
+        XCTAssertTrue(limitedHeader.colabFull.filter { $0.medium }.count == 2)
+        XCTAssertEqual(
+            LAAWorkComputePresentation.googleLead(limited.snapshot.compute?.google, now: now).sentence,
+            "使えるGoogleの枠がありません。")
+        XCTAssertEqual(LAAWorkReviewerCopy.hero(limited.snapshot, sessions: limited.sessions, now: now).sentence,
+                       "上限に達したため、検収の起動を止めています。")
+        XCTAssertEqual(LAAWorkReviewerTally(sessions: limited.sessions).queued, 3)
+
+        let unknown = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "unknown", now: now))
+        XCTAssertNil(unknown.snapshot.compute)
+        let unknownHeader = LAAWorkComputePresentation.header(compute: unknown.snapshot.compute, now: now)
+        XCTAssertEqual(unknownHeader.googleFull.map(\.text).joined(), "Ultra —")
+        XCTAssertEqual(unknownHeader.webFull, "Web —")
+        XCTAssertEqual(unknownHeader.colabFull.map(\.text).joined(), "Colab —")
+        XCTAssertTrue(unknownHeader.accessibilityValue.contains("未確認"))
+        XCTAssertFalse(unknownHeader.accessibilityValue.contains("0"))
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(unknown.snapshot).text, "Unavailable")
+
+        let after = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "after-1228", now: now))
+        let afterHeader = LAAWorkComputePresentation.header(compute: after.snapshot.compute, now: now)
+        XCTAssertEqual(afterHeader.googleFull.map(\.text).joined(), "Ultra 2")
+        XCTAssertEqual(afterHeader.googleNarrow.map(\.text).joined(), "U2")
+        XCTAssertEqual(afterHeader.colabFull.map(\.text).joined(), "Colab U2 3/5")
+        XCTAssertEqual(afterHeader.webFull, "Web 4h")
+        XCTAssertFalse(afterHeader.accessibilityValue.contains("Ultra 1"))
+        XCTAssertFalse(afterHeader.accessibilityValue.contains("U1"))
+        XCTAssertFalse(String(describing: after.snapshot.compute).contains("ultra1"))
+        XCTAssertTrue(after.sessions.allSatisfy { $0.account == "ultra2" })
+
+        XCTAssertNil(LAAWorkReviewerFixture.launch(named: "missing", now: now))
+    }
+
+    func testSessionRowAccountTextAndColabBadge() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let colabModel = ["provider": "pi-colab-llm", "model": "gemini-4-neon", "effort": "high"]
+        let active = try computeSession(
+            "ses_colab", phase: "running", account: "ultra2",
+            updatedAt: isoDate(now), requested: colabModel, observed: colabModel,
+            colab: ["state": "active", "scope": "session", "account": "ultra1",
+                    "freshUntil": isoDate(now.addingTimeInterval(300))]
+        )
+        XCTAssertEqual(LAAWorkSessionStyle.colabBadge(active, now: now), "Colab U1")
+        XCTAssertEqual(LAAWorkSessionStyle.accountText(active, now: now), "Colab U1")
+
+        let active2 = try computeSession(
+            "ses_colab2", phase: "running", account: "ultra2",
+            updatedAt: isoDate(now), requested: colabModel, observed: colabModel,
+            colab: ["state": "active", "scope": "session", "account": "ultra2",
+                    "freshUntil": isoDate(now.addingTimeInterval(300))]
+        )
+        XCTAssertEqual(LAAWorkSessionStyle.accountText(active2, now: now), "Colab U2")
+
+        let unknownSeat = try computeSession(
+            "ses_colab3", phase: "running", account: "ultra2",
+            updatedAt: isoDate(now), requested: colabModel, observed: colabModel,
+            colab: ["state": "active", "scope": "session", "freshUntil": isoDate(now.addingTimeInterval(300))]
+        )
+        XCTAssertEqual(LAAWorkSessionStyle.accountText(unknownSeat, now: now), "Colab")
+
+        let expired = try computeSession(
+            "ses_colab4", phase: "running", account: "ultra2",
+            updatedAt: isoDate(now), requested: colabModel, observed: colabModel,
+            colab: ["state": "active", "scope": "session", "account": "ultra1",
+                    "freshUntil": isoDate(now.addingTimeInterval(-10))]
+        )
+        XCTAssertNil(LAAWorkSessionStyle.colabBadge(expired, now: now))
+        XCTAssertEqual(LAAWorkSessionStyle.accountText(expired, now: now), "Ultra 2")
+
+        let accountScope = try computeSession(
+            "ses_colab5", phase: "running", account: "ultra2",
+            updatedAt: isoDate(now), requested: colabModel, observed: colabModel,
+            colab: ["state": "active", "scope": "account", "account": "ultra2",
+                    "activeCount": 2, "freshUntil": isoDate(now.addingTimeInterval(300))]
+        )
+        XCTAssertNil(LAAWorkSessionStyle.colabBadge(accountScope, now: now))
+        XCTAssertEqual(LAAWorkSessionStyle.accountText(accountScope, now: now), "Ultra 2")
+
+        let notColab = try computeSession(
+            "ses_not_colab", phase: "running", account: "ultra2", updatedAt: isoDate(now),
+            colab: ["state": "active", "scope": "session", "account": "ultra1",
+                    "freshUntil": isoDate(now.addingTimeInterval(300))]
+        )
+        XCTAssertNil(LAAWorkSessionStyle.colabBadge(notColab, now: now))
+        XCTAssertEqual(LAAWorkSessionStyle.accountText(notColab, now: now), "Ultra 2")
+
+        let archived = try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: [
+            "id": "ses_archived_colab", "name": "Archived", "phase": "running", "account": "ultra2",
+            "archivedAt": "2026-12-14T04:00:00.000Z", "updatedAt": isoDate(now),
+            "requested": colabModel, "observed": colabModel,
+            "colab": ["state": "active", "scope": "session", "account": "ultra1",
+                      "freshUntil": isoDate(now.addingTimeInterval(300))],
+        ]))
+        XCTAssertNil(LAAWorkSessionStyle.colabBadge(archived, now: now))
+        XCTAssertEqual(LAAWorkSessionStyle.accountText(archived, now: now), "Ultra 2")
+    }
+
 }
 #endif

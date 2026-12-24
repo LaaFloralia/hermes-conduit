@@ -23,10 +23,12 @@ enum LAABGMState: Equatable {
 /// after a short debounce only if the user has not stopped playback.
 @MainActor
 final class LAABGMPlayer: ObservableObject {
-    static let shared = LAABGMPlayer(
-        repository: LAADiskBGMTrackRepository.shared,
-        defaults: .standard
-    )
+    static let shared: LAABGMPlayer = {
+        #if DEBUG
+        if LAABGMFixture.isOn { return LAABGMFixture.player() }
+        #endif
+        return LAABGMPlayer(repository: LAADiskBGMTrackRepository.shared, defaults: .standard)
+    }()
 
     private enum DefaultsKey {
         static let source = "laa.bgm.source"

@@ -167,11 +167,11 @@ struct LAAConversationMenuItems: View {
         Group {
             Button {
                 if let key = LAAConversationScope.current(appState) { sheet = .background(key) }
-            } label: { Label(LAACopy.chatBackground, systemImage: "photo.on.rectangle") }
+            } label: { Label { Text(verbatim: LAACopy.chatBackground) } icon: { LAASymbol("photo.on.rectangle") } }
                 .disabled(LAAConversationScope.current(appState) == nil)
                 .accessibilityIdentifier("conversation.background")
             if appState.activeRoomSurface != nil {
-                Button { sheet = .group } label: { Label(LAACopy.chatGroupSettings, systemImage: "person.2") }
+                Button { sheet = .group } label: { Label { Text(verbatim: LAACopy.chatGroupSettings) } icon: { LAASymbol("person.2") } }
             }
         }.sheet(item: $sheet) { selection in
             switch selection {

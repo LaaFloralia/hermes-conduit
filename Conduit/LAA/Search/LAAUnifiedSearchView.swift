@@ -190,7 +190,7 @@ struct LAAUnifiedSearchView: View {
                             ? LAAControl.Mac.secondary.height * LAAType.platformScale
                             : LAAControl.IPhone.compact.height
                         HStack(spacing: LAASpacing.x2) {
-                            Image(systemName: "doc.text.magnifyingglass")
+                            LAASymbol("doc.text.magnifyingglass")
                                 .foregroundStyle(LAAColor.link)
                                 .accessibilityHidden(true)
                             Text(verbatim: LAASearchCopy.quickUnfilled)
@@ -305,7 +305,7 @@ struct LAAUnifiedSearchView: View {
 
     private func resultRow(_ item: LAASearchResultItem) -> some View {
         HStack(alignment: .top, spacing: LAASpacing.x3) {
-            Image(systemName: item.domain.systemImage)
+            LAASymbol(item.domain.systemImage)
                 .foregroundStyle(LAAColor.link)
                 .frame(width: 22, height: 22)
                 .padding(.top, 2)
@@ -348,7 +348,7 @@ struct LAAUnifiedSearchView: View {
 
     private func rowLabel(title: String, subtitle: String?, systemImage: String, selected: Bool = false) -> some View {
         HStack(spacing: LAASpacing.x3) {
-            Image(systemName: systemImage).foregroundStyle(LAAColor.secondaryText).accessibilityHidden(true)
+            LAASymbol(systemImage).foregroundStyle(LAAColor.secondaryText).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: title).laaTextStyle(.body).foregroundStyle(LAAColor.text).lineLimit(1)
                 if let subtitle {
@@ -367,7 +367,7 @@ struct LAAUnifiedSearchView: View {
     private func statusCard(title: String, detail: String?, systemImage: String) -> some View {
         surface {
             HStack(spacing: LAASpacing.x3) {
-                Image(systemName: systemImage).foregroundStyle(LAAColor.link).accessibilityHidden(true)
+                LAASymbol(systemImage).foregroundStyle(LAAColor.link).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: LAASpacing.x1) {
                     Text(verbatim: title).laaTextStyle(.body).foregroundStyle(LAAColor.text)
                     if let detail {

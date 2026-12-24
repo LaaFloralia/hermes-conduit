@@ -129,7 +129,9 @@ struct LAAWorkComposer: View {
                 Text(verbatim: placeholder)
                     .font(Font(ChatTypography.inputFont(for: nil, size: ChatTypography.inputSize(rawValue: inputSize))))
                     .foregroundStyle(LAAColor.secondaryText)
-                    .padding(.horizontal, LAASpacing.x2).padding(.vertical, LAASpacing.x2).allowsHitTesting(false)
+                    .padding(.horizontal, ComposerPasteTextView.sideInset)
+                    .padding(.vertical, ComposerPasteTextView.lineInset(for: nil, size: ChatTypography.inputSize(rawValue: inputSize)))
+                    .allowsHitTesting(false)
             }
             ComposerPasteTextView(
                 text: $text, isFocused: $focus, measuredHeight: $height, enabled: enabled,
@@ -150,6 +152,8 @@ struct LAAWorkComposer: View {
             .padding(.trailing, compact ? LAASpacing.minimumTouchTarget : 0)
             .accessibilityIdentifier("\(accessibilityPrefix).field")
         }
+        // The words start clear of the capsule's curve, 14 pt in like Chat's.
+        .padding(.leading, 5)
         .laaGlass(in: LAAComposerShape.field)
         // The follow-up field always offers both ways to get more room
         // (owner, 2026-11-11: it could not be enlarged): drag its top edge to

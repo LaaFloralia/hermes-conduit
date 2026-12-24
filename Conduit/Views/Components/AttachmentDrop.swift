@@ -10,6 +10,7 @@
 
 import SwiftUI
 import UniformTypeIdentifiers
+import LAAKit
 
 enum AttachmentDrop {
     /// The type a dropped item is staged as: the first (richest) type it
@@ -177,7 +178,7 @@ struct AttachmentDropTarget: ViewModifier {
                                 .fill(Color.conduitAccent.opacity(0.06))
                         )
                         .overlay {
-                            Label(AppLocalization.string("Drop to attach"), systemImage: "paperclip")
+                            Label { Text(verbatim: AppLocalization.string("Drop to attach")) } icon: { LAASymbol("paperclip") }
                                 .font(.headline)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 10)

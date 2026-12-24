@@ -388,7 +388,7 @@ struct LAAWorkHub: View {
 
     private var connectionState: some View {
         VStack(spacing: LAASpacing.x4) {
-            Image(systemName: "desktopcomputer").font(.largeTitle).foregroundStyle(LAAColor.secondaryText)
+            LAASymbol("desktopcomputer").font(.largeTitle).foregroundStyle(LAAColor.secondaryText)
             if bridge.status == .keychainError {
                 Text(verbatim: "接続情報を読み取れません").fontWeight(.semibold)
                 Text(verbatim: LAABridgeError.keychain.japaneseText)

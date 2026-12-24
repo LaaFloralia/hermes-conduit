@@ -28,6 +28,7 @@ test('sessionOptionsFrom selects pi-api-neon-high as defaultProfile during tempo
   const table = JSON.parse(readFileSync(join(homedir(), 'hq', 'harness', 'models.json'), 'utf8'));
   const prev = process.env.LAA_GEMINI_API_OVERRIDE;
   const prevGoogleState = process.env.LAA_GOOGLE_STATE;
+  const prevGptState = process.env.LAA_GPT_STATE;
   try {
     process.env.LAA_GEMINI_API_OVERRIDE = '1';
     // req_521cef655654: Workspace DS1214 is never the default Session parent, whatever its data class.
@@ -37,14 +38,22 @@ test('sessionOptionsFrom selects pi-api-neon-high as defaultProfile during tempo
     assert.equal(opts.defaultProfile, 'pi-api-neon-high');
     process.env.LAA_GEMINI_API_OVERRIDE = '0';
     process.env.LAA_GOOGLE_STATE = 'healthy';
+    process.env.LAA_GPT_STATE = 'healthy';
     assert.equal(sessionOptionsFrom(table).defaultProfile, piGoogleMandatory(table) ? 'pi-neon-high' : table.picker.defaultProfile);
+    // 2026-12-24 owner rule (other_meters_exhausted): single-meter Google exhaustion does not trip Opus fallback.
     process.env.LAA_GOOGLE_STATE = 'exhausted';
+    process.env.LAA_GPT_STATE = 'healthy';
+    assert.equal(sessionOptionsFrom(table).defaultProfile, piGoogleMandatory(table) ? 'pi-neon-high' : table.picker.defaultProfile);
+    // Both Google and GPT/Astra exhausted: fall back to table.picker.defaultProfile.
+    process.env.LAA_GPT_STATE = 'exhausted';
     assert.equal(sessionOptionsFrom(table).defaultProfile, table.picker.defaultProfile);
   } finally {
     if (prev === undefined) delete process.env.LAA_GEMINI_API_OVERRIDE;
     else process.env.LAA_GEMINI_API_OVERRIDE = prev;
     if (prevGoogleState === undefined) delete process.env.LAA_GOOGLE_STATE;
     else process.env.LAA_GOOGLE_STATE = prevGoogleState;
+    if (prevGptState === undefined) delete process.env.LAA_GPT_STATE;
+    else process.env.LAA_GPT_STATE = prevGptState;
   }
 });
 

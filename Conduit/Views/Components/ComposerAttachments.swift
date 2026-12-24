@@ -478,7 +478,7 @@ struct ComposerAttachmentChip: View {
                     .scaledToFill()
             } else {
                 Color.primary.opacity(0.06)
-                Image(systemName: AttachmentTypePolicy.symbolName(for: attachment))
+                LAASymbol(AttachmentTypePolicy.symbolName(for: attachment))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

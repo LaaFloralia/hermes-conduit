@@ -1068,16 +1068,18 @@ struct LAATodayAlignmentEditorSheet: View {
                     }
                     .laaInputTextFont()
                     .accessibilityIdentifier("laa.today.alignment.editor.title")
-                    TextField(text: $draft.bodyJa, prompt: Text(verbatim: "内容・やること（日本語）"), axis: .vertical) {
+                    TextField(text: $draft.bodyJa, prompt: Text(verbatim: ""), axis: .vertical) {
                         Text(verbatim: "内容・やること（日本語）")
                     }
                     .laaInputTextFont()
-                    .lineLimit(3...6)
                     .accessibilityIdentifier("laa.today.alignment.editor.body")
-                    TextField(text: $draft.detailJa, prompt: Text(verbatim: "補足・最初の一歩（任意）"), axis: .vertical) {
+                    .laaInputPlaceholder("内容・やること（日本語）", shown: draft.bodyJa.isEmpty)
+                    .lineLimit(3...6)
+                    TextField(text: $draft.detailJa, prompt: Text(verbatim: ""), axis: .vertical) {
                         Text(verbatim: "補足・最初の一歩（任意）")
                     }
                     .laaInputTextFont()
+                    .laaInputPlaceholder("補足・最初の一歩（任意）", shown: draft.detailJa.isEmpty)
                     .lineLimit(2...4)
                 } header: {
                     Text(verbatim: "日本語表示（Hortensia）")

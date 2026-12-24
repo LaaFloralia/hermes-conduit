@@ -71,6 +71,9 @@ struct LAAWorkReviewerPollState: Equatable {
 /// Review changes independently of the Sessions list's conditional GET.
 struct LAAWorkReviewer: View {
     let tally: LAAWorkReviewerTally
+    var sessions: [LAAWorkSession] = []
+    var hasLoadedSessions = true
+    var onOpenSession: ((String) -> Void)? = nil
     var compact = false
     var inline = false
     @EnvironmentObject private var bridge: LAABridgeSession
@@ -79,11 +82,63 @@ struct LAAWorkReviewer: View {
     @Environment(\.laaTabActive) private var tabActive
     @Environment(\.laaWindowOnScreen) private var onScreen
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var poll = LAAWorkReviewerPollState()
     @State private var loading = true
     @State private var showingActivity = false
+    @State private var pendingOpenSessionID: String?
 
-    private var snapshot: LAAReviewerSnapshot? { poll.snapshot }
+    #if DEBUG
+    private var fixture: LAAWorkReviewerFixture.Launch? { LAAWorkReviewerFixture.launched }
+    #endif
+
+    private var hasFixture: Bool {
+        #if DEBUG
+        return fixture != nil
+        #else
+        return false
+        #endif
+    }
+
+    private var snapshot: LAAReviewerSnapshot? {
+        #if DEBUG
+        return fixture?.snapshot ?? poll.snapshot
+        #else
+        return poll.snapshot
+        #endif
+    }
+
+    private var displaySessions: [LAAWorkSession] {
+        #if DEBUG
+        return fixture?.sessions ?? sessions
+        #else
+        return sessions
+        #endif
+    }
+
+    private var displayTally: LAAWorkReviewerTally {
+        #if DEBUG
+        return fixture.map { LAAWorkReviewerTally(sessions: $0.sessions) } ?? tally
+        #else
+        return tally
+        #endif
+    }
+
+    private var listLoaded: Bool {
+        #if DEBUG
+        return fixture != nil ? true : hasLoadedSessions
+        #else
+        return hasLoadedSessions
+        #endif
+    }
+
+    private var isLoading: Bool {
+        #if DEBUG
+        return fixture != nil ? false : loading
+        #else
+        return loading
+        #endif
+    }
 
     nonisolated static func shouldPoll(
         scenePhase: ScenePhase,
@@ -107,93 +162,147 @@ struct LAAWorkReviewer: View {
             tabActive: desktop || tabActive, behindSettingsCard: behindSettingsCard)
     }
 
-    private var summary: String {
-        let label = switch snapshot?.state {
-        case "running": AppLocalization.string("Running")
-        case "idle": AppLocalization.string("waiting")
-        case "queued": AppLocalization.string("Queued")
-        case "deferred": AppLocalization.string("Retry") + " · " + AppLocalization.string("waiting")
-        case "limited": AppLocalization.string("Limited")
-        case "disabled": AppLocalization.string("Off")
-        case "stale": AppLocalization.string("Last synced \(LAAWorkPresentation.date(snapshot?.checkedAt))")
-        default: loading ? AppLocalization.string("Checking…") : AppLocalization.string("Unavailable")
-        }
-        return label + (snapshot?.displayedCount.map { " · \($0)" } ?? "")
-    }
-
-    private var mark: LAAWorkStatus {
-        switch snapshot?.state {
-        case "running": .running
-        case "stale", "unavailable": .error
-        case nil: loading ? .pending : .error
-        case "disabled": .stopped
-        case "limited": .decision
-        default: .pending
-        }
-    }
-
     /// Compact reviewer pill keeps the HIG minimum row/tap height (`>= 44pt` on iPhone).
     static func minimumTapHeight(compact: Bool) -> CGFloat {
         LAASpacing.minimumRowHeight
     }
 
+    private var badgeState: LAAStaffMotionState {
+        snapshot?.state == "running" ? .thinking : .idle
+    }
+
+    private var line2: LAAWorkReviewerCopy.HeaderLine2 {
+        LAAWorkReviewerCopy.headerLine2(snapshot: snapshot, sessions: displaySessions, tally: displayTally)
+    }
+
+    private var stateWord: (text: String, tone: LAAWorkTone) {
+        LAAWorkReviewerCopy.stateWord(snapshot, loading: isLoading)
+    }
+
+    private var accessibilityValue: String {
+        LAAWorkReviewerCopy.headerAccessibilityValue(
+            snapshot: snapshot, sessions: displaySessions, tally: displayTally, loading: isLoading)
+    }
+
     private var reviewerButton: some View {
-        Button { showingActivity = true } label: {
-            HStack(spacing: LAASpace.s8) {
-                LAAStaffThinkingBadge(profile: "laa-reviewer", size: compact ? 20 : 24)
-                VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    Text(verbatim: LAAStaff.reviewer.name)
-                        .laaTextStyle(.secondary).fontWeight(.medium).foregroundStyle(LAAColor.text)
-                    HStack(spacing: LAASpace.s4) {
-                        LAAWorkStatusMark(status: mark).accessibilityHidden(true)
-                        Text(verbatim: summary).laaTextStyle(.secondary).monospacedDigit()
-                            .foregroundStyle(LAAColor.link).lineLimit(2)
+        let word = stateWord
+        let second = line2
+        return Button { showingActivity = true } label: {
+            HStack(alignment: .center, spacing: LAASpace.s8) {
+                LAAStaffThinkingBadge(profile: "laa-reviewer", state: badgeState, size: 20)
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: LAAStaff.reviewer.name)
+                            .laaTextStyle(.secondary).fontWeight(.medium).foregroundStyle(LAAColor.text)
+                        Text(verbatim: word.text)
+                            .laaTextStyle(.note).fontWeight(.medium).foregroundStyle(word.tone.color)
+                            .monospacedDigit()
+                        Text(verbatim: second.full)
+                            .laaTextStyle(.note).foregroundStyle(second.tone.color)
+                            .monospacedDigit()
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s4) {
+                                Text(verbatim: LAAStaff.reviewer.name)
+                                    .laaTextStyle(.secondary).fontWeight(.medium)
+                                    .foregroundStyle(LAAColor.text)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                Spacer(minLength: LAASpace.s4)
+                                Text(verbatim: word.text)
+                                    .laaTextStyle(.note).fontWeight(.medium)
+                                    .foregroundStyle(word.tone.color)
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            Text(verbatim: word.text)
+                                .laaTextStyle(.note).fontWeight(.medium)
+                                .foregroundStyle(word.tone.color)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        ViewThatFits(in: .horizontal) {
+                            Text(verbatim: second.full)
+                                .laaTextStyle(.note).foregroundStyle(second.tone.color)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                            Text(verbatim: second.narrow)
+                                .laaTextStyle(.note).foregroundStyle(second.tone.color)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                            Text(verbatim: second.full)
+                                .laaTextStyle(.note).foregroundStyle(second.tone.color)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
                     }
                 }
             }
             .frame(maxWidth: .infinity, minHeight: Self.minimumTapHeight(compact: compact), alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: "Veritas · " + AppLocalization.string("Activity")))
-        .accessibilityValue(Text(verbatim: summary))
+        .buttonStyle(LAATactileButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text(verbatim: "Veritas"))
+        .accessibilityValue(Text(verbatim: accessibilityValue))
+        .accessibilityHint(Text(verbatim: "検収の詳細を表示"))
         .accessibilityIdentifier("work.sessions.reviewer")
-        .sheet(isPresented: $showingActivity) {
-            LAAReviewerActivity(snapshot: snapshot, summary: summary, tally: tally).laaSheetSize(.form)
+        .sheet(isPresented: $showingActivity, onDismiss: {
+            if let id = pendingOpenSessionID {
+                pendingOpenSessionID = nil
+                onOpenSession?(id)
+            }
+        }) {
+            LAAReviewerActivity(
+                snapshot: snapshot,
+                tally: displayTally,
+                sessions: displaySessions,
+                listLoaded: listLoaded,
+                onOpenSession: onOpenSession == nil ? nil : { id in pendingOpenSessionID = id }
+            )
+            .laaSheetSize(.form)
         }
     }
 
-    private var colabMeter: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s4) {
-            HStack(spacing: LAASpace.s4) {
-                Text(verbatim: "Colab · Ultra 2").fontWeight(.medium)
-                if let usage = snapshot?.ultra2 {
-                    Text(verbatim: "\(usage.active)/\(usage.limit)").foregroundStyle(LAAColor.link)
-                }
-            }
-            if let usage = snapshot?.ultra2 {
-                let balance = usage.balance.formatted(.number.precision(.fractionLength(0...1)))
-                let rate = usage.rate.formatted(.number.precision(.fractionLength(0...2)))
-                Text(verbatim: "\(balance) CU · \(rate)/h")
-                    .foregroundStyle(LAAColor.link).lineLimit(2)
-            } else {
-                Text(verbatim: "—").foregroundStyle(LAAColor.text)
-            }
-        }
-        .laaTextStyle(.secondary).monospacedDigit()
-        .frame(maxWidth: .infinity, minHeight: Self.minimumTapHeight(compact: compact), alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("work.sessions.colab.ultra2")
+    private var computeCell: some View {
+        LAAWorkComputeCell(compute: snapshot?.compute, sessions: displaySessions, listLoaded: listLoaded)
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: LAASpace.s8) {
-            reviewerButton
-            Divider().frame(height: LAASpacing.minimumRowHeight)
-            colabMeter
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 0) {
+                    reviewerButton
+                    Rectangle()
+                        .fill(LAAColor.separator)
+                        .frame(height: LAAStroke.rule)
+                        .accessibilityHidden(true)
+                    computeCell
+                }
+            } else {
+                HStack(alignment: .center, spacing: LAASpace.s8) {
+                    reviewerButton
+                    Rectangle()
+                        .fill(LAAColor.separator)
+                        .frame(width: LAAStroke.rule, height: 28)
+                        .accessibilityHidden(true)
+                    computeCell
+                }
+            }
         }
         .frame(minWidth: inline ? 340 : nil)
         .task(id: "\(bridge.revision)-\(visible)") {
+            if hasFixture {
+                if loading { loading = false }
+                return
+            }
             let paired = bridge.status == .paired
             var synced = poll
             synced.syncPairing(paired: paired, deviceID: bridge.deviceID)
@@ -220,88 +329,167 @@ struct LAAWorkReviewer: View {
 
 private struct LAAReviewerActivity: View {
     let snapshot: LAAReviewerSnapshot?
-    let summary: String
     let tally: LAAWorkReviewerTally
+    let sessions: [LAAWorkSession]
+    let listLoaded: Bool
+    let onOpenSession: ((String) -> Void)?
     @Environment(\.dismiss) private var dismiss
 
+    private var badgeState: LAAStaffMotionState {
+        snapshot?.state == "running" ? .thinking : .idle
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s16) {
-            HStack(spacing: LAASpace.s12) {
-                LAAStaffThinkingBadge(profile: "laa-reviewer", size: LAASpace.s48)
+        let now = Date()
+        let word = LAAWorkReviewerCopy.stateWord(snapshot)
+        let hero = LAAWorkReviewerCopy.hero(snapshot, sessions: sessions, now: now)
+        let rows = LAAWorkReviewerCopy.reviewRows(sessions, now: now)
+        let history = LAAWorkReviewerCopy.historyRows(snapshot?.events ?? [], now: now)
+        return VStack(alignment: .leading, spacing: LAASpace.s16) {
+            HStack(alignment: .top, spacing: LAASpace.s12) {
+                LAAStaffThinkingBadge(profile: "laa-reviewer", state: badgeState, size: LAASpace.s48)
                 VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    Text(verbatim: LAAStaff.reviewer.name).laaTextStyle(.heading).foregroundStyle(LAAColor.text)
-                    Text(verbatim: AppLocalization.string("Review") + " · " + summary)
-                        .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                    HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                        Text(verbatim: LAAStaff.reviewer.name)
+                            .laaTextStyle(.heading).foregroundStyle(LAAColor.text)
+                        Text(verbatim: word.text)
+                            .laaTextStyle(.secondary).fontWeight(.medium)
+                            .foregroundStyle(word.tone.color)
+                            .monospacedDigit()
+                    }
+                    Text(verbatim: hero.sentence)
+                        .laaTextStyle(.body).foregroundStyle(LAAColor.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let second = hero.second {
+                        Text(verbatim: second)
+                            .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                    }
                 }
                 Spacer(minLength: 0)
                 LAACloseButton { dismiss() }
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: LAASpace.s12) {
-                    if !tally.isEmpty { LAAWorkReviewerActivityStrip(tally: tally) }
-                    if let snapshot {
-                        if let checked = snapshot.checkedAt {
-                            detail(AppLocalization.string("Status") + " · " + LAAWorkPresentation.date(checked))
-                            if let open = snapshot.open {
-                                let retry = AppLocalization.string("Retry") + " · \(snapshot.deferred ?? 0)"
-                                detail(AppLocalization.string("Queue") + " · \(open)   " + retry)
-                            }
-                        }
-                        if let last = snapshot.lastArchivedAt, !snapshot.events.contains(where: { $0.kind == "archived" }) {
-                            detail(AppLocalization.string("Archived") + " · " + LAAWorkPresentation.date(last))
-                        }
-                        ForEach(snapshot.events) { event in
-                            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-                            LAAReviewerEventRow(event: event)
-                        }
-                        if snapshot.events.isEmpty && snapshot.checkedAt != nil { detail(AppLocalization.string("Waiting for activity…")) }
-                    }
+                VStack(alignment: .leading, spacing: LAASpace.s24) {
+                    LAAWorkReviewerActivityStrip(tally: tally, listLoaded: listLoaded)
+                    reviewSection(rows)
+                    if !history.isEmpty { historySection(history) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(LAASpace.s24)
         .background(LAAColor.background)
+        .accessibilityIdentifier("work.sessions.reviewer.detail")
     }
 
-    private func detail(_ text: String) -> some View {
-        Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-    }
-}
-
-private struct LAAReviewerEventRow: View {
-    let event: LAAReviewerSnapshot.Event
-
-    private var title: String {
-        switch event.kind {
-        case "started": AppLocalization.string("Worker started") + " · \(event.count)"
-        case "archived": AppLocalization.string("Archived") + " · \(event.count)"
-        case "finished": AppLocalization.string("Run") + " · " + AppLocalization.string("Finished")
-        case "timeout": AppLocalization.string("Delegate timeout")
-        case "launch_failed": AppLocalization.string("Start") + " · " + AppLocalization.string("Failed")
-        case "failed": AppLocalization.string("Interrupted")
-        default: AppLocalization.string("Unknown")
-        }
-    }
-
-    private var status: LAAWorkStatus {
-        switch event.kind {
-        case "archived": .done
-        case "timeout", "failed", "launch_failed": .error
-        default: .pending
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: LAASpace.s12) {
-            LAAWorkStatusMark(status: status).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: LAASpace.s4) {
-                Text(verbatim: title).laaTextStyle(.body).foregroundStyle(LAAColor.text)
-                Text(verbatim: LAAWorkPresentation.date(event.at)).laaTextStyle(.secondary)
-                    .monospacedDigit().foregroundStyle(LAAColor.secondaryText)
+    @ViewBuilder private func reviewSection(_ rows: [LAAWorkReviewerCopy.ReviewRow]) -> some View {
+        if rows.isEmpty {
+            Text(verbatim: "検収の記録がまだありません。")
+                .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    if index > 0 {
+                        Rectangle().fill(LAAColor.separator)
+                            .frame(height: LAAStroke.rule)
+                            .accessibilityHidden(true)
+                    }
+                    reviewRow(row)
+                }
             }
         }
-        .accessibilityElement(children: .combine)
+    }
+
+    private func reviewRow(_ row: LAAWorkReviewerCopy.ReviewRow) -> some View {
+        let content = VStack(alignment: .leading, spacing: LAASpace.s4) {
+            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                if let ref = row.ref {
+                    Text(verbatim: ref)
+                        .laaTextStyle(.note).monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                Text(verbatim: row.title)
+                    .laaTextStyle(.body).foregroundStyle(LAAColor.text)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s4) {
+                if row.verdict.attention {
+                    Text(LAAShape.attention)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(row.verdict.tone.color)
+                        .accessibilityHidden(true)
+                }
+                Text(verbatim: row.verdict.label)
+                    .laaTextStyle(.note).fontWeight(.semibold)
+                    .foregroundStyle(row.verdict.tone.color)
+                    .fixedSize(horizontal: true, vertical: false)
+                ForEach(Array(row.counts.enumerated()), id: \.offset) { _, count in
+                    Text(verbatim: "·")
+                        .laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
+                        .accessibilityHidden(true)
+                    Text(verbatim: count)
+                        .laaTextStyle(.note).monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                Spacer(minLength: LAASpace.s8)
+                if let time = row.time {
+                    Text(verbatim: time)
+                        .laaTextStyle(.note).monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            if let note = row.note {
+                Text(verbatim: note)
+                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, LAASpace.s12)
+        .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+        .contentShape(Rectangle())
+
+        return Group {
+            if let onOpenSession {
+                Button {
+                    dismiss()
+                    onOpenSession(row.sessionID)
+                } label: {
+                    content
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("work.sessions.reviewer.openSession.\(row.sessionID)")
+            } else {
+                content
+            }
+        }
+    }
+
+    private func historySection(_ rows: [LAAWorkReviewerCopy.HistoryRow]) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
+            Text(verbatim: "History")
+                .laaTextStyle(.section).foregroundStyle(LAAColor.text)
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                ForEach(rows) { row in
+                    HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
+                        Text(verbatim: row.time ?? "")
+                            .laaTextStyle(.note).monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .frame(minWidth: 84 * LAAType.platformScale, alignment: .leading)
+                        if row.isError {
+                            LAAWorkStatusMark(status: .error).accessibilityHidden(true)
+                        }
+                        Text(verbatim: row.text)
+                            .laaTextStyle(.secondary).foregroundStyle(LAAColor.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
     }
 }
 #endif

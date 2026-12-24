@@ -9,6 +9,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct V2TasksView: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
@@ -280,7 +281,7 @@ struct V2ScheduledList: View {
                 Haptics.light()
                 showingBlueprints = true
             } label: {
-                Label(AppLocalization.string("From a blueprint"), systemImage: "square.grid.2x2")
+                Label { Text(verbatim: AppLocalization.string("From a blueprint")) } icon: { LAASymbol("square.grid.2x2") }
             }
             .buttonStyle(.settings)
         }
@@ -299,7 +300,7 @@ struct V2ScheduledList: View {
                 Haptics.light()
                 shell.showScheduledRuns()
             } label: {
-                Label(AppLocalization.string("Show runs in Chats"), systemImage: "bubble.left.and.bubble.right")
+                Label { Text(verbatim: AppLocalization.string("Show runs in Chats")) } icon: { LAASymbol("bubble.left.and.bubble.right") }
                     .font(.footnote.weight(.semibold))
             }
             .buttonStyle(.borderless)
@@ -321,10 +322,11 @@ struct V2ScheduledList: View {
         Button {
             togglePin(job)
         } label: {
-            Label(
-                pinned ? AppLocalization.string("Unpin") : AppLocalization.string("Pin"),
-                systemImage: pinned ? "pin.slash" : "pin"
-            )
+            Label {
+                Text(verbatim: pinned ? AppLocalization.string("Unpin") : AppLocalization.string("Pin"))
+            } icon: {
+                LAASymbol(pinned ? "pin.slash" : "pin")
+            }
         }
         if !job.isFinished {
             Button {
@@ -353,7 +355,7 @@ struct V2ScheduledList: View {
         Button {
             editorTarget = .edit(job)
         } label: {
-            Label(AppLocalization.string("Edit"), systemImage: "pencil")
+            Label { Text(verbatim: AppLocalization.string("Edit")) } icon: { LAASymbol("pencil") }
         }
         .disabled(appState.dashboardTicketBridge == nil)
         Button(role: .destructive) {
@@ -373,7 +375,7 @@ struct V2ScheduledList: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
                         if pinned {
-                            Image(systemName: "pin.fill")
+                            LAASymbol("pin.fill")
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(Color.conduitAccent)
                                 .accessibilityLabel(AppLocalization.string("Pinned"))
@@ -388,7 +390,7 @@ struct V2ScheduledList: View {
                         .foregroundStyle(Color.primary.opacity(0.58))
                         .lineLimit(1)
                     HStack(spacing: 5) {
-                        Image(systemName: "clock")
+                        LAASymbol("clock")
                             .font(.caption.weight(.semibold))
                             .conduitFixedGlyph()
                             .accessibilityHidden(true)

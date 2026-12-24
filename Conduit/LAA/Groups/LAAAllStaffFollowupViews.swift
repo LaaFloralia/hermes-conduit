@@ -812,7 +812,7 @@ struct LAAAllStaffFollowupSheet: View {
 
     private func emptyState(symbol: String, title: String, note: String?, showAdd: Bool) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
-            Image(systemName: symbol)
+            LAASymbol(symbol)
                 .font(.system(size: LAASpace.s24, weight: .regular))
                 .foregroundStyle(LAAColor.secondaryText)
                 .accessibilityHidden(true)
@@ -903,7 +903,7 @@ private struct LAAAllStaffFollowupRow: View {
                         Label {
                             Text(verbatim: phaseLabel)
                         } icon: {
-                            Image(systemName: "terminal")
+                            LAASymbol("terminal")
                         }
                         .laaTextStyle(.note)
                         .foregroundStyle(liveSessionPhaseColor)
@@ -1128,7 +1128,7 @@ struct LAAAllStaffRequestDetailView: View {
                 Label {
                     Text(verbatim: statusHeaderLabel(item))
                 } icon: {
-                    Image(systemName: item.status.symbolName)
+                    LAASymbol(item.status.symbolName)
                 }
                 .laaTextStyle(.note)
                 .fontWeight(.semibold)
@@ -1219,7 +1219,7 @@ struct LAAAllStaffRequestDetailView: View {
             openDeliverableURL(url)
         } label: {
             HStack(alignment: .center, spacing: LAASpacing.x3) {
-                Image(systemName: "terminal")
+                LAASymbol("terminal")
                     .font(.system(size: LAAIconSize.row * LAAType.platformScale, weight: .regular))
                     .foregroundStyle(LAAColor.link)
                     .frame(width: LAASpace.s24, alignment: .center)
@@ -1295,7 +1295,7 @@ struct LAAAllStaffRequestDetailView: View {
     @ViewBuilder
     private func deliverableRow(_ deliverable: LAAAllStaffDeliverable) -> some View {
         let rowBody = HStack(alignment: .center, spacing: LAASpacing.x3) {
-            Image(systemName: deliverable.symbolName)
+            LAASymbol(deliverable.symbolName)
                 .font(.system(size: LAAIconSize.row * LAAType.platformScale, weight: .regular))
                 .foregroundStyle(deliverableTint(deliverable.kind))
                 .frame(width: LAASpace.s24, alignment: .center)
@@ -1381,7 +1381,7 @@ struct LAAAllStaffRequestDetailView: View {
                 Label {
                     Text(verbatim: "\(item.trigger.type.japaneseBadge): \(item.trigger.conditionText)")
                 } icon: {
-                    Image(systemName: item.trigger.type.symbolName)
+                    LAASymbol(item.trigger.type.symbolName)
                 }
                 .laaTextStyle(.note)
                 .foregroundStyle(LAAColor.secondaryText)

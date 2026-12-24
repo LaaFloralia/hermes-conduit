@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct SidebarView: View {
     @EnvironmentObject var appState: AppState
@@ -34,11 +35,11 @@ struct SidebarView: View {
                 } label: {
                     Group {
                         if iconOnly {
-                            Label(tab.displayName, systemImage: tab.icon)
+                            Label { Text(verbatim: tab.displayName) } icon: { LAASymbol(tab.icon) }
                                 .labelStyle(.iconOnly)
                                 .conduitFixedGlyph()
                         } else {
-                            Label(tab.displayName, systemImage: tab.icon)
+                            Label { Text(verbatim: tab.displayName) } icon: { LAASymbol(tab.icon) }
                                 .lineLimit(1)
                         }
                     }
@@ -53,7 +54,7 @@ struct SidebarView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityShowsLargeContentViewer {
-                    Label(tab.displayName, systemImage: tab.icon)
+                    Label { Text(verbatim: tab.displayName) } icon: { LAASymbol(tab.icon) }
                 }
                 .accessibilityLabel(tab.displayName)
             }
@@ -107,7 +108,7 @@ struct SidebarView: View {
                                 Haptics.selection()
                                 onRequestSettings()
                             } label: {
-                                Image(systemName: "gearshape")
+                                LAASymbol("gearshape")
                                     .font(.system(size: 16, weight: .medium))
                                     .frame(width: 44, height: 44)
                             }
@@ -269,7 +270,7 @@ struct SessionList: View {
                             )
                         }
                     } label: {
-                        Image(systemName: "waveform")
+                        LAASymbol("waveform")
                             .font(.title3.weight(.semibold))
                             .conduitFixedGlyph()
                             .frame(width: 44, height: 44)
@@ -278,7 +279,7 @@ struct SessionList: View {
                     .conduitGlassControl(cornerRadius: 14)
                     .disabled(!appState.canStartPhoneVoiceConversation || appState.isVoiceInUse)
                     .accessibilityShowsLargeContentViewer {
-                        Label(AppLocalization.string("New voice call"), systemImage: "waveform")
+                        Label { Text(verbatim: AppLocalization.string("New voice call")) } icon: { LAASymbol("waveform") }
                     }
                     .accessibilityLabel(AppLocalization.string("New voice call"))
                     .accessibilityHint(appState.phoneVoiceUnavailableReason ?? AppLocalization.string("Starts a voice call that isn't tied to a chat"))
@@ -336,7 +337,7 @@ struct SessionList: View {
                         Haptics.selection()
                         showProjectCreator = true
                     } label: {
-                        Image(systemName: "folder.badge.plus")
+                        LAASymbol("folder.badge.plus")
                             .font(.system(size: 17, weight: .semibold))
                             .frame(width: 44, height: 44)
                     }
@@ -352,7 +353,7 @@ struct SessionList: View {
                         sessionPresentationRaw = showingProjects ? SessionPresentation.sessions.rawValue : SessionPresentation.projects.rawValue
                     }
                 } label: {
-                    Image(systemName: showingProjects ? "list.bullet" : "folder")
+                    LAASymbol(showingProjects ? "list.bullet" : "folder")
                         .font(.system(size: 17, weight: .semibold))
                         .frame(width: 44, height: 44)
                 }
@@ -658,7 +659,7 @@ struct SessionList: View {
                             Haptics.selection()
                             DispatchQueue.main.async { projectPendingRename = project }
                         } label: {
-                            Label(AppLocalization.string("Rename…"), systemImage: "pencil")
+                            Label { Text(verbatim: AppLocalization.string("Rename…")) } icon: { LAASymbol("pencil") }
                         }
                         .disabled(appState.isProjectMutationInFlight)
                         Button(role: .destructive) {
@@ -1082,7 +1083,7 @@ private struct SessionFilterOrderSheet: View {
             List {
                 Section {
                     ForEach(appState.sessionFilterOrder, id: \.self) { source in
-                        Label(source.label, systemImage: source.iconName)
+                        Label { Text(verbatim: source.label) } icon: { LAASymbol(source.iconName) }
                             .foregroundStyle(source.color)
                     }
                     .onMove { from, to in
@@ -1240,7 +1241,7 @@ struct SessionRow: View {
 
     var body: some View {
         HStack(spacing: 11) {
-            Image(systemName: icon.iconName)
+            LAASymbol(icon.iconName)
                 .font(.caption.weight(.semibold))
                 .conduitFixedGlyph()
                 .foregroundStyle(icon.color)
@@ -1291,13 +1292,13 @@ struct SessionRow: View {
                     .accessibilityLabel(SessionStatusFilter.unread.title)
             }
             if isVoiceJob, icon != .voiceJob {
-                Image(systemName: "waveform")
+                LAASymbol("waveform")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(Color.conduitAura)
                     .accessibilityLabel("Started from voice")
             }
             if isPinned {
-                Image(systemName: "pin.fill")
+                LAASymbol("pin.fill")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.conduitAccent)
             }
@@ -1454,10 +1455,11 @@ struct ReadStateToggleButton: View {
                 appState.markSessionUnread(session)
             }
         } label: {
-            Label(
-                isUnread ? AppLocalization.string("Mark as read") : AppLocalization.string("Mark as unread"),
-                systemImage: isUnread ? "envelope.open" : "envelope.badge"
-            )
+            Label {
+                Text(verbatim: isUnread ? AppLocalization.string("Mark as read") : AppLocalization.string("Mark as unread"))
+            } icon: {
+                LAASymbol(isUnread ? "envelope.open" : "envelope.badge")
+            }
         }
         if nest != nil {
             // A parent's read toggle speaks its wider scope: this clears
@@ -1554,7 +1556,7 @@ struct MoveToProjectMenu: View {
                     }
                 }
             } label: {
-                Label(AppLocalization.string("Move to Project"), systemImage: "folder")
+                Label { Text(verbatim: AppLocalization.string("Move to Project")) } icon: { LAASymbol("folder") }
             }
             // `moveSession` refuses while ANY conversation mutation runs.
             .disabled(appState.sessionMutationID != nil)
@@ -1815,7 +1817,7 @@ struct ProjectCreateSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(folders, id: \.self) { folder in
-                            Label(folder, systemImage: "folder.fill")
+                            Label { Text(verbatim: folder) } icon: { LAASymbol("folder.fill") }
                                 .lineLimit(1)
                         }
                         .onDelete { folders.remove(atOffsets: $0) }
@@ -1924,7 +1926,7 @@ private struct ProjectFolderPickerSheet: View {
                             Button {
                                 Task { await open(entry.path) }
                             } label: {
-                                Label(entry.name, systemImage: "folder.fill")
+                                Label { Text(verbatim: entry.name) } icon: { LAASymbol("folder.fill") }
                             }
                             .foregroundStyle(.primary)
                         }
@@ -2115,7 +2117,7 @@ struct CronList: View {
             Haptics.light()
             appState.toggleSessionPinned(session)
         } label: {
-            Label(isPinned ? AppLocalization.string("Unpin") : AppLocalization.string("Pin"), systemImage: isPinned ? "pin.slash" : "pin")
+            Label { Text(verbatim: isPinned ? AppLocalization.string("Unpin") : AppLocalization.string("Pin")) } icon: { LAASymbol(isPinned ? "pin.slash" : "pin") }
         }
     }
 
@@ -2319,7 +2321,7 @@ struct CronJobDetailSheet: View {
                         }
                         .font(.subheadline.weight(.semibold))
                         Button { editing = true } label: {
-                            Label(AppLocalization.string("Edit job"), systemImage: "pencil").frame(maxWidth: .infinity)
+                            Label { Text(verbatim: AppLocalization.string("Edit job")) } icon: { LAASymbol("pencil") }.frame(maxWidth: .infinity)
                         }
                         .disabled(appState.cronJobActionID != nil || appState.dashboardTicketBridge == nil)
                         .frame(minHeight: 48)

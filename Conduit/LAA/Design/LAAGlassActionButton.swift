@@ -69,7 +69,9 @@ struct LAAGlassActionFace: View {
     }
 
     var body: some View {
-        LAAChromeIconSurface(systemName: systemImage, tint: ink, interactive: enabled,
+        // A composer's "+" is the same drawing as the header's.
+        LAAChromeIconSurface(icon: role == .neutral ? LAAChromeIconSurface.phosphor(for: systemImage) : nil,
+                             systemName: systemImage, tint: ink, interactive: enabled,
                              tinted: role == .send, glassID: glassID, namespace: namespace,
                              impulse: impulse, sendContext: role == .send,
                              pressFeedback: pressFeedback)

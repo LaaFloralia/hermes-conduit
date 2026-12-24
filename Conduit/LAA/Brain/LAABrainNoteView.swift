@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 private struct BrainNoteLoadKey: Equatable { let reference: LAABrainReference; let revision: Int; let isLocal: Bool }
@@ -264,7 +265,7 @@ struct LAABrainNoteView: View {
             LAASectionHeader(title).padding(.top, LAASpacing.x4)
             ForEach(files) { file in
                 LAAListRow(action: { open(file.path) }) {
-                    Label { Text(verbatim: LAADateText.noteTitle(file.title)) } icon: { Image(systemName: "doc.text") }
+                    Label { Text(verbatim: LAADateText.noteTitle(file.title)) } icon: { LAASymbol("doc.text") }
                 }
             }
         }

@@ -354,7 +354,7 @@ struct LAADriveBrowserView: View {
     private func dropdownFace(symbol: String, title: String, isFiltered: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
         return HStack(spacing: LAASpace.s4) {
-            Image(systemName: symbol)
+            LAASymbol(symbol)
                 .font(.system(size: LAAIconSize.inline, weight: .medium))
                 .foregroundStyle(isFiltered ? LAAColor.link : LAAColor.secondaryText)
                 .accessibilityHidden(true)
@@ -467,7 +467,7 @@ struct LAADriveBrowserView: View {
     private func libraryShortcutRow(title: String, detail: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: LAASpace.s12) {
-                Image(systemName: symbol)
+                LAASymbol(symbol)
                     .font(.system(size: desktop ? LAAIconSize.inline : LAAIconSize.default))
                     .foregroundStyle(LAAColor.link)
                     .accessibilityHidden(true)
@@ -609,8 +609,8 @@ struct LAADriveBrowserView: View {
                 Button {
                     showSystemFolders.toggle()
                 } label: {
-                    if showSystemFolders { Label(String("システム枠を隠す"), systemImage: "eye.slash") }
-                    else { Label(String("システム枠を表示"), systemImage: "eye") }
+                    if showSystemFolders { Label { Text(verbatim: String("システム枠を隠す")) } icon: { LAASymbol("eye.slash") } }
+                    else { Label { Text(verbatim: String("システム枠を表示")) } icon: { LAASymbol("eye") } }
                 }
                 .accessibilityIdentifier("laa.drive.systemFolders.toggle")
                 Button("Upload", systemImage: "plus") { upload(folders.last?.id) }
@@ -705,7 +705,7 @@ struct LAADriveBrowserView: View {
             } else {
                 let canvas = desktop ? LAACanvas.mac : .iphone
                 HStack(spacing: LAASpacing.x2) {
-                    Image(systemName: entry.item.symbol).font(.system(size: desktop ? LAAIconSize.inline : LAAIconSize.default))
+                    LAASymbol(entry.item.symbol).font(.system(size: desktop ? LAAIconSize.inline : LAAIconSize.default))
                         .foregroundStyle(LAAColor.link).accessibilityHidden(true)
                     Text(verbatim: entry.item.name).laaTextStyle(.body).foregroundStyle(LAAColor.text).lineLimit(2)
                     Spacer(minLength: LAASpacing.x2)
@@ -1283,7 +1283,7 @@ struct LAADriveBrowserThumbnail: View {
                 Image(uiImage: image).resizable().scaledToFit()
                     .clipShape(RoundedRectangle(cornerRadius: LAARadius.card))
             } else {
-                Image(systemName: entry.item.kind == "shortcut" ? "arrow.turn.up.right" : entry.item.symbol)
+                LAASymbol(entry.item.kind == "shortcut" ? "arrow.turn.up.right" : entry.item.symbol)
                     .laaTextStyle(.body).foregroundStyle(LAAColor.link)
             }
         }

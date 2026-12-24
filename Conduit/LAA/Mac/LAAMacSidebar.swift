@@ -157,23 +157,9 @@ struct LAAMacSidebar: View {
         .help("\(LAASearchCopy.title) (⌘K)")
     }
 
-    /// Chat wears Monet's silhouette, the same shape the iPhone bar draws (D-29
-    /// item 13): the bar's own artwork, not a speech-bubble symbol. Supported primary
-    /// destinations use `LAAMotionTabIcon` (1.5pt surgical single-shot micro-motion);
-    /// remaining rows keep the app's line icons.
-    @ViewBuilder private func rowIcon(_ item: LAAMacSection, selected: Bool) -> some View {
-        let iconSize = LAAIconSize.inline / LAAMacWindow.scale
-        if item == .chats, let glyph = UIImage(named: "LAAMonetTabGlyph") {
-            Image(uiImage: glyph)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: iconSize, height: iconSize)
-        } else if let motionKind = LAAMotionTabKind(tab: item.tab) {
-            LAAMotionTabIcon(kind: motionKind, isSelected: selected, size: iconSize)
-        } else {
-            LAAIconImage(item.tab.icon, size: iconSize, selected: selected)
-        }
+    /// The same Floralia glyphs as the iPhone bar; the one just chosen moves once.
+    private func rowIcon(_ item: LAAMacSection, selected: Bool) -> some View {
+        LAAFloraIcon(item.tab.flora, size: LAAIconSize.inline / LAAMacWindow.scale, selected: selected)
     }
 
     private func row(_ item: LAAMacSection) -> some View {

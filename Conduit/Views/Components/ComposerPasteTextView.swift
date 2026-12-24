@@ -52,6 +52,17 @@ struct ComposerPasteTextView: UIViewRepresentable {
 #endif
     }
 
+    static let sideInset: CGFloat = 9
+
+    /// Room above and below the text: one line sits in the middle of the field, not 5 pt high in it.
+    static func lineInset(for traits: UITraitCollection?, size: ChatTextSize = .larger) -> CGFloat {
+#if LAA_BUILD
+        max(8, ((minimumHeight(for: traits, size: size) - bodyLineHeight(for: traits, size: size)) / 2).rounded(.down))
+#else
+        8
+#endif
+    }
+
     static func maximumHeight(for traits: UITraitCollection?, size: ChatTextSize = .larger) -> CGFloat {
         max(minimumHeight(for: traits, size: size), min(ceil(bodyLineHeight(for: traits, size: size) * 8) + 16, 360))
     }
@@ -124,7 +135,7 @@ struct ComposerPasteTextView: UIViewRepresentable {
 #else
         view.tintColor = .systemOrange
 #endif
-        view.textContainerInset = UIEdgeInsets(top: 8, left: 9, bottom: 8, right: 9)
+        view.textContainerInset = UIEdgeInsets(top: 8, left: Self.sideInset, bottom: 8, right: Self.sideInset)
         view.textContainer.lineFragmentPadding = 0
         // Keep long pasted prompts usable without letting the composer cover its
         // own action controls. Short messages retain the same compact height.
@@ -190,6 +201,8 @@ struct ComposerPasteTextView: UIViewRepresentable {
         view.boundsContentSizeCategory = category
         view.appliedInputTextSize = inputTextSize
         view.font = ChatTypography.inputFont(for: view.traitCollection, size: inputTextSize)
+        let inset = Self.lineInset(for: view.traitCollection, size: inputTextSize)
+        view.textContainerInset = UIEdgeInsets(top: inset, left: Self.sideInset, bottom: inset, right: Self.sideInset)
         view.minimumReportedHeight = Self.minimumHeight(for: view.traitCollection, size: inputTextSize)
         view.maximumReportedHeight = Self.maximumHeight(for: view.traitCollection, size: inputTextSize)
         view.setNeedsLayout()

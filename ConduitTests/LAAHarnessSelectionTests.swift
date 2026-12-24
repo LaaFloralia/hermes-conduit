@@ -330,12 +330,12 @@ final class LAAHarnessSelectionTests: XCTestCase {
         XCTAssertEqual(LAAWorkSessionControls.targetProfile(piOpusModel, observedProvider: "claude", currentEffort: "medium",
                                                             canChangeModel: true, canSwitchProvider: true)?.id, "pi-api-opus-medium")
         // Antigravity account labels and mid-session cross-provider row display.
-        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra"), "Ultra")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra"), "Ultra 1")
         XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra2"), "Ultra 2")
         XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra3"), "Ultra 3")
         XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra10"), "Ultra 10")
         XCTAssertEqual(LAAWorkSessionStyle.accountLabel("  Ultra2 "), "Ultra 2")
-        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra1"), "ultra1")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra1"), "Ultra 1")
         XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra0"), "ultra0")
         XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra02"), "ultra02")
         XCTAssertEqual(LAAWorkSessionStyle.accountLabel("sub2"), "sub2")

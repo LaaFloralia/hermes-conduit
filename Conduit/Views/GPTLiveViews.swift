@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// What Voice settings needs to show the GPT-Live option.
 struct GPTLiveSettingsModel {
@@ -165,7 +166,7 @@ struct GPTLiveSettingsSection: View {
                 Button {
                     Task { await check() }
                 } label: {
-                    Label(isChecking ? AppLocalization.string("Checking…") : AppLocalization.string("Check GPT-Live"), systemImage: "arrow.clockwise")
+                    Label { Text(verbatim: isChecking ? AppLocalization.string("Checking…") : AppLocalization.string("Check GPT-Live")) } icon: { LAASymbol("arrow.clockwise") }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6).frame(minHeight: 44)
                 }

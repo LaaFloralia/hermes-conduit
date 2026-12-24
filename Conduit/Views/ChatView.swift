@@ -3224,7 +3224,7 @@ struct AssistantMessageActions: View {
         Button {
             copyResponse()
         } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+            LAASymbol(copied ? "checkmark" : "doc.on.doc")
                 .font(.subheadline.weight(.semibold))
                 .frame(width: 34, height: 34)
         }
@@ -3376,7 +3376,7 @@ struct ReadAloudButton: View {
                     ProgressView()
                         .controlSize(.small)
                 } else {
-                    Image(systemName: isPaused ? "play.fill" : isActive ? "stop.fill" : "speaker.wave.2")
+                    LAASymbol(isPaused ? "play.fill" : isActive ? "stop.fill" : "speaker.wave.2")
                 }
             }
             .font(.subheadline.weight(.semibold))
@@ -3642,12 +3642,12 @@ struct SystemBubble: View {
             if let reportStaff {
                 LAAGroupAvatar(profile: LAAGroup.profile(reportStaff), name: reportStaff.name, size: LAASender.avatarSize)
             } else if report != nil {
-                Image(systemName: "clock.arrow.2.circlepath")
+                LAASymbol("clock.arrow.2.circlepath")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.conduitAccent)
                     .padding(.top, 2)
             } else {
-                Image(systemName: isRuntimeNotice ? "info.circle" : "terminal")
+                LAASymbol(isRuntimeNotice ? "info.circle" : "terminal")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.conduitAccent)
                     .padding(.top, 2)
@@ -3801,7 +3801,7 @@ private struct ReviewSummaryCard: View {
                 withAnimation(reduceMotion ? nil : ConduitMotion.response) { expanded.toggle() }
             } label: {
                 HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: "internaldrive.fill")
+                    LAASymbol("internaldrive.fill")
                         .foregroundStyle(.conduitAura)
                         .frame(width: 28, height: 28)
                         .background(Color.conduitAura.opacity(0.14), in: Circle())
@@ -3910,7 +3910,7 @@ private struct ModelChangeSummaryCard: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "arrow.triangle.2.circlepath")
+            LAASymbol("arrow.triangle.2.circlepath")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.conduitAccent)
                 .frame(width: 28, height: 28)
@@ -5507,7 +5507,7 @@ struct InputPromptCard: View {
         if let prompt = message.inputPrompt {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Image(systemName: iconName(for: prompt.kind))
+                    LAASymbol(iconName(for: prompt.kind))
                         .foregroundStyle(statusColor(for: prompt.status))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {

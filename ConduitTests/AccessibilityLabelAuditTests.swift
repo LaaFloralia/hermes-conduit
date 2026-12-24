@@ -4,13 +4,14 @@ import XCTest
 /// VoiceOver never reads a bare "Button" or the SF Symbol's name.
 ///
 /// Text-level, like PrivacyManifestTests: it reads the Swift sources, not the
-/// view tree. A control is icon-only when an `Image(systemName:` sits within 4
+/// view tree. A control is icon-only when an `Image(systemName:` or a
+/// `LAASymbol(` (the Floralia glyph that replaces it) sits within 4
 /// lines after a `Button(`, `Button {`, `Menu(`, `Menu {` or `} label: {` line
 /// (the owner; a helper such as `sortMenu {` counts as its control). From
-/// the image it scans forward until a line indented less than the owner, the
+/// the icon it scans forward until a line indented less than the owner, the
 /// next `Button`/`Menu` at the owner's depth, another control's
-/// `Image(systemName:` (one with its own owner within 4 lines above) once the
-/// label closure has closed, or 25 lines. An image without an owner, like a
+/// `Image(systemName:` / `LAASymbol(` (one with its own owner within 4 lines above) once the
+/// label closure has closed, or 25 lines. An icon without an owner, like a
 /// large content viewer's icon, belongs to the same control; so does a
 /// separate control's image nested 5 or more lines below its owner. A
 /// `.accessibilityLabel(` or `.accessibilityHidden(true)` anywhere in that
@@ -75,6 +76,31 @@ final class AccessibilityLabelAuditTests: XCTestCase {
             Self.unnamedIconButtons(in: source, path: "A.swift"),
             [Site(key: "A.swift | Image(systemName: \"xmark.circle.fill\")", line: 2)]
         )
+    }
+
+    func testFlagsAnIconOnlyFloraliaGlyphButtonWithoutALabel() {
+        let source = """
+            Button { open() } label: {
+                LAASymbol("folder")
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+        """
+        XCTAssertEqual(
+            Self.unnamedIconButtons(in: source, path: "A.swift"),
+            [Site(key: "A.swift | LAASymbol(\"folder\")", line: 2)]
+        )
+    }
+
+    func testALabelNamesAFloraliaGlyphButton() {
+        let source = """
+            Button { open() } label: {
+                LAASymbol("folder")
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(AppLocalization.string("Open"))
+        """
+        XCTAssertEqual(Self.unnamedIconButtons(in: source, path: "A.swift"), [])
     }
 
     func testALabelAfterTheButtonStyleNamesTheButton() {
@@ -225,6 +251,7 @@ final class AccessibilityLabelAuditTests: XCTestCase {
     // MARK: - Scanner
 
     private static let owners = ["Button(", "Button {", "Menu(", "Menu {", "} label: {"]
+    private static let icons = ["Image(systemName:", "LAASymbol("]
     private static let naming = [".accessibilityLabel(", ".accessibilityHidden(true)"]
     private static let labelContent = ["Text(", "Label("]
 
@@ -242,7 +269,7 @@ final class AccessibilityLabelAuditTests: XCTestCase {
     static func unnamedIconButtons(in source: String, path: String) -> [Site] {
         let lines = source.components(separatedBy: "\n")
         var flagged: [Site] = []
-        for (i, line) in lines.enumerated() where line.contains("Image(systemName:") {
+        for (i, line) in lines.enumerated() where icons.contains(where: { line.contains($0) }) {
             guard let owner = ownerLine(above: i, in: lines) else { continue }
             let ownerIndent = indent(lines[owner])
 
@@ -270,7 +297,7 @@ final class AccessibilityLabelAuditTests: XCTestCase {
                 if lineIndent < ownerIndent { break }
                 // Another control's image ends the span; an image with no
                 // owner of its own (a large content viewer's icon) doesn't.
-                if !inLabelClosure, l.contains("Image(systemName:"), ownerLine(above: current, in: lines) != nil {
+                if !inLabelClosure, icons.contains(where: { l.contains($0) }), ownerLine(above: current, in: lines) != nil {
                     break
                 }
                 if lineIndent <= ownerIndent, trimmed.hasPrefix("Button") || trimmed.hasPrefix("Menu") { break }

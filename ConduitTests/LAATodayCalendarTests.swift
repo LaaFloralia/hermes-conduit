@@ -1654,4 +1654,24 @@ final class LAATodayCalendarTests: XCTestCase {
         }
     }
 }
+
+/// The day grid is drawn from the width it measures. It once measured itself, and every phone narrower than
+/// 440 pt kept a 440 pt page whose edges ran off the screen.
+final class LAATodayPhoneWidthTests: XCTestCase {
+    @MainActor func testTheDayTakesTheWidthItIsOffered() {
+        let noon = Calendar.current.startOfDay(for: Date()).addingTimeInterval(12 * 3600)
+        let event = LAACalendarEvent(id: "width", title: "朝会・スタンドアップ", start: noon, end: noon.addingTimeInterval(2700),
+                                     allDay: false, location: nil)
+        for events in [[event], []] {
+            for screen: CGFloat in [375, 390, 402, 440] {
+                let offered = screen - 2 * CGFloat(screen >= 430 ? LAASpace.s24 : LAASpace.s16)
+                let host = UIHostingController(rootView: LAATodayDayTimelineView(
+                    day: noon, events: events, canReportEmpty: true, calendars: [], selectedEventID: nil, onSelect: { _ in }
+                ))
+                XCTAssertEqual(host.sizeThatFits(in: CGSize(width: offered, height: 700)).width, offered, accuracy: 0.5,
+                               "\(screen) pt phone, \(events.count) events")
+            }
+        }
+    }
+}
 #endif

@@ -11,6 +11,7 @@
 
 import MapKit
 import SwiftUI
+import LAAKit
 
 /// A list of cards, one under another.
 struct RichCardsView: View {
@@ -168,7 +169,7 @@ struct RichMapPicture: View {
                         .scaledToFill()
                         .transition(.opacity)
                 } else if (looked && coordinates.isEmpty) || failed {
-                    Image(systemName: "map")
+                    LAASymbol("map")
                         .font(.title)
                         .foregroundStyle(.conduitTertiary)
                 } else {
@@ -417,7 +418,7 @@ private struct RichPlaceWhere: View {
                 Label {
                     Text(verbatim: address)
                 } icon: {
-                    Image(systemName: match.symbol)
+                    LAASymbol(match.symbol)
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -498,7 +499,7 @@ private struct RichSourcedLine: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol)
+            LAASymbol(symbol)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
@@ -587,7 +588,7 @@ private struct RichHermesNote: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "text.bubble")
+            LAASymbol("text.bubble")
                 .font(.caption)
                 .foregroundStyle(Color.conduitAccent)
                 .accessibilityHidden(true)
@@ -622,7 +623,7 @@ private struct RichPlaceActions: View {
                 Button {
                     openURL(tel)
                 } label: {
-                    Label("Call", systemImage: "phone.fill")
+                    Label { Text("Call") } icon: { LAASymbol("phone.fill") }
                         .labelStyle(.iconOnly)
                         .frame(minWidth: 28)
                 }
@@ -633,7 +634,7 @@ private struct RichPlaceActions: View {
                 Button {
                     openURL(website)
                 } label: {
-                    Label("Website", systemImage: "safari.fill")
+                    Label { Text("Website") } icon: { LAASymbol("safari.fill") }
                         .labelStyle(.iconOnly)
                         .frame(minWidth: 28)
                 }
@@ -655,7 +656,7 @@ private struct RichAppleMapsMark: View {
             Label {
                 Text("Apple Maps")
             } icon: {
-                Image(systemName: "map.fill")
+                LAASymbol("map.fill")
             }
             .font(.caption2)
             .foregroundStyle(.conduitTertiary)

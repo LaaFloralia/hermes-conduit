@@ -267,7 +267,7 @@ struct LAAEmployeeChatOpeningView: View {
                             retries &+= 1
                             appState.laaRetryEmployeeChat()
                         } label: {
-                            Label { Text(verbatim: LAAConnectionWait.retry) } icon: { Image(systemName: "arrow.clockwise") }
+                            Label { Text(verbatim: LAAConnectionWait.retry) } icon: { LAASymbol("arrow.clockwise") }
                         }.accessibilityIdentifier("laa.chats.preview.retry")
                     }
                     previewComposer

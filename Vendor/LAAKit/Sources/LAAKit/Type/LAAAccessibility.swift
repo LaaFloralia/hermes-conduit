@@ -1,8 +1,6 @@
 import SwiftUI
 
 public extension EnvironmentValues {
-    /// Forces the Reduce Motion appearance of kit components (previews, snapshots, in-app settings).
-    @Entry var laaForceReduceMotion = false
     /// Forces the Reduce Transparency appearance (opaque `surface` instead of glass).
     @Entry var laaForceReduceTransparency = false
 }

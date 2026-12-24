@@ -8,13 +8,14 @@ struct LAASearchSettingsRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x1) {
             Toggle(isOn: $enabled) {
-                Label {
+                HStack(spacing: LAASpace.s8 * LAAType.platformScale) {
+                    LAASymbol("sparkle.magnifyingglass")
+                        .foregroundStyle(LAAColor.link)
+                        .frame(minWidth: 24 * LAAType.platformScale)
+                        .accessibilityHidden(true)
                     Text(verbatim: LAASearchCopy.systemIndexing)
                         .laaTextStyle(.body)
                         .foregroundStyle(LAAColor.text)
-                } icon: {
-                    Image(systemName: "sparkle.magnifyingglass")
-                        .foregroundStyle(LAAColor.link)
                 }
             }
             .toggleStyle(.laaLiquidGlass)

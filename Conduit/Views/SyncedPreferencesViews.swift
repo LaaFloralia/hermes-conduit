@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct SyncedPreferencesSettingsDetail: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
@@ -55,7 +56,7 @@ struct SyncedPreferencesSettingsDetail: View {
                     Button {
                         Task { await appState.syncPreferences() }
                     } label: {
-                        Label(AppLocalization.string("Sync now"), systemImage: "arrow.clockwise")
+                        Label { Text(verbatim: AppLocalization.string("Sync now")) } icon: { LAASymbol("arrow.clockwise") }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
                             .frame(minHeight: 44)
@@ -77,7 +78,7 @@ struct SyncedPreferencesSettingsDetail: View {
                     Button {
                         confirmingCopy = true
                     } label: {
-                        Label(AppLocalization.string("Copy this device's settings here"), systemImage: "square.and.arrow.up")
+                        Label { Text(verbatim: AppLocalization.string("Copy this device's settings here")) } icon: { LAASymbol("square.and.arrow.up") }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
                             .frame(minHeight: 44)

@@ -689,9 +689,11 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
         let gpu: String?
         let updatedAt: String?
         let freshUntil: String?
+        /// Account that owns the Colab seat (e.g. `ultra1` / `ultra2`); absent from older Bridges.
+        let account: String?
 
         enum CodingKeys: String, CodingKey {
-            case state, scope, activeCount, concurrencyLimit, gpu, updatedAt, freshUntil
+            case state, scope, activeCount, concurrencyLimit, gpu, updatedAt, freshUntil, account
         }
 
         init(
@@ -701,7 +703,8 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
             concurrencyLimit: Int? = nil,
             gpu: String? = nil,
             updatedAt: String? = nil,
-            freshUntil: String? = nil
+            freshUntil: String? = nil,
+            account: String? = nil
         ) {
             self.state = state
             self.scope = scope
@@ -710,6 +713,7 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
             self.gpu = gpu
             self.updatedAt = updatedAt
             self.freshUntil = freshUntil
+            self.account = account
         }
 
         init(from decoder: Decoder) throws {
@@ -721,6 +725,7 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
             gpu = decodeResilientOptional(box, String.self, forKey: .gpu, context: "LAAWorkSession.ColabStatus")
             updatedAt = decodeResilientOptional(box, String.self, forKey: .updatedAt, context: "LAAWorkSession.ColabStatus")
             freshUntil = decodeResilientOptional(box, String.self, forKey: .freshUntil, context: "LAAWorkSession.ColabStatus")
+            account = decodeResilientOptional(box, String.self, forKey: .account, context: "LAAWorkSession.ColabStatus")
         }
 
         /// Fail-closed check: only active when state is `.active`, scope count
@@ -816,10 +821,17 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
         let verifierBy: String?
         let reworkCount: Int?
         let updatedAt: String?
+        /// Total passed checks reported by the Bridge (lists are cut at 6).
+        let checkedCount: Int?
+        /// Total unmet items reported by the Bridge.
+        let unmetCount: Int?
+        /// Residual items deferred to other work.
+        let residualCount: Int?
 
         enum CodingKeys: String, CodingKey {
             case reviewer, profile, status, stage, note, evidence, checkedItems
             case surfaceTruth, verifierBy, reworkCount, updatedAt
+            case checkedCount, unmetCount, residualCount
         }
 
         init(
@@ -833,7 +845,10 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
             surfaceTruth: SurfaceTruth? = nil,
             verifierBy: String? = nil,
             reworkCount: Int? = nil,
-            updatedAt: String? = nil
+            updatedAt: String? = nil,
+            checkedCount: Int? = nil,
+            unmetCount: Int? = nil,
+            residualCount: Int? = nil
         ) {
             self.reviewer = reviewer
             self.profile = profile
@@ -846,6 +861,9 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
             self.verifierBy = verifierBy
             self.reworkCount = reworkCount
             self.updatedAt = updatedAt
+            self.checkedCount = checkedCount
+            self.unmetCount = unmetCount
+            self.residualCount = residualCount
         }
 
         init(from decoder: Decoder) throws {
@@ -861,6 +879,9 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
             verifierBy = decodeResilientOptional(box, String.self, forKey: .verifierBy, context: "LAAWorkSession.ReviewerState")
             reworkCount = decodeResilientOptional(box, Int.self, forKey: .reworkCount, context: "LAAWorkSession.ReviewerState")
             updatedAt = decodeResilientOptional(box, String.self, forKey: .updatedAt, context: "LAAWorkSession.ReviewerState")
+            checkedCount = decodeResilientOptional(box, Int.self, forKey: .checkedCount, context: "LAAWorkSession.ReviewerState")
+            unmetCount = decodeResilientOptional(box, Int.self, forKey: .unmetCount, context: "LAAWorkSession.ReviewerState")
+            residualCount = decodeResilientOptional(box, Int.self, forKey: .residualCount, context: "LAAWorkSession.ReviewerState")
         }
 
         var isActivelyVerifying: Bool { status == "verifying" }
@@ -1133,7 +1154,81 @@ struct LAAReviewerSnapshot: Decodable, Equatable {
         let observedAt: Double
     }
 
+    /// Usage sources the header and Google sheet summarize: Google AI seats,
+    /// Colab quotas, and Web Gemini. Optional and additive; older Bridges omit it.
+    struct Compute: Decodable, Equatable {
+        struct Google: Decodable, Equatable {
+            struct Window: Decodable, Equatable {
+                let remaining: Double?
+                let resetsAt: String?
+                let disabled: Bool?
+            }
+
+            struct Account: Decodable, Equatable, Identifiable {
+                let id: String
+                let endsOn: String?
+                let available: Bool?
+                let fresh: Bool?
+                let activeSessions: Int?
+                let fiveHour: Window?
+                let weekly: Window?
+            }
+
+            let preferred: String?
+            let active: String?
+            let failoverActive: Bool?
+            let reason: String?
+            let fresh: Bool?
+            let accounts: [Account]
+        }
+
+        struct Colab: Decodable, Equatable {
+            struct Account: Decodable, Equatable, Identifiable {
+                let id: String
+                let active: Int?
+                let limit: Int?
+                let balance: Double?
+                let rate: Double?
+                let fresh: Bool?
+            }
+
+            struct LLM: Decodable, Equatable {
+                let state: String
+                let gpu: String?
+                let account: String?
+            }
+
+            let preferred: String?
+            let fresh: Bool?
+            let accounts: [Account]
+            let llm: LLM?
+        }
+
+        struct Web: Decodable, Equatable {
+            struct Account: Decodable, Equatable, Identifiable {
+                let id: String
+                let running: Int?
+                let queued: Int?
+                let submits24h: Int?
+                let lastSubmitAt: String?
+                let lastModel: String?
+                let limited: Bool?
+                let fresh: Bool?
+            }
+
+            let activeAccount: String?
+            let fresh: Bool?
+            let accounts: [Account]
+        }
+
+        let schema: String?
+        let google: Google?
+        let colab: Colab?
+        let web: Web?
+    }
+
     var ultra2: ColabUsage? = nil
+    var compute: Compute? = nil
 
     struct Event: Decodable, Equatable, Identifiable {
         let at: String
@@ -1149,6 +1244,45 @@ struct LAAReviewerSnapshot: Decodable, Equatable {
     let checkedAt: String?
     let lastArchivedAt: String?
     let events: [Event]
+
+    init(
+        state: String,
+        open: Int? = nil,
+        deferred: Int? = nil,
+        batchSize: Int? = nil,
+        checkedAt: String? = nil,
+        lastArchivedAt: String? = nil,
+        events: [Event] = [],
+        ultra2: ColabUsage? = nil,
+        compute: Compute? = nil
+    ) {
+        self.state = state
+        self.open = open
+        self.deferred = deferred
+        self.batchSize = batchSize
+        self.checkedAt = checkedAt
+        self.lastArchivedAt = lastArchivedAt
+        self.events = events
+        self.ultra2 = ultra2
+        self.compute = compute
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case state, open, deferred, batchSize, checkedAt, lastArchivedAt, events, ultra2, compute
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        state = decodeResilientString(box, forKey: .state, fallback: "unavailable", context: "LAAReviewerSnapshot")
+        open = decodeResilientOptional(box, Int.self, forKey: .open, context: "LAAReviewerSnapshot")
+        deferred = decodeResilientOptional(box, Int.self, forKey: .deferred, context: "LAAReviewerSnapshot")
+        batchSize = decodeResilientOptional(box, Int.self, forKey: .batchSize, context: "LAAReviewerSnapshot")
+        checkedAt = decodeResilientOptional(box, String.self, forKey: .checkedAt, context: "LAAReviewerSnapshot")
+        lastArchivedAt = decodeResilientOptional(box, String.self, forKey: .lastArchivedAt, context: "LAAReviewerSnapshot")
+        events = decodeResilientOptional(box, [Event].self, forKey: .events, context: "LAAReviewerSnapshot") ?? []
+        ultra2 = decodeResilientOptional(box, ColabUsage.self, forKey: .ultra2, context: "LAAReviewerSnapshot")
+        compute = decodeResilientOptional(box, Compute.self, forKey: .compute, context: "LAAReviewerSnapshot")
+    }
 
     var displayedCount: Int? {
         switch state {

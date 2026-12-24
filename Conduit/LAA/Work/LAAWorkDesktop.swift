@@ -449,16 +449,33 @@ struct LAAWorkDesktopSessionsView: View {
 
     private var searching: Bool { !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    /// DEBUG-only fixture rows let offline UI capture tests render the header
+    /// and matching Session rows without a live Bridge.
+    private var displayedSessions: [LAAWorkSession] {
+        #if DEBUG
+        if sessions.isEmpty, let fixture = LAAWorkReviewerFixture.launched { return fixture.sessions }
+        #endif
+        return sessions
+    }
+
+    private var showsReviewerFixture: Bool {
+        #if DEBUG
+        return LAAWorkReviewerFixture.launched != nil
+        #else
+        return false
+        #endif
+    }
+
     private var sessionIndex: LAAWorkDesktopList.SessionIndex {
         #if targetEnvironment(macCatalyst)
         sessionIndexCache.index(
-            sessions: sessions, projects: projects, search: search,
+            sessions: displayedSessions, projects: projects, search: search,
             projectOrder: projectOrder, expanded: expanded,
             revealID: scrollTargetID == selectedID ? scrollTargetID : nil
         )
         #else
         LAAWorkDesktopList.SessionIndex.build(
-            sessions: sessions,
+            sessions: displayedSessions,
             projects: projects,
             search: search,
             projectOrder: projectOrder,
@@ -469,9 +486,9 @@ struct LAAWorkDesktopSessionsView: View {
     }
 
     private var allKnownSessions: [LAAWorkSession] {
-        guard !recentArchived.isEmpty else { return sessions }
-        let existing = Set(sessions.map(\.id))
-        return sessions + recentArchived.filter { !existing.contains($0.id) }
+        guard !recentArchived.isEmpty else { return displayedSessions }
+        let existing = Set(displayedSessions.map(\.id))
+        return displayedSessions + recentArchived.filter { !existing.contains($0.id) }
     }
 
     private var selected: LAAWorkSession? { allKnownSessions.first { $0.id == selectedID } }
@@ -513,16 +530,30 @@ struct LAAWorkDesktopSessionsView: View {
                         }
                     }
                     // Only running Sessions are 実行中; the rest wait (BUS-508).
-                    if !showArchived && hasLoaded {
+                    if !showArchived && (hasLoaded || showsReviewerFixture) {
                         ViewThatFits(in: .horizontal) {
                             HStack(alignment: .center, spacing: LAASpace.s8) {
-                                LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: sessions), compact: true)
+                                LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: displayedSessions), compact: true)
                                 Spacer(minLength: LAASpace.s8)
-                                LAAWorkReviewer(tally: LAAWorkReviewerTally(sessions: sessions), compact: true, inline: true)
+                                LAAWorkReviewer(
+                                    tally: LAAWorkReviewerTally(sessions: displayedSessions),
+                                    sessions: displayedSessions,
+                                    onOpenSession: { sessionID in
+                                        openResolvedSession(sessionID, archived: false)
+                                    },
+                                    compact: true, inline: true
+                                )
                             }
                             VStack(alignment: .leading, spacing: LAASpace.s4) {
-                                LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: sessions), compact: true)
-                                LAAWorkReviewer(tally: LAAWorkReviewerTally(sessions: sessions), compact: true)
+                                LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: displayedSessions), compact: true)
+                                LAAWorkReviewer(
+                                    tally: LAAWorkReviewerTally(sessions: displayedSessions),
+                                    sessions: displayedSessions,
+                                    onOpenSession: { sessionID in
+                                        openResolvedSession(sessionID, archived: false)
+                                    },
+                                    compact: true
+                                )
                             }
                         }
                     } else if showArchived && hasLoaded,
@@ -535,11 +566,11 @@ struct LAAWorkDesktopSessionsView: View {
                                 .accessibilityIdentifier("work.sessions.archivedTotal")
                         }
                     }
-                    if let failure {
+                    if let failure, !showsReviewerFixture {
                         LAAWorkFailure(text: failure) { Task { await load(userInitiated: true) } }
                     }
                     if engineDown && failure == nil { LAAWorkEngineDownLine() }
-                    if loading && !hasLoaded && sessions.isEmpty { LAALoadingDots() }
+                    if loading && !hasLoaded && displayedSessions.isEmpty { LAALoadingDots() }
                     LAAWorkDotsStrip(
                         isVisible: LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen),
                         refreshToken: refreshID &+ reloadID,

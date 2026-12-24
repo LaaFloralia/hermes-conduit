@@ -789,6 +789,9 @@ struct LAATodayRoutineView: View {
                 }
             }
         }
+        // Take the width offered, never the grid's own: the grid is drawn from this measure, and would keep
+        // its first guess (a 440 pt phone's) on every narrower one.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if abs(measuredWidth - width) > 0.5 { measuredWidth = width }
         }
@@ -860,7 +863,7 @@ struct LAATodayRoutineView: View {
                         Button {
                             renamingTag = active
                         } label: {
-                            Label(LAACopy.Today.renameTag, systemImage: "pencil")
+                            Label { Text(verbatim: LAACopy.Today.renameTag) } icon: { LAASymbol("pencil") }
                         }
                         if active.id != LAAOwnerRoutineTag.weekdayID {
                             Button(role: .destructive) {
@@ -1558,10 +1561,12 @@ private struct LAATodayRoutineEditorSheet: View {
                 }
 
                 Section(header: Text(verbatim: LAACopy.Today.detail)) {
-                    TextField(String("やること（詳細）"), text: $action, axis: .vertical)
+                    TextField("", text: $action, axis: .vertical)
                         .laaInputTextFont()
-                        .lineLimit(2...5)
+                        .accessibilityLabel(Text(verbatim: "やること（詳細）"))
                         .accessibilityIdentifier("laa.today.routine.editor.action")
+                        .laaInputPlaceholder("やること（詳細）", shown: action.isEmpty)
+                        .lineLimit(2...5)
                     TextField(String("最初の一歩（任意）"), text: $firstStep)
                         .laaInputTextFont()
                     Picker(String(LAACopy.Today.status), selection: $status) {

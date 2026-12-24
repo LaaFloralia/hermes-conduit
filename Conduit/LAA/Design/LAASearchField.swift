@@ -75,7 +75,6 @@ struct LAASearchField: View {
         let hit = LAASpacing.minimumTouchTarget
         let visual = visualHeight
         let ax = typeSize.isAccessibilitySize
-        let faceInset = ax ? 0 : max(0, (hit - visual) / 2)
         let searchSize: CGFloat = (desktop ? 16 : 18) * k
         let closeSize: CGFloat = 16 * k
         return HStack(spacing: LAASpace.s8 * k) {
@@ -122,17 +121,15 @@ struct LAASearchField: View {
             }
         }
         .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: trailingAction)
-        // Hit-height stack (44/28) with a centred visual-height glass face.
         .padding(.leading, LAASpace.s12 * k)
         .padding(.trailing, LAASpace.s4 * k)
         .padding(.vertical, ax ? LAASpace.s4 * k : 0)
+        // The words sit in the glass itself. As a separate glass layer behind them, a glass cluster drew the
+        // glass over the words and "Search" was a blur.
+        .frame(minHeight: ax ? hit : nil)
+        .frame(height: ax ? nil : visual)
+        .modifier(LAASearchFieldFace(glass: glass, namespace: searchGlass))
         .frame(minHeight: hit)
-        .frame(height: ax ? nil : hit)
-        .background {
-            Color.clear
-                .modifier(LAASearchFieldFace(glass: glass, namespace: searchGlass))
-                .padding(.vertical, faceInset)
-        }
         .contentShape(Rectangle())
     }
 

@@ -8,6 +8,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct V2AllProfilesSheet: View {
     @ObservedObject var appLanguage = AppLanguageStore.shared
@@ -42,7 +43,7 @@ struct V2AllProfilesSheet: View {
                                 appState.setAllProfilesGroupsByProfile(grouped)
                             }
                         )) {
-                            Label(AppLocalization.string("Group by profile"), systemImage: "rectangle.stack")
+                            Label { Text(verbatim: AppLocalization.string("Group by profile")) } icon: { LAASymbol("rectangle.stack") }
                                 .font(.body)
                         }
                         .tint(.conduitAccent)

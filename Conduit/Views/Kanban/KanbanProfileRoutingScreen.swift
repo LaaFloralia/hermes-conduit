@@ -1,4 +1,5 @@
 import SwiftUI
+import LAAKit
 
 /// Profiles — the routing descriptions used by the Kanban orchestrator and
 /// decomposer (V3A §4). A push-style list; each row opens the description
@@ -164,7 +165,7 @@ struct KanbanProfileDescriptionEditorView: View {
                 } label: {
                     HStack {
                         Spacer()
-                        if isGenerating { ProgressView() } else { Label("Generate Automatically", systemImage: "sparkles") }
+                        if isGenerating { ProgressView() } else { Label { Text("Generate Automatically") } icon: { LAASymbol("sparkles") } }
                         Spacer()
                     }
                 }

@@ -258,7 +258,7 @@ struct LAABrainCreateView: View {
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.secondaryText)
             } icon: {
-                Image(systemName: "photo")
+                LAASymbol("photo")
                     .foregroundStyle(LAAColor.link)
             }
             .padding(LAASpacing.x3)

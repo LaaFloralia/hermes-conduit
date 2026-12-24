@@ -660,11 +660,9 @@ export function snapshot(a, now) {
     // were moved, codex -> pi, names the one it was created on). Null from a daemon that does not say.
     harness: typeof a.harness === 'string' ? a.harness
       : typeof a.runtimeInfo?.extra?.harness === 'string' ? a.runtimeInfo.extra.harness : null,
-    account: typeof a.labels?.['laa.agy-account'] === 'string' && a.labels['laa.agy-account']
-      ? a.labels['laa.agy-account']
-      : typeof a.runtimeInfo?.account === 'string' && a.runtimeInfo.account
-        ? a.runtimeInfo.account
-        : null,
+    account: [a.labels?.['laa.agy-account'], a.labels?.['laa.pi-google-account'],
+      a.labels?.['laa.colab-account'], a.runtimeInfo?.account]
+      .find((value) => typeof value === 'string' && value.trim().length > 0) ?? null,
     supersededBy: nonEmptyString(a.supersededBy ?? a.labels?.['laa.superseded-by']),
     successorOf: nonEmptyString(a.labels?.['laa.usage-limit-successor-of'] ?? a.labels?.['laa.successor-of']),
     lastErrorCode: nonEmptyString(a.lastError?.code),

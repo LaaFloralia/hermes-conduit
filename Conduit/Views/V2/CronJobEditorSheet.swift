@@ -11,6 +11,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 struct CronJobEditorSheet: View {
     enum Target: Identifiable {
@@ -378,7 +379,7 @@ struct CronBlueprintGallerySheet: View {
                 Label {
                     Text(verbatim: blueprint.scheduleText)
                 } icon: {
-                    Image(systemName: "clock")
+                    LAASymbol("clock")
                 }
                 .font(.footnote)
                 .foregroundStyle(Color.conduitScheduled)

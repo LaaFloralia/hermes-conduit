@@ -1059,12 +1059,12 @@ extension View {
             contextMenu {
                 if let explain {
                     Button(action: explain) {
-                        Label(title, systemImage: "text.bubble")
+                        Label { Text(verbatim: title) } icon: { LAASymbol("text.bubble") }
                     }
                 }
                 if let thinking {
                     Button(action: thinking.toggle) {
-                        Label(thinking.title, systemImage: ChatStepStyle.thinking.symbol)
+                        Label { Text(verbatim: thinking.title) } icon: { LAASymbol(ChatStepStyle.thinking.symbol) }
                     }
                 }
             }

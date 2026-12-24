@@ -105,6 +105,23 @@ struct LAAWorkSessionsSection: View {
         )
     }
 
+    /// DEBUG-only fixture rows let offline UI capture tests render the header
+    /// and matching Session rows without a live Bridge.
+    private var displayedSessions: [LAAWorkSession] {
+        #if DEBUG
+        if sessions.isEmpty, let fixture = LAAWorkReviewerFixture.launched { return fixture.sessions }
+        #endif
+        return sessions
+    }
+
+    private var showsReviewerFixture: Bool {
+        #if DEBUG
+        return LAAWorkReviewerFixture.launched != nil
+        #else
+        return false
+        #endif
+    }
+
     var body: some View {
         container
         .accessibilityElement(children: .contain)
@@ -112,13 +129,13 @@ struct LAAWorkSessionsSection: View {
         .laaWorkArchivePrompt($archivePrompt)
         .navigationDestination(item: $opened) { session in
             LAAWorkSessionDetail(id: session.id, projects: projects, workspaces: [], drafts: drafts,
-                                 seed: session, initialChildren: sessions.filter { $0.parentId == session.id },
+                                 seed: session, initialChildren: displayedSessions.filter { $0.parentId == session.id },
                                  cacheDeviceID: bridge.deviceID)
         }
         .navigationDestination(item: $linkedSessionID) { id in
             LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts,
-                                 seed: sessions.first { $0.id == id } ?? recentArchived.first { $0.id == id },
-                                 initialChildren: (sessions + recentArchived).filter { $0.parentId == id },
+                                 seed: displayedSessions.first { $0.id == id } ?? recentArchived.first { $0.id == id },
+                                 initialChildren: (displayedSessions + recentArchived).filter { $0.parentId == id },
                                  cacheDeviceID: bridge.deviceID)
         }
         .onChange(of: createID, initial: true) { _, value in
@@ -194,12 +211,12 @@ struct LAAWorkSessionsSection: View {
     }
 
     private var listBody: some View {
-        let index = renderIndexCache.index(sessions: sessions, projects: projects, query: searchText, projectOrder: projectOrder)
+        let index = renderIndexCache.index(sessions: displayedSessions, projects: projects, query: searchText, projectOrder: projectOrder)
         return VStack(alignment: .leading, spacing: LAASpace.s12) {
             sessionsHeader
-            if let failure { LAAWorkFailure(text: failure) { Task { await load(userInitiated: true) } } }
+            if let failure, !showsReviewerFixture { LAAWorkFailure(text: failure) { Task { await load(userInitiated: true) } } }
             if engineDown && failure == nil { LAAWorkEngineDownLine() }
-            if loading && !hasLoaded && sessions.isEmpty { LAALoadingDots() }
+            if loading && !hasLoaded && displayedSessions.isEmpty { LAALoadingDots() }
 
             if query == nil {
                 LAASearchField(placeholder: LAACopy.WorkTab.searchSessions, text: $search,
@@ -272,8 +289,16 @@ struct LAAWorkSessionsSection: View {
                     headerStatusTrailing
                 }
             }
-            if !showArchived && hasLoaded {
-                LAAWorkReviewer(tally: LAAWorkReviewerTally(sessions: sessions), compact: true)
+            if !showArchived && (hasLoaded || showsReviewerFixture) {
+                LAAWorkReviewer(
+                    tally: LAAWorkReviewerTally(sessions: displayedSessions),
+                    sessions: displayedSessions,
+                    onOpenSession: { sessionID in
+                        linkRequest.dismissPhoneSessionLink()
+                        linkedSessionID = sessionID
+                    },
+                    compact: true
+                )
             }
             LAAWorkDotsStrip(
                 isVisible: shouldPoll,
@@ -903,9 +928,9 @@ struct LAAWorkSessionRow: View {
                         .foregroundStyle(LAAColor.text).lineLimit(2).truncationMode(.middle)
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("work.session.\(session.id)")
-                    if session.isFavorite { Image(systemName: "pin.fill").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText) }
+                    if session.isFavorite { LAASymbol("pin.fill").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText) }
                 }
-                Text(verbatim: detail).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+                metadataLine
                 if let reviewer = session.reviewer {
                     LAAWorkReviewerRowLine(reviewer: reviewer, sessionID: session.id)
                 }
@@ -920,11 +945,45 @@ struct LAAWorkSessionRow: View {
         .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading).contentShape(Rectangle())
     }
 
-    private var detail: String {
-        [LAAWorkSessionStyle.model(session, options: options),
-         LAAWorkSessionStyle.accountLabel(session.account),
-         LAAWorkSessionStyle.relative(session.updatedAt)]
-            .compactMap { $0 }.joined(separator: " · ")
+    private var metadataLine: some View {
+        let model = LAAWorkSessionStyle.model(session, options: options)
+        let account = LAAWorkSessionStyle.accountText(session)
+        let time = LAAWorkSessionStyle.relative(session.updatedAt)
+        return HStack(spacing: 0) {
+            if let model {
+                Text(verbatim: model)
+                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(1).truncationMode(.tail)
+                    .layoutPriority(0)
+            }
+            if let account {
+                if model != nil { metadataSeparator }
+                Text(verbatim: account)
+                    .laaTextStyle(.secondary).fontWeight(.medium)
+                    .foregroundStyle(LAAColor.text)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+                    .accessibilityIdentifier("work.session.\(session.id).account")
+            }
+            if let time {
+                if model != nil || account != nil { metadataSeparator }
+                Text(verbatim: time)
+                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(1)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+            }
+        }
+    }
+
+    private var metadataSeparator: some View {
+        Text(verbatim: " · ")
+            .laaTextStyle(.secondary)
+            .foregroundStyle(LAAColor.secondaryText)
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
     }
 }
 
@@ -1109,7 +1168,7 @@ enum LAAWorkSessionStyle {
 
     static func accountLabel(_ raw: String?) -> String? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty else { return nil }
-        if raw == "ultra" { return "Ultra" }
+        if raw == "ultra" || raw == "ultra1" { return "Ultra 1" }
         if raw.hasPrefix("ultra") {
             let suffix = raw.dropFirst("ultra".count)
             if !suffix.isEmpty, suffix.first != "0",
@@ -1119,6 +1178,25 @@ enum LAAWorkSessionStyle {
             }
         }
         return raw
+    }
+
+    /// Account slot of the row metadata line: session-scoped active
+    /// `pi-colab-llm` Sessions show their Colab seat instead of the account.
+    static func accountText(_ session: LAAWorkSession, now: Date = Date()) -> String? {
+        if let colab = colabBadge(session, now: now) { return colab }
+        return accountLabel(session.account)
+    }
+
+    static func colabBadge(_ session: LAAWorkSession, now: Date = Date()) -> String? {
+        guard !session.isArchived, session.phase != "closed" else { return nil }
+        let provider = session.observed?.provider ?? session.requested?.provider
+        guard provider == "pi-colab-llm" else { return nil }
+        guard let colab = session.colab, colab.scope == .session, colab.isActive(at: now) else { return nil }
+        switch LAAWorkComputePresentation.normalizeAccount(colab.account) {
+        case "ultra1": return "Colab U1"
+        case "ultra2": return "Colab U2"
+        default: return "Colab"
+        }
     }
 
     static func model(_ session: LAAWorkSession, options: LAAWorkSessionOptions?) -> String? {

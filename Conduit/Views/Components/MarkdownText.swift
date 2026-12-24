@@ -1824,7 +1824,7 @@ private struct MarkdownCallout: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(detail.title, systemImage: detail.icon)
+            Label { Text(verbatim: detail.title) } icon: { LAASymbol(detail.icon) }
                 .font(.caption.weight(.bold))
                 .foregroundStyle(detail.color)
             InlineMarkdown(
@@ -2557,7 +2557,7 @@ struct GuardedSourceCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label(title, systemImage: icon)
+                Label { Text(verbatim: title) } icon: { LAASymbol(icon) }
                     .font(.caption2.monospaced().weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -3068,7 +3068,7 @@ private struct GatewayMediaFileCard: View {
 
     private var fileCard: some View {
         HStack(spacing: 12) {
-            Image(systemName: failed ? "exclamationmark.triangle.fill" : kind.systemImage)
+            LAASymbol(failed ? "exclamationmark.triangle.fill" : kind.systemImage)
                 .font(.title2)
                 .foregroundStyle(failed ? Color.secondary : fileAccent)
                 .frame(width: 44, height: 44)
@@ -3658,7 +3658,7 @@ struct ChatCodeBlock: View {
             if highlightedInLAA {
                 laaCopyIcon
             } else {
-                Label(copyTitle, systemImage: copied ? "checkmark" : "doc.on.doc").font(.caption2.weight(.semibold))
+                Label { Text(verbatim: copyTitle) } icon: { LAASymbol(copied ? "checkmark" : "doc.on.doc") }.font(.caption2.weight(.semibold))
             }
         }
         .foregroundStyle(codeLink)

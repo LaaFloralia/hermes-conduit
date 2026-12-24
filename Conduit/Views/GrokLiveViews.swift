@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// What Voice settings needs to show the Grok Live option.
 struct GrokLiveSettingsModel {
@@ -83,7 +84,7 @@ struct GrokLiveSettingsSection: View {
                 Button {
                     Task { await check() }
                 } label: {
-                    Label(isChecking ? AppLocalization.string("Checking…") : AppLocalization.string("Check Grok Live"), systemImage: "arrow.clockwise")
+                    Label { Text(verbatim: isChecking ? AppLocalization.string("Checking…") : AppLocalization.string("Check Grok Live")) } icon: { LAASymbol("arrow.clockwise") }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6).frame(minHeight: 44)
                 }

@@ -15,6 +15,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import LAAKit
 
 /// Which half of Artifacts shows.
 enum ArtifactsTab: String, CaseIterable, Identifiable {
@@ -250,7 +251,7 @@ struct WorkspaceFolderView: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "folder.fill")
+                    LAASymbol("folder.fill")
                         .foregroundStyle(Color.conduitAccent)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(verbatim: root?.title ?? AppLocalization.string("No folder"))
@@ -297,7 +298,7 @@ struct WorkspaceFolderView: View {
         Button {
             ask(.folder, in: folder)
         } label: {
-            Label(AppLocalization.string("New Folder"), systemImage: "folder.badge.plus")
+            Label { Text(verbatim: AppLocalization.string("New Folder")) } icon: { LAASymbol("folder.badge.plus") }
         }
         Button {
             ask(.file, in: folder)
@@ -308,13 +309,13 @@ struct WorkspaceFolderView: View {
             uploadFolder = folder
             showsImporter = true
         } label: {
-            Label(AppLocalization.string("Upload Files"), systemImage: "square.and.arrow.up")
+            Label { Text(verbatim: AppLocalization.string("Upload Files")) } icon: { LAASymbol("square.and.arrow.up") }
         }
     }
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
+            LAASymbol("magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             TextField(AppLocalization.string("Search names and inside files"), text: $query)
@@ -509,7 +510,7 @@ struct WorkspaceFolderView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 12)
                             .accessibilityHidden(true)
-                        Image(systemName: "folder.fill")
+                        LAASymbol("folder.fill")
                             .foregroundStyle(Color.conduitAccent)
                             .accessibilityHidden(true)
                         Text(verbatim: entry.name)
@@ -547,7 +548,7 @@ struct WorkspaceFolderView: View {
                 if depth > 0 || entry.isDirectory {
                     Color.clear.frame(width: 12)
                 }
-                Image(systemName: entry.isDirectory ? "folder.fill" : WorkspaceFileKind(name: entry.name).symbol)
+                LAASymbol(entry.isDirectory ? "folder.fill" : WorkspaceFileKind(name: entry.name).symbol)
                     .foregroundStyle(entry.isDirectory ? Color.conduitAccent : Color.secondary)
                     .frame(width: 20)
                     .accessibilityHidden(true)
@@ -584,7 +585,7 @@ struct WorkspaceFolderView: View {
     private func matchRow(_ match: WorkspaceSearchMatch) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Image(systemName: WorkspaceFileKind(name: match.name).symbol)
+                LAASymbol(WorkspaceFileKind(name: match.name).symbol)
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 Text(verbatim: match.name)
@@ -646,13 +647,13 @@ struct WorkspaceFolderView: View {
             Button {
                 share(entry)
             } label: {
-                Label(AppLocalization.string("Share or Save"), systemImage: "square.and.arrow.up")
+                Label { Text(verbatim: AppLocalization.string("Share or Save")) } icon: { LAASymbol("square.and.arrow.up") }
             }
         }
         Button {
             UIPasteboard.general.string = entry.path
         } label: {
-            Label(AppLocalization.string("Copy Path"), systemImage: "doc.on.doc")
+            Label { Text(verbatim: AppLocalization.string("Copy Path")) } icon: { LAASymbol("doc.on.doc") }
         }
         if explorer.canChange {
             if entry.isDirectory {
@@ -665,12 +666,12 @@ struct WorkspaceFolderView: View {
                     prompt = NamePrompt(kind: .rename, folder: entry.folder, entry: entry)
                     promptText = entry.name
                 } label: {
-                    Label(AppLocalization.string("Rename"), systemImage: "pencil")
+                    Label { Text(verbatim: AppLocalization.string("Rename")) } icon: { LAASymbol("pencil") }
                 }
                 Button {
                     moving = entry
                 } label: {
-                    Label(AppLocalization.string("Move"), systemImage: "folder")
+                    Label { Text(verbatim: AppLocalization.string("Move")) } icon: { LAASymbol("folder") }
                 }
                 Button {
                     Task { await perform { client, root in try await client.duplicate(root: root, path: entry.path) } }
@@ -1203,7 +1204,7 @@ struct WorkspaceMoveSheet: View {
                         Button {
                             folder = child.path
                         } label: {
-                            Label(child.name, systemImage: "folder.fill")
+                            Label { Text(verbatim: child.name) } icon: { LAASymbol("folder.fill") }
                         }
                     }
                 }

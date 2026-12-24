@@ -709,6 +709,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       retainedUsage,
       buildEnv: options.buildEnv ?? null,
       colabStatus: options.colabStatus ?? null,
+      googlePools: options.googlePools ?? null,
       refs,
       sessionOptions: sessionChoices,
       refreshProviders: availability?.refresh,

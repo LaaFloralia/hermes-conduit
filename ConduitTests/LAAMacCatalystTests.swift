@@ -2816,5 +2816,59 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertFalse(resolver.isMascot(unrelated))
         LAAResolvedStaffAssetPackPaths.shared.resetForTesting()
     }
+    func testWorkReviewerComputeFixturesAndFormattingOnMacCatalyst() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let failover = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "failover", now: now))
+        let header = LAAWorkComputePresentation.header(compute: failover.snapshot.compute, now: now)
+        XCTAssertEqual(header.googleFull.map(\.text).joined(), "Ultra 1 → 2")
+        XCTAssertEqual(header.googleNarrow.map(\.text).joined(), "U1 → U2")
+        XCTAssertEqual(header.webFull, "Web 19h")
+        XCTAssertEqual(header.colabFull.map(\.text).joined(), "Colab U1 2/5 · U2 3/5")
+        XCTAssertEqual(header.colabNarrow.map(\.text).joined(), "Colab U1 2 · U2 3")
+        XCTAssertEqual(LAAWorkReviewerCopy.refsUnderReview(failover.sessions), ["S12", "S15"])
+        let tally = LAAWorkReviewerTally(sessions: failover.sessions)
+        XCTAssertEqual(LAAWorkReviewerCopy.headerLine2(
+            snapshot: failover.snapshot, sessions: failover.sessions, tally: tally, now: now).full,
+            "S12, S15 · 2m")
+        XCTAssertEqual(LAAWorkComputePresentation.sessionsRow(
+            failover.sessions, account: "ultra2", listLoaded: true), "Sessions 12")
+        XCTAssertEqual(LAAWorkReviewerCopy.historyRows(failover.snapshot.events, now: now).map(\.text), [
+            "検収を開始（2件）",
+            "検収を完了（1件・1分45秒）",
+            "アーカイブしました（1件）",
+            "検収を完了（1件・38秒）",
+        ])
+
+        let attention = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "attention", now: now))
+        let attentionTally = LAAWorkReviewerTally(sessions: attention.sessions)
+        XCTAssertEqual(LAAWorkReviewerCopy.headerLine2(
+            snapshot: attention.snapshot, sessions: attention.sessions, tally: attentionTally, now: now).full,
+            "▲ Rework 1 · Decision 2")
+        let rows = LAAWorkReviewerCopy.reviewRows(attention.sessions, now: now)
+        XCTAssertEqual(rows.first?.id, "ses_fixture_s19")
+        XCTAssertEqual(rows.first?.note, "判断が必要な項目を分離しました。残りの作業は別の担当で進められますが、今回の版を採用するかどうかは社長の判断です。")
+
+        let limited = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "limited", now: now))
+        let limitedHeader = LAAWorkComputePresentation.header(compute: limited.snapshot.compute, now: now)
+        XCTAssertEqual(limitedHeader.googleFull.map(\.text).joined(), "Ultra Limited")
+        XCTAssertEqual(limitedHeader.webFull, "Web Limited")
+
+        let unknown = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "unknown", now: now))
+        XCTAssertNil(unknown.snapshot.compute)
+        XCTAssertTrue(LAAWorkComputePresentation.accessibilityValue(unknown.snapshot.compute, now: now).contains("未確認"))
+
+        let after = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "after-1228", now: now))
+        let afterHeader = LAAWorkComputePresentation.header(compute: after.snapshot.compute, now: now)
+        XCTAssertEqual(afterHeader.googleFull.map(\.text).joined(), "Ultra 2")
+        XCTAssertFalse(afterHeader.accessibilityValue.contains("Ultra 1"))
+        XCTAssertFalse(afterHeader.accessibilityValue.contains("U1"))
+
+        XCTAssertEqual(LAAWorkReviewerCopy.failureMessage("surface_truth_ios_unverified"), "iPhone版を確認できていません")
+        XCTAssertEqual(LAAWorkReviewerCopy.failureMessage("surface_truth_missing_proof"), "依頼された画面の証跡がありません")
+        XCTAssertEqual(LAAWorkReviewerCopy.failureMessage("unknown_code"), "そのほかの未達 1件")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra"), "Ultra 1")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra1"), "Ultra 1")
+    }
+
 }
 #endif

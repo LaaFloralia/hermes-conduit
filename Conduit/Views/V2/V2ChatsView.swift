@@ -13,6 +13,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 /// One filter in the Chats menu. Starred and the status filters flatten the
 /// list to matching rows; Voice, Scheduled and the other sources keep it
@@ -888,7 +889,7 @@ struct V2ChatsView: View, Equatable {
     private func filterPill(waitingApprovalCount: Int) -> some View {
         filterMenu(waitingApprovalCount: waitingApprovalCount) {
             HStack(spacing: 6) {
-                Image(systemName: "line.3.horizontal.decrease")
+                LAASymbol("line.3.horizontal.decrease")
                     .font(.system(size: 14, weight: .semibold))
                     .conduitFixedGlyph()
                 Text(showingProjects ? AppLocalization.string("Projects") : selectionTitles(separator: ", "))
@@ -1020,7 +1021,7 @@ struct V2ChatsView: View, Equatable {
                 select(savedSelection.setting(option, on: on))
             }
         )) {
-            Label("\(option.title) \(String(filterRows(selection.facet(option), searching: false).count))", systemImage: option.symbol)
+            Label { Text("\(option.title) \(String(filterRows(selection.facet(option), searching: false).count))") } icon: { LAASymbol(option.symbol) }
         }
         .menuActionDismissBehavior(option == .all ? .automatic : .disabled)
     }
@@ -1052,7 +1053,7 @@ struct V2ChatsView: View, Equatable {
                 }
             }
         } label: {
-            Label(AppLocalization.string("Projects"), systemImage: "folder")
+            Label { Text(verbatim: AppLocalization.string("Projects")) } icon: { LAASymbol("folder") }
         }
         .menuActionDismissBehavior(.disabled)
     }
@@ -1067,7 +1068,7 @@ struct V2ChatsView: View, Equatable {
                 setHiddenProjects(changed)
             }
         )) {
-            Label(title, systemImage: symbol)
+            Label { Text(verbatim: title) } icon: { LAASymbol(symbol) }
         }
         .menuActionDismissBehavior(.disabled)
     }
@@ -1303,7 +1304,7 @@ struct V2ChatsView: View, Equatable {
                 Haptics.light()
                 repairContext = appState.beginConnectionRepair()
             } label: {
-                Label("Repair Connection", systemImage: "wrench.and.screwdriver")
+                Label { Text("Repair Connection") } icon: { LAASymbol("wrench.and.screwdriver") }
                     .font(.footnote.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
@@ -1801,7 +1802,7 @@ struct V2ChatsView: View, Equatable {
 
     private func searchCapsule(minHeight: CGFloat) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
+            LAASymbol("magnifyingglass")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
@@ -2091,7 +2092,7 @@ struct V2ChatsView: View, Equatable {
             Haptics.selection()
             Task { @MainActor in projectPendingRename = project }
         } label: {
-            Label("Rename…", systemImage: "pencil")
+            Label { Text("Rename…") } icon: { LAASymbol("pencil") }
         }
         .disabled(appState.isProjectMutationInFlight)
         Button(role: .destructive) {
@@ -2324,7 +2325,7 @@ private struct V2ChatsRow: View {
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 if isStarred {
-                    Image(systemName: "star.fill")
+                    LAASymbol("star.fill")
                         .font(.caption2)
                         .foregroundStyle(Color.conduitAccent)
                         .accessibilityHidden(true)
@@ -2556,7 +2557,7 @@ struct V2ProjectTile: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-        Image(systemName: project.isHome ? "house" : "folder")
+        LAASymbol(project.isHome ? "house" : "folder")
             .font(.system(size: size * 0.42, weight: .medium))
             .foregroundStyle(color)
             .frame(width: size, height: size)

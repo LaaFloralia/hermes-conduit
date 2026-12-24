@@ -376,9 +376,10 @@ struct LAAWorkSessionLauncher: View {
         ZStack(alignment: .topLeading) {
             if prompt.isEmpty {
                 Text(verbatim: "Request")
+                    .font(Font(ChatTypography.inputFont(for: nil, size: ChatTypography.inputSize(rawValue: inputSize))))
                     .foregroundStyle(LAAColor.secondaryText)
-                    .padding(.horizontal, LAASpacing.x1)
-                    .padding(.vertical, LAASpacing.x2)
+                    .padding(.horizontal, ComposerPasteTextView.sideInset)
+                    .padding(.vertical, ComposerPasteTextView.lineInset(for: nil, size: ChatTypography.inputSize(rawValue: inputSize)))
                     .allowsHitTesting(false)
             }
             ComposerPasteTextView(

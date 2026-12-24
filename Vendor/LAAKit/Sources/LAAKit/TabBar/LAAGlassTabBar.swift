@@ -21,11 +21,14 @@ public struct LAAGlassTab<ID: Hashable>: Identifiable {
     public let selectedImage: Image?
     /// One part of the selected artwork, drawn over it in `second`.
     public let selectedAccent: Image?
+    /// A Floralia glyph by name, for a destination with no concept of its own in `LAAIcon`.
+    public let flora: String?
     public var badge: Int
 
-    /// A kit icon (Phosphor regular, fill when selected).
-    public init(_ id: ID, title: String, icon: LAAIcon, badge: Int = 0) {
+    /// A kit icon: its Floralia glyph, which moves once when the lens lands on it.
+    public init(_ id: ID, title: String, icon: LAAIcon, flora: String? = nil, badge: Int = 0) {
         self.id = id; self.title = title; self.icon = icon; self.image = nil; self.selectedImage = nil
+        self.flora = flora
         self.selectedAccent = nil; self.badge = badge
     }
 
@@ -33,6 +36,7 @@ public struct LAAGlassTab<ID: Hashable>: Identifiable {
     public init(_ id: ID, title: String, image: Image, selectedImage: Image, selectedAccent: Image? = nil,
                 badge: Int = 0) {
         self.id = id; self.title = title; self.icon = nil; self.image = image; self.selectedImage = selectedImage
+        self.flora = nil
         self.selectedAccent = selectedAccent; self.badge = badge
     }
 
@@ -292,12 +296,14 @@ public extension View {
     /// `laaTabBarClearance(_:)` to each tab's root.
     func laaGlassTabBar<ID: Hashable, Card: View>(
         _ tabs: [LAAGlassTab<ID>], selection: Binding<ID>, isExpanded: Binding<Bool>, isHidden: Bool = false,
-        app: LAAAppIdentity, onReselect: ((ID) -> Void)? = nil, onLensArrival: ((ID) -> Void)? = nil,
+        app: LAAAppIdentity, cardMaxHeight: Double = LAATabBarToken.Card.maxHeight,
+        onReselect: ((ID) -> Void)? = nil, onLensArrival: ((ID) -> Void)? = nil,
         @ViewBuilder card: @escaping () -> Card
     ) -> some View {
         overlay {
             LAAGlassTabBarOverlay(tabs: tabs, selection: selection, isExpanded: isExpanded, isHidden: isHidden,
-                                  app: app, onReselect: onReselect, onLensArrival: onLensArrival, card: card)
+                                  app: app, cardMaxHeight: cardMaxHeight, onReselect: onReselect, onLensArrival: onLensArrival, card: card)
+                .laaPaletteMatchesAppearance()
         }
     }
 
@@ -360,6 +366,8 @@ struct LAAGlassTabBarOverlay<ID: Hashable, Card: View>: View {
     @Binding var isExpanded: Bool
     let isHidden: Bool
     let app: LAAAppIdentity
+    /// The card's height limit as a share of the screen; a host whose card can hold something tall raises it.
+    var cardMaxHeight: Double = LAATabBarToken.Card.maxHeight
     let onReselect: ((ID) -> Void)?
     var onLensArrival: ((ID) -> Void)? = nil
     let card: () -> Card
@@ -394,7 +402,7 @@ struct LAAGlassTabBarOverlay<ID: Hashable, Card: View>: View {
                 }
                 if !hidden {
                     LAAGlassTabBar(tabs: tabs, selection: $selection, isExpanded: $isExpanded, app: app,
-                                   available: available, maxCardHeight: proxy.size.height * LAATabBarToken.Card.maxHeight,
+                                   available: available, maxCardHeight: proxy.size.height * cardMaxHeight,
                                    onReselect: onReselect, onLensArrival: onLensArrival, card: card)
                         .scaleEffect(x: arrived || reduceMotion ? 1 : 0.94,
                                      y: arrived || reduceMotion ? 1 : 0.82, anchor: .bottom)
@@ -755,7 +763,7 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
             .animation(reduceMotion ? nil : .easeOut(duration: LAAMotionToken.quick), value: lit)
             .modifier(Matched(id: LAAGlassTabBarLayout.iconMorphID(tab: tab.id, selection: selection), space: space,
                                enabled: !reduceMotion))
-            .overlay(alignment: .topTrailing) { badge(tab.badge) }
+            .overlay(alignment: .topTrailing) { LAATabCount(count: tab.badge) }
             .frame(width: widths.item, height: LAATabBarToken.height - 2 * LAATabBarToken.inset)
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
@@ -772,7 +780,9 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
     @ViewBuilder
     private func tabIcon(_ tab: LAAGlassTab<ID>, selected: Bool, size: Double = LAATabBarToken.icon) -> some View {
         Group {
-            if let icon = tab.icon {
+            if let flora = tab.flora, LAAFloraIcon.has(flora) {
+                LAAFloraIcon(flora, size: size, selected: selected)
+            } else if let icon = tab.icon {
                 LAAIconImage(icon, size: size, selected: selected)
             } else if let image = tab.artwork(selected: selected) {
                 // Drawn as a mask: an Image here (SF Symbol or UIImage) keeps its own spoken
@@ -797,17 +807,6 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         Rectangle().fill(.foreground)
             .frame(width: size, height: size)
             .mask { image.renderingMode(.template).resizable().scaledToFit() }
-    }
-
-    private func badge(_ count: Int) -> some View {
-        // Keep the badge directly returned (no `if count > 0` Optional wrapper) with both alignment
-        // guides outermost: SwiftUI's `.overlay(alignment:)` drops alignment guides nested inside an
-        // Optional/@ViewBuilder branch, falling back to default `.topTrailing` over the 24 pt icon.
-        // `LAANotificationBadge` renders empty when `count <= 0`.
-        LAANotificationBadge(count: count, style: .prominent, size: .compact)
-            .accessibilityHidden(true)
-            .alignmentGuide(.trailing) { $0[.leading] + LAAGlassTabBarLayout.badgeLeadingInset }
-            .alignmentGuide(.top) { $0[.bottom] - LAAGlassTabBarLayout.badgeTopOverlap }
     }
 
     /// Only the profile and the non-scrolling card header participate. Leave the rows, system home
@@ -1006,6 +1005,20 @@ struct Matched<ID: Hashable>: ViewModifier {
 
     func body(content: Content) -> some View {
         if enabled { content.matchedGeometryEffect(id: id, in: space) } else { content }
+    }
+}
+
+/// A tab's count, for a `.topTrailing` overlay of its icon: it starts at the icon's top-right corner and grows
+/// away from it. The guides stay outside any `if`: an overlay ignores them on a conditional view and drops the
+/// badge onto the icon. The badge itself draws nothing for a count of 0.
+struct LAATabCount: View {
+    let count: Int
+
+    var body: some View {
+        LAANotificationBadge(count: count, style: .prominent, size: .compact)
+            .alignmentGuide(.trailing) { $0[.leading] + LAAGlassTabBarLayout.badgeLeadingInset }
+            .alignmentGuide(.top) { $0[.bottom] - LAAGlassTabBarLayout.badgeTopOverlap }
+            .accessibilityHidden(true)
     }
 }
 

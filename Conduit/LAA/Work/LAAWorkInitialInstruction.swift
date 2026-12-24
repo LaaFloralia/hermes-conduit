@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import UIKit
 
@@ -237,7 +238,7 @@ struct LAAWorkInitialInstruction: View {
             UIPasteboard.general.string = value
             copied = kind
         } label: {
-            Label(copied == kind ? String(localized: "Copied") : String(localized: "Copy"), systemImage: "doc.on.doc")
+            Label { Text(verbatim: copied == kind ? String(localized: "Copied") : String(localized: "Copy")) } icon: { LAASymbol("doc.on.doc") }
         }
         .frame(minHeight: LAASpacing.minimumTouchTarget)
         .accessibilityLabel(Text(verbatim: copied == kind ? "Copied" : label))

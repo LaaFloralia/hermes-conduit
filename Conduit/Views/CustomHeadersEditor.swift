@@ -1,4 +1,5 @@
 import SwiftUI
+import LAAKit
 
 /// Editor for the extra proxy headers saved for one server (issue #305).
 /// Shared by the login card and Gateway settings; the caller persists.
@@ -99,7 +100,7 @@ struct CustomHeadersEditorSheet: View {
                                     revealedValues.insert(row.id)
                                 }
                             } label: {
-                                Image(systemName: revealedValues.contains(row.id) ? "eye.slash" : "eye")
+                                LAASymbol(revealedValues.contains(row.id) ? "eye.slash" : "eye")
                             }
                             .buttonStyle(.borderless)
                             .accessibilityLabel(revealedValues.contains(row.id)

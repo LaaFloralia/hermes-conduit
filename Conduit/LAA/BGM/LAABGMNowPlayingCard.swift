@@ -83,8 +83,9 @@ struct LAABGMNowPlayingCard: View {
     @State private var position: CGFloat?
     @State private var drag: CGFloat = 0
     @GestureState private var swipeDragging = false
+    @State private var direction = 1
 
-    private static let deviceWidth: CGFloat = 196
+    private static let deviceWidth: CGFloat = 252
     private static let coverInset: CGFloat = 10
     private static let ticks = 32
     /// The line's step: the spring settles in the half second it takes in the reference.
@@ -158,7 +159,7 @@ struct LAABGMNowPlayingCard: View {
     var body: some View {
         ZStack {
             LAABGMSleeveRibbon(items: items, position: (position ?? CGFloat(activeIndex)) + drag, still: reduceMotion) { index in
-                triggerRigidHaptic()
+                LAABGMDeckKeys.thump()
                 select(index)
             }
             .offset(y: LAASpace.s8)
@@ -179,7 +180,7 @@ struct LAABGMNowPlayingCard: View {
                     let thrown = -value.predictedEndTranslation.width / LAABGMSleevePlace.pitch
                     let steps = drag == 0 ? 0 : Int(min(3, max(-3, thrown)).rounded())
                     if steps != 0, items.count > 1 {
-                        triggerRigidHaptic()
+                        LAABGMDeckKeys.thump()
                         select(LAABGMSleeveRibbon.index(slot: activeIndex + steps, count: items.count))
                     }
                     withAnimation(reduceMotion ? nil : Self.step) { drag = 0 }
@@ -187,6 +188,7 @@ struct LAABGMNowPlayingCard: View {
         )
         .onChange(of: activeIndex) { old, new in
             let steps = LAABGMSleeveRibbon.steps(from: old, to: new, count: items.count)
+            direction = steps < 0 ? -1 : 1
             let from = position ?? CGFloat(old)
             if position == nil { position = from }
             withAnimation(reduceMotion ? nil : Self.step) { position = from + CGFloat(steps) }
@@ -285,68 +287,38 @@ struct LAABGMNowPlayingCard: View {
         return index >= tail && index < head ? chassisText.opacity(strength) : dim
     }
 
-    // MARK: - Cover
+    // MARK: - Tape
 
     private var cover: some View {
-        let side = Self.deviceWidth - 2 * Self.coverInset
-        let shape = RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
-        return ZStack {
-            if let item = currentItem {
-                LAABGMSleeveArtwork(seed: item.motifSeed)
-                    .equatable()
-                    .id(item.id)
-                    .transition(reduceMotion ? .opacity : AnyTransition(.blurReplace(.downUp)))
-            } else {
-                keyWellFill
-            }
-        }
-        // The title changes at once; the picture dissolves while its sleeve is behind the player.
-        .animation(.easeInOut(duration: 0.24).delay(reduceMotion ? 0 : 0.08), value: currentItem?.id)
-        .frame(width: side, height: side)
-        .clipShape(shape)
-        .overlay(alignment: .topTrailing) {
-            LAABGMDeckEQBadge(
-                state: player.state,
-                shouldAnimate: Self.shouldAnimateEQ(
-                    playerState: player.state,
-                    reduceMotion: reduceMotion,
-                    scenePhase: scenePhase,
-                    visibleActive: appActivity.isVisibleActive,
-                    windowOnScreen: windowOnScreen,
-                    tabActive: tabActive,
-                    behindSettingsCard: behindSettingsCard
-                ),
-                darkTokens: darkTokens
-            )
-            .padding(.leading, LAASpace.s8)
-            .padding(.trailing, LAASpace.s4)
-            .padding(.bottom, LAASpace.s8)
-            .padding(.top, 2)
-            // Cut out of the picture's corner by the device's own body.
-            .background(UnevenRoundedRectangle(bottomLeadingRadius: LAARadius.selection, style: .continuous).fill(chassisFill))
-        }
-        .overlay(alignment: .bottomLeading) {
-            HStack(spacing: LAASpace.s4) {
-                Text(verbatim: statusShape).accessibilityHidden(true)
-                Text(verbatim: statusLabel).lineLimit(1)
-            }
-            .font(.system(size: LAACanvas.iphone.label, weight: .medium))
-            .foregroundStyle(statusTint)
-            .contentTransition(.opacity)
-            .padding(.top, LAASpace.s8)
-            .padding(.trailing, LAASpace.s12)
-            .padding(.bottom, 2)
-            .background(UnevenRoundedRectangle(topTrailingRadius: LAARadius.selection, style: .continuous).fill(chassisFill))
-            .animation(LAAGlassMotion.crossFade(.tactilePress, reduceMotion: reduceMotion), value: player.state)
-        }
+        LAABGMCassetteBay(
+            item: currentItem, state: player.state, progress: determinateProgress, direction: direction,
+            animates: canMove, reduceMotion: reduceMotion, width: Self.deviceWidth - 2 * Self.coverInset
+        )
         .accessibilityIdentifier("laa.bgm.deck.carousel")
+    }
+
+    private var canMove: Bool {
+        !reduceMotion && scenePhase == .active && appActivity.isVisibleActive && windowOnScreen && tabActive
+            && !behindSettingsCard
     }
 
     private var metadata: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: currentItem?.title ?? player.source.displayName)
-                .font(.system(size: LAACanvas.iphone.body, weight: .semibold))
-                .foregroundStyle(chassisText)
+            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                Text(verbatim: currentItem?.title ?? player.source.displayName)
+                    .font(.system(size: LAACanvas.iphone.body, weight: .semibold))
+                    .foregroundStyle(chassisText)
+                Spacer(minLength: 0)
+                HStack(spacing: LAASpace.s4) {
+                    Text(verbatim: statusShape).accessibilityHidden(true)
+                    Text(verbatim: statusLabel).lineLimit(1)
+                }
+                .font(.system(size: LAACanvas.iphone.label, weight: .medium))
+                .foregroundStyle(statusTint)
+                .contentTransition(.opacity)
+                .animation(LAAGlassMotion.crossFade(.tactilePress, reduceMotion: reduceMotion), value: player.state)
+                .fixedSize()
+            }
             HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
                 Text(verbatim: currentItem?.subtitle ?? " ")
                 Spacer(minLength: 0)
@@ -365,33 +337,8 @@ struct LAABGMNowPlayingCard: View {
     // MARK: - Keys
 
     private var keys: some View {
-        HStack(alignment: .top, spacing: LAASpace.s8) {
-            key(label: AppLocalization.string("Previous track"), identifier: "laa.bgm.deck.prev", glyph: .previous, action: onPrevious)
-            key(label: {
-                switch Self.toggleAccessibilityKey(playerState: player.state, isActive: player.isActive) {
-                case "Pause": return AppLocalization.string("Pause")
-                case "Stop": return AppLocalization.string("Stop")
-                default: return AppLocalization.string("Play")
-                }
-            }(), identifier: "laa.bgm.deck.playPause", glyph: player.state == .playing ? .pause : .play, action: onTogglePlayPause)
-            key(label: AppLocalization.string("Next track"), identifier: "laa.bgm.deck.next", glyph: .next, action: onNext)
-        }
-    }
-
-    private func key(label: String, identifier: String, glyph: LAABGMTransportGlyph.Kind, action: @escaping () -> Void) -> some View {
-        Button {
-            triggerRigidHaptic()
-            action()
-        } label: {
-            LAABGMTransportGlyph(kind: glyph)
-                .fill(chassisText)
-                .frame(width: LAAIconSize.default, height: LAAIconSize.default)
-                .frame(width: 48, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(LAABGMTabKeyStyle(fill: chassisFill, border: hairlineStroke, reduceMotion: reduceMotion))
-        .accessibilityLabel(Text(verbatim: label))
-        .accessibilityIdentifier(identifier)
+        LAABGMDeckKeys(state: player.state, isActive: player.isActive, prefix: "laa.bgm.deck", toggleSuffix: "playPause",
+                       reduceMotion: reduceMotion, onPrevious: onPrevious, onTogglePlayPause: onTogglePlayPause, onNext: onNext)
     }
 
     // MARK: - Status & Haptics
@@ -431,14 +378,6 @@ struct LAABGMNowPlayingCard: View {
     private var progressAccessibilityValue: String {
         if currentItem?.isLiveStream == true { return statusLabel }
         return determinateProgress.formatted(.percent.precision(.fractionLength(0)).locale(AppLocalization.formattingLocale))
-    }
-
-    private func triggerRigidHaptic() {
-        #if canImport(UIKit) && !targetEnvironment(macCatalyst)
-        let generator = UIImpactFeedbackGenerator(style: .rigid)
-        generator.prepare()
-        generator.impactOccurred(intensity: 0.85)
-        #endif
     }
 }
 
@@ -485,10 +424,67 @@ struct LAABGMDeckHover: ViewModifier {
 
 // MARK: - Tab keys
 
+/// Previous, play and next as the keys of a tape deck. The full deck and the profile card hang the same three.
+struct LAABGMDeckKeys: View {
+    let state: LAABGMState
+    let isActive: Bool
+    /// Identifiers are `<prefix>.prev`, `<prefix>.<toggleSuffix>` and `<prefix>.next`.
+    let prefix: String
+    let toggleSuffix: String
+    let reduceMotion: Bool
+    let onPrevious: () -> Void
+    let onTogglePlayPause: () -> Void
+    let onNext: () -> Void
+
+    private var ink: LAAThemeColors { LAAThemeSets.laa.dark }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: LAASpace.s8) {
+            key(label: AppLocalization.string("Previous track"), suffix: "prev", glyph: .previous, action: onPrevious)
+            key(label: {
+                switch LAABGMNowPlayingCard.toggleAccessibilityKey(playerState: state, isActive: isActive) {
+                case "Pause": return AppLocalization.string("Pause")
+                case "Stop": return AppLocalization.string("Stop")
+                default: return AppLocalization.string("Play")
+                }
+            }(), suffix: toggleSuffix, glyph: state == .playing ? .pause : .play, latched: isActive, action: onTogglePlayPause)
+            key(label: AppLocalization.string("Next track"), suffix: "next", glyph: .next, action: onNext)
+        }
+    }
+
+    private func key(label: String, suffix: String, glyph: LAABGMTransportGlyph.Kind, latched: Bool = false,
+                     action: @escaping () -> Void) -> some View {
+        Button {
+            Self.thump()
+            action()
+        } label: {
+            LAABGMTransportGlyph(kind: glyph)
+                .fill(Color(laa: ink.text))
+                .frame(width: LAAIconSize.default, height: LAAIconSize.default)
+                .frame(width: 64, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(LAABGMTabKeyStyle(fill: Color(laa: latched ? ink.wash : ink.bg), border: Color(laa: ink.rule),
+                                       latched: latched, reduceMotion: reduceMotion))
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityIdentifier("\(prefix).\(suffix)")
+    }
+
+    static func thump() {
+        #if canImport(UIKit) && !targetEnvironment(macCatalyst)
+        let generator = UIImpactFeedbackGenerator(style: .rigid)
+        generator.prepare()
+        generator.impactOccurred(intensity: 0.85)
+        #endif
+    }
+}
+
 /// A key that hangs out of the device: pressing pushes it up into the body.
 private struct LAABGMTabKeyStyle: ButtonStyle {
     let fill: Color
     let border: Color
+    /// Stays in while the tape runs, like the key of a tape deck.
+    var latched = false
     let reduceMotion: Bool
 
     func makeBody(configuration: Configuration) -> some View {
@@ -498,60 +494,9 @@ private struct LAABGMTabKeyStyle: ButtonStyle {
             .overlay { shape.strokeBorder(border, lineWidth: LAAStroke.rule).allowsHitTesting(false) }
             .modifier(LAABGMDeckHover(cornerRadius: LAARadius.selection, reduceMotion: reduceMotion))
             .opacity(reduceMotion && configuration.isPressed ? 0.7 : 1)
-            .offset(y: configuration.isPressed && !reduceMotion ? -5 : 0)
+            .offset(y: configuration.isPressed && !reduceMotion ? -7 : (latched ? -4 : 0))
+            .animation(LAAGlassMotion.spring(.tactilePress, reduceMotion: reduceMotion), value: latched)
             .animation(LAAGlassMotion.spring(.tactilePress, reduceMotion: reduceMotion), value: configuration.isPressed)
-    }
-}
-
-// MARK: - 4-Bar Live EQ Indicator
-
-private struct LAABGMDeckEQBadge: View {
-    let state: LAABGMState
-    let shouldAnimate: Bool
-    let darkTokens: LAAThemeColors
-
-    @State private var anchor = Date()
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !shouldAnimate)) { context in
-            let elapsed = shouldAnimate ? max(0, context.date.timeIntervalSince(anchor)) : 0
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(0..<4, id: \.self) { index in
-                    Rectangle()
-                        .fill(barColor)
-                        .frame(width: 2.5, height: barHeight(index: index, time: elapsed))
-                }
-            }
-            .frame(height: LAASpace.s12, alignment: .bottom)
-        }
-        .accessibilityHidden(true)
-    }
-
-    private var barColor: Color {
-        switch state {
-        case .playing: Color(laa: darkTokens.accent)
-        case .pausedForVoice: Color(laa: darkTokens.textMuted).opacity(0.55)
-        case .loading, .idle, .failed: Color(laa: darkTokens.textMuted).opacity(0.4)
-        }
-    }
-
-    private func barHeight(index: Int, time: Double) -> CGFloat {
-        switch state {
-        case .idle, .failed:
-            return 3
-        case .pausedForVoice, .loading:
-            let frozen: [CGFloat] = [4, 7, 5, 3]
-            return frozen[index]
-        case .playing:
-            if !shouldAnimate {
-                let calm: [CGFloat] = [5, 10, 7, 9]
-                return calm[index]
-            }
-            let freq = 4.2 + Double(index) * 1.15
-            let phase = Double(index) * 1.1
-            let wave = 0.5 + 0.5 * sin(time * freq + phase)
-            return 3 + CGFloat(wave) * 9
-        }
     }
 }
 

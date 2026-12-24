@@ -15,6 +15,7 @@
 import ImageIO
 import SwiftUI
 import UIKit
+import LAAKit
 
 /// Which artifacts a list shows.
 enum ArtifactScope: Equatable {
@@ -500,22 +501,22 @@ private struct ArtifactsList: View {
         Button {
             showInChat(item)
         } label: {
-            Label("Show in Chat", systemImage: "text.bubble")
+            Label { Text("Show in Chat") } icon: { LAASymbol("text.bubble") }
         }
         if let url = item.url {
             ShareLink(item: url) {
-                Label("Share", systemImage: "square.and.arrow.up")
+                Label { Text("Share") } icon: { LAASymbol("square.and.arrow.up") }
             }
             Button {
                 UIPasteboard.general.url = url
             } label: {
-                Label("Copy Link", systemImage: "link")
+                Label { Text("Copy Link") } icon: { LAASymbol("link") }
             }
         } else if let path = item.path {
             Button {
                 UIPasteboard.general.string = path
             } label: {
-                Label("Copy Path", systemImage: "doc.on.doc")
+                Label { Text("Copy Path") } icon: { LAASymbol("doc.on.doc") }
             }
         }
     }
@@ -761,7 +762,7 @@ private struct ArtifactIcon: View {
     let kind: ArtifactItem.Kind
 
     var body: some View {
-        Image(systemName: symbol)
+        LAASymbol(symbol)
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(tint)
             .frame(width: 40, height: 40)
@@ -830,7 +831,7 @@ private struct ArtifactThumbnail: View {
     }
 
     private var placeholderGlyph: some View {
-        Image(systemName: item.kind == .video ? "play.fill" : "photo")
+        LAASymbol(item.kind == .video ? "play.fill" : "photo")
             .font(.system(size: 26, weight: .semibold))
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -920,7 +921,7 @@ private struct ArtifactsInlineSearch: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
+            LAASymbol("magnifyingglass")
                 .foregroundStyle(.secondary)
             TextField(AppLocalization.string("Search names and chats"), text: $query)
                 .textInputAutocapitalization(.never)

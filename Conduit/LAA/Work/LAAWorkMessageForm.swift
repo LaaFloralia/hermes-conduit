@@ -562,7 +562,7 @@ private struct LAAWorkAttachmentThumb: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
-                Image(systemName: "photo").foregroundStyle(LAAColor.secondaryText)
+                LAASymbol("photo").foregroundStyle(LAAColor.secondaryText)
             }
         }
         .frame(width: 56, height: 56)

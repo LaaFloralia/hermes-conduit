@@ -164,7 +164,7 @@ struct LAAAtelierDetail: View {
         HStack(spacing: LAASpacing.x2) {
             Button { start(desktop || item.asset.kind == "audio" ? .file : .photos) } label: {
                 Label { Text(verbatim: item.asset.exportsPreview ? "Save Preview" : "Save") }
-                    icon: { Image(systemName: "square.and.arrow.down") }
+                    icon: { LAASymbol("square.and.arrow.down") }
             }
                 .laaButton(.secondary)
                 .keyboardShortcut("s", modifiers: .command)
@@ -172,7 +172,7 @@ struct LAAAtelierDetail: View {
                 .accessibilityIdentifier("laa.atelier.save")
             Button { start(.share) } label: {
                 Label { Text(verbatim: item.asset.exportsPreview ? "Share Preview" : "Share") }
-                    icon: { Image(systemName: "square.and.arrow.up") }
+                    icon: { LAASymbol("square.and.arrow.up") }
             }
                 .laaButton(.text)
                 .disabled(!canExport || transferTask != nil)
