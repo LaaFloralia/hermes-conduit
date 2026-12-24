@@ -1,5 +1,5 @@
 {
-  "commit": "422465b62c25fc159840f89b6743ba658ec3be34",
+  "commit": "165280b225932c5772ed07648ca0222a8efd895f",
   "files": {
     "LICENSES.md": "41d821817bce8a51a37a8a9c01791092d79bb4c79865e7c94e7baf94b9e82365",
     "Package.swift": "bd5633c7965dee359a5e114965572580a5b25a3d267f55ab7fa601281eedef4f",
@@ -25,6 +25,7 @@
     "Sources/LAAKit/Profile/LAAOwnerHeader.swift": "0ebafa042a97de5318f29139f4ab4065018a0668208635e66faa1764ccfdf2d9",
     "Sources/LAAKit/Profile/LAAOwnerProfileSettingsCard.swift": "5241f1e3b9034158f1ed7db934408c79859913ca442813aa6571c1c1746880c8",
     "Sources/LAAKit/Profile/LAAOwnerProfileStore.swift": "0b56d3b9a4949d3d3e1217d7fa40906e3d9647c17bd54643c115db8850aaf96f",
+    "Sources/LAAKit/Refresh/LAAStaffRefresh.swift": "220ea4896d76d065da0dac80c9d3785414b873ef73e9ee0f6f87d7c08afed256",
     "Sources/LAAKit/Resources/LAATabLens.metal": "7298fb0b9b942c8b2fd504ce9476e62a2706e033405a2001547bf7c36ca44247",
     "Sources/LAAKit/Resources/Marble/LAAMarble-cloud@1x.png": "5b149a1a5928fbb7a9224bcff9e4a1c7d9da0f8f19170ea9c0dd71cadffdf149",
     "Sources/LAAKit/Resources/Marble/LAAMarble-cloud@2x.png": "0ea6163946d0464a8808c22b1672ada85bab7263cdec9160ac72ee421a0c97d6",
@@ -60,7 +61,7 @@
     "Sources/LAATokens/LAAPalette.swift": "91ba8fd254c39178276ff5a549a06eb6ec483446c9f200f3a8a3698e274dcd14",
     "Sources/LAATokens/LAAThemeStore.swift": "3a2e88181265426b6bc3a0ebf7cd7dec2e7433ca4b83d15e9558f1c9cf16f58d",
     "Sources/LAATokens/LAATokenTypes.swift": "187830c67b7f36409f5bd008d96c826ce2845414ed97cf40a5dcb7deef3c87d0",
-    "Sources/LAATokens/LAATokens.generated.swift": "b79bb4d4d910fc98af18d848841891c5d03c4d11bfd2997e8e304a219d1cc515",
+    "Sources/LAATokens/LAATokens.generated.swift": "91aced34e75a0ded7f8ffe59b4a8072ac57443e9b3445c3d9909015d277226ae",
     "Tests/LAAFontsTests/FontRegistrationTests.swift": "afd21b55d50a9cffb2d4c68d0375aed524b6ab079f91a4024a9d0094c3713691",
     "Tests/LAAKitTests/GlassTabBarTests.swift": "cef4714b1ff6d84699548e6787db49e45467109bddbe3019bd33444a37a19ce3",
     "Tests/LAAKitTests/InteractionMotionTests.swift": "4b1e933789e4c9cab247d663370ee75c31e1c467fe9d780a668ebab53929611a",
@@ -70,13 +71,14 @@
     "Tests/LAAKitTests/OrbTests.swift": "b1eacce8601b18126fd93a6f88c3beaa886a947414043ea4c1a2feb412bd7c04",
     "Tests/LAAKitTests/OwnerProfileStoreTests.swift": "670b45b256929bf8d7e64ad1a81c7c86031b48011d3d5cb90992fbc8f227a838",
     "Tests/LAAKitTests/PickerTests.swift": "b998575793f7b7a5baf8dc936dc5597b7abfefb7618b183c1dbc51c1fd418cd7",
+    "Tests/LAAKitTests/StaffRefreshTests.swift": "aa7ed1d9b5c0d588ca86cde0ccb8e2cc193a2fd954a1e7f383aa9eaef859cde5",
     "Tests/LAATokensTests/FloraTests.swift": "865641e2458cb795933520a4e6ff37cf4f8f43e4c5703f0dbbe98fd437893f8b",
     "Tests/LAATokensTests/TokenTests.swift": "585e0deed64e30ee12a0a46f5412c1d491234cc9124ffe7e5f7103d81ec16334",
-    "VERSION": "795d6bc79574d2aec03ad9cfec404bb95083c9dd210e6521e0d4199772d28d44",
-    "kit.lock.json": "218f44fcec9e00474d96cf22cf82f17097bf421f7ee465f52154366a36f19f5e",
+    "VERSION": "8a932413d42f95082f8323447652379a4885e328329efca3a67ec9c793c09940",
+    "kit.lock.json": "3b364eb3ecd75903fb53d4ff8d90ed38d1e4c29eb04469343f9ea75996289078",
     "web/components/motion-icons.js": "40b22de5fdc2b5aa8207fea5d3f4b9fb3dbbf207395ac7bc267cd0b5047077a8"
   },
-  "kitVersion": "0.11.0",
+  "kitVersion": "0.12.0",
   "products": [
     "LAATokens",
     "LAAFonts",

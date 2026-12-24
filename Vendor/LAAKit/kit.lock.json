@@ -1,5 +1,5 @@
 {
-  "kitVersion": "0.11.0",
+  "kitVersion": "0.12.0",
   "tokensVersion": "2026.11.5",
   "tokensStatus": "final",
   "tokenHash": "4407a31dc13c2cce33147687bbfd73631d1bfbb2ba7087f96844b95347492902",
@@ -16,9 +16,9 @@
     "Sources/LAAFonts/Resources/Fonts/ShipporiMincho-SemiBold.ttf": "bc7925544894a91466449adb73c6d943f50c3e53eb1c74d0673fe2dbafcd4d2d",
     "Sources/LAATokens/LAAFlora.generated.swift": "d8c949f3c882a1aa516d0c93fa2772e773e34ef9f91285ef61b6793d63743782",
     "Sources/LAATokens/LAAIcon.generated.swift": "da6b0bac8c75e5613749cd6fb437f50ff29a4698cc0856179da6b70c0a645e5d",
-    "Sources/LAATokens/LAATokens.generated.swift": "b79bb4d4d910fc98af18d848841891c5d03c4d11bfd2997e8e304a219d1cc515",
-    "web/tokens.css": "f054df7c7fd1719134a3448d2e7266e53733eb974a9c60e64b8c9d140cc49bbf",
-    "web/tokens.json": "a04424daa2fb629613222c16984db5c29d8b901ba8e2851505c3f44ebd89b88e",
-    "web/tokens.ts": "b41ed6f76216c301d2a3fe1c158da76daa4d06f46594652caafc57356d04050f"
+    "Sources/LAATokens/LAATokens.generated.swift": "91aced34e75a0ded7f8ffe59b4a8072ac57443e9b3445c3d9909015d277226ae",
+    "web/tokens.css": "561be61b7139f0780b83fef34b0e1927345cc61c81b7c418939169acc5c01c27",
+    "web/tokens.json": "93bc9d6c88a9ba2d9e7b51c6f746dd1d7571e49b658db0022c91c8abb4fb57b6",
+    "web/tokens.ts": "5679af406b3480186fb3a1dd8d2edf5fb18862070c7ffc0848f162eb02cea717"
   }
 }

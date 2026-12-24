@@ -1,6 +1,6 @@
-# Public SHA-256 digests of design-token files in vendored LAAKit (0.11.0), each recomputed from the file; not credentials.
+# Public SHA-256 digests of design-token files in vendored LAAKit (0.12.0), each recomputed from the file; not credentials.
 Vendor/LAAKit/kit.lock.json:generic-api-key:19
 Vendor/LAAKit/kit.lock.json:generic-api-key:20
 Vendor/LAAKit/kit.lock.json:generic-api-key:21
 Vendor/LAAKit/kit.lock.json:generic-api-key:22
-Vendor/LAAKit/SNAPSHOT.json:generic-api-key:63
+Vendor/LAAKit/SNAPSHOT.json:generic-api-key:64
