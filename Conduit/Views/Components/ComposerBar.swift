@@ -59,6 +59,44 @@ extension Image {
     }
 }
 
+#if LAA_BUILD
+extension LAASymbol {
+    /// The same control glyph as its Floralia drawing; the plain symbol where there is none.
+    @ViewBuilder func composerControlGlyph() -> some View {
+        if let name = LAAFloraData.symbols[systemName] {
+            LAAFloraIcon(name, size: Double(LAAButtonMetrics.chromeIcon.glyph), selected: selected)
+        } else {
+            Image(systemName: systemName).composerControlGlyph()
+        }
+    }
+}
+
+/// The dictation microphone. At rest it is drawn like every other icon; from the tap until it stops it is
+/// the plain symbol, pulsing, and red while it listens: there the colour is the state.
+struct LAAComposerMicGlyph: View {
+    let isCapturing: Bool
+    let isActive: Bool
+    let canDictate: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        if isCapturing || isActive {
+            Image(systemName: isCapturing ? "mic.fill" : "mic")
+                .composerControlGlyph()
+                .foregroundStyle(isCapturing ? Color.red : (canDictate ? Color.primary : Color.secondary))
+                // Pulses from the tap, so a start still waiting on
+                // permission or the microphone shows it's in flight.
+                .symbolEffect(.pulse, isActive: isActive && !reduceMotion)
+                .contentTransition(.symbolEffect(.replace))
+        } else {
+            LAASymbol("mic")
+                .composerControlGlyph()
+                .foregroundStyle(canDictate ? Color.primary : Color.secondary)
+        }
+    }
+}
+#endif
+
 /// Equatable by AppState identity, and mounted with `.equatable()`: its
 /// StateObject would otherwise make every ChatView redraw rebuild it.
 /// It redraws on its own for what it shows (ComposerUpdates), its state
@@ -2556,13 +2594,7 @@ struct ComposerBar: View, Equatable {
             case .nothing: break
             }
         } label: {
-            Image(systemName: isCapturing ? "mic.fill" : "mic")
-                .composerControlGlyph()
-                .foregroundStyle(isCapturing ? Color.red : (canDictate ? Color.primary : Color.secondary))
-                // Pulses from the tap, so a start still waiting on
-                // permission or the microphone shows it's in flight.
-                .symbolEffect(.pulse, isActive: isActive && !reduceMotion)
-                .contentTransition(.symbolEffect(.replace))
+            LAAComposerMicGlyph(isCapturing: isCapturing, isActive: isActive, canDictate: canDictate, reduceMotion: reduceMotion)
                 .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
                 .contentShape(ComposerShared.controlHitShape)
         }

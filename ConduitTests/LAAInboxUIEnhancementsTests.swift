@@ -391,8 +391,8 @@ final class LAAInboxUIEnhancementsTests: XCTestCase {
                 HStack(spacing: LAASpace.s16) {
                     LAAFloraliaOrbView(state: .idle, level: 0.4, diameter: 48, isOnScreen: false)
                     LAAFloraliaOrbView(state: .thinking, level: 0.4, diameter: 48, isOnScreen: false)
-                    ForEach(LAAMotionTabKind.allCases) { kind in
-                        LAAMotionTabIcon(kind: kind, isSelected: kind == .work, size: 20)
+                    ForEach(LAATab.destinations) { tab in
+                        LAAFloraIcon(tab.flora, size: 20, selected: tab == .work)
                     }
                 }
                 .padding(.vertical, LAASpace.s8)

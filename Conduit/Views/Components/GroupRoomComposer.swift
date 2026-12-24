@@ -621,11 +621,7 @@ struct GroupRoomComposer: View {
             case .nothing: break
             }
         } label: {
-            Image(systemName: isCapturing ? "mic.fill" : "mic")
-                .composerControlGlyph()
-                .foregroundStyle(isCapturing ? Color.red : (canDictate ? Color.primary : Color.secondary))
-                .symbolEffect(.pulse, isActive: isDictationActive && !reduceMotion)
-                .contentTransition(.symbolEffect(.replace))
+            LAAComposerMicGlyph(isCapturing: isCapturing, isActive: isDictationActive, canDictate: canDictate, reduceMotion: reduceMotion)
                 .frame(width: ComposerShared.controlVisual, height: ComposerShared.controlVisual)
                 .contentShape(ComposerShared.controlHitShape)
         }
