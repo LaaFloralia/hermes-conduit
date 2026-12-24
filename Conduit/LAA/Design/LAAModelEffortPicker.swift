@@ -814,7 +814,9 @@ struct LAAWrapRow: Layout {
 /// Defense-in-depth policy filter hiding retired Devin, Mac mini Local LLM,
 /// regular Kimi, legacy DSH Refuseless, and retired Colab models across all
 /// LAA model pickers. DS1214 Abliterated is restored on `pi-refuseless`
-/// (2026-12-15, owner policy).
+/// (2026-12-15, owner policy). Devin Cloud (`devin-cloud`, "GPT-6.3 Astra
+/// (Devin)") stays visible as the active manual non-confidential parent route
+/// (2026-12-24).
 enum LAAModelFilter {
     static func isHiddenByPolicy(_ modelID: String) -> Bool {
         isHiddenByPolicy(model: modelID, provider: nil, harness: nil)
@@ -829,9 +831,15 @@ enum LAAModelFilter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .replacingOccurrences(of: "custom:", with: "")
+        let lower = modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let key = normalizeKey(modelID)
+        // 2026-12-24: Devin Cloud (`devin-cloud`, "GPT-6.3 Astra (Devin)") is the active
+        // manual non-confidential parent route (prepaid ZDR budget). Only the legacy
+        // retired Devin (`devin`, `laa-devin`, `swe-*`) stays hidden.
+        let isDevinCloud = cleanProvider == "devin-cloud" || key == "devin-cloud"
         // 2026-12-14: Devin and Mac mini Local LLM retired from Hortensia UI pickers
         // (Colab Open-LLM models on `pi-colab-llm` remain active).
-        if harness?.kind == .devin
+        if (harness?.kind == .devin && !isDevinCloud)
             || cleanProvider == "devin"
             || cleanProvider == "laa-devin"
             || cleanProvider == "pi-local"
@@ -842,9 +850,7 @@ enum LAAModelFilter {
             || cleanProvider == "pi-opencode-free" {
             return true
         }
-        let lower = modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let key = normalizeKey(modelID)
-        if key.hasPrefix("devin-")
+        if (key.hasPrefix("devin-") && key != "devin-cloud")
             || key == "swe-2"
             || key.hasPrefix("swe-")
             || key.hasPrefix("local-")

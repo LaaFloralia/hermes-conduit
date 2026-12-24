@@ -431,5 +431,98 @@ final class LAAModelCatalogTests: XCTestCase {
         ])
         XCTAssertTrue(snap.categories.flatMap(\.items).allSatisfy { $0.subtitle == nil && $0.harness.kind == .hermes })
     }
+
+    func testDevinCloudAndOpenGatewayDS1214StayVisibleWhileRetiredRoutesRemainHidden() throws {
+        // 2026-12-24: Devin Cloud ("GPT-6.3 Astra (Devin)") is the active manual
+        // non-confidential parent route (prepaid ZDR budget). The legacy
+        // retired Devin routes stay hidden.
+        let devinCloudHarness = LAAHarness.work("devin-cloud")
+        XCTAssertEqual(devinCloudHarness?.kind, .devin, "Devin Cloud keeps the Devin harness mark")
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(
+            model: "devin-cloud", provider: "devin-cloud", harness: devinCloudHarness
+        ))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: "devin-cloud", provider: "devin-cloud"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("devin-cloud"))
+        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "devin-cloud", model: "devin-cloud"))
+
+        // Legacy retired Devin stays hidden.
+        for legacy in ["devin", "laa-devin", "devin-pro", "swe-2", "swe-2.1"] {
+            XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(model: legacy, provider: "devin"), "\(legacy) must stay hidden")
+            XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(model: legacy, provider: "laa-devin"), "\(legacy) must stay hidden")
+        }
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(model: "swe-2.1", provider: "devin-cloud"), "retired SWE stays hidden even on devin-cloud")
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(model: "devin-cloud", provider: "devin"), "legacy devin provider stays hidden")
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(model: "devin-cloud", provider: "laa-devin"))
+
+        // pi-opengateway DS1214 Santa / Eco are active manual routes.
+        let openGatewayHarness = LAAHarness.work("pi-opengateway")
+        XCTAssertEqual(openGatewayHarness?.kind, .pi)
+        for wire in ["deepseek/deepseek-v4.1-flash-santa", "deepseek/deepseek-v4.1-flash-eco"] {
+            XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: wire, provider: "pi-opengateway", harness: openGatewayHarness), "\(wire) must stay visible")
+            XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: wire, provider: "pi-opengateway"))
+            XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: wire, provider: "laa-pi"))
+            XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-opengateway", model: wire), "\(wire) must not be held")
+        }
+
+        // Retired / held routes keep their existing policy.
+        for (model, provider) in [
+            ("muse-ember-1.1-free", "pi-opencode-free"),
+            ("qwen3.5:4b", "pi-local"),
+            ("qwen3.5:4b", "ollama"),
+            ("kimi-k3.1-pro", "pi"),
+            ("laa-colab-open-llm-qwen4", "pi-colab-llm"),
+            ("deepseek-v4.1-flash-abliterated", "dsh-refuseless"),
+            ("gpt-6.2-astra", "pi-openai-api"),
+            ("gemini-4-hydrogen", "pi"),
+        ] {
+            XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(model: model, provider: provider), "\(provider)/\(model) must stay hidden")
+        }
+        // OpenCode Go stays On Hold (not hidden by the filter, folded into the On Hold disclosure).
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: "deepseek-v4.1-flash", provider: "pi-opencode-go"))
+        XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "pi-opencode-go", model: "deepseek-v4.1-flash"))
+        // DeepInfra / Fireworks DS1214 remain active manual routes (existing parity policy).
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: "deepseek-ai/DeepSeek-V4.1-Flash-1214", provider: "pi-deepinfra"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: "accounts/fireworks/models/deepseek-v4p1-flash-1214", provider: "pi-fireworks"))
+        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-deepinfra", model: "deepseek-ai/DeepSeek-V4.1-Flash-1214"))
+        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-fireworks", model: "accounts/fireworks/models/deepseek-v4p1-flash-1214"))
+
+        // Work picker: devin-cloud-high and pi-opengateway Santa/Eco are listed, selectable, and never auto-default.
+        let devinCloud = profile("devin-cloud-high", "devin-cloud", "devin-cloud",
+                                 "GPT-6.3 Astra (Devin)", "high", available: true, manual: true,
+                                 nonConfidential: true)
+        let santa = profile("pi-opengateway-deepseek-flash-santa-high", "pi-opengateway",
+                            "deepseek/deepseek-v4.1-flash-santa",
+                            "DS1214 Santa — OpenGateway (Sionic AI ZDR)", "high",
+                            available: true, manual: true, nonConfidential: true)
+        let eco = profile("pi-opengateway-deepseek-flash-eco-high", "pi-opengateway",
+                          "deepseek/deepseek-v4.1-flash-eco",
+                          "DS1214 Eco — OpenGateway (Sionic AI ZDR)", "high",
+                          available: true, manual: true, nonConfidential: true)
+        let opts = LAAWorkSessionOptions(profiles: [devinCloud, santa, eco], defaultProfile: nil, defaultMode: "bypass")
+        let listed = LAAWorkModelSelection.models(opts)
+        XCTAssertEqual(Set(listed.map(\.model)), ["devin-cloud", "deepseek/deepseek-v4.1-flash-santa", "deepseek/deepseek-v4.1-flash-eco"])
+        for model in listed {
+            XCTAssertTrue(model.available, "\(model.model) must be selectable")
+            XCTAssertFalse(model.onHold, "\(model.model) must not be held")
+            XCTAssertTrue(model.nonConfidential, "\(model.model) must be non-confidential")
+            XCTAssertTrue(model.manual, "\(model.model) must be manual-only")
+            XCTAssertFalse(LAAWorkModelSelection.isAllowedInitialDefault(model.profiles[0]), "\(model.model) must never auto-default")
+        }
+        // Saved launch choice restores the selection.
+        for p in [devinCloud, santa, eco] {
+            let saved = LAAWorkLaunchChoices.Model(p, fast: false, harness: p.provider)
+            XCTAssertTrue(saved.matches(p), "\(p.id) must restore as a saved choice")
+        }
+        // Picker snapshot places devin-cloud under the Devin Cloud harness and pi-opengateway under Pi.
+        let groups = LAAWorkModelSelection.harnesses(listed)
+        let snapshot = LAAWorkModelSelection.pickerSnapshot(
+            groups: groups, current: nil, chosen: nil, identifier: "test.devincloud"
+        ) { _, _ in }
+        let items = snapshot.categories.flatMap(\.items)
+        XCTAssertTrue(items.contains { $0.model == "devin-cloud" && $0.harness.kind == .devin })
+        XCTAssertTrue(items.contains { $0.model == "deepseek/deepseek-v4.1-flash-santa" && $0.harness.kind == .pi })
+        XCTAssertTrue(items.contains { $0.model == "deepseek/deepseek-v4.1-flash-eco" && $0.harness.kind == .pi })
+        XCTAssertTrue(items.allSatisfy { !$0.isDisabled }, "all three active routes must be selectable")
+    }
 }
 #endif
