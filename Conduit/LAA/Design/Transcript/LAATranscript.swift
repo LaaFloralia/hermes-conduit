@@ -156,25 +156,43 @@ struct LAATranscriptSpeakerLine<Avatar: View>: View {
     var nameIdentifier = "chat.sender.agent"
     @ViewBuilder let avatar: Avatar
 
+    @Environment(\.laaBackgroundKind) private var background
+    @Environment(\.laaBubble) private var bubble
+
     var body: some View {
         HStack(spacing: LAATranscriptMetrics.speakerSpacing) {
-            if trailing {
-                LAATranscriptTime(timestamp: timestamp)
-                if let role { LAATranscriptRoleLabel(role: role) }
-                nameText
-                avatarView
-            } else {
-                avatarView
-                nameText
-                if let role { LAATranscriptRoleLabel(role: role) }
-                if let sourceKind, !sourceKind.usesSourceTile {
-                    LAATranscriptRoleLabel(role: sourceKind.label)
-                        .accessibilityIdentifier("chat.sender.source")
+            if !trailing { avatarView }
+            HStack(spacing: LAATranscriptMetrics.speakerSpacing) {
+                if trailing {
+                    LAATranscriptTime(timestamp: timestamp)
+                    if let role { roleLabel(role) }
+                    nameText
+                } else {
+                    nameText
+                    if let role { roleLabel(role) }
+                    if let sourceKind, !sourceKind.usesSourceTile {
+                        roleLabel(sourceKind.label).accessibilityIdentifier("chat.sender.source")
+                    }
+                    LAATranscriptTime(timestamp: timestamp)
                 }
-                LAATranscriptTime(timestamp: timestamp)
             }
+            .laaPhotoSupportingText()
+            if trailing { avatarView }
         }
         .frame(minHeight: avatarSize)
+    }
+
+    @ScaledMetric(relativeTo: .caption) private var roleSize = LAATranscriptMetrics.speakerRoleSize
+
+    @ViewBuilder private func roleLabel(_ text: String) -> some View {
+        if bubble == .glass || background == .photo {
+            Text(verbatim: text)
+                .font(.system(size: roleSize, weight: trailing ? .semibold : .medium))
+                .foregroundStyle(LAAColor.text)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            LAATranscriptRoleLabel(role: text)
+        }
     }
 
     private var avatarView: some View {
@@ -188,7 +206,6 @@ struct LAATranscriptSpeakerLine<Avatar: View>: View {
             .foregroundStyle(LAAColor.text)
             .fixedSize(horizontal: false, vertical: true)
             .layoutPriority(1)
-            .laaPhotoSupportingText()
             .accessibilityIdentifier(nameIdentifier)
     }
 }
@@ -249,14 +266,15 @@ struct LAAAdministrationRoleLabel: View {
 
 /// A message's time in the speaker line, 12 tabular muted.
 struct LAATranscriptTime: View {
+    @Environment(\.laaBackgroundKind) private var background
+    @Environment(\.laaBubble) private var bubble
     let timestamp: String?
     var body: some View {
         if let timestamp, let label = MessageTimestampFormatter.displayString(for: timestamp) {
             Text(verbatim: label)
                 .font(.system(size: LAATranscriptMetrics.speakerRoleSize, weight: .regular))
                 .monospacedDigit()
-                .foregroundStyle(LAAColor.secondaryText)
-                .laaPhotoSupportingText()
+                .foregroundStyle(background == .photo || bubble == .glass ? LAAColor.text : LAAColor.secondaryText)
         }
     }
 }
@@ -380,27 +398,15 @@ struct LAAThoughtLine: View {
     }
 }
 
-/// The owner's soft bubble: `wash`, radius 18, 12 × 16 inside, no outline
-/// and no tail. The conversation's optional Liquid Glass (2026-11-16
-/// exception, C3) now dresses only this bubble.
+/// Reuse the conversation surface without changing the owner's text measure.
 private struct LAATranscriptOwnerBubble: ViewModifier {
-    @Environment(\.laaBubble) private var bubble
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
-
-    @ViewBuilder func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: LAATranscriptMetrics.ownerBubbleRadius, style: .continuous)
-        let padded = content
+    func body(content: Content) -> some View {
+        content
             .padding(.horizontal, LAATranscriptMetrics.ownerBubblePaddingH)
             .padding(.vertical, LAATranscriptMetrics.ownerBubblePaddingV)
             .foregroundStyle(LAAColor.text)
-        if #available(iOS 26.0, *), bubble == .glass, !reduceTransparency {
-            LAAGlassClusterScope {
-                padded.glassEffect(LAABubbleGlass.glass(own: false, dark: colorScheme == .dark), in: shape)
-            }
-        } else {
-            padded.background(LAAColor.subtleSurface, in: shape)
-        }
+            .laaChatReadingSurface(.owner, radius: LAATranscriptMetrics.ownerBubbleRadius,
+                                   fallback: LAAColor.subtleSurface)
     }
 }
 

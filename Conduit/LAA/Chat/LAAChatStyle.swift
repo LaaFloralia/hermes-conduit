@@ -172,7 +172,7 @@ private struct LAAChatColumn: ViewModifier {
 
 /// The composer's +, field and send in Liquid Glass, as in Messages:
 /// regular glass, never clear, so a transcript scrolling under the field
-/// stays frosted behind the draft. A photo, Reduce Transparency and
+/// stays frosted behind the draft. Standard photo mode, Reduce Transparency and
 /// iOS 17–25 get the opaque reading surface with
 /// a hairline; Increase Contrast firms the border (the separator has its
 /// own high-contrast value).
@@ -187,10 +187,16 @@ private struct LAAComposerGlass<S: InsettableShape>: ViewModifier {
     @Environment(\.laaForceReduceTransparency) private var forceReduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
+    @Environment(\.laaBubble) private var bubble
+
     private var reduceTransparency: Bool { systemReduceTransparency || forceReduceTransparency }
 
     @ViewBuilder func body(content: Content) -> some View {
-        if kind == .photo {
+        if #available(iOS 26.0, *), kind == .photo, fill == nil,
+           LAAChatReadingTone.usesGlass(bubble, reduced: reduceTransparency, increasedContrast: contrast == .increased) {
+            let glass = Glass.clear.tint(palette.surface.opacity(0.78))
+            content.glassEffect(interactive ? glass.interactive() : glass, in: shape)
+        } else if kind == .photo {
             opaqueSurface(content)
         } else if let fill {
             if #available(iOS 26.0, *), !reduceTransparency {
@@ -228,9 +234,10 @@ private struct LAAComposerPhotoSurface: ViewModifier {
     let enabled: Bool
     @Environment(\.laaBackgroundKind) private var kind
 
-    func body(content: Content) -> some View {
-        content.background(enabled && kind == .photo ? LAAColor.surface : Color.clear,
-                           in: RoundedRectangle(cornerRadius: LAARadius.card))
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled {
+            content.laaChatReadingSurface(.metadata, radius: LAARadius.card, fallback: kind == .photo ? LAAColor.surface : nil)
+        } else { content }
     }
 }
 

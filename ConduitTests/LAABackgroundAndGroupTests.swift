@@ -22,6 +22,21 @@ final class LAABackgroundAndGroupTests: XCTestCase {
         LAABackgroundKey(dashboard: dashboard ?? self.dashboard, profile: profile, conversation: conversation, surface: surface)
     }
 
+    func testConversationGlassRespectsAccessibilityAndPhotoLight() {
+        XCTAssertTrue(LAAChatReadingTone.usesGlass(.glass, reduced: false, increasedContrast: false))
+        XCTAssertFalse(LAAChatReadingTone.usesGlass(.standard, reduced: false, increasedContrast: false))
+        XCTAssertFalse(LAAChatReadingTone.usesGlass(.glass, reduced: true, increasedContrast: false))
+        XCTAssertFalse(LAAChatReadingTone.usesGlass(.glass, reduced: false, increasedContrast: true))
+        let bright = LAAWallpaperReadability.brightness(LAABackground(kind: .photo, brightestComponent: 1))
+        let dim = LAAWallpaperReadability.brightness(LAABackground(kind: .photo, brightestComponent: 0))
+        XCTAssertNil(LAAWallpaperReadability.brightness(LAABackground(kind: .paper)))
+        for tone in [LAAChatReadingTone.metadata, .reply, .notice] {
+            XCTAssertGreaterThan(tone.opacity(dark: false, brightness: dim), tone.opacity(dark: false, brightness: bright))
+            XCTAssertGreaterThan(tone.opacity(dark: true, brightness: bright), tone.opacity(dark: true, brightness: dim))
+            XCTAssertLessThan(tone.opacity(dark: false, brightness: dim), 1)
+        }
+    }
+
     func testStorageIsScopedAndSurvivesNewStore() throws {
         let store = LAABackgroundStore(directory: directory)
         try store.save(LAABackground(kind: .tealNight), for: key())

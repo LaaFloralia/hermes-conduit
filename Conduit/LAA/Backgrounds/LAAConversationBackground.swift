@@ -55,6 +55,7 @@ private struct LAAConversationBackgroundModifier: ViewModifier {
             content
                 .environment(\.laaBackgroundKind, value.kind)
                 .environment(\.laaBubble, value.bubble)
+                .environment(\.laaWallpaperBrightness, LAAWallpaperReadability.brightness(value))
                 .environment(\.colorScheme, value.kind == .photo ? scheme : .dark)
                 .background { LAABackgroundCanvas(value: value, image: key.flatMap { store.image(for: $0) }) }
         }
@@ -66,6 +67,10 @@ enum LAAWallpaperReadability {
     // owner's photograph must stay visibly present instead of becoming a
     // nearly opaque flat color. Dark mode keeps a little more veil for the
     // light ink; the photo's own dim/blur controls remain beside it.
+    static func brightness(_ value: LAABackground) -> Double? {
+        value.kind == .photo ? value.brightestComponent * (1 - value.safeDim) : nil
+    }
+
     static func surfaceOpacity(dark: Bool) -> Double { dark ? 0.70 : 0.58 }
 }
 
@@ -203,6 +208,9 @@ struct LAAConversationBackgroundButton: View {
 private struct LAABackgroundKindKey: EnvironmentKey {
     static let defaultValue = LAABackground.Kind.paper
 }
+private struct LAAWallpaperBrightnessKey: EnvironmentKey {
+    static let defaultValue: Double? = nil
+}
 private struct LAABubbleKey: EnvironmentKey {
     static let defaultValue = LAABackground.Bubble.standard
 }
@@ -210,6 +218,10 @@ extension EnvironmentValues {
     var laaBackgroundKind: LAABackground.Kind {
         get { self[LAABackgroundKindKey.self] }
         set { self[LAABackgroundKindKey.self] = newValue }
+    }
+    var laaWallpaperBrightness: Double? {
+        get { self[LAAWallpaperBrightnessKey.self] }
+        set { self[LAAWallpaperBrightnessKey.self] = newValue }
     }
     /// The conversation's bubble choice, beside its background.
     var laaBubble: LAABackground.Bubble {
@@ -232,6 +244,7 @@ private struct LAAConversationFeaturesModifier: ViewModifier {
         content
             .environment(\.laaBackgroundKind, kind)
             .environment(\.laaBubble, value.bubble)
+            .environment(\.laaWallpaperBrightness, LAAWallpaperReadability.brightness(value))
             .environment(\.colorScheme, kind == .tealNight || kind == .ink ? .dark : scheme)
             .environmentObject(features)
             .sheet(item: $features.sheet) { sheet in
@@ -492,21 +505,106 @@ enum LAABubbleGlass {
     static let darkRim = Color(red: 236 / 255, green: 231 / 255, blue: 220 / 255).opacity(0.16)
     static let lightRim = Color(red: 215 / 255, green: 213 / 255, blue: 204 / 255)
 }
+/// The transcript keeps its line widths and selection layer. Only the backing
+/// changes with the conversation's setting, including the group and offline views.
+enum LAAChatReadingTone {
+    case owner, reply, notice, metadata
+
+    var tint: Color {
+        switch self {
+        case .owner: LAAColor.subtleSurface
+        case .reply: LAAColor.link
+        case .notice: LAAColor.attention
+        case .metadata: LAAColor.surface
+        }
+    }
+
+    // Use the existing wallpaper sample, never decode an image per visible row.
+    func opacity(dark: Bool, brightness: Double?) -> Double {
+        let base = self == .metadata ? 0.72 : 0.58
+        guard let brightness, brightness.isFinite else { return base }
+        let value = min(1, max(0, brightness))
+        return base + 0.14 * (dark ? value : 1 - value)
+    }
+
+    static func usesGlass(_ choice: LAABackground.Bubble, reduced: Bool, increasedContrast: Bool) -> Bool {
+        choice == .glass && !reduced && !increasedContrast
+    }
+}
+
+private struct LAAChatReadingSurface: ViewModifier {
+    let tone: LAAChatReadingTone
+    let radius: CGFloat
+    let fallback: Color?
+    @Environment(\.laaBubble) private var bubble
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduced
+    @Environment(\.laaWallpaperBrightness) private var brightness
+    @Environment(\.laaForceReduceTransparency) private var forceOpaque
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if #available(iOS 26.0, *),
+           LAAChatReadingTone.usesGlass(bubble, reduced: reduced || forceOpaque,
+                                        increasedContrast: contrast == .increased) {
+            let dark = scheme == .dark
+            let face = tone == .owner
+                ? LAABubbleGlass.glass(own: false, dark: dark)
+                : Glass.clear.tint(LAAColor.surface.opacity(tone.opacity(dark: dark, brightness: brightness)))
+            content.background {
+                LAAGlassClusterScope {
+                    Color.clear.glassEffect(face, in: shape)
+                        .overlay {
+                            if tone == .reply || tone == .notice {
+                                shape.fill(tone.tint.opacity(tone == .notice ? 0.10 : 0.06))
+                            }
+                        }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        } else if let fallback {
+            content.background(fallback, in: shape)
+        } else if bubble == .glass {
+            content.background(LAAColor.surface, in: shape)
+        } else {
+            content
+        }
+    }
+}
+
+private struct LAAChatProse: ViewModifier {
+    @Environment(\.laaBubble) private var bubble
+    @ViewBuilder func body(content: Content) -> some View {
+        if bubble == .glass {
+            content
+                .padding(.horizontal, LAATranscriptMetrics.ownerBubblePaddingH)
+                .padding(.vertical, LAATranscriptMetrics.ownerBubblePaddingV)
+                .laaChatReadingSurface(.reply, radius: LAATranscriptMetrics.ownerBubbleRadius)
+        } else {
+            content
+        }
+    }
+}
+
 private struct LAAPhotoSupportingText: ViewModifier {
     @Environment(\.laaBackgroundKind) private var kind
+    @Environment(\.laaBubble) private var bubble
     @ViewBuilder func body(content: Content) -> some View {
-        if kind == .photo {
-            content.foregroundStyle(LAAColor.secondaryText)
-                .padding(.horizontal, LAASpacing.x1)
-                .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card))
+        if kind == .photo || bubble == .glass {
+            content
+                .foregroundStyle(LAAColor.text)
+                .padding(.horizontal, LAASpace.s8)
+                .padding(.vertical, LAASpace.s4)
+                .laaChatReadingSurface(.metadata, radius: LAARadius.card, fallback: LAAColor.surface)
         } else { content }
     }
 }
 private struct LAAGroupSurface: ViewModifier {
     @Environment(\.laaBackgroundKind) private var kind
     @ViewBuilder func body(content: Content) -> some View {
-        if kind == .paper { content }
-        else { content.background(LAAColors.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)) }
+        content.laaChatReadingSurface(.reply, radius: LAARadius.card, fallback: kind == .paper ? nil : LAAColors.surface)
     }
 }
 private struct LAAPhotoGlassScope: ViewModifier {
@@ -535,10 +633,12 @@ private struct LAAToolbarGlass: ViewModifier {
 extension View {
     func laaConversationBackground() -> some View { modifier(LAAConversationBackgroundModifier()) }
     func laaConversationFeatures() -> some View { modifier(LAAConversationFeaturesModifier()) }
-    /// The shared transcript draws no bubble for an employee or agent
-    /// (LAATranscript, 2026-11-24): the reply is set on the paper in ink.
+    func laaChatReadingSurface(_ tone: LAAChatReadingTone, radius: CGFloat, fallback: Color? = nil) -> some View {
+        modifier(LAAChatReadingSurface(tone: tone, radius: radius, fallback: fallback))
+    }
+    func laaChatProse() -> some View { modifier(LAAChatProse()) }
     func laaAssistantSurface() -> some View { modifier(LAAAssistantInk(applies: true)) }
-    /// The owner's soft bubble, the transcript's one bubble.
+    /// The owner's soft trailing bubble.
     func laaOwnBubbleSurface() -> some View { laaTranscriptOwnerBubble() }
     func laaPhotoSupportingText() -> some View { modifier(LAAPhotoSupportingText()) }
     func laaGroupSurface() -> some View { modifier(LAAGroupSurface()) }

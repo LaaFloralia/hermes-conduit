@@ -3164,6 +3164,7 @@ struct SettledAssistantMessageContent: View, Equatable {
                         }
                     )
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .laaChatProse()
                 case .card(let digest):
                     LAAChatDigestCard(
                         messageID: message.id,
@@ -3180,6 +3181,7 @@ struct SettledAssistantMessageContent: View, Equatable {
                             }
                         )
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .laaChatProse()
                         LAAChatDigestCard(
                             messageID: message.id,
                             model: digest,
@@ -3428,7 +3430,7 @@ struct AssistantBubble: View {
         let _ = TranscriptPerf.note(.settledBubbleBody)
 #if LAA_BUILD
         // The employee's turn in the shared transcript (LAATranscript): the
-        // speaker line, then the prose on the paper, no bubble. In a group
+        // speaker line, then the reply on its chosen background. In a group
         // the validated staff member or notification source heads the row
         // using a fixed-frame 30 pt cached local avatar (no StaffAvatarLoop).
         let effectiveIsGroup = laaIsGroupChat || appState.laaActiveGroup != nil
@@ -5927,7 +5929,7 @@ struct StreamingBubble: View {
         ) {
             LAATranscriptAvatar(author: author, size: LAATranscriptMetrics.speakerAvatar)
         } content: {
-            streamingContent
+            streamingContent.laaChatProse()
         }.laaChatColumn(.leading)
         .onReceive(LAAGroupsStore.shared.$liveAttribution.removeDuplicates()) { attribution in
             if liveAttributionSeen != attribution { liveAttributionSeen = attribution }

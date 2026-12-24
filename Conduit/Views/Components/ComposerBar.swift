@@ -1600,6 +1600,9 @@ struct ComposerBar: View, Equatable {
                 .accessibilityHint("Test and fix the failed connection, then reconnect")
             }
         }
+        #if LAA_BUILD
+        .laaPhotoSupportingText()
+        #endif
         .padding(.horizontal, 14)
         .padding(.top, 10)
         .padding(.bottom, 2)

@@ -5,9 +5,9 @@ import SwiftUI
 /// Scannable, low-cognitive-load card for automated Chat completion reports
 /// and proactive alerts.
 ///
-/// Adheres strictly to LAA DESIGN.md: opaque `LAAColor.surface`, 1px `rule`
+/// Uses the conversation’s glass setting or `LAAColor.surface`, 1px `rule`
 /// border, `LAARadius.card` corners, internal 1px dividers (no nested cards,
-/// no glass, no shadows, no pill chips), calm editorial hierarchy with open
+/// no shadows, no pill chips), calm editorial hierarchy with open
 /// line spacing, and full original Markdown / technical references tucked
 /// behind a single secondary disclosure.
 struct LAAChatDigestCard: View {
@@ -184,7 +184,7 @@ struct LAAChatDigestCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LAAColor.surface, in: shape)
+        .laaChatReadingSurface(model.kind == .reply ? .reply : .notice, radius: LAARadius.card * scale, fallback: LAAColor.surface)
         .overlay {
             shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule * scale)
                 .accessibilityHidden(true)
@@ -522,7 +522,7 @@ struct LAAChatTurnFailureBanner: View {
         .padding(.leading, LAASpace.s16 * scale)
         .padding(.trailing, LAASpace.s8 * scale)
         .padding(.vertical, LAASpace.s8 * scale)
-        .background(LAAColor.surface, in: shape)
+        .laaChatReadingSurface(.notice, radius: LAARadius.card * scale, fallback: LAAColor.surface)
         .overlay {
             shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule * scale)
                 .accessibilityHidden(true)

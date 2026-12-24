@@ -345,6 +345,7 @@ struct LAAChatDelivery: View {
 private struct LAAChatReadMark: View {
     var body: some View {
         Text(verbatim: "Read").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
+            .laaPhotoSupportingText()
             .accessibilityIdentifier("chat.delivery.read")
     }
 }
@@ -392,6 +393,7 @@ struct LAAChatTypingRow: View {
             // from the first event, without a bubble.
             LAAChatLiveThoughtRow(phrase: phrase, detail: repliesElsewhere ? nil : projection.reasoningSegment?.content,
                                   isLive: !repliesElsewhere, state: orbState)
+                .laaPhotoSupportingText()
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -499,12 +501,12 @@ struct LAAGroupMemberMessage: View {
                     if let reply { ReplyReferenceQuoteCard(quote: reply.quote, onAccentSurface: false, authorName: reply.author) }
                     switch LAAChatDigest.presentation(text: ownText, speaker: member?.profile) {
                     case .plain:
-                        HugsIdealWidth { MarkdownText(source: LAAChatLinks.linkified(GroupRoomMentions.linkingMarkdown(ownText, members: members))) }
+                        HugsIdealWidth { MarkdownText(source: LAAChatLinks.linkified(GroupRoomMentions.linkingMarkdown(ownText, members: members))) }.laaChatProse()
                     case .card(let digest):
                         LAAChatDigestCard(messageID: eventID ?? name, model: digest)
                     case .proseWithEmbeddedCard(let prose, let digest):
                         VStack(alignment: .leading, spacing: LAAChatDigestCard.embeddedSpacing) {
-                            HugsIdealWidth { MarkdownText(source: LAAChatLinks.linkified(GroupRoomMentions.linkingMarkdown(prose, members: members))) }
+                            HugsIdealWidth { MarkdownText(source: LAAChatLinks.linkified(GroupRoomMentions.linkingMarkdown(prose, members: members))) }.laaChatProse()
                             LAAChatDigestCard(messageID: eventID ?? name, model: digest)
                         }
                     }
@@ -583,6 +585,7 @@ struct LAAGroupDelivery: View {
            let index = events.firstIndex(where: { $0.id == eventID }),
            events.dropFirst(index + 1).contains(where: { $0.isMemberMessage || $0.kind == "turn.started" }) {
             Text(verbatim: "Read").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
+            .laaPhotoSupportingText()
                 .accessibilityIdentifier("chat.delivery.read")
         }
     }
