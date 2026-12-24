@@ -736,7 +736,7 @@ struct LAAWorkComputeCell: View {
         }
     }
 
-    private func segments(_ runs: [LAAWorkComputeSegment], style: LAATextStyle = .note, fixed: Bool = true) -> some View {
+    private func segments(_ runs: [LAAWorkComputeSegment], style: LAAType.TextRole = .note, fixed: Bool = true) -> some View {
         HStack(spacing: 0) {
             ForEach(Array(runs.enumerated()), id: \.offset) { _, run in
                 Text(verbatim: run.text)
