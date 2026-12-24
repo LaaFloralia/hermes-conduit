@@ -1558,8 +1558,10 @@ private struct LAATodayRoutineEditorSheet: View {
                 }
 
                 Section(header: Text(verbatim: LAACopy.Today.detail)) {
-                    TextField(String("やること（詳細）"), text: $action, axis: .vertical)
+                    TextField("", text: $action, axis: .vertical)
                         .laaInputTextFont()
+                        .laaInputPlaceholder("やること（詳細）", shown: action.isEmpty)
+                        .accessibilityLabel(Text(verbatim: "やること（詳細）"))
                         .lineLimit(2...5)
                         .accessibilityIdentifier("laa.today.routine.editor.action")
                     TextField(String("最初の一歩（任意）"), text: $firstStep)

@@ -13,33 +13,46 @@ struct LAABGMRow: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @ObservedObject private var appActivity = LAAAppActivity.shared
-    /// The deck slides out of the row while there is a tape in it.
     @State private var direction = 1
+    /// The deck slides out of the row with the first tape and stays while the card is open, so the key that
+    /// stopped it can start it again.
+    @State private var deckOut = false
+
+    /// The deck needs more of the screen than the card's usual 60%.
+    static let cardMaxHeight = 0.74
+    private static let deckWidth: CGFloat = 248
 
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     var body: some View {
         VStack(spacing: 0) {
             row
-            if player.isActive, let tape {
-                GeometryReader { proxy in
+            if showsDeck, let tape {
+                VStack(spacing: -2) {
                     LAABGMCassetteBay(item: tape, state: player.state, progress: progress(tape), direction: direction,
                                       animates: !reduceMotion && scenePhase == .active && appActivity.isVisibleActive && windowOnScreen,
-                                      reduceMotion: reduceMotion, width: proxy.size.width)
+                                      reduceMotion: reduceMotion, width: Self.deckWidth)
                         .contentShape(Rectangle())
                         .onTapGesture { player.toggle(bridge: bridge) }
+                        .accessibilityIdentifier("laa.tabbar.bgm.cassette")
+                        .zIndex(1)
+                    LAABGMDeckKeys(state: player.state, isActive: player.isActive, prefix: "laa.tabbar.bgm", toggleSuffix: "toggle",
+                                   reduceMotion: reduceMotion,
+                                   onPrevious: { direction = -1; player.previous(bridge: bridge) },
+                                   onTogglePlayPause: { player.toggle(bridge: bridge) },
+                                   onNext: { direction = 1; player.next(bridge: bridge) })
                 }
-                .aspectRatio(CGFloat(1.46), contentMode: .fit)
-                .frame(maxWidth: 260)
                 .padding(.bottom, LAASpace.s12)
                 .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                .accessibilityIdentifier("laa.tabbar.bgm.cassette")
             }
         }
         .clipped()
         .animation(reduceMotion ? .easeInOut(duration: LAAMotionToken.quick)
-                       : .spring(response: LAAMotionToken.soft.response, dampingFraction: LAAMotionToken.soft.damping), value: player.isActive)
+                       : .spring(response: LAAMotionToken.soft.response, dampingFraction: LAAMotionToken.soft.damping), value: showsDeck)
+        .onChange(of: player.isActive, initial: true) { _, active in if active { deckOut = true } }
     }
+
+    private var showsDeck: Bool { player.isActive || deckOut }
 
     private var tape: LAABGMDeckItem? {
         if player.source == .official {
@@ -61,7 +74,8 @@ struct LAABGMRow: View {
         return LAASettingsCardRow("Work BGM", icon: .audio) {
             HStack(spacing: LAASpace.s4) {
                 trackIndicator
-                HStack(spacing: 0) {
+                // With the deck out its own keys do this.
+                if !showsDeck { HStack(spacing: 0) {
                     Button {
                         player.next(bridge: bridge)
                     } label: {
@@ -93,7 +107,7 @@ struct LAABGMRow: View {
                     .accessibilityLabel(Text(verbatim: toggleControlName))
                     .accessibilityIdentifier("laa.tabbar.bgm.toggle")
                     .help(Text(verbatim: toggleControlName))
-                }
+                } }
             }
             .accessibilityElement(children: .contain)
         }

@@ -93,7 +93,7 @@ final class LAAInboxUIEnhancementsTests: XCTestCase {
     func testMotionTabIconMapsPrimaryTabsAndRendersAtExactFrame() {
         // Every destination tab draws a Floralia glyph of its own: none borrows
         // the star or the terminal sign.
-        XCTAssertEqual(LAATab.destinations.map(\.flora), ["chat", "work", "today", "focus", "studio"])
+        XCTAssertEqual(LAATab.destinations.map(\.flora), ["chat", "work", "calendar", "focus", "studio"])
         XCTAssertEqual(LAATab.focus.flora, "focus")
         for tab in LAATab.destinations {
             XCTAssertTrue(LAAFloraIcon.has(tab.flora), "\(tab.rawValue) has no Floralia glyph")

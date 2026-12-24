@@ -53,9 +53,9 @@ struct LAAWorkSessionDecision: View {
                             // The Studio input treatment (wash fill, rule, card
                             // radius), not `.roundedBorder`, whose system fill is
                             // pure white/black and hides the placeholder in dark.
-                            TextField("", text: answer(request.id, index),
-                                      prompt: Text(verbatim: "選択肢以外で答える").foregroundStyle(LAAColor.secondaryText),
-                                      axis: .vertical)
+                            TextField("", text: answer(request.id, index), axis: .vertical)
+                                .laaInputPlaceholder("選択肢以外で答える", shown: answer(request.id, index).wrappedValue.isEmpty)
+                                .accessibilityLabel(Text(verbatim: "選択肢以外で答える"))
                                 .accessibilityIdentifier("work.session.decision.note.\(index)")
                                 .padding(.vertical, LAASpacing.x2)
                                 .studioInputField()

@@ -158,6 +158,7 @@ public struct LAASettingsCardChoice<ID: Hashable>: View {
     let name: String
     @Namespace private var space
     @Environment(\.laaPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     @LAAReduceMotion private var reduceMotion
 
     public init(_ name: String, selection: Binding<ID>, options: [Option]) {
@@ -182,6 +183,8 @@ public struct LAASettingsCardChoice<ID: Hashable>: View {
                         .laaFont(size.label, weight: on ? .semibold : .regular)
                         .foregroundStyle(on ? palette.accent : palette.textMuted)
                         .lineLimit(1)
+                        // The row offered less than the words need, and "Auto / Light / Dark" read "Au… Li… Da…".
+                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
                         .padding(.horizontal, LAASpace.s8)
                         .frame(minHeight: size.height)
                         .background {

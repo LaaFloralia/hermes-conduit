@@ -92,8 +92,10 @@ struct LAAStudioCreateView: View {
     private var form: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.x6) {
-                TextField(String("何を作りますか"), text: $draft.prompt, axis: .vertical)
+                TextField("", text: $draft.prompt, axis: .vertical)
                     .laaInputTextFont().lineLimit(6...14).focused($promptFocused)
+                    .laaInputPlaceholder("何を作りますか", shown: draft.prompt.isEmpty)
+                    .accessibilityLabel(Text(verbatim: "何を作りますか"))
                     .disabled(draft.pending || sending || storageBlocked)
                     .accessibilityIdentifier("laa.studio.composer.field")
                 // One row while it fits; at large text the chips stack
@@ -182,9 +184,10 @@ struct LAAStudioCreateView: View {
                     }.laaTextStyle(.secondary)
                 }
             }
-            TextField(initialProject == nil ? String("何を作りますか") : String("直してほしい点"),
-                      text: $draft.prompt, axis: .vertical)
+            TextField("", text: $draft.prompt, axis: .vertical)
                 .laaInputTextFont().lineLimit(1...8).focused($promptFocused).disabled(editingBlocked)
+                .laaInputPlaceholder(initialProject == nil ? "何を作りますか" : "直してほしい点", shown: draft.prompt.isEmpty)
+                .accessibilityLabel(Text(verbatim: initialProject == nil ? "何を作りますか" : "直してほしい点"))
                 .padding(.horizontal, LAASpace.s16)
                 .padding(.vertical, LAASpace.s12)
                 .frame(minHeight: LAASpacing.minimumTouchTarget)

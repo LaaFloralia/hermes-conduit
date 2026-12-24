@@ -296,12 +296,14 @@ public extension View {
     /// `laaTabBarClearance(_:)` to each tab's root.
     func laaGlassTabBar<ID: Hashable, Card: View>(
         _ tabs: [LAAGlassTab<ID>], selection: Binding<ID>, isExpanded: Binding<Bool>, isHidden: Bool = false,
-        app: LAAAppIdentity, onReselect: ((ID) -> Void)? = nil, onLensArrival: ((ID) -> Void)? = nil,
+        app: LAAAppIdentity, cardMaxHeight: Double = LAATabBarToken.Card.maxHeight,
+        onReselect: ((ID) -> Void)? = nil, onLensArrival: ((ID) -> Void)? = nil,
         @ViewBuilder card: @escaping () -> Card
     ) -> some View {
         overlay {
             LAAGlassTabBarOverlay(tabs: tabs, selection: selection, isExpanded: isExpanded, isHidden: isHidden,
-                                  app: app, onReselect: onReselect, onLensArrival: onLensArrival, card: card)
+                                  app: app, cardMaxHeight: cardMaxHeight, onReselect: onReselect, onLensArrival: onLensArrival, card: card)
+                .laaPaletteMatchesAppearance()
         }
     }
 
@@ -364,6 +366,8 @@ struct LAAGlassTabBarOverlay<ID: Hashable, Card: View>: View {
     @Binding var isExpanded: Bool
     let isHidden: Bool
     let app: LAAAppIdentity
+    /// The card's height limit as a share of the screen; a host whose card can hold something tall raises it.
+    var cardMaxHeight: Double = LAATabBarToken.Card.maxHeight
     let onReselect: ((ID) -> Void)?
     var onLensArrival: ((ID) -> Void)? = nil
     let card: () -> Card
@@ -398,7 +402,7 @@ struct LAAGlassTabBarOverlay<ID: Hashable, Card: View>: View {
                 }
                 if !hidden {
                     LAAGlassTabBar(tabs: tabs, selection: $selection, isExpanded: $isExpanded, app: app,
-                                   available: available, maxCardHeight: proxy.size.height * LAATabBarToken.Card.maxHeight,
+                                   available: available, maxCardHeight: proxy.size.height * cardMaxHeight,
                                    onReselect: onReselect, onLensArrival: onLensArrival, card: card)
                         .scaleEffect(x: arrived || reduceMotion ? 1 : 0.94,
                                      y: arrived || reduceMotion ? 1 : 0.82, anchor: .bottom)

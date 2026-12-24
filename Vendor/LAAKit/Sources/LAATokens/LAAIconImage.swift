@@ -23,8 +23,8 @@ public struct LAAIconImage: View {
 
     public var body: some View {
         Group {
-            if !mono, LAAFloraIcon.has(icon.rawValue) {
-                LAAFloraIcon(icon.rawValue, size: size, selected: selected)
+            if !mono, let flora = Self.flora(icon) {
+                LAAFloraIcon(flora, size: size, selected: selected)
             } else if icon.prefersSFSymbol {
                 Image(systemName: Self.symbolName(icon.sfSymbol, selected: selected))
                     .font(.system(size: size * 0.85, weight: .regular))
@@ -36,6 +36,16 @@ public struct LAAIconImage: View {
             }
         }
         .accessibilityHidden(true)
+    }
+
+    /// The Floralia glyph for a concept: its own, or the one that draws the same system symbol.
+    static func flora(_ icon: LAAIcon) -> String? {
+        if LAAFloraIcon.has(icon.rawValue) { return icon.rawValue }
+        switch icon {
+        case .appearance: return "night"
+        case .console: return nil
+        default: return LAAFloraData.symbols[icon.sfSymbol]
+        }
     }
 
     /// The `.fill` variant when the system has one, else the regular symbol: several mapped symbols

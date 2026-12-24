@@ -159,7 +159,7 @@ struct LAABGMNowPlayingCard: View {
     var body: some View {
         ZStack {
             LAABGMSleeveRibbon(items: items, position: (position ?? CGFloat(activeIndex)) + drag, still: reduceMotion) { index in
-                triggerRigidHaptic()
+                LAABGMDeckKeys.thump()
                 select(index)
             }
             .offset(y: LAASpace.s8)
@@ -180,7 +180,7 @@ struct LAABGMNowPlayingCard: View {
                     let thrown = -value.predictedEndTranslation.width / LAABGMSleevePlace.pitch
                     let steps = drag == 0 ? 0 : Int(min(3, max(-3, thrown)).rounded())
                     if steps != 0, items.count > 1 {
-                        triggerRigidHaptic()
+                        LAABGMDeckKeys.thump()
                         select(LAABGMSleeveRibbon.index(slot: activeIndex + steps, count: items.count))
                     }
                     withAnimation(reduceMotion ? nil : Self.step) { drag = 0 }
@@ -337,34 +337,8 @@ struct LAABGMNowPlayingCard: View {
     // MARK: - Keys
 
     private var keys: some View {
-        HStack(alignment: .top, spacing: LAASpace.s8) {
-            key(label: AppLocalization.string("Previous track"), identifier: "laa.bgm.deck.prev", glyph: .previous, action: onPrevious)
-            key(label: {
-                switch Self.toggleAccessibilityKey(playerState: player.state, isActive: player.isActive) {
-                case "Pause": return AppLocalization.string("Pause")
-                case "Stop": return AppLocalization.string("Stop")
-                default: return AppLocalization.string("Play")
-                }
-            }(), identifier: "laa.bgm.deck.playPause", glyph: player.state == .playing ? .pause : .play, latched: player.isActive, action: onTogglePlayPause)
-            key(label: AppLocalization.string("Next track"), identifier: "laa.bgm.deck.next", glyph: .next, action: onNext)
-        }
-    }
-
-    private func key(label: String, identifier: String, glyph: LAABGMTransportGlyph.Kind, latched: Bool = false,
-                     action: @escaping () -> Void) -> some View {
-        Button {
-            triggerRigidHaptic()
-            action()
-        } label: {
-            LAABGMTransportGlyph(kind: glyph)
-                .fill(chassisText)
-                .frame(width: LAAIconSize.default, height: LAAIconSize.default)
-                .frame(width: 64, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(LAABGMTabKeyStyle(fill: latched ? keyWellFill : chassisFill, border: hairlineStroke, latched: latched, reduceMotion: reduceMotion))
-        .accessibilityLabel(Text(verbatim: label))
-        .accessibilityIdentifier(identifier)
+        LAABGMDeckKeys(state: player.state, isActive: player.isActive, prefix: "laa.bgm.deck", toggleSuffix: "playPause",
+                       reduceMotion: reduceMotion, onPrevious: onPrevious, onTogglePlayPause: onTogglePlayPause, onNext: onNext)
     }
 
     // MARK: - Status & Haptics
@@ -404,14 +378,6 @@ struct LAABGMNowPlayingCard: View {
     private var progressAccessibilityValue: String {
         if currentItem?.isLiveStream == true { return statusLabel }
         return determinateProgress.formatted(.percent.precision(.fractionLength(0)).locale(AppLocalization.formattingLocale))
-    }
-
-    private func triggerRigidHaptic() {
-        #if canImport(UIKit) && !targetEnvironment(macCatalyst)
-        let generator = UIImpactFeedbackGenerator(style: .rigid)
-        generator.prepare()
-        generator.impactOccurred(intensity: 0.85)
-        #endif
     }
 }
 
@@ -457,6 +423,61 @@ struct LAABGMDeckHover: ViewModifier {
 }
 
 // MARK: - Tab keys
+
+/// Previous, play and next as the keys of a tape deck. The full deck and the profile card hang the same three.
+struct LAABGMDeckKeys: View {
+    let state: LAABGMState
+    let isActive: Bool
+    /// Identifiers are `<prefix>.prev`, `<prefix>.<toggleSuffix>` and `<prefix>.next`.
+    let prefix: String
+    let toggleSuffix: String
+    let reduceMotion: Bool
+    let onPrevious: () -> Void
+    let onTogglePlayPause: () -> Void
+    let onNext: () -> Void
+
+    private var ink: LAAThemeColors { LAAThemeSets.laa.dark }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: LAASpace.s8) {
+            key(label: AppLocalization.string("Previous track"), suffix: "prev", glyph: .previous, action: onPrevious)
+            key(label: {
+                switch LAABGMNowPlayingCard.toggleAccessibilityKey(playerState: state, isActive: isActive) {
+                case "Pause": return AppLocalization.string("Pause")
+                case "Stop": return AppLocalization.string("Stop")
+                default: return AppLocalization.string("Play")
+                }
+            }(), suffix: toggleSuffix, glyph: state == .playing ? .pause : .play, latched: isActive, action: onTogglePlayPause)
+            key(label: AppLocalization.string("Next track"), suffix: "next", glyph: .next, action: onNext)
+        }
+    }
+
+    private func key(label: String, suffix: String, glyph: LAABGMTransportGlyph.Kind, latched: Bool = false,
+                     action: @escaping () -> Void) -> some View {
+        Button {
+            Self.thump()
+            action()
+        } label: {
+            LAABGMTransportGlyph(kind: glyph)
+                .fill(Color(laa: ink.text))
+                .frame(width: LAAIconSize.default, height: LAAIconSize.default)
+                .frame(width: 64, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(LAABGMTabKeyStyle(fill: Color(laa: latched ? ink.wash : ink.bg), border: Color(laa: ink.rule),
+                                       latched: latched, reduceMotion: reduceMotion))
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityIdentifier("\(prefix).\(suffix)")
+    }
+
+    static func thump() {
+        #if canImport(UIKit) && !targetEnvironment(macCatalyst)
+        let generator = UIImpactFeedbackGenerator(style: .rigid)
+        generator.prepare()
+        generator.impactOccurred(intensity: 0.85)
+        #endif
+    }
+}
 
 /// A key that hangs out of the device: pressing pushes it up into the body.
 private struct LAABGMTabKeyStyle: ButtonStyle {

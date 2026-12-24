@@ -343,9 +343,11 @@ struct LAAAtelierComposer: View {
 
     private var promptField: some View {
         VStack(alignment: .trailing, spacing: LAASpacing.x1) {
-            TextField(String("どんな作品を作りますか？"), text: limitedPrompt, axis: .vertical)
+            TextField("", text: limitedPrompt, axis: .vertical)
                 .lineLimit(desktop ? 2...6 : 1...5)
                 .laaInputTextFont()
+                .laaInputPlaceholder("どんな作品を作りますか？", shown: session.prompt.isEmpty)
+                .accessibilityLabel(Text(verbatim: "どんな作品を作りますか？"))
                 .foregroundStyle(LAAColor.text)
                 .focused(focused)
                 .accessibilityIdentifier("laa.atelier.prompt")

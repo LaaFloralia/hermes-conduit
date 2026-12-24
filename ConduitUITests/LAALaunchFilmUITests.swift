@@ -25,6 +25,9 @@ final class LAALaunchFilmUITests: XCTestCase {
                    withVelocity: 300, thenHoldForDuration: 0.1)
         XCTAssertTrue(parcel.waitForNonExistence(timeout: 5)); mark("open")
         pause(2.5); still(app, "parcel-open")
+        // The recorder writes a frame when the next change comes: without one, the film ends on the closing lid.
+        let week = app.buttons["laa.calendar.mode.week"]
+        if week.waitForExistence(timeout: 4) { mark("after"); week.tap(); pause(1.5) }
     }
 
     func testFilmTabs() {
@@ -117,6 +120,21 @@ final class LAALaunchFilmUITests: XCTestCase {
         mark("open"); row.tap(); pause(4); still(app, "work-detail")
     }
 
+    /// Every glyph takes the theme's colours: the card's five sets, one after another.
+    func testFilmTheme() {
+        let app = launch(["-laa-tab", "today", "-LAA_UI_TEST_TODAY_FIXTURE"])
+        let entry = app.laaSettingsEntry
+        XCTAssertTrue(entry.waitForExistence(timeout: 20))
+        pause(1.5); mark("card"); entry.tap()
+        let sets = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'laa.tabbar.theme.'"))
+        XCTAssertTrue(sets.firstMatch.waitForExistence(timeout: 8)); pause(1.2)
+        for index in Array(1..<max(2, sets.count)) + [0] {
+            mark("theme-\(index)"); sets.element(boundBy: index).tap(); pause(1.3)
+            if index == 2 { still(app, "theme") }
+        }
+        mark("close"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap(); pause(1)
+    }
+
     /// Screens that carry icons, one still each: the glyphs are judged where they are used.
     func testFilmScreens() {
         for (name, arguments) in [
@@ -127,10 +145,14 @@ final class LAALaunchFilmUITests: XCTestCase {
             let app = launch(arguments); pause(3.5); still(app, "screen-\(name)"); app.terminate()
         }
         let app = launch(["-laa-tab", "work"]); pause(2); app.openLAASettings(); pause(2); still(app, "screen-settings")
-        for id in ["settings.appearance"] {
-            let row = app.descendants(matching: .any)[id].firstMatch
-            if row.exists && row.isHittable { row.tap(); pause(1.5); still(app, "screen-appearance") }
-        }
+        let row = app.descendants(matching: .any)["settings.appearance"].firstMatch
+        if scroll(app, to: row) {
+            row.tap(); pause(1.5)
+            let opening = app.descendants(matching: .any)["settings.appearance.launchStyle"].firstMatch
+            XCTAssertTrue(scroll(app, to: opening), "the opening is chosen in Appearance")
+            pause(0.6); still(app, "screen-appearance")
+            opening.tap(); pause(1.2); still(app, "screen-opening")
+        } else { XCTFail("no Appearance row") }
         app.terminate()
         let drive = launch(["-laa-tab", "studio", "-laa-studio-fixture", "v2", "-laa-assets-fixture", "normal"])
         let entry = drive.buttons["studio.drive"]
@@ -150,6 +172,16 @@ final class LAALaunchFilmUITests: XCTestCase {
         app.launchInLab()
         opened = Date()
         return app
+    }
+
+    private func scroll(_ app: XCUIApplication, to element: XCUIElement) -> Bool {
+        for _ in 0..<8 {
+            if element.exists && element.isHittable && element.frame.maxY < app.frame.maxY - 60 { return true }
+            let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+            low.press(forDuration: 0.03, thenDragTo: low.withOffset(CGVector(dx: 0, dy: -320)), withVelocity: 500, thenHoldForDuration: 0.1)
+            pause(0.4)
+        }
+        return element.exists && element.isHittable
     }
 
     private func pause(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }

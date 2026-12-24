@@ -1557,10 +1557,9 @@ private struct SettingsHome: View {
     }
     private func laaLink(_ destination: SettingsDestination, icon: String, title: String, identifier: String = "") -> some View {
         LAAListRow(action: { path.append(destination) }) {
-            HStack(spacing: 12) {
-                // 24 pt at least; a larger glyph widens it rather than
-                // running into the title.
-                LAASymbol(icon).foregroundStyle(LAAColor.link).frame(minWidth: 24).accessibilityHidden(true)
+            // The same columns as `LAASettingsRow`, so titles and rules line up from section to section.
+            HStack(spacing: LAASpace.s8 * LAAType.platformScale) {
+                LAASymbol(icon).foregroundStyle(LAAColor.link).frame(minWidth: 24 * LAAType.platformScale).accessibilityHidden(true)
                 Text(verbatim: title)
                 Spacer(minLength: 0)
             }

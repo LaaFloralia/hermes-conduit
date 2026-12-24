@@ -35,6 +35,7 @@ xcodebuild build-for-testing -IDEBuildingContinueBuildingAfterErrors=YES -projec
   -destination "id=$UDID" -derivedDataPath "$WORK/dd" CODE_SIGNING_ALLOWED=NO > "$WORK/build.log" 2>&1
 BUILD=$?
 grep -E "error:|warning: .*(Conduit|LAAKit)/" "$WORK/build.log" | sort -u | head -80 > "$OUT/build-diagnostics.txt"
+[ -s "$OUT/build-diagnostics.txt" ] || echo "none" > "$OUT/build-diagnostics.txt"
 tail -200 "$WORK/build.log" > "$OUT/build-tail.log"
 if [ $BUILD -ne 0 ]; then echo BUILD_FAILED | tee "$OUT/status.txt"; grep "error:" "$WORK/build.log" | sort -u | head -40; exit 1; fi
 
@@ -59,7 +60,7 @@ shoot() { # theme shot
   kill -INT $rec; wait $rec 2>/dev/null
   echo "$name $t0" >> "$WORK/starts.txt"
   grep -h "FILM_MARK" "$WORK/$name.log" | sed "s/^.*FILM_MARK /$name /" >> "$WORK/marks.txt"
-  grep -hE "error:|failed" "$WORK/$name.log" | head -12 >> "$OUT/film-errors.txt"
+  grep -hE "error:|failed" "$WORK/$name.log" | grep -v IDELaunchParametersSnapshot | head -12 >> "$OUT/film-errors.txt"
   xcrun xcresulttool export attachments --path "$WORK/$name.xcresult" --output-path "$WORK/att-$name" >/dev/null 2>&1
   python3 - "$WORK/att-$name" "$WORK/stills" <<'PY'
 import json, re, shutil, sys
@@ -76,7 +77,7 @@ PY
 }
 for theme in ${LAA_FILM_THEMES:-light dark}; do
   xcrun simctl ui "$UDID" appearance "$theme"
-  for shot in ${LAA_FILM_SHOTS:-Parcel Tabs Cassette Deck Plan Chat Refresh Call Work Screens}; do shoot "$theme" "$shot"; done
+  for shot in ${LAA_FILM_SHOTS:-Parcel Tabs Cassette Deck Plan Chat Refresh Call Work Screens Theme}; do shoot "$theme" "$shot"; done
 done
 xcrun simctl ui "$UDID" appearance light
 
@@ -98,6 +99,7 @@ for line in Path(sys.argv[2]).read_text().splitlines() if Path(sys.argv[2]).exis
     parts = line.split(); marks[parts[0]].append([parts[-2], round(float(parts[-1]) - starts[parts[0]], 3)])
 Path(sys.argv[3]).write_text(json.dumps(marks, indent=1))
 PY
+[ -s "$OUT/film-errors.txt" ] || echo "none" > "$OUT/film-errors.txt"
 (cd "$WORK/stills" && zip -q -0 -r "$OUT/stills.zip" .)
-(cd "$OUT" && rm -f SHA256SUMS.txt && find . -type f ! -name SHA256SUMS.txt -print0 | xargs -0 shasum -a 256 > SHA256SUMS.txt)
+(cd "$OUT" && rm -f SHA256SUMS.txt && find . -type f ! -name SHA256SUMS.txt ! -path './.*/*' -print0 | xargs -0 shasum -a 256 > SHA256SUMS.txt)
 cat "$OUT/status.txt"; ls -la "$OUT"

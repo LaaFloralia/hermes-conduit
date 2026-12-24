@@ -177,6 +177,24 @@ extension View {
     }
 }
 
+extension View {
+    /// The words shown in an empty multi-line field. The field sizes its empty line for the Latin serif, so its
+    /// own prompt cut the tops off Japanese; drawn over the field on the same baseline, nothing is cut.
+    func laaInputPlaceholder(_ words: String, shown: Bool) -> some View {
+        overlay(alignment: Alignment(horizontal: .leading, vertical: .firstTextBaseline)) {
+            if shown {
+                Text(verbatim: words)
+                    .laaInputTextFont()
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 private struct LAAInputTextFont: ViewModifier {
     let compactClamped: Bool
     var monospaced: Bool = false

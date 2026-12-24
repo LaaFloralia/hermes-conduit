@@ -20,12 +20,12 @@ final class LAAMotionFixtureRenderTests: XCTestCase {
                 let idleSpec = LAAMotionActionSpec(kind: kind)
                 let active = activeSpec(for: kind)
                 let idle = try render(canvas(LAAMotionActionIcon(spec: idleSpec, size: size).foregroundStyle(palette.text)), size: cell)
-                let mid = try render(canvas(LAAMotionActionArtwork(kind: kind, selected: active.selected, open: active.open, progress: 0.5, size: size, direction: .engage, strokeWidth: stroke).foregroundStyle(palette.text)), size: cell)
+                let mid = try render(canvas(drawing(active, 0.5, size: size, stroke: stroke).foregroundStyle(palette.text)), size: cell)
                 let reduced = try render(canvas(LAAMotionActionIcon(spec: active, size: size).foregroundStyle(palette.text), reduceMotion: true), size: cell)
-                let settled = try render(canvas(LAAMotionActionArtwork(kind: kind, selected: active.selected, open: active.open, progress: 1, size: size, direction: .engage, strokeWidth: stroke).foregroundStyle(palette.text)), size: cell)
+                let settled = try render(canvas(drawing(active, 1, size: size, stroke: stroke).foregroundStyle(palette.text)), size: cell)
                 if kind == .lock {
                     // Lock's p=0.5 leg retraction is hidden by the same-color body edge at 20pt; p=0.85 shows the gap.
-                    let late = try render(canvas(LAAMotionActionArtwork(kind: kind, selected: active.selected, open: active.open, progress: 0.85, size: size, direction: .engage, strokeWidth: stroke).foregroundStyle(palette.text)), size: cell)
+                    let late = try render(canvas(drawing(active, 0.85, size: size, stroke: stroke).foregroundStyle(palette.text)), size: cell)
                     XCTAssertTrue(diff(idle, mid) > 0 || diff(idle, late) > 0, "action lock \(name) must show visible motion at 0.5 or 0.85")
                     XCTAssertGreaterThan(diff(idle, settled), 0, "action lock \(name) settled state must differ from idle")
                 } else {
@@ -39,6 +39,16 @@ final class LAAMotionFixtureRenderTests: XCTestCase {
             let sheet = VStack(spacing: 4) { ForEach(LAAMotionActionKind.allCases) { self.actionRow($0, size: size, stroke: stroke) } }
             let sheetSize = CGSize(width: 148, height: CGFloat(LAAMotionActionKind.allCases.count) * 48 + 16)
             attach(try render(canvas(sheet, size: sheetSize), size: sheetSize, scale: 1), name: "action-sheet-\(name)")
+        }
+    }
+
+    /// What the icon draws at one moment: its Floralia glyph, or the older sign for the kinds that stay signs.
+    @ViewBuilder private func drawing(_ spec: LAAMotionActionSpec, _ progress: Double, size: CGFloat, stroke: CGFloat) -> some View {
+        if let flora = spec.flora, let glyph = LAAFloraData.glyphs[flora] {
+            LAAFloraArtwork(glyph, size: Double(size), progress: progress)
+        } else {
+            LAAMotionActionArtwork(kind: spec.kind, selected: spec.selected, open: spec.open, progress: progress, size: size,
+                                   direction: .engage, strokeWidth: stroke)
         }
     }
 

@@ -452,7 +452,7 @@ struct LAAAppShell: View {
         // Kit 0.5.0's bar draws the owner's picture in the right capsule and the card's header
         // (owner name + Administration) itself; the host supplies only the rows.
         .laaGlassTabBar(glassTabs, selection: $selectedTab, isExpanded: $settingsCardOpen,
-                              isHidden: barHidden, app: .owner(version: "")) {
+                              isHidden: barHidden, app: .owner(version: ""), cardMaxHeight: LAABGMRow.cardMaxHeight) {
             LAAAppSettingsCard(openSettings: { settingsCardOpen = false; onRequestSettings() },
                                showsSettingsEntry: false)
             LAASettingsCardDivider()
