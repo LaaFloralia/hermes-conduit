@@ -45,6 +45,7 @@ const METERED_PROVIDERS = new Set([
   'pi-openrouter',
   'pi-deepinfra',
   'pi-fireworks',
+  'devin-cloud',
 ]);
 
 // Mirrors Swift LAAModelFilter normalization (route/prefix/bracket/slash/date stripped, lowercase).
@@ -288,6 +289,10 @@ function restrictionSummaryForPickerRow(row, { chatProvider, supersededBy, isOrc
     workParent = 'manual';
     workChild = 'allowed';
     reason = 'Fireworks Nexus Pro（ZDR・DS1214 UltraFast/Standard・12/27まで無料）。全サブ実装ワーカー主経路（High標準・難所Max・pi-deepinfraのみフェイルオーバー）';
+  } else if (provider === 'devin-cloud') {
+    workParent = 'manual_owner_nonconfidential';
+    workChild = 'forbidden';
+    reason = 'Devin Cloud（laalabx $200枠・2027-01-23期限・ZDR・追加課金$0）。オーナー手動の非機密親Session専用（子・自動・機密・フォールバック禁止）';
   } else if (ownerManualNonConf) {
     workParent = 'manual_owner_nonconfidential';
     workChild = 'forbidden';

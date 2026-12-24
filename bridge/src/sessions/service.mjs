@@ -518,6 +518,10 @@ export function createSessionService({
       throw badRequest('model_choice_invalid', 'DeepInfra/Fireworks DS1214 requires an explicit owner manual pick, a High advisor, or an attached public worker');
     }
 
+    const isManualDevinCloud = offered.provider === 'devin-cloud';
+    if (isManualDevinCloud && (flow || parentId !== null || !owner || confidential || !isOwnerManualPick)) {
+      throw badRequest('model_choice_invalid', 'Devin Cloud (devin-cloud) requires an explicit non-confidential owner manual Session');
+    }
     if (offered.model === 'claude-opus-5-6' && offered.effort === 'max' && !isOwnerManualPick) {
       throw badRequest('model_choice_invalid', 'Opus Max requires an explicit manual owner selection');
     }

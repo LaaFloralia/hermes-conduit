@@ -111,7 +111,7 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
   const baseDefault = (!claudeMaxActive && (isClaudeSubscriptionProfile(impl.defaultProfile) || !filteredAllowed.includes(impl.defaultProfile)))
     ? (filteredAllowed.includes('neon-high') ? 'neon-high' : filteredAllowed[0])
     : (impl.defaultProfile === 'opus-medium' && filteredAllowed.includes('neon-high')
-      && !googleExhausted({ enabled: true, activation: 'google_exhausted' }) ? 'neon-high' : impl.defaultProfile);
+      && !googleExhausted({ enabled: true, activation: 'other_meters_exhausted' }) ? 'neon-high' : impl.defaultProfile);
   const defaultProfile = apiOverride
     ? mapGeminiApiProfile(baseDefault, { includeAgy3p: true })
     : baseDefault;

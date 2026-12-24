@@ -50,17 +50,16 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(rec.valid, true);
   assert.equal(rec.sessionNewEqualsSwitch, true);
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
-  // Owner 2026-12-21: Paid OpenAI API (gpt-6.3-astra-api-high) removed (-1); Muse Glimmer 1.5 30B
-  // Standard (+1 regular) & CHiPS-Abliterated (+1 uncensored) added to Session & Chat pickers
+  // Owner 2026-12-24: +2 Claude API (Opus 5.6 / Sonnet 5.6, $100 cap) & +1 Devin Cloud ($200 cap, Session-only)
   const presetCount = table.orchestratorPresets.length;
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 17 + presetCount);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 17 + presetCount);
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 20 + presetCount);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 20 + presetCount);
   assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => id.includes(':preset:')).length, presetCount);
-  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 17);
-  assert.equal(rec.entrances.chatRegular.eligibleCount, 13);
+  assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:')).length, 20);
+  assert.equal(rec.entrances.chatRegular.eligibleCount, 15);
   assert.equal(rec.entrances.chatUncensored.eligibleCount, 3);
-  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 13);
-  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 13);
+  assert.equal(rec.entrances.staffBulkChat.eligibleCount, 15);
+  assert.equal(rec.entrances.staffBulkVoice.eligibleCount, 15);
   for (const entrance of ['chatRegular', 'chatUncensored', 'staffBulkChat', 'staffBulkVoice']) {
     assert.ok(!rec.entrances[entrance].eligibleIds.some((id) => /opencode-go/i.test(id)), `${entrance} must not offer On Hold`);
   }
@@ -93,6 +92,14 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   const glimmerStd = opts.catalog.entries.find((e) => e.id === 'pi-colab-llm:laa-colab-open-llm-muse-glimmer-std');
   const glimmerChips = opts.catalog.entries.find((e) => e.id === 'pi-colab-llm:laa-colab-open-llm-muse-glimmer-chips');
   assert.ok(glimmerStd && glimmerStd.uncensored === false && glimmerStd.chatProvider === 'laa-pi');
+  const claudeApiOpus = opts.catalog.entries.find((e) => e.id === 'pi-claude-api:claude-opus-5-6');
+  const claudeApiSonnet = opts.catalog.entries.find((e) => e.id === 'pi-claude-api:claude-sonnet-5-6');
+  const devinCloud = opts.catalog.entries.find((e) => e.id === 'devin-cloud:devin-cloud');
+  assert.ok(claudeApiOpus && claudeApiOpus.label.endsWith(' (API)') && claudeApiOpus.manual === true && claudeApiOpus.metered === true);
+  assert.ok(claudeApiSonnet && claudeApiSonnet.label.endsWith(' (API)') && claudeApiSonnet.manual === true && claudeApiSonnet.metered === true);
+  assert.ok(devinCloud && devinCloud.label.endsWith('(Devin)') && devinCloud.manual === true && devinCloud.metered === true);
+  assert.equal(devinCloud.restrictions.workParent, 'manual_owner_nonconfidential');
+  assert.equal(devinCloud.restrictions.workChild, 'forbidden');
   assert.ok(glimmerChips && glimmerChips.uncensored === true && glimmerChips.chatProvider === 'laa-monet-uncensored');
   for (const id of [helium.id, heliumApi.id, glimmerStd.id]) {
     assert.ok(rec.entrances.sessionNew.eligibleIds.includes(id), id);

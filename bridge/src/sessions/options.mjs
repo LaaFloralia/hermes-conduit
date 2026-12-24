@@ -92,7 +92,7 @@ export function claudeMaxEnabledFromFile({ file = resolveModelsFile() } = {}) {
 // entrance names the exact route (2026-11-26, the harness selector).
 const WORK_HARNESSES = ['claude', 'pi', 'codex', 'dsh', 'hermes-claude-api', 'hermes-openai-api', 'antigravity',
   'claude-api', 'pi-openai-api', 'pi-google', 'pi-deepinfra', 'pi-fireworks', 'pi-opencode-go', 'pi-opencode-free',
-  'pi-gemini-api', 'pi-claude-api', 'pi-colab-llm', 'pi-refuseless'];
+  'pi-gemini-api', 'pi-claude-api', 'pi-colab-llm', 'pi-refuseless', 'devin-cloud'];
 // Metered API routes: offered only by hand, with the route in the label, and marked `metered`
 // so a client can say so without keeping its own list.
 const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（API）' },
@@ -100,9 +100,9 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
 const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api']);
-const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'pi-colab-llm', 'pi-refuseless', 'pi-google', 'pi-deepinfra', 'pi-fireworks']);
+const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'pi-colab-llm', 'pi-refuseless', 'pi-google', 'pi-deepinfra', 'pi-fireworks', 'devin-cloud']);
 const UNCENSORED_ROUTES = new Set();
-const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'opencode-go', 'pi-colab-llm', 'pi-refuseless', 'pi-google']);
+const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'pi-opencode-free', 'opencode-free', 'opencode-go', 'pi-colab-llm', 'pi-refuseless', 'pi-google', 'devin-cloud']);
 const NON_DEFAULT_PROVIDERS = new Set([...RETIRED_PROVIDERS, ...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'dsh']);
 const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
@@ -117,6 +117,9 @@ function pickerDisplayLabel(provider, modelId, label) {
   if (modelId === 'gemini-4-neon' || modelId === 'gemini-helium') {
     if (provider === 'antigravity') return `${label}（通常枠）`;
     if (provider === 'pi-google') return `${label}（Pi月間枠）`;
+  }
+  if (provider === 'devin-cloud') {
+    return /\(Devin\)\s*$/i.test(label) ? label : `${label} (Devin)`;
   }
   if (API_DISPLAY_PROVIDERS.has(provider) && !/\(API\)\s*$/i.test(label)) {
     return `${label} (API)`;
@@ -234,7 +237,7 @@ function pickerOptions(table, availability) {
       if (typeof provider !== 'string' || (first && first.provider !== provider) || efforts.has(effort)) continue;
       const wire = wireModel(provider, modelId);
       // Paid/API and Colab routes remain manual opt-in; Antigravity 3p seats require a matching active or manual HQ entrance.
-      const metered = MANUAL_API_ROUTES.has(provider) || provider === 'pi-deepinfra' || provider === 'pi-fireworks';
+      const metered = MANUAL_API_ROUTES.has(provider) || provider === 'pi-deepinfra' || provider === 'pi-fireworks' || provider === 'devin-cloud';
       const manualOptIn = MANUAL_OPT_IN_ROUTES.has(provider);
       const uncensored = declaredUncensored !== null
         ? declaredUncensored
