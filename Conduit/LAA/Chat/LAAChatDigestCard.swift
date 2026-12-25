@@ -184,7 +184,7 @@ struct LAAChatDigestCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .laaChatReadingSurface(model.kind == .reply ? .reply : .notice, radius: LAARadius.card * scale, fallback: LAAColor.surface)
+        .laaChatReadingSurface(model.kind.readingTone, radius: LAARadius.card * scale, fallback: LAAColor.surface)
         .overlay {
             shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule * scale)
                 .accessibilityHidden(true)
@@ -474,10 +474,22 @@ struct LAAChatDigestCard: View {
     }
 }
 
+extension LAAChatDigestCardModel.Kind {
+    /// The surface each notice reads on; its glyph and label still name it.
+    var readingTone: LAAChatReadingTone {
+        switch self {
+        case .reply: .reply
+        case .completionReport, .recoveryAlert: .completion
+        case .importantAlert: .urgent
+        }
+    }
+}
+
 /// Inline, dismissible turn/send failure notice rendered above the composer when
 /// a connected chat's composer stays enabled (`ComposerBar` hides `shownErrorMessage`
 /// while enabled). Styled with LAA DESIGN.md tokens: opaque surface, 1px rule,
-/// 2px leading attention accent bar, no filled plum background or glass.
+/// 2px leading attention accent bar, no filled plum background. Over Liquid
+/// Glass bubbles it is the alert's glass plate, in the composer's one group.
 struct LAAChatTurnFailureBanner: View {
     let message: String
     let onDismiss: () -> Void
@@ -522,7 +534,7 @@ struct LAAChatTurnFailureBanner: View {
         .padding(.leading, LAASpace.s16 * scale)
         .padding(.trailing, LAASpace.s8 * scale)
         .padding(.vertical, LAASpace.s8 * scale)
-        .laaChatReadingSurface(.notice, radius: LAARadius.card * scale, fallback: LAAColor.surface)
+        .laaChatReadingSurface(.urgent, radius: LAARadius.card * scale, fallback: LAAColor.surface)
         .overlay {
             shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule * scale)
                 .accessibilityHidden(true)

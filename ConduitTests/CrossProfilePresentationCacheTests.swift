@@ -194,16 +194,28 @@ final class CrossProfilePresentationCacheTests: XCTestCase {
     /// Persisted namespace contents as [cache-key -> message IDs] for exact
     /// namespace-level assertions. The production record shape is
     /// intentionally private; the storage version key pins this decoding.
-    private func persistedCache(from defaults: UserDefaults) -> [String: [String]] {
-        struct Entry: Decodable {
-            struct Row: Decodable { let id: String }
-            let messages: [Row]
+    private func persistedCache(from cache: SessionPresentationCache) -> [String: [String]] {
+        struct Record: Decodable {
+            struct Session: Decodable {
+                struct Row: Decodable { let id: String }
+                let messages: [Row]
+            }
+            let key: String
+            let session: Session
         }
-        guard let data = defaults.data(forKey: "conduit.sessionPresentation.v1"),
-              let map = try? JSONDecoder().decode([String: Entry].self, from: data) else {
+        let directory = cache.scopeDirectoryForTesting
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
             return [:]
         }
-        return map.mapValues { $0.messages.map(\.id) }
+        var result: [String: [String]] = [:]
+        for file in files {
+            let name = file.lastPathComponent
+            guard name.hasSuffix(".json"), !name.hasSuffix(".pending.json"), name != "tombstones.json" else { continue }
+            guard let data = try? Data(contentsOf: file),
+                  let record = try? JSONDecoder().decode(Record.self, from: data) else { continue }
+            result[record.key] = record.session.messages.map(\.id)
+        }
+        return result
     }
 
     // MARK: - Tests
@@ -282,7 +294,7 @@ final class CrossProfilePresentationCacheTests: XCTestCase {
         // identity may never appear under work, work's own row (written by
         // its post-switch resume) holds only its own transcript, and the
         // final store contains exactly these two namespaced entries.
-        let store = persistedCache(from: harness.defaults)
+        let store = persistedCache(from: harness.cache)
         XCTAssertNil(store["work|session-a"])
         for (key, ids) in store where key.hasPrefix("work|") {
             XCTAssertEqual(
@@ -367,7 +379,7 @@ final class CrossProfilePresentationCacheTests: XCTestCase {
         gate.release()
         await parkedOperation?.value
 
-        let store = persistedCache(from: harness.defaults)
+        let store = persistedCache(from: harness.cache)
         XCTAssertNil(
             store["work|session-a"],
             "The stale task must not deposit session-A presentation data into the work namespace"
@@ -436,7 +448,7 @@ final class CrossProfilePresentationCacheTests: XCTestCase {
         // be persisted during or after the aborted attempt beyond the
         // pre-flip boundary write: exactly the restored profile's own
         // namespace survives.
-        let store = persistedCache(from: harness.defaults)
+        let store = persistedCache(from: harness.cache)
         XCTAssertEqual(
             Set(store.keys),
             Set(["default|session-a"]),
@@ -495,7 +507,7 @@ final class CrossProfilePresentationCacheTests: XCTestCase {
         await parkedOperation?.value
 
         XCTAssertNil(
-            persistedCache(from: harness.defaults)["work|session-a"],
+            persistedCache(from: harness.cache)["work|session-a"],
             "The round-tripped flush must stay fenced despite the matching profile string"
         )
         XCTAssertEqual(
@@ -503,7 +515,7 @@ final class CrossProfilePresentationCacheTests: XCTestCase {
             "ts-a1",
             "The original profile's transcript must survive the round trip"
         )
-        let store = persistedCache(from: harness.defaults)
+        let store = persistedCache(from: harness.cache)
         for (key, ids) in store where key.hasPrefix("work|") {
             XCTAssertEqual(
                 Set(ids),

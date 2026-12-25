@@ -2608,4 +2608,138 @@ final class CompactResumeTranscriptTests: XCTestCase {
             "pagination": pagination
         ])
     }
+
+    // MARK: - Forward-delta persisted transcript sync (wp3)
+
+    func testDeltaQueryCarriesCursorAndContractParams() {
+        let cursor = PersistedTranscriptDeltaCursor(
+            lastRowID: "row-42",
+            revision: "rev-7",
+            compactionEpoch: "epoch-2"
+        )
+        let query = PersistedTranscriptDelta.query(cursor: cursor, limit: 40)
+        XCTAssertTrue(query.hasPrefix("?"))
+        XCTAssertTrue(query.contains("after_row_id=row-42"))
+        XCTAssertTrue(query.contains("since_revision=rev-7"))
+        XCTAssertTrue(query.contains("compaction_epoch=epoch-2"))
+        XCTAssertTrue(query.contains("order=latest"))
+        XCTAssertTrue(query.contains("include_compacted=true"))
+        XCTAssertTrue(query.contains("inline_images=false"))
+        XCTAssertTrue(query.contains("limit=40"))
+    }
+
+    func testDeltaQueryOmitsAbsentRevisionAndEpoch() {
+        let cursor = PersistedTranscriptDeltaCursor(lastRowID: "row-1", revision: nil, compactionEpoch: nil)
+        let query = PersistedTranscriptDelta.query(cursor: cursor)
+        XCTAssertTrue(query.contains("after_row_id=row-1"))
+        XCTAssertFalse(query.contains("since_revision"))
+        XCTAssertFalse(query.contains("compaction_epoch"))
+    }
+
+    func testCursorFromPayloadReadsDeltaContract() {
+        let cursor = PersistedTranscriptDelta.cursor(from: [
+            "last_row_id": "row-9",
+            "transcript_revision": "rev-3",
+            "compaction_epoch": "epoch-1",
+        ])
+        XCTAssertEqual(cursor, PersistedTranscriptDeltaCursor(
+            lastRowID: "row-9", revision: "rev-3", compactionEpoch: "epoch-1"
+        ))
+        XCTAssertNil(PersistedTranscriptDelta.cursor(from: [:]))
+        XCTAssertNil(PersistedTranscriptDelta.cursor(from: ["last_row_id": "   "]))
+    }
+
+    func testDeltaOutcomeAppendsRowsAndAdvancesCursor() {
+        let cursor = PersistedTranscriptDeltaCursor(lastRowID: "row-1", revision: "rev-1", compactionEpoch: "epoch-1")
+        let rows = [ChatMessage(id: "row-2", role: .assistant, content: "New", timestamp: "2")]
+        let outcome = PersistedTranscriptDelta.outcome(
+            payload: [
+                "last_row_id": "row-2",
+                "transcript_revision": "rev-1",
+                "compaction_epoch": "epoch-1",
+            ],
+            rows: rows,
+            cursor: cursor
+        )
+        XCTAssertEqual(outcome, .appended(
+            rows: rows,
+            cursor: PersistedTranscriptDeltaCursor(lastRowID: "row-2", revision: "rev-1", compactionEpoch: "epoch-1")
+        ))
+    }
+
+    func testDeltaOutcomeRequiresResyncOnFlagOrEpochOrRevisionChange() {
+        let cursor = PersistedTranscriptDeltaCursor(lastRowID: "row-1", revision: "rev-1", compactionEpoch: "epoch-1")
+        let rows = [ChatMessage(id: "row-2", role: .assistant, content: "New", timestamp: "2")]
+
+        XCTAssertEqual(
+            PersistedTranscriptDelta.outcome(
+                payload: ["resync_required": true, "last_row_id": "row-2"],
+                rows: rows, cursor: cursor
+            ),
+            .resyncRequired,
+            "An explicit resync_required always replaces the tail"
+        )
+        XCTAssertEqual(
+            PersistedTranscriptDelta.outcome(
+                payload: ["last_row_id": "row-2", "compaction_epoch": "epoch-2"],
+                rows: rows, cursor: cursor
+            ),
+            .resyncRequired,
+            "A changed compaction epoch invalidates the delta"
+        )
+        XCTAssertEqual(
+            PersistedTranscriptDelta.outcome(
+                payload: ["last_row_id": "row-2", "transcript_revision": "rev-2"],
+                rows: rows, cursor: cursor
+            ),
+            .resyncRequired,
+            "A rotated transcript revision invalidates the delta"
+        )
+    }
+
+    func testDeltaOutcomeUnsupportedWithoutDeltaContract() {
+        let cursor = PersistedTranscriptDeltaCursor(lastRowID: "row-1", revision: "rev-1", compactionEpoch: "epoch-1")
+        let rows = [ChatMessage(id: "row-2", role: .assistant, content: "New", timestamp: "2")]
+        XCTAssertEqual(
+            PersistedTranscriptDelta.outcome(payload: [:], rows: rows, cursor: cursor),
+            .unsupported,
+            "A gateway without last_row_id answers the ordinary tail page"
+        )
+    }
+
+    func testReplacingTailKeepsPrefixBeforeOverlapAndReplacesFromThere() {
+        let held = [
+            ChatMessage(id: "a", role: .user, content: "A", timestamp: "1"),
+            ChatMessage(id: "b", role: .assistant, content: "B", timestamp: "2"),
+            ChatMessage(id: "c", role: .user, content: "C", timestamp: "3"),
+            ChatMessage(id: "d", role: .assistant, content: "D", timestamp: "4"),
+        ]
+        let page = [
+            ChatMessage(id: "c", role: .user, content: "C2", timestamp: "3"),
+            ChatMessage(id: "d", role: .assistant, content: "D2", timestamp: "4"),
+            ChatMessage(id: "e", role: .assistant, content: "E", timestamp: "5"),
+        ]
+        let replaced = PersistedTranscriptDelta.replacingTail(held, with: page)
+        XCTAssertEqual(replaced.map(\.id), ["a", "b", "c", "d", "e"])
+        XCTAssertEqual(replaced.first { $0.id == "c" }?.content, "C2", "The page replaces the overlapping tail")
+    }
+
+    func testReplacingTailWithNoOverlapReplacesWholeTranscript() {
+        let held = [ChatMessage(id: "a", role: .user, content: "A", timestamp: "1")]
+        let page = [
+            ChatMessage(id: "x", role: .user, content: "X", timestamp: "2"),
+            ChatMessage(id: "y", role: .assistant, content: "Y", timestamp: "3"),
+        ]
+        XCTAssertEqual(PersistedTranscriptDelta.replacingTail(held, with: page).map(\.id), ["x", "y"])
+        XCTAssertEqual(PersistedTranscriptDelta.replacingTail(held, with: []).map(\.id), ["a"],
+                       "An empty page never erases the transcript")
+    }
+
+    func testReplacingTailIsBoundedToTheNewestRows() {
+        let held = (0..<5).map { ChatMessage(id: "h\($0)", role: .user, content: "\($0)", timestamp: "\($0)") }
+        let page = (0..<5).map { ChatMessage(id: "p\($0)", role: .assistant, content: "\($0)", timestamp: "\($0)") }
+        let replaced = PersistedTranscriptDelta.replacingTail(held, with: page, cap: 4)
+        XCTAssertEqual(replaced.map(\.id), ["p1", "p2", "p3", "p4"])
+    }
+
 }

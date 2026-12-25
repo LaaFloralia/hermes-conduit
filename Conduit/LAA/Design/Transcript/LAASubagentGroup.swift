@@ -9,6 +9,7 @@ struct LAASubagentGroup: View {
     let children: [LAAWorkingChild]
     let open: (LAAWorkingChild) -> Void
     var identifier = "transcript.subagents"
+    @Environment(\.laaBubble) private var bubble
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
@@ -18,9 +19,10 @@ struct LAASubagentGroup: View {
                 LAASubagentRow(child: child, open: open, identifier: identifier + ".row")
             }
         }
-        .background(LAAColor.surface, in: shape)
-        .overlay { shape.strokeBorder(LAAColor.separator, lineWidth: 1) }
         .clipShape(shape)
+        // Chat's Liquid Glass bubbles; Work and the standard ones keep the card.
+        .laaChatReadingSurface(.neutral, radius: LAARadius.card, fallback: LAAColor.surface)
+        .overlay { if bubble != .glass { shape.strokeBorder(LAAColor.separator, lineWidth: 1) } }
         .frame(maxWidth: LAATranscriptMetrics.proseMeasure ?? .infinity, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -119,6 +121,8 @@ struct LAASubagentSheet: View {
                             .accessibilityIdentifier("transcript.subagents.sheet.summary")
                     }
                     LAASubagentGroup(children: children, open: open, identifier: "transcript.subagents.sheet")
+                        // On the sheet's paper, not over the photo.
+                        .environment(\.laaBubble, .standard)
                 }
                 .padding(LAASpacing.horizontal)
             }

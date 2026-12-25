@@ -7,6 +7,14 @@ import XCTest
 
 final class LAAChatDigestTests: XCTestCase {
 
+    /// Each notice reads on its own surface; the label still names it.
+    func testEachNoticeReadsOnItsOwnSurface() {
+        XCTAssertEqual(LAAChatDigestCardModel.Kind.reply.readingTone, .reply)
+        XCTAssertEqual(LAAChatDigestCardModel.Kind.completionReport.readingTone, .completion)
+        XCTAssertEqual(LAAChatDigestCardModel.Kind.recoveryAlert.readingTone, .completion)
+        XCTAssertEqual(LAAChatDigestCardModel.Kind.importantAlert.readingTone, .urgent)
+    }
+
     func testBatchCompletionReportBecomesStructuredCardAndStripsTechnicalNoise() {
         let raw = """
         検証済みの完了項目（5件）をお届けします。

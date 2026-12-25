@@ -654,12 +654,14 @@ struct LAAWorkingJumpButton: View {
     }
 }
 
-/// Luminous left-to-right sweep matching the reference choreography (~40% dim base
+/// Luminous left-to-right sweep matching the reference choreography (a dim base
 /// with a ~36% width highlight beam sweeping in 1.25s + 0.45s pause = 1.7s cycle).
 /// Static full-contrast readable text under Reduce Motion.
 struct LAAShimmerTextModifier: ViewModifier {
     var active: Bool = true
-    var baseOpacity: Double = 0.40
+    /// The words between sweeps: 4.5:1 or better in every theme on the
+    /// metadata plate. 0.40 left "Thinking" at 2.2:1 in light.
+    var baseOpacity: Double = 0.72
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -755,9 +757,21 @@ private struct LAAFloatingGlass<S: Shape & InsettableShape>: ViewModifier {
     let shape: S
     var id: String? = nil
     var namespace: Namespace.ID? = nil
+    @Environment(\.laaBackgroundKind) private var kind
+    @Environment(\.laaBubble) private var bubble
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.laaWallpaperGround) private var ground
+
+    /// Over a photo the glass alone does not hold the pill's muted words, so
+    /// the same plate as the transcript's metadata lies under them.
+    private var plate: Color {
+        guard kind == .photo, bubble == .glass else { return .clear }
+        let palette = LAAChatReadingTone.palette(dark: scheme == .dark)
+        return palette.surface.opacity(LAAChatReadingTone.metadata.opacity(palette, ground: ground))
+    }
 
     func body(content: Content) -> some View {
-        content.laaInteractiveGlass(
+        content.background(plate, in: shape).laaInteractiveGlass(
             in: shape,
             interactive: true,
             glassID: id,

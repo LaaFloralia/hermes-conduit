@@ -285,7 +285,7 @@ struct LAATypingDots: View {
                         .foregroundStyle(LAAColor.text)
                         .fixedSize()
                 }
-            }.frame(minHeight: 44).contentShape(Rectangle())
+            }.laaPhotoSupportingText().frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain)
             .accessibilityLabel(String("Show Activity Log"))
             .accessibilityValue(phrase ?? "")

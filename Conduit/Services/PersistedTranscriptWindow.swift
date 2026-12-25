@@ -121,6 +121,114 @@ enum PersistedTranscriptPagination {
     }
 }
 
+/// Forward-delta cursor for the persisted transcript tail. A gateway that
+/// advertises the delta contract answers a tail read with `last_row_id`,
+/// `transcript_revision` and `compaction_epoch`; a later read asks for rows
+/// after `last_row_id` under the same revision and epoch. A gateway without
+/// the contract ignores the extra query parameters and answers the ordinary
+/// tail page, which the caller already handles.
+struct PersistedTranscriptDeltaCursor: Equatable {
+    let lastRowID: String
+    let revision: String?
+    let compactionEpoch: String?
+}
+
+enum PersistedTranscriptDeltaOutcome: Equatable {
+    /// Rows strictly after the cursor, in chronological order, and the
+    /// cursor the response advanced to.
+    case appended(rows: [ChatMessage], cursor: PersistedTranscriptDeltaCursor)
+    /// The gateway could not serve a delta (compaction changed the epoch,
+    /// the revision rotated, or it said `resync_required`): the caller must
+    /// replace the tail with the bounded authoritative page.
+    case resyncRequired
+    /// The response carries no delta contract: treat it as the ordinary
+    /// tail page.
+    case unsupported
+}
+
+enum PersistedTranscriptDelta {
+    /// Query for rows after `cursor`. Only sent when a cursor exists; a
+    /// gateway without the delta contract ignores the extra parameters and
+    /// answers the ordinary tail page.
+    static func query(
+        cursor: PersistedTranscriptDeltaCursor,
+        limit: Int = PersistedTranscriptPagination.pageSize
+    ) -> String {
+        var parts = [
+            "limit=\(limit)",
+            "order=latest",
+            "include_compacted=true",
+            "inline_images=false",
+            "after_row_id=\(escape(cursor.lastRowID))",
+        ]
+        if let revision = cursor.revision, !revision.isEmpty {
+            parts.append("since_revision=\(escape(revision))")
+        }
+        if let epoch = cursor.compactionEpoch, !epoch.isEmpty {
+            parts.append("compaction_epoch=\(escape(epoch))")
+        }
+        return "?" + parts.joined(separator: "&")
+    }
+
+    /// The cursor a tail or delta response advances to, when it carries the
+    /// delta contract (`last_row_id`). Nil for a gateway without it.
+    static func cursor(from payload: [String: Any]) -> PersistedTranscriptDeltaCursor? {
+        guard let lastRowID = payload["last_row_id"] as? String,
+              !lastRowID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return PersistedTranscriptDeltaCursor(
+            lastRowID: lastRowID,
+            revision: payload["transcript_revision"] as? String,
+            compactionEpoch: payload["compaction_epoch"] as? String
+        )
+    }
+
+    /// Classifies a delta response against the cursor it was asked with.
+    /// `rows` are the already-normalized rows of the response.
+    static func outcome(
+        payload: [String: Any],
+        rows: [ChatMessage],
+        cursor: PersistedTranscriptDeltaCursor
+    ) -> PersistedTranscriptDeltaOutcome {
+        if payload["resync_required"] as? Bool == true { return .resyncRequired }
+        if let epoch = payload["compaction_epoch"] as? String,
+           let previous = cursor.compactionEpoch,
+           !epoch.isEmpty, epoch != previous {
+            return .resyncRequired
+        }
+        if let revision = payload["transcript_revision"] as? String,
+           let previous = cursor.revision,
+           !revision.isEmpty, revision != previous {
+            return .resyncRequired
+        }
+        guard let next = Self.cursor(from: payload) else { return .unsupported }
+        return .appended(rows: rows, cursor: next)
+    }
+
+    /// Replaces the tail of `held` with the bounded authoritative `page`
+    /// after a `resync_required`: the held prefix before the first row the
+    /// page overlaps stays, and everything from there on is the page. A page
+    /// that overlaps nothing replaces the whole held transcript. Bounded to
+    /// `cap` rows from the newest end.
+    static func replacingTail(
+        _ held: [ChatMessage],
+        with page: [ChatMessage],
+        cap: Int = PersistedTranscriptPagination.maxHeldRows
+    ) -> [ChatMessage] {
+        guard !page.isEmpty else { return held }
+        let pageIDs = Set(page.map(\.id))
+        let cut = held.firstIndex { pageIDs.contains($0.id) } ?? held.count
+        var merged = Array(held[..<cut])
+        var seen = Set(merged.map(\.id))
+        for row in page where seen.insert(row.id).inserted { merged.append(row) }
+        if merged.count > cap { merged = Array(merged.suffix(cap)) }
+        return merged
+    }
+
+    private static func escape(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? value
+    }
+}
+
 /// Identity-safe per-active-session state of the loaded persisted-transcript
 /// window. One value describes "how much of this conversation's persisted
 /// history is on screen and whether older pages remain" — the pagination

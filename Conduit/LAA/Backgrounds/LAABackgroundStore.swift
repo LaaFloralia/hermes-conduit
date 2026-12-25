@@ -34,6 +34,10 @@ struct LAABackground: Codable, Equatable {
     /// Maximum encoded RGB component in the saved photo, in sRGB. It is a
     /// conservative bound on every pixel, including bright coloured pixels.
     var brightestComponent: Double = 1
+    /// The photo's darkest region, a cell about a glyph wide, in encoded sRGB:
+    /// what dark ink is judged against, as light ink is against the brightest
+    /// pixel. Nil until sampled; the store samples an older record once.
+    var darkestRegion: Double? = nil
     var photoID: String? = nil
     /// The bubbles the owner chose in the sheet; nil follows the background.
     var bubbleChoice: Bubble? = nil
@@ -46,14 +50,16 @@ struct LAABackground: Codable, Equatable {
     var bubble: Bubble { bubbleChoice ?? (kind == .photo ? .glass : .standard) }
 
     private enum CodingKeys: String, CodingKey {
-        case kind, dim, blur, brightestComponent, photoID, bubbleChoice, bubble, fitMode, photoScale, photoOffsetY
+        case kind, dim, blur, brightestComponent, darkestRegion
+        case photoID, bubbleChoice, bubble, fitMode, photoScale, photoOffsetY
     }
 
     init(kind: Kind = .paper, dim: Double = 0, blur: Double = 0, brightestComponent: Double = 1,
-         photoID: String? = nil, bubbleChoice: Bubble? = nil,
+         darkestRegion: Double? = nil, photoID: String? = nil, bubbleChoice: Bubble? = nil,
          fitMode: FitMode = .auto, photoScale: Double = 1.0, photoOffsetY: Double = 0.0) {
         self.kind = kind; self.dim = dim; self.blur = blur
         self.brightestComponent = brightestComponent; self.photoID = photoID; self.bubbleChoice = bubbleChoice
+        self.darkestRegion = darkestRegion
         self.fitMode = fitMode; self.photoScale = photoScale; self.photoOffsetY = photoOffsetY
     }
 
@@ -67,6 +73,7 @@ struct LAABackground: Codable, Equatable {
         dim = try container.decode(Double.self, forKey: .dim)
         blur = try container.decode(Double.self, forKey: .blur)
         brightestComponent = try container.decode(Double.self, forKey: .brightestComponent)
+        darkestRegion = (try? container.decodeIfPresent(Double.self, forKey: .darkestRegion)) ?? nil
         photoID = try container.decodeIfPresent(String.self, forKey: .photoID)
         if let choice = try? container.decodeIfPresent(Bubble.self, forKey: .bubbleChoice) {
             bubbleChoice = choice
@@ -84,6 +91,7 @@ struct LAABackground: Codable, Equatable {
         try container.encode(dim, forKey: .dim)
         try container.encode(blur, forKey: .blur)
         try container.encode(brightestComponent, forKey: .brightestComponent)
+        try container.encodeIfPresent(darkestRegion, forKey: .darkestRegion)
         try container.encodeIfPresent(photoID, forKey: .photoID)
         try container.encodeIfPresent(bubbleChoice, forKey: .bubbleChoice)
         try container.encode(fitMode, forKey: .fitMode)
@@ -93,6 +101,14 @@ struct LAABackground: Codable, Equatable {
 
     var safeDim: Double {
         kind == .photo ? max(dim.clamped(to: 0...0.6), Self.minimumDim(brightestComponent)) : 0
+    }
+
+    /// The black drawn over the photo. The automatic part keeps light ink
+    /// legible, so only the dark appearance needs it: under dark ink it only
+    /// greyed the picture (owner's 7:45 capture, 2026-12-25).
+    func appliedDim(dark: Bool) -> Double {
+        guard kind == .photo else { return 0 }
+        return dark ? safeDim : (dim.isFinite ? dim.clamped(to: 0...0.6) : 0)
     }
 
     static func minimumDim(_ maxComponent: Double) -> Double {
@@ -107,6 +123,7 @@ struct LAABackground: Codable, Equatable {
         dim = dim.isFinite ? dim.clamped(to: 0...0.6) : 0
         blur = blur.isFinite ? blur.clamped(to: 0...20) : 0
         brightestComponent = brightestComponent.isFinite ? brightestComponent.clamped(to: 0...1) : 1
+        darkestRegion = darkestRegion.flatMap { $0.isFinite ? $0.clamped(to: 0...1) : nil }
         photoScale = photoScale.isFinite ? photoScale.clamped(to: 0.5...3.0) : 1.0
         photoOffsetY = photoOffsetY.isFinite ? photoOffsetY.clamped(to: -0.5...0.5) : 0.0
     }
@@ -175,6 +192,11 @@ final class LAABackgroundStore: ObservableObject {
             settingCache[key] = fallback
             return fallback
         }
+        if value.kind == .photo, value.darkestRegion == nil, let photo = image(named: value.photoID)?.cgImage {
+            // A photo saved before the sample: read it once and keep it.
+            value.darkestRegion = LAABackgroundPhoto.darkestRegion(photo)
+            try? JSONEncoder().encode(Record(key: key, background: value)).write(to: settingURL(key), options: .atomic)
+        }
         settingCache[key] = value
         return value
     }
@@ -221,7 +243,8 @@ final class LAABackgroundStore: ObservableObject {
             imageCache[photoID] = decoded
         }
         do {
-            try save(LAABackground(kind: .photo, dim: dim, blur: blur, brightestComponent: photo.maxComponent, photoID: photoID,
+            try save(LAABackground(kind: .photo, dim: dim, blur: blur, brightestComponent: photo.maxComponent,
+                                   darkestRegion: photo.darkestRegion, photoID: photoID,
                                    bubbleChoice: existing.bubbleChoice,
                                    fitMode: fitMode ?? existing.fitMode,
                                    photoScale: photoScale ?? existing.photoScale,
@@ -280,7 +303,7 @@ final class LAABackgroundStore: ObservableObject {
 enum LAABackgroundError: Error { case invalidPhoto, missingPhoto }
 
 enum LAABackgroundPhoto {
-    static func prepare(_ data: Data) throws -> (data: Data, maxComponent: Double) {
+    static func prepare(_ data: Data) throws -> (data: Data, maxComponent: Double, darkestRegion: Double) {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -304,7 +327,32 @@ enum LAABackgroundPhoto {
         for index in stride(from: 0, to: pixels.count, by: 4) {
             brightest = max(brightest, pixels[index], pixels[index + 1], pixels[index + 2])
         }
-        return (jpeg, Double(brightest) / 255)
+        return (jpeg, Double(brightest) / 255, darkestRegion(saved))
+    }
+
+    /// The darkest cell of the photo drawn 32 cells across its shorter side:
+    /// about 14 pt each on a 440 pt screen, the ground one glyph sits on.
+    /// Read when a photo is saved or first loaded, never per visible row.
+    /// An unreadable photo counts as black, the hardest ground for dark ink.
+    static func darkestRegion(_ photo: CGImage) -> Double {
+        let shorter = min(photo.width, photo.height)
+        guard shorter > 0, let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return 0 }
+        let step = max(1, Double(shorter) / 32)
+        let width = max(1, Int((Double(photo.width) / step).rounded()))
+        let height = max(1, Int((Double(photo.height) / step).rounded()))
+        var cells = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = cells.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: colorSpace,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.interpolationQuality = .high
+            context.draw(photo, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return 0 }
+        return stride(from: 0, to: cells.count, by: 4).map { index in
+            (0.2126 * Double(cells[index]) + 0.7152 * Double(cells[index + 1]) + 0.0722 * Double(cells[index + 2])) / 255
+        }.min() ?? 0
     }
 }
 #endif

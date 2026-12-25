@@ -598,7 +598,7 @@ private struct V2ConnectionLine: View {
                     .lineLimit(1)
             }
             .laaPhotoSupportingText()
-            .foregroundStyle(connecting ? Color.orange : Color.red)
+            .foregroundStyle(connecting ? ChatCardInk.waiting : ChatCardInk.failed)
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .transition(.opacity)
             .accessibilityElement(children: .ignore)

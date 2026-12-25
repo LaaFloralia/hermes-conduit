@@ -63,6 +63,11 @@ extension AppState {
     /// stalled: waiting for the connection is what the message is for.
     static let pendingComposerSendStallLimit: TimeInterval = 30
 
+    /// A message queued while reconnecting is only replayed automatically
+    /// within this age: past it the chat may have moved on, so its words go
+    /// back to the composer instead.
+    static let pendingComposerSendReplayAgeLimit: TimeInterval = 5 * 60
+
     var composerChatOnScreen: ComposerChatOnScreen {
         if showsPendingNewChat { return .newChat }
         if showsOfflineChatCopy, let copy = offlineChatPresentation {
@@ -172,6 +177,7 @@ extension AppState {
         } else {
             guard let chat = waitingChatOnScreen() else { return false }
             pending = PendingComposerSend(
+                queuedDuringReconnect: turnState == .reconnecting || turnState == .synchronizing,
                 draftText: trimmed,
                 attachments: attachments,
                 replyReference: replyReference,
@@ -360,6 +366,20 @@ extension AppState {
             settleBlockedPendingComposerSend(pending, recheckWhenDisconnected: true)
             return
         }
+        // A message queued while reconnecting may already have reached
+        // Hermes before the socket dropped. Replay it automatically only
+        // when the gateway can deduplicate by `client_turn_id` and the wait
+        // is still short; otherwise fail closed to the draft with a notice.
+        if pending.queuedDuringReconnect {
+            guard let client, client.supportsClientTurnID else {
+                returnPendingComposerSendToDraft(pending)
+                return
+            }
+            guard Date().timeIntervalSince(pending.queuedAt) <= Self.pendingComposerSendReplayAgeLimit else {
+                returnPendingComposerSendToDraft(pending)
+                return
+            }
+        }
         deliverPendingComposerSend(pending)
     }
 
@@ -374,6 +394,11 @@ extension AppState {
         if pendingComposerSendHasStalled(pending) {
             returnPendingComposerSendToDraft(pending)
         } else if isConnected || recheckWhenDisconnected {
+            // A waiting message held on a connected socket in a transitional
+            // state with nothing scheduled is a wedge: arm the ordinary
+            // recovery so the message can go instead of waiting out the
+            // stall limit.
+            rearmUnownedTransportRecoveryIfWedged()
             recheckPendingComposerSendSoon()
         }
     }
@@ -409,7 +434,7 @@ extension AppState {
         Task { @MainActor [weak self] in
             guard let self else { return }
             #if LAA_BUILD
-            let sent = await LAAChatTurnIdentity.$pendingID.withValue(pending.id) {
+            let sent = await LAAChatTurnIdentity.$pendingID.withValue(pending.clientTurnID) {
                 await self.submitComposer(text: pending.outboundText, attachments: pending.attachments, context: context)
             }
             #else

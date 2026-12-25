@@ -9,7 +9,194 @@
 //  transcript itself.
 //
 
+import CryptoKit
 import Foundation
+
+/// File-backed presentation store, scoped by (dashboard, profile, session).
+///
+/// Each cached conversation is its own JSON file written atomically with
+/// complete-until-first-user-authentication protection and excluded from
+/// backups, so a presentation copy is unreadable from a device that has not
+/// been unlocked since boot and never leaves the device through iCloud or
+/// Finder backups. The legacy UserDefaults blobs are removed once on first
+/// use; nothing here reads or writes `UserDefaults.standard`.
+final class SessionPresentationFileStore {
+    /// Complete-until-first-user-authentication: unreadable from a device
+    /// that has not been unlocked since boot, while still writable at the
+    /// background transition after the device locks.
+    static let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+
+    /// The legacy UserDefaults keys the pre-file store wrote. Removed once
+    /// when a file-backed cache is created on the same defaults.
+    static let legacyKeys = [
+        "conduit.sessionPresentation.v1",
+        "conduit.sessionPresentation.pendingTools.v1",
+        "conduit.sessionPresentation.tombstones.v1",
+    ]
+
+    /// One cached conversation record. The key travels inside the file so
+    /// the file name can be a fixed-length hash of any session id.
+    fileprivate struct SessionRecord: Codable {
+        let key: String
+        let session: SessionPresentationCache.CachedSession
+    }
+
+    /// One conversation's pending tool side records.
+    fileprivate struct PendingRecord: Codable {
+        let key: String
+        let records: [SessionPresentationCache.CachedMessage]
+    }
+
+    private let root: URL
+    private let fileManager: FileManager
+
+    /// The directory every dashboard's presentation files live under.
+    var rootDirectory: URL { root }
+
+    init(root: URL, fileManager: FileManager = .default) {
+        self.root = root
+        self.fileManager = fileManager
+    }
+
+    static func defaultRoot(fileManager: FileManager = .default) -> URL {
+        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fileManager.temporaryDirectory
+        return base.appendingPathComponent("SessionPresentation", isDirectory: true)
+    }
+
+    /// Removes the pre-file UserDefaults blobs. Idempotent.
+    static func removeLegacyDefaults(_ defaults: UserDefaults) {
+        for key in legacyKeys where defaults.object(forKey: key) != nil {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    // MARK: Scope directories
+
+    func scopeDirectory(_ scope: String) -> URL {
+        root.appendingPathComponent(Self.safeComponent(scope), isDirectory: true)
+    }
+
+    private static func safeComponent(_ value: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.addingPercentEncoding(withAllowedCharacters: allowed) ?? "default"
+    }
+
+    private static func fileStem(forKey key: String) -> String {
+        SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func sessionFileURL(key: String, scope: String) -> URL {
+        scopeDirectory(scope).appendingPathComponent(Self.fileStem(forKey: key) + ".json")
+    }
+
+    private func pendingFileURL(key: String, scope: String) -> URL {
+        scopeDirectory(scope).appendingPathComponent(Self.fileStem(forKey: key) + ".pending.json")
+    }
+
+    private func tombstonesFileURL(scope: String) -> URL {
+        scopeDirectory(scope).appendingPathComponent("tombstones.json")
+    }
+
+    // MARK: Sessions
+
+    /// Raw bytes of every cached conversation file in `scope`, by cache key.
+    func loadSessionData(scope: String) -> [String: Data] {
+        let directory = scopeDirectory(scope)
+        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
+            return [:]
+        }
+        var result: [String: Data] = [:]
+        for file in files where file.pathExtension == "json"
+            && !file.lastPathComponent.hasSuffix(".pending.json")
+            && file.lastPathComponent != "tombstones.json" {
+            guard let data = try? Data(contentsOf: file),
+                  let record = try? JSONDecoder().decode(SessionRecord.self, from: data) else { continue }
+            result[record.key] = data
+        }
+        return result
+    }
+
+    @discardableResult
+    func writeSession(_ data: Data, key: String, scope: String) -> Bool {
+        write(data, to: sessionFileURL(key: key, scope: scope), scope: scope)
+    }
+
+    func removeSession(key: String, scope: String) {
+        try? fileManager.removeItem(at: sessionFileURL(key: key, scope: scope))
+    }
+
+    // MARK: Pending tool side records
+
+    func loadPendingData(scope: String) -> [String: Data] {
+        let directory = scopeDirectory(scope)
+        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
+            return [:]
+        }
+        var result: [String: Data] = [:]
+        for file in files where file.lastPathComponent.hasSuffix(".pending.json") {
+            guard let data = try? Data(contentsOf: file),
+                  let record = try? JSONDecoder().decode(PendingRecord.self, from: data) else { continue }
+            result[record.key] = data
+        }
+        return result
+    }
+
+    @discardableResult
+    func writePending(_ data: Data, key: String, scope: String) -> Bool {
+        write(data, to: pendingFileURL(key: key, scope: scope), scope: scope)
+    }
+
+    func removePending(key: String, scope: String) {
+        try? fileManager.removeItem(at: pendingFileURL(key: key, scope: scope))
+    }
+
+    // MARK: Tombstones
+
+    func loadTombstones(scope: String) -> Data? {
+        try? Data(contentsOf: tombstonesFileURL(scope: scope))
+    }
+
+    func storeTombstones(_ data: Data?, scope: String) {
+        let url = tombstonesFileURL(scope: scope)
+        guard let data else {
+            try? fileManager.removeItem(at: url)
+            return
+        }
+        write(data, to: url, scope: scope)
+    }
+
+    // MARK: Purge
+
+    /// Removes one dashboard's whole presentation directory.
+    func purgeDashboard(_ scope: String) {
+        try? fileManager.removeItem(at: scopeDirectory(scope))
+    }
+
+    /// Removes every dashboard's presentation directory.
+    func purgeAll() {
+        try? fileManager.removeItem(at: root)
+    }
+
+    @discardableResult
+    private func write(_ data: Data, to url: URL, scope: String) -> Bool {
+        do {
+            let directory = scopeDirectory(scope)
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            var rootURL = root
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? rootURL.setResourceValues(values)
+            var directoryURL = directory
+            try? directoryURL.setResourceValues(values)
+            try data.write(to: url, options: Self.writeOptions)
+            return true
+        } catch {
+            return false
+        }
+    }
+}
 
 final class SessionPresentationCache {
     /// The app's instance writes to disk off the main thread: every caller
@@ -87,7 +274,7 @@ final class SessionPresentationCache {
         }
     }
 
-    private struct CachedMessage: Codable, Equatable {
+    fileprivate struct CachedMessage: Codable, Equatable {
         var id: String
         var role: MessageRole
         var signature: String
@@ -128,7 +315,7 @@ final class SessionPresentationCache {
         }
     }
 
-    private struct CachedSession: Codable {
+    fileprivate struct CachedSession: Codable {
         var updatedAt: Date
         var messages: [CachedMessage]
         var unconfirmedPendingDecisionAt: Date?
@@ -138,25 +325,27 @@ final class SessionPresentationCache {
     /// ambiguous for pending decisions. Keep an unconfirmed decision across a
     /// cold launch for a bounded grace period, then prefer a stale-card miss
     /// over making an old request answerable forever.
-    private let defaults: UserDefaults
     private let now: () -> Date
-    private let storageKey = "conduit.sessionPresentation.v1"
-    private let pendingToolsStorageKey = "conduit.sessionPresentation.pendingTools.v1"
-    private let tombstonesStorageKey = "conduit.sessionPresentation.tombstones.v1"
+    private let fileStore: SessionPresentationFileStore
+    /// The dashboard whose presentation files this instance reads and writes.
+    /// AppState sets it at every server-identity boundary; a dashboard's
+    /// records never share a directory with another's.
+    private var dashboardScope: String
     private let maxSessions = 32
     private let maxMessagesPerSession = 320
 
     /// Decoded copies of the two stores. Every public operation used to
-    /// decode the whole JSON blob from UserDefaults (often two or three
-    /// times per save); the decoded value is now kept and reused.
+    /// decode the whole JSON blob from disk (often two or three times per
+    /// save); the decoded value is now kept and reused.
     private var memoryStore: [String: CachedSession]?
     private var memoryPendingTools: [String: [CachedMessage]]?
-    /// Bytes each memory copy was decoded from or encoded to. In synchronous
-    /// mode the copy is reused only while UserDefaults still holds exactly
-    /// these bytes, so a write made behind this instance's back (another
-    /// instance on the same defaults, a test fixture) is still picked up.
-    private var memoryStoreData: Data?
-    private var memoryPendingToolsData: Data?
+    /// Raw bytes each memory copy was decoded from or encoded to, by cache
+    /// key. In synchronous mode the copy is reused only while the files on
+    /// disk still hold exactly these bytes, so a write made behind this
+    /// instance's back (another instance on the same directory, a test
+    /// fixture) is still picked up.
+    private var memoryStoreData: [String: Data]?
+    private var memoryPendingToolsData: [String: Data]?
     /// Guards the memory copies above. Callers are on the main actor,
     /// except `prewarm()`, which decodes on a background queue outside the
     /// lock and installs its result under it.
@@ -186,21 +375,115 @@ final class SessionPresentationCache {
     init(
         defaults: UserDefaults = .standard,
         now: @escaping () -> Date = { Date() },
-        writesAsynchronously: Bool = false
+        writesAsynchronously: Bool = false,
+        directory: URL? = nil
     ) {
-        self.defaults = defaults
         self.now = now
         self.writeQueue = writesAsynchronously
             ? DispatchQueue(label: "conduit.sessionPresentationCache.write", qos: .utility)
             : nil
+        self.dashboardScope = "default"
+        if let directory {
+            self.fileStore = SessionPresentationFileStore(root: directory)
+        } else if defaults === UserDefaults.standard {
+            self.fileStore = SessionPresentationFileStore(root: SessionPresentationFileStore.defaultRoot())
+        } else {
+            // A scratch suite (tests): every instance built on the same
+            // defaults shares one temporary directory, keyed by a scope id
+            // kept in that defaults, so a relaunch reads what the previous
+            // instance wrote without touching the app's real store.
+            let scopeKey = "conduit.sessionPresentation.scopeID"
+            let scopeID: String
+            if let existing = defaults.string(forKey: scopeKey) {
+                scopeID = existing
+            } else {
+                scopeID = UUID().uuidString
+                defaults.set(scopeID, forKey: scopeKey)
+            }
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("SessionPresentationTests", isDirectory: true)
+                .appendingPathComponent(scopeID, isDirectory: true)
+            self.fileStore = SessionPresentationFileStore(root: root)
+        }
+        // One-time cleanup of the pre-file UserDefaults blobs.
+        SessionPresentationFileStore.removeLegacyDefaults(defaults)
+    }
+
+    /// The directory this cache writes its presentation files under.
+    /// Internal for tests that assert what reached disk.
+    var storageDirectoryForTesting: URL { fileStore.rootDirectory }
+
+    /// The dashboard scope's own directory.
+    var scopeDirectoryForTesting: URL {
+        fileStore.scopeDirectory(dashboardScope)
+    }
+
+    /// The directory a given dashboard's presentation files live in.
+    func scopeDirectory(forDashboard dashboardID: String) -> URL {
+        fileStore.scopeDirectory(Self.normalizedScope(dashboardID))
+    }
+
+    /// Points this cache at a dashboard's own presentation directory. A
+    /// changed scope lands the outgoing scope's queued writes first, then
+    /// drops the in-memory copies so the next read loads the new scope.
+    func setDashboardScope(_ dashboardID: String?) {
+        let next = Self.normalizedScope(dashboardID)
+        guard next != dashboardScope else { return }
+        flushPendingWrites()
+        dashboardScope = next
+        memoryLock.withLock {
+            memoryStore = nil
+            memoryPendingTools = nil
+            memoryStoreData = nil
+            memoryPendingToolsData = nil
+            tombstones = nil
+        }
+    }
+
+    /// Removes one dashboard's presentation files (sign-out, dashboard
+    /// removal). The active scope's memory copies go with them.
+    func purgeDashboard(_ dashboardID: String) {
+        let scope = Self.normalizedScope(dashboardID)
+        flushPendingWrites()
+        fileStore.purgeDashboard(scope)
+        guard scope == dashboardScope else { return }
+        memoryLock.withLock {
+            memoryStore = [:]
+            memoryPendingTools = [:]
+            memoryStoreData = [:]
+            memoryPendingToolsData = [:]
+            tombstones = []
+        }
+    }
+
+    /// Removes every dashboard's presentation files.
+    func purgeAll() {
+        flushPendingWrites()
+        fileStore.purgeAll()
+        memoryLock.withLock {
+            memoryStore = [:]
+            memoryPendingTools = [:]
+            memoryStoreData = [:]
+            memoryPendingToolsData = [:]
+            tombstones = []
+        }
+    }
+
+    private static func normalizedScope(_ dashboardID: String?) -> String {
+        let trimmed = dashboardID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        return trimmed.isEmpty ? "default" : trimmed
+    }
+
+    /// Waits for queued disk writes to land. File writes post no change
+    /// notification, so this cannot deadlock the main thread the way a
+    /// UserDefaults write could.
+    private func flushPendingWrites() {
+        writeQueue?.sync {}
     }
 
     /// Blocks until every queued disk write has landed. No-op in
     /// synchronous mode. Test-only: never call this on the main thread in
-    /// the app. A UserDefaults write posts its change notification on the
-    /// writing thread, SwiftUI's observer takes SwiftUI's lock there, and a
-    /// main thread holding that lock (any view update) while waiting here
-    /// deadlocks until the watchdog kills the app.
+    /// the app.
     #if DEBUG
     func waitForPendingWrites() {
         writeQueue?.sync {}
@@ -1008,13 +1291,11 @@ final class SessionPresentationCache {
             memoryLock.withLock {
                 memoryStore = [:]
                 memoryPendingTools = [:]
-                memoryStoreData = nil
-                memoryPendingToolsData = nil
             }
             // In asynchronous mode `removingDurably` queues the writes.
             if writeQueue == nil {
-                defaults.removeObject(forKey: storageKey)
-                defaults.removeObject(forKey: pendingToolsStorageKey)
+                persist([:])
+                persistPendingTools([:])
             }
             return
         }
@@ -1263,19 +1544,24 @@ final class SessionPresentationCache {
     /// waits on it; the result goes in only if nothing filled memory first.
     func prewarm() {
         guard writeQueue != nil else { return }
+        let scope = dashboardScope
         DispatchQueue.global(qos: .userInitiated).async { [self] in
-            let data = defaults.data(forKey: storageKey)
-            let sessions = data.flatMap { try? JSONDecoder().decode([String: CachedSession].self, from: $0) } ?? [:]
-            let toolsData = defaults.data(forKey: pendingToolsStorageKey)
-            let tools = toolsData.flatMap { try? JSONDecoder().decode([String: [CachedMessage]].self, from: $0) } ?? [:]
+            let sessionData = fileStore.loadSessionData(scope: scope)
+            let sessions = sessionData.compactMapValues {
+                try? JSONDecoder().decode(SessionPresentationFileStore.SessionRecord.self, from: $0).session
+            }
+            let pendingData = fileStore.loadPendingData(scope: scope)
+            let tools = pendingData.compactMapValues {
+                try? JSONDecoder().decode(SessionPresentationFileStore.PendingRecord.self, from: $0).records
+            }
             memoryLock.withLock {
                 if memoryStore == nil {
                     memoryStore = withoutTombstonedKeys(sessions)
-                    memoryStoreData = data
+                    memoryStoreData = sessionData
                 }
                 if memoryPendingTools == nil {
                     memoryPendingTools = withoutTombstonedKeys(tools)
-                    memoryPendingToolsData = toolsData
+                    memoryPendingToolsData = pendingData
                 }
             }
         }
@@ -1285,10 +1571,12 @@ final class SessionPresentationCache {
         memoryLock.lock()
         defer { memoryLock.unlock() }
         if writeQueue != nil, let memoryStore { return memoryStore }
-        let data = defaults.data(forKey: storageKey)
+        let data = fileStore.loadSessionData(scope: dashboardScope)
         if let memoryStore, data == memoryStoreData { return memoryStore }
         let decoded = withoutTombstonedKeys(
-            data.flatMap { try? JSONDecoder().decode([String: CachedSession].self, from: $0) } ?? [:]
+            data.compactMapValues {
+                try? JSONDecoder().decode(SessionPresentationFileStore.SessionRecord.self, from: $0).session
+            }
         )
         memoryStore = decoded
         memoryStoreData = data
@@ -1304,22 +1592,37 @@ final class SessionPresentationCache {
         memoryLock.lock()
         defer { memoryLock.unlock() }
         memoryStore = store
-        guard let data = try? JSONEncoder().encode(store) else {
-            memoryStore = nil
-            return
+        let scope = dashboardScope
+        var encoded: [String: Data] = [:]
+        for (key, session) in store {
+            guard let data = try? JSONEncoder().encode(
+                SessionPresentationFileStore.SessionRecord(key: key, session: session)
+            ) else {
+                memoryStore = nil
+                return
+            }
+            encoded[key] = data
         }
-        defaults.set(data, forKey: storageKey)
-        memoryStoreData = data
+        let previous = memoryStoreData ?? [:]
+        for (key, data) in encoded where previous[key] != data {
+            fileStore.writeSession(data, key: key, scope: scope)
+        }
+        for key in previous.keys where encoded[key] == nil {
+            fileStore.removeSession(key: key, scope: scope)
+        }
+        memoryStoreData = encoded
     }
 
     private func loadPendingTools() -> [String: [CachedMessage]] {
         memoryLock.lock()
         defer { memoryLock.unlock() }
         if writeQueue != nil, let memoryPendingTools { return memoryPendingTools }
-        let data = defaults.data(forKey: pendingToolsStorageKey)
+        let data = fileStore.loadPendingData(scope: dashboardScope)
         if let memoryPendingTools, data == memoryPendingToolsData { return memoryPendingTools }
         let decoded = withoutTombstonedKeys(
-            data.flatMap { try? JSONDecoder().decode([String: [CachedMessage]].self, from: $0) } ?? [:]
+            data.compactMapValues {
+                try? JSONDecoder().decode(SessionPresentationFileStore.PendingRecord.self, from: $0).records
+            }
         )
         memoryPendingTools = decoded
         memoryPendingToolsData = data
@@ -1335,18 +1638,25 @@ final class SessionPresentationCache {
         memoryLock.lock()
         defer { memoryLock.unlock() }
         memoryPendingTools = store
-        let key = pendingToolsStorageKey
-        guard !store.isEmpty else {
-            defaults.removeObject(forKey: key)
-            memoryPendingToolsData = nil
-            return
+        let scope = dashboardScope
+        var encoded: [String: Data] = [:]
+        for (key, records) in store {
+            guard let data = try? JSONEncoder().encode(
+                SessionPresentationFileStore.PendingRecord(key: key, records: records)
+            ) else {
+                memoryPendingTools = nil
+                return
+            }
+            encoded[key] = data
         }
-        guard let data = try? JSONEncoder().encode(store) else {
-            memoryPendingTools = nil
-            return
+        let previous = memoryPendingToolsData ?? [:]
+        for (key, data) in encoded where previous[key] != data {
+            fileStore.writePending(data, key: key, scope: scope)
         }
-        defaults.set(data, forKey: key)
-        memoryPendingToolsData = data
+        for key in previous.keys where encoded[key] == nil {
+            fileStore.removePending(key: key, scope: scope)
+        }
+        memoryPendingToolsData = encoded
     }
 
     private enum StoreKind {
@@ -1382,33 +1692,52 @@ final class SessionPresentationCache {
     /// write was scheduled since `ticket` (that one will store newer
     /// state). A store that was never loaded is left alone: nil means "not
     /// read yet", not "empty". The copy is taken under `memoryLock`;
-    /// encoding and the UserDefaults write happen outside it, so a UserDefaults change
-    /// notification can never re-enter the lock.
+    /// encoding and the file writes happen outside it.
     private func writeLatest(_ kind: StoreKind, ticket: Int) {
         func isNewest() -> Bool { newestWriteTicket[kind] == ticket }
         guard memoryLock.withLock({ isNewest() }) else { return }
-        let key: String
+        let scope = dashboardScope
         // Outer nil: never loaded, nothing to write. Inner nil: empty store.
-        let encoded: Data??
+        let encoded: [String: Data]??
         switch kind {
         case .sessions:
-            key = storageKey
             let snapshot: [String: CachedSession]? = memoryLock.withLock { memoryStore }
-            encoded = snapshot.map { $0.isEmpty ? nil : (try? JSONEncoder().encode($0)) }
+            encoded = snapshot.map { store in
+                store.isEmpty ? nil : Self.encodeSessions(store)
+            }
             if let snapshot, !snapshot.isEmpty, encoded == .some(nil) { return }
         case .pendingTools:
-            key = pendingToolsStorageKey
             let snapshot: [String: [CachedMessage]]? = memoryLock.withLock { memoryPendingTools }
-            encoded = snapshot.map { $0.isEmpty ? nil : (try? JSONEncoder().encode($0)) }
+            encoded = snapshot.map { store in
+                store.isEmpty ? nil : Self.encodePendingTools(store)
+            }
             if let snapshot, !snapshot.isEmpty, encoded == .some(nil) { return }
         }
         guard let encoded, memoryLock.withLock({ isNewest() }) else { return }
-        if let data = encoded {
-            defaults.set(data, forKey: key)
-        } else {
-            defaults.removeObject(forKey: key)
+        let next = encoded ?? [:]
+        let previous = memoryLock.withLock { () -> [String: Data] in
+            switch kind {
+            case .sessions: return memoryStoreData ?? [:]
+            case .pendingTools: return memoryPendingToolsData ?? [:]
+            }
+        }
+        for (key, data) in next where previous[key] != data {
+            switch kind {
+            case .sessions: fileStore.writeSession(data, key: key, scope: scope)
+            case .pendingTools: fileStore.writePending(data, key: key, scope: scope)
+            }
+        }
+        for key in previous.keys where next[key] == nil {
+            switch kind {
+            case .sessions: fileStore.removeSession(key: key, scope: scope)
+            case .pendingTools: fileStore.removePending(key: key, scope: scope)
+            }
         }
         let canRetireTombstones = memoryLock.withLock { () -> Bool in
+            switch kind {
+            case .sessions: memoryStoreData = next
+            case .pendingTools: memoryPendingToolsData = next
+            }
             landedWriteTicket[kind] = max(landedWriteTicket[kind] ?? 0, ticket)
             guard let tombstones else { return false }
             return tombstones.contains { hasLandedLocked($0.tickets) }
@@ -1416,6 +1745,28 @@ final class SessionPresentationCache {
         if canRetireTombstones {
             DispatchQueue.main.async { self.retireLandedTombstones() }
         }
+    }
+
+    private static func encodeSessions(_ store: [String: CachedSession]) -> [String: Data]? {
+        var encoded: [String: Data] = [:]
+        for (key, session) in store {
+            guard let data = try? JSONEncoder().encode(
+                SessionPresentationFileStore.SessionRecord(key: key, session: session)
+            ) else { return nil }
+            encoded[key] = data
+        }
+        return encoded
+    }
+
+    private static func encodePendingTools(_ store: [String: [CachedMessage]]) -> [String: Data]? {
+        var encoded: [String: Data] = [:]
+        for (key, records) in store {
+            guard let data = try? JSONEncoder().encode(
+                SessionPresentationFileStore.PendingRecord(key: key, records: records)
+            ) else { return nil }
+            encoded[key] = data
+        }
+        return encoded
     }
 
     /// Runs a clear or delete so it holds across a kill, without waiting on
@@ -1461,9 +1812,9 @@ final class SessionPresentationCache {
 
     private func storeTombstones(_ stored: [Tombstone]) {
         if stored.isEmpty {
-            defaults.removeObject(forKey: tombstonesStorageKey)
+            fileStore.storeTombstones(nil, scope: dashboardScope)
         } else if let data = try? JSONEncoder().encode(stored) {
-            defaults.set(data, forKey: tombstonesStorageKey)
+            fileStore.storeTombstones(data, scope: dashboardScope)
         }
     }
 
@@ -1479,7 +1830,7 @@ final class SessionPresentationCache {
     /// (another instance may have written them). Caller holds `memoryLock`.
     private func loadedTombstonesLocked() -> [(tombstone: Tombstone, tickets: [StoreKind: Int])] {
         if writeQueue != nil, let tombstones { return tombstones }
-        let stored = defaults.data(forKey: tombstonesStorageKey)
+        let stored = fileStore.loadTombstones(scope: dashboardScope)
             .flatMap { try? JSONDecoder().decode([Tombstone].self, from: $0) } ?? []
         let loaded = stored.map { (tombstone: $0, tickets: [StoreKind.sessions: 0, .pendingTools: 0]) }
         if writeQueue != nil { tombstones = loaded }

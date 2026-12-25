@@ -227,6 +227,7 @@ final class LAAEmployeeChatDeliveryTests: XCTestCase {
         var retries: [@MainActor () async -> Void] = []
         var mints = 0
         var prompts: [String] = []
+        var turnIDs: [UUID?] = []
         var opened: [String] = []
     }
 
@@ -244,6 +245,7 @@ final class LAAEmployeeChatDeliveryTests: XCTestCase {
         profile: String,
         sessionID: String,
         directory: URL,
+        advertisesClientTurnID: Bool = true,
         answer: @escaping @MainActor () throws -> PromptSubmissionOutcome
     ) -> DeliveryFixture {
         let recorder = DeliveryRecorder()
@@ -257,7 +259,11 @@ final class LAAEmployeeChatDeliveryTests: XCTestCase {
             if recorder.mints == 1 { throw CancellationError() }
             return "ticket-\(recorder.mints)"
         }
-        operations.connectClient = { _ in }
+        operations.connectClient = { client in
+            // A modern gateway advertises `client_turn_id`, so a message
+            // queued while reconnecting may be replayed idempotently.
+            client.setClientTurnIDCapabilityForTesting(advertisesClientTurnID)
+        }
         operations.loadCatalog = { _, _ in [row] }
         operations.loadProfiles = {}
         operations.loadBotRoster = {}
@@ -279,6 +285,7 @@ final class LAAEmployeeChatDeliveryTests: XCTestCase {
         }
         operations.sendPrompt = { _, _, text in
             recorder.prompts.append(text)
+            recorder.turnIDs.append(LAAChatTurnIdentity.pendingID)
             return try answer()
         }
         let defaults = makeScratchDefaults("LAAEmployeeChatDeliveryTests-reconnect-\(profile)")
@@ -314,6 +321,7 @@ final class LAAEmployeeChatDeliveryTests: XCTestCase {
     /// Runs `body` for All Staff (Monet's chat with the group's session)
     /// and for one employee's own chat.
     private func forAllStaffAndEmployee(
+        advertisesClientTurnID: Bool = true,
         answer: @escaping @MainActor () throws -> PromptSubmissionOutcome,
         _ body: @MainActor (DeliveryFixture) async throws -> Void
     ) async throws {
@@ -330,7 +338,8 @@ final class LAAEmployeeChatDeliveryTests: XCTestCase {
             ("laa-cto", "ada-stored", false),
         ] {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            let fixture = makeDeliveryFixture(profile: profile, sessionID: sessionID, directory: directory, answer: answer)
+            let fixture = makeDeliveryFixture(profile: profile, sessionID: sessionID, directory: directory,
+                                              advertisesClientTurnID: advertisesClientTurnID, answer: answer)
             defer {
                 fixture.state.client?.disconnect()
                 KeychainHelper.clearConnection(dashboardID: fixture.dashboard.id)
@@ -425,6 +434,141 @@ final class LAAEmployeeChatDeliveryTests: XCTestCase {
                            "Its words are on disk")
             XCTAssertTrue(state.composerRestoreRequests.isEmpty, "Nor offered as an ordinary draft beside it")
         }
+    }
+
+    // MARK: - client_turn_id idempotent replay (wp3)
+
+    /// A message queued while reconnecting may already have reached Hermes
+    /// before the socket dropped. A legacy gateway cannot deduplicate it by
+    /// `client_turn_id`, so it must fail closed to the draft with a notice
+    /// instead of being sent a second time.
+    func testQueuedReconnectSendFailsClosedOnLegacyGateway() async throws {
+        try await forAllStaffAndEmployee(advertisesClientTurnID: false, answer: { .accepted }) { fixture in
+            let state = fixture.state, recorder = fixture.recorder
+            let draft = ComposerDraft(text: "legacy request", attachments: [])
+            await state.reconnectForRetry(purpose: .preserveCurrent)
+            XCTAssertTrue(state.sendWhenConnected(draft.text, replyReference: nil, draftKey: fixture.key, composerDraft: draft))
+            let queued = try XCTUnwrap(state.pendingComposerSend)
+            XCTAssertTrue(queued.queuedDuringReconnect, "Queued while reconnecting")
+
+            await recorder.retries.last?()
+            XCTAssertTrue(state.isConnected)
+            try await waitUntil("the legacy gateway hands the message back") { state.pendingComposerSend == nil }
+            try await Task.sleep(for: .milliseconds(200))
+
+            XCTAssertTrue(recorder.prompts.isEmpty, "A legacy gateway must never receive a replayed queued send")
+            XCTAssertEqual(state.composerRestoreRequests.map(\.pending?.id), [queued.id],
+                           "Its words go back to the draft")
+            XCTAssertEqual(state.composerNotice, AppLocalization.string("Your message wasn't sent. It's back in the composer."))
+            XCTAssertTrue(state.pendingComposerSendFiles(dashboardID: fixture.dashboard.id).isEmpty,
+                          "The waiting file goes with the hand-back")
+        }
+    }
+
+    /// A modern gateway advertises `client_turn_id`: the replayed send
+    /// carries the same id the message was queued with, so Hermes can
+    /// deduplicate it.
+    func testQueuedReconnectSendReplaysWithSameClientTurnID() async throws {
+        try await forAllStaffAndEmployee(answer: { .accepted }) { fixture in
+            let state = fixture.state, recorder = fixture.recorder
+            let draft = ComposerDraft(text: "modern request", attachments: [])
+            await state.reconnectForRetry(purpose: .preserveCurrent)
+            XCTAssertTrue(state.sendWhenConnected(draft.text, replyReference: nil, draftKey: fixture.key, composerDraft: draft))
+            let queued = try XCTUnwrap(state.pendingComposerSend)
+            XCTAssertTrue(queued.queuedDuringReconnect)
+            XCTAssertEqual(queued.clientTurnID, queued.id, "A fresh queue uses its own id as the turn id")
+
+            await recorder.retries.last?()
+            try await waitUntil("the waiting message goes") { !recorder.prompts.isEmpty }
+            XCTAssertEqual(recorder.turnIDs.compactMap { $0 }, [queued.clientTurnID],
+                           "The replayed send carries the queued client_turn_id")
+            XCTAssertNil(state.pendingComposerSend)
+        }
+    }
+
+    /// A message queued while reconnecting past the replay age bound is not
+    /// sent on its own even on a modern gateway: the chat may have moved on.
+    func testQueuedReconnectSendPastAgeBoundFailsClosed() async throws {
+        try await forAllStaffAndEmployee(answer: { .accepted }) { fixture in
+            let state = fixture.state, recorder = fixture.recorder
+            await state.reconnectForRetry(purpose: .preserveCurrent)
+            await recorder.retries.last?()
+            XCTAssertTrue(state.isConnected)
+
+            let stale = PendingComposerSend(
+                queuedDuringReconnect: true,
+                draftText: "stale request",
+                replyReference: nil,
+                dashboardID: fixture.dashboard.id,
+                profile: fixture.key.profile,
+                sessionIDs: [fixture.key.sessionID],
+                draftSessionID: fixture.key.sessionID,
+                isNewChat: false,
+                title: "Fixture",
+                queuedAt: Date().addingTimeInterval(-(AppState.pendingComposerSendReplayAgeLimit + 60))
+            )
+            state.pendingComposerSend = stale
+            state.settlePendingComposerSend()
+
+            XCTAssertTrue(recorder.prompts.isEmpty, "A stale queued send is never replayed")
+            XCTAssertNil(state.pendingComposerSend)
+            XCTAssertEqual(state.composerRestoreRequests.map(\.pending?.id), [stale.id])
+        }
+    }
+
+    /// A message queued while merely connecting (a New Chat, a saved copy)
+    /// was never sent, so it needs no `client_turn_id` gate and still goes
+    /// on a legacy gateway.
+    func testQueuedWhileConnectingNeedsNoClientTurnIDGate() async throws {
+        try await forAllStaffAndEmployee(advertisesClientTurnID: false, answer: { .accepted }) { fixture in
+            let state = fixture.state, recorder = fixture.recorder
+            let draft = ComposerDraft(text: "connecting request", attachments: [])
+            await state.reconnectForRetry(purpose: .preserveCurrent)
+            // Not reconnecting: the chat is simply not ready yet.
+            state.setTurnStateForTesting(.idle)
+            state.isConnected = false
+            state.isConnecting = true
+            XCTAssertTrue(state.sendWhenConnected(draft.text, replyReference: nil, draftKey: fixture.key, composerDraft: draft))
+            let queued = try XCTUnwrap(state.pendingComposerSend)
+            XCTAssertFalse(queued.queuedDuringReconnect)
+
+            await recorder.retries.last?()
+            try await waitUntil("the waiting message goes") { !recorder.prompts.isEmpty }
+            XCTAssertEqual(recorder.prompts.count, 1)
+            XCTAssertNil(state.pendingComposerSend)
+        }
+    }
+
+    /// The queued send's idempotency key survives the on-disk round trip,
+    /// and a file written before the field existed falls back to its id.
+    func testPendingComposerSendPersistsClientTurnIDAndLegacyFallback() throws {
+        let id = UUID()
+        let turnID = UUID()
+        let pending = PendingComposerSend(
+            id: id,
+            clientTurnID: turnID,
+            queuedDuringReconnect: true,
+            draftText: "hello",
+            replyReference: nil,
+            dashboardID: UUID(),
+            profile: "default",
+            sessionIDs: ["s1"],
+            draftSessionID: "s1",
+            isNewChat: false,
+            title: "Chat"
+        )
+        let encoded = try JSONEncoder().encode(pending)
+        let decoded = try JSONDecoder().decode(PendingComposerSend.self, from: encoded)
+        XCTAssertEqual(decoded.clientTurnID, turnID)
+        XCTAssertTrue(decoded.queuedDuringReconnect)
+
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object.removeValue(forKey: "clientTurnID")
+        object.removeValue(forKey: "queuedDuringReconnect")
+        let legacyData = try JSONSerialization.data(withJSONObject: object)
+        let legacy = try JSONDecoder().decode(PendingComposerSend.self, from: legacyData)
+        XCTAssertEqual(legacy.clientTurnID, id, "A legacy file uses its id as the turn id")
+        XCTAssertFalse(legacy.queuedDuringReconnect, "A legacy file was never gated on client_turn_id")
     }
 }
 #endif

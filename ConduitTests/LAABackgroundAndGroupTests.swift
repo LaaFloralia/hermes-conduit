@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import LAATokens
 import XCTest
 import UIKit
@@ -27,14 +28,125 @@ final class LAABackgroundAndGroupTests: XCTestCase {
         XCTAssertFalse(LAAChatReadingTone.usesGlass(.standard, reduced: false, increasedContrast: false))
         XCTAssertFalse(LAAChatReadingTone.usesGlass(.glass, reduced: true, increasedContrast: false))
         XCTAssertFalse(LAAChatReadingTone.usesGlass(.glass, reduced: false, increasedContrast: true))
-        let bright = LAAWallpaperReadability.brightness(LAABackground(kind: .photo, brightestComponent: 1))
-        let dim = LAAWallpaperReadability.brightness(LAABackground(kind: .photo, brightestComponent: 0))
-        XCTAssertNil(LAAWallpaperReadability.brightness(LAABackground(kind: .paper)))
-        for tone in [LAAChatReadingTone.metadata, .reply, .notice] {
-            XCTAssertGreaterThan(tone.opacity(dark: false, brightness: dim), tone.opacity(dark: false, brightness: bright))
-            XCTAssertGreaterThan(tone.opacity(dark: true, brightness: bright), tone.opacity(dark: true, brightness: dim))
-            XCTAssertLessThan(tone.opacity(dark: false, brightness: dim), 1)
+    }
+
+    /// The photos the owner may choose, by what each appearance reads worst
+    /// against, and no photo at all.
+    private func grounds(dark: Bool) -> [Double?] {
+        let photos = [(1.0, 0.0), (1.0, 0.12), (0.9, 0.45), (1.0, 0.8), (0.3, 0.02)].map { brightest, darkest in
+            LAABackground(kind: .photo, brightestComponent: brightest, darkestRegion: darkest)
         }
+        return photos.map { LAAWallpaperReadability.ground($0, dark: dark) } + [nil]
+    }
+
+    /// Names, roles, times, status words and links keep 4.5:1 on every
+    /// surface, in every theme, over dark, busy and bright photos.
+    func testEveryInkKeepsContrastOnEverySurfaceOverAnyPhoto() {
+        for theme in LAAThemeSets.all {
+            for dark in [false, true] {
+                let palette = LAAPalette(theme: theme, dark: dark)
+                for ground in grounds(dark: dark) {
+                    let behind = LAAWallpaperReadability.behind(palette, ground: ground)
+                    for tone in LAAChatReadingTone.allCases {
+                        let opacity = tone.opacity(palette, ground: ground)
+                        XCTAssertLessThan(opacity, 1, "\(theme.id) dark=\(dark) \(tone) is no longer glass")
+                        let face = behind.mixed(with: tone.plate(palette), opacity)
+                        for ink in tone.inks(palette) {
+                            XCTAssertGreaterThanOrEqual(ink.contrast(with: face), 4.5,
+                                "\(theme.id) dark=\(dark) \(tone) ink=\(ink.hex) ground=\(String(describing: ground))")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// "Thinking" between two sweeps of its shimmer, the dimmest it gets.
+    func testThinkingKeepsContrastBetweenSweeps() {
+        let base = LAAShimmerTextModifier().baseOpacity
+        for theme in LAAThemeSets.all {
+            for dark in [false, true] {
+                let palette = LAAPalette(theme: theme, dark: dark), tone = LAAChatReadingTone.metadata
+                for ground in grounds(dark: dark) {
+                    let behind = LAAWallpaperReadability.behind(palette, ground: ground)
+                    for opacity in [tone.opacity(palette, ground: ground), 1] {
+                        let face = behind.mixed(with: tone.plate(palette), opacity)
+                        XCTAssertGreaterThanOrEqual(face.mixed(with: palette.raw.text, base).contrast(with: face), 4.5,
+                                                    "\(theme.id) dark=\(dark) ground=\(String(describing: ground))")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reduce Transparency and Increase Contrast draw the same plate opaque.
+    func testOpaqueFallbackKeepsContrastAndTheTint() {
+        for theme in LAAThemeSets.all {
+            for dark in [false, true] {
+                let palette = LAAPalette(theme: theme, dark: dark)
+                for tone in LAAChatReadingTone.allCases {
+                    for ink in tone.inks(palette) {
+                        XCTAssertGreaterThanOrEqual(ink.contrast(with: tone.plate(palette)), 4.5,
+                                                    "\(theme.id) dark=\(dark) \(tone) ink=\(ink.hex)")
+                    }
+                }
+                let tinted = [LAAChatReadingTone.owner, .reply, .completion, .urgent, .neutral].map { $0.plate(palette) }
+                XCTAssertEqual(Set(tinted).count, tinted.count, "\(theme.id) dark=\(dark): senders and notices share a tint")
+            }
+        }
+    }
+
+    /// A photo with one bright spot is still dark under dark ink: the plate
+    /// follows the darkest region in light mode, the brightest pixel in dark.
+    func testBusyPhotoIsJudgedByTheRegionEachInkReadsWorstAgainst() throws {
+        let busy = LAABackground(kind: .photo, brightestComponent: 1, darkestRegion: 0.05)
+        let bright = LAABackground(kind: .photo, brightestComponent: 1, darkestRegion: 0.9)
+        let light = LAAPalette(dark: false), dark = LAAPalette(dark: true)
+        let busyLight = try XCTUnwrap(LAAWallpaperReadability.ground(busy, dark: false))
+        let brightLight = try XCTUnwrap(LAAWallpaperReadability.ground(bright, dark: false))
+        XCTAssertLessThan(busyLight, 0.1)
+        for tone in [LAAChatReadingTone.owner, .reply, .completion, .urgent] {
+            XCTAssertGreaterThan(tone.opacity(light, ground: busyLight), tone.opacity(light, ground: brightLight))
+        }
+        XCTAssertEqual(LAAWallpaperReadability.ground(busy, dark: true), LAAWallpaperReadability.ground(bright, dark: true))
+        XCTAssertGreaterThan(LAAWallpaperReadability.veil(light, ground: busyLight),
+                             LAAWallpaperReadability.veil(light, ground: brightLight))
+        XCTAssertLessThanOrEqual(LAAWallpaperReadability.veil(light, ground: 0), 0.75)
+        XCTAssertEqual(LAAWallpaperReadability.veil(dark, ground: nil), LAAWallpaperReadability.surfaceOpacity(dark: true))
+        XCTAssertNil(LAAWallpaperReadability.ground(LAABackground(kind: .paper), dark: false))
+    }
+
+    /// The automatic dimming is for light ink; under dark ink it only greyed
+    /// the photo. The owner's own dimming applies to both.
+    func testAutomaticDimmingIsForTheDarkAppearanceOnly() {
+        let photo = LAABackground(kind: .photo, dim: 0.1, brightestComponent: 1)
+        XCTAssertEqual(photo.appliedDim(dark: false), 0.1, accuracy: 0.0001)
+        XCTAssertEqual(photo.appliedDim(dark: true), photo.safeDim, accuracy: 0.0001)
+        XCTAssertGreaterThan(photo.appliedDim(dark: true), 0.1)
+        XCTAssertEqual(LAABackground(kind: .paper, dim: 0.4).appliedDim(dark: true), 0)
+    }
+
+    func testDarkestRegionIsSampledOnSaveAndOnceForOlderRecords() throws {
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 320)).image { context in
+            UIColor.white.setFill(); context.fill(CGRect(x: 0, y: 0, width: 320, height: 320))
+            UIColor.black.setFill(); context.fill(CGRect(x: 200, y: 200, width: 80, height: 80))
+        }
+        let store = LAABackgroundStore(directory: directory)
+        try store.savePhoto(XCTUnwrap(photo.pngData()), for: key(), dim: 0, blur: 0)
+        let saved = store.setting(for: key())
+        XCTAssertLessThan(try XCTUnwrap(saved.darkestRegion), 0.1)
+        XCTAssertGreaterThan(saved.brightestComponent, 0.95)
+
+        var older = saved
+        older.darkestRegion = nil
+        try store.save(older, for: key())
+        XCTAssertLessThan(try XCTUnwrap(LAABackgroundStore(directory: directory).setting(for: key()).darkestRegion), 0.1)
+        let record = try String(contentsOf: directory.appendingPathComponent(key().fileID + ".json"), encoding: .utf8)
+        XCTAssertTrue(record.contains("darkestRegion"), "the sample is kept, not taken again on every launch")
+    }
+
+    func testOnlyCardsMakeTheirControlsOpaque() {
+        XCTAssertEqual(LAAChatReadingTone.allCases.filter(\.holdsControls), [.completion, .urgent, .neutral])
     }
 
     func testStorageIsScopedAndSurvivesNewStore() throws {
@@ -102,14 +214,6 @@ final class LAABackgroundAndGroupTests: XCTestCase {
             let value = LAABackground(kind: .photo, bubbleChoice: choice)
             XCTAssertEqual(try JSONDecoder().decode(LAABackground.self, from: JSONEncoder().encode(value)), value)
         }
-    }
-
-    /// The bubbles' glass lets the background through: light tints over
-    /// the dark backgrounds, denser ones on the paper (owner, 2026-11-16).
-    func testGlassTintsLetTheBackgroundThrough() {
-        XCTAssertLessThan(LAABubbleGlass.replyTintDark, 0.5)
-        XCTAssertLessThan(LAABubbleGlass.ownTintDark, 0.8)
-        XCTAssertLessThan(LAABubbleGlass.ownTintLight, 1)
     }
 
     func testPhotoIsDownscaledPersistsAndMissingFallsBackToPaper() throws {

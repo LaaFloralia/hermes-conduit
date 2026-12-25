@@ -283,6 +283,13 @@ final class LAABackgroundFixture: ObservableObject {
             app.widgetLaunchPendingLinkChanged(link)
             app.laaEmployeeChatLaunchEnded(link, outcome: .failed("fixture unavailable"))
         }
+        if args.contains("-LAA_FIXTURE_TURN_FAILURE") {
+            app.laaRecordTurnFailure("送信を完了できませんでした。接続を確認して再送してください。", sessionIDs: [conversationID])
+        }
+        if args.contains("-LAA_FIXTURE_SYNC_BLOCK") {
+            app.setTurnStateForTesting(.synchronizing)
+            app.errorMessage = AppLocalization.string("Unable to refresh this conversation. Try again.")
+        }
         self.state = app
         self.bots = bots
     }
@@ -492,7 +499,9 @@ struct LAABackgroundUITestFixtureScreen: View {
 
     private var conversationScreen: some View {
         let callable = ProcessInfo.processInfo.arguments.contains("-LAA_FIXTURE_CALLABLE")
+        let forceOpaque = ProcessInfo.processInfo.arguments.contains("-LAA_CAPTURE_REDUCE_TRANSPARENCY")
         return baseConversationScreen
+            .environment(\.laaForceReduceTransparency, forceOpaque)
             .environmentObject(callable ? pairedBridge : bridge)
             .environmentObject(callable ? fixtureCalls : calls)
     }

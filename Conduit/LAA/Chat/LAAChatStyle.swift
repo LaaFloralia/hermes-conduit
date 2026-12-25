@@ -188,14 +188,19 @@ private struct LAAComposerGlass<S: InsettableShape>: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
 
     @Environment(\.laaBubble) private var bubble
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.laaWallpaperGround) private var ground
 
     private var reduceTransparency: Bool { systemReduceTransparency || forceReduceTransparency }
 
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *), kind == .photo, fill == nil,
            LAAChatReadingTone.usesGlass(bubble, reduced: reduceTransparency, increasedContrast: contrast == .increased) {
-            let glass = Glass.clear.tint(palette.surface.opacity(0.78))
-            content.glassEffect(interactive ? glass.interactive() : glass, in: shape)
+            let ink = LAAChatReadingTone.palette(dark: scheme == .dark)
+            let opacity = max(0.78, LAAChatReadingTone.metadata.opacity(ink, ground: ground))
+            content
+                .background(ink.surface.opacity(opacity), in: shape)
+                .glassEffect(interactive ? Glass.clear.interactive() : Glass.clear, in: shape)
         } else if kind == .photo {
             opaqueSurface(content)
         } else if let fill {

@@ -58,7 +58,7 @@ private struct LAAConversationBackgroundModifier: ViewModifier {
             content
                 .environment(\.laaBackgroundKind, value.kind)
                 .environment(\.laaBubble, value.bubble)
-                .environment(\.laaWallpaperBrightness, LAAWallpaperReadability.brightness(value))
+                .environment(\.laaWallpaperGround, LAAWallpaperReadability.ground(value, dark: scheme == .dark))
                 .environment(\.colorScheme, value.kind == .photo ? scheme : .dark)
                 .background { LAABackgroundCanvas(value: value, image: key.flatMap { store.image(for: $0) }) }
         }
@@ -70,11 +70,44 @@ enum LAAWallpaperReadability {
     // owner's photograph must stay visibly present instead of becoming a
     // nearly opaque flat color. Dark mode keeps a little more veil for the
     // light ink; the photo's own dim/blur controls remain beside it.
-    static func brightness(_ value: LAABackground) -> Double? {
-        value.kind == .photo ? value.brightestComponent * (1 - value.safeDim) : nil
+    static func surfaceOpacity(dark: Bool) -> Double { dark ? 0.70 : 0.58 }
+
+    /// The black laid over the blurred copy that fills around a fitted photo.
+    static let fittedShade = 0.22
+
+    /// The part of the photo this appearance's ink reads worst against, after
+    /// the dimming, as an encoded sRGB grey: the brightest pixel for light ink,
+    /// the darkest region for dark ink. Nil without a photo.
+    static func ground(_ value: LAABackground, dark: Bool) -> Double? {
+        guard value.kind == .photo else { return nil }
+        let lit = 1 - value.appliedDim(dark: dark)
+        guard !dark else { return value.brightestComponent * lit }
+        return (value.darkestRegion ?? 0) * lit * (value.fitMode == .fill ? 1 : 1 - fittedShade)
     }
 
-    static func surfaceOpacity(dark: Bool) -> Double { dark ? 0.70 : 0.58 }
+    /// The veil over this photo. It thickens only until the action icons,
+    /// which have no plate, keep 3:1, and always leaves a quarter of the photo.
+    static func veil(_ palette: LAAPalette, ground: Double?) -> Double {
+        var veil = surfaceOpacity(dark: palette.isDark)
+        guard let photo = grey(ground) else { return veil }
+        while veil < 0.75, palette.raw.textMuted.contrast(with: photo.mixed(with: palette.raw.surface, veil)) < 3 {
+            veil += 0.01
+        }
+        return min(veil, 0.75)
+    }
+
+    /// What a surface in the transcript lies on: the photo under the reading
+    /// veil, or the theme's paper.
+    static func behind(_ palette: LAAPalette, ground: Double?) -> LAARGB {
+        guard let photo = grey(ground) else { return palette.raw.bg }
+        return photo.mixed(with: palette.raw.surface, veil(palette, ground: ground))
+    }
+
+    private static func grey(_ ground: Double?) -> LAARGB? {
+        guard let ground, ground.isFinite else { return nil }
+        let level = UInt32((min(1, max(0, ground)) * 255).rounded())
+        return LAARGB(level << 16 | level << 8 | level)
+    }
 }
 
 struct LAABackgroundCanvas: View {
@@ -107,7 +140,14 @@ struct LAABackgroundArtwork: View {
     let value: LAABackground
     let image: UIImage?
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.laaForceReduceTransparency) private var forceReduceTransparency
+    private var reduceTransparency: Bool { systemReduceTransparency || forceReduceTransparency }
+    private var veil: Double {
+        let dark = scheme == .dark
+        return LAAWallpaperReadability.veil(LAAChatReadingTone.palette(dark: dark),
+                                            ground: LAAWallpaperReadability.ground(value, dark: dark))
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -127,7 +167,7 @@ struct LAABackgroundArtwork: View {
                             Image(uiImage: image).resizable().scaledToFill()
                                 .frame(width: size.width, height: size.height)
                                 .blur(radius: max(22, value.blur + 16), opaque: true)
-                                .overlay(Color.black.opacity(0.22))
+                                .overlay(Color.black.opacity(LAAWallpaperReadability.fittedShade))
                                 .clipped()
                             Image(uiImage: image).resizable().scaledToFit()
                                 .frame(width: size.width, height: size.height)
@@ -143,11 +183,11 @@ struct LAABackgroundArtwork: View {
                                 .blur(radius: value.blur, opaque: true)
                                 .clipped()
                         }
-                        Color.black.opacity(value.safeDim)
+                        Color.black.opacity(value.appliedDim(dark: scheme == .dark))
                     }
                 }
                 if value.kind == .photo {
-                    LAAColor.surface.opacity(reduceTransparency ? 1 : LAAWallpaperReadability.surfaceOpacity(dark: scheme == .dark))
+                    LAAColor.surface.opacity(reduceTransparency ? 1 : veil)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -211,8 +251,11 @@ struct LAAConversationBackgroundButton: View {
 private struct LAABackgroundKindKey: EnvironmentKey {
     static let defaultValue = LAABackground.Kind.paper
 }
-private struct LAAWallpaperBrightnessKey: EnvironmentKey {
+private struct LAAWallpaperGroundKey: EnvironmentKey {
     static let defaultValue: Double? = nil
+}
+private struct LAAInsideChatPlateKey: EnvironmentKey {
+    static let defaultValue = false
 }
 private struct LAABubbleKey: EnvironmentKey {
     static let defaultValue = LAABackground.Bubble.standard
@@ -222,9 +265,15 @@ extension EnvironmentValues {
         get { self[LAABackgroundKindKey.self] }
         set { self[LAABackgroundKindKey.self] = newValue }
     }
-    var laaWallpaperBrightness: Double? {
-        get { self[LAAWallpaperBrightnessKey.self] }
-        set { self[LAAWallpaperBrightnessKey.self] = newValue }
+    /// `LAAWallpaperReadability.ground` of the conversation's photo.
+    var laaWallpaperGround: Double? {
+        get { self[LAAWallpaperGroundKey.self] }
+        set { self[LAAWallpaperGroundKey.self] = newValue }
+    }
+    /// True inside a Liquid Glass reading surface: a second one draws nothing.
+    var laaInsideChatPlate: Bool {
+        get { self[LAAInsideChatPlateKey.self] }
+        set { self[LAAInsideChatPlateKey.self] = newValue }
     }
     /// The conversation's bubble choice, beside its background.
     var laaBubble: LAABackground.Bubble {
@@ -247,7 +296,7 @@ private struct LAAConversationFeaturesModifier: ViewModifier {
         content
             .environment(\.laaBackgroundKind, kind)
             .environment(\.laaBubble, value.bubble)
-            .environment(\.laaWallpaperBrightness, LAAWallpaperReadability.brightness(value))
+            .environment(\.laaWallpaperGround, LAAWallpaperReadability.ground(value, dark: scheme == .dark))
             .environment(\.colorScheme, kind == .tealNight || kind == .ink ? .dark : scheme)
             .environmentObject(features)
             .sheet(item: $features.sheet) { sheet in
@@ -268,6 +317,7 @@ struct LAABackgroundPicker: View {
     @State private var photo: PhotosPickerItem?
     @State private var error: String?
     @State private var loading = false
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
@@ -368,7 +418,7 @@ struct LAABackgroundPicker: View {
                             .accessibilityLabel(Text(verbatim: LAACopy.chatPhotoBlur))
                             .accessibilityIdentifier("background.photo.blur")
                         Text(verbatim: "\(LAACopy.chatPhotoBlur) \(Int(value.blur.rounded())) pt")
-                        if value.safeDim > value.dim + 0.005 {
+                        if value.appliedDim(dark: scheme == .dark) > value.dim + 0.005 {
                             Text(verbatim: "読みやすさのため減光を自動で追加します。")
                                 .laaTextStyle(.secondary).foregroundStyle(.secondary)
                         }
@@ -465,72 +515,103 @@ private struct LAAAssistantInk: ViewModifier {
     }
 }
 
-/// The glass bubbles' values (owner, 2026-11-16 07:00: "背景が少し見える
-/// くらいの透明度", the owner's bubble too). Clear glass on both platforms:
-/// the Mac draws no tint on regular glass in the light appearance (a grey
-/// bubble under the owner's light text, 1.1:1), while clear glass takes it.
-/// Tints measured on the brightest picture the dimming allows (a white
-/// photo): reply 5.3:1, owner 5.1:1 on iPhone. Colours from
-/// `laa-design show app`: the night surface #172627, the owner's teal
-/// (`ownBubble`, light #00585E, dark #1E6B70), the paper's glass face
-/// #FFFDF8 and rims #D7D5CC / rgba(236,231,220,.16).
-enum LAABubbleGlass {
-    /// Tint strength of the reply's glass over the dark backgrounds.
-    static let replyTintDark = 0.45
-    /// Tint strength of the owner's teal glass over the dark backgrounds.
-    static let ownTintDark = 0.65
-    /// On the paper: the reply's ivory face and the owner's teal.
-    static let replyTintLight = 0.55
-    static let ownTintLight = 0.92
-
-    @available(iOS 26.0, *)
-    static func glass(own: Bool, dark: Bool) -> Glass {
-        if dark {
-            return .clear.tint(own ? teal(dark: true).opacity(ownTintDark) : night.opacity(replyTintDark))
+extension LAARGB {
+    /// `share` of `other` over this colour, as the screen composites it.
+    func mixed(with other: LAARGB, _ share: Double) -> LAARGB {
+        func channel(_ from: Double, _ to: Double) -> UInt32 {
+            UInt32((min(1, max(0, from + (to - from) * share)) * 255).rounded())
         }
-        return .clear.tint(own ? teal(dark: false).opacity(ownTintLight) : ivory.opacity(replyTintLight))
+        return LAARGB(channel(red, other.red) << 16 | channel(green, other.green) << 8 | channel(blue, other.blue))
     }
-
-    static func rim(own: Bool, dark: Bool) -> Color {
-        dark || own ? darkRim : lightRim
-    }
-
-    static let night = Color(red: 0x17 / 255, green: 0x26 / 255, blue: 0x27 / 255)
-    static let ivory = Color(red: 1, green: 253 / 255, blue: 248 / 255)
-    static func teal(dark: Bool) -> Color {
-        dark ? Color(red: 0x1E / 255, green: 0x6B / 255, blue: 0x70 / 255)
-             : Color(red: 0, green: 0x58 / 255, blue: 0x5E / 255)
-    }
-    static let darkRim = Color(red: 236 / 255, green: 231 / 255, blue: 220 / 255).opacity(0.16)
-    static let lightRim = Color(red: 215 / 255, green: 213 / 255, blue: 204 / 255)
 }
-/// The transcript keeps its line widths and selection layer. Only the backing
-/// changes with the conversation's setting, including the group and offline views.
-enum LAAChatReadingTone {
-    case owner, reply, notice, metadata
 
-    var tint: Color {
+/// What a surface in the transcript is, by sender and by notice. Each is the
+/// theme's surface with a small share of one role, so the hue stays a hint:
+/// the glyph, the label and the side still carry the meaning.
+///
+/// The plate is a fill under the text and the glass is applied to that same
+/// content. Two other arrangements were measured on macOS 27.3 and dropped:
+/// tinted clear glass turns mustard in the light appearance, and glass in a
+/// `.background` covers the text once an outer glass container (the
+/// composer's) holds it.
+enum LAAChatReadingTone: CaseIterable {
+    case owner, reply, completion, urgent, neutral, metadata
+
+    /// The contrast every ink keeps on its plate. A little over 4.5:1, for
+    /// 8-bit rounding.
+    static let contrast = 4.6
+
+    func plate(_ palette: LAAPalette) -> LAARGB {
+        let raw = palette.raw, dark = palette.isDark
         switch self {
-        case .owner: LAAColor.subtleSurface
-        case .reply: LAAColor.link
-        case .notice: LAAColor.attention
-        case .metadata: LAAColor.surface
+        case .owner: return raw.surface.mixed(with: raw.wash, dark ? 0.30 : 0.60)
+        case .reply: return raw.surface.mixed(with: raw.accent, dark ? 0.12 : 0.05)
+        case .completion: return raw.surface.mixed(with: palette.semantic.positive, dark ? 0.09 : 0.06)
+        case .urgent: return raw.surface.mixed(with: palette.semantic.critical, dark ? 0.09 : 0.06)
+        case .neutral, .metadata: return raw.surface
         }
     }
 
-    // Use the existing wallpaper sample, never decode an image per visible row.
-    func opacity(dark: Bool, brightness: Double?) -> Double {
-        let base = self == .metadata ? 0.72 : 0.58
-        guard let brightness, brightness.isFinite else { return base }
-        let value = min(1, max(0, brightness))
-        return base + 0.14 * (dark ? value : 1 - value)
+    /// Everything written on this tone, the hardest of which sets the plate.
+    func inks(_ palette: LAAPalette) -> [LAARGB] {
+        let raw = palette.raw, status = palette.semantic
+        let reading = [raw.text, raw.textMuted, raw.accent]
+        switch self {
+        case .owner, .reply: return reading
+        // A notice also writes its state; `second` is `LAAColor.attention`,
+        // the alert's glyph and label.
+        case .completion, .urgent, .neutral, .metadata:
+            return reading + [status.positive, status.caution, status.critical,
+                              LAAThemeSets.laa.colors(dark: palette.isDark).second]
+        }
+    }
+
+    /// Notices and request cards hold buttons, which must not be glass on
+    /// glass. Messages hold none, and the sheets they open keep their glass.
+    var holdsControls: Bool {
+        switch self {
+        case .completion, .urgent, .neutral: return true
+        case .owner, .reply, .metadata: return false
+        }
+    }
+
+    /// The thinnest plate; the photo shows through the rest.
+    private var thinnest: Double {
+        switch self {
+        case .owner, .reply: return 0.56
+        case .completion, .urgent, .neutral: return 0.60
+        case .metadata: return 0.66
+        }
+    }
+
+    /// The plate thickens only as far as its hardest ink needs over the
+    /// worst part of the photo. Arithmetic on the saved sample: no image is
+    /// read per row.
+    func opacity(_ palette: LAAPalette, ground: Double?) -> Double {
+        let behind = LAAWallpaperReadability.behind(palette, ground: ground)
+        let plate = plate(palette), inks = inks(palette)
+        var opacity = thinnest
+        while opacity < 1, inks.contains(where: { $0.contrast(with: behind.mixed(with: plate, opacity)) < Self.contrast }) {
+            opacity += 0.02
+        }
+        return min(1, opacity)
     }
 
     static func usesGlass(_ choice: LAABackground.Bubble, reduced: Bool, increasedContrast: Bool) -> Bool {
         choice == .glass && !reduced && !increasedContrast
     }
+
+    /// The selected theme for the appearance the transcript draws in, the
+    /// same store `LAAColor` inks read.
+    static func palette(dark: Bool) -> LAAPalette {
+        LAAPalette(theme: LAAThemeSets.set(id: LAASelectedTheme.shared.themeID), dark: dark)
+    }
 }
 
+/// The plate and one layer of Liquid Glass. A card's controls draw their
+/// opaque form and a nested reading surface draws nothing, so glass never
+/// lies on glass. Reduce Transparency, Increase Contrast and iOS 17-25 get the same
+/// plate opaque, with a hairline that Increase Contrast firms.
 private struct LAAChatReadingSurface: ViewModifier {
     let tone: LAAChatReadingTone
     let radius: CGFloat
@@ -539,34 +620,39 @@ private struct LAAChatReadingSurface: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduced
-    @Environment(\.laaWallpaperBrightness) private var brightness
+    @Environment(\.laaWallpaperGround) private var ground
     @Environment(\.laaForceReduceTransparency) private var forceOpaque
+    @Environment(\.laaInsideChatPlate) private var insidePlate
 
     @ViewBuilder func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if #available(iOS 26.0, *),
-           LAAChatReadingTone.usesGlass(bubble, reduced: reduced || forceOpaque,
-                                        increasedContrast: contrast == .increased) {
-            let dark = scheme == .dark
-            let face = tone == .owner
-                ? LAABubbleGlass.glass(own: false, dark: dark)
-                : Glass.clear.tint(LAAColor.surface.opacity(tone.opacity(dark: dark, brightness: brightness)))
-            content.background {
+        if insidePlate {
+            content
+        } else if bubble == .glass {
+            let palette = LAAChatReadingTone.palette(dark: scheme == .dark)
+            let plate = tone.plate(palette)
+            if #available(iOS 26.0, *),
+               LAAChatReadingTone.usesGlass(bubble, reduced: reduced || forceOpaque,
+                                            increasedContrast: contrast == .increased) {
                 LAAGlassClusterScope {
-                    Color.clear.glassEffect(face, in: shape)
-                        .overlay {
-                            if tone == .reply || tone == .notice {
-                                shape.fill(tone.tint.opacity(tone == .notice ? 0.10 : 0.06))
-                            }
-                        }
+                    content
+                        .environment(\.laaInsideChatPlate, true)
+                        .transformEnvironment(\.laaForceReduceTransparency) { if tone.holdsControls { $0 = true } }
+                        .background(Color(laa: plate, opacity: tone.opacity(palette, ground: ground)), in: shape)
+                        .glassEffect(.clear, in: shape)
                 }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            } else {
+                content
+                    .environment(\.laaInsideChatPlate, true)
+                    .background(Color(laa: plate), in: shape)
+                    .overlay {
+                        shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
             }
         } else if let fallback {
             content.background(fallback, in: shape)
-        } else if bubble == .glass {
-            content.background(LAAColor.surface, in: shape)
         } else {
             content
         }
@@ -575,8 +661,9 @@ private struct LAAChatReadingSurface: ViewModifier {
 
 private struct LAAChatProse: ViewModifier {
     @Environment(\.laaBubble) private var bubble
+    @Environment(\.laaInsideChatPlate) private var insidePlate
     @ViewBuilder func body(content: Content) -> some View {
-        if bubble == .glass {
+        if bubble == .glass, !insidePlate {
             content
                 .padding(.horizontal, LAATranscriptMetrics.ownerBubblePaddingH)
                 .padding(.vertical, LAATranscriptMetrics.ownerBubblePaddingV)
@@ -590,8 +677,9 @@ private struct LAAChatProse: ViewModifier {
 private struct LAAPhotoSupportingText: ViewModifier {
     @Environment(\.laaBackgroundKind) private var kind
     @Environment(\.laaBubble) private var bubble
+    @Environment(\.laaInsideChatPlate) private var insidePlate
     @ViewBuilder func body(content: Content) -> some View {
-        if kind == .photo || bubble == .glass {
+        if kind == .photo || bubble == .glass, !insidePlate {
             content
                 .foregroundStyle(LAAColor.text)
                 .padding(.horizontal, LAASpace.s8)

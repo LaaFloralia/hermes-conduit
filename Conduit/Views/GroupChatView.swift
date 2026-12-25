@@ -446,7 +446,7 @@ struct GroupChatView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
 #if LAA_BUILD
-        ToolbarItem(placement: .principal) {
+        LAAChromeToolbarItem(placement: .principal) {
             roomTitle.frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth))
         }
 #else
@@ -655,9 +655,13 @@ struct GroupRoomTitle: View {
                 LAAGroupFaces(members: members, size: 64)
                 VStack(spacing: 3) {
                     Text(verbatim: name).font(.custom("Georgia", size: 17, relativeTo: .headline)).lineLimit(1)
-                    Text(verbatim: "\(members.count)人").font(.caption2).foregroundStyle(LAAColor.secondaryText)
+                    // Drawn on an opaque theme plate so the navigation bar does not wash clear glass grey.
+                    Text(verbatim: "\(members.count)人").font(.caption2).foregroundStyle(LAAColor.text)
                 }.padding(.horizontal, 12).padding(.vertical, 5)
-                    .conduitGlassControl(cornerRadius: 20, tint: LAAColor.link.opacity(0.06), interactive: false)
+                    .modifier(LAARoomGlass(tone: .metadata, tint: LAAColor.link.opacity(0.06), control: true))
+                    // Navigation-bar ToolbarItem composites .glassEffect(.clear) with a bright grey wash in
+                    // dark mode (#6D7A77, 3.62:1); draw the theme plate directly inside the toolbar item.
+                    .environment(\.laaForceReduceTransparency, true)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHang?(max(0, $0 - 44)) }
         }.buttonStyle(.plain).frame(height: 44, alignment: .top)
@@ -729,7 +733,7 @@ struct GroupApprovalCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.shield")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(ChatCardInk.waiting)
                     .accessibilityHidden(true)
                 // One VoiceOver stop for who is asking and why, so the
                 // command and buttons that follow keep their context.
@@ -739,7 +743,7 @@ struct GroupApprovalCard: View {
                         : (failure == nil ? LAAChatLabels.text("APPROVAL NEEDED") : LAAChatLabels.text("TRY AGAIN")))
                         .font(.caption2.weight(.bold))
                         .tracking(0.5)
-                        .foregroundStyle(failure == nil ? Color.orange : Color.red)
+                        .foregroundStyle(failure == nil ? ChatCardInk.waiting : ChatCardInk.failed)
                     Text(memberName)
                         .font(.subheadline.weight(.semibold))
                     if !approval.description.isEmpty {
@@ -767,7 +771,7 @@ struct GroupApprovalCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                     .padding(10)
-                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(ChatCardInk.well(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             // Large text and longer translations stack the buttons rather
             // than truncating them, like the chat approval card.
@@ -786,11 +790,15 @@ struct GroupApprovalCard: View {
             if let failure {
                 Label(failure, systemImage: "exclamationmark.circle")
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(ChatCardInk.failed)
             }
         }
         .padding(14)
+        #if LAA_BUILD
+        .modifier(LAARoomGlass(tone: failure == nil ? .neutral : .urgent, tint: ChatCardInk.waiting.opacity(0.08)))
+        #else
         .conduitGlassSurface(cornerRadius: 20, tint: Color.orange.opacity(0.08))
+        #endif
     }
 
     private var runButton: some View {
@@ -1662,6 +1670,27 @@ extension View {
 #endif
     }
 }
+
+#if LAA_BUILD
+/// The room's title and approval card: the reading surface with Liquid Glass
+/// bubbles, the room's own tinted glass with the standard ones.
+private struct LAARoomGlass: ViewModifier {
+    let tone: LAAChatReadingTone
+    let tint: Color
+    var control = false
+    @Environment(\.laaBubble) private var bubble
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if bubble == .glass {
+            content.laaChatReadingSurface(tone, radius: 20)
+        } else if control {
+            content.conduitGlassControl(cornerRadius: 20, tint: tint, interactive: false)
+        } else {
+            content.conduitGlassSurface(cornerRadius: 20, tint: tint)
+        }
+    }
+}
+#endif
 
 private struct GroupMemberTintsKey: EnvironmentKey {
     static let defaultValue: [String: CustomAccentColor] = [:]

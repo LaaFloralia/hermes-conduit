@@ -153,6 +153,7 @@ struct LAAEmployeeConversationHeader: View {
                     Task { await appState.reconnect() }
                 } label: {
                     Label { Text(verbatim: LAAConnectionWait.retry) } icon: { LAASymbol("arrow.clockwise") }
+                        .laaPhotoSupportingText()
                 }
                 .accessibilityIdentifier("laa.employee.header.retry")
             }
@@ -580,6 +581,7 @@ struct LAAConversationHeaderPill<Title: View>: View {
     @Environment(\.laaTabActive) private var tabActive
     @Environment(\.laaVisibleActive) private var visibleActive
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.laaBubble) private var bubble
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     private var still: Bool { reduceMotion || forceStill || lowPower || obscured || !tabActive || !visibleActive }
@@ -590,6 +592,8 @@ struct LAAConversationHeaderPill<Title: View>: View {
         let pillContent = LAAHeaderActivityLayout(typeSize: typeSize, progress: expanded ? 1 : 0) {
             Button(action: action) {
                 title
+                    // The pill is the one glass here: the role takes no chip.
+                    .environment(\.laaInsideChatPlate, bubble == .glass)
                     .foregroundStyle(LAAColor.text)
                     .padding(.horizontal, LAASpace.s16)
                     .padding(.vertical, 5)
@@ -628,13 +632,13 @@ struct LAAConversationHeaderPill<Title: View>: View {
             let shape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
             pillContent
                 .contentShape(.interaction, shape)
-                .laaInteractiveGlass(in: shape)
+                .laaFloatingGlass(in: shape)
         } else {
             // laa-design:allow pill Header title pill matches adjacent OS Liquid Glass capsule geometry.
             let shape = Capsule()
             pillContent
                 .contentShape(.interaction, shape)
-                .laaInteractiveGlass(in: shape)
+                .laaFloatingGlass(in: shape)
         }
     }
 

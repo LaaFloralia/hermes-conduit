@@ -738,7 +738,7 @@ final class SessionPresentationCacheTests: XCTestCase {
     // MARK: - Masked input prompts
 
     func testSaveNeverPersistsMaskedInputPromptCards() throws {
-        let (cache, defaults, _, _) = try makeIsolatedCache()
+        let (cache, _, _, _) = try makeIsolatedCache()
         let prompt = try XCTUnwrap(InputPromptActivity.from(
             requestId: "srq-inputprompt1",
             method: "sudo",
@@ -752,16 +752,40 @@ final class SessionPresentationCacheTests: XCTestCase {
         cache.save(messages, profile: "test", sessionIDs: ["runtime-1"])
         cache.waitForPendingWrites()
 
-        let stored = defaults.dictionaryRepresentation().values.compactMap { value -> String? in
-            if let data = value as? Data { return String(decoding: data, as: UTF8.self) }
-            return value as? String
-        }.joined(separator: "\n")
+        let stored = ((try? FileManager.default.contentsOfDirectory(
+            at: cache.scopeDirectoryForTesting,
+            includingPropertiesForKeys: nil
+        )) ?? [])
+            .compactMap { try? Data(contentsOf: $0) }
+            .map { String(decoding: $0, as: UTF8.self) }
+            .joined(separator: "\n")
         XCTAssertTrue(stored.contains("msg-1"), "The ordinary row must still be cached")
         XCTAssertFalse(stored.contains("srq-inputprompt1"), "A masked input card must never reach disk")
         XCTAssertFalse(stored.contains("marker-command"))
     }
 
     // MARK: - Multi-alias merge: logical-snapshot deduplication
+
+    /// Raw bytes of every file in the cache's scope directory whose name
+    /// ends with `suffix` (and not `excluding`), keyed by file name.
+    private func storedFileData(
+        in cache: SessionPresentationCache,
+        suffix: String,
+        excluding: [String] = []
+    ) throws -> [String: Data] {
+        let directory = cache.scopeDirectoryForTesting
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
+            return [:]
+        }
+        var result: [String: Data] = [:]
+        for file in files {
+            let name = file.lastPathComponent
+            guard name.hasSuffix(suffix) else { continue }
+            if excluding.contains(where: { name.hasSuffix($0) }) { continue }
+            result[name] = try Data(contentsOf: file)
+        }
+        return result
+    }
 
     /// Isolated cache with a manually advanced clock so alias-write order
     /// (and therefore CachedSession.updatedAt comparisons) is deterministic.
@@ -871,7 +895,7 @@ final class SessionPresentationCacheTests: XCTestCase {
     // MARK: - Merge: pending tool restoration
 
     func testPendingToolStartUsesSideRecordUntilFullSave() throws {
-        let (cache, defaults, _, _) = try makeIsolatedCache()
+        let (cache, _, _, _) = try makeIsolatedCache()
         let profile = "pending-side-record"
         let sessionID = "pending-side-" + UUID().uuidString
         cache.save(
@@ -879,7 +903,7 @@ final class SessionPresentationCacheTests: XCTestCase {
             profile: profile,
             sessionIDs: [sessionID]
         )
-        let fullStoreBefore = defaults.data(forKey: "conduit.sessionPresentation.v1")
+        let fullStoreBefore = try storedFileData(in: cache, suffix: ".json", excluding: [".pending.json", "tombstones.json"])
         let pending = ChatMessage(
             id: "pending", role: .tool, content: "", timestamp: "now",
             tool: ToolActivity(id: "call-1", name: "terminal", input: "pwd", output: nil, status: .running)
@@ -887,12 +911,12 @@ final class SessionPresentationCacheTests: XCTestCase {
 
         cache.recordPendingToolStart(pending, profile: profile, sessionIDs: [sessionID])
 
-        XCTAssertEqual(defaults.data(forKey: "conduit.sessionPresentation.v1"), fullStoreBefore)
-        XCTAssertNotNil(defaults.data(forKey: "conduit.sessionPresentation.pendingTools.v1"))
+        XCTAssertEqual(try storedFileData(in: cache, suffix: ".json", excluding: [".pending.json", "tombstones.json"]), fullStoreBefore)
+        XCTAssertFalse(try storedFileData(in: cache, suffix: ".pending.json").isEmpty)
         XCTAssertEqual(cache.merge([], profile: profile, sessionIDs: [sessionID], includePendingTools: true).map(\.id), [pending.id])
 
         cache.save([pending], profile: profile, sessionIDs: [sessionID])
-        XCTAssertNil(defaults.data(forKey: "conduit.sessionPresentation.pendingTools.v1"))
+        XCTAssertTrue(try storedFileData(in: cache, suffix: ".pending.json").isEmpty)
         XCTAssertEqual(cache.merge([], profile: profile, sessionIDs: [sessionID], includePendingTools: true).map(\.id), [pending.id])
     }
 
@@ -1048,7 +1072,7 @@ final class SessionPresentationCacheTests: XCTestCase {
     }
 
     func testFullSaveDoesNotFoldPendingMarkerSupersededByStableCompletion() throws {
-        let (cache, defaults, _, _) = try makeIsolatedCache()
+        let (cache, _, _, _) = try makeIsolatedCache()
         let profile = "pending-completed-before-flush"
         let sessionID = "pending-completed-" + UUID().uuidString
         let pending = ChatMessage(
@@ -1063,7 +1087,7 @@ final class SessionPresentationCacheTests: XCTestCase {
         )
         cache.save([completion], profile: profile, sessionIDs: [sessionID])
 
-        XCTAssertNil(defaults.data(forKey: "conduit.sessionPresentation.pendingTools.v1"))
+        XCTAssertTrue(try storedFileData(in: cache, suffix: ".pending.json").isEmpty)
         let restored = cache.merge([], profile: profile, sessionIDs: [sessionID], includePendingTools: true)
         XCTAssertFalse(restored.contains { $0.tool?.status == .running })
     }
@@ -3486,13 +3510,13 @@ extension SessionPresentationCacheTests {
             ""
         )
         cache.waitForPendingWrites()
-        XCTAssertNil(defaults.data(forKey: "conduit.sessionPresentation.v1"))
-        XCTAssertNil(defaults.data(forKey: "conduit.sessionPresentation.pendingTools.v1"))
+        XCTAssertTrue(try storedFileData(in: cache, suffix: ".json", excluding: [".pending.json", "tombstones.json"]).isEmpty)
+        XCTAssertTrue(try storedFileData(in: cache, suffix: ".pending.json").isEmpty)
 
         // Once both stores on disk reflect the removals, the tombstones go.
         let retired = expectation(description: "tombstones retired")
         cache.notifyWhenPendingWritesLand {
-            XCTAssertNil(defaults.data(forKey: "conduit.sessionPresentation.tombstones.v1"))
+            XCTAssertTrue((try? self.storedFileData(in: cache, suffix: "tombstones.json"))?.isEmpty == true)
             retired.fulfill()
         }
         wait(for: [retired], timeout: 5)
@@ -3555,6 +3579,96 @@ extension SessionPresentationCacheTests {
             first.merge(gatewayRow, profile: "default", sessionIDs: ["session-a"]).first?.timestamp,
             ""
         )
+    }
+
+    // MARK: - File-backed, dashboard-scoped storage
+
+    func testPresentationFilesAreProtectedAndExcludedFromBackup() throws {
+        let (cache, _, _, _) = try makeIsolatedCache()
+        cache.save(
+            [ChatMessage(id: "row-1", role: .assistant, content: "Hello", timestamp: "2024-01-01T10:00:00Z")],
+            profile: "default",
+            sessionIDs: ["session-a"]
+        )
+        let files = try storedFileData(in: cache, suffix: ".json", excluding: ["tombstones.json"])
+        XCTAssertEqual(files.count, 1, "One file per (dashboard, profile, session) record")
+        let url = try XCTUnwrap(
+            FileManager.default.contentsOfDirectory(at: cache.scopeDirectoryForTesting, includingPropertiesForKeys: nil)
+                .first { $0.lastPathComponent.hasSuffix(".json") && $0.lastPathComponent != "tombstones.json" }
+        )
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        let protection = attributes[.protectionKey] as? FileProtectionType
+        XCTAssertEqual(protection, .completeUntilFirstUserAuthentication, "Presentation copies must be file-protected")
+        let values = try url.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, true, "Presentation copies must never enter a backup")
+    }
+
+    func testLegacyUserDefaultsBlobsAreRemovedOnFirstUse() throws {
+        let suiteName = "SessionPresentationCacheTests.legacy." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(Data("legacy".utf8), forKey: "conduit.sessionPresentation.v1")
+        defaults.set(Data("legacy".utf8), forKey: "conduit.sessionPresentation.pendingTools.v1")
+        defaults.set(Data("legacy".utf8), forKey: "conduit.sessionPresentation.tombstones.v1")
+
+        _ = SessionPresentationCache(defaults: defaults)
+
+        XCTAssertNil(defaults.data(forKey: "conduit.sessionPresentation.v1"))
+        XCTAssertNil(defaults.data(forKey: "conduit.sessionPresentation.pendingTools.v1"))
+        XCTAssertNil(defaults.data(forKey: "conduit.sessionPresentation.tombstones.v1"))
+    }
+
+    func testDashboardScopesNeverSharePresentationFiles() throws {
+        let (cache, _, _, _) = try makeIsolatedCache()
+        let dashboardA = UUID().uuidString
+        let dashboardB = UUID().uuidString
+        let row = [ChatMessage(id: "row-1", role: .assistant, content: "Hello", timestamp: "2024-01-01T10:00:00Z")]
+        let probe = [ChatMessage(id: "row-1", role: .assistant, content: "Hello", timestamp: "")]
+
+        cache.setDashboardScope(dashboardA)
+        cache.save(row, profile: "default", sessionIDs: ["session-a"])
+        XCTAssertEqual(cache.merge(probe, profile: "default", sessionIDs: ["session-a"]).first?.timestamp, "2024-01-01T10:00:00Z")
+
+        cache.setDashboardScope(dashboardB)
+        XCTAssertEqual(
+            cache.merge(probe, profile: "default", sessionIDs: ["session-a"]).first?.timestamp,
+            "",
+            "Another dashboard must never read the first dashboard's presentation copy"
+        )
+        cache.save(
+            [ChatMessage(id: "row-1", role: .assistant, content: "Hello", timestamp: "2024-02-02T10:00:00Z")],
+            profile: "default",
+            sessionIDs: ["session-a"]
+        )
+
+        cache.setDashboardScope(dashboardA)
+        XCTAssertEqual(
+            cache.merge(probe, profile: "default", sessionIDs: ["session-a"]).first?.timestamp,
+            "2024-01-01T10:00:00Z",
+            "Each dashboard keeps its own copy"
+        )
+    }
+
+    func testPurgeDashboardRemovesOnlyThatDashboardsFiles() throws {
+        let (cache, _, _, _) = try makeIsolatedCache()
+        let dashboardA = UUID().uuidString
+        let dashboardB = UUID().uuidString
+        let row = [ChatMessage(id: "row-1", role: .assistant, content: "Hello", timestamp: "2024-01-01T10:00:00Z")]
+        let probe = [ChatMessage(id: "row-1", role: .assistant, content: "Hello", timestamp: "")]
+
+        cache.setDashboardScope(dashboardA)
+        cache.save(row, profile: "default", sessionIDs: ["session-a"])
+        cache.setDashboardScope(dashboardB)
+        cache.save(row, profile: "default", sessionIDs: ["session-b"])
+
+        cache.purgeDashboard(dashboardA)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.scopeDirectory(forDashboard: dashboardA).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cache.scopeDirectory(forDashboard: dashboardB).path))
+
+        cache.setDashboardScope(dashboardA)
+        XCTAssertEqual(cache.merge(probe, profile: "default", sessionIDs: ["session-a"]).first?.timestamp, "")
+        cache.setDashboardScope(dashboardB)
+        XCTAssertEqual(cache.merge(probe, profile: "default", sessionIDs: ["session-b"]).first?.timestamp, "2024-01-01T10:00:00Z")
     }
 }
 

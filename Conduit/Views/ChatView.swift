@@ -3749,7 +3749,8 @@ struct SystemBubble: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         #if LAA_BUILD
-        .laaChatReadingSurface(.notice, radius: LAARadius.card, fallback: Color.conduitAccent.opacity(0.06))
+        .laaChatReadingSurface(report == nil ? .neutral : .completion, radius: LAARadius.card,
+                               fallback: Color.conduitAccent.opacity(0.06))
         #else
         .background(
             Color.conduitAccent.opacity(0.06),
@@ -3815,7 +3816,7 @@ private struct ReviewSummaryCard: View {
                         Text("SELF-IMPROVEMENT REVIEW")
                             .font(.caption2.weight(.bold))
                             .tracking(0.6)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ChatCardInk.supporting)
                         SelectableTextView(
                             text: activity.summary,
                             font: .preferredFont(forTextStyle: .subheadline, in: sizeCategory).withTraits(.traitBold),
@@ -3839,7 +3840,7 @@ private struct ReviewSummaryCard: View {
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
                             .font(.caption.weight(.semibold))
                             .conduitFixedGlyph()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ChatCardInk.supporting)
                             .frame(width: 28, height: 28)
                         #endif
                     }
@@ -3859,7 +3860,7 @@ private struct ReviewSummaryCard: View {
                         SelectableTextView(
                             text: detail,
                             font: .preferredFont(forTextStyle: .callout, in: sizeCategory),
-                            textColor: .secondaryLabel
+                            textColor: ChatCardInk.supportingUI
                         )
                     }
                 }
@@ -3926,7 +3927,7 @@ private struct ModelChangeSummaryCard: View {
                 Text("MODEL UPDATED")
                     .font(.caption2.weight(.bold))
                     .tracking(0.6)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ChatCardInk.supporting)
                 SelectableTextView(
                     text: AppLocalization.string("Model has been changed to \(provider)/\(model)"),
                     font: .preferredFont(forTextStyle: .subheadline, in: sizeCategory).withTraits(.traitBold),
@@ -4012,17 +4013,17 @@ private struct VoiceCallMarkerCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(ChatCardInk.text)
                         .lineLimit(2)
                     Text(detail)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ChatCardInk.supporting)
                 }
                 Spacer(minLength: 8)
                 if let started {
                     Text(started)
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(Color.conduitAccent.opacity(0.78))
+                        .foregroundStyle(ChatCardInk.time)
                         .monospacedDigit()
                 }
                 Image(systemName: "chevron.right")
@@ -4106,7 +4107,7 @@ struct SettledThinkingCardContent: View, Equatable {
 #endif
                         }()))
                             .font(.body)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ChatCardInk.supporting)
                         ChatStepTimeLabel(timestamp: message.timestamp, duration: message.stepDuration, grouped: grouped)
                     }
                     Spacer(minLength: 8)
@@ -4142,7 +4143,7 @@ struct SettledThinkingCardContent: View, Equatable {
                 SelectableTextView(
                     text: message.content,
                     font: ChatTypography.font(for: .thinking, appearance: chatTextSize),
-                    textColor: .secondaryLabel
+                    textColor: ChatCardInk.supportingUI
                 )
                 .padding(.leading, ChatStepStyle.contentInset)
                 .padding(.trailing, ChatStepStyle.rowHorizontalPadding)
@@ -4637,7 +4638,7 @@ struct ClarifyCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: "questionmark.bubble")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(ChatCardInk.waiting)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(statusTitle(for: displayStatus))
                             .font(.caption2.weight(.bold))
@@ -4659,7 +4660,7 @@ struct ClarifyCard: View {
                         // an answered-elsewhere settle renders no checkmark so
                         // the header agrees with the body copy.
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(ChatCardInk.done)
                     }
                     MessageTimestampLabel(timestamp: message.timestamp, tone: .supporting)
                 }
@@ -4667,7 +4668,7 @@ struct ClarifyCard: View {
                 if showsForm {
                     Text("Fill in what you know, and leave the rest blank.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ChatCardInk.supporting)
                 }
 
                 ForEach(clarify.questions) { question in
@@ -4697,7 +4698,7 @@ struct ClarifyCard: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Color.conduitAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(ChatCardInk.text)
                     }
                     .disabled(!canSend)
                     .opacity(canSend ? 1 : 0.45)
@@ -4707,11 +4708,11 @@ struct ClarifyCard: View {
                 if let error = clarify.error, !error.isEmpty {
                     Label(error, systemImage: "exclamationmark.circle")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(ChatCardInk.failed)
                 }
             }
             .padding(16)
-            .chatCard(cornerRadius: 22, tint: .conduitAccent.opacity(0.08))
+            .chatCard(cornerRadius: 22, tint: .conduitAccent.opacity(0.08), state: cardState(for: displayStatus))
         }
     }
 
@@ -4797,10 +4798,18 @@ struct ClarifyCard: View {
 
     private func statusColor(for status: ClarifyActivity.Status) -> Color {
         switch status {
-        case .pending, .submitting: return .orange
-        case .answered: return .green
-        case .error: return .red
-        case .expired: return .secondary
+        case .pending, .submitting: return ChatCardInk.waiting
+        case .answered: return ChatCardInk.done
+        case .error: return ChatCardInk.failed
+        case .expired: return ChatCardInk.supporting
+        }
+    }
+
+    private func cardState(for status: ClarifyActivity.Status) -> ChatCardState {
+        switch status {
+        case .pending, .submitting, .expired: .open
+        case .answered: .done
+        case .error: .failed
         }
     }
 }
@@ -4849,21 +4858,21 @@ struct ClarifyQuestionRow: View {
             case .expired:
                 Text("No longer active")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ChatCardInk.supporting)
                     .accessibilityIdentifier("clarify.expired.\(question.id)")
             case .submitting:
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text("Locking your answer…")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ChatCardInk.supporting)
                 }
             case .pending, .error:
                 controls
                 if let error = question.error, !error.isEmpty {
                     Label(error, systemImage: "exclamationmark.circle")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(ChatCardInk.failed)
                 }
             }
         }
@@ -4871,7 +4880,7 @@ struct ClarifyQuestionRow: View {
         .background {
             if showsTitle {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
+                    .fill(ChatCardInk.well(0.04))
             }
         }
     }
@@ -4884,16 +4893,16 @@ struct ClarifyQuestionRow: View {
             if !question.isSkipped {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(ChatCardInk.done)
             }
         case .error:
             Image(systemName: "exclamationmark.circle.fill")
                 .font(.caption)
-                .foregroundStyle(.red)
+                .foregroundStyle(ChatCardInk.failed)
         case .expired:
             Image(systemName: "clock.badge.xmark")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ChatCardInk.supporting)
         case .pending, .submitting:
             EmptyView()
         }
@@ -4905,13 +4914,13 @@ struct ClarifyQuestionRow: View {
             // A form's field left blank: Hermes read it as skipped.
             Label(AppLocalization.string("Skipped"), systemImage: "forward")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ChatCardInk.supporting)
         } else if let answer = question.resolvedAnswer, !answer.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text("YOUR ANSWER")
                     .font(.caption2.weight(.bold))
                     .tracking(0.5)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(ChatCardInk.done)
                 SelectableTextView(
                     text: answer,
                     font: .preferredFont(forTextStyle: .subheadline, in: sizeCategory),
@@ -4920,14 +4929,14 @@ struct ClarifyQuestionRow: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(ChatCardInk.well(0.10, of: .green), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         } else {
             // Answered elsewhere (relay 409): settled, but this device's
             // rejected text must not display as what Hermes received.
             Text("Answered on another device")
                 .font(.caption)
                 .accessibilityIdentifier("clarify.answeredElsewhere.\(question.id)")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ChatCardInk.supporting)
         }
     }
 
@@ -4983,12 +4992,12 @@ struct ClarifyQuestionRow: View {
                 HStack(spacing: 8) {
                     Text(formMenuTitle)
                         .font(.body)
-                        .foregroundStyle(hasFormPick ? Color.primary : Color.secondary)
+                        .foregroundStyle(hasFormPick ? ChatCardInk.text : ChatCardInk.supporting)
                         .multilineTextAlignment(.leading)
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ChatCardInk.supporting)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -5013,7 +5022,7 @@ struct ClarifyQuestionRow: View {
             .disabled(!isAnswerable)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(ChatCardInk.well(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             // Named by its question for VoiceOver, like a choice field's menu.
             .accessibilityLabel(question.question)
     }
@@ -5074,7 +5083,7 @@ struct ClarifyQuestionRow: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(Color.conduitAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .foregroundStyle(.primary)
+                .foregroundStyle(ChatCardInk.text)
             }
             .disabled(!isAnswerable)
         }
@@ -5105,13 +5114,13 @@ struct ClarifyQuestionRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel(AppLocalization.string("Send answer"))
             .accessibilityIdentifier("clarify.send.\(question.id)")
-            .foregroundStyle(.white)
-            .background(Color.orange, in: Circle())
+            .foregroundStyle(ChatCardInk.onFill)
+            .background(ChatCardInk.fill, in: Circle())
             .disabled(!canSubmitCustomAnswer)
             .opacity(canSubmitCustomAnswer ? 1 : 0.45)
         }
         .padding(8)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(ChatCardInk.well(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private var multiSelectControls: some View {
@@ -5122,11 +5131,11 @@ struct ClarifyQuestionRow: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: selection.contains(choice.value) ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(selection.contains(choice.value) ? Color.orange : Color.secondary)
+                            .foregroundStyle(selection.contains(choice.value) ? ChatCardInk.selected : ChatCardInk.supporting)
                             .accessibilityHidden(true)
                         Text(choice.label)
                             .font(.body)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(ChatCardInk.text)
                         Spacer()
                     }
                     .padding(.horizontal, 14)
@@ -5157,7 +5166,7 @@ struct ClarifyQuestionRow: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(Color.conduitAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .foregroundStyle(.primary)
+                .foregroundStyle(ChatCardInk.text)
             }
             .disabled(selection.isEmpty || !isAnswerable)
             .opacity(selection.isEmpty || !isAnswerable ? 0.45 : 1)
@@ -5186,13 +5195,13 @@ struct ClarifyQuestionRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(AppLocalization.string("Send answer"))
-                .foregroundStyle(.white)
-                .background(Color.orange, in: Circle())
+                .foregroundStyle(ChatCardInk.onFill)
+                .background(ChatCardInk.fill, in: Circle())
                 .disabled(!canSubmitCustomAnswer)
                 .opacity(canSubmitCustomAnswer ? 1 : 0.45)
             }
             .padding(8)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(ChatCardInk.well(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }
 
@@ -5314,7 +5323,7 @@ struct ApprovalCard: View {
                             .foregroundStyle(statusColor(for: approval.status))
                     } else if approval.status == .expired {
                         Image(systemName: "clock.badge.xmark")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ChatCardInk.supporting)
                             .accessibilityHidden(true)
                     }
                     MessageTimestampLabel(timestamp: message.timestamp, tone: .supporting)
@@ -5331,7 +5340,7 @@ struct ApprovalCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                         .padding(12)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(ChatCardInk.well(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
 
                 if approval.status == .approved || approval.status == .rejected {
@@ -5347,7 +5356,7 @@ struct ApprovalCard: View {
                     // as the command.
                     Text(verbatim: ApprovalDisplayText.revealingHidden(explanation))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ChatCardInk.supporting)
                 } else {
                     // Longer translations (German, Russian, French) don't fit
                     // four buttons on one phone-width row, so the buttons fall
@@ -5385,11 +5394,11 @@ struct ApprovalCard: View {
                 if approval.status != .expired, let error = approval.error, !error.isEmpty {
                     Label(ApprovalDisplayText.revealingHidden(error), systemImage: "exclamationmark.circle")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(ChatCardInk.failed)
                 }
             }
             .padding(16)
-            .chatCard(cornerRadius: 22, tint: statusColor(for: approval.status).opacity(0.08))
+            .chatCard(cornerRadius: 22, tint: statusColor(for: approval.status).opacity(0.08), state: cardState(for: approval.status))
             .confirmationDialog(
                 "Always allow this command?",
                 isPresented: $confirmAlways,
@@ -5481,9 +5490,17 @@ struct ApprovalCard: View {
 
     private func statusColor(for status: ApprovalActivity.Status) -> Color {
         switch status {
-        case .pending, .submitting: return .orange
-        case .approved: return .green
-        case .rejected, .expired, .error: return .red
+        case .pending, .submitting: return ChatCardInk.waiting
+        case .approved: return ChatCardInk.done
+        case .rejected, .expired, .error: return ChatCardInk.failed
+        }
+    }
+
+    private func cardState(for status: ApprovalActivity.Status) -> ChatCardState {
+        switch status {
+        case .pending, .submitting: .open
+        case .approved: .done
+        case .rejected, .expired, .error: .failed
         }
     }
 }
@@ -5530,7 +5547,7 @@ struct InputPromptCard: View {
                         ProgressView().controlSize(.small)
                     } else if prompt.status == .expired {
                         Image(systemName: "clock.badge.xmark")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ChatCardInk.supporting)
                             .accessibilityHidden(true)
                     }
                     MessageTimestampLabel(timestamp: message.timestamp, tone: .supporting)
@@ -5539,7 +5556,7 @@ struct InputPromptCard: View {
                 if let note = explanation(for: prompt) {
                     Text(note)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ChatCardInk.supporting)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -5552,23 +5569,23 @@ struct InputPromptCard: View {
                     )
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(ChatCardInk.well(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
 
                 switch prompt.status {
                 case .submitted:
                     Label(AppLocalization.string("Sent"), systemImage: "checkmark")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.green)
+                        .foregroundStyle(ChatCardInk.done)
                 case .skipped:
                     Label(AppLocalization.string("Skipped"), systemImage: "forward")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ChatCardInk.supporting)
                 case .expired:
                     Text(prompt.error.flatMap { $0.isEmpty ? nil : $0 }
                          ?? AppLocalization.string("This request is no longer active."))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ChatCardInk.supporting)
                 case .pending, .submitting, .error:
                     fields(for: prompt)
 
@@ -5595,11 +5612,11 @@ struct InputPromptCard: View {
                 if prompt.status == .error, let error = prompt.error, !error.isEmpty {
                     Label(error, systemImage: "exclamationmark.circle")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(ChatCardInk.failed)
                 }
             }
             .padding(16)
-            .chatCard(cornerRadius: 22, tint: statusColor(for: prompt.status).opacity(0.08))
+            .chatCard(cornerRadius: 22, tint: statusColor(for: prompt.status).opacity(0.08), state: cardState(for: prompt.status))
             .onChange(of: prompt.status) { _, status in
                 // Drop the typed value once the request is settled either
                 // way. A failed send (.error) keeps it so the user can retry
@@ -5789,10 +5806,18 @@ struct InputPromptCard: View {
 
     private func statusColor(for status: InputPromptActivity.Status) -> Color {
         switch status {
-        case .pending, .submitting: return .orange
-        case .submitted: return .green
-        case .skipped: return .secondary
-        case .expired, .error: return .red
+        case .pending, .submitting: return ChatCardInk.waiting
+        case .submitted: return ChatCardInk.done
+        case .skipped: return ChatCardInk.supporting
+        case .expired, .error: return ChatCardInk.failed
+        }
+    }
+
+    private func cardState(for status: InputPromptActivity.Status) -> ChatCardState {
+        switch status {
+        case .pending, .submitting, .skipped: .open
+        case .submitted: .done
+        case .expired, .error: .failed
         }
     }
 }
@@ -5801,7 +5826,7 @@ private extension View {
     /// The input card's field well.
     func inputPromptField() -> some View {
         padding(10)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(ChatCardInk.well(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -6032,6 +6057,7 @@ struct EmptyChatState: View {
                 StaffAvatarView(profile: profile, name: name, size: 132, scrolling: showsIntro)
                 Text(verbatim: LAAChatPerson.name(name)).font(LAAType.employeeName)
                     .foregroundStyle(LAAColor.text)
+                    .laaPhotoSupportingText()
             }
         }
         .buttonStyle(.plain)
@@ -6198,12 +6224,73 @@ struct V2SoftTopScrollEdge: ViewModifier {
 
 extension View {
     /// Keep the status tint and controls above the conversation's own surface.
-    func chatCard(cornerRadius: CGFloat, tint: Color = .clear) -> some View {
+    func chatCard(cornerRadius: CGFloat, tint: Color = .clear, state: ChatCardState = .open) -> some View {
+        #if LAA_BUILD
+        modifier(LAAChatCard(cornerRadius: cornerRadius, tint: tint, state: state))
+        #else
         background(tint, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            #if LAA_BUILD
-            .laaChatReadingSurface(.notice, radius: LAARadius.card, fallback: LAAColor.surface)
-            #else
             .settingsCard(cornerRadius: cornerRadius)
-            #endif
+        #endif
     }
 }
+
+/// Where a card's request stands, for its surface.
+enum ChatCardState { case open, done, failed }
+
+/// The inks a transcript card writes with. The LAA build takes the theme's
+/// roles, which hold 4.5:1 on every reading surface; the system's grey,
+/// orange and green don't.
+enum ChatCardInk {
+    #if LAA_BUILD
+    static var text: Color { LAAColor.text }
+    static var supporting: Color { LAAColor.secondaryText }
+    static var supportingUI: UIColor { UIColor(LAAColor.secondaryText) }
+    static var waiting: Color { LAAColor.caution }
+    static var done: Color { LAAColor.positive }
+    static var failed: Color { LAAColor.critical }
+    static var selected: Color { LAAColor.link }
+    static var time: Color { LAAColor.secondaryText }
+    static var fill: Color { LAAColor.filledButton }
+    static var onFill: Color { LAAColor.filledButtonText }
+    /// A well inside a card: the theme's paper, so the inks keep their contrast.
+    static func well(_ share: Double, of color: Color = .primary) -> Color { LAAColor.background }
+    #else
+    static let text = Color.primary
+    static let supporting = Color.secondary
+    static let supportingUI = UIColor.secondaryLabel
+    static let waiting = Color.orange
+    static let done = Color.green
+    static let failed = Color.red
+    static let selected = Color.orange
+    static var time: Color { Color.conduitAccent.opacity(0.78) }
+    static let fill = Color.orange
+    static let onFill = Color.white
+    static func well(_ share: Double, of color: Color = .primary) -> Color { color.opacity(share) }
+    #endif
+}
+
+#if LAA_BUILD
+/// The standard bubbles keep the tinted opaque card; Liquid Glass bubbles take
+/// the surface of the card's state, whose tint is already in the plate.
+private struct LAAChatCard: ViewModifier {
+    let cornerRadius: CGFloat
+    let tint: Color
+    let state: ChatCardState
+    @Environment(\.laaBubble) private var bubble
+
+    private var tone: LAAChatReadingTone {
+        switch state {
+        case .open: .neutral
+        case .done: .completion
+        case .failed: .urgent
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let glass = bubble == .glass
+        content
+            .background(glass ? .clear : tint, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .laaChatReadingSurface(tone, radius: glass ? cornerRadius : LAARadius.card, fallback: LAAColor.surface)
+    }
+}
+#endif

@@ -607,6 +607,42 @@ extension CarPlayTransportRecoveryTests {
         XCTAssertEqual(recorder.delays, [0.3])
     }
 
+    // MARK: - Quiet-typing keepalive tolerance and orphaned sync settlement (wp3)
+
+    /// A silent socket is only declared dead once it has been quiet for twice
+    /// the ping timeout and twice the foreground keepalive interval: a busy
+    /// main thread (typing, a long render) must not kill a healthy socket.
+    func testTheKeepaliveDeathThresholdToleratesMainThreadJitter() {
+        XCTAssertEqual(PollCadence.keepaliveDeadThreshold, 30)
+        XCTAssertGreaterThanOrEqual(PollCadence.keepaliveDeadThreshold, HermesClient.keepalivePingTimeout * 2)
+        XCTAssertGreaterThanOrEqual(PollCadence.keepaliveDeadThreshold, PollCadence.keepaliveForeground * 2)
+        XCTAssertLessThan(PollCadence.keepaliveDeadThreshold, 60, "Still under the proxy's 60 s idle limit")
+    }
+
+    /// A `.synchronizing` state no lease owns is settled to `.idle` (stale,
+    /// never guessed `.running`) instead of latching the composer.
+    func testAnOrphanedSynchronizingStateSettlesWhenNoLeaseOwnsIt() {
+        let recorder = BackoffRecorder()
+        let appState = makeBackoffAppState(recorder)
+        appState.isConnected = true
+        appState.setTurnStateForTesting(.synchronizing)
+        appState.rearmUnownedTransportRecoveryIfWedged()
+        XCTAssertEqual(appState.turnState, .idle)
+        XCTAssertTrue(appState.turnStateIsStale, "A settled orphan is stale, never guessed running")
+    }
+
+    /// While a lease still owns the sync, the same call leaves it alone.
+    func testASynchronizingStateWithAnActiveLeaseIsLeftAlone() {
+        let recorder = BackoffRecorder()
+        let appState = makeBackoffAppState(recorder)
+        appState.isConnected = true
+        let lease = appState.beginSynchronizingLease(reason: "test")
+        appState.rearmUnownedTransportRecoveryIfWedged()
+        XCTAssertEqual(appState.turnState, .synchronizing)
+        appState.endSynchronizingLease(lease)
+        XCTAssertEqual(appState.turnState, .idle)
+    }
+
     func testOnlyFailuresAnAutomaticRetryGetsPastSettle() {
         let clears: [ConnectionFailure] = [
             .hostNotFound, .unreachable, .connectionRefused, .timedOut, .offline,

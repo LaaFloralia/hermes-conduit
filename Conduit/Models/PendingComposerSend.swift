@@ -15,6 +15,18 @@ import Foundation
 /// sent on its own.
 struct PendingComposerSend: Codable, Equatable, Identifiable {
     let id: UUID
+    /// The idempotency key sent as `client_turn_id` when this message goes.
+    /// It is fixed when the message is queued, so a replay after a reconnect
+    /// carries the same id and a gateway that advertises `client_turn_id`
+    /// deduplicates it instead of running the turn twice. Older files
+    /// without the field use `id`, which was the turn id they were sent with.
+    let clientTurnID: UUID
+    /// Queued while the chat was reconnecting or synchronizing: Hermes may
+    /// already have accepted it before the socket dropped, so it is only
+    /// replayed automatically when the gateway can deduplicate by
+    /// `client_turn_id`. A message queued while merely connecting (a New
+    /// Chat, a saved copy) was never sent and needs no such gate.
+    let queuedDuringReconnect: Bool
     /// The words as typed: what the bubble shows and what goes back into
     /// the composer if it isn't sent.
     var draftText: String
@@ -64,6 +76,8 @@ struct PendingComposerSend: Codable, Equatable, Identifiable {
 
     init(
         id: UUID = UUID(),
+        clientTurnID: UUID? = nil,
+        queuedDuringReconnect: Bool = false,
         draftText: String,
         attachments: [Attachment] = [],
         replyReference: ComposerReplyReference?,
@@ -76,6 +90,8 @@ struct PendingComposerSend: Codable, Equatable, Identifiable {
         queuedAt: Date = Date()
     ) {
         self.id = id
+        self.clientTurnID = clientTurnID ?? id
+        self.queuedDuringReconnect = queuedDuringReconnect
         self.draftText = draftText
         self.attachments = attachments
         self.replyAuthor = replyReference?.authorName
@@ -93,6 +109,8 @@ struct PendingComposerSend: Codable, Equatable, Identifiable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
+        clientTurnID = try container.decodeIfPresent(UUID.self, forKey: .clientTurnID) ?? id
+        queuedDuringReconnect = try container.decodeIfPresent(Bool.self, forKey: .queuedDuringReconnect) ?? false
         draftText = try container.decode(String.self, forKey: .draftText)
         attachments = try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
         replyAuthor = try container.decodeIfPresent(String.self, forKey: .replyAuthor)

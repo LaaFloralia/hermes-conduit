@@ -981,7 +981,7 @@ struct ComposerBar: View, Equatable {
                 let placeholder = Text(appState.composerPlaceholder)
 #endif
                 placeholder
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ChatCardInk.supporting)
                     .padding(.horizontal, 14)
 #if LAA_BUILD
                     // Leave room for the expand control at compact widths.
@@ -1544,7 +1544,7 @@ struct ComposerBar: View, Equatable {
                      ? LAAChatLabels.text("Update this Hermes gateway to recover active turns safely.")
                      : LAAChatLabels.text("Synchronizing with Hermes before enabling chat controls"))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ChatCardInk.supporting)
                     Spacer(minLength: 0)
                     if appState.showsSyncRetryAction {
                         Button {
@@ -1570,7 +1570,7 @@ struct ComposerBar: View, Equatable {
             if let error = appState.shownErrorMessage {
                 Text(error)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(ChatCardInk.failed)
                     .fixedSize(horizontal: false, vertical: true)
             }
 

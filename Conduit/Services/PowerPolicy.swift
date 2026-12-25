@@ -70,6 +70,11 @@ enum PollCadence {
     /// listen, a call, CarPlay): nothing on screen waits on the socket, and
     /// 45 s still stays under a 60 s proxy limit.
     static let keepaliveBackground: TimeInterval = 45
+    /// A quiet socket is only declared dead once it has been silent this
+    /// long: a busy main thread (typing, a long render) can delay a pong
+    /// past one probe's budget without the path being dead. Twice the
+    /// foreground interval, and never shorter than two ping budgets.
+    static let keepaliveDeadThreshold: TimeInterval = 30
     /// No stretched poll waits longer than this.
     static let longestPoll: TimeInterval = 180
     /// A dropped chat socket's reconnect: exponential from 1 s, capped at
