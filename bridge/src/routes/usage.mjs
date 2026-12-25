@@ -35,10 +35,11 @@ import {
   unavailableMemory,
 } from '../usage/host.mjs';
 import { unavailableUsageItems, usageItemsFromFeed } from '../usage/proxy.mjs';
+import { ULTRA2_FRESH_MS } from '../sessions/ultra2-usage.mjs';
 
 // The daily benefits feed can lag a running GPU by many hours.
 // A failed probe must preserve the feed, including the other accounts.
-export function applyUltra2Usage(rows, sample) {
+export function applyUltra2Usage(rows, sample, at = Date.now()) {
   const index = rows.findIndex(row => row.id === 'provider.google-ai-ultra2-others.colab');
   if (index < 0 || !sample) return;
   const current = rows[index];
@@ -46,7 +47,10 @@ export function applyUltra2Usage(rows, sample) {
   const { grantedAmount, expiresOnUtc } = current.detail ?? {};
   const detail = { creditUnit: 'CU', grantedAmount: grantedAmount ?? 2000 };
   if (expiresOnUtc) detail.expiresOnUtc = expiresOnUtc;
-  rows[index] = availableItem({ ...current, value: sample.balance, detail,
+  // The overlay replaces the value and its observation time, so staleness
+  // follows the retained sample's age, not the daily feed's.
+  const stale = at - sample.observedAt >= ULTRA2_FRESH_MS;
+  rows[index] = availableItem({ ...current, value: sample.balance, detail, stale,
     observedAt: new Date(sample.observedAt).toISOString(), expired: current.expired });
 }
 
@@ -122,13 +126,16 @@ export function usageRoutes({
         feedSource.refresh({ forceUpstream: true }),
       ]);
     }
+    // Ordinary GET is Stale-While-Revalidate: waitMs 0 returns the retained
+    // sample at once (honest observedAt) and triggers one background refresh.
+    // Explicit Sync (?refresh=1) keeps a bounded synchronous refresh.
     const [{ items, receivedAt }, sample] = await Promise.all([
-      projection(), retainedUsage?.({ waitMs: force ? 3500 : 1500 }),
+      projection(), retainedUsage?.({ waitMs: force ? 3500 : 0, force }),
     ]);
     const scheduled = new Map(routine.read().map(item => [item.id, item]));
     const placeholders = new Map(unavailableUsageItems('fetch_failed').map(item => [item.id, item]));
     const rows = items.map(item => isRoutineUsage(item) ? scheduled.get(item.id) ?? placeholders.get(item.id) : item);
-    applyUltra2Usage(rows, sample);
+    applyUltra2Usage(rows, sample, now());
     if (colab) rows.push(colab.read());
     rows.push(...capacity.read().map(item => isRoutineUsage(item) && capacity.refreshMacBook
       ? scheduled.get(item.id) ?? item : item));

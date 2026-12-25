@@ -737,3 +737,83 @@ test('deepinfra prepaid balance projects grantedAmount and fails closed when una
   assert.equal(itemDown.value, null);
   assert.equal(itemDown.detail, undefined);
 });
+
+test('ordinary GET /v1/usage is non-blocking SWR under a 2000ms retained probe; ?refresh=1 awaits bounded refresh', async (t) => {
+  const { createUltra2Usage } = await import('../src/sessions/ultra2-usage.mjs');
+  let clock = NOW;
+  let calls = 0;
+  const probeRow = (balance) => ({
+    account: 'ultra2',
+    live_usage: { active_assignments: 2, balance, usage_rate: 1.5 },
+    concurrency_limit: 5,
+  });
+  const retainedUsage = createUltra2Usage({
+    now: () => clock,
+    read: async () => {
+      calls++;
+      if (calls === 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        return probeRow(1234.5);
+      }
+      if (calls === 2) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return probeRow(1500);
+      }
+      return { account: 'ultra2', live_usage: {} }; // invalid probe: no new sample
+    },
+  });
+  const payload = feed();
+  payload.providers.push({
+    id: 'google-ai-ultra2-others',
+    kind: 'benefits',
+    source: 'benefits',
+    meters: [{ key: 'colab', amount: 2000, unit: 'CU', fetchedAt: '2026-10-29T04:49:00Z', status: 'ok' }],
+  });
+  const api = await startBridge({ now: () => clock, usage: {
+    fetcher: fetcherFor(payload), autoStaleMs: 20 * 60 * 1000, retainedUsage,
+  } });
+  t.after(() => api.close());
+  const token = await api.token(usageRead.scopes);
+  const colab = (res) => res.body.data.items.find((item) => item.id === 'provider.google-ai-ultra2-others.colab');
+
+  // Two concurrent ordinary GETs return immediately while the 2000ms probe is pending.
+  const started = Date.now();
+  const [first, second] = await Promise.all([
+    api.request('/v1/usage', { token }),
+    api.request('/v1/usage', { token }),
+  ]);
+  const elapsed = Date.now() - started;
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.ok(elapsed < 100, `ordinary GET took ${elapsed}ms under a 2000ms probe`);
+  assert.equal(calls, 1, 'exactly one single-flight background refresh');
+  assert.equal(colab(first).value, 2000, 'no sample yet: daily feed value, never a fabricated 0');
+  assert.equal(colab(first).observedAt, '2026-10-29T04:49:00Z');
+
+  // The background probe completes; the next ordinary GET serves the updated sample.
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  const updated = await api.request('/v1/usage', { token });
+  assert.equal(updated.status, 200);
+  assert.equal(colab(updated).value, 1234.5);
+  assert.equal(colab(updated).observedAt, new Date(NOW).toISOString());
+  assert.equal(calls, 1, 'a fresh sample does not re-probe');
+
+  // Explicit Sync (?refresh=1) past the cooldown awaits the bounded refresh.
+  clock = NOW + 31_000;
+  const syncStarted = Date.now();
+  const sync = await api.request('/v1/usage?refresh=1', { token });
+  const syncElapsed = Date.now() - syncStarted;
+  assert.equal(sync.status, 200);
+  assert.ok(syncElapsed >= 40, `?refresh=1 must await the probe (took ${syncElapsed}ms)`);
+  assert.equal(calls, 2);
+  assert.equal(colab(sync).value, 1500);
+  assert.equal(colab(sync).observedAt, new Date(NOW + 31_000).toISOString());
+
+  // A failed probe keeps the last valid sample with its honest observedAt, never 0.
+  clock = NOW + 62_000;
+  const failed = await api.request('/v1/usage?refresh=1', { token });
+  assert.equal(failed.status, 200);
+  assert.equal(calls, 3);
+  assert.equal(colab(failed).value, 1500);
+  assert.equal(colab(failed).observedAt, new Date(NOW + 31_000).toISOString());
+});
