@@ -307,6 +307,7 @@ struct LAAMacSidebar: View {
                     .environmentObject(appState)
                     .environmentObject(bridge)
             }
+            .laaPaletteMatchesAppearance()
             .help(LAACopy.settings)
         }
         .padding(.horizontal, LAASpacing.x4)

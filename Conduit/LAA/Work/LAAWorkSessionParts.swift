@@ -975,7 +975,24 @@ struct LAAWorkReviewerRowLine: View {
 
     var body: some View {
         let verdict = LAAWorkReviewerCopy.verdict(reviewer.status)
-        return HStack(alignment: .center, spacing: LAASpace.s4) {
+        let note = LAAWorkReviewerCopy.rowNote(reviewer)
+        return Group {
+            if let note {
+                ViewThatFits(in: .horizontal) {
+                    row(verdict: verdict, note: note)
+                    row(verdict: verdict, note: nil)
+                }
+            } else {
+                row(verdict: verdict, note: nil)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: LAAWorkReviewerCopy.rowAccessibility(reviewer)))
+        .accessibilityIdentifier("work.session.\(sessionID).reviewer")
+    }
+
+    private func row(verdict: LAAWorkReviewerCopy.Verdict, note: String?) -> some View {
+        HStack(alignment: .center, spacing: LAASpace.s4) {
             LAAStaffThinkingBadge(
                 profile: reviewer.profile ?? "laa-reviewer",
                 state: badgeState,
@@ -985,6 +1002,7 @@ struct LAAWorkReviewerRowLine: View {
                 Text(LAAShape.attention)
                     .laaTextStyle(.note)
                     .foregroundStyle(verdict.tone.color)
+                    .fixedSize(horizontal: true, vertical: false)
                     .accessibilityHidden(true)
             }
             Text(verbatim: verdict.label)
@@ -996,16 +1014,18 @@ struct LAAWorkReviewerRowLine: View {
                 Text(verbatim: "·")
                     .laaTextStyle(.note)
                     .foregroundStyle(LAAColor.secondaryText)
+                    .fixedSize(horizontal: true, vertical: false)
                     .accessibilityHidden(true)
                 Text(verbatim: count.english)
                     .laaTextStyle(.note)
                     .foregroundStyle(countTone)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            if let note = LAAWorkReviewerCopy.rowNote(reviewer) {
+            if let note {
                 Text(verbatim: "·")
                     .laaTextStyle(.note)
                     .foregroundStyle(LAAColor.secondaryText)
+                    .fixedSize(horizontal: true, vertical: false)
                     .accessibilityHidden(true)
                 Text(verbatim: note)
                     .laaTextStyle(.note)
@@ -1014,9 +1034,6 @@ struct LAAWorkReviewerRowLine: View {
                     .truncationMode(.tail)
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: LAAWorkReviewerCopy.rowAccessibility(reviewer)))
-        .accessibilityIdentifier("work.session.\(sessionID).reviewer")
     }
 }
 

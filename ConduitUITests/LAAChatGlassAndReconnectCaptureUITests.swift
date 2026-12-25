@@ -156,6 +156,8 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(retry.frame.height, 44, "Header Retry hit target must be >= 44pt")
                 capture(app, "ios-reconnect-\(scheme)-slow-retry-glass")
                 retry.tap()
+                XCTAssertTrue(retry.waitForNonExistence(timeout: 5),
+                              "Tapping Retry must dismiss the manual Retry button within 5s")
             }
         }
 

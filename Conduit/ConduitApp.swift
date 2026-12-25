@@ -507,14 +507,21 @@ struct ConduitApp: App {
 #if LAA_BUILD
             if ProcessInfo.processInfo.arguments.contains(RoutineRoomLiveFixture.launchArgument) {
                 RoutineRoomLiveFixture()
+                    .modifier(LAAAppThemeModifier())
             } else if ProcessInfo.processInfo.arguments.contains(LAAStaffCallFixture.launchArgument) {
                 LAAStaffCallFixture()
+                    .modifier(LAAAppThemeModifier())
             } else if ProcessInfo.processInfo.arguments.contains(LAAReferenceMotionFixture.launchArgument) {
-                LAAReferenceMotionFixture().preferredColorScheme(appState.themePreference.colorScheme)
+                LAAReferenceMotionFixture()
+                    .modifier(LAAAppThemeModifier())
+                    .preferredColorScheme(appState.themePreference.colorScheme)
             } else if ProcessInfo.processInfo.arguments.contains(LAAWorkProjectFixtureView.launchArgument) {
-                LAAWorkProjectFixtureView().preferredColorScheme(appState.themePreference.colorScheme)
+                LAAWorkProjectFixtureView()
+                    .modifier(LAAAppThemeModifier())
+                    .preferredColorScheme(appState.themePreference.colorScheme)
             } else if ProcessInfo.processInfo.arguments.contains(SelectionFixtureView.launchArgument) {
                 SelectionFixtureView()
+                    .modifier(LAAAppThemeModifier())
             } else {
                 rootContent
             }
@@ -531,9 +538,6 @@ struct ConduitApp: App {
             rootContent
 #endif
             }
-            #if LAA_BUILD
-            .modifier(LAAAppThemeModifier())
-            #endif
         }
         #if LAA_BUILD && targetEnvironment(macCatalyst)
         .defaultSize(width: LAAMacWindow.initialWidth, height: LAAMacWindow.initialHeight)
@@ -549,9 +553,9 @@ struct ConduitApp: App {
                 .environmentObject(appState)
                 .environment(\.locale, appLanguage.resolvedLocale)
                 .environment(\.laaDesktop, true)
+                .modifier(LAAAppThemeModifier())
                 .preferredColorScheme(LAAAppTheme.colorScheme(appState.themePreference.colorScheme))
                 .tint(LAAColor.link)
-                .modifier(LAAAppThemeModifier())
         }
         .defaultSize(width: LAAMacSettingsWindow.initialWidth, height: LAAMacSettingsWindow.initialHeight)
         .windowResizability(.contentMinSize)
@@ -612,6 +616,7 @@ struct ConduitApp: App {
                 HermesCallNotifications.registerCategory()
             }
             #if LAA_BUILD
+            .modifier(LAAAppThemeModifier())
             .preferredColorScheme(LAAAppTheme.colorScheme(appState.themePreference.colorScheme))
             .tint(LAAColor.link)
             #else

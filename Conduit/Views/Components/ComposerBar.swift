@@ -1605,7 +1605,11 @@ struct ComposerBar: View, Equatable {
         #endif
         .padding(.horizontal, 14)
         .padding(.top, 10)
+        #if LAA_BUILD
+        .padding(.bottom, LAASpacing.x2)
+        #else
         .padding(.bottom, 2)
+        #endif
     }
 
     /// Offered when Hermes refused a send because Hermes Desktop or a

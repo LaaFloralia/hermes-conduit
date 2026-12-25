@@ -78,6 +78,7 @@ struct LAAEmployeeConversationHeader: View {
     @EnvironmentObject private var calls: LAAEmployeeCallCoordinator
     @Environment(\.laaChatTurn) private var turn
     @Environment(\.laaDesktop) private var desktop
+    @Environment(\.laaBubble) private var bubble
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var profile: String { appState.conversationIdentityProfile }
     private var name: String {
@@ -149,11 +150,27 @@ struct LAAEmployeeConversationHeader: View {
                     retries &+= 1
                     Task { await appState.reconnect() }
                 } label: {
-                    Label { Text(verbatim: LAAConnectionWait.retry) } icon: { LAASymbol("arrow.clockwise") }
-                        .laaPhotoSupportingText()
-                        .frame(minHeight: LAAMessageActionMetrics.hit)
-                        .contentShape(Rectangle())
+                    let label = Label {
+                        Text(verbatim: LAAConnectionWait.manualActionTitle(needsSignIn: appState.signInRequiredForReconnect))
+                    } icon: {
+                        LAASymbol(LAAConnectionWait.manualActionSymbol(needsSignIn: appState.signInRequiredForReconnect))
+                    }
+                    Group {
+                        if bubble == .glass {
+                            label
+                                .foregroundStyle(LAAColor.text)
+                                .padding(.horizontal, LAASpace.s12)
+                                .laaChatControlGlass(.metadata)
+                        } else {
+                            label
+                                .foregroundStyle(LAAColor.link)
+                                .laaPhotoSupportingText()
+                        }
+                    }
+                    .frame(minHeight: LAAMessageActionMetrics.hit)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("laa.employee.header.retry")
             }
         }
@@ -178,6 +195,11 @@ struct LAAEmployeeConversationHeader: View {
 enum LAAConnectionWait {
     static let connecting = "接続中…"
     static let retry = "接続を再試行"
+    static let signInAction = "ログイン"
+    static func manualActionTitle(needsSignIn: Bool) -> String { needsSignIn ? signInAction : retry }
+    static func manualActionSymbol(needsSignIn: Bool) -> String {
+        needsSignIn ? "rectangle.portrait.and.arrow.right" : "arrow.clockwise"
+    }
     static let delay: Duration = .milliseconds(500)
     /// A wait never says 接続中… past this: it gives its reason instead
     /// (D-25). It never brings up a Retry by itself: that is

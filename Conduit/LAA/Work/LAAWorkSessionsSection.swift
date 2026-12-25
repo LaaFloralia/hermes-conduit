@@ -31,6 +31,9 @@ struct LAAWorkSessionsSection: View {
     @State private var search = ""
     @State private var linkedSessionID: String?
     @State private var linkedSessionFocusReviewer = false
+    #if DEBUG
+    @State private var appliedFixtureReviewFocus = false
+    #endif
     @State private var sessions: [LAAWorkSession] = []
     @State private var projects: [LAAWorkProject] = []
     @State private var options: LAAWorkSessionOptions?
@@ -155,6 +158,9 @@ struct LAAWorkSessionsSection: View {
         .task(id: linkRequest.generation) { [generation = linkRequest.generation] in
             await openLinkedSession(generation: generation)
         }
+        #if DEBUG
+        .onAppear { applyFixtureReviewFocusIfNeeded() }
+        #endif
         .sheet(isPresented: $showLauncher) {
             LAAWorkSessionLauncher(projects: projects, options: options, drafts: drafts) { created in
                 showLauncher = false
@@ -183,12 +189,18 @@ struct LAAWorkSessionsSection: View {
                 let cachedRecent = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: LAAWorkRecentArchive.cacheTarget) ?? []
                 if !cachedRecent.isEmpty { recentArchived = LAAWorkRecentArchive.bounded(cachedRecent) }
             }
+            #if DEBUG
+            applyFixtureReviewFocusIfNeeded()
+            #endif
             guard shouldPoll else { return }
             if !sessions.isEmpty {
                 LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: showArchived)
             }
             LAAPerfSignpost.shared.attach(bridge: bridge)
             await load()
+            #if DEBUG
+            applyFixtureReviewFocusIfNeeded()
+            #endif
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 await load()
@@ -894,6 +906,22 @@ struct LAAWorkSessionsSection: View {
             )
         }
     }
+
+    #if DEBUG
+    /// `-laa-work-review-focus <sessionID>`: open that fixture session with
+    /// the reviewer sheet focused, for deterministic captures at 390 pt.
+    private func applyFixtureReviewFocusIfNeeded() {
+        guard !appliedFixtureReviewFocus else { return }
+        let args = ProcessInfo.processInfo.arguments
+        guard let focusIndex = args.firstIndex(of: "-laa-work-review-focus"),
+              focusIndex + 1 < args.count else { return }
+        let focusID = args[focusIndex + 1]
+        guard displayedSessions.contains(where: { $0.id == focusID }) else { return }
+        appliedFixtureReviewFocus = true
+        linkedSessionFocusReviewer = true
+        linkedSessionID = focusID
+    }
+    #endif
 }
 
 /// Which sessions the Work list starts with: the LAA project (started in
@@ -974,6 +1002,7 @@ struct LAAWorkSessionRow: View {
         let model = stacksRef ? nil : LAAWorkSessionStyle.model(session, options: options)
         let account = LAAWorkSessionStyle.accountText(session)
         let time = LAAWorkSessionStyle.relative(session.updatedAt)
+        let compactTime = LAAWorkSessionStyle.relativeCompact(session.updatedAt)
         if stacksRef {
             metadataRow(model: nil, account: account, time: time)
         } else {
@@ -983,6 +1012,8 @@ struct LAAWorkSessionRow: View {
                 metadataRow(model: model, account: account, time: time)
                     .fixedSize(horizontal: true, vertical: false)
                 metadataRow(model: nil, account: account, time: time)
+                    .fixedSize(horizontal: true, vertical: false)
+                metadataRow(model: nil, account: account, time: compactTime)
             }
         }
     }
@@ -1460,6 +1491,15 @@ enum LAAWorkSessionStyle {
 
     static func relative(_ text: String) -> String? {
         MessageTimestampFormatter.date(from: text).map { LAADateText.relative($0) }
+    }
+
+    /// The row's time when the full relative label is too wide: within a day
+    /// the same relative text, older than a day the month and day without the
+    /// weekday ("M月d日").
+    static func relativeCompact(_ text: String) -> String? {
+        guard let date = MessageTimestampFormatter.date(from: text) else { return nil }
+        if abs(Date.now.timeIntervalSince(date)) < 86_400 { return LAADateText.relative(date) }
+        return LAADateText.string(date, .monthDay)
     }
 }
 

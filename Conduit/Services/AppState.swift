@@ -7540,13 +7540,14 @@ final class AppState: ObservableObject {
     }
 
     /// The live chat on screen is on its way back: synchronizing or
-    /// reconnecting while the connection is up or coming back. Not while a
-    /// New Chat creates its chat: the transcript up until then is the one
-    /// being left.
+    /// reconnecting while its only caller (`composerWaitsForChat`) has already
+    /// gated on `isConnected || isRecoveringConnection || waitingForTransport`.
+    /// Not while a New Chat creates its chat: the transcript up until then is
+    /// the one being left.
     var liveChatIsOnItsWay: Bool {
         guard activeSessionId != nil, newSessionCreationsInFlight == 0,
               turnState == .synchronizing || turnState == .reconnecting else { return false }
-        return isConnected || isRecoveringConnection
+        return true
     }
 
     /// Every id the live chat on screen answers to.

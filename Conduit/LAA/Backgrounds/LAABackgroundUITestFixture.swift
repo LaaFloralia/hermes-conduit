@@ -362,11 +362,13 @@ final class LAABackgroundFixture: ObservableObject {
                 app.connection = fixtureConnection
                 app.isConnected = false
                 app.isConnecting = true
+                app.showLogin = false
                 app.setTurnStateForTesting(.reconnecting)
             case "slow":
                 app.connection = fixtureConnection
                 app.isConnected = false
                 app.isConnecting = false
+                app.showLogin = false
                 app.setTurnStateForTesting(.reconnecting)
                 app.laaFixtureSetRecoveryStartedAt(ContinuousClock.now)
                 app.recoveryNow = { ContinuousClock.now + .seconds(200) }
@@ -374,6 +376,8 @@ final class LAABackgroundFixture: ObservableObject {
                 app.connection = fixtureConnection
                 app.isConnected = false
                 app.isConnecting = false
+                app.showLogin = false
+                app.setTurnStateForTesting(.reconnecting)
                 app.laaFixtureSetNetworkPathUsable(false)
             case "signin":
                 app.connection = fixtureConnection
@@ -385,6 +389,8 @@ final class LAABackgroundFixture: ObservableObject {
                 app.connection = fixtureConnection
                 app.isConnected = false
                 app.isConnecting = false
+                app.showLogin = false
+                app.setTurnStateForTesting(.reconnecting)
                 app.laaFixtureSetLastConnectionFailure(.authenticationRejected)
                 app.laaFixtureSetRecoveryStartedAt(ContinuousClock.now)
                 app.recoveryNow = { ContinuousClock.now + .seconds(200) }
@@ -392,7 +398,20 @@ final class LAABackgroundFixture: ObservableObject {
                 app.connection = fixtureConnection
                 app.isConnected = false
                 app.isConnecting = true
+                app.showLogin = false
                 app.setTurnStateForTesting(.reconnecting)
+                app.messages.append(ChatMessage(
+                    id: "assistant-midreply",
+                    role: .assistant,
+                    content: "午前の予定を確認しています。まず判断待ちの2件を",
+                    timestamp: String(now)))
+                app.messages.append(ChatMessage(
+                    id: "midreply-tool",
+                    role: .tool,
+                    content: "",
+                    timestamp: String(now),
+                    tool: ToolActivity(id: "midreply-tool", name: "read_file",
+                                       input: "{\"path\":\"hq/owner/calendar.md\"}", output: nil, status: .running)))
             default:
                 break
             }
@@ -674,12 +693,19 @@ struct LAABackgroundUITestFixtureScreen: View {
                     } label: { Text(verbatim: "接続を復元") }.accessibilityIdentifier("fixture.preview.recover")
                 }
         } else if captureSurface == "work-sessions" {
-            LAAWorkSessionsSection(drafts: workDrafts, refreshID: 0, scrollsInternally: true)
-                .environment(\.laaDesktop, false)
-                .environment(\.horizontalSizeClass, .compact)
-                .frame(width: chatCaptureWidth ?? 390)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(LAAColor.background.ignoresSafeArea())
+            NavigationStack {
+                LAAWorkSessionsSection(drafts: workDrafts, refreshID: 0, scrollsInternally: true)
+                    .environment(\.laaDesktop, false)
+                    .environment(\.horizontalSizeClass, .compact)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(LAAColor.background.ignoresSafeArea())
+            }
+            .environment(\.laaDesktop, false)
+            .environment(\.horizontalSizeClass, .compact)
+            .frame(width: chatCaptureWidth ?? 390)
+            .clipped()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(LAAColor.background.ignoresSafeArea())
         } else if captureSurface == "work-desktop" {
             LAAWorkDesktopSessionsView(drafts: workDrafts, refreshID: 0)
                 .environment(\.laaDesktop, true)

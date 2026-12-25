@@ -2883,5 +2883,14 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(fixtureCounts, [11, 20, 67, 103])
     }
 
+    func testRelativeCompactDropsWeekdayForMultiDayOldTimestamps() throws {
+        let raw = "2026-11-03T00:00:00Z"
+        let date = try XCTUnwrap(MessageTimestampFormatter.date(from: raw))
+        let compact = try XCTUnwrap(LAAWorkSessionStyle.relativeCompact(raw))
+        XCTAssertEqual(compact, LAADateText.string(date, .monthDay))
+        XCTAssertFalse(compact.contains("（"), "compact time drops the weekday")
+        XCTAssertTrue(compact.contains("月") && compact.contains("日"))
+    }
+
 }
 #endif

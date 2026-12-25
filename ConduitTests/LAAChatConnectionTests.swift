@@ -1844,6 +1844,44 @@ final class LAAChatConnectionTests: XCTestCase {
         return socket.requests.filter { $0["method"] as? String == method }[occurrence - 1]
     }
 
+    /// Iris N1: an open live chat keeps pending send unlocked when the network
+    /// drops instead of locking the field under a false "syncing" spinner.
+    func testOpenChatKeepsPendingSendAvailableWhileNetworkPathIsDown() {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://n1-offline.invalid")
+        let state = makeEmployeeOpenState("LAAChatConnectionTests-n1-offline", dashboard: dashboard, profile: "laa-monet")
+        state.connection = HermesConnection(baseUrl: "https://n1-offline.invalid", ticket: "test")
+        state.showLogin = false
+        state.activeSessionId = "live-chat-n1"
+        state.isConnected = true
+        state.handleDisconnectForTesting()
+        state.deviceConditionsChanged(DeviceConditions(pathSatisfied: false, pathGeneration: 1))
+
+        XCTAssertFalse(state.isRecoveringConnection)
+        XCTAssertTrue(state.composerWaitsForChat)
+        XCTAssertTrue(state.composerTakesText)
+        XCTAssertEqual(state.composerAction(hasText: true, hasAttachments: false), .send)
+    }
+
+    /// Iris N1: an open live chat keeps pending send unlocked past the 150 s
+    /// recovery grace while retries continue in the background.
+    func testOpenChatKeepsPendingSendAvailablePastRecoveryGrace() {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://n1-grace.invalid")
+        let state = makeEmployeeOpenState("LAAChatConnectionTests-n1-grace", dashboard: dashboard, profile: "laa-monet")
+        state.connection = HermesConnection(baseUrl: "https://n1-grace.invalid", ticket: "test")
+        state.showLogin = false
+        state.activeSessionId = "live-chat-n1-grace"
+        state.isConnected = true
+        state.handleDisconnectForTesting()
+        state.laaFixtureSetRecoveryStartedAt(ContinuousClock.now)
+        state.recoveryNow = { ContinuousClock.now + .seconds(200) }
+
+        XCTAssertTrue(state.laaOffersManualReconnect)
+        XCTAssertFalse(state.isRecoveringConnection)
+        XCTAssertTrue(state.composerWaitsForChat)
+        XCTAssertTrue(state.composerTakesText)
+        XCTAssertEqual(state.composerAction(hasText: true, hasAttachments: false), .send)
+    }
+
     private func wait(_ condition: () -> Bool) async throws {
         for _ in 0..<500 {
             if condition() { return }

@@ -425,6 +425,9 @@ struct LAAWorkDesktopSessionsView: View {
     #endif
     @State private var scrollTargetID: String?
     @State private var reviewFocusID: String?
+    #if DEBUG
+    @State private var appliedFixtureReviewFocus = false
+    #endif
     @State private var userClearedSelection = false
     @State private var failure: String?
     @State private var engineDown = false
@@ -717,6 +720,9 @@ struct LAAWorkDesktopSessionsView: View {
             }
         }
         #endif
+        #if DEBUG
+        .onAppear { applyFixtureReviewFocusIfNeeded() }
+        #endif
         .task(id: "\(linkRequest.generation)|\(bridge.revision)") { [generation = linkRequest.generation] in
             await openLinkedSession(generation: generation)
         }
@@ -761,18 +767,13 @@ struct LAAWorkDesktopSessionsView: View {
                let cachedRecent = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: LAAWorkRecentArchive.cacheTarget) {
                 recentArchived = LAAWorkRecentArchive.bounded(cachedRecent)
             }
+            #if DEBUG
+            applyFixtureReviewFocusIfNeeded()
+            #endif
             guard LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen) else { return }
             await load()
             #if DEBUG
-            // `-laa-work-review-focus <sessionID>`: open that fixture session
-            // with the reviewer sheet focused, for deterministic captures.
-            if let focusIndex = ProcessInfo.processInfo.arguments.firstIndex(of: "-laa-work-review-focus"),
-               focusIndex + 1 < ProcessInfo.processInfo.arguments.count {
-                let focusID = ProcessInfo.processInfo.arguments[focusIndex + 1]
-                if displayedSessions.contains(where: { $0.id == focusID }) {
-                    openResolvedSession(focusID, archived: false, focusReviewer: true)
-                }
-            }
+            applyFixtureReviewFocusIfNeeded()
             #endif
             // The phone's list re-reads every five seconds. Without the same
             // here a row kept its old state, model and time for as long as
@@ -965,6 +966,23 @@ struct LAAWorkDesktopSessionsView: View {
         #endif
         #endif
     }
+
+    #if DEBUG
+    /// `-laa-work-review-focus <sessionID>`: open that fixture session with
+    /// the reviewer sheet focused, for deterministic captures. Runs on appear,
+    /// before the poll guard and after each load so a cold Dark-mode launch
+    /// never misses the fixture rows.
+    private func applyFixtureReviewFocusIfNeeded() {
+        guard !appliedFixtureReviewFocus else { return }
+        let args = ProcessInfo.processInfo.arguments
+        guard let focusIndex = args.firstIndex(of: "-laa-work-review-focus"),
+              focusIndex + 1 < args.count else { return }
+        let focusID = args[focusIndex + 1]
+        guard displayedSessions.contains(where: { $0.id == focusID }) else { return }
+        appliedFixtureReviewFocus = true
+        openResolvedSession(focusID, archived: false, focusReviewer: true)
+    }
+    #endif
 
     @MainActor private func openResolvedSession(_ id: String, archived: Bool, focusReviewer: Bool = false) {
         ensurePanesRestored()
