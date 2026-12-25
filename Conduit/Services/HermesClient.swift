@@ -1131,6 +1131,9 @@ final class HermesClient: ObservableObject {
     /// says it's through; a smaller one goes out at once.
     static let largeFrameBytes = 256 * 1024
     private var isProbing = false
+    /// The path changed while a probe was already out: that probe may be an
+    /// ordinary one that keeps a silent socket, so the path check runs next.
+    private var pathProbePending = false
     private let keepaliveInterval: TimeInterval?
     private let backgroundKeepaliveInterval: TimeInterval?
     /// Off screen (audio keeps Conduit running): the longer quiet interval.
@@ -1311,8 +1314,10 @@ final class HermesClient: ObservableObject {
     /// Eight seconds fails dead Tailscale/cellular sockets fast instead of
     /// holding the UI in "接続中…" while leaving plenty of room for slow links.
     static let defaultSocketOpenTimeout: TimeInterval = 8
-    /// Budget for the foreground `ping` (`healthCheck`). See there.
+    /// Budget for the whole foreground check (`healthCheck`). See there.
     static let pingTimeout: TimeInterval = 5
+    /// The first ping's share of it; the retry gets the rest.
+    static let firstPingTimeout: TimeInterval = 2
     /// Quiet time before a keepalive `ping` (PollCadence explains the 30 s
     /// against Hermes' own 20 s socket ping and a proxy's 60 s idle limit).
     static let defaultKeepaliveInterval: TimeInterval = PollCadence.keepaliveForeground
@@ -1535,21 +1540,18 @@ final class HermesClient: ObservableObject {
     /// The network path changed and is usable (AppState hears it from the
     /// app's one path monitor). A change (Wi-Fi to cellular, the VPN tunnel
     /// coming back) usually leaves the old TCP connection dead: check it at
-    /// once with a single short probe instead of waiting 20 s on two full
-    /// keepalive timeouts.
+    /// once with two short pings and close it when both go unanswered, within
+    /// 6 s. The dead threshold doesn't apply: a frame from just before the
+    /// change says nothing about the new path.
     func networkPathChanged() {
         guard monitorsPath, keepaliveTask != nil, let socket else { return }
-        let fastTimeout = min(keepalivePingTimeout, 3)
+        startPathProbe(on: socket)
+    }
+
+    private func startPathProbe(on socket: any HermesWebSocket) {
+        let timeout = min(keepalivePingTimeout, 3)
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            // A path report on a churny network (a handover, a VPN
-            // reasserting) is not proof the socket died: probe fast, and
-            // when that goes unanswered let the ordinary keepalive probe
-            // (which owns the dead threshold) decide before closing.
-            let answered = await self.probe(socket, timeout: fastTimeout, attempts: 1)
-            guard !answered, self.socket === socket, !self.closedIntentionally,
-                  self.isConnected else { return }
-            await self.probe(socket)
+            await self?.probe(socket, timeout: timeout, attempts: 2, closesWhenUnanswered: true)
         }
     }
 
@@ -1605,56 +1607,67 @@ final class HermesClient: ObservableObject {
         keepaliveTask = nil
     }
 
-    /// Pings the gateway, once more if the first goes unanswered (or once on
-    /// an explicit path change), and closes the socket when unanswered and
-    /// quiet past the dead threshold. Closing fails the receive loop, which
-    /// reports the disconnect so AppState reconnects as for any other drop.
-    /// Returns whether the socket answered or proved alive with a frame.
-    @discardableResult
+    /// Pings the gateway, once more if the first goes unanswered, and closes
+    /// the socket when unanswered and quiet past the dead threshold, or at
+    /// once with `closesWhenUnanswered` (a path change). Closing fails the
+    /// receive loop, which reports the disconnect so AppState reconnects as
+    /// for any other drop.
     private func probe(
         _ socket: any HermesWebSocket,
         timeout: TimeInterval? = nil,
-        attempts: Int = 2
-    ) async -> Bool {
-        guard !isProbing, self.socket === socket, !closedIntentionally else { return true }
+        attempts: Int = 2,
+        closesWhenUnanswered: Bool = false
+    ) async {
+        guard self.socket === socket, !closedIntentionally else { return }
+        guard !isProbing else {
+            if closesWhenUnanswered { pathProbePending = true }
+            return
+        }
         // Behind a large frame still being written the pings can't be
         // answered in time (#1265). A path change that really killed the
         // connection fails the write itself, and the request's own budget
         // answers for the socket meanwhile.
-        guard requestsBeingWritten.isEmpty else { return true }
+        guard requestsBeingWritten.isEmpty else { return }
         isProbing = true
-        defer { isProbing = false }
+        defer {
+            isProbing = false
+            if pathProbePending {
+                pathProbePending = false
+                if self.socket === socket, !closedIntentionally { startPathProbe(on: socket) }
+            }
+        }
         let probeStarted = Date()
         let pingBudget = timeout ?? keepalivePingTimeout
         let maxAttempts = max(1, attempts)
         for _ in 0..<maxAttempts {
             do {
                 try await ping(timeout: pingBudget)
-                return true
+                return
             } catch HermesError.connectionClosed, HermesError.notConnected {
-                return false
+                return
             } catch {
                 // Switching foreground/background replaces this loop and cancels
                 // its pending RPC. Cancellation isn't evidence of a missed pong.
                 guard !Task.isCancelled, !(error is CancellationError),
-                      self.socket === socket, !closedIntentionally else { return true }
+                      self.socket === socket, !closedIntentionally else { return }
                 // Any frame since the probe began proves the socket alive.
-                if lastInboundAt > probeStarted { return true }
+                if lastInboundAt > probeStarted { return }
             }
         }
         guard !Task.isCancelled, self.socket === socket, !closedIntentionally,
-              requestsBeingWritten.isEmpty else { return true }
+              requestsBeingWritten.isEmpty else { return }
         // A busy main thread (typing, a long render) can delay a pong past
-        // one probe's budget without the path being dead: only a socket that
-        // has been quiet past the dead threshold is closed here.
+        // one probe's budget without the path being dead: an ordinary probe
+        // closes only a socket that has been quiet past the dead threshold.
         let quiet = Date().timeIntervalSince(lastInboundAt)
-        guard quiet >= keepaliveDeadThreshold else {
+        guard closesWhenUnanswered || quiet >= keepaliveDeadThreshold else {
             logger.notice("Keepalive ping unanswered after \(quiet, privacy: .public)s quiet; keeping the socket for another probe")
-            return false
+            return
         }
         logger.error("Keepalive ping unanswered; closing the socket")
+        // Nothing left to check on this socket.
+        pathProbePending = false
         socket.cancel(with: .goingAway, reason: nil)
-        return false
     }
 
     private func waitForSocketOpen(_ socket: any HermesWebSocket, generation: UInt64) async throws {
@@ -2697,23 +2710,25 @@ final class HermesClient: ObservableObject {
         }
         let started = Date()
         do {
-            try await ping(timeout: Self.pingTimeout)
+            try await ping(timeout: Self.firstPingTimeout)
         } catch {
             // A cancelled check says nothing about the socket.
             if error is CancellationError || Task.isCancelled { throw error }
+            // Only a timeout is worth checking inbound activity or retrying:
+            // an RPC error reply (other than method-not-found) came over this
+            // socket and must surface as the gateway's answer.
+            guard case HermesError.timeout = error else { throw error }
             // Any frame since the check began proves the socket alive: a
             // busy main thread (typing, a long render) can delay the pong
             // past one budget without the path being dead.
             if lastInboundAt > started { return }
-            // Only a timeout is worth one more attempt: an RPC error reply
-            // came over this socket and is the gateway's answer.
-            guard case HermesError.timeout = error else { throw error }
-            // One more short attempt before a foreground return tears down a
-            // healthy socket over a single delayed pong.
+            // One more attempt, inside the same 5 s, before a foreground return
+            // tears down a healthy socket over a single delayed pong.
             do {
-                try await ping(timeout: Self.pingTimeout)
+                try await ping(timeout: Self.pingTimeout - Self.firstPingTimeout)
             } catch {
                 if error is CancellationError || Task.isCancelled { throw error }
+                guard case HermesError.timeout = error else { throw error }
                 if lastInboundAt > started { return }
                 throw error
             }

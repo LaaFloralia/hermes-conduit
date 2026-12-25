@@ -84,7 +84,13 @@ struct LAAEmployeeChatOpeningView: View {
         return false
     }
     private var status: String {
-        preview.failure == nil ? connectingWords : "Macに接続できません"
+        if appState.laaEmployeeOpenAwaitsReconnect { return appState.laaConnectionStallReason }
+        return preview.failure == nil ? connectingWords : "Macに接続できません"
+    }
+    /// Only an open that ended and won't resume by itself. A slow one ends
+    /// with its lease (30 s); one the connection dropped under resumes.
+    private var offersRetry: Bool {
+        preview.failure != nil && !appState.laaEmployeeOpenAwaitsReconnect
     }
     private var connectingWords: String { LAAConnectionWait.text(phase) }
     /// The capsules before the live chat: the last confirmed model and
@@ -265,7 +271,7 @@ struct LAAEmployeeChatOpeningView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: LAASpacing.x2) {
-                    if preview.failure != nil || isStalled {
+                    if offersRetry {
                         // Keeps the copy on screen and any queued message,
                         // which still goes once (D-15 begin()).
                         Button {

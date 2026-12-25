@@ -156,43 +156,24 @@ struct LAATranscriptSpeakerLine<Avatar: View>: View {
     var nameIdentifier = "chat.sender.agent"
     @ViewBuilder let avatar: Avatar
 
-    @Environment(\.laaBackgroundKind) private var background
-    @Environment(\.laaBubble) private var bubble
-
     var body: some View {
         HStack(spacing: LAATranscriptMetrics.speakerSpacing) {
-            if !trailing { avatarView }
-            HStack(spacing: LAATranscriptMetrics.speakerSpacing) {
-                if trailing {
-                    LAATranscriptTime(timestamp: timestamp)
-                    if let role { roleLabel(role) }
-                    nameText
-                } else {
-                    nameText
-                    if let role { roleLabel(role) }
-                    if let sourceKind, !sourceKind.usesSourceTile {
-                        roleLabel(sourceKind.label).accessibilityIdentifier("chat.sender.source")
-                    }
-                    LAATranscriptTime(timestamp: timestamp)
+            if trailing {
+                LAATranscriptTime(timestamp: timestamp)
+                if let role { LAATranscriptRoleBadge(role: role) }
+                nameText
+                avatarView
+            } else {
+                avatarView
+                nameText
+                if let role { LAATranscriptRoleBadge(role: role) }
+                if let sourceKind, !sourceKind.usesSourceTile {
+                    LAATranscriptRoleBadge(role: sourceKind.label).accessibilityIdentifier("chat.sender.source")
                 }
+                LAATranscriptTime(timestamp: timestamp)
             }
-            .laaPhotoSupportingText()
-            if trailing { avatarView }
         }
         .frame(minHeight: avatarSize)
-    }
-
-    @ScaledMetric(relativeTo: .caption) private var roleSize = LAATranscriptMetrics.speakerRoleSize
-
-    @ViewBuilder private func roleLabel(_ text: String) -> some View {
-        if bubble == .glass || background == .photo {
-            Text(verbatim: text)
-                .font(.system(size: roleSize, weight: trailing ? .semibold : .medium))
-                .foregroundStyle(LAAColor.text)
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            LAATranscriptRoleLabel(role: text)
-        }
     }
 
     private var avatarView: some View {
@@ -203,10 +184,35 @@ struct LAATranscriptSpeakerLine<Avatar: View>: View {
     private var nameText: some View {
         Text(verbatim: name)
             .font(.system(size: LAATranscriptMetrics.speakerNameSize, weight: .medium))
-            .foregroundStyle(LAAColor.text)
+            .laaWallpaperText(.name)
             .fixedSize(horizontal: false, vertical: true)
             .layoutPriority(1)
             .accessibilityIdentifier(nameIdentifier)
+    }
+}
+
+/// A role or report source in the speaker line: an opaque 4 pt square in
+/// every mode, never glass (owner, 2026-12-25).
+struct LAATranscriptRoleBadge: View {
+    let role: String
+    @ScaledMetric(relativeTo: .caption) private var size = LAATranscriptMetrics.speakerRoleSize
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        if LAATranscriptRoleLabel.isAdministration(role) {
+            LAAAdministrationRoleLabel(role: role)
+        } else {
+            let shape = RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
+            Text(verbatim: role)
+                .font(.system(size: size, weight: .medium))
+                .foregroundStyle(contrast == .increased ? LAAColor.text : LAAColor.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .padding(.horizontal, LAASpace.s8)
+                .padding(.vertical, LAASpace.s4)
+                .background(LAAColor.subtleSurface, in: shape)
+                .overlay { shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule) }
+        }
     }
 }
 
@@ -266,15 +272,15 @@ struct LAAAdministrationRoleLabel: View {
 
 /// A message's time in the speaker line, 12 tabular muted.
 struct LAATranscriptTime: View {
-    @Environment(\.laaBackgroundKind) private var background
-    @Environment(\.laaBubble) private var bubble
     let timestamp: String?
     var body: some View {
         if let timestamp, let label = MessageTimestampFormatter.displayString(for: timestamp) {
             Text(verbatim: label)
                 .font(.system(size: LAATranscriptMetrics.speakerRoleSize, weight: .regular))
                 .monospacedDigit()
-                .foregroundStyle(background == .photo || bubble == .glass ? LAAColor.text : LAAColor.secondaryText)
+                .laaWallpaperText(.quiet)
+                .lineLimit(1)
+                .fixedSize()
         }
     }
 }

@@ -235,6 +235,12 @@ final class LAAEmployeeChatPreview: ObservableObject {
         }
     }
 
+    /// The socket dropped after this open had already failed: the next
+    /// connection opens it again.
+    func noteTransportLost() {
+        if failure != nil { recoversAfterTransportLoss = true }
+    }
+
     func clear() {
         finishMetrics(nil)
         metrics = nil

@@ -1,3 +1,6 @@
+#if LAA_BUILD
+import LAAKit
+#endif
 import SwiftUI
 
 /// Reactions on a message, one chip per emoji (both authors picking the
@@ -14,6 +17,9 @@ struct MessageReactionChips: View {
     /// Tapping a chip toggles the owner's own stamp of that emoji (several
     /// stamps per reply, `LAAStampSet`); it takes precedence over `onTap`.
     var onToggle: ((String) -> Void)? = nil
+    @Environment(\.laaBubble) private var bubble
+    @Environment(\.laaInsideChatPlate) private var insidePlate
+    private var glass: Bool { bubble == .glass && !insidePlate }
 #endif
 
     struct ChipGroup: Equatable {
@@ -43,6 +49,24 @@ struct MessageReactionChips: View {
     }
 
     var body: some View {
+#if LAA_BUILD
+        if glass {
+            LAAGlassClusterScope(spacing: 0) {
+                HStack(spacing: LAASpace.s8) {
+                    ForEach(Self.groups(for: reactions), id: \.emoji) { group in
+                        chip(group)
+                    }
+                }
+            }
+        } else {
+            standardRow
+        }
+#else
+        standardRow
+#endif
+    }
+
+    private var standardRow: some View {
         HStack(spacing: 4) {
             ForEach(Self.groups(for: reactions), id: \.emoji) { group in
                 chip(group)
@@ -52,6 +76,47 @@ struct MessageReactionChips: View {
 
     @ViewBuilder
     private func chip(_ group: ChipGroup) -> some View {
+#if LAA_BUILD
+        if glass {
+            let label = HStack(spacing: 2) {
+                Text(group.emoji)
+                    .font(.subheadline)
+                if group.count > 1 {
+                    Text(verbatim: "\(group.count)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(LAAColor.text)
+                }
+            }
+            .padding(.horizontal, LAASpace.s8)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            if let onToggle {
+                Button { onToggle(group.emoji) } label: { label }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(accessibilityLabel(for: group))
+                    .accessibilityHint(group.includesUser ? String("タップで外します") : String("タップでスタンプします"))
+                    .accessibilityAddTraits(group.includesUser ? .isSelected : [])
+                    .accessibilityIdentifier("chat.message.stamp." + group.emoji)
+                    .sensoryFeedback(.selection, trigger: group.includesUser)
+                    .laaChatControlGlass(group.includesUser ? .selected : .metadata)
+            } else if let onTap {
+                tapChip(group, label: label, onTap: onTap)
+            } else {
+                label
+                    .laaChatControlGlass(group.includesUser ? .selected : .metadata)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(accessibilityLabel(for: group))
+            }
+        } else {
+            standardChip(group)
+        }
+#else
+        standardChip(group)
+#endif
+    }
+
+    @ViewBuilder
+    private func standardChip(_ group: ChipGroup) -> some View {
         let label = HStack(spacing: 2) {
             Text(group.emoji)
                 .font(.subheadline)
@@ -121,10 +186,14 @@ struct MessageReactionChips: View {
             // The capsule stays small inside a 44 pt touch area of its own,
             // so it never takes taps from the reply text or the action row.
             Button(action: onTap) {
-                label
 #if LAA_BUILD
-                    .contentShape(Capsule())
+                if glass {
+                    label
+                } else {
+                    label.contentShape(Capsule())
+                }
 #else
+                label
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
 #endif
@@ -136,6 +205,9 @@ struct MessageReactionChips: View {
                         ? AppLocalization.string("Change your reaction")
                         : AppLocalization.string("React to this response")
                 )
+#if LAA_BUILD
+                .laaChatControlGlass(group.includesUser ? .selected : .metadata)
+#endif
     }
 
     private func accessibilityLabel(for group: ChipGroup) -> String {

@@ -96,19 +96,14 @@ struct LAAEmployeeConversationHeader: View {
         }
         return LAAConnectionWait.text(phase)
     }
-    /// Quiet, 接続中… after half a second, the reason after ten; reconnects
-    /// that gave up say why at once (D-25).
+    /// Quiet, 接続中… after half a second, the reason after ten (D-25).
     private var phase: LAAConnectionWait.Phase {
         if sameCall { return .quiet }
-        if !appState.isConnected, appState.laaReconnectGaveUp || appState.signInRequiredForReconnect {
+        if appState.laaOffersManualReconnect {
             return .stalled(appState.laaConnectionStallReason)
         }
         return LAAConnectionWait.phase(connectingTarget, scope: connectingScope, fired: connectingFired,
                                        stalled: connectingStalled, reason: appState.laaConnectionStallReason)
-    }
-    private var isStalled: Bool {
-        if case .stalled = phase { return true }
-        return false
     }
     /// Only a reconnect actually under way says so; a quiet return, a
     /// connected chat and an idle, offline one say nothing (D-15).
@@ -147,13 +142,17 @@ struct LAAEmployeeConversationHeader: View {
     var body: some View {
         VStack(spacing: LAASpacing.x2) {
             header
-            if isStalled {
+            // The reason alone while the retries run: a tap would only drop
+            // the attempt under way.
+            if !sameCall, appState.laaOffersManualReconnect {
                 Button {
                     retries &+= 1
                     Task { await appState.reconnect() }
                 } label: {
                     Label { Text(verbatim: LAAConnectionWait.retry) } icon: { LAASymbol("arrow.clockwise") }
                         .laaPhotoSupportingText()
+                        .frame(minHeight: LAAMessageActionMetrics.hit)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("laa.employee.header.retry")
             }
@@ -180,9 +179,9 @@ enum LAAConnectionWait {
     static let connecting = "接続中…"
     static let retry = "接続を再試行"
     static let delay: Duration = .milliseconds(500)
-    /// A wait never says 接続中… past this: it gives its reason and a Retry
-    /// instead (D-25). Presentation only: the launch's own lease and any
-    /// queued message are untouched.
+    /// A wait never says 接続中… past this: it gives its reason instead
+    /// (D-25). It never brings up a Retry by itself: that is
+    /// `AppState.laaOffersManualReconnect`, or an open that failed.
     static let stallAfter: Duration = .seconds(10)
 
     struct Key: Equatable {
@@ -192,7 +191,7 @@ enum LAAConnectionWait {
 
     /// The one state machine behind the opening screen and the live
     /// heading (D-25): quiet under half a second, 接続中… until ten, then
-    /// the reason with a Retry.
+    /// the reason.
     enum Phase: Equatable {
         case quiet
         case connecting

@@ -2818,5 +2818,36 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(LAAWorkSessionStyle.accountText(archived, now: now), "Ultra 2")
     }
 
+    func testChildDisclosurePhoneGutterAccommodatesMultiDigitCounts() throws {
+        XCTAssertEqual(LAAWorkChildDisclosure.phoneGutter(maxCount: 0), 0)
+        let counts = [1, 9, 11, 16, 20, 67, 103, 999, 1000]
+        for count in counts {
+            XCTAssertGreaterThanOrEqual(LAAWorkChildDisclosure.phoneGutter(maxCount: count), 44,
+                                        "count \(count) must keep a 44 pt touch target")
+        }
+        // Strictly monotonic across digit boundaries.
+        let oneDigit = LAAWorkChildDisclosure.phoneGutter(maxCount: 9)
+        let twoDigit = LAAWorkChildDisclosure.phoneGutter(maxCount: 11)
+        let threeDigit = LAAWorkChildDisclosure.phoneGutter(maxCount: 103)
+        let fourDigit = LAAWorkChildDisclosure.phoneGutter(maxCount: 1000)
+        XCTAssertLessThan(oneDigit, twoDigit)
+        XCTAssertLessThan(twoDigit, threeDigit)
+        XCTAssertLessThan(threeDigit, fourDigit)
+        // 3-digit and 4-digit counts fit without wrapping.
+        XCTAssertGreaterThanOrEqual(threeDigit, 68)
+        XCTAssertGreaterThanOrEqual(fourDigit, 78)
+        // Same digit count keeps the same gutter.
+        XCTAssertEqual(LAAWorkChildDisclosure.phoneGutter(maxCount: 11), LAAWorkChildDisclosure.phoneGutter(maxCount: 67))
+        XCTAssertEqual(LAAWorkChildDisclosure.phoneGutter(maxCount: 103), LAAWorkChildDisclosure.phoneGutter(maxCount: 999))
+        // The capture fixture reproduces the owner's multi-digit child counts.
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let multidigit = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "multidigit", now: now))
+        let descendants = LAAWorkSessionOrder.descendants(multidigit.sessions)
+        let fixtureCounts = ["S19", "S82", "S18", "S349"].compactMap { ref in
+            multidigit.sessions.first { $0.ref == ref }.map { descendants[$0.id]?.count ?? 0 }
+        }
+        XCTAssertEqual(fixtureCounts, [11, 20, 67, 103])
+    }
+
 }
 #endif

@@ -297,6 +297,8 @@ extension CarPlayTransportRecoveryTests {
     func testRepairWaitsWhileTheRetriesWorkThroughAFailureThatClearsOnItsOwn() async {
         let recorder = BackoffRecorder()
         let appState = makeFailingReconnectAppState(recorder, failure: URLError(.timedOut))
+        var now = ContinuousClock.now
+        appState.recoveryNow = { now }
 
         await appState.reconnectForRetry(purpose: .preserveCurrent)
         XCTAssertEqual(appState.lastConnectionFailure, .timedOut)
@@ -313,7 +315,8 @@ extension CarPlayTransportRecoveryTests {
         XCTAssertTrue(appState.connectionFailureIsSettling)
         XCTAssertFalse(appState.showsConnectionRepair)
 
-        // The third retry fails: the retries have given up.
+        // Past the 150 s grace on screen: the retries have given up.
+        now = now.advanced(by: .seconds(151))
         await recorder.operations.last?()
         XCTAssertFalse(appState.connectionFailureIsSettling)
         XCTAssertFalse(appState.isRecoveringConnection)
@@ -657,5 +660,111 @@ extension CarPlayTransportRecoveryTests {
         for failure in needsTheUser { XCTAssertFalse(failure.clearsOnItsOwn, "\(failure)") }
         // The socket's own open timeout is unclassified (.unknown): it settles.
         XCTAssertEqual(ConnectionFailureClassifier.classify(HermesError.timeout("WebSocket connection")), .unknown)
+    }
+
+    // MARK: - Time-based recovery grace (D1)
+
+    #if LAA_BUILD
+    func testARestartInsideTheGraceNeverOffersARetry() async {
+        let recorder = BackoffRecorder()
+        let appState = makeBackoffAppState(recorder)
+        let start = ContinuousClock.now
+        var elapsed: Duration = .zero
+        var answers = false
+        appState.recoveryNow = { start + elapsed }
+        appState.gatewayReadinessProbe = { _ in answers }
+        appState.handleDisconnectForTesting()
+        while elapsed < .seconds(90) {
+            let armed = recorder.operations.count
+            await recorder.operations.last?()
+            XCTAssertEqual(recorder.operations.count, armed + 1, "each unanswered probe arms the next")
+            XCTAssertTrue(appState.automaticReconnectArmed)
+            XCTAssertTrue(appState.isRecoveringConnection)
+            XCTAssertFalse(appState.laaOffersManualReconnect, "at \(elapsed)")
+            elapsed += .seconds(recorder.delays.last ?? 1)
+        }
+        answers = true
+        await recorder.operations.last?()
+        XCTAssertEqual(recorder.executed, 1, "reconnects with no tap")
+    }
+
+    func testPastTheGraceARetryShowsSteadilyWhileTheRetriesGoOn() async {
+        let recorder = BackoffRecorder()
+        let appState = makeBackoffAppState(recorder)
+        let start = ContinuousClock.now
+        var elapsed: Duration = .zero
+        appState.recoveryNow = { start + elapsed }
+        appState.gatewayReadinessProbe = { _ in false }
+        appState.handleDisconnectForTesting()
+        await recorder.operations.last?()          // starts the clock
+        elapsed = .seconds(149)
+        XCTAssertFalse(appState.laaOffersManualReconnect)
+        elapsed = .seconds(150)
+        XCTAssertTrue(appState.laaOffersManualReconnect)
+        XCTAssertTrue(appState.automaticReconnectArmed)
+        appState.isConnecting = true
+        XCTAssertTrue(appState.laaOffersManualReconnect, "no blinking during an attempt")
+        appState.isConnecting = false
+        await appState.reconnect()                 // a tap starts the grace over
+        XCTAssertFalse(appState.laaOffersManualReconnect)
+    }
+
+    func testTimeAwayDoesNotCountTowardTheGrace() async {
+        let recorder = BackoffRecorder()
+        let appState = makeFailingReconnectAppState(recorder, failure: URLError(.timedOut))
+        let start = ContinuousClock.now
+        var elapsed: Duration = .zero
+        appState.recoveryNow = { start + elapsed }
+        appState.gatewayReadinessProbe = { _ in true }
+        await appState.reconnectForRetry(purpose: .preserveCurrent)
+        for _ in 0..<4 { await recorder.operations.last?() }
+        _ = appState.handleScenePhase(.background)
+        elapsed = .seconds(600)
+        await appState.handleScenePhase(.active)?.value
+        XCTAssertFalse(appState.laaOffersManualReconnect)
+        XCTAssertEqual(recorder.delays.last, 0.3, "the backoff starts over")
+    }
+    #endif
+
+    /// B7: connected, but the chat's sync failed: the probe's answer still
+    /// runs the reconnect.
+    func testAFailedSyncOnALiveSocketStillRetries() async {
+        let recorder = BackoffRecorder()
+        let appState = makeBackoffAppState(recorder)
+        appState.gatewayReadinessProbe = { _ in true }
+        appState.handleDisconnectForTesting()      // .reconnecting, one retry armed
+        appState.isConnected = true
+        await recorder.operations.last?()
+        XCTAssertEqual(recorder.executed, 1)
+    }
+
+    /// B8: a path change while the readiness probe is out retires the probe
+    /// and restarts the cycle at once with the purpose it was carrying.
+    func testAPathChangeDuringASuspendedProbeRestartsAtOnceAndDropsTheStaleProbe() async {
+        let recorder = BackoffRecorder()
+        let appState = makeBackoffAppState(recorder)
+        let probeGate = ControlledSuspension()
+        var probes = 0
+        appState.gatewayReadinessProbe = { _ in
+            probes += 1
+            await probeGate.suspend()
+            return true
+        }
+        appState.scheduleReconnect()
+        let stale = Task { @MainActor in await recorder.operations.last?() }
+        await probeGate.waitUntilSuspended()
+        XCTAssertEqual(probes, 1)
+
+        appState.networkPathChanged(satisfied: true)
+        XCTAssertEqual(recorder.delays.last ?? 0, 0.1, accuracy: 0.001, "The path change reconnects at once")
+        XCTAssertEqual(recorder.operations.count, 2)
+
+        probeGate.resume()
+        await stale.value
+        XCTAssertEqual(recorder.executed, 0, "The stale probe's answer is dropped")
+
+        await recorder.operations.last?()
+        XCTAssertEqual(recorder.executed, 1, "The immediate cycle runs without another probe")
+        XCTAssertEqual(probes, 1)
     }
 }

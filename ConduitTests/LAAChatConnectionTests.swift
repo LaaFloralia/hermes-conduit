@@ -1304,6 +1304,167 @@ final class LAAChatConnectionTests: XCTestCase {
         state.client?.disconnect()
     }
 
+    /// S8: an open that failed while the dashboard was restarting resumes on
+    /// the next socket the automatic reconnect opens, with no tap and no
+    /// third ticket (a third ticket would mean the resume dropped the new
+    /// socket).
+    func testAnOpenThatMissedARestartOpensOnTheNextSocketWithoutATap() async throws {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+        let profile = "laa-monet"
+        let workspace = WidgetWorkspaceID(dashboardID: dashboard.id, profile: profile)
+        let link = try XCTUnwrap(WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil))
+        let defaults = makeScratchDefaults("LAAChatConnectionTests-open-missed-restart")
+        var mints = 0
+        let transport = LaneR1Transport()
+        var timers: [@MainActor () async -> Void] = []
+        var ops = ChatResumeLifecycleOperations()
+        ops.loadCatalog = { _, _ in [self.employeeRow(profile: profile)] }
+        ops.mintTicket = { _ in
+            mints += 1
+            if mints == 1 { throw URLError(.cannotConnectToHost) }
+            return "ticket-\(mints)"
+        }
+        ops.openSession = { _, sessionID, _ in
+            SessionResumeResult(
+                sessionId: sessionID,
+                storedSessionId: self.stored,
+                messages: [],
+                snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)])
+            )
+        }
+        ops.refreshContext = { _, _ in }
+        ops.makeTransport = { transport }
+        ops.loadProfiles = {}
+        ops.loadBotRoster = {}
+        let state = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            dashboardRegistry: .init(activeDashboardID: dashboard.id, dashboards: [dashboard]),
+            reconnectScheduler: { _, operation in
+                timers.append(operation)
+                return {}
+            },
+            chatResumeLifecycleOperations: ops,
+            sessionPresentationCache: SessionPresentationCache(defaults: defaults)
+        )
+        _ = state.handleScenePhase(.active)
+        state.deviceConditionsChanged(.init(pathSatisfied: true))
+        state.showLogin = false
+        state.setActiveProfileForTesting(profile)
+        state.profiles = [profile]
+        state.connection = HermesConnection(baseUrl: dashboard.normalizedURL, ticket: "old-ticket")
+        state.gatewayReadinessProbe = { _ in true }
+
+        XCTAssertTrue(state.routeWidgetLaunchURL(link.url))
+        try await wait { state.laaEmployeeChatPreview.failure != nil }
+        XCTAssertNil(state.laaEmployeeChatPreview.queuedSend)
+        XCTAssertTrue(state.laaEmployeeOpenAwaitsReconnect, "no Retry on screen")
+
+        let retry = Task { @MainActor in await timers.last?() }
+        try await wait { transport.open != nil }
+        transport.open?(transport.socket)
+        try await wait { state.isConnected && state.laaOpeningEmployeeChat == nil }
+        await retry.value
+        XCTAssertEqual(mints, 2, "a third ticket means the resume dropped the new socket (S8)")
+        XCTAssertFalse(transport.socket.cancelled)
+        state.client?.disconnect()
+    }
+
+    // MARK: - Employee open recovery after a transport loss (S3/S4)
+
+    private func makeEmployeeOpenState(_ name: String, dashboard: SavedDashboard, profile: String) -> AppState {
+        let defaults = makeScratchDefaults(name)
+        let state = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            dashboardRegistry: .init(activeDashboardID: dashboard.id, dashboards: [dashboard]),
+            sessionPresentationCache: SessionPresentationCache(defaults: defaults)
+        )
+        state.showLogin = false
+        state.setActiveProfileForTesting(profile)
+        state.connection = HermesConnection(baseUrl: dashboard.normalizedURL, ticket: "old-ticket")
+        return state
+    }
+
+    private func beginEmployeeOpen(_ state: AppState, link: WidgetLaunchLink, workspace: WidgetWorkspaceID) {
+        state.widgetLaunchPendingLinkChanged(link)
+        state.laaEmployeeChatPreview.begin(workspace: workspace, directory: FileManager.default.temporaryDirectory, preferredSessionID: stored)
+    }
+
+    /// S3: a failed open while the saved connection is down resumes by itself.
+    func testAFailedEmployeeOpenWhileDisconnectedResumesAfterReconnect() throws {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+        let profile = "laa-monet"
+        let workspace = WidgetWorkspaceID(dashboardID: dashboard.id, profile: profile)
+        let link = try XCTUnwrap(WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil))
+        let state = makeEmployeeOpenState("LAAChatConnectionTests-open-ended-1", dashboard: dashboard, profile: profile)
+        state.isConnected = false
+        beginEmployeeOpen(state, link: link, workspace: workspace)
+        state.laaEmployeeChatLaunchEnded(link, outcome: .failed(LAAEmployeeChatPreview.unavailable))
+        XCTAssertTrue(state.laaEmployeeChatPreview.recoversAfterTransportLoss)
+    }
+
+    /// The same failure while connected is not a transport loss: Retry shows.
+    func testAFailedEmployeeOpenWhileConnectedOffersRetry() throws {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+        let profile = "laa-monet"
+        let workspace = WidgetWorkspaceID(dashboardID: dashboard.id, profile: profile)
+        let link = try XCTUnwrap(WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil))
+        let state = makeEmployeeOpenState("LAAChatConnectionTests-open-ended-2", dashboard: dashboard, profile: profile)
+        state.isConnected = true
+        beginEmployeeOpen(state, link: link, workspace: workspace)
+        state.laaEmployeeChatLaunchEnded(link, outcome: .failed(LAAEmployeeChatPreview.unavailable))
+        XCTAssertFalse(state.laaEmployeeChatPreview.recoversAfterTransportLoss)
+        XCTAssertFalse(state.laaEmployeeOpenAwaitsReconnect, "the Retry button shows")
+    }
+
+    /// S4: the socket dropping after that failed open lets it resume.
+    func testASocketDropAfterAFailedEmployeeOpenLetsItResume() throws {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+        let profile = "laa-monet"
+        let workspace = WidgetWorkspaceID(dashboardID: dashboard.id, profile: profile)
+        let link = try XCTUnwrap(WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil))
+        let state = makeEmployeeOpenState("LAAChatConnectionTests-open-ended-3", dashboard: dashboard, profile: profile)
+        state.isConnected = true
+        beginEmployeeOpen(state, link: link, workspace: workspace)
+        state.laaEmployeeChatLaunchEnded(link, outcome: .failed(LAAEmployeeChatPreview.unavailable))
+        XCTAssertFalse(state.laaEmployeeChatPreview.recoversAfterTransportLoss)
+        state.handleDisconnectForTesting()
+        XCTAssertTrue(state.laaEmployeeChatPreview.recoversAfterTransportLoss)
+    }
+
+    /// A sign-in failure never resumes an open by itself: the owner signs in.
+    func testASignInFailureNeverResumesAnEmployeeOpen() throws {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+        let profile = "laa-monet"
+        let workspace = WidgetWorkspaceID(dashboardID: dashboard.id, profile: profile)
+        let link = try XCTUnwrap(WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil))
+        let state = makeEmployeeOpenState("LAAChatConnectionTests-open-ended-4", dashboard: dashboard, profile: profile)
+        state.isConnected = false
+        state.lastConnectionFailure = .loginRequired
+        beginEmployeeOpen(state, link: link, workspace: workspace)
+        state.laaEmployeeChatLaunchEnded(link, outcome: .failed(LAAEmployeeChatPreview.unavailable))
+        XCTAssertFalse(state.laaEmployeeChatPreview.recoversAfterTransportLoss)
+        XCTAssertTrue(state.laaOffersManualReconnect)
+    }
+
+    /// A dismissed open is not reopened by the next reconnect.
+    func testADismissedEmployeeOpenIsNotReopenedByAReconnect() throws {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+        let profile = "laa-monet"
+        let workspace = WidgetWorkspaceID(dashboardID: dashboard.id, profile: profile)
+        let link = try XCTUnwrap(WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil))
+        let state = makeEmployeeOpenState("LAAChatConnectionTests-open-ended-5", dashboard: dashboard, profile: profile)
+        state.isConnected = false
+        beginEmployeeOpen(state, link: link, workspace: workspace)
+        state.laaEmployeeChatLaunchEnded(link, outcome: .failed(LAAEmployeeChatPreview.unavailable))
+        XCTAssertTrue(state.laaEmployeeChatPreview.recoversAfterTransportLoss)
+        state.laaDismissEmployeeChatPreview()
+        state.isConnected = true
+        XCTAssertNil(state.laaEmployeeChatPreview.failure)
+        XCTAssertNil(state.laaOpeningEmployeeChat)
+    }
+
     /// Owner, 2026-12-04: a widget's Chat opens All Staff whichever
     /// employee it shows, never Monet's 1:1 or the employee's own chat, both
     /// with the groups list already read (warm) and read on demand (cold).

@@ -139,6 +139,54 @@ final class LAABackgroundFixture: ObservableObject {
                     let key = TranscriptImageCache.key(dashboard: dashboard.uuidString, profile: "laa-monet", path: "/fixtures/monet.png")
                     TranscriptImageCache.store(data, fileExtension: "png", for: key)
                 }
+            } else if chatFixture == "owner-fix" {
+                // The owner-fix capture: the day separator, an owner turn with
+                // Read, Administration, a time and both reaction chips (the
+                // owner's 👍 and the staff-only ✨), and a staff reply with its
+                // role, 完了報告 tag, time and the full action bar (like on,
+                // read, handoff where the chat offers it).
+                var reply = ChatMessage(id: "assistant", role: .assistant,
+                    content: "午前の予定を確認し、午後は資料を仕上げます。判断待ちは2件です。",
+                    timestamp: String(now), rowId: 2,
+                    reactions: [MessageReaction(emoji: "👍", author: MessageReaction.userAuthor, at: now - 10)])
+                reply.laaSourceKind = .workReport
+                reply.laaSpeaker = employee
+                app.messages = [
+                    ChatMessage(id: "user", role: .user, content: "今日の予定を整理して、次の一手を教えて。",
+                                timestamp: String(now - 60), rowId: 1,
+                                reactions: [MessageReaction(emoji: "👍", author: MessageReaction.userAuthor, at: now - 30),
+                                            MessageReaction(emoji: "✨", author: MessageReaction.agentAuthor, at: now - 20)]),
+                    reply,
+                ]
+            } else if chatFixture == "owner-fix-full" {
+                // The full owner-fix capture for Ada (laa-cto): an owner turn,
+                // a steer message (the same shape SteerBubble renders), and an
+                // Ada reply with its role, 完了報告 tag, read-aloud and handoff
+                // controls.
+                var reply = ChatMessage(id: "assistant", role: .assistant,
+                    content: "午前の予定を確認し、午後は資料を仕上げます。判断待ちは2件です。",
+                    timestamp: String(now), rowId: 3,
+                    reactions: [MessageReaction(emoji: "👍", author: MessageReaction.userAuthor, at: now - 10)])
+                reply.laaSourceKind = .workReport
+                reply.laaSpeaker = employee
+                app.messages = [
+                    ChatMessage(id: "user", role: .user, content: "今日の予定を整理して、次の一手を教えて。",
+                                timestamp: String(now - 120), rowId: 1,
+                                reactions: [MessageReaction(emoji: "👍", author: MessageReaction.userAuthor, at: now - 90),
+                                            MessageReaction(emoji: "✨", author: MessageReaction.agentAuthor, at: now - 80)]),
+                    ChatMessage(id: "steer", role: .user, content: "資料は先に共有して。",
+                                timestamp: String(now - 60), displayKind: ChatMessage.steerDisplayKind, rowId: 2),
+                    reply,
+                ]
+                // Read aloud and handoff need a connected, voice-capable
+                // profile; install the post-connect state without a dashboard
+                // round trip.
+                app.connection = HermesConnection(baseUrl: "https://background-ui-test.invalid", ticket: "fixture")
+                app.installVoiceCapabilityStateForTesting(
+                    bridge: DashboardTicketBridge(baseURL: "https://background-ui-test.invalid"),
+                    snapshot: VoiceCapabilitySnapshot(isGatewayConnected: true, supportsTranscription: true,
+                                                      supportsSpeech: true, unavailableReason: nil),
+                    isVoiceEnabled: true)
             } else {
                 app.messages = [
                     ChatMessage(id: "user", role: .user, content: "今日の予定を整理して、次の一手を教えて。", timestamp: String(now - 60), rowId: 1),
@@ -163,6 +211,19 @@ final class LAABackgroundFixture: ObservableObject {
                 for agent in LAAWorkingCaptureFixture.agents(args) {
                     app.handleStreamEvent(.delegateAgent(sessionId: conversationID, activity: agent))
                 }
+            }
+        }
+        if chatFixture == "owner-fix" || chatFixture == "owner-fix-full" {
+            // Toggle the tapped emoji on the target row, as Hermes'
+            // message.react does: the same emoji again retracts it, a
+            // different one replaces it.
+            let replyRowId = chatFixture == "owner-fix-full" ? 3 : 2
+            var reactions = [MessageReaction(emoji: "👍", author: MessageReaction.userAuthor, at: now - 10)]
+            app.messageReactionSender = { _, target, emoji in
+                let rowId: Int
+                if case .row(let id) = target { rowId = id } else { rowId = replyRowId }
+                reactions = MessageReaction.applying(emoji, author: MessageReaction.userAuthor, to: reactions, at: now)
+                return MessageReactionResult(rowId: rowId, reactions: reactions)
             }
         }
         // Two waits in a row, for the employee's thinking word
@@ -361,6 +422,7 @@ struct LAABackgroundUITestFixtureScreen: View {
     @StateObject private var fake = LAABackgroundFixture()
     @StateObject private var fixtureCalls = LAAStaffCallFixture.makeCoordinator()
     @StateObject private var pairedBridge = LAABridgeSession(statusForTesting: .paired)
+    @StateObject private var workDrafts = ComposerDraftStore()
     @State private var sheet: FixtureSheet?
     @State private var bridgeResult = "未確認"
     @State private var captureReady = false
@@ -438,7 +500,26 @@ struct LAABackgroundUITestFixtureScreen: View {
         .environmentObject(fake.state)
         .preferredColorScheme(fixtureColorScheme)
         .environment(\.colorScheme, fixtureColorScheme ?? inheritedColorScheme)
+        .transformEnvironment(\.dynamicTypeSize) { size in
+            if let override = fixtureDynamicTypeSize { size = override }
+        }
         .laaChromeMeasureReadout()
+        .overlay(alignment: .topLeading) {
+            if ProcessInfo.processInfo.arguments.contains("-LAA_CAPTURE_INCREASE_CONTRAST") {
+                LAAIncreaseContrastWindowOverride()
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if let category = fixtureContentSizeCategory {
+                LAADynamicTypeWindowOverride(category: category)
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay(alignment: .topLeading) {
             if captureReady {
                 // Fixed size: The nearly invisible test marker must not change the screenshot layout.
@@ -471,15 +552,38 @@ struct LAABackgroundUITestFixtureScreen: View {
             }
             if argument("-LAA_CAPTURE_SURFACE") == "group" || args.contains("-LAA_FIXTURE_PUSH_GROUP") {
                 await fake.openGroup()
+                // "-LAA_FIXTURE_ROOM_RECIPIENT monet" picks one member in the
+                // room's To row and leaves the rest unpicked.
+                if let handle = argument("-LAA_FIXTURE_ROOM_RECIPIENT") {
+                    fake.state.mentionInRoomComposer(handle: handle)
+                }
+                // "-LAA_FIXTURE_ROOM_DRAFT @" seeds the room's draft and
+                // focuses the composer so the @ mention list renders open.
+                if let draft = argument("-LAA_FIXTURE_ROOM_DRAFT") {
+                    if let surface = fake.state.activeRoomSurface {
+                        _ = fake.state.appendToRoomDraft(draft, dashboardID: surface.dashboardID, roomID: surface.room.roomID)
+                    }
+                    if argument("-LAA_FIXTURE_ROOM_RECIPIENT") == nil {
+                        fake.state.mentionInRoomComposer(handle: "monet")
+                    }
+                }
             }
+            if argument("-LAA_CAPTURE_SURFACE") == "work-sessions"
+                || argument("-LAA_CAPTURE_SURFACE") == "work-desktop" { captureReady = true }
             if LAALabCaptureFixture.enabled { captureReady = true }
             if let raw = argument("-LAA_CAPTURE_KIND") {
                 guard let kind = LAABackground.Kind(rawValue: raw), let key = LAAConversationScope.current(fake.state) else { return }
                 do {
                     if kind == .photo {
-                        let white = args.contains("-LAA_CAPTURE_WHITE")
-                        guard let data = LAABackgroundFixturePhoto.data(white: white) else { return }
-                        try LAABackgroundStore.shared.savePhoto(data, for: key, dim: white ? 0 : 0.2, blur: white ? 0 : 8)
+                        // "-LAA_CAPTURE_PHOTO bright|dark|busy"; the older
+                        // "-LAA_CAPTURE_WHITE" still means bright.
+                        let photo = argument("-LAA_CAPTURE_PHOTO")
+                            ?? (args.contains("-LAA_CAPTURE_WHITE") ? "bright" : "dark")
+                        let bright = photo == "bright"
+                        let busy = photo == "busy"
+                        guard let data = LAABackgroundFixturePhoto.data(white: bright, busy: busy) else { return }
+                        try LAABackgroundStore.shared.savePhoto(data, for: key,
+                            dim: bright || busy ? 0 : 0.2, blur: bright || busy ? 0 : 8)
                     } else {
                         try LAABackgroundStore.shared.save(LAABackground(kind: kind), for: key)
                     }
@@ -522,13 +626,42 @@ struct LAABackgroundUITestFixtureScreen: View {
                         }
                     } label: { Text(verbatim: "接続を復元") }.accessibilityIdentifier("fixture.preview.recover")
                 }
-        } else if ProcessInfo.processInfo.arguments.contains("-LAA_FORCE_COMPACT_CHAT") {
+        } else if captureSurface == "work-sessions" {
+            LAAWorkSessionsSection(drafts: workDrafts, refreshID: 0, scrollsInternally: true)
+                .environment(\.laaDesktop, false)
+                .environment(\.horizontalSizeClass, .compact)
+                .frame(width: chatCaptureWidth ?? 390)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(LAAColor.background.ignoresSafeArea())
+        } else if captureSurface == "work-desktop" {
+            LAAWorkDesktopSessionsView(drafts: workDrafts, refreshID: 0)
+                .environment(\.laaDesktop, true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(LAAColor.background.ignoresSafeArea())
+        } else if let width = chatCaptureWidth {
             V2ConversationScreen()
-                .frame(width: 440)
+                .frame(width: width)
                 .environment(\.horizontalSizeClass, .compact)
         } else {
             V2ConversationScreen()
         }
+    }
+
+    /// "-LAA_CAPTURE_SURFACE work-sessions" renders the Work Sessions list
+    /// instead of the conversation screen.
+    private var captureSurface: String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-LAA_CAPTURE_SURFACE"), args.indices.contains(i + 1) else { return nil }
+        return args[i + 1]
+    }
+
+    /// "-LAA_CHAT_CAPTURE_WIDTH 390" pins the compact chat to an exact width;
+    /// "-LAA_FORCE_COMPACT_CHAT" alone keeps the 440 pt default.
+    private var chatCaptureWidth: CGFloat? {
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-LAA_CHAT_CAPTURE_WIDTH"), args.indices.contains(i + 1),
+           let width = Double(args[i + 1]), width > 0 { return CGFloat(width) }
+        return args.contains("-LAA_FORCE_COMPACT_CHAT") ? 440 : nil
     }
 
     private var fixtureColorScheme: ColorScheme? {
@@ -537,10 +670,108 @@ struct LAABackgroundUITestFixtureScreen: View {
         if args.contains("-LAA_V2_DARK") { return .dark }
         return args.contains("-LAA_V2_CHAT_FIXTURE") ? .light : nil
     }
+
+    private func captureArgument(_ name: String) -> String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: name), args.indices.contains(i + 1) else { return nil }
+        return args[i + 1]
+    }
+
+    /// "-LAA_CAPTURE_DYNAMIC_TYPE extraLarge|accessibility2" scales SwiftUI
+    /// text through the environment; the window override below scales UIKit
+    /// text too, so Catalyst captures show the real Dynamic Type layout.
+    private var fixtureDynamicTypeSize: DynamicTypeSize? {
+        switch captureArgument("-LAA_CAPTURE_DYNAMIC_TYPE") {
+        case "extraSmall": return .xSmall
+        case "small": return .small
+        case "medium": return .medium
+        case "large": return .large
+        case "extraLarge": return .xLarge
+        case "extraExtraLarge": return .xxLarge
+        case "extraExtraExtraLarge": return .xxxLarge
+        case "accessibility1": return .accessibility1
+        case "accessibility2": return .accessibility2
+        case "accessibility3": return .accessibility3
+        case "accessibility4": return .accessibility4
+        case "accessibility5": return .accessibility5
+        default: return nil
+        }
+    }
+
+    private var fixtureContentSizeCategory: UIContentSizeCategory? {
+        switch captureArgument("-LAA_CAPTURE_DYNAMIC_TYPE") {
+        case "extraSmall": return .extraSmall
+        case "small": return .small
+        case "medium": return .medium
+        case "large": return .large
+        case "extraLarge": return .extraLarge
+        case "extraExtraLarge": return .extraExtraLarge
+        case "extraExtraExtraLarge": return .extraExtraExtraLarge
+        case "accessibility1": return .accessibilityMedium
+        case "accessibility2": return .accessibilityLarge
+        case "accessibility3": return .accessibilityExtraLarge
+        case "accessibility4": return .accessibilityExtraExtraLarge
+        case "accessibility5": return .accessibilityExtraExtraExtraLarge
+        default: return nil
+        }
+    }
+}
+
+/// Applies a Dynamic Type category to the hosting window only, so a capture
+/// can verify scaled text without changing the Mac's system setting.
+struct LAADynamicTypeWindowOverride: UIViewRepresentable {
+    let category: UIContentSizeCategory
+
+    final class HostView: UIView {
+        var category: UIContentSizeCategory = .large
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            window?.traitOverrides.preferredContentSizeCategory = category
+        }
+    }
+
+    func makeUIView(context: Context) -> HostView {
+        let view = HostView(frame: .zero)
+        view.category = category
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ view: HostView, context: Context) {
+        view.category = category
+        view.window?.traitOverrides.preferredContentSizeCategory = category
+    }
+}
+
+/// Applies Increase Contrast to the hosting window only, so a capture can
+/// verify high-contrast colours without changing the Mac's system setting.
+struct LAAIncreaseContrastWindowOverride: UIViewRepresentable {
+    final class HostView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            window?.traitOverrides.accessibilityContrast = .high
+        }
+    }
+
+    func makeUIView(context: Context) -> HostView {
+        let view = HostView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ view: HostView, context: Context) {
+        // The window override is applied once in didMoveToWindow().
+    }
 }
 
 enum LAABackgroundFixturePhoto {
-    static func data(white: Bool = false) -> Data? {
+    /// `white` is the near-white photo, `busy` the fine high-contrast one
+    /// (light and dark specks under every name, time and capsule, like the
+    /// owner's Rome rooftops); neither is the dark photo.
+    static func data(white: Bool = false, busy: Bool = false) -> Data? {
+        if busy { return busyPhoto() }
         if white {
             return UIGraphicsImageRenderer(size: CGSize(width: 100, height: 200)).image { context in
                 UIColor.white.setFill(); context.fill(CGRect(x: 0, y: 0, width: 100, height: 200))
@@ -556,6 +787,42 @@ enum LAABackgroundFixturePhoto {
             context.fill(CGRect(x: 0, y: 500, width: 640, height: 400))
         }
         return image.pngData()
+    }
+
+    /// A 16 pt checkerboard of near-white and near-black tiles with a few
+    /// roof ridges and chimneys, so the 14 pt cell the ground is read from
+    /// averages mid-grey while the pixels under a glyph stay both dark and
+    /// bright.
+    private static func busyPhoto() -> Data? {
+        let size = CGSize(width: 640, height: 900)
+        let light = UIColor(white: 0.97, alpha: 1)
+        let dark = UIColor(white: 0.04, alpha: 1)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            let cg = context.cgContext
+            let tile: CGFloat = 16
+            var row = 0
+            var y: CGFloat = 0
+            while y < size.height {
+                var col = 0
+                var x: CGFloat = 0
+                while x < size.width {
+                    ((row + col).isMultiple(of: 2) ? light : dark).setFill()
+                    cg.fill(CGRect(x: x, y: y, width: tile, height: tile))
+                    x += tile; col += 1
+                }
+                y += tile; row += 1
+            }
+            dark.setFill()
+            for rect in [CGRect(x: 40, y: 120, width: 96, height: 40), CGRect(x: 300, y: 260, width: 120, height: 44),
+                         CGRect(x: 120, y: 520, width: 80, height: 40), CGRect(x: 420, y: 700, width: 150, height: 44)] {
+                cg.fill(rect)
+            }
+            light.setFill()
+            for rect in [CGRect(x: 60, y: 300, width: 64, height: 36), CGRect(x: 380, y: 420, width: 80, height: 36),
+                         CGRect(x: 200, y: 640, width: 100, height: 36)] {
+                cg.fill(rect)
+            }
+        }.pngData()
     }
 }
 /// Stands in for Hermes behind the chat's model and effort pickers. It

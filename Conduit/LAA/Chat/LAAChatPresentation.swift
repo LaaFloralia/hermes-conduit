@@ -344,8 +344,8 @@ struct LAAChatDelivery: View {
 }
 private struct LAAChatReadMark: View {
     var body: some View {
-        Text(verbatim: "Read").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
-            .laaPhotoSupportingText()
+        Text(verbatim: "Read").laaTextStyle(.note)
+            .laaWallpaperText(.quiet)
             .accessibilityIdentifier("chat.delivery.read")
     }
 }
@@ -520,7 +520,7 @@ struct LAAGroupMemberMessage: View {
                     onRead: LAAChatReadAloud.offered && appState.isConnected
                         ? eventID.map { id in { appState.toggleRoomReadAloud(eventID: id, text: ownText, memberProfile: member?.profile) } } : nil,
                     identifierPrefix: "room.message")
-                    .padding(.leading, -8)
+                    .laaMessageActionRow(.leading)
                 }
             }.laaChatColumn(.leading)
     }
@@ -584,8 +584,8 @@ struct LAAGroupDelivery: View {
         if events.last(where: \.isUserMessage)?.id == eventID,
            let index = events.firstIndex(where: { $0.id == eventID }),
            events.dropFirst(index + 1).contains(where: { $0.isMemberMessage || $0.kind == "turn.started" }) {
-            Text(verbatim: "Read").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
-            .laaPhotoSupportingText()
+            Text(verbatim: "Read").laaTextStyle(.note)
+                .laaWallpaperText(.quiet)
                 .accessibilityIdentifier("chat.delivery.read")
         }
     }

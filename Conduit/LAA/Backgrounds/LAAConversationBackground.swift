@@ -515,16 +515,6 @@ private struct LAAAssistantInk: ViewModifier {
     }
 }
 
-extension LAARGB {
-    /// `share` of `other` over this colour, as the screen composites it.
-    func mixed(with other: LAARGB, _ share: Double) -> LAARGB {
-        func channel(_ from: Double, _ to: Double) -> UInt32 {
-            UInt32((min(1, max(0, from + (to - from) * share)) * 255).rounded())
-        }
-        return LAARGB(channel(red, other.red) << 16 | channel(green, other.green) << 8 | channel(blue, other.blue))
-    }
-}
-
 /// What a surface in the transcript is, by sender and by notice. Each is the
 /// theme's surface with a small share of one role, so the hue stays a hint:
 /// the glyph, the label and the side still carry the meaning.
@@ -535,7 +525,7 @@ extension LAARGB {
 /// `.background` covers the text once an outer glass container (the
 /// composer's) holds it.
 enum LAAChatReadingTone: CaseIterable {
-    case owner, reply, completion, urgent, neutral, metadata
+    case owner, reply, completion, urgent, neutral, metadata, selected
 
     /// The contrast every ink keeps on its plate. A little over 4.5:1, for
     /// 8-bit rounding.
@@ -549,6 +539,7 @@ enum LAAChatReadingTone: CaseIterable {
         case .completion: return raw.surface.mixed(with: palette.semantic.positive, dark ? 0.09 : 0.06)
         case .urgent: return raw.surface.mixed(with: palette.semantic.critical, dark ? 0.09 : 0.06)
         case .neutral, .metadata: return raw.surface
+        case .selected: return raw.selection
         }
     }
 
@@ -563,6 +554,7 @@ enum LAAChatReadingTone: CaseIterable {
         case .completion, .urgent, .neutral, .metadata:
             return reading + [status.positive, status.caution, status.critical,
                               LAAThemeSets.laa.colors(dark: palette.isDark).second]
+        case .selected: return [raw.text, raw.accent]
         }
     }
 
@@ -571,7 +563,7 @@ enum LAAChatReadingTone: CaseIterable {
     var holdsControls: Bool {
         switch self {
         case .completion, .urgent, .neutral: return true
-        case .owner, .reply, .metadata: return false
+        case .owner, .reply, .metadata, .selected: return false
         }
     }
 
@@ -580,7 +572,7 @@ enum LAAChatReadingTone: CaseIterable {
         switch self {
         case .owner, .reply: return 0.56
         case .completion, .urgent, .neutral: return 0.60
-        case .metadata: return 0.66
+        case .metadata, .selected: return 0.66
         }
     }
 
@@ -605,6 +597,103 @@ enum LAAChatReadingTone: CaseIterable {
     /// same store `LAAColor` inks read.
     static func palette(dark: Bool) -> LAAPalette {
         LAAPalette(theme: LAAThemeSets.set(id: LAASelectedTheme.shared.themeID), dark: dark)
+    }
+}
+
+/// Words set straight on the conversation's ground: a sender's name, a sent
+/// time, the day, `Read`. No plate in any mode (owner, 2026-12-25).
+enum LAAWallpaperInk: CaseIterable {
+    case name, quiet
+
+    /// Over a photo the muted ink moves this far towards `text`.
+    static func share(dark: Bool) -> Double { dark ? 0.10 : 0.60 }
+
+    func ink(_ palette: LAAPalette, onPhoto: Bool) -> LAARGB {
+        let raw = palette.raw
+        switch self {
+        case .name: return raw.text
+        case .quiet: return onPhoto ? raw.textMuted.mixed(with: raw.text, Self.share(dark: palette.isDark)) : raw.textMuted
+        }
+    }
+}
+
+private struct LAAWallpaperText: ViewModifier {
+    let role: LAAWallpaperInk
+    @Environment(\.laaBackgroundKind) private var kind
+    @Environment(\.laaInsideChatPlate) private var insidePlate
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduced
+    @Environment(\.laaForceReduceTransparency) private var forceOpaque
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let onPhoto = kind == .photo && !insidePlate && !reduced && !forceOpaque
+        let palette = LAAChatReadingTone.palette(dark: scheme == .dark)
+        let inked = content.foregroundStyle(
+            contrast == .increased ? LAAColor.text : Color(laa: role.ink(palette, onPhoto: onPhoto)))
+        if onPhoto, scheme == .light {
+            let radius = 1.5 * LAATranscriptMetrics.scale
+            inked
+                // laa-design:allow shadow Paper-coloured legibility halo for unboxed text on a photo.
+                .shadow(color: LAAColor.surface, radius: radius)
+                // laa-design:allow shadow Second pass: one covers too little beside thin strokes.
+                .shadow(color: LAAColor.surface, radius: radius)
+        } else {
+            inked
+        }
+    }
+}
+
+enum LAAMessageActionMetrics {
+    static var hit: CGFloat { max(44, LAASpacing.minimumTouchTarget) }
+    static var plate: CGFloat {
+        LAAPlatform.current == .mac ? LAAControl.Mac.iconButton.visual * LAAType.platformScale
+                                    : LAAControl.IPhone.iconButtonCompact.visual
+    }
+}
+
+/// Controls on the wallpaper: one capsule of plate and clear glass. The 44 pt
+/// content overflows the shorter capsule, so the hit area stays 44 pt.
+private struct LAAChatControlGlass: ViewModifier {
+    let tone: LAAChatReadingTone   // .metadata, or .selected
+    @Environment(\.laaBubble) private var bubble
+    @Environment(\.laaInsideChatPlate) private var insidePlate
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if bubble == .glass, !insidePlate {
+            content
+                .frame(height: LAAMessageActionMetrics.plate)
+                .overlay {
+                    // laa-design:allow pill Edge follows the OS glass capsule.
+                    Capsule().strokeBorder(tone == .selected ? LAAColor.link : LAAColor.separator,
+                                           lineWidth: contrast == .increased ? LAAStroke.ruleStrong : LAAStroke.rule)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                .laaChatReadingSurface(tone, radius: LAAMessageActionMetrics.plate / 2)
+                .overlay {
+                    if tone == .selected {
+                        // laa-design:allow pill Selected edge follows the OS glass capsule.
+                        Capsule().strokeBorder(LAAColor.link,
+                                               lineWidth: contrast == .increased ? LAAStroke.ruleStrong : LAAStroke.rule)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+/// The line under a bubble: 8 pt below it and flush with its edge in glass;
+/// today's 8 pt optical outset for bare glyphs otherwise.
+private struct LAAMessageActionRow: ViewModifier {
+    let edge: Edge.Set
+    @Environment(\.laaBubble) private var bubble
+    @Environment(\.laaInsideChatPlate) private var insidePlate
+    func body(content: Content) -> some View {
+        let glass = bubble == .glass && !insidePlate
+        content.padding(edge, glass ? 0 : -LAASpace.s8).padding(.top, glass ? LAASpace.s8 : 0)
     }
 }
 
@@ -731,6 +820,9 @@ extension View {
     /// The owner's soft trailing bubble.
     func laaOwnBubbleSurface() -> some View { laaTranscriptOwnerBubble() }
     func laaPhotoSupportingText() -> some View { modifier(LAAPhotoSupportingText()) }
+    func laaWallpaperText(_ role: LAAWallpaperInk) -> some View { modifier(LAAWallpaperText(role: role)) }
+    func laaChatControlGlass(_ tone: LAAChatReadingTone) -> some View { modifier(LAAChatControlGlass(tone: tone)) }
+    func laaMessageActionRow(_ edge: Edge.Set) -> some View { modifier(LAAMessageActionRow(edge: edge)) }
     func laaGroupSurface() -> some View { modifier(LAAGroupSurface()) }
     func laaComposerGlassScope() -> some View { modifier(LAAPhotoGlassScope()) }
     func laaPhotoGlassScope() -> some View { modifier(LAAPhotoGlassScope()) }

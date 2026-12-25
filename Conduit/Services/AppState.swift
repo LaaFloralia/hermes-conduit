@@ -670,7 +670,7 @@ final class AppState: ObservableObject {
                 if !oldValue {
                     noteChatListInteraction()
                     #if LAA_BUILD
-                    laaResumeQueuedEmployeeSendAfterReconnect()
+                    laaResumeEmployeeOpenAfterReconnect()
                     #endif
                 }
             }
@@ -704,7 +704,19 @@ final class AppState: ObservableObject {
     var isRecoveringConnection: Bool {
         isConnecting
             || (networkPathUsable && !isConnected && connection != nil
-                && turnState == .reconnecting && reconnectAttempts < 3)
+                && turnState == .reconnecting && retriesAreSettling)
+    }
+    /// Whether a drop is still young enough to say nothing but that Conduit
+    /// is reconnecting. LAA counts time, not attempts: on screen the first
+    /// three retries are over in about two seconds, while a dashboard
+    /// restart takes 7 to 62 s.
+    private var retriesAreSettling: Bool {
+        #if LAA_BUILD
+        guard let recoveryStartedAt else { return true }
+        return recoveryStartedAt.duration(to: recoveryNow()) < Self.laaRecoveryGrace
+        #else
+        return reconnectAttempts < 3
+        #endif
     }
     /// Just back on screen and reconnecting: the header stays quiet, since
     /// the reconnect usually lands before anyone could read the words.
@@ -712,12 +724,27 @@ final class AppState: ObservableObject {
         isReturningQuietly && isRecoveringConnection
     }
 #if LAA_BUILD
-    /// The automatic reconnects gave up (three attempts) with the network
-    /// up: nothing more happens until a Retry, so the chat's heading says
-    /// why at once instead of going quiet (D-25).
+    /// Longer than any restart or stall measured (120 s on 2026-12-25).
+    static let laaRecoveryGrace: Duration = .seconds(150)
+    /// Test seam.
+    var recoveryNow: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
+    /// Still down after `laaRecoveryGrace` on screen with the network up.
+    /// The automatic retries keep running; the chat only adds a Retry. An
+    /// attempt under way doesn't hide it, so it never blinks.
     var laaReconnectGaveUp: Bool {
-        networkPathUsable && !isConnected && !isConnecting && connection != nil
-            && turnState == .reconnecting && reconnectAttempts > 2
+        networkPathUsable && !isConnected && connection != nil
+            && turnState == .reconnecting && !retriesAreSettling
+    }
+    /// The one rule for every 接続を再試行: the connection has been down past
+    /// the grace, or only a sign-in brings it back.
+    var laaOffersManualReconnect: Bool {
+        !isConnected && (signInRequiredForReconnect || laaReconnectGaveUp)
+    }
+    /// A failed employee open that resumes by itself once Conduit is
+    /// connected again, so its screen says why and offers no Retry.
+    var laaEmployeeOpenAwaitsReconnect: Bool {
+        laaEmployeeChatPreview.failure != nil && laaEmployeeChatPreview.recoversAfterTransportLoss
+            && connection != nil && !showLogin && !laaOffersManualReconnect
     }
 #endif
     /// The device has a usable network path (the app's one path monitor).
@@ -6939,6 +6966,9 @@ final class AppState: ObservableObject {
     private var reconnectProbeInFlight = false {
         didSet { noteAutomaticReconnectArmed() }
     }
+    /// The purpose the cycle awaiting its readiness probe carries, so a path
+    /// change during the probe restarts the cycle with the same intent.
+    private var reconnectProbePurpose: ChatResumeSyncPurpose?
     /// An automatic reconnect is on its way: its timer armed or its
     /// readiness probe out (a running attempt is `isConnecting`).
     /// Published so Repair Connection appears the moment automatic
@@ -7006,7 +7036,21 @@ final class AppState: ObservableObject {
     /// late-response ordering can be modeled without a live WebKit bridge.
     private let profileDiscoveryLoaderOverride: (@MainActor () async throws -> [String: Any])?
     /// Published because `isRecoveringConnection` reads it.
-    @Published private var reconnectAttempts = 0
+    @Published private var reconnectAttempts = 0 {
+        didSet {
+            #if LAA_BUILD
+            if reconnectAttempts == 0 {
+                recoveryStartedAt = nil
+            } else if recoveryStartedAt == nil {
+                recoveryStartedAt = recoveryNow()
+            }
+            #endif
+        }
+    }
+    #if LAA_BUILD
+    /// When this drop's first backed-off retry ran; nil while connected.
+    private var recoveryStartedAt: ContinuousClock.Instant?
+    #endif
     /// Whether the UI scene is active. Backgrounded scene updates must
     /// complete within ~10s of wall clock before the watchdog kills the app
     /// (0x8BADF00D), so reconnect work is deferred while this is false.
@@ -7131,6 +7175,12 @@ final class AppState: ObservableObject {
     /// Bumped when a scheduled reconnect is canceled (Connection Repair, a
     /// sign-out), so a cycle waiting on its readiness probe doesn't go on.
     private var reconnectCycleGeneration = 0
+    /// A silent password re-login is attempted at most once per 15 s, and
+    /// not for 60 s after Hermes throttled the login endpoint (10 per 60 s
+    /// per IP), so a retry loop cannot hammer it.
+    private var silentReLoginBlockedUntil: Date?
+    private static let silentReLoginInterval: TimeInterval = 15
+    private static let silentReLoginRateLimitInterval: TimeInterval = 60
     /// Monotonic generation fencing every in-flight connect/reconnect/restore
     /// attempt. Advancing it immediately invalidates superseded attempts so
     /// their late completions or failures never overwrite newer state or arm
@@ -8742,7 +8792,7 @@ final class AppState: ObservableObject {
         let wasUsable = networkPathUsable
         if networkPathUsable != conditions.pathSatisfied { networkPathUsable = conditions.pathSatisfied }
         #if LAA_BUILD
-        if !wasUsable, networkPathUsable { laaResumeQueuedEmployeeSendAfterReconnect() }
+        if !wasUsable, networkPathUsable { laaResumeEmployeeOpenAfterReconnect() }
         #endif
         guard conditions.pathGeneration != lastPathGeneration else { return }
         lastPathGeneration = conditions.pathGeneration
@@ -8769,12 +8819,24 @@ final class AppState: ObservableObject {
             scheduleReconnect(immediately: true, purpose: .preserveCurrent)
             return
         }
-        guard connection != nil, !isConnected, !isConnecting, reconnectTask != nil,
+        guard connection != nil, !isConnected, !isConnecting,
+              reconnectTask != nil || reconnectProbeInFlight,
               canRunTransportRecovery else { return }
         if !cameBack, let lastPathReconnectAt,
            now.timeIntervalSince(lastPathReconnectAt) < Self.pathReconnectInterval { return }
         lastPathReconnectAt = now
-        let purpose = recoverySequence.takeQueuedReconnectPurpose() ?? .preserveCurrent
+        let purpose: ChatResumeSyncPurpose
+        if reconnectProbeInFlight {
+            // The cycle is past its timer, awaiting the readiness probe: the
+            // probe belongs to the old path. Retire it and restart at once
+            // with the purpose it was carrying.
+            reconnectCycleGeneration &+= 1
+            reconnectProbeInFlight = false
+            purpose = reconnectProbePurpose ?? recoverySequence.takeQueuedReconnectPurpose() ?? .preserveCurrent
+            reconnectProbePurpose = nil
+        } else {
+            purpose = recoverySequence.takeQueuedReconnectPurpose() ?? .preserveCurrent
+        }
         reconnectTask?()
         reconnectTask = nil
         reconnectAttempts = 0
@@ -12502,8 +12564,11 @@ final class AppState: ObservableObject {
         reconnectTask?()
         reconnectTask = nil
         // A cycle already past its timer (awaiting the readiness probe)
-        // sees this and stops.
+        // sees this and stops; the flag is handed back here because that
+        // cycle will no longer clear it.
         reconnectCycleGeneration &+= 1
+        reconnectProbeInFlight = false
+        reconnectProbePurpose = nil
         recoverySequence.clearQueuedReconnect()
     }
 
@@ -15962,7 +16027,7 @@ final class AppState: ObservableObject {
     var connectionFailureIsSettling: Bool {
         guard let failure = lastConnectionFailure, failure.clearsOnItsOwn,
               connection != nil, !isConnected, networkPathUsable,
-              reconnectAttempts < 3 else { return false }
+              retriesAreSettling else { return false }
         return isConnecting || automaticReconnectArmed
     }
 
@@ -17397,8 +17462,42 @@ final class AppState: ObservableObject {
         // recovery is pending, not synchronizing.
         turnState = .reconnecting
         showLogin = false
+        #if LAA_BUILD
+        scheduleOfflineRestoreRetry()
+        #endif
         return true
     }
+
+    #if LAA_BUILD
+    static let offlineRestoreRetryInterval: TimeInterval = 5
+    private var offlineRestoreRetry: ChatResumeReconnectCancellation?
+    private var offlineRestoreIsNeeded: Bool {
+        isSceneActive && connection == nil && !isConnecting && !showLogin && offlineChatPresentation != nil
+    }
+
+    /// Without a connection yet, `scheduleReconnect` has nothing to
+    /// reconnect: the restore itself runs again, once the server answers a
+    /// readiness probe, so a server that is down costs no sign-in. Off
+    /// screen it stops; the next `.active` restores.
+    private func scheduleOfflineRestoreRetry() {
+        offlineRestoreRetry?()
+        offlineRestoreRetry = reconnectScheduler(Self.offlineRestoreRetryInterval) { [weak self] in
+            guard let self else { return }
+            self.offlineRestoreRetry = nil
+            guard self.offlineRestoreIsNeeded else { return }
+            if let probe = self.gatewayReadinessProbe,
+               let dashboard = self.activeDashboardID.flatMap({ self.savedDashboardRegistry.dashboard(with: $0) }) {
+                let answered = await probe(dashboard.normalizedURL)
+                guard self.offlineRestoreIsNeeded, self.offlineRestoreRetry == nil else { return }
+                guard answered else {
+                    self.scheduleOfflineRestoreRetry()
+                    return
+                }
+            }
+            self.retryFromOfflineChat()
+        }
+    }
+    #endif
 
     /// Retry from the offline copy. Forces teardown of any wedged connecting
     /// attempt so tapping Retry always starts fresh immediately. With no
@@ -17499,6 +17598,24 @@ final class AppState: ObservableObject {
             // next ticket is minted with it, not refused by the old verdict.
             bridge.reload()
         }
+    }
+
+    /// Whether a silent password re-login may run now (at most one per
+    /// 15 s, none for 60 s after a 429).
+    private func silentReLoginAllowed(now: Date = Date()) -> Bool {
+        guard let blockedUntil = silentReLoginBlockedUntil else { return true }
+        return now >= blockedUntil
+    }
+
+    private func noteSilentReLoginAttempt(now: Date = Date()) {
+        silentReLoginBlockedUntil = now.addingTimeInterval(Self.silentReLoginInterval)
+    }
+
+    private func noteSilentReLoginFailure(_ failure: ConnectionFailure, now: Date = Date()) {
+        let interval = failure == .rateLimited
+            ? Self.silentReLoginRateLimitInterval
+            : Self.silentReLoginInterval
+        silentReLoginBlockedUntil = now.addingTimeInterval(interval)
     }
 
     /// Classification seam for the silent-renewal sign-in handoff: when a
@@ -21086,6 +21203,9 @@ final class AppState: ObservableObject {
         LAAGroupsStore.shared.turnAbandoned()
         #endif
         guard connection != nil else { return }
+        #if LAA_BUILD
+        laaEmployeeChatPreview.noteTransportLost()
+        #endif
         turnState = .reconnecting
         noteConnectionStep("Socket closed")
 
@@ -21167,10 +21287,21 @@ final class AppState: ObservableObject {
                let probe = self.gatewayReadinessProbe,
                let baseURL = self.connection?.baseUrl {
                 self.reconnectProbeInFlight = true
+                self.reconnectProbePurpose = purpose
+                let probedClient = self.client
                 let answered = await probe(baseURL)
-                self.reconnectProbeInFlight = false
+                // Only the cycle that owns the probe clears it: a path change
+                // during the probe has already handed the flag to a new cycle.
+                if self.reconnectCycleGeneration == generation {
+                    self.reconnectProbeInFlight = false
+                    self.reconnectProbePurpose = nil
+                }
+                // Connected but still `.reconnecting` on the same socket is a
+                // chat sync that failed: this cycle is its only retry.
+                let stillNeeded = !self.isConnected
+                    || (self.turnState == .reconnecting && self.client === probedClient)
                 guard self.reconnectCycleGeneration == generation,
-                      self.reconnectTask == nil, !self.isConnected, !self.isConnecting,
+                      self.reconnectTask == nil, stillNeeded, !self.isConnecting,
                       self.connection?.baseUrl == baseURL, self.canRunTransportRecovery else { return }
                 if !answered {
                     self.noteConnectionStep("Gateway not answering yet")
@@ -21178,6 +21309,9 @@ final class AppState: ObservableObject {
                     return
                 }
             }
+            // An attempt already under way owns the connection; the abandoned
+            // attempt re-arms a retry if it dies.
+            guard !self.isConnecting else { return }
             await self.executeReconnect(purpose: purpose)
         }
     }
@@ -21397,57 +21531,90 @@ final class AppState: ObservableObject {
             guard refreshTransportContinuation() else { return }
             if let bridgeError = error as? DashboardTicketBridgeError, case .signInRequired = bridgeError {
                 var silentRenewalReauthError: Error?
+                var silentReLoginDeferred = false
                 let scopedCredentials = activeDashboardID.flatMap { KeychainHelper.loadCredentials(dashboardID: $0) }
                 if let credentials = scopedCredentials,
                    credentials.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == savedConnection.baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/")) {
-                    do {
-                        let access = activeDashboardID.flatMap {
-                            KeychainHelper.loadCloudflareAccess(dashboardID: $0, for: credentials.baseURL)
+                    if silentReLoginAllowed() {
+                        noteSilentReLoginAttempt()
+                        do {
+                            let access = activeDashboardID.flatMap {
+                                KeychainHelper.loadCloudflareAccess(dashboardID: $0, for: credentials.baseURL)
+                            }
+                            let authenticatedConnection = try await NativeAuthClient(baseURL: credentials.baseURL, cloudflareAccess: access).connect(
+                                username: credentials.username,
+                                password: credentials.password
+                            )
+                            guard refreshTransportContinuation() else { return }
+                            // Re-fence after the re-auth network await: a
+                            // superseded renewal must not commit cookies into
+                            // (or reload a bridge for) the wrong dashboard.
+                            guard switchGenerationIsCurrent(renewalSwitchGeneration),
+                                  activeDashboardID == renewalDashboardID else { return }
+                            if let renewalDashboardID {
+                                authenticatedConnection.commitCookies(dashboardID: renewalDashboardID)
+                            }
+                            // URLSession and WebKit have separate cookie stores.
+                            // Reload the bridge so it receives the fresh session.
+                            dashboardTicketBridge?.reload()
+                            await connect(
+                                with: HermesConnection(baseUrl: credentials.baseURL, ticket: authenticatedConnection.ticket),
+                                profile: activeProfile,
+                                syncPurpose: continuationPurpose,
+                                cancelsResumeRestoration: false,
+                                automaticWorkToken: continuationAutomaticWorkToken,
+                                automaticReconnectOperationID: automaticOperationID,
+                                transportAttemptGeneration: attemptGeneration
+                            )
+                            guard refreshTransportContinuation() else { return }
+                            return
+                        } catch where Self.isTransportCancellation(error) {
+                            // Do not force the user to the sign-in card for a
+                            // cancellation. A superseding reconnect owns the flow
+                            // from here; without one, settling retries.
+                            return
+                        } catch {
+                            guard refreshTransportContinuation() else { return }
+                            // The silent re-auth failure (429 throttle, 401
+                            // rejection, 503 outage…) is the most diagnostic
+                            // explanation for the forced sign-in; carry it to the
+                            // classifier. This only determines whether recovery
+                            // can be silent. Preserve the saved credentials for
+                            // the login screen.
+                            silentRenewalReauthError = error
+                            noteSilentReLoginFailure(ConnectionFailureClassifier.classify(error))
                         }
-                        let authenticatedConnection = try await NativeAuthClient(baseURL: credentials.baseURL, cloudflareAccess: access).connect(
-                            username: credentials.username,
-                            password: credentials.password
-                        )
-                        guard refreshTransportContinuation() else { return }
-                        // Re-fence after the re-auth network await: a
-                        // superseded renewal must not commit cookies into
-                        // (or reload a bridge for) the wrong dashboard.
-                        guard switchGenerationIsCurrent(renewalSwitchGeneration),
-                              activeDashboardID == renewalDashboardID else { return }
-                        if let renewalDashboardID {
-                            authenticatedConnection.commitCookies(dashboardID: renewalDashboardID)
-                        }
-                        // URLSession and WebKit have separate cookie stores.
-                        // Reload the bridge so it receives the fresh session.
-                        dashboardTicketBridge?.reload()
-                        await connect(
-                            with: HermesConnection(baseUrl: credentials.baseURL, ticket: authenticatedConnection.ticket),
-                            profile: activeProfile,
-                            syncPurpose: continuationPurpose,
-                            cancelsResumeRestoration: false,
-                            automaticWorkToken: continuationAutomaticWorkToken,
-                            automaticReconnectOperationID: automaticOperationID,
-                            transportAttemptGeneration: attemptGeneration
-                        )
-                        guard refreshTransportContinuation() else { return }
-                        return
-                    } catch where Self.isTransportCancellation(error) {
-                        // Do not force the user to the sign-in card for a
-                        // cancellation. A superseding reconnect owns the flow
-                        // from here; without one, settling retries.
-                        return
-                    } catch {
-                        guard refreshTransportContinuation() else { return }
-                        // The silent re-auth failure (429 throttle, 401
-                        // rejection, 503 outage…) is the most diagnostic
-                        // explanation for the forced sign-in; carry it to the
-                        // classifier. This only determines whether recovery
-                        // can be silent. Preserve the saved credentials for
-                        // the login screen.
-                        silentRenewalReauthError = error
+                    } else {
+                        // The login endpoint was asked moments ago (or
+                        // throttled): don't hammer it. Retry on the backoff.
+                        silentReLoginDeferred = true
                     }
                 }
                 guard refreshTransportContinuation() else { return }
+                if silentReLoginDeferred {
+                    isConnected = false
+                    isConnecting = false
+                    turnState = .reconnecting
+                    scheduleReconnectAfterFailedSync()
+                    return
+                }
+                if let reauthError = silentRenewalReauthError {
+                    let failure = ConnectionFailureClassifier.classify(reauthError)
+                    // Only an explicit refusal signs the owner out. A timeout,
+                    // a 5xx, a 429 throttle or any other failure that is not a
+                    // credential refusal keeps the saved session and the
+                    // offline copy, and lets the backoff retry.
+                    if failure != .authenticationRejected, failure != .cloudflareTokenRejected {
+                        isConnected = false
+                        isConnecting = false
+                        turnState = .reconnecting
+                        lastConnectionFailure = failure
+                        errorMessage = AppLocalization.string("Failed to refresh the dashboard session: \(UserFacingError.message(for: reauthError))")
+                        retriedFailureMessage = errorMessage
+                        scheduleReconnectAfterFailedSync()
+                        return
+                    }
+                }
                 // The dashboard's session is gone (sign-in required): the
                 // typed classification routes Repair toward browser sign-in.
                 // This connection worked before, so without a re-auth error
@@ -21872,6 +22039,9 @@ final class AppState: ObservableObject {
         switch phase {
         case .active:
             if !(isSceneActive && sceneHasBeenActive) { sceneActiveSince = Date() }
+            // Back on screen, retries start over: neither the backoff nor
+            // the grace counts the time away.
+            if !isSceneActive, reconnectAttempts != 0 { reconnectAttempts = 0 }
             isSceneActive = true
             sceneHasBeenActive = true
             backgroundConnectionGrace.end()
@@ -22391,7 +22561,7 @@ final class AppState: ObservableObject {
         if widgetForegroundReady {
             widgetLaunchCoordinator.readinessChanged()
             #if LAA_BUILD
-            laaResumeQueuedEmployeeSendAfterReconnect()
+            laaResumeEmployeeOpenAfterReconnect()
             #endif
         }
     }
@@ -27791,12 +27961,15 @@ final class AppState: ObservableObject {
         return attachment
     }
 
-    private func laaResumeQueuedEmployeeSendAfterReconnect() {
+    private func laaResumeEmployeeOpenAfterReconnect() {
         let preview = laaEmployeeChatPreview
         guard isSceneActive, networkPathUsable, isConnected, client?.isConnected == true, !showLogin,
               widgetLaunchCoordinator.pendingLink == nil, preview.workspace?.dashboardID == activeDashboardID,
-              preview.queuedSend != nil, preview.recoversAfterTransportLoss else { return }
-        laaRetryEmployeeChat()
+              laaOpeningEmployeeChat != nil, preview.failure != nil,
+              preview.recoversAfterTransportLoss else { return }
+        // The socket that just opened carries it: this runs inside the
+        // connect that set `isConnected`, so a reset would drop that socket.
+        laaRetryEmployeeChat(resettingTransport: false)
     }
 
     // The recovery decision is tied to this route's lease, never to the
@@ -27809,12 +27982,23 @@ final class AppState: ObservableObject {
         return .failed(LAAEmployeeWidgetLinks.offlineMessage)
     }
 
+    /// The open failed, or ran out its lease, while the selected dashboard's
+    /// saved connection was down: the automatic reconnect brings it back.
+    /// Read from the connection's state, never from the banner's words.
+    private func laaOpenFailedWhileDisconnected(_ outcome: WidgetLaunchOutcome?, workspace: WidgetWorkspaceID) -> Bool {
+        guard case .failed = outcome else { return false }
+        return workspace.dashboardID == activeDashboardID && !isConnected
+            && (connection != nil || offlineChatPresentation != nil)
+            && !showLogin && !signInRequiredForReconnect
+    }
+
     func laaEmployeeChatLaunchEnded(_ link: WidgetLaunchLink, outcome: WidgetLaunchOutcome?) {
         guard link.action == .employeeChat, let workspace = link.workspace,
               laaEmployeeChatPreview.workspace == workspace else { return }
         // A Retry replacing this open keeps its screen (laaRetryEmployeeChat).
         if outcome == nil, laaRestartingEmployeeChat == workspace { return }
-        let transportLoss = laaEmployeeTransportLoss?.workspace == workspace && laaEmployeeTransportLoss?.lease.isCurrent == true
+        let transportLoss = (laaEmployeeTransportLoss?.workspace == workspace && laaEmployeeTransportLoss?.lease.isCurrent == true)
+            || laaOpenFailedWhileDisconnected(outcome, workspace: workspace)
         defer { laaEmployeeTransportLoss = nil }
         if case .handled = outcome, activeDashboardID == workspace.dashboardID, activeProfile == workspace.profile,
            laaEmployeeChatPreview.queuedSend != nil, client?.isConnected != true {
@@ -27832,7 +28016,7 @@ final class AppState: ObservableObject {
             // A replacement can become ready before the failed RPC unwinds.
             // Check once after the coordinator has finished the old request.
             if transportLoss {
-                Task { [weak self] in self?.laaResumeQueuedEmployeeSendAfterReconnect() }
+                Task { [weak self] in self?.laaResumeEmployeeOpenAfterReconnect() }
             }
             return
         }
@@ -27879,7 +28063,7 @@ final class AppState: ObservableObject {
             additionalClearedKeys: equivalentComposerDraftKeys(for: draftKey)
         ) else { return false }
         preview.queuedSend = pending
-        laaResumeQueuedEmployeeSendAfterReconnect()
+        laaResumeEmployeeOpenAfterReconnect()
         return true
     }
 
@@ -27919,14 +28103,15 @@ final class AppState: ObservableObject {
         laaEmployeeChatPreview.queuedSend = nil
     }
 
-    func laaRetryEmployeeChat() {
+    func laaRetryEmployeeChat(resettingTransport: Bool = true) {
         guard let workspace = laaEmployeeChatPreview.workspace else { return }
         let reference = laaEmployeeChatPreview.preferredSessionID.map {
             WidgetConversationReference(kind: .dashboard, scopeProfile: workspace.profile, botName: nil, botLabel: nil,
                                         sessionID: $0, isUnverified: false)
         }
         guard let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: reference) else { return }
-        let needsTransportReset = !isConnected || isConnecting || laaEmployeeBootstrapInFlight || client?.isConnected != true
+        let needsTransportReset = resettingTransport
+            && (!isConnected || isConnecting || laaEmployeeBootstrapInFlight || client?.isConnected != true)
         // Keep the copy on screen and any reserved message intact while
         // superseding a stalled open or tearing down a wedged transport.
         laaRestartingEmployeeChat = workspace

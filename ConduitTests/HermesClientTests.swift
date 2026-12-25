@@ -3551,6 +3551,108 @@ extension HermesClientTests {
         client.disconnect()
     }
 
+    private func pingCount(_ socket: FakeSocket) -> Int {
+        socket.sentTexts.filter { $0.contains("\"ping\"") }.count
+    }
+
+    /// Answers the ping just sent. Called from `onSend`, so the pong is in
+    /// before the ping's budget can run out on a loaded runner.
+    private func answerLatestPing(on socket: FakeSocket) throws {
+        let request = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(try XCTUnwrap(socket.sentTexts.last).utf8)) as? [String: Any]
+        )
+        let id = try XCTUnwrap(request["id"] as? Int)
+        try deliverReply(["jsonrpc": "2.0", "id": id, "result": ["pong": true]], on: socket)
+    }
+
+    /// T11: a dead socket after a Wi-Fi/5G switch closes once two short pings
+    /// go unanswered, though its last frame is far younger than the dead
+    /// threshold (120 s here).
+    func testPathChangeClosesASilentSocketBeforeTheDeadThreshold() async throws {
+        let (client, socket) = try await connectKeepaliveClient(interval: 60, monitorsPath: true)
+        defer { client.disconnect() }
+        let dropped = Gate()
+        client.onDisconnected = { dropped.signal() }
+        client.networkPathChanged()
+        try await dropped.wait("the path check to close a silent socket")
+        XCTAssertTrue(socket.cancelled)
+        XCTAssertFalse(client.isConnected)
+        XCTAssertEqual(pingCount(socket), 2, "One retry before giving up")
+    }
+
+    /// T12: one lost ping during a handover is not a dead socket.
+    func testPathChangeKeepsASocketThatAnswersTheSecondPing() async throws {
+        let (client, socket) = try await connectKeepaliveClient(interval: 60, monitorsPath: true)
+        defer { client.disconnect() }
+        let answered = Gate()
+        socket.onSend = { [weak socket] in
+            guard let socket, self.pingCount(socket) == 2 else { return }
+            do { try self.answerLatestPing(on: socket) } catch { XCTFail("\(error)") }
+            answered.signal()
+        }
+        client.networkPathChanged()
+        try await answered.wait("the path check's second ping")
+        // Past the second ping's 0.3 s budget.
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertFalse(socket.cancelled)
+        XCTAssertTrue(client.isConnected)
+        XCTAssertEqual(pingCount(socket), 2)
+    }
+
+    /// A path change while an ordinary keepalive ping is out still gets its
+    /// own check once that probe ends, even when the ping was answered.
+    func testPathChangeDuringAKeepaliveProbeIsCheckedWhenThatProbeEnds() async throws {
+        let (client, socket) = try await connectKeepaliveClient(interval: 1, monitorsPath: true)
+        defer { client.disconnect() }
+        let dropped = Gate()
+        client.onDisconnected = { dropped.signal() }
+        socket.onSend = { [weak socket, weak client] in
+            guard let socket, self.pingCount(socket) == 1 else { return }
+            client?.networkPathChanged()
+            // Queued behind the path check, which finds this probe still out.
+            Task { @MainActor in XCTAssertNoThrow(try self.answerLatestPing(on: socket)) }
+        }
+        try await dropped.wait("the deferred path check to close the socket")
+        XCTAssertTrue(socket.cancelled)
+        // The keepalive alone would need two more probes (five pings) to pass
+        // the 2 s dead threshold.
+        XCTAssertEqual(pingCount(socket), 3, "The answered keepalive ping, then the path check's two")
+    }
+
+    /// Without a path change an unanswered probe keeps a socket that was
+    /// active more recently than the dead threshold (2 s here).
+    func testUnansweredKeepaliveProbeKeepsARecentlyActiveSocket() async throws {
+        let retried = Gate()
+        let (client, socket) = try await connectKeepaliveClient(interval: 1, monitorsPath: true)
+        defer { client.disconnect() }
+        socket.onSend = { [weak socket] in
+            if let socket, self.pingCount(socket) == 2 { retried.signal() }
+        }
+        try await retried.wait("the keepalive's second ping")
+        // Past that ping's 0.3 s budget, before the next probe a second later.
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertFalse(socket.cancelled, "Quiet for under the dead threshold")
+        XCTAssertTrue(client.isConnected)
+        XCTAssertEqual(pingCount(socket), 2)
+    }
+
+    /// T13: coming back to a half-open socket costs 5 s in all, retry
+    /// included, not 5 s for each ping.
+    func testHealthCheckGivesUpOnASilentSocketWithinItsBudget() async throws {
+        XCTAssertEqual(HermesClient.firstPingTimeout, 2)
+        let started = Date()
+        let (client, socket, _, probe) = try await startHealthCheck()
+        defer { client.disconnect() }
+        do {
+            try await awaitResult(of: probe, "the check to give up", timeout: 8)
+            XCTFail("A silent socket must fail the check")
+        } catch HermesError.timeout {
+            // expected
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 8, "5 s plus margin; two full budgets take 10 s")
+        XCTAssertEqual(pingCount(socket), 2)
+    }
+
     /// The foreground check doesn't ping behind a picture still going up:
     /// its 5 s budget would run out and drop a working socket (#1265).
     func testHealthCheckDoesNotPingBehindAFrameStillBeingWritten() async throws {

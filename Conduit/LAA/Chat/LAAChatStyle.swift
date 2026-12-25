@@ -107,8 +107,7 @@ struct LAAChatDateSeparator: View {
         Text(verbatim: LAAChatDay.label(date))
             .laaTextStyle(.section)
             .fontWeight(.semibold)
-            .foregroundStyle(LAAColor.secondaryText)
-            .laaPhotoSupportingText()
+            .laaWallpaperText(.quiet)
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("chat.date.separator")
     }

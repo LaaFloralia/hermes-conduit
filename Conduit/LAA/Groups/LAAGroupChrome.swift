@@ -1135,8 +1135,8 @@ private struct LAAGroupMemberRuntimePickers: View {
             notices.append(.init(id: "reason", text: reason, isAttention: true))
         }
         var actions: [LAAModelPickerSnapshot.Action] = []
-        if !connected, display.reason != nil {
-            actions.append(.init(id: "reconnect", title: "接続を再試行", systemImage: "arrow.clockwise",
+        if appState.laaOffersManualReconnect {
+            actions.append(.init(id: "reconnect", title: LAAConnectionWait.retry, systemImage: "arrow.clockwise",
                                  accessibilityIdentifier: nil) {
                 Task { await appState.reconnect() }
             })

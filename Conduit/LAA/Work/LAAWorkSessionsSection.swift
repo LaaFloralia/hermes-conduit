@@ -51,6 +51,8 @@ struct LAAWorkSessionsSection: View {
     @State private var restoredCacheScope: String?
     @State private var dotsRefreshID = 0
     @State private var renderIndexCache = RenderIndexCache()
+    /// One digit of a child count, for the list's trailing gutter.
+    @ScaledMetric(relativeTo: .footnote) private var digit: CGFloat = 8.2
 
     private var searchText: String { query ?? search }
     private var viewTitle: String {
@@ -422,6 +424,7 @@ struct LAAWorkSessionsSection: View {
     private func group(_ title: String, headingID: String, _ rows: [LAAWorkSession], index: RenderIndex) -> some View {
         group(title, headingID: headingID, rows,
               children: index.descendants,
+              listMaxFolded: index.maxDescendantCount,
               depthsByID: index.depthsByID,
               projectNamesByID: index.projectNamesByID)
     }
@@ -431,6 +434,7 @@ struct LAAWorkSessionsSection: View {
         headingID: String,
         _ rows: [LAAWorkSession],
         children: [String: [LAAWorkSession]],
+        listMaxFolded: Int,
         depthsByID: [String: Int],
         projectNamesByID: [String: String]
     ) -> some View {
@@ -445,11 +449,15 @@ struct LAAWorkSessionsSection: View {
             }
             // When any row in the card has a children toggle, every row keeps
             // the same trailing gutter so the short numbers stay in one column.
-            let gutter = !searching && rows.contains { !(children[$0.id] ?? []).isEmpty }
+            // Its width comes from the whole list, so cards line up too.
+            let cardHasToggles = !searching && rows.contains { !(children[$0.id] ?? []).isEmpty }
+            let gutterWidth = cardHasToggles
+                ? LAAWorkChildDisclosure.phoneGutter(maxCount: listMaxFolded, digit: digit) : 0
             VStack(spacing: 0) {
                 ForEach(rows) { session in
                     let folded = children[session.id] ?? []
                     let open = searching || expanded.contains(session.id)
+                    let hasToggle = !searching && !folded.isEmpty
                     HStack(spacing: 0) {
                         LAAWorkSwipeRow(id: session.id, openID: $openRow,
                                         leading: .init(title: session.isArchived ? LAACopy.WorkTab.unarchive : LAACopy.WorkTab.archive,
@@ -468,7 +476,9 @@ struct LAAWorkSessionsSection: View {
                                               options: options,
                                               childNeedsDecision: !open && folded.contains(where: \.needsDecision),
                                               lastMessage: sessionCache.lastMessage(device: bridge.deviceID, sessionID: session.id)?.snippet,
-                                              trailingPadding: gutter ? 0 : LAASpacing.x4)
+                                              // Without a toggle the gutter belongs to the
+                                              // row, so a tap there still opens the session.
+                                              trailingPadding: hasToggle ? 0 : max(gutterWidth, LAASpacing.x4))
                                 .padding(.leading, CGFloat(depthsByID[session.id] ?? 0) * 16)
                         }
                         .contextMenu {
@@ -482,13 +492,11 @@ struct LAAWorkSessionsSection: View {
                                 Task { await move(session, to: project) }
                             }
                         }
-                        if !folded.isEmpty && !searching {
-                            LAAWorkChildDisclosure(id: session.id, count: folded.count, open: open) {
+                        if hasToggle {
+                            LAAWorkChildDisclosure(id: session.id, count: folded.count, open: open, minWidth: gutterWidth) {
                                 withAnimation(LAAGlassMotion.event(.bar)) { expanded.formSymmetricDifference([session.id]) }
                             }
-                            .frame(width: LAAWorkChildDisclosure.phoneGutter)
-                        } else if gutter {
-                            Color.clear.frame(width: LAAWorkChildDisclosure.phoneGutter).accessibilityHidden(true)
+                            .layoutPriority(1)
                         }
                     }
                     // The toggle sits outside the swipe row, whose own surface
@@ -777,6 +785,8 @@ struct LAAWorkSessionsSection: View {
         let pinned: [LAAWorkSession]
         let recent: [LAAWorkSession]
         let descendants: [String: [LAAWorkSession]]
+        /// The largest child count in the list; it sizes every card's gutter.
+        let maxDescendantCount: Int
         let depthsByID: [String: Int]
         let projectNamesByID: [String: String]
         let activeProjects: [LAAWorkProject]
@@ -875,6 +885,7 @@ struct LAAWorkSessionsSection: View {
                 pinned: pinned,
                 recent: recent,
                 descendants: descendants,
+                maxDescendantCount: descendants.values.map(\.count).max() ?? 0,
                 depthsByID: depthsByID,
                 projectNamesByID: projectNamesByID,
                 activeProjects: activeProjects,
@@ -913,6 +924,7 @@ enum LAAWorkSessionScope {
 
 /// One session row: status, name, then project · model · time on one line.
 struct LAAWorkSessionRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let session: LAAWorkSession
     let projectName: String?
     let options: LAAWorkSessionOptions?
@@ -922,8 +934,13 @@ struct LAAWorkSessionRow: View {
     /// On the Mac with more than one pane, the number of the pane that shows
     /// this session, beside its short number. Nil on the phone.
     var pane: LAAWorkPaneBadge.Value? = nil
-    /// The phone list passes 0 when a children gutter follows the row.
+    /// The phone list passes 0 when a children toggle follows the row, and the
+    /// gutter's width when the other rows in the card have one.
     var trailingPadding: CGFloat = LAASpacing.x4
+
+    /// At accessibility sizes the short number sits under the metadata line and
+    /// the model is left out, so the row still fits a 390 pt screen.
+    private var stacksRef: Bool { dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
         HStack(alignment: .center, spacing: LAASpacing.x3) {
@@ -938,6 +955,7 @@ struct LAAWorkSessionRow: View {
                     if session.isFavorite { LAASymbol("pin.fill").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText) }
                 }
                 metadataLine
+                if stacksRef { LAAWorkRefLabel(ref: session.ref) }
                 if let reviewer = session.reviewer {
                     LAAWorkReviewerRowLine(reviewer: reviewer, sessionID: session.id)
                 }
@@ -946,14 +964,14 @@ struct LAAWorkSessionRow: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if let pane { LAAWorkPaneBadge(value: pane) }
-            LAAWorkRefLabel(ref: session.ref)
+            if !stacksRef { LAAWorkRefLabel(ref: session.ref) }
         }
         .padding(.leading, LAASpacing.x4).padding(.trailing, trailingPadding).padding(.vertical, LAASpacing.x3)
         .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading).contentShape(Rectangle())
     }
 
     private var metadataLine: some View {
-        let model = LAAWorkSessionStyle.model(session, options: options)
+        let model = stacksRef ? nil : LAAWorkSessionStyle.model(session, options: options)
         let account = LAAWorkSessionStyle.accountText(session)
         let time = LAAWorkSessionStyle.relative(session.updatedAt)
         return HStack(spacing: 0) {
@@ -969,7 +987,6 @@ struct LAAWorkSessionRow: View {
                     .laaTextStyle(.secondary).fontWeight(.medium)
                     .foregroundStyle(LAAColor.text)
                     .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
                     .accessibilityIdentifier("work.session.\(session.id).account")
             }
@@ -979,7 +996,6 @@ struct LAAWorkSessionRow: View {
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                     .lineLimit(1)
                     .monospacedDigit()
-                    .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
             }
         }
@@ -989,7 +1005,7 @@ struct LAAWorkSessionRow: View {
         Text(verbatim: " · ")
             .laaTextStyle(.secondary)
             .foregroundStyle(LAAColor.secondaryText)
-            .fixedSize(horizontal: true, vertical: false)
+            .lineLimit(1)
             .layoutPriority(1)
     }
 }
@@ -1021,16 +1037,26 @@ struct LAAWorkChildDisclosure: View {
     let id: String
     let count: Int
     let open: Bool
+    /// The phone list passes its gutter, so the gutter's whole width presses
+    /// the toggle.
+    var minWidth: CGFloat = LAASpacing.minimumTouchTarget
     let toggle: () -> Void
 
-    /// The phone card's fixed trailing column for this toggle, so a parent
-    /// row's short number lines up with the rows around it.
-    static let phoneGutter: CGFloat = 48
+    /// The trailing column the phone list keeps for its largest child count, so
+    /// every row's short number lines up: 8 + 8 padding, 4 gap, 16 chevron and
+    /// 8 clearance, plus the digits. Callers scale `digit` with footnote text.
+    static func phoneGutter(maxCount: Int, digit: CGFloat = 8.2) -> CGFloat {
+        let scale = LAAType.platformScale
+        return maxCount > 0 ? (28 + 16 * scale) + CGFloat(String(maxCount).count) * digit * scale : 0
+    }
 
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: LAASpacing.x1) {
                 Text(verbatim: "\(count)").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "chevron.down")
                     .renderingMode(.template)
                     .resizable()
@@ -1041,8 +1067,10 @@ struct LAAWorkChildDisclosure: View {
                     .foregroundStyle(LAAColor.secondaryText)
                     .rotationEffect(.degrees(open ? 0 : -90))
             }
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, LAASpacing.x2)
-            .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+            .frame(minWidth: max(minWidth, LAASpacing.minimumTouchTarget),
+                   minHeight: max(44, LAASpacing.minimumTouchTarget), alignment: .trailing)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

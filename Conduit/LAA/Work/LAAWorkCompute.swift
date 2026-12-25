@@ -1090,6 +1090,7 @@ enum LAAWorkReviewerFixture {
         case "limited": return limited(now: now)
         case "unknown": return unknown(now: now)
         case "after-1228": return after1228(now: now)
+        case "multidigit": return multidigit(now: now)
         default: return nil
         }
     }
@@ -1447,6 +1448,45 @@ enum LAAWorkReviewerFixture {
         return Launch(name: "after-1228", snapshot: snapshot, sessions: rows)
     }
 
+    /// Parent sessions with the owner's multi-digit child counts (S19 11,
+    /// S82 20, S18 67, S349 103, S51 0) so the phone disclosure gutter can be
+    /// captured with real WindowServer screenshots. S51 is 15 days old, so its
+    /// row shows a date, the widest time text. S70 (20) and S71 (0) are not
+    /// running and fall in the Recent card, whose largest count has fewer
+    /// digits than the Active card's. Kept to five Active rows and two Recent
+    /// rows so the whole list, including the dated row and the Recent card,
+    /// fits a single 1280x820 window without clipping.
+    private static func multidigit(now: Date) -> Launch {
+        let snapshot = priority(now: now).snapshot
+        let distribution: [(ref: String, children: Int, phase: String, age: TimeInterval)] = [
+            ("S19", 11, "running", 60), ("S82", 20, "running", 120),
+            ("S18", 67, "running", 240), ("S349", 103, "running", 300),
+            ("S51", 0, "running", 15 * 86_400),
+            ("S70", 20, "awaiting_review", 3_600), ("S71", 0, "awaiting_review", 7_200),
+        ]
+        var rows: [LAAWorkSession] = []
+        for entry in distribution {
+            let parentID = "ses_fixture_s\(entry.ref.dropFirst())"
+            let updated = now.addingTimeInterval(-entry.age)
+            let title = entry.phase == "running" ? "実行中の会話" : "確認待ちの会話"
+            rows.append(session(
+                id: parentID, ref: entry.ref, name: "Work｜\(title) \(entry.ref)",
+                phase: entry.phase, account: "ultra1", updatedAt: updated,
+                cwd: "/Users/laa"
+            ))
+            for child in 0..<entry.children {
+                rows.append(session(
+                    id: "\(parentID)_child_\(child)", ref: nil,
+                    name: "子｜\(entry.ref) の子 \(child + 1)",
+                    phase: entry.phase, account: "ultra1",
+                    updatedAt: updated.addingTimeInterval(-Double(child + 1)),
+                    parentId: parentID, cwd: "/Users/laa"
+                ))
+            }
+        }
+        return Launch(name: "multidigit", snapshot: snapshot, sessions: rows)
+    }
+
     // MARK: Session builder
 
     private static func session(
@@ -1459,7 +1499,9 @@ enum LAAWorkReviewerFixture {
         requested: [String: String] = ["provider": "antigravity", "model": "gemini-4-neon", "effort": "high"],
         observed: [String: String]? = nil,
         reviewer: [String: Any]? = nil,
-        colab: [String: Any]? = nil
+        colab: [String: Any]? = nil,
+        parentId: String? = nil,
+        cwd: String? = nil
     ) -> LAAWorkSession {
         var json: [String: Any] = [
             "id": id,
@@ -1476,6 +1518,8 @@ enum LAAWorkReviewerFixture {
         if let account { json["account"] = account }
         if let reviewer { json["reviewer"] = reviewer }
         if let colab { json["colab"] = colab }
+        if let parentId { json["parentId"] = parentId }
+        if let cwd { json["cwd"] = cwd }
         guard let data = try? JSONSerialization.data(withJSONObject: json),
               let row = try? JSONDecoder().decode(LAAWorkSession.self, from: data) else {
             preconditionFailure("LAAWorkReviewerFixture malformed session \(id)")

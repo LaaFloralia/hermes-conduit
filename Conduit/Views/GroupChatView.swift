@@ -886,8 +886,9 @@ struct GroupEventRow: View {
         if event.isUserMessage {
 #if LAA_BUILD
             GroupUserBubble(text: event.messageText ?? "", members: members, timestamp: event.createdAt,
-                            continuesRun: continuesRun, disclosureID: "room:\(event.id)") {
-                LAAGroupDelivery(eventID: event.id)
+                            continuesRun: continuesRun, disclosureID: "room:\(event.id)",
+                            deliveryEventID: event.id) {
+                EmptyView()
             }
 #else
             GroupUserBubble(text: event.messageText ?? "", members: members, timestamp: event.createdAt) {
@@ -997,6 +998,8 @@ struct GroupUserBubble<Footer: View>: View {
     var continuesRun = false
     /// Stable key for default-collapsed sent message expansion state.
     var disclosureID: String? = nil
+    /// The sent event whose delivery state sits in the action row.
+    var deliveryEventID: String? = nil
 #endif
     @ViewBuilder let footer: Footer
 
@@ -1019,11 +1022,16 @@ struct GroupUserBubble<Footer: View>: View {
             VStack(alignment: .trailing, spacing: 0) {
                 // A hold on the text selects it; copy and quote are the row below.
                 stack
-                LAAMessageActionBar(text: GroupRoomMentions.refanged(ownText),
-                                    onQuote: nil,
-                                    onReply: appState.canQuoteIntoRoom() ? { appState.replyInRoomComposer(text: text, authorName: "LAA", isOwnMessage: true) } : nil,
-                                    identifierPrefix: "room.message")
-                    .padding(.trailing, -8)
+                HStack(spacing: LAASpace.s8) {
+                    if let deliveryEventID {
+                        LAAGroupDelivery(eventID: deliveryEventID)
+                    }
+                    LAAMessageActionBar(text: GroupRoomMentions.refanged(ownText),
+                                        onQuote: nil,
+                                        onReply: appState.canQuoteIntoRoom() ? { appState.replyInRoomComposer(text: text, authorName: "LAA", isOwnMessage: true) } : nil,
+                                        identifierPrefix: "room.message")
+                }
+                .laaMessageActionRow(.trailing)
             }
         }
             .laaChatColumn(.trailing)
@@ -1789,11 +1797,16 @@ private struct MentionSuggestionSurface: ViewModifier {
     let cornerRadius: CGFloat
     #if LAA_BUILD
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.laaBubble) private var bubble
     #endif
 
     @ViewBuilder func body(content: Content) -> some View {
         #if LAA_BUILD
-        content.laaInteractiveGlass(in: shape, interactive: false)
+        if bubble == .glass {
+            content.laaChatReadingSurface(.metadata, radius: cornerRadius)
+        } else {
+            content.laaInteractiveGlass(in: shape, interactive: false)
+        }
         #else
         material(content)
         #endif
@@ -1816,6 +1829,9 @@ struct MentionSuggestionList: View {
     let candidates: [MentionAutocomplete.Candidate]
     let onSelected: (MentionAutocomplete.Candidate) -> Void
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 44
+#if LAA_BUILD
+    @Environment(\.laaBubble) private var bubble
+#endif
 
     /// The hairlines between the visible rows (at most five).
     private var dividerAllowance: CGFloat { CGFloat(max(0, min(candidates.count, 5) - 1)) }
@@ -1831,11 +1847,19 @@ struct MentionSuggestionList: View {
                         HStack(spacing: 10) {
                             Text(candidate.title)
                                 .font(.subheadline.weight(.semibold))
+#if LAA_BUILD
+                                .foregroundStyle(bubble == .glass ? LAAColor.text : Color.primary)
+#else
                                 .foregroundStyle(.primary)
+#endif
                                 .lineLimit(1)
                             Text(verbatim: "@\(candidate.tag)")
                                 .font(.caption)
+#if LAA_BUILD
+                                .foregroundStyle(bubble == .glass ? LAAColor.secondaryText : Color.secondary)
+#else
                                 .foregroundStyle(.secondary)
+#endif
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                         }

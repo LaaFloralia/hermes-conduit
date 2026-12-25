@@ -61,6 +61,73 @@ final class LAABackgroundAndGroupTests: XCTestCase {
         }
     }
 
+    /// The ground a photo can put under the ink at one of the 256 levels:
+    /// the darkest region in light, the brightest pixel after the automatic
+    /// dimming in dark (a raw 0...1 ground cannot occur under dark ink).
+    private static func ground(level: Int, dark: Bool) -> Double? {
+        let value = dark
+            ? LAABackground(kind: .photo, dim: 0, brightestComponent: Double(level) / 255)
+            : LAABackground(kind: .photo, dim: 0, brightestComponent: 1, darkestRegion: Double(level) / 255, fitMode: .fill)
+        return LAAWallpaperReadability.ground(value, dark: dark)
+    }
+
+    /// The name and the quiet ink (time, role, status) keep 4.5:1 over every
+    /// ground a photo can produce, in every theme and both appearances.
+    func testWallpaperInkMeetsContrastFloorAcrossAllThemesAndGrounds() {
+        for theme in LAAThemeSets.all {
+            for dark in [false, true] {
+                let palette = LAAPalette(theme: theme, dark: dark)
+                for level in 0...255 {
+                    let ground = Self.ground(level: level, dark: dark)
+                    let behind = LAAWallpaperReadability.behind(palette, ground: ground)
+                    for ink in [LAAWallpaperInk.name, .quiet] {
+                        XCTAssertGreaterThanOrEqual(ink.ink(palette, onPhoto: true).contrast(with: behind), 4.5,
+                            "\(theme.id) dark=\(dark) \(ink) level=\(level) ground=\(String(describing: ground))")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The selected reaction chip is a reading tone of its own: no controls,
+    /// and its inks keep the 4.6:1 floor over every ground.
+    func testSelectedToneKeepsItsContrastWithoutHoldingControls() {
+        let selected = LAAChatReadingTone.selected
+        XCTAssertFalse(selected.holdsControls)
+        for theme in LAAThemeSets.all {
+            for dark in [false, true] {
+                let palette = LAAPalette(theme: theme, dark: dark)
+                for level in 0...255 {
+                    let ground = Self.ground(level: level, dark: dark)
+                    let behind = LAAWallpaperReadability.behind(palette, ground: ground)
+                    let face = behind.mixed(with: selected.plate(palette), selected.opacity(palette, ground: ground))
+                    for ink in selected.inks(palette) {
+                        XCTAssertGreaterThanOrEqual(ink.contrast(with: face), 4.6,
+                            "\(theme.id) dark=\(dark) ink=\(ink.hex) level=\(level) ground=\(String(describing: ground))")
+                    }
+                }
+            }
+        }
+    }
+
+    /// An action bar with no text and no handlers draws nothing.
+    func testMessageActionBarEmptyHasNoVisibleActions() {
+        XCTAssertFalse(LAAMessageActionBar.hasVisibleActions(hasText: false, onQuote: nil, onReply: nil, onReact: nil,
+                                                             liked: nil, onLike: nil, onRead: nil, onHandoff: nil))
+        XCTAssertTrue(LAAMessageActionBar.hasVisibleActions(hasText: true, onQuote: nil, onReply: nil, onReact: nil,
+                                                            liked: nil, onLike: nil, onRead: nil, onHandoff: nil))
+        XCTAssertTrue(LAAMessageActionBar.hasVisibleActions(hasText: false, onQuote: nil, onReply: nil, onReact: { _ in },
+                                                            liked: nil, onLike: nil, onRead: nil, onHandoff: nil))
+        XCTAssertTrue(LAAMessageActionBar.hasVisibleActions(hasText: false, onQuote: nil, onReply: nil, onReact: nil,
+                                                            liked: true, onLike: {}, onRead: nil, onHandoff: nil))
+        XCTAssertTrue(LAAMessageActionBar.hasVisibleActions(hasText: true, onQuote: nil, onReply: nil, onReact: nil,
+                                                            liked: nil, onLike: nil, onRead: {}, onHandoff: nil))
+        XCTAssertTrue(LAAMessageActionBar.hasVisibleActions(hasText: true, onQuote: nil, onReply: nil, onReact: nil,
+                                                            liked: nil, onLike: nil, onRead: nil, onHandoff: {}))
+        XCTAssertFalse(LAAMessageActionBar.hasVisibleActions(hasText: false, onQuote: nil, onReply: {}, onReact: nil,
+                                                             liked: nil, onLike: nil, onRead: nil, onHandoff: nil))
+    }
+
     /// "Thinking" between two sweeps of its shimmer, the dimmest it gets.
     func testThinkingKeepsContrastBetweenSweeps() {
         let base = LAAShimmerTextModifier().baseOpacity

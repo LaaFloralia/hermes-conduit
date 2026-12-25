@@ -195,62 +195,6 @@ enum LAASender {
     }
 }
 
-/// An owner's message: the header above, the picture beside it on the
-/// trailing side. `continues` drops both for the next message in a run, and
-/// keeps the bubble's edge where the first one's was.
-struct LAAOwnerMessageRow<Content: View>: View {
-    @Environment(\.chatColumnWidth) private var column
-    var continues = false
-    var timestamp: String? = nil
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            if !continues {
-                HStack(spacing: 8) {
-                    LAAMessageTime(timestamp: timestamp)
-                    HStack(spacing: LAASpace.s8) {
-                        LAAAdministrationRoleLabel().layoutPriority(1)
-                        LAASenderName(text: LAAOwnerIdentity.name)
-                    }
-                    .accessibilityRepresentation { Text(verbatim: LAAOwnerIdentity.spokenHeader) }
-                    .accessibilityIdentifier("chat.sender.owner")
-                    LAAOwnerAvatarView().frame(width: 30, height: 30).accessibilityHidden(true)
-                }
-            }
-            content.frame(maxWidth: LAASender.bubbleMaxWidth(column: column), alignment: .trailing)
-                .padding(.leading, LAASender.oppositeGap)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-        }.frame(maxWidth: .infinity, alignment: .trailing)
-    }
-}
-
-struct LAAAgentMessageRow<Avatar: View, Content: View>: View {
-    @Environment(\.chatColumnWidth) private var column
-    let name: String
-    var continues = false
-    var role: String? = nil
-    var timestamp: String? = nil
-    @ViewBuilder let avatar: Avatar
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if !continues {
-                HStack(spacing: 8) {
-                    avatar.frame(width: 30, height: 30).accessibilityHidden(true)
-                    LAASenderName(text: name).accessibilityIdentifier("chat.sender.agent")
-                    if let role { LAARoleBadge(role: role) }
-                    LAAMessageTime(timestamp: timestamp)
-                }
-            }
-            content.frame(maxWidth: LAASender.bubbleMaxWidth(column: column), alignment: .leading)
-                .padding(.trailing, LAASender.oppositeGap)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 /// A neutral face for an AI that has no employee mascot or failed speaker
 /// allowlist validation: nothing about the picture claims an employee.
 struct LAAAgentPlaceholderAvatar: View {
@@ -439,20 +383,6 @@ extension EnvironmentValues {
     var laaSenderContinues: Bool {
         get { self[LAASenderContinuesKey.self] }
         set { self[LAASenderContinuesKey.self] = newValue }
-    }
-}
-
-/// A message's time under its bubble, in the chat's style.
-struct LAAMessageTime: View {
-    let timestamp: String?
-    var body: some View {
-        if let timestamp, let label = MessageTimestampFormatter.displayString(for: timestamp) {
-            Text(verbatim: label)
-                .laaTextStyle(.note).fontWeight(.medium)
-                .monospacedDigit()
-                .laaPhotoSupportingText()
-                .foregroundStyle(LAAColor.secondaryText)
-        }
     }
 }
 #endif

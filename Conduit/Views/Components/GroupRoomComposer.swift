@@ -24,6 +24,8 @@ struct GroupRoomComposer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 #if LAA_BUILD
     @Environment(\.laaForceReduceMotion) private var laaForceReduceMotion
+    @Environment(\.laaBubble) private var bubble
+    @Environment(\.laaInsideChatPlate) private var insidePlate
     @Namespace private var glassNamespace
 #endif
     let members: [GroupMember]
@@ -849,6 +851,30 @@ struct GroupRoomComposer: View {
 
     private var pickableMembers: [GroupMember] { GroupRoomRecipients.pickable(members) }
 
+    private var isGlass: Bool {
+#if LAA_BUILD
+        bubble == .glass && !insidePlate
+#else
+        false
+#endif
+    }
+
+    private var recipientRowSpacing: CGFloat {
+#if LAA_BUILD
+        isGlass ? LAASpace.s8 : 6
+#else
+        6
+#endif
+    }
+
+    private var recipientRowMinHeight: CGFloat? {
+#if LAA_BUILD
+        isGlass ? 44 : nil
+#else
+        nil
+#endif
+    }
+
     private var unavailableRecipients: [String] {
         GroupRoomRecipients.unavailable(recipients, members: members)
     }
@@ -861,45 +887,85 @@ struct GroupRoomComposer: View {
     /// "To" and a chip per bot: tap to address the next message to it.
     private var recipientRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Text(LAAChatLabels.text("To"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                ForEach(pickableMembers, id: \.identityKey) { member in
-                    recipientChip(member)
+#if LAA_BUILD
+            if isGlass {
+                LAAGlassClusterScope(spacing: 0) {
+                    recipientRowContent
                 }
-                ForEach(unavailableRecipients, id: \.self) { handle in
-                    Button {
-                        recipients.removeAll { $0.caseInsensitiveCompare(handle) == .orderedSame }
-                    } label: {
-                        Label {
-                            Text(verbatim: "@" + handle)
-                        } icon: {
-                            Image(systemName: "xmark.circle.fill")
-                        }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(LAAChatLabels.text("Remove") + " @" + handle)
-                }
+            } else {
+                recipientRowContent
             }
-            .padding(.horizontal, 12)
+#else
+            recipientRowContent
+#endif
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(LAAChatLabels.text("To"))
         .accessibilityHint(LAAChatLabels.text("Only the bots you pick answer. With none picked, every bot can answer."))
     }
 
+    @ViewBuilder
+    private var recipientRowContent: some View {
+        HStack(spacing: recipientRowSpacing) {
+            Text(LAAChatLabels.text("To"))
+                .font(.caption.weight(.semibold))
+#if LAA_BUILD
+                .laaWallpaperText(.quiet)
+#else
+                .foregroundStyle(.secondary)
+#endif
+                .accessibilityHidden(true)
+            ForEach(pickableMembers, id: \.identityKey) { member in
+                recipientChip(member)
+            }
+            ForEach(unavailableRecipients, id: \.self) { handle in
+                unavailableChip(handle)
+            }
+        }
+        .frame(minHeight: recipientRowMinHeight)
+        .padding(.horizontal, 12)
+    }
+
+    @ViewBuilder
+    private func unavailableChip(_ handle: String) -> some View {
+        let button = Button {
+            recipients.removeAll { $0.caseInsensitiveCompare(handle) == .orderedSame }
+        } label: {
+            Label {
+                Text(verbatim: "@" + handle)
+            } icon: {
+                Image(systemName: "xmark.circle.fill")
+            }
+                .font(.caption.weight(.semibold))
+#if LAA_BUILD
+                .foregroundStyle(LAAColor.critical)
+#else
+                .foregroundStyle(.red)
+#endif
+                .padding(.horizontal, 10)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(LAAChatLabels.text("Remove") + " @" + handle)
+#if LAA_BUILD
+        if isGlass {
+            button.laaChatControlGlass(.metadata)
+        } else {
+            button
+        }
+#else
+        button
+#endif
+    }
+
+    @ViewBuilder
     private func recipientChip(_ member: GroupMember) -> some View {
         let handle = member.handle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let name = GroupRoomTurns.displayName(of: member)
         let picked = recipients.contains { $0.caseInsensitiveCompare(handle) == .orderedSame }
         let tint = tints[member.identityKey].map { Color(uiColor: $0.readableColor) } ?? Color.conduitAccent
-        return Button {
+        let button = Button {
             Haptics.selection()
             withAnimation(ConduitMotion.ease(reduceMotion: reduceMotion)) {
                 if picked {
@@ -909,28 +975,65 @@ struct GroupRoomComposer: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
-                GroupMemberAvatar(member: member, name: name, size: 20)
-                Text(name)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-            }
-            .padding(.leading, 3)
-            .padding(.trailing, 10)
-            .padding(.vertical, 3)
-            .foregroundStyle(picked ? tint : Color.secondary)
-            .background(
-                Capsule().fill(picked ? tint.opacity(0.16) : Color.primary.opacity(0.05))
-            )
-            .overlay {
-                Capsule().strokeBorder(picked ? tint.opacity(0.55) : Color.clear, lineWidth: 1)
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            recipientChipLabel(member: member, name: name, picked: picked, tint: tint)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(name))
         .accessibilityAddTraits(picked ? .isSelected : [])
+        .accessibilityIdentifier("room.composer.recipient.\(handle)")
+#if LAA_BUILD
+        if isGlass {
+            button.laaChatControlGlass(picked ? .selected : .metadata)
+        } else {
+            button
+        }
+#else
+        button
+#endif
+    }
+
+    @ViewBuilder
+    private func recipientChipLabel(member: GroupMember, name: String, picked: Bool, tint: Color) -> some View {
+#if LAA_BUILD
+        if isGlass {
+            HStack(spacing: 6) {
+                GroupMemberAvatar(member: member, name: name, size: 20)
+                Text(name)
+                    .font(.caption.weight(picked ? .semibold : .medium))
+                    .foregroundStyle(LAAColor.text)
+                    .lineLimit(1)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 12)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        } else {
+            standardRecipientChipLabel(member: member, name: name, picked: picked, tint: tint)
+        }
+#else
+        standardRecipientChipLabel(member: member, name: name, picked: picked, tint: tint)
+#endif
+    }
+
+    private func standardRecipientChipLabel(member: GroupMember, name: String, picked: Bool, tint: Color) -> some View {
+        HStack(spacing: 5) {
+            GroupMemberAvatar(member: member, name: name, size: 20)
+            Text(name)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+        }
+        .padding(.leading, 3)
+        .padding(.trailing, 10)
+        .padding(.vertical, 3)
+        .foregroundStyle(picked ? tint : Color.secondary)
+        .background(
+            Capsule().fill(picked ? tint.opacity(0.16) : Color.primary.opacity(0.05))
+        )
+        .overlay {
+            Capsule().strokeBorder(picked ? tint.opacity(0.55) : Color.clear, lineWidth: 1)
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     private func applyRecipientRequest(_ request: RoomRecipientRequest?) {

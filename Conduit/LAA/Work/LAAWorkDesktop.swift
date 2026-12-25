@@ -845,6 +845,8 @@ struct LAAWorkDesktopSessionsView: View {
                 LAAWorkChildDisclosure(id: session.id, count: children.count, open: open) {
                     expanded.formSymmetricDifference([session.id])
                 }
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
             }
         }
     }

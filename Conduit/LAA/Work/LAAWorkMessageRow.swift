@@ -65,7 +65,7 @@ struct LAAWorkMessageRow: View {
                 LAATranscriptOwnerTurn(continues: continues, timestamp: message.timestamp) {
                     VStack(alignment: .trailing, spacing: 0) {
                         content.laaTranscriptOwnerBubble()
-                        actions.padding(.trailing, -8)
+                        actions.laaMessageActionRow(.trailing)
                     }
                 }
             } else {
@@ -76,7 +76,7 @@ struct LAAWorkMessageRow: View {
                 } content: {
                     VStack(alignment: .leading, spacing: 0) {
                         content
-                        actions.padding(.leading, -8)
+                        actions.laaMessageActionRow(.leading)
                     }
                 }
             }

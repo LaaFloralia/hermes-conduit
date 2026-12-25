@@ -1922,6 +1922,7 @@ struct UserBubble: View {
     @Environment(\.laaSenderContinues) private var continuesRun
     @Environment(\.chatRowActions) private var laaRowActions
     @Environment(\.chatRowState) private var laaRowState
+    @Environment(\.laaBubble) private var bubble
 
     var body: some View {
         // The owner's turn in the shared transcript (LAATranscript), as in Work.
@@ -1931,12 +1932,12 @@ struct UserBubble: View {
             VStack(alignment: .trailing, spacing: 0) {
                 // A hold on the text selects it; the actions are the row below.
                 stack.accessibilityIdentifier("chat.message.user")
-                HStack(spacing: 2) {
+                HStack(spacing: LAASpace.s8) {
                     LAAChatDelivery(message: message)
                     LAAMessageActionBar(text: text, onQuote: nil,
                                         onReply: laaRowState.isOffline ? nil : { laaRowActions.required.replyInComposer(to: message) })
-                        .padding(.trailing, -8)
                 }
+                .laaMessageActionRow(.trailing)
             }
         }.laaChatColumn(.trailing)
     }
@@ -1971,7 +1972,8 @@ struct UserBubble: View {
                         agentName: agentName
                     )
 #if LAA_BUILD
-                    .padding(.top, -12)
+                    .padding(.top, bubble == .glass ? 4 : -12)
+                    .padding(.bottom, bubble == .glass ? 4 : 0)
                     .zIndex(1)
 #endif
                 }
@@ -2238,9 +2240,15 @@ struct ChatMessageQuoteButton: View {
     let message: ChatMessage
     @Environment(\.chatRowState) private var rowState
     @Environment(\.chatRowActions) private var rowActions
+#if LAA_BUILD
+    @Environment(\.laaBubble) private var bubble
+    @Environment(\.laaInsideChatPlate) private var insidePlate
+    private var glass: Bool { bubble == .glass && !insidePlate }
+#endif
 
+    @ViewBuilder
     var body: some View {
-        Button {
+        let button = Button {
             rowActions.required.replyInComposer(to: message)
         } label: {
             #if LAA_BUILD
@@ -2249,7 +2257,8 @@ struct ChatMessageQuoteButton: View {
                 .scaledToFit()
                 .fontWeight(.regular)
                 .frame(width: LAAButtonMetrics.chromeIcon.glyph, height: LAAButtonMetrics.chromeIcon.glyph)
-                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                .frame(width: glass ? LAAMessageActionMetrics.hit : LAASpacing.minimumTouchTarget,
+                       height: glass ? LAAMessageActionMetrics.hit : LAASpacing.minimumTouchTarget)
                 .contentShape(Rectangle())
             #else
             Image(systemName: "quote.bubble")
@@ -2258,11 +2267,31 @@ struct ChatMessageQuoteButton: View {
                 .contentShape(Rectangle())
             #endif
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .disabled(!rowState.canQuoteIntoComposer || !message.content.contains(where: { !$0.isWhitespace }))
-        .accessibilityLabel(AppLocalization.string("Quote"))
-        .accessibilityIdentifier("chat.message.quote.\(message.role == .user ? "user" : "assistant")")
+#if LAA_BUILD
+        if glass {
+            button
+                .buttonStyle(LAATactilePressButtonStyle())
+                .laaChatControlGlass(.metadata)
+                .foregroundStyle(LAAColor.secondaryText)
+                .disabled(!rowState.canQuoteIntoComposer || !message.content.contains(where: { !$0.isWhitespace }))
+                .accessibilityLabel(AppLocalization.string("Quote"))
+                .accessibilityIdentifier("chat.message.quote.\(message.role == .user ? "user" : "assistant")")
+        } else {
+            button
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(!rowState.canQuoteIntoComposer || !message.content.contains(where: { !$0.isWhitespace }))
+                .accessibilityLabel(AppLocalization.string("Quote"))
+                .accessibilityIdentifier("chat.message.quote.\(message.role == .user ? "user" : "assistant")")
+        }
+#else
+        button
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .disabled(!rowState.canQuoteIntoComposer || !message.content.contains(where: { !$0.isWhitespace }))
+            .accessibilityLabel(AppLocalization.string("Quote"))
+            .accessibilityIdentifier("chat.message.quote.\(message.role == .user ? "user" : "assistant")")
+#endif
     }
 }
 
@@ -2273,6 +2302,11 @@ struct SteerBubble: View {
     let message: ChatMessage
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.chatTextSize) private var chatTextSize
+#if LAA_BUILD
+    @Environment(\.laaBubble) private var bubble
+    @Environment(\.laaInsideChatPlate) private var insidePlate
+    private var glass: Bool { bubble == .glass && !insidePlate }
+#endif
 
     var body: some View {
         HStack {
@@ -2290,6 +2324,7 @@ struct SteerBubble: View {
                     MessageTimestampLabel(timestamp: message.timestamp)
 #if LAA_BUILD
                     ChatMessageQuoteButton(message: message)
+                        .padding(.top, glass ? 4 : 0)
 #endif
                 }
             }
@@ -3419,6 +3454,7 @@ struct AssistantBubble: View {
     @State private var showsTapback = false
 #if LAA_BUILD
     @Environment(\.laaSenderContinues) private var continuesRun
+    @Environment(\.laaBubble) private var bubble
 #endif
 
     var body: some View {
@@ -3477,7 +3513,7 @@ struct AssistantBubble: View {
                         onToggle: laaStampToggle,
                         onRead: laaReadAloud,
                         online: !rowState.isOffline)
-                    .padding(.leading, -8)
+                    .laaMessageActionRow(.leading)
                 }
             }
         }
@@ -3542,6 +3578,8 @@ struct AssistantBubble: View {
                 canStamp: rowState.canReact(to: message),
                 onToggle: { emoji in Task { await appState.react(to: message.id, with: emoji) } }
             )
+            .padding(.top, bubble == .glass ? 2 : 0)
+            .padding(.bottom, bubble == .glass ? 4 : 0)
             .zIndex(1)
 #else
             if !message.reactions.isEmpty {
@@ -4193,10 +4231,10 @@ private struct MessageTimestampLabel: View {
         if let label = MessageTimestampFormatter.displayString(for: timestamp) {
             Text(label)
                 .font(.caption2.weight(.medium))
-                .laaPhotoSupportingText()
 #if LAA_BUILD
-                .foregroundStyle(LAAColor.secondaryText)
+                .laaWallpaperText(.quiet)
 #else
+                .laaPhotoSupportingText()
                 .foregroundStyle(tone == .supporting ? Color.conduitAccent.opacity(0.78) : Color.conduitAccent.opacity(0.70))
 #endif
                 .monospacedDigit()
@@ -6056,8 +6094,7 @@ struct EmptyChatState: View {
             VStack(spacing: 8) {
                 StaffAvatarView(profile: profile, name: name, size: 132, scrolling: showsIntro)
                 Text(verbatim: LAAChatPerson.name(name)).font(LAAType.employeeName)
-                    .foregroundStyle(LAAColor.text)
-                    .laaPhotoSupportingText()
+                    .laaWallpaperText(.name)
             }
         }
         .buttonStyle(.plain)

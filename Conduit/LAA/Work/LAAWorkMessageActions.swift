@@ -88,40 +88,70 @@ struct LAAMessageActionBar: View {
     @State private var picking = false
     @State private var addingStamp = false
     @State private var stamp = ""
+    @Environment(\.laaBubble) private var bubble
+    @Environment(\.laaInsideChatPlate) private var insidePlate
 
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var glass: Bool { bubble == .glass && !insidePlate }
 
+    static func hasVisibleActions(hasText: Bool, onQuote: (() -> Void)?, onReply: (() -> Void)?,
+                                  onReact: ((String) -> Void)?, liked: Bool?, onLike: (() -> Void)?,
+                                  onRead: (() -> Void)?, onHandoff: (() -> Void)?) -> Bool {
+        hasText || onReact != nil || (liked != nil && onLike != nil)
+    }
+
+    private var hasVisibleActions: Bool {
+        Self.hasVisibleActions(hasText: hasText, onQuote: onQuote, onReply: onReply, onReact: onReact,
+                               liked: liked, onLike: onLike, onRead: onRead, onHandoff: onHandoff)
+    }
+
+    @ViewBuilder
     var body: some View {
-        HStack(spacing: 2) {
-            if hasText {
-                action(copied ? "checkmark" : "doc.on.doc", label: copied ? "Copied" : "Copy",
-                       id: "copy", tint: copied ? LAAColor.link : LAAColor.secondaryText) { copy() }
-                if let onReply {
-                    action("arrowshape.turn.up.left", label: "Reply", id: "reply", tint: LAAColor.secondaryText, perform: onReply)
+        if hasVisibleActions {
+            if glass {
+                HStack(spacing: 0) {
+                    actions
                 }
-                if let onQuote {
-                    action("text.quote", label: "引用", id: "quote", tint: LAAColor.secondaryText, perform: onQuote)
+                .laaChatControlGlass(.metadata)
+                .sensoryFeedback(.success, trigger: copied) { _, now in now }
+            } else {
+                HStack(spacing: 2) {
+                    actions
                 }
-            }
-            if let liked, let onLike {
-                likeButton(liked: liked, onLike: onLike, onReact: onReact)
-            } else if let onReact {
-                action("hand.thumbsup", label: "リアクション", id: "react", tint: LAAColor.secondaryText) { picking = true }
-                    .popover(isPresented: $picking, arrowEdge: .bottom) {
-                        reactionPopover(onReact)
-                    }
-                    .alert(String("スタンプを追加"), isPresented: $addingStamp) {
-                        addStampAlert(onReact)
-                    }
-            }
-            if hasText, let onRead {
-                action("speaker.wave.2", label: "読み上げ", id: "read", tint: LAAColor.secondaryText, perform: onRead)
-            }
-            if hasText, let onHandoff {
-                handoffButton(state: handoffState ?? .idle, perform: onHandoff)
+                .sensoryFeedback(.success, trigger: copied) { _, now in now }
             }
         }
-        .sensoryFeedback(.success, trigger: copied) { _, now in now }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if hasText {
+            action(copied ? "checkmark" : "doc.on.doc", label: copied ? "Copied" : "Copy",
+                   id: "copy", tint: copied ? LAAColor.link : LAAColor.secondaryText) { copy() }
+            if let onReply {
+                action("arrowshape.turn.up.left", label: "Reply", id: "reply", tint: LAAColor.secondaryText, perform: onReply)
+            }
+            if let onQuote {
+                action("text.quote", label: "引用", id: "quote", tint: LAAColor.secondaryText, perform: onQuote)
+            }
+        }
+        if let liked, let onLike {
+            likeButton(liked: liked, onLike: onLike, onReact: onReact)
+        } else if let onReact {
+            action("hand.thumbsup", label: "リアクション", id: "react", tint: LAAColor.secondaryText) { picking = true }
+                .popover(isPresented: $picking, arrowEdge: .bottom) {
+                    reactionPopover(onReact)
+                }
+                .alert(String("スタンプを追加"), isPresented: $addingStamp) {
+                    addStampAlert(onReact)
+                }
+        }
+        if hasText, let onRead {
+            action("speaker.wave.2", label: "読み上げ", id: "read", tint: LAAColor.secondaryText, perform: onRead)
+        }
+        if hasText, let onHandoff {
+            handoffButton(state: handoffState ?? .idle, perform: onHandoff)
+        }
     }
 
     @ViewBuilder
@@ -130,7 +160,8 @@ struct LAAMessageActionBar: View {
         case .sending:
             ProgressView()
                 .controlSize(.mini)
-                .frame(width: 28, height: 30)
+                .frame(width: glass ? LAAMessageActionMetrics.hit : 28,
+                       height: glass ? LAAMessageActionMetrics.hit : 30)
                 .accessibilityLabel(Text(verbatim: "All Staffへ引き継ぎ中"))
                 .accessibilityIdentifier(identifierPrefix + ".handoff")
         case .sent:
@@ -161,11 +192,12 @@ struct LAAMessageActionBar: View {
             .foregroundStyle(tint)
             .contentTransition(.symbolEffect(.replace))
             .scaleEffect(liked ? 1.06 : 1)
-            .frame(width: LAASpacing.minimumTouchTarget, height: pitch)
+            .frame(width: glass ? LAAMessageActionMetrics.hit : LAASpacing.minimumTouchTarget,
+                   height: glass ? LAAMessageActionMetrics.hit : pitch)
             // Compact visual pitch (~30pt) with full 44pt vertical touch cushion.
-            .padding(.vertical, vPad)
+            .padding(.vertical, glass ? 0 : vPad)
             .contentShape(Rectangle())
-            .padding(.vertical, -vPad)
+            .padding(.vertical, glass ? 0 : -vPad)
             .sensoryFeedback(.selection, trigger: liked)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
@@ -258,11 +290,12 @@ struct LAAMessageActionBar: View {
         }
     }
 
+    @ViewBuilder
     private func action(_ symbol: String, label: String, id: String, tint: Color,
                         perform: @escaping () -> Void) -> some View {
         let pitch: CGFloat = min(30, LAASpacing.minimumTouchTarget)
         let vPad = max(0, (LAASpacing.minimumTouchTarget - pitch) / 2)
-        return Button(action: perform) {
+        let button = Button(action: perform) {
             Image(systemName: symbol)
                 .renderingMode(.template)
                 .resizable()
@@ -272,16 +305,24 @@ struct LAAMessageActionBar: View {
                        height: LAAIconSize.inline * LAAType.platformScale)
                 .foregroundStyle(tint)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: LAASpacing.minimumTouchTarget, height: pitch)
+                .frame(width: glass ? LAAMessageActionMetrics.hit : LAASpacing.minimumTouchTarget,
+                       height: glass ? LAAMessageActionMetrics.hit : pitch)
                 // Compact visual pitch (~30pt) with full 44pt vertical touch cushion.
-                .padding(.vertical, vPad)
+                .padding(.vertical, glass ? 0 : vPad)
                 .contentShape(Rectangle())
-                .padding(.vertical, -vPad)
+                .padding(.vertical, glass ? 0 : -vPad)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: label))
-        .accessibilityIdentifier(identifierPrefix + "." + id)
-        .help(Text(verbatim: label))
+        if glass {
+            button.buttonStyle(LAATactilePressButtonStyle())
+                .accessibilityLabel(Text(verbatim: label))
+                .accessibilityIdentifier(identifierPrefix + "." + id)
+                .help(Text(verbatim: label))
+        } else {
+            button.buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: label))
+                .accessibilityIdentifier(identifierPrefix + "." + id)
+                .help(Text(verbatim: label))
+        }
     }
 }
 
