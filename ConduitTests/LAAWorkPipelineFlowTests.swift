@@ -8,9 +8,12 @@ import XCTest
 
 @MainActor
 final class LAAWorkPipelineFlowTests: XCTestCase {
-    // MARK: - Geometry (iPhone Z-Flow)
+    // MARK: - Geometry (iPhone Z-Flow & Shared component.roleFlow H2 Grammar)
 
     func testIPhoneZFlowGeometry390And440Widths() {
+        XCTAssertEqual(LAAWorkPipelineGeometry.cardCornerRadius, 8, accuracy: 0.01)
+        XCTAssertEqual(LAAWorkPipelineGeometry.connectorLineWidth, 1.5, accuracy: 0.01)
+
         for contentWidth in [CGFloat(358), CGFloat(408)] {
             let geometry = LAAWorkPipelineGeometry(width: contentWidth, scale: 1, desktop: false)
             XCTAssertEqual(geometry.mode, .zFlow)
@@ -47,34 +50,39 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
                 }
             }
 
-            // Strictly orthogonal connectors terminating flush against receiving edges (full 4x4 port visible).
+            // Strictly orthogonal connectors with open arrowheads terminating cleanly at receiving edges.
             for connector in geometry.connectors {
                 XCTAssertTrue(connector.isOrthogonal)
+                XCTAssertGreaterThan(connector.wingLength, 0)
+                XCTAssertGreaterThan(connector.wingHalfSpread, 0)
             }
             let c01 = geometry.connectors[0]
+            XCTAssertEqual(c01.orientation, .vertical)
             XCTAssertEqual(c01.start.x, router.midX, accuracy: 0.01)
             XCTAssertEqual(c01.end.x, router.midX, accuracy: 0.01)
             XCTAssertEqual(c01.start.y, intake.maxY, accuracy: 0.01)
             XCTAssertEqual(c01.end.y, router.minY, accuracy: 0.01)
-            XCTAssertEqual(c01.portRect.maxY, router.minY, accuracy: 0.01)
-            XCTAssertEqual(c01.portRect.height, 4, accuracy: 0.01)
+            XCTAssertEqual(c01.arrowTip.y, router.minY - 1, accuracy: 0.01)
 
             let c12 = geometry.connectors[1]
+            XCTAssertEqual(c12.orientation, .horizontal)
             XCTAssertEqual(c12.start.y, router.midY, accuracy: 0.01)
             XCTAssertEqual(c12.end.y, swarms.midY, accuracy: 0.01)
-            XCTAssertEqual(c12.portRect.maxX, swarms.minX, accuracy: 0.01)
+            XCTAssertEqual(c12.arrowTip.x, swarms.minX - 1, accuracy: 0.01)
 
             let c23 = geometry.connectors[2]
+            XCTAssertEqual(c23.orientation, .horizontal)
             XCTAssertEqual(c23.start.y, swarms.midY, accuracy: 0.01)
             XCTAssertEqual(c23.end.y, veritas.midY, accuracy: 0.01)
-            XCTAssertEqual(c23.portRect.maxX, veritas.minX, accuracy: 0.01)
+            XCTAssertEqual(c23.arrowTip.x, veritas.minX - 1, accuracy: 0.01)
 
             let c34 = geometry.connectors[3]
+            XCTAssertEqual(c34.orientation, .vertical)
             XCTAssertEqual(c34.start.x, veritas.midX, accuracy: 0.01)
             XCTAssertEqual(c34.end.x, veritas.midX, accuracy: 0.01)
             XCTAssertEqual(c34.start.y, veritas.maxY, accuracy: 0.01)
             XCTAssertEqual(c34.end.y, release.minY, accuracy: 0.01)
-            XCTAssertEqual(c34.portRect.maxY, release.minY, accuracy: 0.01)
+            XCTAssertEqual(c34.arrowTip.y, release.minY - 1, accuracy: 0.01)
         }
     }
 
@@ -107,11 +115,11 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         XCTAssertLessThanOrEqual(release.maxX, fullWidth + 0.01)
         XCTAssertEqual(router.midY, veritas.midY, accuracy: 0.01)
 
-        // Every horizontal port sits flush outside the receiving card's leading edge.
+        // Every horizontal open arrowhead terminates cleanly at the receiving card's leading edge.
         for (index, connector) in geometry.connectors.enumerated() {
             XCTAssertTrue(connector.isOrthogonal)
-            XCTAssertEqual(connector.portRect.maxX, geometry.frames[index + 1].minX, accuracy: 0.01)
-            XCTAssertGreaterThan(connector.lineRect(thickness: LAAStroke.rule * scale).width, 0)
+            XCTAssertEqual(connector.orientation, .horizontal)
+            XCTAssertEqual(connector.arrowTip.x, geometry.frames[index + 1].minX - 1 * scale, accuracy: 0.01)
         }
 
         // Card 05 lane buttons sit at height 28*scale with 4*scale bottom inset (minY = 40*scale),
@@ -132,6 +140,86 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         }
     }
 
+    // MARK: - Single Active Teal Focal Priority (H2)
+
+    func testFocalStageDeterministicPriorityAlwaysSelectsSingleStage() {
+        // 1. Running sessions -> .swarms wins over review and decisions.
+        XCTAssertEqual(
+            LAAWorkPipelinePresentation.focalStage(
+                runningSessions: 2,
+                activeDotsCount: 0,
+                veritasTally: LAAWorkReviewerTally(verifying: 1, queued: 2),
+                veritasSnapshot: LAAReviewerSnapshot(state: "running"),
+                waitingOwnerDecisions: 3,
+                boardLoaded: true
+            ),
+            .swarms
+        )
+
+        // 1b. Active Dots seats with 0 running sessions -> .swarms.
+        XCTAssertEqual(
+            LAAWorkPipelinePresentation.focalStage(
+                runningSessions: 0,
+                activeDotsCount: 1,
+                veritasTally: LAAWorkReviewerTally(queued: 2),
+                veritasSnapshot: nil,
+                waitingOwnerDecisions: 1,
+                boardLoaded: true
+            ),
+            .swarms
+        )
+
+        // 2. No running swarms, awaiting review > 0 -> .veritas wins over intake.
+        XCTAssertEqual(
+            LAAWorkPipelinePresentation.focalStage(
+                runningSessions: 0,
+                activeDotsCount: 0,
+                veritasTally: LAAWorkReviewerTally(verifying: 0, queued: 1),
+                veritasSnapshot: LAAReviewerSnapshot(state: "idle"),
+                waitingOwnerDecisions: 2,
+                boardLoaded: true
+            ),
+            .veritas
+        )
+
+        // 3. No running swarms or review, loaded owner decisions > 0 -> .intake.
+        XCTAssertEqual(
+            LAAWorkPipelinePresentation.focalStage(
+                runningSessions: 0,
+                activeDotsCount: 0,
+                veritasTally: LAAWorkReviewerTally(),
+                veritasSnapshot: LAAReviewerSnapshot(state: "idle"),
+                waitingOwnerDecisions: 2,
+                boardLoaded: true
+            ),
+            .intake
+        )
+
+        // 4. Everything idle (or board unloaded) -> orchestrator fallback .router.
+        XCTAssertEqual(
+            LAAWorkPipelinePresentation.focalStage(
+                runningSessions: 0,
+                activeDotsCount: 0,
+                veritasTally: LAAWorkReviewerTally(),
+                veritasSnapshot: LAAReviewerSnapshot(state: "idle"),
+                waitingOwnerDecisions: 0,
+                boardLoaded: true
+            ),
+            .router
+        )
+        XCTAssertEqual(
+            LAAWorkPipelinePresentation.focalStage(
+                runningSessions: 0,
+                activeDotsCount: 0,
+                veritasTally: LAAWorkReviewerTally(),
+                veritasSnapshot: nil,
+                waitingOwnerDecisions: 2,
+                boardLoaded: false
+            ),
+            .router
+        )
+    }
+
     // MARK: - Dynamic Type fallback threshold
 
     func testFallbackLayoutTriggersAboveXLarge() {
@@ -145,7 +233,6 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
     // MARK: - Stage 01: Owner Intake
 
     func testIntakePresentationUsesDecisionsBoardStateNeverFalseClear() {
-        // Before Decisions board loads, show `—` (never false `Clear`).
         let unloadedNil = LAAWorkPipelinePresentation.intake(boardCount: nil, isLoaded: false)
         XCTAssertEqual(unloadedNil.full, "—")
         XCTAssertEqual(unloadedNil.tone, .idle)
@@ -170,12 +257,10 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
     func testRouterPresentationPrecedenceAndStaleWebGuard() {
         let now = Date(timeIntervalSince1970: 1_766_700_000)
 
-        // Nil compute -> unknown dash
         let empty = LAAWorkPipelinePresentation.router(compute: nil, now: now)
         XCTAssertEqual(empty.full, "—")
         XCTAssertEqual(empty.tone, .idle)
 
-        // Failover Ultra 1 -> 2
         let failover = LAAReviewerSnapshot.Compute(
             schema: "1",
             google: .init(
@@ -193,7 +278,6 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         XCTAssertEqual(failoverMetric.narrow, "U1 → U2")
         XCTAssertEqual(failoverMetric.tone, .active)
 
-        // No active Google, fresh Web Gemini running -> Web Now
         let webRunning = LAAReviewerSnapshot.Compute(
             schema: "1",
             google: .init(preferred: "ultra1", active: nil, failoverActive: false, reason: nil, fresh: true, accounts: []),
@@ -209,7 +293,6 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         XCTAssertEqual(webMetric.full, "Web Now")
         XCTAssertEqual(webMetric.tone, .active)
 
-        // Stale Web Gemini snapshot must NOT falsely claim Web Now
         let staleWeb = LAAReviewerSnapshot.Compute(
             schema: "1",
             google: .init(preferred: "ultra1", active: nil, failoverActive: false, reason: nil, fresh: true, accounts: []),
@@ -226,7 +309,6 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         XCTAssertEqual(staleWebMetric.full, "Ultra 1")
         XCTAssertEqual(staleWebMetric.tone, .idle)
 
-        // All Google exhausted, no Web running -> Ultra Limited (.attention)
         let limited = LAAReviewerSnapshot.Compute(
             schema: "1",
             google: .init(
@@ -312,7 +394,6 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         XCTAssertEqual(verifyingMetric.full, "Verifying 3")
         XCTAssertEqual(verifyingMetric.tone, .active)
 
-        // Running snapshot with batchSize preserves count even when list tally has verifying == 0.
         let batchMetric = LAAWorkPipelinePresentation.veritas(
             snapshot: LAAReviewerSnapshot(state: "running", batchSize: 4),
             tally: LAAWorkReviewerTally(),
@@ -377,7 +458,6 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         }
         XCTAssertEqual(LAAWorkPipelinePresentation.releaseTone(buildEnvPoll: cappedPoll), .attention)
 
-        // Running Grok VM must NOT mask a capped Xcode Cloud lane.
         let policy = LAAWorkBuildEnvSnapshot.ParallelPolicy(
             releaseLane: "xcode_cloud", simAndPublicDevLane: "grok_mac_vm",
             privateDevLane: "mac_mini", xcodeCloudReleaseOnlyDefault: true
@@ -412,21 +492,15 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         XCTAssertEqual(LAAWorkPipelinePresentation.releaseTone(buildEnvPoll: failedPoll), .error)
     }
 
-    // MARK: - Stage Metadata & Connector Width
+    // MARK: - Stage Metadata
 
-    func testStageMetadataAndConnectorStrokeWeights() {
+    func testStageMetadata() {
         XCTAssertEqual(LAAWorkPipelineStage.allCases.map(\.numeral), ["01", "02", "03", "04", "05"])
         XCTAssertEqual(LAAWorkPipelineStage.intake.shortTitle, "Intake")
         XCTAssertEqual(LAAWorkPipelineStage.release.compactTitle, "Release")
         XCTAssertEqual(LAAWorkPipelineStage.release.desktopTitle, "TestFlight")
         XCTAssertFalse(LAAWorkPipelineStage.release.compactTitle.contains("Live"))
         XCTAssertFalse(LAAWorkPipelineStage.release.desktopTitle.contains("Live"))
-
-        // Connectors distinguish active flow only (2pt link) vs non-active (1pt secondaryText).
-        XCTAssertEqual(LAAWorkPipelineCardTone.idle.connectorLineWidth, LAAStroke.rule)
-        XCTAssertEqual(LAAWorkPipelineCardTone.active.connectorLineWidth, LAAStroke.ruleStrong)
-        XCTAssertEqual(LAAWorkPipelineCardTone.attention.connectorLineWidth, LAAStroke.rule)
-        XCTAssertEqual(LAAWorkPipelineCardTone.error.connectorLineWidth, LAAStroke.rule)
     }
 }
 #endif

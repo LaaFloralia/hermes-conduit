@@ -14,7 +14,10 @@ struct LAAWorkBuildEnvStrip: View {
     var refreshToken: Int = 0
     var showTopRule: Bool = true
     var pipelineCard: Bool = false
-    var onToneChange: ((LAAWorkPipelineCardTone) -> Void)? = nil
+    var pipelineFocal: Bool = false
+    #if DEBUG
+    var previewSnapshot: LAAWorkBuildEnvSnapshot? = nil
+    #endif
 
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var desktop
@@ -24,7 +27,7 @@ struct LAAWorkBuildEnvStrip: View {
 
     private var activeFixture: LAAWorkBuildEnvSnapshot? {
         #if DEBUG
-        return LAAWorkBuildEnvFixture.launched
+        return previewSnapshot ?? LAAWorkBuildEnvFixture.launched
         #else
         return nil
         #endif
@@ -78,9 +81,6 @@ struct LAAWorkBuildEnvStrip: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.sessions.buildEnv")
-        .onChange(of: cardTone, initial: true) { _, nextTone in
-            onToneChange?(nextTone)
-        }
         .sheet(item: $selectedLane) { laneID in
             LAAWorkBuildEnvDetailSheet(selectedLaneID: laneID, poll: effectivePoll)
                 .laaSheetSize(.form)
@@ -122,7 +122,7 @@ struct LAAWorkBuildEnvStrip: View {
                     Button {
                         selectedLane = .xcodeCloud
                     } label: {
-                        LAAWorkPipelineDesktopHeader(stage: .release, tone: cardTone)
+                        LAAWorkPipelineDesktopHeader(stage: .release, tone: cardTone, isFocal: pipelineFocal)
                             .padding(.horizontal, LAASpace.s12)
                             .padding(.top, LAASpace.s12)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -151,17 +151,18 @@ struct LAAWorkBuildEnvStrip: View {
                         HStack(alignment: .center, spacing: LAASpace.s4) {
                             Text(verbatim: LAAWorkPipelineStage.release.numeral)
                                 .laaTextStyle(.note)
+                                .fontWeight(.semibold)
                                 .monospacedDigit()
-                                .foregroundStyle(LAAColor.secondaryText)
+                                .foregroundStyle(pipelineFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.link)
                                 .fixedSize(horizontal: true, vertical: false)
                             LAAIconImage(.iphone, size: iconSize)
                                 .environment(\.laaIconMono, true)
-                                .foregroundStyle(LAAColor.secondaryText)
+                                .foregroundStyle(pipelineFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.secondaryText)
                                 .accessibilityHidden(true)
                             Text(verbatim: LAAWorkPipelineStage.release.compactTitle)
                                 .laaTextStyle(.secondary)
                                 .fontWeight(.medium)
-                                .foregroundStyle(LAAColor.text)
+                                .foregroundStyle(pipelineFocal ? LAAColor.ownBubbleText : LAAColor.text)
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
@@ -189,7 +190,7 @@ struct LAAWorkBuildEnvStrip: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
         }
-        .laaWorkPipelineCard(tone: cardTone)
+        .laaWorkPipelineCard(tone: cardTone, isFocal: pipelineFocal, isFocused: selectedLane != nil)
     }
 
     private func pipelineLaneTone(

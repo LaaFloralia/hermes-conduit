@@ -13,11 +13,15 @@ struct LAAWorkDotsStrip: View {
     var refreshToken: Int = 0
     var showTopRule: Bool = true
     var pipelineCard: Bool = false
+    var pipelineFocal: Bool = false
     var runningSessions: [LAAWorkSession] = []
     var runningCountOverride: Int? = nil
     var hasLoadedSessions: Bool = true
-    var onToneChange: ((LAAWorkPipelineCardTone) -> Void)? = nil
+    var onActiveDotsCountChange: ((Int) -> Void)? = nil
     var onOpenSession: ((String) -> Void)? = nil
+    #if DEBUG
+    var previewSnapshot: LAAWorkDotsSnapshot? = nil
+    #endif
 
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var desktop
@@ -29,7 +33,7 @@ struct LAAWorkDotsStrip: View {
 
     private var activeFixture: LAAWorkDotsSnapshot? {
         #if DEBUG
-        return LAAWorkDotsFixture.launched
+        return previewSnapshot ?? LAAWorkDotsFixture.launched
         #else
         return nil
         #endif
@@ -68,6 +72,8 @@ struct LAAWorkDotsStrip: View {
             hasLoadedSessions: hasLoadedSessions
         )
 
+        let activeDots = LAAWorkPipelinePresentation.activeDotsCount(in: current.snapshot) ?? 0
+
         Group {
             if pipelineCard && !LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
                 pipelineCardView(metric: metric, pro: pro, plus: plus)
@@ -94,8 +100,8 @@ struct LAAWorkDotsStrip: View {
         .accessibilityElement(children: .contain)
         .accessibilityValue(Text(verbatim: metric.accessibilityValue))
         .accessibilityIdentifier("work.sessions.dots")
-        .onChange(of: metric.tone, initial: true) { _, nextTone in
-            onToneChange?(nextTone)
+        .onChange(of: activeDots, initial: true) { _, nextCount in
+            onActiveDotsCountChange?(nextCount)
         }
         .sheet(item: $selectedSeat, onDismiss: {
             if let sessionID = pendingOpenSessionID {
@@ -141,7 +147,7 @@ struct LAAWorkDotsStrip: View {
         plus: LAAWorkDotsSeatDisplay
     ) -> some View {
         ZStack {
-            LAAWorkPipelineCardContent(stage: .swarms, metric: metric, desktop: desktop)
+            LAAWorkPipelineCardContent(stage: .swarms, metric: metric, desktop: desktop, isFocal: pipelineFocal)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             HStack(spacing: 0) {
@@ -151,7 +157,7 @@ struct LAAWorkDotsStrip: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .laaWorkPipelineCard(tone: metric.tone)
+        .laaWorkPipelineCard(tone: metric.tone, isFocal: pipelineFocal, isFocused: selectedSeat != nil)
     }
 
     private func pipelineSeatHitHalf(_ item: LAAWorkDotsSeatDisplay) -> some View {

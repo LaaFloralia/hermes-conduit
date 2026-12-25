@@ -68,8 +68,9 @@ enum LAAWorkPipelineStage: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Visual tone for one pipeline card and the incoming connector leading into it.
-/// Shape and colour always travel together; card fills stay plain `LAAColor.surface`.
+/// Visual tone for one pipeline card.
+/// Shape and colour always travel together; non-focal cards sit on `LAAColor.surface`
+/// while the single stage in control now uses the shared `component.roleFlow` teal focal surface.
 enum LAAWorkPipelineCardTone: Equatable, Sendable {
     case idle
     case active
@@ -85,16 +86,6 @@ enum LAAWorkPipelineCardTone: Equatable, Sendable {
         }
     }
 
-    /// Connectors carry flow state only (idle vs active); attention and error
-    /// stay on the card's state mark, metric colour, and left spine.
-    var connectorColor: Color {
-        self == .active ? LAAColor.link : LAAColor.secondaryText
-    }
-
-    var connectorLineWidth: CGFloat {
-        self == .active ? LAAStroke.ruleStrong : LAAStroke.rule
-    }
-
     var showsAttentionSpine: Bool {
         self == .attention
     }
@@ -102,7 +93,7 @@ enum LAAWorkPipelineCardTone: Equatable, Sendable {
 
 // MARK: - Pure orthogonal layout geometry
 
-/// Pure, unit-testable layout engine for the 5-card pipeline flow.
+/// Pure, unit-testable layout engine for the 5-card `component.roleFlow` pipeline.
 ///
 /// - iPhone (`desktop == false`): 3-tier Z-flow with zero horizontal scroll:
 ///   - Tier 1 (`01`): full-width top card (48pt)
@@ -128,25 +119,13 @@ struct LAAWorkPipelineGeometry: Equatable, Sendable {
         let orientation: Orientation
         let start: CGPoint
         let end: CGPoint
-        let portRect: CGRect
+        let arrowTip: CGPoint
+        let wingLength: CGFloat
+        let wingHalfSpread: CGFloat
 
         /// Every connector in both modes is strictly orthogonal (pure horizontal or vertical).
         var isOrthogonal: Bool {
             abs(start.x - end.x) < 0.001 || abs(start.y - end.y) < 0.001
-        }
-
-        /// Filled rectangle for crisp pixel-aligned rendering (avoids 1pt half-pixel blur on 3x).
-        func lineRect(thickness: CGFloat) -> CGRect {
-            switch orientation {
-            case .horizontal:
-                let minX = min(start.x, portRect.minX)
-                let width = max(0, portRect.minX - minX)
-                return CGRect(x: minX, y: start.y - thickness / 2, width: width, height: thickness)
-            case .vertical:
-                let minY = min(start.y, portRect.minY)
-                let height = max(0, portRect.minY - minY)
-                return CGRect(x: start.x - thickness / 2, y: minY, width: thickness, height: height)
-            }
         }
     }
 
@@ -157,7 +136,13 @@ struct LAAWorkPipelineGeometry: Equatable, Sendable {
     static let desktopPreferredReleaseWidth: CGFloat = 224
     static let desktopMinReleaseWidth: CGFloat = 120
     static let desktopLaneHeight: CGFloat = 28
-    static let portSize: CGFloat = 4
+    /// Shared `component.roleFlow` corner radius (`r = 8`, matching Usage & Today).
+    static let cardCornerRadius: CGFloat = LAARadius.medium
+    /// Shared `component.roleFlow` forward connector thickness (`1.5pt`, matching Usage & Today).
+    static let connectorLineWidth: CGFloat = LAAStroke.icon
+    static let arrowTipInset: CGFloat = 1
+    static let arrowWingLength: CGFloat = 5
+    static let arrowWingHalfSpread: CGFloat = 4.5
 
     let mode: Mode
     let width: CGFloat
@@ -173,7 +158,9 @@ struct LAAWorkPipelineGeometry: Equatable, Sendable {
         let safeWidth = max(0, width)
         let safeScale = max(0.5, scale)
         let gap = CGFloat(LAASpace.s16) * safeScale
-        let port = Self.portSize * safeScale
+        let tipInset = Self.arrowTipInset * safeScale
+        let wingLen = Self.arrowWingLength * safeScale
+        let wingSpread = Self.arrowWingHalfSpread * safeScale
 
         let minNormal = Self.desktopMinNormalWidth * safeScale
         let minRelease = Self.desktopMinReleaseWidth * safeScale
@@ -203,15 +190,16 @@ struct LAAWorkPipelineGeometry: Equatable, Sendable {
                 let y = lhs.midY
                 let start = CGPoint(x: lhs.maxX, y: y)
                 let end = CGPoint(x: rhs.minX, y: y)
-                // Port sits flush against the receiving card's outer edge so all 4x4 stays visible.
-                let portRect = CGRect(x: end.x - port, y: end.y - port / 2, width: port, height: port)
+                let tip = CGPoint(x: end.x - tipInset, y: y)
                 links.append(Connector(
                     from: LAAWorkPipelineStage(rawValue: index)!,
                     to: LAAWorkPipelineStage(rawValue: index + 1)!,
                     orientation: .horizontal,
                     start: start,
                     end: end,
-                    portRect: portRect
+                    arrowTip: tip,
+                    wingLength: wingLen,
+                    wingHalfSpread: wingSpread
                 ))
             }
 
@@ -235,16 +223,18 @@ struct LAAWorkPipelineGeometry: Equatable, Sendable {
             let r3 = CGRect(x: 2 * (midWidth + gap), y: y1, width: midWidth, height: rowMid)
             let r4 = CGRect(x: 0, y: y2, width: safeWidth, height: rowSmall)
 
-            // Straight perpendicular connectors with zero elbows crossing unrelated cards:
+            // Straight perpendicular connectors with open arrowheads (zero elbows crossing unrelated cards):
             // 01 -> 02 drops at card 02's centre x; 02 -> 03 -> 04 runs at middle row midY;
-            // 04 -> 05 drops at card 04's centre x. Ports terminate flush at each receiving edge.
+            // 04 -> 05 drops at card 04's centre x.
             let c01 = Connector(
                 from: .intake,
                 to: .router,
                 orientation: .vertical,
                 start: CGPoint(x: r1.midX, y: r0.maxY),
                 end: CGPoint(x: r1.midX, y: r1.minY),
-                portRect: CGRect(x: r1.midX - port / 2, y: r1.minY - port, width: port, height: port)
+                arrowTip: CGPoint(x: r1.midX, y: r1.minY - tipInset),
+                wingLength: wingLen,
+                wingHalfSpread: wingSpread
             )
             let c12 = Connector(
                 from: .router,
@@ -252,7 +242,9 @@ struct LAAWorkPipelineGeometry: Equatable, Sendable {
                 orientation: .horizontal,
                 start: CGPoint(x: r1.maxX, y: r1.midY),
                 end: CGPoint(x: r2.minX, y: r2.midY),
-                portRect: CGRect(x: r2.minX - port, y: r2.midY - port / 2, width: port, height: port)
+                arrowTip: CGPoint(x: r2.minX - tipInset, y: r2.midY),
+                wingLength: wingLen,
+                wingHalfSpread: wingSpread
             )
             let c23 = Connector(
                 from: .swarms,
@@ -260,7 +252,9 @@ struct LAAWorkPipelineGeometry: Equatable, Sendable {
                 orientation: .horizontal,
                 start: CGPoint(x: r2.maxX, y: r2.midY),
                 end: CGPoint(x: r3.minX, y: r3.midY),
-                portRect: CGRect(x: r3.minX - port, y: r3.midY - port / 2, width: port, height: port)
+                arrowTip: CGPoint(x: r3.minX - tipInset, y: r3.midY),
+                wingLength: wingLen,
+                wingHalfSpread: wingSpread
             )
             let c34 = Connector(
                 from: .veritas,
@@ -268,7 +262,9 @@ struct LAAWorkPipelineGeometry: Equatable, Sendable {
                 orientation: .vertical,
                 start: CGPoint(x: r3.midX, y: r3.maxY),
                 end: CGPoint(x: r3.midX, y: r4.minY),
-                portRect: CGRect(x: r3.midX - port / 2, y: r4.minY - port, width: port, height: port)
+                arrowTip: CGPoint(x: r3.midX, y: r4.minY - tipInset),
+                wingLength: wingLen,
+                wingHalfSpread: wingSpread
             )
 
             self.mode = .zFlow
@@ -296,6 +292,29 @@ enum LAAWorkPipelinePresentation {
     /// switch to the stacked linear rows (with Veritas above Compute) cleanly.
     static func usesFallbackLayout(for typeSize: DynamicTypeSize) -> Bool {
         typeSize > .xLarge
+    }
+
+    /// Deterministic single focal teal stage ("the stage in control now", Iris `component.roleFlow`):
+    /// `.swarms` when running sessions/swarms > 0, else `.veritas` when awaiting review > 0,
+    /// else `.intake` when waiting owner decisions > 0, else `.router` (orchestrator fallback).
+    static func focalStage(
+        runningSessions: Int,
+        activeDotsCount: Int = 0,
+        veritasTally: LAAWorkReviewerTally,
+        veritasSnapshot: LAAReviewerSnapshot?,
+        waitingOwnerDecisions: Int,
+        boardLoaded: Bool
+    ) -> LAAWorkPipelineStage {
+        if runningSessions > 0 || activeDotsCount > 0 {
+            return .swarms
+        }
+        if veritasTally.verifying > 0 || veritasTally.queued > 0 || veritasSnapshot?.state == "running" {
+            return .veritas
+        }
+        if boardLoaded && waitingOwnerDecisions > 0 {
+            return .intake
+        }
+        return .router
     }
 
     // MARK: 01 Owner Intake
@@ -533,7 +552,7 @@ enum LAAWorkPipelinePresentation {
     }
 }
 
-// MARK: - SwiftUI Layout & Orthogonal Connectors
+// MARK: - SwiftUI Layout & Orthogonal Open-Arrow Connectors
 
 /// Custom `Layout` backed by `LAAWorkPipelineGeometry` so view identity and poll state
 /// never reset across width changes.
@@ -561,52 +580,51 @@ struct LAAWorkPipelineLayout: Layout {
     }
 }
 
-private struct LAAWorkPipelineRectShape: Shape {
-    let targetRect: CGRect
+private struct LAAWorkPipelineArrowShape: Shape {
+    let connector: LAAWorkPipelineGeometry.Connector
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        path.addRect(targetRect)
+        let start = connector.start
+        let tip = connector.arrowTip
+        let w = connector.wingLength
+        let s = connector.wingHalfSpread
+
+        path.move(to: start)
+        path.addLine(to: tip)
+
+        switch connector.orientation {
+        case .horizontal:
+            path.move(to: CGPoint(x: tip.x - w, y: tip.y - s))
+            path.addLine(to: tip)
+            path.addLine(to: CGPoint(x: tip.x - w, y: tip.y + s))
+        case .vertical:
+            path.move(to: CGPoint(x: tip.x - s, y: tip.y - w))
+            path.addLine(to: tip)
+            path.addLine(to: CGPoint(x: tip.x + s, y: tip.y - w))
+        }
         return path
     }
 }
 
-/// Non-interactive architectural background drawing the four straight orthogonal connectors
-/// as crisp filled rectangles and flush 4×4 square receiving ports using `LAAColor` tokens only.
+/// Non-interactive architectural background drawing the four straight orthogonal forward
+/// connectors as uniform `1.5 * scale` solid teal (`LAAColor.link`) strokes with open arrowheads
+/// (`>` horizontal / `v` vertical), matching Usage & Today's `component.roleFlow` grammar.
 struct LAAWorkPipelineConnectorsView: View {
     let scale: CGFloat
     let desktop: Bool
-    let tones: [LAAWorkPipelineStage: LAAWorkPipelineCardTone]
-    @Environment(\.displayScale) private var displayScale
-
-    private func snap(_ value: CGFloat) -> CGFloat {
-        let px = max(1, displayScale)
-        return (value * px).rounded() / px
-    }
-
-    private func snappedRect(_ rect: CGRect) -> CGRect {
-        let minX = snap(rect.minX)
-        let minY = snap(rect.minY)
-        let maxX = snap(rect.maxX)
-        let maxY = snap(rect.maxY)
-        return CGRect(x: minX, y: minY, width: max(1 / max(1, displayScale), maxX - minX),
-                      height: max(1 / max(1, displayScale), maxY - minY))
-    }
 
     var body: some View {
         GeometryReader { proxy in
             let geometry = LAAWorkPipelineGeometry(width: proxy.size.width, scale: scale, desktop: desktop)
+            let lineWidth = LAAWorkPipelineGeometry.connectorLineWidth * scale
             ZStack(alignment: .topLeading) {
                 ForEach(Array(geometry.connectors.enumerated()), id: \.offset) { _, connector in
-                    let targetTone = tones[connector.to] ?? .idle
-                    let fillColor = targetTone.connectorColor
-                    let thickness = targetTone.connectorLineWidth * scale
-                    let lineRect = snappedRect(connector.lineRect(thickness: thickness))
-                    let portRect = snappedRect(connector.portRect)
-                    LAAWorkPipelineRectShape(targetRect: lineRect)
-                        .fill(fillColor)
-                    LAAWorkPipelineRectShape(targetRect: portRect)
-                        .fill(fillColor)
+                    LAAWorkPipelineArrowShape(connector: connector)
+                        .stroke(
+                            LAAColor.link,
+                            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+                        )
                 }
             }
         }
@@ -618,8 +636,11 @@ struct LAAWorkPipelineConnectorsView: View {
 // MARK: - Shared Card Chrome & Static Mark
 
 /// Static 16pt state mark: avoids pulsing 5 dots at once ("one moving lead" rule).
+/// Renders in `LAAColor.ownBubbleText` when placed on the single teal focal card.
 struct LAAWorkPipelineStateMark: View {
     let tone: LAAWorkPipelineCardTone
+    var onFocal: Bool = false
+
     private var markSize: CGFloat { LAAIconSize.inline * LAAType.platformScale }
 
     var body: some View {
@@ -628,17 +649,23 @@ struct LAAWorkPipelineStateMark: View {
             case .active:
                 Text(verbatim: LAAShape.normal)
                     .laaTextStyle(.note)
-                    .foregroundStyle(LAAColor.link)
+                    .foregroundStyle(onFocal ? LAAColor.ownBubbleText : LAAColor.link)
             case .idle:
                 Text(verbatim: LAAShape.unknown)
                     .laaTextStyle(.note)
-                    .foregroundStyle(LAAColor.secondaryText)
+                    .foregroundStyle(onFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.secondaryText)
             case .attention:
                 Text(verbatim: LAAShape.attention)
                     .laaTextStyle(.note)
-                    .foregroundStyle(LAAColor.attention)
+                    .foregroundStyle(onFocal ? LAAColor.ownBubbleText : LAAColor.attention)
             case .error:
-                LAAWorkStatusMark(status: .error)
+                if onFocal {
+                    Text(verbatim: LAAShape.attention)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.ownBubbleText)
+                } else {
+                    LAAWorkStatusMark(status: .error)
+                }
             }
         }
         .frame(width: markSize, height: markSize, alignment: .center)
@@ -646,28 +673,43 @@ struct LAAWorkPipelineStateMark: View {
     }
 }
 
-/// Opaque single-purpose card surface: `LAAColor.surface`, `LAARadius.card * platformScale`,
-/// `LAAStroke.rule * platformScale` `LAAColor.separator` hairline, plus an inset
-/// `LAAStroke.ruleStrong * platformScale` `LAAColor.attention` left spine when `tone == .attention`.
+/// Shared `component.roleFlow` card chrome (`r = 8 * platformScale`):
+/// - Focal card (exactly 1 per flow): `LAAColor.ownBubble` solid teal fill with
+///   `LAAColor.ownBubbleText` inks and a `1pt` teal outer ring at `2pt` offset when focused/selected.
+/// - Non-focal cards: opaque `LAAColor.surface`, `1pt * platformScale` `LAAColor.separator` border,
+///   plus an inset `2pt * platformScale` `LAAColor.attention` left spine when `tone == .attention`.
 /// Zero glass, zero shadows, zero nested cards.
 struct LAAWorkPipelineCardChrome: ViewModifier {
     let tone: LAAWorkPipelineCardTone
+    let isFocal: Bool
+    let isFocused: Bool
 
     private var scale: CGFloat { LAAType.platformScale }
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: LAARadius.card * scale, style: .continuous)
+        let radius = LAAWorkPipelineGeometry.cardCornerRadius * scale
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let fill: Color = isFocal ? LAAColor.ownBubble : LAAColor.surface
+        let border: Color = isFocal ? LAAColor.ownBubble : LAAColor.separator
         content
-            .background(LAAColor.surface, in: shape)
+            .background(fill, in: shape)
             .overlay(
                 shape
-                    .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule * scale)
+                    .strokeBorder(border, lineWidth: LAAStroke.rule * scale)
                     .allowsHitTesting(false)
             )
+            .overlay {
+                if isFocal && isFocused {
+                    RoundedRectangle(cornerRadius: (LAAWorkPipelineGeometry.cardCornerRadius + 2) * scale, style: .continuous)
+                        .strokeBorder(LAAColor.link, lineWidth: LAAStroke.rule * scale)
+                        .padding(-3 * scale)
+                        .allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .leading) {
                 if tone.showsAttentionSpine {
                     Rectangle()
-                        .fill(LAAColor.attention)
+                        .fill(isFocal ? LAAColor.ownBubbleText : LAAColor.attention)
                         .frame(width: LAAStroke.ruleStrong * scale)
                         .padding(.vertical, LAASpace.s12)
                         .allowsHitTesting(false)
@@ -678,8 +720,12 @@ struct LAAWorkPipelineCardChrome: ViewModifier {
 }
 
 extension View {
-    func laaWorkPipelineCard(tone: LAAWorkPipelineCardTone) -> some View {
-        modifier(LAAWorkPipelineCardChrome(tone: tone))
+    func laaWorkPipelineCard(
+        tone: LAAWorkPipelineCardTone,
+        isFocal: Bool = false,
+        isFocused: Bool = false
+    ) -> some View {
+        modifier(LAAWorkPipelineCardChrome(tone: tone, isFocal: isFocal, isFocused: isFocused))
     }
 }
 
@@ -688,8 +734,12 @@ extension View {
 struct LAAWorkPipelineDesktopHeader: View {
     let stage: LAAWorkPipelineStage
     let tone: LAAWorkPipelineCardTone
+    var isFocal: Bool = false
 
     private var iconSize: CGFloat { LAAIconSize.inline * LAAType.platformScale }
+    private var numeralColor: Color { isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.link }
+    private var iconColor: Color { isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.secondaryText }
+    private var titleColor: Color { isFocal ? LAAColor.ownBubbleText : LAAColor.text }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -697,29 +747,29 @@ struct LAAWorkPipelineDesktopHeader: View {
                 numeralText
                 LAAIconImage(stage.icon, size: iconSize)
                     .environment(\.laaIconMono, true)
-                    .foregroundStyle(LAAColor.secondaryText)
+                    .foregroundStyle(iconColor)
                     .accessibilityHidden(true)
                 titleText(stage.desktopTitle, fixed: true)
                 Spacer(minLength: LAASpace.s4)
-                LAAWorkPipelineStateMark(tone: tone)
+                LAAWorkPipelineStateMark(tone: tone, onFocal: isFocal)
             }
             HStack(alignment: .center, spacing: LAASpace.s8) {
                 numeralText
                 titleText(stage.desktopTitle, fixed: true)
                 Spacer(minLength: LAASpace.s4)
-                LAAWorkPipelineStateMark(tone: tone)
+                LAAWorkPipelineStateMark(tone: tone, onFocal: isFocal)
             }
             HStack(alignment: .center, spacing: LAASpace.s4) {
                 numeralText
                 titleText(stage.shortTitle, fixed: true)
                 Spacer(minLength: 0)
-                LAAWorkPipelineStateMark(tone: tone)
+                LAAWorkPipelineStateMark(tone: tone, onFocal: isFocal)
             }
             HStack(alignment: .center, spacing: LAASpace.s4) {
                 numeralText
                 titleText(stage.shortTitle, fixed: false)
                 Spacer(minLength: 0)
-                LAAWorkPipelineStateMark(tone: tone)
+                LAAWorkPipelineStateMark(tone: tone, onFocal: isFocal)
             }
         }
     }
@@ -727,8 +777,9 @@ struct LAAWorkPipelineDesktopHeader: View {
     private var numeralText: some View {
         Text(verbatim: stage.numeral)
             .laaTextStyle(.note)
+            .fontWeight(.semibold)
             .monospacedDigit()
-            .foregroundStyle(LAAColor.secondaryText)
+            .foregroundStyle(numeralColor)
             .fixedSize(horizontal: true, vertical: false)
     }
 
@@ -736,7 +787,7 @@ struct LAAWorkPipelineDesktopHeader: View {
         Text(verbatim: text)
             .laaTextStyle(.secondary)
             .fontWeight(.medium)
-            .foregroundStyle(LAAColor.text)
+            .foregroundStyle(titleColor)
             .lineLimit(1)
             .truncationMode(.tail)
             .fixedSize(horizontal: fixed, vertical: false)
@@ -750,14 +801,19 @@ struct LAAWorkPipelineCardContent: View {
     let stage: LAAWorkPipelineStage
     let metric: LAAWorkPipelineMetric
     let desktop: Bool
+    var isFocal: Bool = false
 
     private var iconSize: CGFloat { LAAIconSize.inline * LAAType.platformScale }
+    private var numeralColor: Color { isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.link }
+    private var iconColor: Color { isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.secondaryText }
+    private var titleColor: Color { isFocal ? LAAColor.ownBubbleText : LAAColor.text }
+    private var metricColor: Color { isFocal ? LAAColor.ownBubbleText : metric.tone.metricColor }
 
     var body: some View {
         Group {
             if desktop {
                 VStack(alignment: .leading, spacing: LAASpace.s8) {
-                    LAAWorkPipelineDesktopHeader(stage: stage, tone: metric.tone)
+                    LAAWorkPipelineDesktopHeader(stage: stage, tone: metric.tone, isFocal: isFocal)
                     metricLine
                 }
             } else {
@@ -765,22 +821,23 @@ struct LAAWorkPipelineCardContent: View {
                     HStack(alignment: .center, spacing: LAASpace.s4) {
                         Text(verbatim: stage.numeral)
                             .laaTextStyle(.note)
+                            .fontWeight(.semibold)
                             .monospacedDigit()
-                            .foregroundStyle(LAAColor.secondaryText)
+                            .foregroundStyle(numeralColor)
                             .fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: LAASpace.s4)
-                        LAAWorkPipelineStateMark(tone: metric.tone)
+                        LAAWorkPipelineStateMark(tone: metric.tone, onFocal: isFocal)
                     }
                     Spacer(minLength: LAASpace.s8)
                     HStack(alignment: .center, spacing: LAASpace.s8) {
                         LAAIconImage(stage.icon, size: iconSize)
                             .environment(\.laaIconMono, true)
-                            .foregroundStyle(LAAColor.secondaryText)
+                            .foregroundStyle(iconColor)
                             .accessibilityHidden(true)
                         Text(verbatim: stage.compactTitle)
                             .laaTextStyle(.secondary)
                             .fontWeight(.medium)
-                            .foregroundStyle(LAAColor.text)
+                            .foregroundStyle(titleColor)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -799,21 +856,21 @@ struct LAAWorkPipelineCardContent: View {
                 .laaTextStyle(.note)
                 .fontWeight(.medium)
                 .monospacedDigit()
-                .foregroundStyle(metric.tone.metricColor)
+                .foregroundStyle(metricColor)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             Text(verbatim: metric.narrow)
                 .laaTextStyle(.note)
                 .fontWeight(.medium)
                 .monospacedDigit()
-                .foregroundStyle(metric.tone.metricColor)
+                .foregroundStyle(metricColor)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             Text(verbatim: metric.full)
                 .laaTextStyle(.note)
                 .fontWeight(.medium)
                 .monospacedDigit()
-                .foregroundStyle(metric.tone.metricColor)
+                .foregroundStyle(metricColor)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
@@ -824,8 +881,8 @@ struct LAAWorkPipelineCardContent: View {
 
 struct LAAWorkPipelineIntakeCard: View {
     let desktop: Bool
+    var isFocal: Bool = false
     var accessibilityRowMode = false
-    var onToneChange: ((LAAWorkPipelineCardTone) -> Void)? = nil
 
     @ObservedObject private var boardStore = LAADecisionBoardSnapshotStore.shared
     @State private var showingSheet = false
@@ -868,24 +925,25 @@ struct LAAWorkPipelineIntakeCard: View {
                     .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
                     .contentShape(Rectangle())
                 } else if desktop {
-                    LAAWorkPipelineCardContent(stage: .intake, metric: metric, desktop: true)
-                        .laaWorkPipelineCard(tone: metric.tone)
+                    LAAWorkPipelineCardContent(stage: .intake, metric: metric, desktop: true, isFocal: isFocal)
+                        .laaWorkPipelineCard(tone: metric.tone, isFocal: isFocal, isFocused: showingSheet)
                 } else {
                     // iPhone Tier 1 (48pt full-width bar): 01 · icon · Owner Intake ─── metric · mark
                     HStack(alignment: .center, spacing: LAASpace.s8) {
                         Text(verbatim: LAAWorkPipelineStage.intake.numeral)
                             .laaTextStyle(.note)
+                            .fontWeight(.semibold)
                             .monospacedDigit()
-                            .foregroundStyle(LAAColor.secondaryText)
+                            .foregroundStyle(isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.link)
                             .fixedSize(horizontal: true, vertical: false)
                         LAAIconImage(.decision, size: iconSize)
                             .environment(\.laaIconMono, true)
-                            .foregroundStyle(LAAColor.secondaryText)
+                            .foregroundStyle(isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.secondaryText)
                             .accessibilityHidden(true)
                         Text(verbatim: LAAWorkPipelineStage.intake.compactTitle)
                             .laaTextStyle(.secondary)
                             .fontWeight(.medium)
-                            .foregroundStyle(LAAColor.text)
+                            .foregroundStyle(isFocal ? LAAColor.ownBubbleText : LAAColor.text)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer(minLength: LAASpace.s8)
@@ -893,14 +951,14 @@ struct LAAWorkPipelineIntakeCard: View {
                             .laaTextStyle(.note)
                             .fontWeight(.medium)
                             .monospacedDigit()
-                            .foregroundStyle(metric.tone.metricColor)
+                            .foregroundStyle(isFocal ? LAAColor.ownBubbleText : metric.tone.metricColor)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
-                        LAAWorkPipelineStateMark(tone: metric.tone)
+                        LAAWorkPipelineStateMark(tone: metric.tone, onFocal: isFocal)
                     }
                     .padding(.horizontal, LAASpace.s12)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .laaWorkPipelineCard(tone: metric.tone)
+                    .laaWorkPipelineCard(tone: metric.tone, isFocal: isFocal, isFocused: showingSheet)
                 }
             }
         }
@@ -911,9 +969,6 @@ struct LAAWorkPipelineIntakeCard: View {
         .accessibilityValue(Text(verbatim: metric.accessibilityValue))
         .accessibilityHint(Text(verbatim: "確認待ちの判断を表示"))
         .accessibilityIdentifier("work.sessions.pipeline.intake")
-        .onChange(of: metric.tone, initial: true) { _, nextTone in
-            onToneChange?(nextTone)
-        }
         .sheet(isPresented: $showingSheet, onDismiss: {
             if let url = pendingURL {
                 pendingURL = nil

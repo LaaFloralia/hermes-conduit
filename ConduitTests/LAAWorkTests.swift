@@ -2868,8 +2868,9 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertLessThan(twoDigit, threeDigit)
         XCTAssertLessThan(threeDigit, fourDigit)
         // 3-digit and 4-digit counts fit without wrapping.
+        // phoneGutter(maxCount: 1000, digit: 8.2) = 76.8 pt at iOS LAAType.platformScale == 1.0 (91.38 pt on Catalyst).
         XCTAssertGreaterThanOrEqual(threeDigit, 68)
-        XCTAssertGreaterThanOrEqual(fourDigit, 78)
+        XCTAssertGreaterThanOrEqual(fourDigit, 76)
         // Same digit count keeps the same gutter.
         XCTAssertEqual(LAAWorkChildDisclosure.phoneGutter(maxCount: 11), LAAWorkChildDisclosure.phoneGutter(maxCount: 67))
         XCTAssertEqual(LAAWorkChildDisclosure.phoneGutter(maxCount: 103), LAAWorkChildDisclosure.phoneGutter(maxCount: 999))

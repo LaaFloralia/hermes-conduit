@@ -631,6 +631,7 @@ struct LAAWorkComputeCell: View {
     var listLoaded = true
     var now: Date = Date()
     var pipelineCard = false
+    var pipelineFocal = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.laaDesktop) private var desktop
     @State private var showingSheet = false
@@ -647,8 +648,17 @@ struct LAAWorkComputeCell: View {
         Button { showingSheet = true } label: {
             Group {
                 if pipelineCard && !LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
-                    LAAWorkPipelineCardContent(stage: .router, metric: pipelineMetric, desktop: desktop)
-                        .laaWorkPipelineCard(tone: pipelineMetric.tone)
+                    LAAWorkPipelineCardContent(
+                        stage: .router,
+                        metric: pipelineMetric,
+                        desktop: desktop,
+                        isFocal: pipelineFocal
+                    )
+                    .laaWorkPipelineCard(
+                        tone: pipelineMetric.tone,
+                        isFocal: pipelineFocal,
+                        isFocused: showingSheet
+                    )
                 } else {
                     Group {
                         if typeSize.isAccessibilitySize {
