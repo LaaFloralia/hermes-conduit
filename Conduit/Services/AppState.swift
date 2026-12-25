@@ -17619,7 +17619,7 @@ final class AppState: ObservableObject {
     /// 15 s, none for 60 s after a 429).
     private func silentReLoginAllowed(now: Date = Date()) -> Bool {
         guard let blockedUntil = silentReLoginBlockedUntil else { return true }
-        return now >= blockedUntil
+        return !(now < blockedUntil)
     }
 
     private func noteSilentReLoginAttempt(now: Date = Date()) {
