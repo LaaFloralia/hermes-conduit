@@ -373,35 +373,43 @@ struct LAAWorkReviewer: View {
         )
         return Group {
             if LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
+                // Iris HF2: Above `.xLarge`, preserve the shared `r=8` 5-card flow vertically in strict
+                // causal order (`01` -> `02` -> `03` -> `04` -> `05`) with `1.5pt` teal open-arrowhead
+                // connectors and the single active teal focal stage.
                 VStack(alignment: .leading, spacing: 0) {
                     LAAWorkPipelineIntakeCard(
                         desktop: desktop,
-                        isFocal: false,
-                        accessibilityRowMode: true
+                        isFocal: focal == .intake
                     )
-                    Rectangle()
-                        .fill(LAAColor.separator)
-                        .frame(height: LAAStroke.rule)
-                        .accessibilityHidden(true)
-                    reviewerButton
-                    Rectangle()
-                        .fill(LAAColor.separator)
-                        .frame(height: LAAStroke.rule)
-                        .accessibilityHidden(true)
-                    computeCell
+                    LAAWorkPipelineVerticalConnector()
+                        .padding(.leading, LAASpace.s12)
+                    LAAWorkComputeCell(
+                        compute: snapshot?.compute,
+                        sessions: displaySessions,
+                        listLoaded: listLoaded,
+                        pipelineCard: true,
+                        pipelineFocal: focal == .router
+                    )
+                    LAAWorkPipelineVerticalConnector()
+                        .padding(.leading, LAASpace.s12)
                     makeDotsStrip(
                         config: config,
-                        showTopRule: true,
-                        pipelineCard: false,
-                        pipelineFocal: false,
+                        showTopRule: false,
+                        pipelineCard: true,
+                        pipelineFocal: focal == .swarms,
                         runningSessions: runningSessions,
                         runningCount: runningCount
                     )
+                    LAAWorkPipelineVerticalConnector()
+                        .padding(.leading, LAASpace.s12)
+                    pipelineReviewerButton(isFocal: focal == .veritas)
+                    LAAWorkPipelineVerticalConnector()
+                        .padding(.leading, LAASpace.s12)
                     makeBuildEnvStrip(
                         config: config,
-                        showTopRule: true,
-                        pipelineCard: false,
-                        pipelineFocal: false
+                        showTopRule: false,
+                        pipelineCard: true,
+                        pipelineFocal: focal == .release
                     )
                 }
             } else {

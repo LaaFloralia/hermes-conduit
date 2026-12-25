@@ -46,6 +46,50 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
         }
 
         let reviewerLaunch = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "failover", now: fixedNow))
+        let baseSnap = reviewerLaunch.snapshot
+        // Align Work sample router state with Usage's Ultra 2 0%-reserve policy (`Ultra 1` active,
+        // `Pro Sub4` standby overflow, `Ultra 2` 0% reserve with 0 active sessions).
+        let alignedGoogle = LAAReviewerSnapshot.Compute.Google(
+            preferred: "ultra1",
+            active: "ultra1",
+            failoverActive: false,
+            reason: nil,
+            fresh: true,
+            accounts: [
+                .init(
+                    id: "ultra1", endsOn: "2026-12-27", available: true, fresh: true, activeSessions: 12,
+                    fiveHour: .init(remaining: 82, resetsAt: iso(7200), disabled: false),
+                    weekly: .init(remaining: 68, resetsAt: iso(3 * 86_400), disabled: false)
+                ),
+                .init(
+                    id: "sub4", endsOn: nil, available: true, fresh: true, activeSessions: 0,
+                    fiveHour: .init(remaining: 100, resetsAt: iso(7200), disabled: false),
+                    weekly: .init(remaining: 95, resetsAt: iso(3 * 86_400), disabled: false)
+                ),
+                .init(
+                    id: "ultra2", endsOn: nil, available: false, fresh: true, activeSessions: 0,
+                    fiveHour: .init(remaining: 100, resetsAt: iso(7200), disabled: false),
+                    weekly: .init(remaining: 100, resetsAt: iso(6 * 86_400), disabled: false)
+                ),
+            ]
+        )
+        let alignedCompute = LAAReviewerSnapshot.Compute(
+            schema: baseSnap.compute?.schema ?? "1",
+            google: alignedGoogle,
+            colab: baseSnap.compute?.colab,
+            web: baseSnap.compute?.web
+        )
+        let alignedSnapshot = LAAReviewerSnapshot(
+            state: baseSnap.state,
+            open: baseSnap.open,
+            deferred: baseSnap.deferred,
+            batchSize: baseSnap.batchSize,
+            checkedAt: baseSnap.checkedAt,
+            lastArchivedAt: baseSnap.lastArchivedAt,
+            events: baseSnap.events,
+            ultra2: baseSnap.ultra2,
+            compute: alignedCompute
+        )
         let dotsSnap = try XCTUnwrap(LAAWorkDotsFixture.snapshot(named: "dual-active", now: fixedNow))
         let buildSnap = try XCTUnwrap(LAAWorkBuildEnvFixture.snapshot(named: "parallel-running", now: fixedNow))
 
@@ -70,7 +114,7 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
                         isVisible: false,
                         refreshToken: 0,
                         onOpenSwarmSession: nil,
-                        previewReviewerSnapshot: reviewerLaunch.snapshot,
+                        previewReviewerSnapshot: alignedSnapshot,
                         previewDotsSnapshot: dotsSnap,
                         previewBuildEnvSnapshot: buildSnap
                     )

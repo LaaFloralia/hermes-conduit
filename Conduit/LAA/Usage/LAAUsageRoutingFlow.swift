@@ -91,6 +91,13 @@ struct LAAUsageRoutingPipeline: Equatable, Sendable {
         proSub4.isFocal ? .proSub4 : .ultra1
     }
 
+    /// Explicit origin caption for the specialist lane in vertical accessibility stacks (Iris HF1),
+    /// e.g. `"From 01 Ultra 1"` (or `"From 02 Pro Sub4"` during overflow), never `"Ultra 2"`.
+    var specialistSourceCaption: String {
+        let source = node(for: activeDispatchSource)
+        return "From \(source.number) \(source.title)"
+    }
+
     func node(for id: LAAUsageRoutingNodeID) -> LAAUsageRoutingNode {
         switch id {
         case .ultra1: ultra1
@@ -715,8 +722,25 @@ struct LAAUsageRoutingFlowView: View {
             LAAFlowArrowConnector(axis: .vertical, label: "Overflow")
                 .padding(.leading, LAASpace.s16)
             roleCard(pipeline.proSub4)
-            LAAFlowArrowConnector(axis: .vertical, label: "Specialist")
-                .padding(.leading, LAASpace.s16)
+
+            // Iris HF1: Detach specialists from Pro Sub4 so Pro Sub4 never appears to feed Claude Max;
+            // caption explicitly names the active dispatch origin (`From 01 Ultra 1`) above a short teal stem.
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                HStack(alignment: .center, spacing: LAASpace.s8) {
+                    Text(verbatim: pipeline.specialistSourceCaption)
+                        .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .semibold)
+                        .foregroundStyle(LAAColor.link)
+                        .fixedSize()
+                    Rectangle()
+                        .fill(LAAColor.separator)
+                        .frame(height: LAAStroke.rule)
+                        .accessibilityHidden(true)
+                }
+                LAAFlowArrowConnector(axis: .vertical, label: nil)
+                    .padding(.leading, LAASpace.s16)
+            }
+            .padding(.top, LAASpace.s8)
+
             roleCard(pipeline.claudeMax)
             roleCard(pipeline.zdrDS1214)
             LAAReserveIsolationRule(orientation: .horizontal)

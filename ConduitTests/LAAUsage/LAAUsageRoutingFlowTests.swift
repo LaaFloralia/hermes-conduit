@@ -212,6 +212,7 @@ final class LAAUsageRoutingFlowTests: XCTestCase {
         ])
         let u1Pipeline = LAAUsageRoutingModel.buildPipeline(items: u1ActiveItems, priority: priority, now: now)
         XCTAssertEqual(u1Pipeline.activeDispatchSource, .ultra1)
+        XCTAssertEqual(u1Pipeline.specialistSourceCaption, "From 01 Ultra 1")
 
         // Wide fallback places stem under Ultra 1 (left card), not centre card Pro Sub4 (Iris H1).
         let wideU1 = LAAOrthogonalForkRail.fallbackFraction(for: .ultra1, wide: true)
@@ -236,6 +237,8 @@ final class LAAUsageRoutingFlowTests: XCTestCase {
             now: now
         )
         XCTAssertEqual(sub4Pipeline.activeDispatchSource, .proSub4)
+        XCTAssertEqual(sub4Pipeline.specialistSourceCaption, "From 02 Pro Sub4")
+        XCTAssertFalse(sub4Pipeline.specialistSourceCaption.contains("Ultra 2"))
     }
 }
 #endif

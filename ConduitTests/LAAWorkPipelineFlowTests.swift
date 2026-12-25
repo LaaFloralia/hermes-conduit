@@ -220,7 +220,7 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         )
     }
 
-    // MARK: - Dynamic Type fallback threshold
+    // MARK: - Dynamic Type vertical 5-card stack threshold (Iris HF2)
 
     func testFallbackLayoutTriggersAboveXLarge() {
         XCTAssertFalse(LAAWorkPipelinePresentation.usesFallbackLayout(for: .large))
@@ -228,6 +228,11 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         XCTAssertTrue(LAAWorkPipelinePresentation.usesFallbackLayout(for: .xxLarge))
         XCTAssertTrue(LAAWorkPipelinePresentation.usesFallbackLayout(for: .xxxLarge))
         XCTAssertTrue(LAAWorkPipelinePresentation.usesFallbackLayout(for: .accessibility1))
+        // Vertical large-text stack preserves strict causal stage order 01 -> 05.
+        XCTAssertEqual(
+            LAAWorkPipelineStage.allCases.map(\.desktopTitle),
+            ["Owner Intake", "Quota Router", "Active Swarms", "Veritas Gate", "TestFlight"]
+        )
     }
 
     // MARK: - Stage 01: Owner Intake

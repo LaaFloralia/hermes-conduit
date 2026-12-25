@@ -288,8 +288,10 @@ struct LAAWorkPipelineMetric: Equatable, Sendable {
 /// Pure, unit-testable card state and metric derivation for all five pipeline stages.
 /// Card text stays strictly English; Japanese descriptions stay in accessibility values and sheets.
 enum LAAWorkPipelinePresentation {
-    /// Above `.xLarge`, cards 02-04 would overflow vertically on 390pt iPhones;
-    /// switch to the stacked linear rows (with Veritas above Compute) cleanly.
+    /// Above `.xLarge`, cards 02-04 would overflow vertically in the 3-column Z-flow;
+    /// switch cleanly to a vertical 5-card `r=8` pipeline stack in strict causal order
+    /// (`01 Owner Intake` → `02 Quota Router` → `03 Active Swarms` → `04 Veritas Gate` → `05 TestFlight`)
+    /// with `1.5pt` vertical teal open-arrowhead connectors and the single active teal focal stage (Iris HF2).
     static func usesFallbackLayout(for typeSize: DynamicTypeSize) -> Bool {
         typeSize > .xLarge
     }
@@ -633,6 +635,45 @@ struct LAAWorkPipelineConnectorsView: View {
     }
 }
 
+/// Straight `1.5pt` (`LAAStroke.icon * scale`) vertical `LAAColor.link` open-arrowhead connector (`v`)
+/// separating stacked `r=8` pipeline cards above `.xLarge` Dynamic Type (Iris HF2).
+struct LAAWorkPipelineVerticalConnector: View {
+    private var scale: CGFloat { LAAType.platformScale }
+
+    var body: some View {
+        VerticalArrowShape(scale: scale)
+            .stroke(
+                LAAColor.link,
+                style: StrokeStyle(
+                    lineWidth: LAAWorkPipelineGeometry.connectorLineWidth * scale,
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+            .frame(width: 14 * scale, height: 16 * scale)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private struct VerticalArrowShape: Shape {
+        let scale: CGFloat
+
+        func path(in rect: CGRect) -> Path {
+            var path = Path()
+            let midX = rect.midX
+            let tipY = rect.maxY - LAAWorkPipelineGeometry.arrowTipInset * scale
+            let wingLen = LAAWorkPipelineGeometry.arrowWingLength * scale
+            let wingSpread = LAAWorkPipelineGeometry.arrowWingHalfSpread * scale
+            path.move(to: CGPoint(x: midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: midX, y: tipY))
+            path.move(to: CGPoint(x: midX - wingSpread, y: tipY - wingLen))
+            path.addLine(to: CGPoint(x: midX, y: tipY))
+            path.addLine(to: CGPoint(x: midX + wingSpread, y: tipY - wingLen))
+            return path
+        }
+    }
+}
+
 // MARK: - Shared Card Chrome & Static Mark
 
 /// Static 16pt state mark: avoids pulsing 5 dots at once ("one moving lead" rule).
@@ -803,7 +844,10 @@ struct LAAWorkPipelineCardContent: View {
     let desktop: Bool
     var isFocal: Bool = false
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     private var iconSize: CGFloat { LAAIconSize.inline * LAAType.platformScale }
+    private var stacked: Bool { LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) }
     private var numeralColor: Color { isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.link }
     private var iconColor: Color { isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.secondaryText }
     private var titleColor: Color { isFocal ? LAAColor.ownBubbleText : LAAColor.text }
@@ -811,11 +855,20 @@ struct LAAWorkPipelineCardContent: View {
 
     var body: some View {
         Group {
-            if desktop {
+            if stacked {
                 VStack(alignment: .leading, spacing: LAASpace.s8) {
                     LAAWorkPipelineDesktopHeader(stage: stage, tone: metric.tone, isFocal: isFocal)
                     metricLine
                 }
+                .padding(LAASpace.s12)
+                .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+            } else if desktop {
+                VStack(alignment: .leading, spacing: LAASpace.s8) {
+                    LAAWorkPipelineDesktopHeader(stage: stage, tone: metric.tone, isFocal: isFocal)
+                    metricLine
+                }
+                .padding(LAASpace.s12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .center, spacing: LAASpace.s4) {
@@ -844,10 +897,10 @@ struct LAAWorkPipelineCardContent: View {
                     Spacer().frame(height: LAASpace.s4)
                     metricLine
                 }
+                .padding(LAASpace.s12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
         }
-        .padding(LAASpace.s12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     private var metricLine: some View {
@@ -884,6 +937,7 @@ struct LAAWorkPipelineIntakeCard: View {
     var isFocal: Bool = false
     var accessibilityRowMode = false
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ObservedObject private var boardStore = LAADecisionBoardSnapshotStore.shared
     @State private var showingSheet = false
     @State private var pendingURL: URL?
@@ -924,7 +978,7 @@ struct LAAWorkPipelineIntakeCard: View {
                     .padding(.vertical, LAASpace.s8)
                     .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
                     .contentShape(Rectangle())
-                } else if desktop {
+                } else if desktop || LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
                     LAAWorkPipelineCardContent(stage: .intake, metric: metric, desktop: true, isFocal: isFocal)
                         .laaWorkPipelineCard(tone: metric.tone, isFocal: isFocal, isFocused: showingSheet)
                 } else {

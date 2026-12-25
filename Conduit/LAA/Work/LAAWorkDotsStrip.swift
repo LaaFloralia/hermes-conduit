@@ -75,7 +75,7 @@ struct LAAWorkDotsStrip: View {
         let activeDots = LAAWorkPipelinePresentation.activeDotsCount(in: current.snapshot) ?? 0
 
         Group {
-            if pipelineCard && !LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
+            if pipelineCard {
                 pipelineCardView(metric: metric, pro: pro, plus: plus)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
@@ -146,18 +146,16 @@ struct LAAWorkDotsStrip: View {
         pro: LAAWorkDotsSeatDisplay,
         plus: LAAWorkDotsSeatDisplay
     ) -> some View {
-        ZStack {
-            LAAWorkPipelineCardContent(stage: .swarms, metric: metric, desktop: desktop, isFocal: pipelineFocal)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            HStack(spacing: 0) {
-                pipelineSeatHitHalf(pro)
-                pipelineSeatHitHalf(plus)
+        LAAWorkPipelineCardContent(stage: .swarms, metric: metric, desktop: desktop, isFocal: pipelineFocal)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .overlay {
+                HStack(spacing: 0) {
+                    pipelineSeatHitHalf(pro)
+                    pipelineSeatHitHalf(plus)
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .laaWorkPipelineCard(tone: metric.tone, isFocal: pipelineFocal, isFocused: selectedSeat != nil)
+            .laaWorkPipelineCard(tone: metric.tone, isFocal: pipelineFocal, isFocused: selectedSeat != nil)
     }
 
     private func pipelineSeatHitHalf(_ item: LAAWorkDotsSeatDisplay) -> some View {

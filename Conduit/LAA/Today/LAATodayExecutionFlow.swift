@@ -283,6 +283,7 @@ struct LAATodayExecutionFlowStrip: View {
                         stageCard(stage)
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .contain)
@@ -310,17 +311,32 @@ struct LAATodayExecutionFlowStrip: View {
         let mutedInk: Color = stage.isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.secondaryText
         let numberInk: Color = stage.isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.link
 
+        let compactStrip = !desktop && !typeSize.isAccessibilitySize
+
         return VStack(alignment: .leading, spacing: LAASpace.s4) {
-            HStack(alignment: .center, spacing: LAASpace.s4) {
-                Text(verbatim: stage.number)
-                    .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .semibold)
+            if compactStrip {
+                // Iris HF3: On the 3-column iPhone strip, keep `number + roleLabel` on line 1,
+                // `headline` on line 2, and `detail` (`10:00–11:30`, `2 left`, `14:00`) on its own
+                // compact >= 12pt monospaced-digit line so time ranges never clip to `10:00–1…`.
+                HStack(alignment: .center, spacing: LAASpace.s4) {
+                    Text(verbatim: stage.number)
+                        .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .semibold)
+                        .monospacedDigit()
+                        .foregroundStyle(numberInk)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(verbatim: stage.roleLabel)
+                        .laaFont(LAAComponentToken.ProviderCard.windowLabel)
+                        .foregroundStyle(mutedInk)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+
+                Text(verbatim: stage.headline)
+                    .laaFont(LAAComponentToken.ProviderCard.windowValue, weight: .semibold)
                     .monospacedDigit()
-                    .foregroundStyle(numberInk)
-                Text(verbatim: stage.roleLabel)
-                    .laaFont(LAAComponentToken.ProviderCard.windowLabel)
-                    .foregroundStyle(mutedInk)
+                    .foregroundStyle(primaryInk)
                     .lineLimit(1)
-                Spacer(minLength: 0)
+
                 if let detail = stage.detail, !detail.isEmpty {
                     Text(verbatim: detail)
                         .laaFont(LAAComponentToken.ProviderCard.windowLabel)
@@ -328,17 +344,77 @@ struct LAATodayExecutionFlowStrip: View {
                         .foregroundStyle(mutedInk)
                         .lineLimit(1)
                 }
-            }
+            } else {
+                if let detail = stage.detail, !detail.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: LAASpace.s4) {
+                            Text(verbatim: stage.number)
+                                .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .semibold)
+                                .monospacedDigit()
+                                .foregroundStyle(numberInk)
+                                .fixedSize(horizontal: true, vertical: false)
+                            Text(verbatim: stage.roleLabel)
+                                .laaFont(LAAComponentToken.ProviderCard.windowLabel)
+                                .foregroundStyle(mutedInk)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: LAASpace.s4)
+                            Text(verbatim: detail)
+                                .laaFont(LAAComponentToken.ProviderCard.windowLabel)
+                                .monospacedDigit()
+                                .foregroundStyle(mutedInk)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(alignment: .center, spacing: LAASpace.s4) {
+                                Text(verbatim: stage.number)
+                                    .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .semibold)
+                                    .monospacedDigit()
+                                    .foregroundStyle(numberInk)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                Text(verbatim: stage.roleLabel)
+                                    .laaFont(LAAComponentToken.ProviderCard.windowLabel)
+                                    .foregroundStyle(mutedInk)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            Text(verbatim: detail)
+                                .laaFont(LAAComponentToken.ProviderCard.windowLabel)
+                                .monospacedDigit()
+                                .foregroundStyle(mutedInk)
+                                .lineLimit(1)
+                        }
+                    }
+                } else {
+                    HStack(alignment: .center, spacing: LAASpace.s4) {
+                        Text(verbatim: stage.number)
+                            .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .semibold)
+                            .monospacedDigit()
+                            .foregroundStyle(numberInk)
+                        Text(verbatim: stage.roleLabel)
+                            .laaFont(LAAComponentToken.ProviderCard.windowLabel)
+                            .foregroundStyle(mutedInk)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                }
 
-            Text(verbatim: stage.headline)
-                .laaFont(LAAComponentToken.ProviderCard.windowValue, weight: .semibold)
-                .monospacedDigit()
-                .foregroundStyle(primaryInk)
-                .lineLimit(1)
+                Text(verbatim: stage.headline)
+                    .laaFont(LAAComponentToken.ProviderCard.windowValue, weight: .semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(primaryInk)
+                    .lineLimit(1)
+            }
         }
         .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)
         .padding(.vertical, LAASpace.s8)
-        .frame(maxWidth: .infinity, minHeight: desktop ? 44 : 48, alignment: .leading)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: desktop ? 44 : 48,
+            maxHeight: typeSize.isAccessibilitySize ? nil : .infinity,
+            alignment: .topLeading
+        )
         .background(bg, in: shape)
         .overlay {
             shape.strokeBorder(border, lineWidth: LAAStroke.rule)

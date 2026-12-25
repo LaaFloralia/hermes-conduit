@@ -57,7 +57,7 @@ struct LAAWorkBuildEnvStrip: View {
         let cardTone = LAAWorkPipelinePresentation.releaseTone(buildEnvPoll: current)
 
         Group {
-            if pipelineCard && !LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
+            if pipelineCard {
                 pipelineCardView(poll: current, xcc: xcc, grok: grok, cardTone: cardTone)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
@@ -115,7 +115,34 @@ struct LAAWorkBuildEnvStrip: View {
         let xccTone = pipelineLaneTone(laneID: .xcodeCloud, poll: poll, fallback: xcc.mark)
         let grokTone = pipelineLaneTone(laneID: .grokMacVm, poll: poll, fallback: grok.mark)
         return Group {
-            if desktop {
+            if LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
+                // Vertical large-text card (Iris HF2): full `05 TestFlight` header over the two lane buttons
+                // using intrinsic height so the card never expands or clips inside the vertical stack.
+                VStack(alignment: .leading, spacing: LAASpace.s4) {
+                    Button {
+                        selectedLane = .xcodeCloud
+                    } label: {
+                        LAAWorkPipelineDesktopHeader(stage: .release, tone: cardTone, isFocal: pipelineFocal)
+                            .padding(.horizontal, LAASpace.s12)
+                            .padding(.top, LAASpace.s12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: LAAWorkPipelineStage.release.desktopTitle))
+                    .accessibilityHint(Text(verbatim: "ビルド環境の詳細を表示"))
+                    .accessibilityIdentifier("work.sessions.pipeline.release")
+
+                    pipelineLanesPair(
+                        xcc: xcc, xccTone: xccTone,
+                        grok: grok, grokTone: grokTone,
+                        desktopBand: false
+                    )
+                    .padding(.horizontal, LAASpace.s4)
+                    .padding(.bottom, LAASpace.s4)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else if desktop {
                 // Top band: stage header; bottom band: 28pt-scaled lanes with 4pt bottom inset
                 // so lane minY (40*scale) stays below Card 03's Dots midY (36*scale).
                 VStack(alignment: .leading, spacing: 0) {
@@ -258,17 +285,17 @@ struct LAAWorkBuildEnvStrip: View {
             selectedLane = item.laneID
         } label: {
             HStack(alignment: .center, spacing: LAASpace.s4) {
-                LAAWorkPipelineStateMark(tone: tone)
+                LAAWorkPipelineStateMark(tone: tone, onFocal: pipelineFocal)
                 if iconOnly {
                     LAAIconImage(icon, size: iconSize)
                         .environment(\.laaIconMono, true)
-                        .foregroundStyle(tone == .idle ? LAAColor.secondaryText : tone.metricColor)
+                        .foregroundStyle(pipelineFocal ? LAAColor.ownBubbleText : (tone == .idle ? LAAColor.secondaryText : tone.metricColor))
                         .accessibilityHidden(true)
                 } else {
                     Text(verbatim: item.laneName)
                         .laaTextStyle(.note)
                         .fontWeight(.medium)
-                        .foregroundStyle(tone == .idle ? LAAColor.text : tone.metricColor)
+                        .foregroundStyle(pipelineFocal ? LAAColor.ownBubbleText : (tone == .idle ? LAAColor.text : tone.metricColor))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }

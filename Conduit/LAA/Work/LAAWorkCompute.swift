@@ -647,7 +647,7 @@ struct LAAWorkComputeCell: View {
     var body: some View {
         Button { showingSheet = true } label: {
             Group {
-                if pipelineCard && !LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
+                if pipelineCard {
                     LAAWorkPipelineCardContent(
                         stage: .router,
                         metric: pipelineMetric,
