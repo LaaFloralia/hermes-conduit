@@ -970,11 +970,25 @@ struct LAAWorkSessionRow: View {
         .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading).contentShape(Rectangle())
     }
 
-    private var metadataLine: some View {
+    @ViewBuilder private var metadataLine: some View {
         let model = stacksRef ? nil : LAAWorkSessionStyle.model(session, options: options)
         let account = LAAWorkSessionStyle.accountText(session)
         let time = LAAWorkSessionStyle.relative(session.updatedAt)
-        return HStack(spacing: 0) {
+        if stacksRef {
+            metadataRow(model: nil, account: account, time: time)
+        } else {
+            // The full row is measured at its ideal width, so ViewThatFits drops
+            // the model whenever it would truncate to a sliver or clip the date.
+            ViewThatFits(in: .horizontal) {
+                metadataRow(model: model, account: account, time: time)
+                    .fixedSize(horizontal: true, vertical: false)
+                metadataRow(model: nil, account: account, time: time)
+            }
+        }
+    }
+
+    private func metadataRow(model: String?, account: String?, time: String?) -> some View {
+        HStack(spacing: 0) {
             if let model {
                 Text(verbatim: model)
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)

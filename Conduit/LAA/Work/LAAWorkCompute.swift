@@ -1087,6 +1087,7 @@ enum LAAWorkReviewerFixture {
         case "failover": return failover(now: now)
         case "priority": return priority(now: now)
         case "attention": return attention(now: now)
+        case "s357-surfaces": return s357Surfaces(now: now)
         case "limited": return limited(now: now)
         case "unknown": return unknown(now: now)
         case "after-1228": return after1228(now: now)
@@ -1343,6 +1344,30 @@ enum LAAWorkReviewerFixture {
                     ]),
         ]
         return Launch(name: "attention", snapshot: snapshot, sessions: rows)
+    }
+
+    /// `s357-surfaces`: the `attention` fixture with all four Bridge surface
+    /// labels required on S18, so the expanded review sheet shows them.
+    private static func s357Surfaces(now: Date) -> Launch {
+        let base = attention(now: now)
+        let longReworkNote = "撮影が古い版のままです。440幅の画面も不足しています。検収シートの列と、詳細カードの開閉、どちらも新しい版で確認できるようにしてください。"
+        let s18 = session(id: "ses_fixture_s18", ref: "S18", name: "Hortensia｜Sessions表示", phase: "awaiting_review",
+                          account: "ultra2", updatedAt: now.addingTimeInterval(-600),
+                          reviewer: [
+                              "status": "rework", "verifierBy": "reviewer", "reworkCount": 2,
+                              "note": longReworkNote,
+                              "evidence": "スクリーンショット3枚とログを確認しました。撮影日時は前日の版です。",
+                              "checkedItems": ["Sessions の並び", "計算セル", "検収シート", "詳細シート"],
+                              "surfaceTruth": [
+                                  "ok": false,
+                                  "required": ["ios_testflight", "mac_app", "web_top_route", "drive_video"],
+                                  "failedCodes": ["surface_truth_ios_unverified", "surface_truth_missing_proof"],
+                              ],
+                              "checkedCount": 4, "unmetCount": 2, "residualCount": 1,
+                              "updatedAt": at(now, 600),
+                          ])
+        let rows = base.sessions.map { $0.id == "ses_fixture_s18" ? s18 : $0 }
+        return Launch(name: "s357-surfaces", snapshot: base.snapshot, sessions: rows)
     }
 
     private static func limited(now: Date) -> Launch {

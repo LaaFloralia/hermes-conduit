@@ -1357,6 +1357,40 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertTrue(parked.followsConversation)
     }
 
+    func testWorkTranscriptScrollMacReviewerFocusDoesNotRejumpAfterDrag() {
+        // On the Mac `reviewFocusID` stays set while the reviewer session is
+        // selected, so `focusReviewer` remains true across geometry passes.
+        var scroll = LAAWorkTranscriptScrollState()
+        let tall = LAAWorkTranscriptGeometry(contentHeight: 2400, containerHeight: 700, contentOffsetY: 0, bottomInset: 0)
+        XCTAssertEqual(
+            scroll.applyGeometry(tall, openingReady: true, needsDecision: false, focusReviewer: true, isUserScrolling: false, isScrollIdle: true),
+            .top
+        )
+        XCTAssertTrue(scroll.parkedOnReviewer)
+
+        // Dragging away from the top clears the park; the next pass with the
+        // same focus must not send the page back to the top.
+        scroll.userStartedDrag()
+        let dragged = LAAWorkTranscriptGeometry(contentHeight: 2400, containerHeight: 700, contentOffsetY: 900, bottomInset: 0)
+        XCTAssertNil(
+            scroll.applyGeometry(dragged, openingReady: true, needsDecision: false, focusReviewer: true, isUserScrolling: false, isScrollIdle: true)
+        )
+        XCTAssertFalse(scroll.parkedOnReviewer)
+        XCTAssertFalse(scroll.followsConversation)
+        XCTAssertNil(
+            scroll.applyGeometry(dragged, openingReady: true, needsDecision: false, focusReviewer: true, isUserScrolling: false, isScrollIdle: true)
+        )
+        XCTAssertFalse(scroll.parkedOnReviewer)
+
+        // Selecting another session resets the state so the next reviewer jump works.
+        scroll.resetForSession()
+        XCTAssertEqual(
+            scroll.applyGeometry(tall, openingReady: true, needsDecision: false, focusReviewer: true, isUserScrolling: false, isScrollIdle: true),
+            .top
+        )
+        XCTAssertTrue(scroll.parkedOnReviewer)
+    }
+
     /// A busy picture of `pixels` drawn as `tile`-pixel squares in a fixed pseudo-random order,
     /// held at `scale` (3 is an iPhone screenshot as UIKit hands it over).
     private func busyPicture(pixels: CGSize, tile: CGFloat, scale: CGFloat) -> UIImage {

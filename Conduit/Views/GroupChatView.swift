@@ -1798,12 +1798,20 @@ private struct MentionSuggestionSurface: ViewModifier {
     #if LAA_BUILD
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.laaBubble) private var bubble
+    @Environment(\.colorSchemeContrast) private var contrast
     #endif
 
     @ViewBuilder func body(content: Content) -> some View {
         #if LAA_BUILD
         if bubble == .glass {
-            content.laaChatReadingSurface(.metadata, radius: cornerRadius)
+            content
+                .overlay {
+                    shape.strokeBorder(LAAColor.separator,
+                                       lineWidth: contrast == .increased ? LAAStroke.ruleStrong : LAAStroke.rule)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                .laaChatReadingSurface(.metadata, radius: cornerRadius)
         } else {
             content.laaInteractiveGlass(in: shape, interactive: false)
         }

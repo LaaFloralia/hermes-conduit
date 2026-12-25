@@ -763,6 +763,17 @@ struct LAAWorkDesktopSessionsView: View {
             }
             guard LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen) else { return }
             await load()
+            #if DEBUG
+            // `-laa-work-review-focus <sessionID>`: open that fixture session
+            // with the reviewer sheet focused, for deterministic captures.
+            if let focusIndex = ProcessInfo.processInfo.arguments.firstIndex(of: "-laa-work-review-focus"),
+               focusIndex + 1 < ProcessInfo.processInfo.arguments.count {
+                let focusID = ProcessInfo.processInfo.arguments[focusIndex + 1]
+                if displayedSessions.contains(where: { $0.id == focusID }) {
+                    openResolvedSession(focusID, archived: false, focusReviewer: true)
+                }
+            }
+            #endif
             // The phone's list re-reads every five seconds. Without the same
             // here a row kept its old state, model and time for as long as
             // the window stayed open.

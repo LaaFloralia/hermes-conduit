@@ -351,6 +351,53 @@ final class LAABackgroundFixture: ObservableObject {
             app.setTurnStateForTesting(.synchronizing)
             app.errorMessage = AppLocalization.string("Unable to refresh this conversation. Try again.")
         }
+        #if DEBUG
+        // `-LAA_FIXTURE_RECONNECT <state>`: deterministic reconnect/repair
+        // surfaces for capture (reconnecting, slow, offline, signin, repair,
+        // midreply).
+        if let reconnect = args.firstIndex(of: "-LAA_FIXTURE_RECONNECT").flatMap({ args.indices.contains($0 + 1) ? args[$0 + 1] : nil }) {
+            let fixtureConnection = HermesConnection(baseUrl: "https://background-ui-test.invalid", ticket: "fixture")
+            switch reconnect {
+            case "reconnecting":
+                app.connection = fixtureConnection
+                app.isConnected = false
+                app.isConnecting = true
+                app.setTurnStateForTesting(.reconnecting)
+            case "slow":
+                app.connection = fixtureConnection
+                app.isConnected = false
+                app.isConnecting = false
+                app.setTurnStateForTesting(.reconnecting)
+                app.laaFixtureSetRecoveryStartedAt(ContinuousClock.now)
+                app.recoveryNow = { ContinuousClock.now + .seconds(200) }
+            case "offline":
+                app.connection = fixtureConnection
+                app.isConnected = false
+                app.isConnecting = false
+                app.laaFixtureSetNetworkPathUsable(false)
+            case "signin":
+                app.connection = fixtureConnection
+                app.isConnected = false
+                app.isConnecting = false
+                app.showLogin = true
+                app.laaFixtureSetLastConnectionFailure(.loginRequired)
+            case "repair":
+                app.connection = fixtureConnection
+                app.isConnected = false
+                app.isConnecting = false
+                app.laaFixtureSetLastConnectionFailure(.authenticationRejected)
+                app.laaFixtureSetRecoveryStartedAt(ContinuousClock.now)
+                app.recoveryNow = { ContinuousClock.now + .seconds(200) }
+            case "midreply":
+                app.connection = fixtureConnection
+                app.isConnected = false
+                app.isConnecting = true
+                app.setTurnStateForTesting(.reconnecting)
+            default:
+                break
+            }
+        }
+        #endif
         self.state = app
         self.bots = bots
     }

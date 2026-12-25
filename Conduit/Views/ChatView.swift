@@ -2306,7 +2306,18 @@ struct SteerBubble: View {
     @Environment(\.laaBubble) private var bubble
     @Environment(\.laaInsideChatPlate) private var insidePlate
     private var glass: Bool { bubble == .glass && !insidePlate }
+#else
+    private var glass: Bool { false }
 #endif
+
+    /// Matches the gap beside `Read` in the transcript action row.
+    private var steerActionSpacing: CGFloat {
+#if LAA_BUILD
+        LAASpacing.x2
+#else
+        8
+#endif
+    }
 
     var body: some View {
         HStack {
@@ -2315,11 +2326,12 @@ struct SteerBubble: View {
                 SteerMessageContent(
                     message: message,
                     sizeCategory: sizeCategory,
-                    chatTextSize: chatTextSize
+                    chatTextSize: chatTextSize,
+                    glass: glass
                 )
                 .equatable()
 
-                HStack(spacing: 2) {
+                HStack(spacing: steerActionSpacing) {
                     Spacer(minLength: 0)
                     MessageTimestampLabel(timestamp: message.timestamp)
 #if LAA_BUILD
@@ -2340,6 +2352,9 @@ struct SteerMessageContent: View, Equatable {
     let sizeCategory: ContentSizeCategory
     /// Explicit chat text-size input — see UserMessageContent.
     let chatTextSize: ChatTextAppearance
+    /// Inside the glass conversation the steer bubble takes the owner reading
+    /// surface instead of a bare translucent tint.
+    var glass = false
 
     /// One line of the reply's body text, for the icon's box.
     private var bodyLineHeight: CGFloat {
@@ -2374,6 +2389,9 @@ struct SteerMessageContent: View, Equatable {
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 10)
+#if LAA_BUILD
+        .modifier(SteerBubbleSurface(glass: glass))
+#else
         .background(
             Color.conduitAura.opacity(0.10),
             in: RoundedRectangle(cornerRadius: 21, style: .continuous)
@@ -2382,6 +2400,7 @@ struct SteerMessageContent: View, Equatable {
             RoundedRectangle(cornerRadius: 21, style: .continuous)
                 .strokeBorder(Color.conduitAura.opacity(0.32), lineWidth: 1)
         }
+#endif
         .textSelection(.enabled)
 #if LAA_BUILD
         .accessibilityElement(children: .contain)
@@ -2393,6 +2412,28 @@ struct SteerMessageContent: View, Equatable {
 }
 
 #if LAA_BUILD
+/// The steer bubble's plate: the owner reading surface in glass, the lighter
+/// outlined tint otherwise.
+private struct SteerBubbleSurface: ViewModifier {
+    let glass: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if glass {
+            content.laaChatReadingSurface(.owner, radius: 21, fallback: Color.conduitAura.opacity(0.10))
+        } else {
+            content
+                .background(
+                    Color.conduitAura.opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 21, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 21, style: .continuous)
+                        .strokeBorder(Color.conduitAura.opacity(0.32), lineWidth: 1)
+                }
+        }
+    }
+}
+
 private extension ChatMessage {
     var ownerImageCount: Int { attachments?.count(where: { $0.kind == .image }) ?? 0 }
 }

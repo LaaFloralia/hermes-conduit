@@ -7051,6 +7051,20 @@ final class AppState: ObservableObject {
     /// When this drop's first backed-off retry ran; nil while connected.
     private var recoveryStartedAt: ContinuousClock.Instant?
     #endif
+    #if DEBUG && LAA_BUILD
+    /// Fixture seam: seed the recovery clock for `-LAA_FIXTURE_RECONNECT`.
+    func laaFixtureSetRecoveryStartedAt(_ instant: ContinuousClock.Instant?) {
+        recoveryStartedAt = instant
+    }
+    /// Fixture seam: force the path monitor's usable flag.
+    func laaFixtureSetNetworkPathUsable(_ usable: Bool) {
+        networkPathUsable = usable
+    }
+    /// Fixture seam: seed the classified failure for reconnect fixtures.
+    func laaFixtureSetLastConnectionFailure(_ failure: ConnectionFailure?) {
+        lastConnectionFailure = failure
+    }
+    #endif
     /// Whether the UI scene is active. Backgrounded scene updates must
     /// complete within ~10s of wall clock before the watchdog kills the app
     /// (0x8BADF00D), so reconnect work is deferred while this is false.

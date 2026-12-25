@@ -859,6 +859,16 @@ final class HermesClientTests: XCTestCase {
         // enforce the same Hermes display contract: synthetic rows tagged
         // with `display_kind` never become human user bubbles, and hidden
         // scaffolding disappears entirely.
+        let defaults = UserDefaults.standard
+        let previous = defaults.string(forKey: AppLanguageStore.defaultsKey)
+        defaults.set(AppLanguage.source.rawValue, forKey: AppLanguageStore.defaultsKey)
+        defer {
+            if let previous {
+                defaults.set(previous, forKey: AppLanguageStore.defaultsKey)
+            } else {
+                defaults.removeObject(forKey: AppLanguageStore.defaultsKey)
+            }
+        }
         let transport = FakeTransport()
         let socket = FakeSocket()
         transport.nextSocket = { socket }
