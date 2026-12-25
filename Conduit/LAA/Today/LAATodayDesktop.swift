@@ -301,6 +301,21 @@ struct LAATodayDesktopView: View {
                         LAATabHeaderRow(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
                         LAATodaySectionSelector(selection: $section)
                         compactDayHeaderBar(scale: scale)
+                        if calendar.loaded || !calendar.events.isEmpty {
+                            let flow = LAATodayExecutionFlowModel.scheduleSummary(
+                                events: calendar.events,
+                                day: calendar.selectedDate,
+                                now: LAATodayClock.now()
+                            )
+                            LAATodayExecutionFlowStrip(
+                                stages: flow.stages,
+                                identifier: "laa.today.schedule.flow"
+                            ) { stage in
+                                if let id = stage.targetID {
+                                    selectedEventID = id
+                                }
+                            }
+                        }
                         if let deepLinkError {
                             Text(verbatim: deepLinkError)
                                 .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)

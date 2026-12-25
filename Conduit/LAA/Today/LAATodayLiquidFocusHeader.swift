@@ -139,6 +139,8 @@ struct LAATodayLiquidFocusHeader: View {
     let collapseProgress: CGFloat
     /// How far the ground runs past the content on both sides (the screen's edge on iPhone).
     var bleed: CGFloat = 0
+    var doneCount: Int = 0
+    var nextTitle: String? = nil
     var onSelectFocus: ((LAATodayFocusEntry) -> Void)? = nil
 
     @Environment(\.laaPalette) private var palette
@@ -183,6 +185,13 @@ struct LAATodayLiquidFocusHeader: View {
                         Text(verbatim: isNow ? "Focus now" : "Up next")
                             .font(.system(size: LAACanvas.iphone.heading, weight: .semibold))
                             .lineLimit(1)
+                        if doneCount > 0 {
+                            Text(verbatim: "Done \(doneCount)")
+                                .font(.system(size: LAACanvas.iphone.label, weight: .medium))
+                                .monospacedDigit()
+                                .opacity(0.76)
+                                .lineLimit(1)
+                        }
                         Spacer(minLength: LAASpace.s8)
                         Text(verbatim: Self.countdown(minutes: focus.remainingMinutes(at: now), isNow: isNow))
                             .font(.system(size: LAACanvas.iphone.small, weight: .medium))
@@ -193,7 +202,11 @@ struct LAATodayLiquidFocusHeader: View {
                     HStack(spacing: LAASpace.s8) {
                         chip(focus.title, filled: true).layoutPriority(1)
                         chip(LAATodayTimeFormatter.range(start: focus.start, end: focus.end)).fixedSize()
-                        if let location = focus.location, !location.isEmpty { chip(location) }
+                        if isNow, let nextTitle, !nextTitle.isEmpty {
+                            chip("Next · \(nextTitle)")
+                        } else if let location = focus.location, !location.isEmpty {
+                            chip(location)
+                        }
                     }
                 }
                 .foregroundStyle(palette.onAccent)

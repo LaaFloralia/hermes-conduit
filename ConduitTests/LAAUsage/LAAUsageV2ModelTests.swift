@@ -166,9 +166,9 @@ final class LAAUsageV2ModelTests: XCTestCase {
     func testEveryServiceIsACardAndTheRetiredOnesAreGone() {
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["google-ai-pro", "codex", "claude"])
         XCTAssertEqual(LAAWidgetUsageBuilder.cardSlots.map(\.name),
-                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "DeepInfra", "Refuseless", "Claude API"])
+                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "OpenGateway", "DeepInfra", "Refuseless", "Claude API"])
         XCTAssertEqual(LAAWidgetUsageBuilder.activeCardSlots.map(\.name),
-                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "DeepInfra", "Refuseless"])
+                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "OpenGateway", "DeepInfra", "Refuseless"])
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.provider),
                        ["claude-api"])
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.name),

@@ -209,6 +209,8 @@ struct LAATodayLiquidJoinBand: View {
     let now: Date
     let bleed: CGFloat
     let reduceMotion: Bool
+    var doneCount: Int = 0
+    var nextTitle: String? = nil
     let onSelect: (LAATodayFocusEntry) -> Void
 
     var body: some View {
@@ -218,6 +220,8 @@ struct LAATodayLiquidJoinBand: View {
             now: now,
             collapseProgress: candidate == nil ? 1 : join.progress,
             bleed: bleed,
+            doneCount: doneCount,
+            nextTitle: nextTitle,
             onSelectFocus: onSelect
         )
         .animation(LAAGlassMotion.spring(.week, reduceMotion: reduceMotion), value: candidate == nil)

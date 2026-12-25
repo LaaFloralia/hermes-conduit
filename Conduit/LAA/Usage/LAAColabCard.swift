@@ -124,6 +124,7 @@ struct LAAColabCard: View {
         LAAUsageProviderCard(
             provider: "colab",
             name: "Colab",
+            role: "GPU · Media",
             windows: display.windows,
             note: typeSize.isAccessibilitySize ? nil : display.runtime,
             now: now

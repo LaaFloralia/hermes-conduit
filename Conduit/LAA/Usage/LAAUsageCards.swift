@@ -802,6 +802,7 @@ enum LAACapacityBytes {
 struct LAAUsageProviderCard<Accessory: View, Extra: View>: View {
     let provider: String
     let name: String
+    var role: String? = nil
     let windows: [LAAUsageCardWindow]
     let note: String?
     var noteIsStale: Bool = false
@@ -814,8 +815,29 @@ struct LAAUsageProviderCard<Accessory: View, Extra: View>: View {
         VStack(alignment: .leading, spacing: tokens.gap) {
             HStack(alignment: .center, spacing: LAASpace.s8) {
                 if LAAUsageProviderMark.exists(for: provider) { LAAUsageProviderMark(provider: provider) }
-                Text(verbatim: name).laaFont(tokens.headerName, weight: .medium).foregroundStyle(LAAColor.text)
-                    .accessibilityAddTraits(.isHeader)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                        Text(verbatim: name).laaFont(tokens.headerName, weight: .medium).foregroundStyle(LAAColor.text)
+                            .accessibilityAddTraits(.isHeader)
+                            .fixedSize()
+                        if let role {
+                            Text(verbatim: role)
+                                .laaFont(tokens.windowLabel)
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .lineLimit(1)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: name).laaFont(tokens.headerName, weight: .medium).foregroundStyle(LAAColor.text)
+                            .accessibilityAddTraits(.isHeader)
+                        if let role {
+                            Text(verbatim: role)
+                                .laaFont(tokens.windowLabel)
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .lineLimit(1)
+                        }
+                    }
+                }
                 Spacer(minLength: LAASpacing.x2)
                 if let note {
                     Text(verbatim: note).laaTextStyle(.note).monospacedDigit()
@@ -843,9 +865,9 @@ struct LAAUsageProviderCard<Accessory: View, Extra: View>: View {
 }
 
 extension LAAUsageProviderCard where Extra == EmptyView {
-    init(provider: String, name: String, windows: [LAAUsageCardWindow], note: String?, noteIsStale: Bool = false, now: Date,
+    init(provider: String, name: String, role: String? = nil, windows: [LAAUsageCardWindow], note: String?, noteIsStale: Bool = false, now: Date,
          @ViewBuilder accessory: @escaping () -> Accessory) {
-        self.init(provider: provider, name: name, windows: windows, note: note, noteIsStale: noteIsStale, now: now,
+        self.init(provider: provider, name: name, role: role, windows: windows, note: note, noteIsStale: noteIsStale, now: now,
                   accessory: accessory, extra: { EmptyView() })
     }
 }

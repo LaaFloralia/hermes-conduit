@@ -1027,6 +1027,18 @@ struct LAATodayPaymentsView: View {
                 )
                 .zIndex(2)
 
+                let annualSum = store.showAnnualOverview
+                    ? annualTotals.reduce(0) { $0 + $1.totalYen }
+                    : nil
+                LAATodayRuledMetricsRow(
+                    metrics: LAATodayExecutionFlowModel.paymentsMetrics(
+                        summary: summary,
+                        annualSum: annualSum,
+                        showAnnual: store.showAnnualOverview
+                    ),
+                    identifier: "laa.today.payments.metrics"
+                )
+
                 calendarPad(summary: summary, annualTotals: annualTotals)
                     .zIndex(1)
             }

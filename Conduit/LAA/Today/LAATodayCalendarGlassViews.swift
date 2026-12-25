@@ -1517,12 +1517,18 @@ struct LAATodayDayTimelineView: View {
         now: Date,
         onSelect: @escaping (LAACalendarEvent) -> Void
     ) -> some View {
+        let flow = LAATodayExecutionFlowModel.scheduleSummary(
+            entries: dayTimedEvents.map(LAATodayFocusEntry.init(event:)),
+            now: now
+        )
         LAATodayLiquidJoinBand(
             join: join,
             candidate: Self.focusHeaderState(events: dayTimedEvents, at: now).map { ($0.entry, $0.isNow) },
             now: now,
             bleed: bleed,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion,
+            doneCount: flow.doneCount,
+            nextTitle: flow.next?.title
         ) { entry in
             if let matched = dayTimedEvents.first(where: { $0.id == entry.id }) { onSelect(matched) }
         }

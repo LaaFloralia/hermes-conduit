@@ -909,6 +909,26 @@ struct LAATodayRoutineView: View {
                 .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: store.activeTagID)
                 .sensoryFeedback(.selection, trigger: store.activeTagID)
             }
+
+            if !store.items.isEmpty {
+                LAATodayRuledMetricsRow(
+                    metrics: LAATodayExecutionFlowModel.routineMetrics(
+                        items: store.items,
+                        checkedIDs: store.checkedIDs,
+                        now: today
+                    ),
+                    identifier: "laa.today.routine.metrics"
+                ) { metric in
+                    guard let id = metric.targetID,
+                          let matched = store.items.first(where: { $0.id == id }) else { return }
+                    if desktop {
+                        userClearedSelection = false
+                        desktopSelectedID = matched.id
+                    } else {
+                        inspectedItem = matched
+                    }
+                }
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.routine.tagBar")
