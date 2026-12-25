@@ -70,12 +70,19 @@ struct LAAWorkReviewerPollState: Equatable {
 
 /// Review changes independently of the Sessions list's conditional GET.
 struct LAAWorkReviewer: View {
+    struct PipelineConfig {
+        let isVisible: Bool
+        var refreshToken: Int = 0
+        var onOpenSwarmSession: ((String) -> Void)? = nil
+    }
+
     let tally: LAAWorkReviewerTally
     var sessions: [LAAWorkSession] = []
     var hasLoadedSessions = true
     var onOpenSession: ((String) -> Void)? = nil
     var compact = false
     var inline = false
+    var pipeline: PipelineConfig? = nil
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var phase
     @Environment(\.laaDesktop) private var desktop
@@ -87,6 +94,9 @@ struct LAAWorkReviewer: View {
     @State private var loading = true
     @State private var showingActivity = false
     @State private var pendingOpenSessionID: String?
+    @State private var intakeTone: LAAWorkPipelineCardTone = .idle
+    @State private var swarmsTone: LAAWorkPipelineCardTone = .idle
+    @State private var releaseTone: LAAWorkPipelineCardTone = .idle
 
     #if DEBUG
     private var fixture: LAAWorkReviewerFixture.Launch? { LAAWorkReviewerFixture.launched }
@@ -254,30 +264,130 @@ struct LAAWorkReviewer: View {
         .accessibilityValue(Text(verbatim: accessibilityValue))
         .accessibilityHint(Text(verbatim: "検収の詳細を表示"))
         .accessibilityIdentifier("work.sessions.reviewer")
-        .sheet(isPresented: $showingActivity, onDismiss: {
-            if let id = pendingOpenSessionID {
-                pendingOpenSessionID = nil
-                onOpenSession?(id)
-            }
-        }) {
-            LAAReviewerActivity(
-                snapshot: snapshot,
-                tally: displayTally,
-                sessions: displaySessions,
-                listLoaded: listLoaded,
-                onOpenSession: onOpenSession == nil ? nil : { id in pendingOpenSessionID = id }
-            )
-            .laaSheetSize(.form)
+    }
+
+    private var pipelineVeritasMetric: LAAWorkPipelineMetric {
+        LAAWorkPipelinePresentation.veritas(snapshot: snapshot, tally: displayTally, loading: isLoading)
+    }
+
+    private var pipelineReviewerButton: some View {
+        let metric = pipelineVeritasMetric
+        return Button { showingActivity = true } label: {
+            LAAWorkPipelineCardContent(stage: .veritas, metric: metric, desktop: desktop)
+                .laaWorkPipelineCard(tone: metric.tone)
         }
+        .buttonStyle(LAATactileButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text(verbatim: "Veritas"))
+        .accessibilityValue(Text(verbatim: accessibilityValue))
+        .accessibilityHint(Text(verbatim: "検収の詳細を表示"))
+        .accessibilityIdentifier("work.sessions.reviewer")
     }
 
     private var computeCell: some View {
         LAAWorkComputeCell(compute: snapshot?.compute, sessions: displaySessions, listLoaded: listLoaded)
     }
 
+    private func pipelineView(_ config: PipelineConfig) -> some View {
+        let routerMetric = LAAWorkPipelinePresentation.router(compute: snapshot?.compute)
+        let veritasMetric = pipelineVeritasMetric
+        let runningSessions = displaySessions.filter { !$0.isArchived && ["running", "created"].contains($0.phase) }
+        let runningCount = LAAWorkSessionTally(sessions: displaySessions).running
+        let tones: [LAAWorkPipelineStage: LAAWorkPipelineCardTone] = [
+            .intake: intakeTone,
+            .router: routerMetric.tone,
+            .swarms: swarmsTone,
+            .veritas: veritasMetric.tone,
+            .release: releaseTone
+        ]
+        return Group {
+            if LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
+                VStack(alignment: .leading, spacing: 0) {
+                    LAAWorkPipelineIntakeCard(
+                        desktop: desktop,
+                        accessibilityRowMode: true,
+                        onToneChange: { intakeTone = $0 }
+                    )
+                    Rectangle()
+                        .fill(LAAColor.separator)
+                        .frame(height: LAAStroke.rule)
+                        .accessibilityHidden(true)
+                    reviewerButton
+                    Rectangle()
+                        .fill(LAAColor.separator)
+                        .frame(height: LAAStroke.rule)
+                        .accessibilityHidden(true)
+                    computeCell
+                    LAAWorkDotsStrip(
+                        isVisible: config.isVisible,
+                        refreshToken: config.refreshToken,
+                        showTopRule: true,
+                        pipelineCard: false,
+                        runningSessions: runningSessions,
+                        runningCountOverride: runningCount,
+                        hasLoadedSessions: listLoaded,
+                        onToneChange: { swarmsTone = $0 },
+                        onOpenSession: config.onOpenSwarmSession
+                    )
+                    LAAWorkBuildEnvStrip(
+                        isVisible: config.isVisible,
+                        refreshToken: config.refreshToken,
+                        showTopRule: true,
+                        pipelineCard: false,
+                        onToneChange: { releaseTone = $0 }
+                    )
+                }
+            } else {
+                LAAWorkPipelineLayout(scale: LAAType.platformScale, desktop: desktop) {
+                    LAAWorkPipelineIntakeCard(
+                        desktop: desktop,
+                        onToneChange: { intakeTone = $0 }
+                    )
+                    LAAWorkComputeCell(
+                        compute: snapshot?.compute,
+                        sessions: displaySessions,
+                        listLoaded: listLoaded,
+                        pipelineCard: true
+                    )
+                    LAAWorkDotsStrip(
+                        isVisible: config.isVisible,
+                        refreshToken: config.refreshToken,
+                        showTopRule: false,
+                        pipelineCard: true,
+                        runningSessions: runningSessions,
+                        runningCountOverride: runningCount,
+                        hasLoadedSessions: listLoaded,
+                        onToneChange: { swarmsTone = $0 },
+                        onOpenSession: config.onOpenSwarmSession
+                    )
+                    pipelineReviewerButton
+                    LAAWorkBuildEnvStrip(
+                        isVisible: config.isVisible,
+                        refreshToken: config.refreshToken,
+                        showTopRule: false,
+                        pipelineCard: true,
+                        onToneChange: { releaseTone = $0 }
+                    )
+                }
+                .background(
+                    LAAWorkPipelineConnectorsView(
+                        scale: LAAType.platformScale,
+                        desktop: desktop,
+                        tones: tones
+                    )
+                )
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work.sessions.pipeline")
+    }
+
     var body: some View {
         Group {
-            if typeSize.isAccessibilitySize {
+            if let pipeline {
+                pipelineView(pipeline)
+            } else if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 0) {
                     reviewerButton
                     Rectangle()
@@ -298,6 +408,21 @@ struct LAAWorkReviewer: View {
             }
         }
         .frame(minWidth: inline ? 340 : nil)
+        .sheet(isPresented: $showingActivity, onDismiss: {
+            if let id = pendingOpenSessionID {
+                pendingOpenSessionID = nil
+                onOpenSession?(id)
+            }
+        }) {
+            LAAReviewerActivity(
+                snapshot: snapshot,
+                tally: displayTally,
+                sessions: displaySessions,
+                listLoaded: listLoaded,
+                onOpenSession: onOpenSession == nil ? nil : { id in pendingOpenSessionID = id }
+            )
+            .laaSheetSize(.form)
+        }
         .task(id: "\(bridge.revision)-\(visible)") {
             if hasFixture {
                 if loading { loading = false }

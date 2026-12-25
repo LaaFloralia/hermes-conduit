@@ -13,8 +13,12 @@ struct LAAWorkBuildEnvStrip: View {
     let isVisible: Bool
     var refreshToken: Int = 0
     var showTopRule: Bool = true
+    var pipelineCard: Bool = false
+    var onToneChange: ((LAAWorkPipelineCardTone) -> Void)? = nil
 
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.laaDesktop) private var desktop
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var poll = LAAWorkBuildEnvPollState()
     @State private var selectedLane: LAAWorkBuildEnvLaneID?
 
@@ -47,26 +51,36 @@ struct LAAWorkBuildEnvStrip: View {
         let current = effectivePoll
         let xcc = LAAWorkBuildEnvPresentation.display(laneID: .xcodeCloud, poll: current)
         let grok = LAAWorkBuildEnvPresentation.display(laneID: .grokMacVm, poll: current)
+        let cardTone = LAAWorkPipelinePresentation.releaseTone(buildEnvPoll: current)
 
-        VStack(alignment: .leading, spacing: 0) {
-            if showTopRule {
-                Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+        Group {
+            if pipelineCard && !LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
+                pipelineCardView(poll: current, xcc: xcc, grok: grok, cardTone: cardTone)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    if showTopRule {
+                        Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                    }
+                    HStack(alignment: .center, spacing: 0) {
+                        laneCell(xcc)
+                            .padding(.trailing, LAASpace.s8)
+                        Rectangle()
+                            .fill(LAAColor.separator)
+                            .frame(width: LAAStroke.rule, height: 28)
+                            .accessibilityHidden(true)
+                        laneCell(grok)
+                            .padding(.leading, LAASpace.s8)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(alignment: .center, spacing: 0) {
-                laneCell(xcc)
-                    .padding(.trailing, LAASpace.s8)
-                Rectangle()
-                    .fill(LAAColor.separator)
-                    .frame(width: LAAStroke.rule, height: 28)
-                    .accessibilityHidden(true)
-                laneCell(grok)
-                    .padding(.leading, LAASpace.s8)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.sessions.buildEnv")
+        .onChange(of: cardTone, initial: true) { _, nextTone in
+            onToneChange?(nextTone)
+        }
         .sheet(item: $selectedLane) { laneID in
             LAAWorkBuildEnvDetailSheet(selectedLaneID: laneID, poll: effectivePoll)
                 .laaSheetSize(.form)
@@ -89,6 +103,186 @@ struct LAAWorkBuildEnvStrip: View {
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             }
         }
+    }
+
+    private func pipelineCardView(
+        poll: LAAWorkBuildEnvPollState,
+        xcc: LAAWorkBuildEnvLaneDisplay,
+        grok: LAAWorkBuildEnvLaneDisplay,
+        cardTone: LAAWorkPipelineCardTone
+    ) -> some View {
+        let iconSize = LAAIconSize.inline * LAAType.platformScale
+        let xccTone = pipelineLaneTone(laneID: .xcodeCloud, poll: poll, fallback: xcc.mark)
+        let grokTone = pipelineLaneTone(laneID: .grokMacVm, poll: poll, fallback: grok.mark)
+        return Group {
+            if desktop {
+                // Top band: stage header; bottom band: 28pt-scaled lanes with 4pt bottom inset
+                // so lane minY (40*scale) stays below Card 03's Dots midY (36*scale).
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        selectedLane = .xcodeCloud
+                    } label: {
+                        LAAWorkPipelineDesktopHeader(stage: .release, tone: cardTone)
+                            .padding(.horizontal, LAASpace.s12)
+                            .padding(.top, LAASpace.s12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: LAAWorkPipelineStage.release.desktopTitle))
+                    .accessibilityHint(Text(verbatim: "ビルド環境の詳細を表示"))
+                    .accessibilityIdentifier("work.sessions.pipeline.release")
+
+                    pipelineLanesPair(
+                        xcc: xcc, xccTone: xccTone,
+                        grok: grok, grokTone: grokTone,
+                        desktopBand: true
+                    )
+                    .padding(.horizontal, LAASpace.s8)
+                    .padding(.bottom, LAASpace.s4 * LAAType.platformScale)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            } else {
+                // iPhone Tier 3 (48pt full-width bar): 05 Release | Xcode Cloud | Grok VM
+                HStack(alignment: .center, spacing: 0) {
+                    Button {
+                        selectedLane = .xcodeCloud
+                    } label: {
+                        HStack(alignment: .center, spacing: LAASpace.s4) {
+                            Text(verbatim: LAAWorkPipelineStage.release.numeral)
+                                .laaTextStyle(.note)
+                                .monospacedDigit()
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .fixedSize(horizontal: true, vertical: false)
+                            LAAIconImage(.iphone, size: iconSize)
+                                .environment(\.laaIconMono, true)
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .accessibilityHidden(true)
+                            Text(verbatim: LAAWorkPipelineStage.release.compactTitle)
+                                .laaTextStyle(.secondary)
+                                .fontWeight(.medium)
+                                .foregroundStyle(LAAColor.text)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .padding(.leading, LAASpace.s12)
+                        .padding(.trailing, LAASpace.s8)
+                        .frame(minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: LAAWorkPipelineStage.release.compactTitle))
+                    .accessibilityHint(Text(verbatim: "ビルド環境の詳細を表示"))
+                    .accessibilityIdentifier("work.sessions.pipeline.release")
+
+                    Rectangle()
+                        .fill(LAAColor.separator)
+                        .frame(width: LAAStroke.rule, height: LAASpace.s24)
+                        .accessibilityHidden(true)
+
+                    pipelineLanesPair(
+                        xcc: xcc, xccTone: xccTone,
+                        grok: grok, grokTone: grokTone,
+                        desktopBand: false
+                    )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            }
+        }
+        .laaWorkPipelineCard(tone: cardTone)
+    }
+
+    private func pipelineLaneTone(
+        laneID: LAAWorkBuildEnvLaneID,
+        poll: LAAWorkBuildEnvPollState,
+        fallback: LAAWorkStatus
+    ) -> LAAWorkPipelineCardTone {
+        if let snapshot = poll.snapshot {
+            let state = laneID == .xcodeCloud ? snapshot.xcodeCloud.state : snapshot.grokMacVm.state
+            return LAAWorkPipelinePresentation.releaseLaneTone(state)
+        }
+        switch fallback {
+        case .running: return .active
+        case .decision: return .attention
+        case .error: return .error
+        case .done, .waiting, .stopped, .pending: return .idle
+        }
+    }
+
+    /// Chooses text vs icon mode for BOTH lanes together so Xcode Cloud and Grok VM
+    /// never render in mismatched styles at tight widths.
+    private func pipelineLanesPair(
+        xcc: LAAWorkBuildEnvLaneDisplay,
+        xccTone: LAAWorkPipelineCardTone,
+        grok: LAAWorkBuildEnvLaneDisplay,
+        grokTone: LAAWorkPipelineCardTone,
+        desktopBand: Bool
+    ) -> some View {
+        let ruleHeight: CGFloat = desktopBand
+            ? LAASpace.s16 * LAAType.platformScale
+            : LAASpace.s24
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 0) {
+                pipelineLaneButton(xcc, tone: xccTone, icon: .cloud, desktopBand: desktopBand, iconOnly: false)
+                Rectangle()
+                    .fill(LAAColor.separator)
+                    .frame(width: LAAStroke.rule * LAAType.platformScale, height: ruleHeight)
+                    .accessibilityHidden(true)
+                pipelineLaneButton(grok, tone: grokTone, icon: .mac, desktopBand: desktopBand, iconOnly: false)
+            }
+            HStack(alignment: .center, spacing: 0) {
+                pipelineLaneButton(xcc, tone: xccTone, icon: .cloud, desktopBand: desktopBand, iconOnly: true)
+                Rectangle()
+                    .fill(LAAColor.separator)
+                    .frame(width: LAAStroke.rule * LAAType.platformScale, height: ruleHeight)
+                    .accessibilityHidden(true)
+                pipelineLaneButton(grok, tone: grokTone, icon: .mac, desktopBand: desktopBand, iconOnly: true)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func pipelineLaneButton(
+        _ item: LAAWorkBuildEnvLaneDisplay,
+        tone: LAAWorkPipelineCardTone,
+        icon: LAAIcon,
+        desktopBand: Bool,
+        iconOnly: Bool
+    ) -> some View {
+        let iconSize = LAAIconSize.inline * LAAType.platformScale
+        let laneMinHeight: CGFloat = desktopBand
+            ? LAAWorkPipelineGeometry.desktopLaneHeight * LAAType.platformScale
+            : LAASpacing.minimumRowHeight
+        return Button {
+            selectedLane = item.laneID
+        } label: {
+            HStack(alignment: .center, spacing: LAASpace.s4) {
+                LAAWorkPipelineStateMark(tone: tone)
+                if iconOnly {
+                    LAAIconImage(icon, size: iconSize)
+                        .environment(\.laaIconMono, true)
+                        .foregroundStyle(tone == .idle ? LAAColor.secondaryText : tone.metricColor)
+                        .accessibilityHidden(true)
+                } else {
+                    Text(verbatim: item.laneName)
+                        .laaTextStyle(.note)
+                        .fontWeight(.medium)
+                        .foregroundStyle(tone == .idle ? LAAColor.text : tone.metricColor)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .padding(.horizontal, LAASpace.s8)
+            .frame(maxWidth: .infinity, minHeight: laneMinHeight, alignment: .center)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text(verbatim: item.accessibilityLabel))
+        .accessibilityValue(Text(verbatim: item.accessibilityValue))
+        .accessibilityHint(Text(verbatim: "ビルド環境の詳細を表示"))
+        .accessibilityIdentifier("work.sessions.buildEnv.\(item.laneID.rawValue)")
     }
 
     private func laneCell(_ item: LAAWorkBuildEnvLaneDisplay) -> some View {

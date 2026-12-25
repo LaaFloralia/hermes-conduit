@@ -630,24 +630,37 @@ struct LAAWorkComputeCell: View {
     var sessions: [LAAWorkSession] = []
     var listLoaded = true
     var now: Date = Date()
+    var pipelineCard = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.laaDesktop) private var desktop
     @State private var showingSheet = false
 
     private var header: LAAWorkComputeHeader {
         LAAWorkComputePresentation.header(compute: compute, now: now)
     }
 
+    private var pipelineMetric: LAAWorkPipelineMetric {
+        LAAWorkPipelinePresentation.router(compute: compute, now: now)
+    }
+
     var body: some View {
         Button { showingSheet = true } label: {
             Group {
-                if typeSize.isAccessibilitySize {
-                    accessibilityLayout
+                if pipelineCard && !LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
+                    LAAWorkPipelineCardContent(stage: .router, metric: pipelineMetric, desktop: desktop)
+                        .laaWorkPipelineCard(tone: pipelineMetric.tone)
                 } else {
-                    compactLayout
+                    Group {
+                        if typeSize.isAccessibilitySize {
+                            accessibilityLayout
+                        } else {
+                            compactLayout
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-            .contentShape(Rectangle())
         }
         .buttonStyle(LAATactileButtonStyle())
         .accessibilityElement(children: .ignore)

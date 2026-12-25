@@ -293,7 +293,29 @@ struct LAAWorkSessionsSection: View {
     }
 
     private var sessionsHeader: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s4) {
+        VStack(alignment: .leading, spacing: LAASpace.s12) {
+            if !showArchived {
+                LAAWorkReviewer(
+                    tally: LAAWorkReviewerTally(sessions: displayedSessions),
+                    sessions: displayedSessions,
+                    hasLoadedSessions: hasLoaded || showsReviewerFixture,
+                    onOpenSession: { sessionID in
+                        linkRequest.dismissPhoneSessionLink()
+                        linkedSessionFocusReviewer = true
+                        linkedSessionID = sessionID
+                    },
+                    compact: true,
+                    pipeline: .init(
+                        isVisible: shouldPoll,
+                        refreshToken: refreshID &+ dotsRefreshID,
+                        onOpenSwarmSession: { sessionID in
+                            linkRequest.dismissPhoneSessionLink()
+                            linkedSessionFocusReviewer = false
+                            linkedSessionID = sessionID
+                        }
+                    )
+                )
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: LAASpace.s8) {
                     viewPicker
@@ -305,32 +327,6 @@ struct LAAWorkSessionsSection: View {
                     headerStatusTrailing
                 }
             }
-            if !showArchived && (hasLoaded || showsReviewerFixture) {
-                LAAWorkReviewer(
-                    tally: LAAWorkReviewerTally(sessions: displayedSessions),
-                    sessions: displayedSessions,
-                    onOpenSession: { sessionID in
-                        linkRequest.dismissPhoneSessionLink()
-                        linkedSessionFocusReviewer = true
-                        linkedSessionID = sessionID
-                    },
-                    compact: true
-                )
-            }
-            LAAWorkDotsStrip(
-                isVisible: shouldPoll,
-                refreshToken: refreshID &+ dotsRefreshID,
-                showTopRule: true
-            ) { sessionID in
-                linkRequest.dismissPhoneSessionLink()
-                linkedSessionFocusReviewer = false
-                linkedSessionID = sessionID
-            }
-            LAAWorkBuildEnvStrip(
-                isVisible: shouldPoll,
-                refreshToken: refreshID &+ dotsRefreshID,
-                showTopRule: true
-            )
             Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
         }
     }

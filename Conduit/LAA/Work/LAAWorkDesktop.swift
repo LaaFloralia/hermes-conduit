@@ -514,188 +514,177 @@ struct LAAWorkDesktopSessionsView: View {
         let index = self.sessionIndex
         let ordered = index.ordered
         let projectsByID = index.projectsByID
-        LAAMacListDetail {
-            VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    HStack(spacing: LAASpace.s8) {
-                        LAASearchField(placeholder: "Search", text: $search,
-                                       identifier: "work.sessions.desktop.search", focus: $searchFocused)
-                            .accessibilityIdentifier("work.sessions.search")
-                            .onSubmit { handoffSearchToList(ordered) }
-                            .onKeyPress(.downArrow) {
-                                handoffSearchToList(ordered)
-                                return .handled
-                            }
-                        LAAChromeIconMenu(icon: .more, label: "List View", identifier: "work.sessions.menu") {
-                            Button { projectOrder = false } label: { Text(verbatim: "Recent First") }
-                            Button { projectOrder = true } label: { Text(verbatim: "By Project") }
-                            Button { scrollTargetID = nil; showArchived.toggle() } label: {
-                                Text(verbatim: showArchived ? "Recent" : LAACopy.WorkTab.archivedMenuLabel(archivedTotalCount))
-                            }
-                        }
-                    }
-                    // Only running Sessions are 実行中; the rest wait (BUS-508).
-                    if !showArchived && (hasLoaded || showsReviewerFixture) {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .center, spacing: LAASpace.s8) {
-                                LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: displayedSessions), compact: true)
-                                Spacer(minLength: LAASpace.s8)
-                                LAAWorkReviewer(
-                                    tally: LAAWorkReviewerTally(sessions: displayedSessions),
-                                    sessions: displayedSessions,
-                                    onOpenSession: { sessionID in
-                                        openResolvedSession(sessionID, archived: false, focusReviewer: true)
-                                    },
-                                    compact: true, inline: true
-                                )
-                            }
-                            VStack(alignment: .leading, spacing: LAASpace.s4) {
-                                LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: displayedSessions), compact: true)
-                                LAAWorkReviewer(
-                                    tally: LAAWorkReviewerTally(sessions: displayedSessions),
-                                    sessions: displayedSessions,
-                                    onOpenSession: { sessionID in
-                                        openResolvedSession(sessionID, archived: false, focusReviewer: true)
-                                    },
-                                    compact: true
-                                )
-                            }
-                        }
-                    } else if showArchived && hasLoaded,
-                              let total = LAAWorkRecentArchive.resolvedTotal(reported: archivedTotalCount, loadedCount: sessions.count) {
-                        HStack(spacing: LAASpace.s8) {
-                            Text(verbatim: LAACopy.WorkTab.archived)
-                                .laaTextStyle(.secondary).fontWeight(.medium).foregroundStyle(LAAColor.text)
-                            Text(verbatim: total.formatted())
-                                .laaTextStyle(.secondary).monospacedDigit().foregroundStyle(LAAColor.secondaryText)
-                                .accessibilityIdentifier("work.sessions.archivedTotal")
-                        }
-                    }
-                    if let failure, !showsReviewerFixture {
-                        LAAWorkFailure(text: failure) { Task { await load(userInitiated: true) } }
-                    }
-                    if engineDown && failure == nil { LAAWorkEngineDownLine() }
-                    if loading && !hasLoaded && displayedSessions.isEmpty { LAALoadingDots() }
-                    LAAWorkDotsStrip(
-                        isVisible: LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen),
+        let desktopPolling = LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen)
+        VStack(spacing: 0) {
+            if !showArchived {
+                LAAWorkReviewer(
+                    tally: LAAWorkReviewerTally(sessions: displayedSessions),
+                    sessions: displayedSessions,
+                    hasLoadedSessions: hasLoaded || showsReviewerFixture,
+                    onOpenSession: { sessionID in
+                        openResolvedSession(sessionID, archived: false, focusReviewer: true)
+                    },
+                    compact: true,
+                    pipeline: .init(
+                        isVisible: desktopPolling,
                         refreshToken: refreshID &+ reloadID,
-                        showTopRule: true
-                    ) { sessionID in
-                        openResolvedSession(sessionID, archived: false)
-                    }
-                    LAAWorkBuildEnvStrip(
-                        isVisible: LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen),
-                        refreshToken: refreshID &+ reloadID,
-                        showTopRule: true
+                        onOpenSwarmSession: { sessionID in
+                            openResolvedSession(sessionID, archived: false)
+                        }
                     )
-                }
+                )
                 .padding(.horizontal, LAASpacing.x3)
                 .padding(.vertical, LAASpace.s8)
-                Rectangle().fill(LAAColor.separator).frame(height: 1)
-                ScrollViewReader { scrollProxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(ordered.enumerated()), id: \.element.id) { rowOffset, session in
-                                if projectOrder {
-                                    let header = index.projectHeader(at: rowOffset, projectsByID: projectsByID)
-                                    if header.show {
-                                        let project = header.project
-                                        Text(verbatim: project?.name ?? "No Project")
-                                            .laaTextStyle(.section).foregroundStyle(LAAColor.secondaryText)
-                                            .padding(LAASpace.s12).frame(maxWidth: .infinity, alignment: .leading)
-                                            .contextMenu {
-                                                if let project {
-                                                    Button(String("Edit")) { editingProject = project }
-                                                    Button(String("Archive")) {
-                                                        archivePrompt = .project(project) {
-                                                            Task {
-                                                                do { try await LAAWorkHTTP.setProjectArchived(project, archived: true, bridge: bridge) }
-                                                                catch { archivePrompt = .refused(error) }
-                                                                reloadID += 1
+                .background(LAAColor.background)
+                Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+            }
+            LAAMacListDetail {
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: LAASpace.s4) {
+                        HStack(spacing: LAASpace.s8) {
+                            LAASearchField(placeholder: "Search", text: $search,
+                                           identifier: "work.sessions.desktop.search", focus: $searchFocused)
+                                .accessibilityIdentifier("work.sessions.search")
+                                .onSubmit { handoffSearchToList(ordered) }
+                                .onKeyPress(.downArrow) {
+                                    handoffSearchToList(ordered)
+                                    return .handled
+                                }
+                            LAAChromeIconMenu(icon: .more, label: "List View", identifier: "work.sessions.menu") {
+                                Button { projectOrder = false } label: { Text(verbatim: "Recent First") }
+                                Button { projectOrder = true } label: { Text(verbatim: "By Project") }
+                                Button { scrollTargetID = nil; showArchived.toggle() } label: {
+                                    Text(verbatim: showArchived ? "Recent" : LAACopy.WorkTab.archivedMenuLabel(archivedTotalCount))
+                                }
+                            }
+                        }
+                        // Only running Sessions are 実行中; the rest wait (BUS-508).
+                        if !showArchived && (hasLoaded || showsReviewerFixture) {
+                            LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: displayedSessions), compact: true)
+                        } else if showArchived && hasLoaded,
+                                  let total = LAAWorkRecentArchive.resolvedTotal(reported: archivedTotalCount, loadedCount: sessions.count) {
+                            HStack(spacing: LAASpace.s8) {
+                                Text(verbatim: LAACopy.WorkTab.archived)
+                                    .laaTextStyle(.secondary).fontWeight(.medium).foregroundStyle(LAAColor.text)
+                                Text(verbatim: total.formatted())
+                                    .laaTextStyle(.secondary).monospacedDigit().foregroundStyle(LAAColor.secondaryText)
+                                    .accessibilityIdentifier("work.sessions.archivedTotal")
+                            }
+                        }
+                        if let failure, !showsReviewerFixture {
+                            LAAWorkFailure(text: failure) { Task { await load(userInitiated: true) } }
+                        }
+                        if engineDown && failure == nil { LAAWorkEngineDownLine() }
+                        if loading && !hasLoaded && displayedSessions.isEmpty { LAALoadingDots() }
+                    }
+                    .padding(.horizontal, LAASpacing.x3)
+                    .padding(.vertical, LAASpace.s8)
+                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                    ScrollViewReader { scrollProxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(ordered.enumerated()), id: \.element.id) { rowOffset, session in
+                                    if projectOrder {
+                                        let header = index.projectHeader(at: rowOffset, projectsByID: projectsByID)
+                                        if header.show {
+                                            let project = header.project
+                                            Text(verbatim: project?.name ?? "No Project")
+                                                .laaTextStyle(.section).foregroundStyle(LAAColor.secondaryText)
+                                                .padding(LAASpace.s12).frame(maxWidth: .infinity, alignment: .leading)
+                                                .contextMenu {
+                                                    if let project {
+                                                        Button(String("Edit")) { editingProject = project }
+                                                        Button(String("Archive")) {
+                                                            archivePrompt = .project(project) {
+                                                                Task {
+                                                                    do { try await LAAWorkHTTP.setProjectArchived(project, archived: true, bridge: bridge) }
+                                                                    catch { archivePrompt = .refused(error) }
+                                                                    reloadID += 1
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
-                                            }
+                                        }
                                     }
+                                    sessionRow(
+                                        session,
+                                        children: index.childrenByID[session.id] ?? [],
+                                        depth: index.depthsByID[session.id] ?? 0,
+                                        projectName: index.projectBySessionID[session.id]?.name
+                                    )
+                                    .id(session.id)
                                 }
-                                sessionRow(
-                                    session,
-                                    children: index.childrenByID[session.id] ?? [],
-                                    depth: index.depthsByID[session.id] ?? 0,
-                                    projectName: index.projectBySessionID[session.id]?.name
-                                )
-                                .id(session.id)
-                            }
-                            if ordered.isEmpty && !loading && failure == nil {
-                                Text(verbatim: showArchived ? LAACopy.macNoArchivedSessions : LAACopy.macNoSessions)
-                                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                                    .padding(LAASpacing.x4)
-                            }
-                            if !showArchived && !searching,
-                               let totalArchived = LAAWorkRecentArchive.resolvedTotal(reported: archivedTotalCount, loadedCount: recentArchived.count),
-                               totalArchived > 0 {
-                                desktopRecentArchivedDisclosure(total: totalArchived, projectsByID: projectsByID)
+                                if ordered.isEmpty && !loading && failure == nil {
+                                    Text(verbatim: showArchived ? LAACopy.macNoArchivedSessions : LAACopy.macNoSessions)
+                                        .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                                        .padding(LAASpacing.x4)
+                                }
+                                if !showArchived && !searching,
+                                   let totalArchived = LAAWorkRecentArchive.resolvedTotal(reported: archivedTotalCount, loadedCount: recentArchived.count),
+                                   totalArchived > 0 {
+                                    desktopRecentArchivedDisclosure(total: totalArchived, projectsByID: projectsByID)
+                                }
                             }
                         }
-                    }
-                    .onChange(of: index.reveal, initial: true) { _, reveal in
-                        guard let reveal else { return }
-                        if !reveal.ancestors.isSubset(of: expanded) { expanded.formUnion(reveal.ancestors) }
-                        scrollProxy.scrollTo(reveal.id)
-                        scrollTargetID = nil
-                    }
-                    .onChange(of: search) { _, query in
-                        if !query.isEmpty && scrollTargetID != nil { scrollTargetID = nil }
+                        .onChange(of: index.reveal, initial: true) { _, reveal in
+                            guard let reveal else { return }
+                            if !reveal.ancestors.isSubset(of: expanded) { expanded.formUnion(reveal.ancestors) }
+                            scrollProxy.scrollTo(reveal.id)
+                            scrollTargetID = nil
+                        }
+                        .onChange(of: search) { _, query in
+                            if !query.isEmpty && scrollTargetID != nil { scrollTargetID = nil }
+                        }
                     }
                 }
-            }
-            .background(LAAColor.background)
-            .focusable()
-            .focusEffectDisabled()
-            .focused($listFocused)
-            .onAppear { listFocused = true }
-            .onKeyPress(.upArrow) { move(-1, in: ordered); return .handled }
-            .onKeyPress(.downArrow) {
-                if searchFocused { handoffSearchToList(ordered) } else { move(1, in: ordered) }
-                return .handled
-            }
-            .onKeyPress(.return) {
-                if selectedID == nil, let first = ordered.first?.id {
-                    select(first)
-                    scrollTargetID = first
+                .background(LAAColor.background)
+                .focusable()
+                .focusEffectDisabled()
+                .focused($listFocused)
+                .onAppear { listFocused = true }
+                .onKeyPress(.upArrow) { move(-1, in: ordered); return .handled }
+                .onKeyPress(.downArrow) {
+                    if searchFocused { handoffSearchToList(ordered) } else { move(1, in: ordered) }
+                    return .handled
                 }
-                return .handled
-            }
-            .laaMacSectionCommands(LAAWorkDesktopList.sessionsMacCommands(
-                paired: bridge.status == .paired,
-                loading: loading,
-                modalPresented: effectiveModalPresented,
-                create: { showLauncher = true },
-                focusSearch: { searchFocused = true },
-                reload: { reloadID += 1 }
-            ))
-        } detail: {
-            #if targetEnvironment(macCatalyst)
-            LAAWorkPaneArea(layout: $panes, sessions: allKnownSessions, projects: projects, options: options, drafts: drafts,
-                            canCreate: bridge.status == .paired, onNewSession: { showLauncher = true },
-                            onModalPresentedChange: { paneModalPresented = $0 },
-                            reviewFocusID: reviewFocusID)
-                .environment(\.laaMacModalPresented, effectiveModalPresented)
-            #else
-            if let selected {
-                NavigationStack {
-                    LAAWorkSessionDetail(id: selected.id, projects: projects, workspaces: [], drafts: drafts,
-                                         seed: selected, initialChildren: allKnownSessions.filter { $0.parentId == selected.id },
-                                         cacheDeviceID: bridge.deviceID,
-                                         focusReviewer: reviewFocusID == selected.id)
-                        .id(selected.id)
+                .onKeyPress(.return) {
+                    if selectedID == nil, let first = ordered.first?.id {
+                        select(first)
+                        scrollTargetID = first
+                    }
+                    return .handled
                 }
-            } else {
-                LAAMacEmptyDetail(symbol: "rectangle.stack", title: LAACopy.macNoSessionTitle)
+                .laaMacSectionCommands(LAAWorkDesktopList.sessionsMacCommands(
+                    paired: bridge.status == .paired,
+                    loading: loading,
+                    modalPresented: effectiveModalPresented,
+                    create: { showLauncher = true },
+                    focusSearch: { searchFocused = true },
+                    reload: { reloadID += 1 }
+                ))
+            } detail: {
+                #if targetEnvironment(macCatalyst)
+                LAAWorkPaneArea(layout: $panes, sessions: allKnownSessions, projects: projects, options: options, drafts: drafts,
+                                canCreate: bridge.status == .paired, onNewSession: { showLauncher = true },
+                                onModalPresentedChange: { paneModalPresented = $0 },
+                                reviewFocusID: reviewFocusID)
+                    .environment(\.laaMacModalPresented, effectiveModalPresented)
+                #else
+                if let selected {
+                    NavigationStack {
+                        LAAWorkSessionDetail(id: selected.id, projects: projects, workspaces: [], drafts: drafts,
+                                             seed: selected, initialChildren: allKnownSessions.filter { $0.parentId == selected.id },
+                                             cacheDeviceID: bridge.deviceID,
+                                             focusReviewer: reviewFocusID == selected.id)
+                            .id(selected.id)
+                    }
+                } else {
+                    LAAMacEmptyDetail(symbol: "rectangle.stack", title: LAACopy.macNoSessionTitle)
+                }
+                #endif
             }
-            #endif
-        }
+            }
         .workCancelShortcut(active: escapeAction != .none, modalPresented: effectiveModalPresented) {
             switch escapeAction {
             case .clearSearch: search = ""; searchFocused = false

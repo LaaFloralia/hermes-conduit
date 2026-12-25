@@ -38,6 +38,35 @@ enum LAADecisionDesktopSelection {
     }
 }
 
+/// Read-only mirror of the owner's Decisions board state for Work's pipeline
+/// Intake card (`01 Owner Intake`) so Sessions can display the exact same
+/// waiting count and titles as the Decisions tab badge without duplicating
+/// `/v1/decisions` polling or requiring an extra `@EnvironmentObject`.
+@MainActor final class LAADecisionBoardSnapshotStore: ObservableObject {
+    struct Snapshot: Equatable {
+        let isLoaded: Bool
+        let waitingItems: [LAADecision]
+
+        var waitingCount: Int { waitingItems.count }
+
+        static let unloaded = Snapshot(isLoaded: false, waitingItems: [])
+    }
+
+    static let shared = LAADecisionBoardSnapshotStore()
+
+    @Published private(set) var snapshot: Snapshot = .unloaded
+
+    func publish(phase: LAADecisionBoard.Phase, items: [LAADecision]) {
+        let next = Snapshot(
+            isLoaded: phase == .loaded || !items.isEmpty,
+            waitingItems: items.filter(\.needsOwner)
+        )
+        if snapshot != next {
+            snapshot = next
+        }
+    }
+}
+
 /// The board's state, shared by the Work hub (pill count, default section)
 /// and the list. Reads and writes go through the existing Bridge session.
 @MainActor final class LAADecisionBoard: ObservableObject {
@@ -54,11 +83,15 @@ enum LAADecisionDesktopSelection {
         case gone(String)
     }
 
-    @Published private(set) var items: [LAADecision] = []
-    /// Settled answers of the last 24 hours (Monet's and the owner's), for
+    @Published private(set) var items: [LAADecision] = [] {
+        didSet { LAADecisionBoardSnapshotStore.shared.publish(phase: phase, items: items) }
+    }
+    /// Settled answers of the last day (Monet's and the owner's), for
     /// the closed 回答済み section. Failed and pending deliveries stay in `items`.
     @Published private(set) var settled: [LAADecision] = []
-    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var phase: Phase = .idle {
+        didSet { LAADecisionBoardSnapshotStore.shared.publish(phase: phase, items: items) }
+    }
     @Published private(set) var loading = false
     @Published private(set) var readIsStale = false
     /// The hub picks the board once, the first time it has something waiting.
