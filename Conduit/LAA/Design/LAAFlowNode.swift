@@ -209,10 +209,21 @@ struct LAAFlowNode<Icon: View>: View {
 
     private var fill: Color {
         if filled { return LAAColor.ownBubble }
-        if isSelected { return LAAColor.selectionFill }
         // The staff portraits are dark ink on transparent paper; a dark tile swallows
-        // the silhouette (Veritas bell ~1.1:1). Keep a light paper tile in dark mode.
-        return artwork == .portrait && colorScheme == .dark ? LAAColor.ivory : LAAColor.surface
+        // the silhouette (Veritas bell ~1.1:1). Keep a light paper tile in dark mode,
+        // ahead of the selection fill: the teal border already marks a selected tile.
+        if artwork == .portrait {
+            if colorScheme == .dark { return LAAColor.ivory }
+            return isSelected ? LAAColor.selectionFill : LAAColor.surface
+        }
+        if isSelected { return LAAColor.selectionFill }
+        return LAAColor.surface
+    }
+
+    /// A portrait tile is always a light surface (ivory in dark mode), so its number and
+    /// state mark must resolve their light-mode inks or they wash out on the paper.
+    private var contentsScheme: ColorScheme {
+        artwork == .portrait ? .light : colorScheme
     }
 
     private var border: (color: Color, width: CGFloat) {
@@ -304,6 +315,7 @@ struct LAAFlowNode<Icon: View>: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
             .padding(LAAFlowMetrics.tileInset * scale)
+            .environment(\.colorScheme, contentsScheme)
         }
         .frame(width: side, height: side)
         .background(fill)

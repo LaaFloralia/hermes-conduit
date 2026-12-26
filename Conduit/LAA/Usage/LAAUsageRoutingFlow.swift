@@ -464,7 +464,10 @@ struct LAAUsageRoutingFlowView: View {
                 stack: stack
             ) {
                 if let provider = node.provider {
+                    // The enlarged mark is centred in the shared icon box so all four marks
+                    // keep the same centre; the frame does not clip the transparent padding.
                     LAAUsageProviderMark(provider: provider, size: providerMarkSize(provider))
+                        .frame(width: LAAFlowMetrics.iconSize * scale, height: LAAFlowMetrics.iconSize * scale)
                 } else {
                     LAAIconImage(.code, size: LAAFlowMetrics.iconSize * scale)
                 }
