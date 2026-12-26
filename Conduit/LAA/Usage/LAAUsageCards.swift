@@ -155,7 +155,7 @@ enum LAAUsageCardModel {
         if provider == "claude" {
             return [LAAWidgetUsageBuilder.Period.fiveHour, .weekly].map { window($0) ?? unknown($0) }
         }
-        if provider == "muse" { return [window(.weekly) ?? unknown(.weekly)] }
+        if provider == "muse" || provider == "grok-bot" { return [window(.weekly) ?? unknown(.weekly)] }
         if provider == "opencode-go" {
             return [window(.fiveHour) ?? unknown(.fiveHour), window(.weekly) ?? unknown(.weekly), monthly(item, now: now)]
         }
