@@ -127,10 +127,18 @@ enum PersistedTranscriptPagination {
 /// after `last_row_id` under the same revision and epoch. A gateway without
 /// the contract ignores the extra query parameters and answers the ordinary
 /// tail page, which the caller already handles.
-struct PersistedTranscriptDeltaCursor: Equatable {
+struct PersistedTranscriptDeltaCursor: Codable, Equatable {
     let lastRowID: String
     let revision: String?
     let compactionEpoch: String?
+    var hasMore: Bool = false
+    var nextCursor: String? = nil
+
+    /// A cached cursor is usable only with the exact durable tail that produced it.
+    func anchors(_ id: String?) -> Bool {
+        guard let id, let last = Int(lastRowID), last > 0, revision?.isEmpty == false else { return false }
+        return id == lastRowID || id == "\(last).0"
+    }
 }
 
 enum PersistedTranscriptDeltaOutcome: Equatable {
@@ -156,7 +164,7 @@ enum PersistedTranscriptDelta {
     ) -> String {
         var parts = [
             "limit=\(limit)",
-            "order=latest",
+            "order=oldest",
             "include_compacted=true",
             "inline_images=false",
             "after_row_id=\(escape(cursor.lastRowID))",
@@ -173,12 +181,27 @@ enum PersistedTranscriptDelta {
     /// The cursor a tail or delta response advances to, when it carries the
     /// delta contract (`last_row_id`). Nil for a gateway without it.
     static func cursor(from payload: [String: Any]) -> PersistedTranscriptDeltaCursor? {
-        guard let lastRowID = payload["last_row_id"] as? String,
-              !lastRowID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let nested = payload["transcript_cursor"] as? [String: Any]
+        let fields = nested ?? payload
+        func scalar(_ value: Any?) -> String? {
+            if let number = value as? NSNumber, !AnyCodable.isBoolean(number),
+               let id = Int(number.stringValue), id >= 0 { return String(id) }
+            if let text = value as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return text
+            }
+            return nil
+        }
+        guard let last = scalar(fields["last_row_id"]) else { return nil }
+        let revision = fields["transcript_revision"] as? String
+        let epoch = scalar(fields["compaction_epoch"])
+        if nested != nil {
+            guard let id = Int(last), id >= 0, revision?.isEmpty == false,
+                  let epoch, let generation = Int(epoch), generation >= 0,
+                  fields["has_more"] as? Bool != nil else { return nil }
+        }
         return PersistedTranscriptDeltaCursor(
-            lastRowID: lastRowID,
-            revision: payload["transcript_revision"] as? String,
-            compactionEpoch: payload["compaction_epoch"] as? String
+            lastRowID: last, revision: revision, compactionEpoch: epoch,
+            hasMore: fields["has_more"] as? Bool ?? false, nextCursor: fields["next_cursor"] as? String
         )
     }
 
@@ -190,18 +213,35 @@ enum PersistedTranscriptDelta {
         cursor: PersistedTranscriptDeltaCursor
     ) -> PersistedTranscriptDeltaOutcome {
         if payload["resync_required"] as? Bool == true { return .resyncRequired }
-        if let epoch = payload["compaction_epoch"] as? String,
-           let previous = cursor.compactionEpoch,
-           !epoch.isEmpty, epoch != previous {
-            return .resyncRequired
-        }
-        if let revision = payload["transcript_revision"] as? String,
-           let previous = cursor.revision,
-           !revision.isEmpty, revision != previous {
-            return .resyncRequired
-        }
         guard let next = Self.cursor(from: payload) else { return .unsupported }
+        if let epoch = next.compactionEpoch, let previous = cursor.compactionEpoch, epoch != previous {
+            return .resyncRequired
+        }
+        if payload["transcript_cursor"] != nil {
+            // Hermes stamps a new revision on *every append*. Only an explicit
+            // continuity verdict allows a changed revision to advance the cursor.
+            guard payload["delta"] as? Bool == true, payload["resync_required"] as? Bool == false,
+                  let oldID = Int(cursor.lastRowID), let newID = Int(next.lastRowID), newID >= oldID,
+                  newID > oldID || next.revision == cursor.revision else { return .unsupported }
+        } else if let revision = next.revision, let previous = cursor.revision, revision != previous {
+            return .resyncRequired
+        }
         return .appended(rows: rows, cursor: next)
+    }
+
+    /// Validate raw SQLite keys, not normalized display IDs (which may be
+    /// rewritten or dropped). Never accept an overlapping or regressing page.
+    static func validates(_ rows: [Any], after cursor: PersistedTranscriptDeltaCursor,
+                          through next: PersistedTranscriptDeltaCursor) -> Bool {
+        guard var previous = Int(cursor.lastRowID), let last = Int(next.lastRowID),
+              rows.count <= PersistedTranscriptPagination.maxHeldRows else { return false }
+        for row in rows {
+            guard let raw = row as? [String: Any], let value = raw["id"],
+                  !((value as? NSNumber).map(AnyCodable.isBoolean) ?? false),
+                  let id = Int(String(describing: value)), id > previous, id <= last else { return false }
+            previous = id
+        }
+        return previous == last
     }
 
     /// Replaces the tail of `held` with the bounded authoritative `page`
@@ -216,7 +256,7 @@ enum PersistedTranscriptDelta {
     ) -> [ChatMessage] {
         guard !page.isEmpty else { return held }
         let pageIDs = Set(page.map(\.id))
-        let cut = held.firstIndex { pageIDs.contains($0.id) } ?? held.count
+        let cut = held.firstIndex { pageIDs.contains($0.id) } ?? 0
         var merged = Array(held[..<cut])
         var seen = Set(merged.map(\.id))
         for row in page where seen.insert(row.id).inserted { merged.append(row) }
@@ -225,7 +265,8 @@ enum PersistedTranscriptDelta {
     }
 
     private static func escape(_ value: String) -> String {
-        value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? value
+        let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        return value.addingPercentEncoding(withAllowedCharacters: safe) ?? ""
     }
 }
 
