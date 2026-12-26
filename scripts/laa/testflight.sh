@@ -70,9 +70,17 @@ if [ "${LAA_TF_BUILD_PHASE:-}" != 1 ]; then
   mkdir -p "$lock_dir"
   result_file="$(mktemp "$lock_dir/laa-ios-result.XXXXXX")"
   mb_stage=""
+  mb_stage_keep=0
   tf_outer_cleanup() {
+    local rc=$?
     rm -f "$result_file"
-    [ -z "$mb_stage" ] || rm -rf "$mb_stage"
+    if [ -n "$mb_stage" ]; then
+      if [ "$rc" -eq 0 ] || [ "$mb_stage_keep" -eq 0 ]; then
+        rm -rf "$mb_stage"
+      else
+        echo "Preserved MacBook archive for fast retry (--from-archive): $mb_stage/out/LAA.xcarchive" >&2
+      fi
+    fi
   }
   trap tf_outer_cleanup EXIT
   mb_helper="/Users/laa/hq/harness/macbook_archive_helper.py"
@@ -170,6 +178,7 @@ EOF
       from_archive="$mb_stage/out/LAA.xcarchive"
       export CURRENT_PROJECT_VERSION="$pre_build_number"
       mb_compiled=1
+      mb_stage_keep=1
       echo "MacBook unsigned archive ready: $from_archive (build $pre_build_number)"
     elif [ "$mb_rc" -eq 75 ] && [ "${LAA_MACBOOK_COMPILE:-auto}" != "1" ]; then
       echo "warning: MacBook unavailable (exit 75); falling back to Mac mini archive" >&2
@@ -181,13 +190,16 @@ EOF
       exit 1
     fi
   fi
-  # Release archives + exports need ~4 GiB headroom above the 84 GiB safety line.
+  export_only_flag=0
+  [ -n "$from_archive" ] && export_only_flag=1
+  # Release archives + exports need ~4 GiB headroom above the 84 GiB safety line (export-only needs <300 MiB).
   LAA_BUILD_PRIORITY=release LAA_BUILD_LABEL=hortensia-testflight LAA_BUILD_MIN_START_GIB="${LAA_BUILD_MIN_START_GIB:-88}" \
+    LAA_BUILD_EXPORT_ONLY="$export_only_flag" \
     /usr/bin/python3 /Users/laa/hq/harness/lock_run.py "$lock_dir/laa-ios.lock" 5400 \
     /bin/bash "$slot" /usr/bin/python3 "$storage" guard \
     /usr/bin/env LAA_TF_BUILD_PHASE=1 LAA_TF_RESULT_FILE="$result_file" LAA_RELEASE_CLEAN="$clean_dd" \
       LAA_TF_FROM_ARCHIVE="$from_archive" LAA_TF_MACBOOK_COMPILED="$mb_compiled" \
-      LAA_MACBOOK_COMPILE="${mb_compiled}" \
+      LAA_MACBOOK_COMPILE="${mb_compiled}" LAA_BUILD_EXPORT_ONLY="$export_only_flag" \
       /bin/bash "$repo/scripts/laa/testflight.sh" "$@"
   build_number="$(cat "$result_file")"
   case "$build_number" in ''|*[!0-9]*) echo 'error: build number was not returned' >&2; exit 1;; esac
