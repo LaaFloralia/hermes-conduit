@@ -60,6 +60,35 @@ private struct ReconnectReadout: View {
 
 /// Report the laid-out chat width, inherited appearance and conversation's
 /// saved background rather than echoing the launch arguments or shot name.
+private struct PhotoMatrixReadout: View {
+    let setting: LAABackground
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduced
+    @Environment(\.laaForceReduceTransparency) private var forced
+
+    // Classify the persisted pixels, not the launch arguments. A stale or
+    // mixed image must not pass as either end of the brightness matrix.
+    private var exposure: String {
+        if (setting.darkestRegion ?? 0) > 0.6 { return "bright" }
+        if setting.brightestComponent < 0.4 { return "dark" }
+        return "mixed"
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let theme = scheme == .dark ? "dark" : "light"
+            let mode = reduced || forced ? "reduce-transparency" : "normal"
+            let surface = [String(Int(geometry.size.width.rounded())), theme, setting.kind.rawValue,
+                           exposure, setting.bubble.rawValue, mode].joined(separator: "-")
+            Color.clear.frame(width: 1, height: 1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("fixture.trackB.surface")
+                .accessibilityLabel(Text(verbatim: surface))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 private struct ReconnectSurfaceReadout: View {
     @Environment(\.colorScheme) private var scheme
     let backgroundSetting: LAABackground
@@ -759,9 +788,13 @@ struct LAABackgroundUITestFixtureScreen: View {
                             ?? (args.contains("-LAA_CAPTURE_WHITE") ? "bright" : "dark")
                         let bright = photo == "bright"
                         let busy = photo == "busy"
-                        guard let data = LAABackgroundFixturePhoto.data(white: bright, busy: busy) else { return }
+                        let matrix = args.contains("-LAA_TRACK_B_MATRIX")
+                        let photoData = matrix ? LAABackgroundFixturePhoto.matrixPhoto(bright: bright)
+                                               : LAABackgroundFixturePhoto.data(white: bright, busy: busy)
+                        guard let data = photoData else { return }
+                        let unfiltered = matrix || bright || busy
                         try LAABackgroundStore.shared.savePhoto(data, for: key,
-                            dim: bright || busy ? 0 : 0.2, blur: bright || busy ? 0 : 8)
+                            dim: unfiltered ? 0 : 0.2, blur: unfiltered ? 0 : 8)
                     } else {
                         try LAABackgroundStore.shared.save(LAABackground(kind: kind), for: key)
                     }
@@ -827,8 +860,13 @@ struct LAABackgroundUITestFixtureScreen: View {
             V2ConversationScreen()
                 .frame(width: width)
                 .overlay {
-                    if captureReady, fake.reconnectProbe != nil, let key = LAAConversationScope.current(fake.state) {
-                        ReconnectSurfaceReadout(backgroundSetting: LAABackgroundStore.shared.setting(for: key))
+                    if captureReady, let key = LAAConversationScope.current(fake.state) {
+                        if fake.reconnectProbe != nil {
+                            ReconnectSurfaceReadout(backgroundSetting: LAABackgroundStore.shared.setting(for: key))
+                        }
+                        if ProcessInfo.processInfo.arguments.contains("-LAA_TRACK_B_MATRIX") {
+                            PhotoMatrixReadout(setting: LAABackgroundStore.shared.setting(for: key))
+                        }
                     }
                 }
                 .environment(\.horizontalSizeClass, .compact)
@@ -979,14 +1017,19 @@ enum LAABackgroundFixturePhoto {
         return image.pngData()
     }
 
+    /// Keep the same landmarks visible through glass at both exposures.
+    static func matrixPhoto(bright: Bool) -> Data? {
+        bright ? busyPhoto(high: 1, low: 0.65) : busyPhoto(high: 0.35, low: 0)
+    }
+
     /// A 16 pt checkerboard of near-white and near-black tiles with a few
     /// roof ridges and chimneys, so the 14 pt cell the ground is read from
     /// averages mid-grey while the pixels under a glyph stay both dark and
     /// bright.
-    private static func busyPhoto() -> Data? {
+    private static func busyPhoto(high: CGFloat = 0.97, low: CGFloat = 0.04) -> Data? {
         let size = CGSize(width: 640, height: 900)
-        let light = UIColor(white: 0.97, alpha: 1)
-        let dark = UIColor(white: 0.04, alpha: 1)
+        let light = UIColor(white: high, alpha: 1)
+        let dark = UIColor(white: low, alpha: 1)
         return UIGraphicsImageRenderer(size: size).image { context in
             let cg = context.cgContext
             let tile: CGFloat = 16

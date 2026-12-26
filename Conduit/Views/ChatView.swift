@@ -2243,9 +2243,7 @@ struct ChatMessageQuoteButton: View {
     @Environment(\.chatRowState) private var rowState
     @Environment(\.chatRowActions) private var rowActions
 #if LAA_BUILD
-    @Environment(\.laaBubble) private var bubble
-    @Environment(\.laaInsideChatPlate) private var insidePlate
-    private var glass: Bool { bubble == .glass && !insidePlate }
+    @Environment(\.laaNeedsReadingPlate) private var glass
 #endif
 
     @ViewBuilder
@@ -2305,9 +2303,7 @@ struct SteerBubble: View {
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.chatTextSize) private var chatTextSize
 #if LAA_BUILD
-    @Environment(\.laaBubble) private var bubble
-    @Environment(\.laaInsideChatPlate) private var insidePlate
-    private var glass: Bool { bubble == .glass && !insidePlate }
+    @Environment(\.laaNeedsReadingPlate) private var glass
 #else
     private var glass: Bool { false }
 #endif
@@ -2389,8 +2385,8 @@ struct SteerMessageContent: View, Equatable {
 #endif
             }
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
 #if LAA_BUILD
         .modifier(SteerBubbleSurface(glass: glass))
 #else
@@ -2421,15 +2417,15 @@ private struct SteerBubbleSurface: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         if glass {
-            content.laaChatReadingSurface(.owner, radius: 21, fallback: Color.conduitAura.opacity(0.10))
+            content.laaChatReadingSurface(.owner, radius: LAATranscriptMetrics.ownerBubbleRadius)
         } else {
             content
                 .background(
                     Color.conduitAura.opacity(0.10),
-                    in: RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: LAATranscriptMetrics.ownerBubbleRadius, style: .continuous)
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    RoundedRectangle(cornerRadius: LAATranscriptMetrics.ownerBubbleRadius, style: .continuous)
                         .strokeBorder(Color.conduitAura.opacity(0.32), lineWidth: 1)
                 }
         }
@@ -3882,20 +3878,20 @@ private struct ReviewSummaryCard: View {
     private var details: [String] { activity.details?.filter { !$0.isEmpty } ?? [] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             Button {
                 guard !details.isEmpty else { return }
                 disclosure?.willToggle(nil, to: !expanded)
                 withAnimation(reduceMotion ? nil : ConduitMotion.response) { expanded.toggle() }
             } label: {
-                HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .center, spacing: 12) {
                     LAASymbol("internaldrive.fill")
                         .foregroundStyle(.conduitAura)
                         .frame(width: 28, height: 28)
                         .background(Color.conduitAura.opacity(0.14), in: Circle())
                     VStack(alignment: .leading, spacing: 2) {
                         Text("SELF-IMPROVEMENT REVIEW")
-                            .font(.caption2.weight(.bold))
+                            .font(.caption.weight(.bold))
                             .tracking(0.6)
                             .foregroundStyle(ChatCardInk.supporting)
                         SelectableTextView(
@@ -3978,8 +3974,8 @@ private struct ReviewSummaryCard: View {
                 #endif
             }
         }
-        .padding(14)
-        .chatCard(cornerRadius: 18, tint: .conduitAura.opacity(0.09))
+        .padding(16)
+        .chatCard(cornerRadius: 16, tint: .conduitAura.opacity(0.09))
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(Color.conduitAura.opacity(0.18), lineWidth: 1)
@@ -4273,7 +4269,7 @@ private struct MessageTimestampLabel: View {
     var body: some View {
         if let label = MessageTimestampFormatter.displayString(for: timestamp) {
             Text(label)
-                .font(.caption2.weight(.medium))
+                .font(.caption.weight(.medium))
 #if LAA_BUILD
                 .laaWallpaperText(.quiet)
 #else
@@ -4722,7 +4718,7 @@ struct ClarifyCard: View {
                         .foregroundStyle(ChatCardInk.waiting)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(statusTitle(for: displayStatus))
-                            .font(.caption2.weight(.bold))
+                            .font(.caption.weight(.bold))
                             .tracking(0.5)
                             .foregroundStyle(statusColor(for: displayStatus))
                         SelectableTextView(
@@ -4776,9 +4772,7 @@ struct ClarifyCard: View {
                             Spacer()
                             Image(systemName: "arrow.up")
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(Color.conduitAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .chatChoiceWell()
                         .foregroundStyle(ChatCardInk.text)
                     }
                     .disabled(!canSend)
@@ -4793,7 +4787,7 @@ struct ClarifyCard: View {
                 }
             }
             .padding(16)
-            .chatCard(cornerRadius: 22, tint: .conduitAccent.opacity(0.08), state: cardState(for: displayStatus))
+            .chatCard(cornerRadius: 16, tint: .conduitAccent.opacity(0.08), state: cardState(for: displayStatus))
         }
     }
 
@@ -4960,7 +4954,7 @@ struct ClarifyQuestionRow: View {
         .padding(showsTitle ? 12 : 0)
         .background {
             if showsTitle {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(ChatCardInk.well(0.04))
             }
         }
@@ -4999,7 +4993,7 @@ struct ClarifyQuestionRow: View {
         } else if let answer = question.resolvedAnswer, !answer.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text("YOUR ANSWER")
-                    .font(.caption2.weight(.bold))
+                    .font(.caption.weight(.bold))
                     .tracking(0.5)
                     .foregroundStyle(ChatCardInk.done)
                 SelectableTextView(
@@ -5008,9 +5002,9 @@ struct ClarifyQuestionRow: View {
                     textColor: .label
                 )
             }
-            .padding(10)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(ChatCardInk.well(0.10, of: .green), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(ChatCardInk.well(0.10, of: ChatCardInk.done), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         } else {
             // Answered elsewhere (relay 409): settled, but this device's
             // rejected text must not display as what Hermes received.
@@ -5080,9 +5074,7 @@ struct ClarifyQuestionRow: View {
                         .font(.caption)
                         .foregroundStyle(ChatCardInk.supporting)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.conduitAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .chatChoiceWell()
             }
             .disabled(!isAnswerable)
             .accessibilityLabel(question.question)
@@ -5101,9 +5093,8 @@ struct ClarifyQuestionRow: View {
             .laaInputTextFont()
             #endif
             .disabled(!isAnswerable)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(ChatCardInk.well(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(12)
+            .background(ChatCardInk.well(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             // Named by its question for VoiceOver, like a choice field's menu.
             .accessibilityLabel(question.question)
     }
@@ -5158,12 +5149,8 @@ struct ClarifyQuestionRow: View {
                     Text(choice.label)
                         .font(.body)
                     Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.conduitAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .chatChoiceWell()
                 .foregroundStyle(ChatCardInk.text)
             }
             .disabled(!isAnswerable)
@@ -5201,7 +5188,7 @@ struct ClarifyQuestionRow: View {
             .opacity(canSubmitCustomAnswer ? 1 : 0.45)
         }
         .padding(8)
-        .background(ChatCardInk.well(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(ChatCardInk.well(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var multiSelectControls: some View {
@@ -5210,7 +5197,7 @@ struct ClarifyQuestionRow: View {
                 Button {
                     toggle(choice.value)
                 } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         Image(systemName: selection.contains(choice.value) ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(selection.contains(choice.value) ? ChatCardInk.selected : ChatCardInk.supporting)
                             .accessibilityHidden(true)
@@ -5219,12 +5206,7 @@ struct ClarifyQuestionRow: View {
                             .foregroundStyle(ChatCardInk.text)
                         Spacer()
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(
-                        Color.conduitAccent.opacity(selection.contains(choice.value) ? 0.2 : 0.12),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    )
+                    .chatChoiceWell(selected: selection.contains(choice.value))
                 }
                 .buttonStyle(.plain)
                 .disabled(!isAnswerable)
@@ -5244,9 +5226,7 @@ struct ClarifyQuestionRow: View {
                     Spacer()
                     Image(systemName: "arrow.up")
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.conduitAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .chatChoiceWell()
                 .foregroundStyle(ChatCardInk.text)
             }
             .disabled(selection.isEmpty || !isAnswerable)
@@ -5282,7 +5262,7 @@ struct ClarifyQuestionRow: View {
                 .opacity(canSubmitCustomAnswer ? 1 : 0.45)
             }
             .padding(8)
-            .background(ChatCardInk.well(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(ChatCardInk.well(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
@@ -5386,7 +5366,7 @@ struct ApprovalCard: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(statusTitle(for: approval.status))
-                            .font(.caption2.weight(.bold))
+                            .font(.caption.weight(.bold))
                             .tracking(0.5)
                             .foregroundStyle(statusColor(for: approval.status))
                         SelectableTextView(
@@ -5421,7 +5401,7 @@ struct ApprovalCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                         .padding(12)
-                        .background(ChatCardInk.well(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(ChatCardInk.well(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
                 if approval.status == .approved || approval.status == .rejected {
@@ -5479,7 +5459,7 @@ struct ApprovalCard: View {
                 }
             }
             .padding(16)
-            .chatCard(cornerRadius: 22, tint: statusColor(for: approval.status).opacity(0.08), state: cardState(for: approval.status))
+            .chatCard(cornerRadius: 16, tint: statusColor(for: approval.status).opacity(0.08), state: cardState(for: approval.status))
             .confirmationDialog(
                 "Always allow this command?",
                 isPresented: $confirmAlways,
@@ -5616,7 +5596,7 @@ struct InputPromptCard: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(statusTitle(for: prompt.status))
-                            .font(.caption2.weight(.bold))
+                            .font(.caption.weight(.bold))
                             .tracking(0.5)
                             .foregroundStyle(statusColor(for: prompt.status))
                         Text(prompt.title)
@@ -5650,7 +5630,7 @@ struct InputPromptCard: View {
                     )
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
-                        .background(ChatCardInk.well(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(ChatCardInk.well(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
                 switch prompt.status {
@@ -5697,7 +5677,7 @@ struct InputPromptCard: View {
                 }
             }
             .padding(16)
-            .chatCard(cornerRadius: 22, tint: statusColor(for: prompt.status).opacity(0.08), state: cardState(for: prompt.status))
+            .chatCard(cornerRadius: 16, tint: statusColor(for: prompt.status).opacity(0.08), state: cardState(for: prompt.status))
             .onChange(of: prompt.status) { _, status in
                 // Drop the typed value once the request is settled either
                 // way. A failed send (.error) keeps it so the user can retry
@@ -6306,11 +6286,24 @@ extension View {
     /// Keep the status tint and controls above the conversation's own surface.
     func chatCard(cornerRadius: CGFloat, tint: Color = .clear, state: ChatCardState = .open) -> some View {
         #if LAA_BUILD
-        modifier(LAAChatCard(cornerRadius: cornerRadius, tint: tint, state: state))
+        modifier(LAAChatCard(tint: tint, state: state))
         #else
         background(tint, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .settingsCard(cornerRadius: cornerRadius)
         #endif
+    }
+}
+
+private extension View {
+    /// A choice is a well in the existing card, not another glass plate.
+    func chatChoiceWell(selected: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return padding(12)
+            .background(ChatCardInk.well(selected ? 0.2 : 0.12, of: .conduitAccent), in: shape)
+            .overlay {
+                if selected { shape.strokeBorder(ChatCardInk.selected, lineWidth: 1).allowsHitTesting(false) }
+            }
+            .contentShape(shape)
     }
 }
 
@@ -6353,10 +6346,9 @@ enum ChatCardInk {
 /// The standard bubbles keep the tinted opaque card; Liquid Glass bubbles take
 /// the surface of the card's state, whose tint is already in the plate.
 private struct LAAChatCard: ViewModifier {
-    let cornerRadius: CGFloat
     let tint: Color
     let state: ChatCardState
-    @Environment(\.laaBubble) private var bubble
+    @Environment(\.laaNeedsReadingPlate) private var needsPlate
 
     private var tone: LAAChatReadingTone {
         switch state {
@@ -6367,10 +6359,9 @@ private struct LAAChatCard: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let glass = bubble == .glass
         content
-            .background(glass ? .clear : tint, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .laaChatReadingSurface(tone, radius: glass ? cornerRadius : LAARadius.card, fallback: LAAColor.surface)
+            .background(needsPlate ? .clear : tint, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
+            .laaChatReadingSurface(tone, radius: LAARadius.card, fallback: LAAColor.surface)
     }
 }
 #endif

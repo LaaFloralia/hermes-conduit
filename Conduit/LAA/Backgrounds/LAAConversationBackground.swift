@@ -50,18 +50,20 @@ private struct LAAConversationBackgroundModifier: ViewModifier {
         let key = opening ? previewKey : LAAConversationScope.current(appState)
         let value = key.map { store.setting(for: $0) } ?? LAABackground()
         let _ = store.revision
-        if value.kind == .paper {
-            content.environment(\.laaBackgroundKind, .paper)
-                .environment(\.laaBubble, value.bubble)
-                .background(LAAColor.background.ignoresSafeArea())
-        } else {
-            content
-                .environment(\.laaBackgroundKind, value.kind)
-                .environment(\.laaBubble, value.bubble)
-                .environment(\.laaWallpaperGround, LAAWallpaperReadability.ground(value, dark: scheme == .dark))
-                .environment(\.colorScheme, value.kind == .photo ? scheme : .dark)
-                .background { LAABackgroundCanvas(value: value, image: key.flatMap { store.image(for: $0) }) }
-        }
+        // Only switch the artwork. Loading a preview's photo must not replace
+        // the transcript or the focused composer with a new view hierarchy.
+        content
+            .environment(\.laaBackgroundKind, value.kind)
+            .environment(\.laaBubble, value.bubble)
+            .environment(\.laaWallpaperGround, LAAWallpaperReadability.ground(value, dark: scheme == .dark))
+            .environment(\.colorScheme, value.kind == .ink || value.kind == .tealNight ? .dark : scheme)
+            .background {
+                if value.kind == .paper {
+                    LAAColor.background.ignoresSafeArea()
+                } else {
+                    LAABackgroundCanvas(value: value, image: key.flatMap { store.image(for: $0) })
+                }
+            }
     }
 }
 
@@ -270,7 +272,12 @@ extension EnvironmentValues {
         get { self[LAAWallpaperGroundKey.self] }
         set { self[LAAWallpaperGroundKey.self] = newValue }
     }
-    /// True inside a Liquid Glass reading surface: a second one draws nothing.
+    /// A photo always needs a reading ground, even when the owner explicitly
+    /// chose Standard. Only the outermost reader draws the plate.
+    var laaNeedsReadingPlate: Bool {
+        !laaInsideChatPlate && (laaBackgroundKind == .photo || laaBubble == .glass)
+    }
+    /// True inside a reading surface: a second one draws nothing.
     var laaInsideChatPlate: Bool {
         get { self[LAAInsideChatPlateKey.self] }
         set { self[LAAInsideChatPlateKey.self] = newValue }
@@ -627,6 +634,7 @@ private struct LAAWallpaperText: ViewModifier {
     @Environment(\.laaForceReduceTransparency) private var forceOpaque
 
     @ViewBuilder func body(content: Content) -> some View {
+        // The reduced artwork has already replaced the photo with solid paper.
         let onPhoto = kind == .photo && !insidePlate && !reduced && !forceOpaque
         let palette = LAAChatReadingTone.palette(dark: scheme == .dark)
         let inked = content.foregroundStyle(
@@ -656,12 +664,11 @@ enum LAAMessageActionMetrics {
 /// content overflows the shorter capsule, so the hit area stays 44 pt.
 private struct LAAChatControlGlass: ViewModifier {
     let tone: LAAChatReadingTone   // .metadata, or .selected
-    @Environment(\.laaBubble) private var bubble
-    @Environment(\.laaInsideChatPlate) private var insidePlate
+    @Environment(\.laaNeedsReadingPlate) private var needsPlate
     @Environment(\.colorSchemeContrast) private var contrast
 
     @ViewBuilder func body(content: Content) -> some View {
-        if bubble == .glass, !insidePlate {
+        if needsPlate {
             content
                 .frame(height: LAAMessageActionMetrics.plate)
                 .overlay {
@@ -689,11 +696,9 @@ private struct LAAChatControlGlass: ViewModifier {
 /// today's 8 pt optical outset for bare glyphs otherwise.
 private struct LAAMessageActionRow: ViewModifier {
     let edge: Edge.Set
-    @Environment(\.laaBubble) private var bubble
-    @Environment(\.laaInsideChatPlate) private var insidePlate
+    @Environment(\.laaNeedsReadingPlate) private var needsPlate
     func body(content: Content) -> some View {
-        let glass = bubble == .glass && !insidePlate
-        content.padding(edge, glass ? 0 : -LAASpace.s8).padding(.top, glass ? LAASpace.s8 : 0)
+        content.padding(edge, needsPlate ? 0 : -LAASpace.s8).padding(.top, needsPlate ? LAASpace.s8 : 0)
     }
 }
 
@@ -705,6 +710,7 @@ private struct LAAChatReadingSurface: ViewModifier {
     let tone: LAAChatReadingTone
     let radius: CGFloat
     let fallback: Color?
+    @Environment(\.laaNeedsReadingPlate) private var needsPlate
     @Environment(\.laaBubble) private var bubble
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -717,7 +723,9 @@ private struct LAAChatReadingSurface: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         if insidePlate {
             content
-        } else if bubble == .glass {
+        } else if needsPlate {
+            // Standard photo mode also needs a solid reading ground. The
+            // fallback tint used on paper can be translucent (system notes).
             let palette = LAAChatReadingTone.palette(dark: scheme == .dark)
             let plate = tone.plate(palette)
             if #available(iOS 26.0, *),
@@ -733,9 +741,11 @@ private struct LAAChatReadingSurface: ViewModifier {
             } else {
                 content
                     .environment(\.laaInsideChatPlate, true)
+                    .transformEnvironment(\.laaForceReduceTransparency) { if tone.holdsControls { $0 = true } }
                     .background(Color(laa: plate), in: shape)
                     .overlay {
-                        shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+                        shape.strokeBorder(contrast == .increased ? LAAColor.text : LAAColor.separator,
+                                           lineWidth: LAAStroke.rule)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
@@ -749,10 +759,9 @@ private struct LAAChatReadingSurface: ViewModifier {
 }
 
 private struct LAAChatProse: ViewModifier {
-    @Environment(\.laaBubble) private var bubble
-    @Environment(\.laaInsideChatPlate) private var insidePlate
+    @Environment(\.laaNeedsReadingPlate) private var needsPlate
     @ViewBuilder func body(content: Content) -> some View {
-        if bubble == .glass, !insidePlate {
+        if needsPlate {
             content
                 .padding(.horizontal, LAATranscriptMetrics.ownerBubblePaddingH)
                 .padding(.vertical, LAATranscriptMetrics.ownerBubblePaddingV)
@@ -764,11 +773,9 @@ private struct LAAChatProse: ViewModifier {
 }
 
 private struct LAAPhotoSupportingText: ViewModifier {
-    @Environment(\.laaBackgroundKind) private var kind
-    @Environment(\.laaBubble) private var bubble
-    @Environment(\.laaInsideChatPlate) private var insidePlate
+    @Environment(\.laaNeedsReadingPlate) private var needsPlate
     @ViewBuilder func body(content: Content) -> some View {
-        if kind == .photo || bubble == .glass, !insidePlate {
+        if needsPlate {
             content
                 .foregroundStyle(LAAColor.text)
                 .padding(.horizontal, LAASpace.s8)
@@ -816,7 +823,7 @@ extension View {
         }
     }
     func laaConversationFeatures() -> some View { modifier(LAAConversationFeaturesModifier()) }
-    func laaOpeningBackground(_ key: LAABackgroundKey?) -> some View {
+    func laaConversationBackground(opening key: LAABackgroundKey?) -> some View {
         modifier(LAAConversationBackgroundModifier(opening: true, previewKey: key))
     }
     func laaChatReadingSurface(_ tone: LAAChatReadingTone, radius: CGFloat, fallback: Color? = nil) -> some View {
