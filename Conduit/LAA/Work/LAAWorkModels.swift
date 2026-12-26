@@ -1190,6 +1190,10 @@ struct LAAReviewerSnapshot: Decodable, Equatable {
                 let balance: Double?
                 let rate: Double?
                 let fresh: Bool?
+                /// When a stale account was last confirmed; nil on live accounts.
+                var updatedAt: String? = nil
+                /// The balance at that last confirmation; never treated as live.
+                var lastBalance: Double? = nil
             }
 
             struct LLM: Decodable, Equatable {
