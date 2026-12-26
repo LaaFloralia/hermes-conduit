@@ -1040,10 +1040,10 @@ final class GeminiLiveConversationController: ObservableObject {
             if endRequestedAt == nil { dispatch(tools.pendingUpdates(), holdingOutcomes: true) }
             scheduleIdleFlush()
         case .reconnecting:
-            if microphoneMode == .held {
-                microphoneMode = .waiting
-                stopInput()
-            }
+            // No socket can consume capture now. Only hands-free may resume
+            // automatically after the replacement connection reports ready.
+            microphoneMode = microphoneMode.released
+            stopInput()
             if endRequestedAt == nil { phase = .reconnecting }
             output.interrupt()
             modelTurnActive = false
@@ -1069,7 +1069,8 @@ final class GeminiLiveConversationController: ObservableObject {
         case .connecting:
             if endRequestedAt == nil { phase = .connecting }
         case .idle, .stopped:
-            break
+            microphoneMode = microphoneMode.released
+            stopInput()
         }
     }
 
@@ -1671,6 +1672,7 @@ final class GeminiLiveConversationController: ObservableObject {
     /// Detaches and closes the current session so none of its callbacks
     /// reach this controller again.
     private func retireSession() {
+        microphoneMode = microphoneMode.released
         guard let old = session else { return }
         session = nil
         old.onEvent = nil

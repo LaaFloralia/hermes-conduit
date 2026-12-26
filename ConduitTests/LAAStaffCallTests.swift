@@ -39,6 +39,189 @@ final class LAAStaffCallTests: XCTestCase {
         XCTAssertEqual(control.endCount, 0)
     }
 
+    func testHoldInputGateTracksInterleavedSourcesAndStaleReleases() {
+        let context = LAAEmployeeCallContext(profile: "laa-cto", name: "Ada", conversationID: nil)
+        let snapshot = LAAEmployeeCallSnapshot(context: context, phase: .connected, microphoneMode: .waiting)
+        var gate = LAAHoldInputGate()
+        XCTAssertEqual(gate.begin(callID: context.id, source: .gesture, snapshot: snapshot, sceneActive: true), .engage)
+        XCTAssertEqual(gate.begin(callID: context.id, source: .key, snapshot: snapshot, sceneActive: true), .none)
+        XCTAssertEqual(gate.end(callID: context.id, source: .gesture), .none)
+        XCTAssertEqual(gate.end(callID: context.id, source: .key), .release)
+        XCTAssertEqual(gate.end(callID: context.id, source: .key), .none)
+        XCTAssertEqual(gate.begin(callID: context.id, source: .key, snapshot: snapshot, sceneActive: false), .none)
+        XCTAssertEqual(gate.begin(callID: context.id, source: .key, snapshot: snapshot, sceneActive: true), .engage)
+        XCTAssertEqual(gate.cancel(callID: UUID()), .none)
+        XCTAssertEqual(gate.cancel(callID: context.id), .release)
+        XCTAssertEqual(gate.end(callID: context.id, source: .key), .none)
+    }
+
+    func testHoldGateKeepsHeldAcrossInterleavedGestureAndKeyUntilLastRelease() throws {
+        let control = FakeControl()
+        let calls = LAAEmployeeCallCoordinator(control: control)
+        calls.start(profile: "laa-cto", name: "Ada", conversationID: "interleaved")
+        let context = try XCTUnwrap(control.context)
+        control.publish(mode: .waiting)
+
+        calls.holdDown(.gesture, callID: context.id)
+        XCTAssertEqual(control.modes, [.held])
+        control.publish(mode: .held)
+
+        calls.holdDown(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held])
+
+        calls.holdUp(.gesture, callID: context.id)
+        XCTAssertEqual(control.modes, [.held])
+
+        calls.holdUp(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting])
+        control.publish(mode: .waiting)
+
+        calls.holdDown(.key, callID: context.id)
+        control.publish(mode: .held)
+        calls.holdDown(.gesture, callID: context.id)
+        calls.holdUp(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held])
+        calls.holdUp(.gesture, callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting])
+    }
+
+    func testHoldGateDropsStaleReleasesAndDoesNotReopenAfterCancel() throws {
+        let control = FakeControl()
+        let calls = LAAEmployeeCallCoordinator(control: control)
+        calls.start(profile: "laa-cto", name: "Ada", conversationID: "stale")
+        let context = try XCTUnwrap(control.context)
+        control.publish(mode: .waiting)
+
+        calls.holdDown(.key, callID: context.id)
+        control.publish(mode: .held)
+        XCTAssertEqual(control.modes, [.held])
+
+        calls.holdUp(.key, callID: UUID())
+        XCTAssertEqual(control.modes, [.held])
+
+        calls.holdDown(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held])
+
+        calls.cancelHold(callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting])
+        control.publish(mode: .waiting)
+
+        calls.holdUp(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting])
+
+        calls.holdDown(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held])
+        control.publish(mode: .held)
+        calls.holdUp(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting])
+    }
+
+    func testHoldGateCancelsOnSceneBackgroundFocusLossInterruptionAndDisconnect() throws {
+        let control = FakeControl()
+        let calls = LAAEmployeeCallCoordinator(control: control)
+        calls.start(profile: "laa-cto", name: "Ada", conversationID: "cancel")
+        let context = try XCTUnwrap(control.context)
+        control.publish(mode: .waiting)
+
+        calls.holdDown(.key, callID: context.id, sceneActive: false)
+        XCTAssertEqual(control.modes, [])
+
+        calls.holdDown(.gesture, callID: context.id)
+        control.publish(mode: .held)
+        calls.holdDown(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held])
+
+        calls.holdUp(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held])
+
+        calls.cancelHold(callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting])
+        control.publish(mode: .waiting)
+        calls.holdUp(.gesture, callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting])
+
+        calls.holdDown(.gesture, callID: context.id)
+        control.publish(mode: .held)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held])
+        control.publish(mode: .waiting)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting])
+        calls.holdUp(.gesture, callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting])
+
+        calls.holdDown(.key, callID: context.id)
+        control.publish(mode: .held)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting, .held])
+        control.publish(mode: .held, muted: true)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting, .held, .waiting])
+        calls.holdUp(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting, .held, .waiting])
+
+        control.publish(mode: .waiting, muted: false)
+        calls.holdDown(.key, callID: context.id)
+        control.publish(mode: .held)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting, .held, .waiting, .held])
+        control.publish(mode: .held, phase: .failed("disconnected"))
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting, .held, .waiting, .held, .waiting])
+        calls.holdUp(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting, .held, .waiting, .held, .waiting])
+    }
+
+    func testHoldGateDropsOldCallReleasesAfterEndAndNewCall() throws {
+        let control = FakeControl()
+        let calls = LAAEmployeeCallCoordinator(control: control)
+        calls.start(profile: "laa-cto", name: "Ada", conversationID: "first")
+        let first = try XCTUnwrap(control.context)
+        control.publish(mode: .waiting)
+        calls.holdDown(.key, callID: first.id)
+        control.publish(mode: .held)
+        XCTAssertEqual(control.modes, [.held])
+
+        control.publish(mode: .held, phase: .ended)
+        XCTAssertEqual(control.modes, [.held, .waiting])
+        XCTAssertNil(calls.snapshot)
+        calls.holdUp(.key, callID: first.id)
+        XCTAssertEqual(control.modes, [.held, .waiting])
+
+        calls.start(profile: "laa-cto", name: "Ada", conversationID: "second")
+        let second = try XCTUnwrap(control.context)
+        XCTAssertNotEqual(first.id, second.id)
+        control.publish(mode: .waiting)
+        calls.holdDown(.key, callID: first.id)
+        XCTAssertEqual(control.modes, [.held, .waiting])
+        calls.holdDown(.key, callID: second.id)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held])
+        control.publish(mode: .held)
+        calls.holdUp(.key, callID: first.id)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held])
+        calls.holdUp(.key, callID: second.id)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting])
+    }
+
+    func testHoldGateReleasesOnChatAndCallSwitchWithoutReopening() throws {
+        let control = FakeControl()
+        let calls = LAAEmployeeCallCoordinator(control: control)
+        calls.start(profile: "laa-cto", name: "Ada", conversationID: "switch")
+        let context = try XCTUnwrap(control.context)
+        control.publish(mode: .waiting)
+
+        calls.holdDown(.key, callID: context.id)
+        control.publish(mode: .held)
+        calls.showChat()
+        XCTAssertEqual(control.modes, [.held, .waiting])
+        XCTAssertFalse(calls.isShowingCall)
+        control.publish(mode: .waiting)
+        calls.holdUp(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting])
+
+        calls.holdDown(.key, callID: context.id)
+        control.publish(mode: .held)
+        calls.showCall()
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting])
+        XCTAssertTrue(calls.isShowingCall)
+        calls.holdUp(.key, callID: context.id)
+        XCTAssertEqual(control.modes, [.held, .waiting, .held, .waiting])
+    }
+
     func testDefaultCallIsUnavailableOnlyWhileAnEmployeePlanIsPending() {
         let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
         addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
@@ -876,6 +1059,10 @@ private final class FakeControl: LAAEmployeeCallControlling {
     func publish(phase: LAAEmployeeCallPhase) {
         guard let context else { return }
         onUpdate?(LAAEmployeeCallSnapshot(context: context, phase: phase))
+    }
+    func publish(mode: LiveMicrophoneMode, muted: Bool = false, phase: LAAEmployeeCallPhase = .connected) {
+        guard let context else { return }
+        onUpdate?(LAAEmployeeCallSnapshot(context: context, phase: phase, muted: muted, microphoneMode: mode))
     }
 }
 

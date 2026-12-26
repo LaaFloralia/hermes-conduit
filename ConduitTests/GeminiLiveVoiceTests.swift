@@ -1596,6 +1596,26 @@ extension VoiceConversationControllerTests {
         controller.stop()
     }
 
+    func testLiveInputDisconnectStopsCaptureAndOnlyHandsFreeResumes() async {
+        let (controller, session, input, _, _) = makeGeminiController(clock: Date.init)
+        await controller.start()
+        defer { controller.stop() }
+        session.becomeReady()
+        XCTAssertTrue(input.running)
+        session.isReady = false
+        session.onStateChange?(.reconnecting)
+        XCTAssertFalse(input.running)
+        session.becomeReady()
+        XCTAssertTrue(input.running)
+        controller.setMicrophoneMode(.waiting)
+        controller.setMicrophoneMode(.held)
+        session.onStateChange?(.failed("disconnected"))
+        XCTAssertFalse(input.running)
+        XCTAssertEqual(controller.microphoneMode, .waiting)
+        controller.setMicrophoneMode(.held)
+        XCTAssertFalse(input.running)
+    }
+
     func testLocalLiveHoldClosesInputOnceWithoutCancellingToolWork() async {
         let (controller, session, input, _, jobs) = makeGeminiController(clock: Date.init)
         await controller.start()

@@ -226,6 +226,7 @@ private struct LAACallInputControls: View {
     let snapshot: LAAEmployeeCallSnapshot
     @Environment(\.scenePhase) private var scenePhase
     @GestureState private var pressing = false
+    @FocusState private var holdFocused: Bool
 
     var body: some View {
         if snapshot.phase == .connected, let mode = snapshot.microphoneMode {
@@ -253,16 +254,43 @@ private struct LAACallInputControls: View {
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0).updating($pressing) { _, down, _ in down = true })
                     .onChange(of: pressing) { _, down in
-                        if down { setMode(.held) } else { release() }
+                        if down {
+                            calls.holdDown(.gesture, callID: snapshot.context.id, sceneActive: scenePhase == .active)
+                        } else {
+                            calls.holdUp(.gesture, callID: snapshot.context.id)
+                        }
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityLabel(Text(verbatim: AppLocalization.string(snapshot.muted ? "Microphone muted" : held ? "Mute microphone" : "Start talking")))
-                    .accessibilityAction { if held { release() } else { setMode(.held) } }
+                    .accessibilityAction {
+                        if held {
+                            calls.cancelHold(callID: snapshot.context.id)
+                        } else {
+                            calls.holdDown(.accessibility, callID: snapshot.context.id, sceneActive: scenePhase == .active)
+                        }
+                    }
                     .accessibilityIdentifier("laa.call.hold")
                     .disabled(snapshot.muted)
-                    .onChange(of: scenePhase) { _, phase in if phase != .active { release() } }
-                    .onDisappear { release() }
+                    .focusable(!snapshot.muted)
+                    .focused($holdFocused)
+                    .onKeyPress(.space, phases: [.down, .up, .repeat]) { press in
+                        handleKey(press, mode: mode)
+                    }
+                    .onChange(of: holdFocused) { _, focused in
+                        if !focused { calls.holdUp(.key, callID: snapshot.context.id) }
+                    }
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase != .active { calls.cancelHold(callID: snapshot.context.id) }
+                    }
+                    .onDisappear { calls.cancelHold(callID: snapshot.context.id) }
+                    .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+                        .receive(on: RunLoop.main)) { note in
+                        let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                        if raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .began {
+                            calls.cancelHold(callID: snapshot.context.id)
+                        }
+                    }
                 }
             }
             .id(snapshot.context.id)
@@ -274,9 +302,22 @@ private struct LAACallInputControls: View {
         calls.setMicrophoneMode(mode, callID: snapshot.context.id)
     }
 
-    private func release() {
-        guard calls.snapshot?.microphoneMode == .held else { return }
-        calls.setMicrophoneMode(.waiting, callID: snapshot.context.id)
+    private func handleKey(_ press: KeyPress, mode: LiveMicrophoneMode) -> KeyPress.Result {
+        guard holdFocused, scenePhase == .active, snapshot.phase == .connected,
+              !snapshot.muted, mode != .handsFree else { return .ignored }
+        if press.phase == .down {
+            guard press.modifiers.intersection([.command, .control, .option, .shift]).isEmpty else { return .ignored }
+            calls.holdDown(.key, callID: snapshot.context.id, sceneActive: true)
+            return .handled
+        }
+        if press.phase == .up {
+            calls.holdUp(.key, callID: snapshot.context.id)
+            return .handled
+        }
+        if press.phase == .repeat {
+            return .handled
+        }
+        return .ignored
     }
 }
 

@@ -79,6 +79,71 @@ struct LAAEmployeeCallConsent: Identifiable {
     let mode: LiveVoiceModeName
 }
 
+enum LAAHoldInputSource: Hashable {
+    case gesture, key, accessibility
+}
+
+enum LAAHoldGateAction: Equatable {
+    case none, engage, release
+}
+
+/// Deterministic hold-to-talk gate shared by the call and chat input controls.
+/// It tracks every active press source so interleaved finger/key input keeps
+/// the microphone open until the last source releases, and drops stale
+/// releases from an earlier call or a cancelled hold.
+struct LAAHoldInputGate {
+    private(set) var callID: UUID?
+    private var sources: Set<LAAHoldInputSource> = []
+    private var confirmedHeld = false
+
+    mutating func reset() { self = Self() }
+
+    mutating func begin(callID: UUID, source: LAAHoldInputSource,
+                        snapshot: LAAEmployeeCallSnapshot, sceneActive: Bool) -> LAAHoldGateAction {
+        guard sceneActive, snapshot.context.id == callID, snapshot.phase == .connected,
+              !snapshot.muted, let mode = snapshot.microphoneMode, mode != .handsFree else {
+            return .none
+        }
+        if self.callID != callID {
+            reset()
+            self.callID = callID
+        }
+        let first = sources.isEmpty
+        if mode == .held { confirmedHeld = true }
+        sources.insert(source)
+        return first && mode == .waiting ? .engage : .none
+    }
+
+    mutating func end(callID: UUID, source: LAAHoldInputSource) -> LAAHoldGateAction {
+        guard self.callID == callID, sources.remove(source) != nil, sources.isEmpty else { return .none }
+        confirmedHeld = false
+        return .release
+    }
+
+    mutating func cancel(callID: UUID? = nil) -> LAAHoldGateAction {
+        if let callID, self.callID != callID { return .none }
+        guard !sources.isEmpty else { return .none }
+        sources.removeAll()
+        confirmedHeld = false
+        return .release
+    }
+
+    mutating func sync(snapshot: LAAEmployeeCallSnapshot?, sceneActive: Bool) -> LAAHoldGateAction {
+        guard let snapshot else { return cancel() }
+        if self.callID != snapshot.context.id {
+            reset()
+            callID = snapshot.context.id
+            return .none
+        }
+        if snapshot.microphoneMode == .held { confirmedHeld = true }
+        let canHold = sceneActive && snapshot.phase == .connected && !snapshot.muted
+            && snapshot.microphoneMode != nil && snapshot.microphoneMode != .handsFree
+        if !canHold { return cancel() }
+        if confirmedHeld && snapshot.microphoneMode != .held { return cancel() }
+        return .none
+    }
+}
+
 @MainActor
 final class LAAEmployeeCallCoordinator: ObservableObject {
     @Published private(set) var snapshot: LAAEmployeeCallSnapshot? {
@@ -90,6 +155,7 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
     private var consentAccepted = false
     private var retryTask: Task<Void, Never>?
     private var minimizeObservation: AnyCancellable?
+    private var holdGate = LAAHoldInputGate()
     var retryWaitTimeout: TimeInterval = 3
     var retryPollInterval: Duration = .milliseconds(50)
     let control: LAAEmployeeCallControlling
@@ -139,6 +205,7 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
         let name = LAAStaff(profile: profile)?.name
             ?? (profile == "default" ? LAACopy.agent : appState.profileDisplayName(profile))
         let context = LAAEmployeeCallContext(profile: profile, name: name, conversationID: identity.conversationID)
+        holdGate.reset()
         snapshot = LAAEmployeeCallSnapshot(context: context, phase: .connecting)
         isShowingCall = true
         if !voiceControl.adopt(context) {
@@ -204,6 +271,7 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
     private func start(_ context: LAAEmployeeCallContext) {
         // Another entry point may have started while consent was on screen.
         guard control.unavailableReason == nil, snapshot == nil else { return }
+        holdGate.reset()
         snapshot = LAAEmployeeCallSnapshot(context: context, phase: .connecting)
         isShowingCall = true
         control.start(context)
@@ -227,10 +295,12 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
             }
         }
         if case .ended = update.phase {
+            applyHold(holdGate.sync(snapshot: nil, sceneActive: true))
             snapshot = nil
             isShowingCall = false
         } else {
             snapshot = update
+            applyHold(holdGate.sync(snapshot: update, sceneActive: true))
         }
     }
 
@@ -240,13 +310,46 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
         control.setMicrophoneMode(next)
     }
 
+    func holdDown(_ source: LAAHoldInputSource, callID: UUID, sceneActive: Bool = true) {
+        guard let snapshot, snapshot.context.id == callID else { return }
+        applyHold(holdGate.begin(callID: callID, source: source, snapshot: snapshot, sceneActive: sceneActive))
+    }
+
+    func holdUp(_ source: LAAHoldInputSource, callID: UUID) {
+        applyHold(holdGate.end(callID: callID, source: source))
+    }
+
+    func cancelHold(callID: UUID? = nil) {
+        let action = holdGate.cancel(callID: callID)
+        if action == .release {
+            applyHold(action)
+        } else if let snapshot, snapshot.microphoneMode == .held,
+                  callID == nil || snapshot.context.id == callID {
+            control.setMicrophoneMode(.waiting)
+        }
+    }
+
+    private func applyHold(_ action: LAAHoldGateAction) {
+        switch action {
+        case .none:
+            break
+        case .engage:
+            guard let snapshot, snapshot.context.id == holdGate.callID else { return }
+            setMicrophoneMode(.held, callID: snapshot.context.id)
+        case .release:
+            guard let snapshot, snapshot.context.id == holdGate.callID,
+                  snapshot.microphoneMode == .held || snapshot.microphoneMode == .waiting else { return }
+            control.setMicrophoneMode(.waiting)
+        }
+    }
+
     func showChat() {
-        if let snapshot, snapshot.microphoneMode == .held { control.setMicrophoneMode(.waiting) }
+        cancelHold()
         isShowingCall = false
     }
     func showCall() {
         guard let snapshot else { return }
-        if snapshot.microphoneMode == .held { control.setMicrophoneMode(.waiting) }
+        cancelHold(callID: snapshot.context.id)
         isShowingCall = true
     }
     func toggleMute() { if let snapshot { control.setMuted(!snapshot.muted) } }
@@ -288,6 +391,7 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
         )
         retryTask?.cancel()
         retryTask = nil
+        holdGate.reset()
         snapshot = LAAEmployeeCallSnapshot(context: next, phase: .connecting)
         isShowingCall = true
         control.end()
@@ -328,7 +432,7 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
 
     func end() {
         guard let snapshot else { return }
-        if snapshot.microphoneMode == .held { control.setMicrophoneMode(.waiting) }
+        cancelHold(callID: snapshot.context.id)
         if let retryTask {
             retryTask.cancel()
             self.retryTask = nil

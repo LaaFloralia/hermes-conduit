@@ -77,6 +77,12 @@ final class GPTLiveSession {
     /// Kept across peers so a mute set before the call connects (a muted
     /// call from Hermes) reaches the microphone before it captures.
     private var isMicrophoneEnabled = true
+    private var transportInterrupted = false
+    private var audioPaused = false
+
+    private func applyMicrophoneState() {
+        peer?.setMicrophoneEnabled(isMicrophoneEnabled && !transportInterrupted && !audioPaused)
+    }
     private var connectTask: Task<Void, Never>?
     private var startWatchdog: Task<Void, Never>?
     /// Runs while the connection is interrupted; fails the call if it
@@ -121,6 +127,8 @@ final class GPTLiveSession {
         state = .connecting
         let peer = makePeer()
         self.peer = peer
+        transportInterrupted = false
+        audioPaused = false
         if !isMicrophoneEnabled { peer.setMicrophoneEnabled(false) }
         peer.onMessage = { [weak self, weak peer] text in
             guard let self, let peer, self.peer === peer else { return }
@@ -136,6 +144,8 @@ final class GPTLiveSession {
         }
         peer.onAudioPaused = { [weak self, weak peer] paused in
             guard let self, let peer, self.peer === peer, self.state == .ready || self.state == .connecting else { return }
+            self.audioPaused = paused
+            self.applyMicrophoneState()
             self.onAudioPaused?(paused)
         }
         connectTask = Task { [weak self] in await self?.connect(peer) }
@@ -176,7 +186,7 @@ final class GPTLiveSession {
 
     func setMicrophoneEnabled(_ enabled: Bool) {
         isMicrophoneEnabled = enabled
-        peer?.setMicrophoneEnabled(enabled)
+        applyMicrophoneState()
     }
 
     func setSpeakerEnabled(_ enabled: Bool) {
@@ -312,8 +322,10 @@ final class GPTLiveSession {
     private func connectionInterrupted(_ interrupted: Bool, peer: GPTLivePeer) {
         reconnectWatchdog?.cancel()
         reconnectWatchdog = nil
-        #if LAA_BUILD
         guard state == .ready || state == .connecting else { return }
+        transportInterrupted = interrupted
+        applyMicrophoneState()
+        #if LAA_BUILD
         onTransportInterrupted?(interrupted)
         #endif
         guard interrupted, state == .ready || state == .connecting else { return }
@@ -351,6 +363,7 @@ final class GPTLiveSession {
         peer?.onDisconnected = nil
         peer?.onConnectionInterrupted = nil
         peer?.onAudioPaused = nil
+        peer?.setMicrophoneEnabled(false)
         peer?.close()
         peer = nil
     }

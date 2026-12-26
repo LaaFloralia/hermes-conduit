@@ -1476,6 +1476,8 @@ final class GPTLiveConversationController: ObservableObject {
     /// Detaches and closes the current session so none of its callbacks
     /// reach this controller again.
     private func retireSession() {
+        microphoneMode = microphoneMode.released
+        session?.setMicrophoneEnabled(false)
         callLimitTask?.cancel()
         callLimitTask = nil
         clearOpeningHold()

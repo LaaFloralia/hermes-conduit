@@ -346,6 +346,28 @@ extension HermesVoiceGatewayTimeoutTests {
         }
     }
 
+    func testGPTLiveInterruptionAndDisconnectCannotReopenReleasedTrack() async {
+        let (session, peer) = makeGPTSession(client: FakeGPTLiveClient())
+        session.start()
+        await settle()
+        peer.deliver(["type": "session.started"])
+        XCTAssertTrue(session.isReady)
+        peer.onAudioPaused?(true)
+        XCTAssertFalse(peer.microphoneEnabled)
+        peer.onConnectionInterrupted?(true)
+        peer.onAudioPaused?(false)
+        session.setMicrophoneEnabled(true)
+        XCTAssertFalse(peer.microphoneEnabled)
+        session.setMicrophoneEnabled(false)
+        peer.onConnectionInterrupted?(false)
+        XCTAssertFalse(peer.microphoneEnabled)
+        session.setMicrophoneEnabled(true)
+        XCTAssertTrue(peer.microphoneEnabled)
+        peer.onDisconnected?()
+        XCTAssertFalse(peer.microphoneEnabled)
+        XCTAssertTrue(peer.closed)
+    }
+
     func testGPTLiveKeepsTheCallThroughABriefNetworkDropButNotALongOne() async throws {
         let (session, peer) = makeGPTSession(client: FakeGPTLiveClient(), reconnectGrace: .milliseconds(80))
         #if LAA_BUILD
