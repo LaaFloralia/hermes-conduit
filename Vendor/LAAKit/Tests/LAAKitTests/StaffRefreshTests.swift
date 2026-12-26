@@ -2,12 +2,82 @@ import CoreGraphics
 import SwiftUI
 import Testing
 @testable import LAAKit
+#if os(iOS) && !targetEnvironment(macCatalyst)
+import UIKit
+#endif
+
+@MainActor
+private final class RefreshTestRecorder {
+    var actionCount = 0
+    var finishedCount = 0
+    var finishedAt: Date?
+    var actionStarted = false
+    var actionFinished = false
+    var run2ActionRan = false
+    var run2FinishedAt: Date?
+}
+
+/// A one-shot async gate that deliberately ignores task cancellation, used to hold a slow
+/// `action()` open while a teardown and retry happen.
+@MainActor
+private final class RefreshTestGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var opened = false
+
+    func wait() async {
+        if opened { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            if opened {
+                continuation.resume()
+            } else {
+                self.continuation = continuation
+            }
+        }
+    }
+
+    func open() {
+        opened = true
+        let continuation = self.continuation
+        self.continuation = nil
+        continuation?.resume()
+    }
+}
+
+private final class FakeRefreshControl {}
+
+@MainActor
+private final class FakeScroll: LAAStaffRefreshScrollBinding {
+    typealias Control = FakeRefreshControl
+    var installedRefreshControl: FakeRefreshControl?
+    var alwaysBounceVertical: Bool
+
+    init(control: FakeRefreshControl? = nil, bounce: Bool = true) {
+        installedRefreshControl = control
+        alwaysBounceVertical = bounce
+    }
+}
 
 struct StaffRefreshTests {
     private func pose(_ phase: LAAStaffRefreshPhase, _ elapsed: Double,
                       pull: CGFloat = 60, still: Bool = false) -> LAAStaffRefreshPose {
         LAAStaffRefreshMotion.pose(phase, elapsed: elapsed, clock: 0, pull: pull,
                                    island: 51, floor: 170, still: still)
+    }
+
+    @MainActor
+    private func waitForLeaving(_ model: LAAStaffRefreshModel, deadline: Date) async -> Date? {
+        while Date() < deadline {
+            if case .leaving = model.phase { return Date() }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
+    }
+
+    @MainActor
+    private func waitForIdle(_ model: LAAStaffRefreshModel, deadline: Date) async {
+        while model.phase != .idle, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
     }
 
     /// Mirrors Hortensia's reference motion invariants: starts tucked inside the island,
@@ -236,4 +306,392 @@ struct StaffRefreshTests {
         #expect(model.phase == .idle)
         #expect(Date().timeIntervalSince(startedAt) < LAAStaffRefreshMotion.shortestStay + LAAStaffRefreshMotion.exit + 1.5)
     }
+
+    // MARK: - Runner isolation, dwell guarantee, and double-firing guards
+
+    @MainActor
+    @Test func heldPullSurvivesParentCancellationAndMidRefreshUpdates() async throws {
+        let model = LAAStaffRefreshModel()
+        model.windowSafeTopOverride = 62
+        let runner = LAAStaffRefreshRunner(model: model)
+        let recorder = RefreshTestRecorder()
+
+        model.touched(true)
+        model.pulled(190)
+        #expect(model.phase == .pulling)
+
+        let outer = Task { @MainActor in
+            runner.trigger(isTouching: true, action: {
+                recorder.actionCount += 1
+                recorder.actionStarted = true
+                try? await Task.sleep(for: .milliseconds(120))
+                recorder.actionFinished = true
+            }, onFinished: {
+                recorder.finishedCount += 1
+                recorder.finishedAt = Date()
+            })
+            try? await Task.sleep(for: .seconds(10))
+        }
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(runner.isRunning)
+        outer.cancel()
+
+        // Simulated mid-refresh state updates (SwiftUI re-evaluation) while the finger stays down.
+        for _ in 0..<5 {
+            try? await Task.sleep(for: .milliseconds(100))
+            model.pulled(190)
+            model.touched(true)
+        }
+        try? await Task.sleep(for: .milliseconds(900))
+        #expect(model.phase == .pulling)
+        #expect(recorder.actionCount == 1)
+        #expect(recorder.actionFinished)
+        #expect(recorder.finishedCount == 0)
+
+        let releasedAt = Date()
+        model.touched(false)
+        try? await Task.sleep(for: .milliseconds(450))
+        if case .working = model.phase {} else {
+            Issue.record("Expected .working 0.45s after release, got \(model.phase)")
+        }
+        #expect(recorder.finishedCount == 0)
+
+        let leftAt = try #require(await waitForLeaving(model, deadline: Date().addingTimeInterval(LAAStaffRefreshMotion.shortestStay + 1.5)))
+        #expect(leftAt.timeIntervalSince(releasedAt) >= LAAStaffRefreshMotion.shortestStay - 0.05)
+
+        let endDeadline = Date().addingTimeInterval(1.0)
+        while recorder.finishedCount == 0, Date() < endDeadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        let finishedAt = try #require(recorder.finishedAt)
+        #expect(finishedAt.timeIntervalSince(leftAt) >= 0)
+
+        await waitForIdle(model, deadline: Date().addingTimeInterval(LAAStaffRefreshMotion.exit + 1.0))
+        #expect(model.phase == .idle)
+        #expect(!runner.isRunning)
+    }
+
+    @MainActor
+    @Test func quickPullDwellsFullShortestStayAfterRelease() async throws {
+        let model = LAAStaffRefreshModel()
+        model.windowSafeTopOverride = 62
+        let runner = LAAStaffRefreshRunner(model: model)
+        let recorder = RefreshTestRecorder()
+
+        model.touched(true)
+        model.pulled(190)
+        let started = runner.trigger(isTouching: true, action: {
+            recorder.actionCount += 1
+        }, onFinished: {
+            recorder.finishedCount += 1
+            recorder.finishedAt = Date()
+        })
+        #expect(started)
+        try? await Task.sleep(for: .milliseconds(80))
+        let releasedAt = Date()
+        model.touched(false)
+
+        try? await Task.sleep(for: .milliseconds(900))
+        if case .working = model.phase {} else {
+            Issue.record("Expected .working 0.9s after release, got \(model.phase)")
+        }
+        #expect(recorder.finishedCount == 0)
+
+        let leftAt = try #require(await waitForLeaving(model, deadline: Date().addingTimeInterval(LAAStaffRefreshMotion.shortestStay + 1.5)))
+        #expect(leftAt.timeIntervalSince(releasedAt) >= LAAStaffRefreshMotion.shortestStay - 0.05)
+
+        let endDeadline = Date().addingTimeInterval(1.0)
+        while recorder.finishedCount == 0, Date() < endDeadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        let finishedAt = try #require(recorder.finishedAt)
+        #expect(finishedAt.timeIntervalSince(leftAt) >= 0)
+
+        await waitForIdle(model, deadline: Date().addingTimeInterval(LAAStaffRefreshMotion.exit + 1.0))
+        #expect(model.phase == .idle)
+        #expect(!runner.isRunning)
+    }
+
+    @MainActor
+    @Test func teardownDuringSlowActionAndImmediateRetryIsolatesStaleRun() async throws {
+        let model = LAAStaffRefreshModel()
+        model.windowSafeTopOverride = 62
+        let runner = LAAStaffRefreshRunner(model: model)
+        let recorder = RefreshTestRecorder()
+        let gate = RefreshTestGate()
+
+        model.touched(true)
+        model.pulled(190)
+        let first = runner.trigger(isTouching: true, action: {
+            recorder.actionCount += 1
+            await gate.wait()
+            recorder.actionFinished = true
+        }, onFinished: {
+            recorder.finishedCount += 1
+        })
+        #expect(first)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(runner.isRunning)
+
+        // View dismissal while Run #1's action is still running and ignoring cancellation.
+        runner.teardown()
+        #expect(!runner.isRunning)
+        #expect(model.phase == .idle)
+        #expect(!model.isRefreshing)
+        #expect(recorder.finishedCount == 1)
+
+        // Immediate retry (Run #2).
+        model.touched(true)
+        model.pulled(190)
+        let second = runner.trigger(isTouching: true, action: {
+            recorder.actionCount += 1
+            recorder.run2ActionRan = true
+        }, onFinished: {
+            recorder.finishedCount += 1
+            recorder.run2FinishedAt = Date()
+        })
+        #expect(second)
+        #expect(runner.isRunning)
+        #expect(model.phase == .pulling)
+        let run2ReleasedAt = Date()
+        model.touched(false)
+
+        // Let stale Run #1's action complete now.
+        await gate.open()
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(runner.isRunning)
+        #expect(model.isRefreshing)
+        #expect(recorder.finishedCount == 1)
+        #expect(recorder.run2ActionRan)
+        #expect(recorder.actionCount == 2)
+
+        let leftAt = try #require(await waitForLeaving(model, deadline: Date().addingTimeInterval(LAAStaffRefreshMotion.shortestStay + 1.5)))
+        #expect(leftAt.timeIntervalSince(run2ReleasedAt) >= LAAStaffRefreshMotion.shortestStay - 0.05)
+
+        let endDeadline = Date().addingTimeInterval(1.0)
+        while recorder.finishedCount < 2, Date() < endDeadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(recorder.finishedCount == 2)
+        let run2FinishedAt = try #require(recorder.run2FinishedAt)
+        #expect(run2FinishedAt.timeIntervalSince(leftAt) >= 0)
+
+        await waitForIdle(model, deadline: Date().addingTimeInterval(LAAStaffRefreshMotion.exit + 1.0))
+        #expect(model.phase == .idle)
+        #expect(!runner.isRunning)
+    }
+
+    @MainActor
+    @Test func staleRunAfterTeardownWithoutRetryLeavesIdleAndDoesNotRefireOnFinished() async throws {
+        let model = LAAStaffRefreshModel()
+        model.windowSafeTopOverride = 62
+        let runner = LAAStaffRefreshRunner(model: model)
+        let recorder = RefreshTestRecorder()
+        let gate = RefreshTestGate()
+
+        model.touched(true)
+        model.pulled(190)
+        let started = runner.trigger(isTouching: true, action: {
+            recorder.actionCount += 1
+            await gate.wait()
+        }, onFinished: {
+            recorder.finishedCount += 1
+        })
+        #expect(started)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(runner.isRunning)
+
+        runner.teardown()
+        #expect(recorder.finishedCount == 1)
+        #expect(model.phase == .idle)
+        #expect(!model.isRefreshing)
+        #expect(!runner.isRunning)
+
+        await gate.open()
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(model.phase == .idle)
+        #expect(!model.isRefreshing)
+        #expect(recorder.finishedCount == 1)
+        #expect(!runner.isRunning)
+    }
+
+    @MainActor
+    @Test func duplicateTriggerAndConcurrentRunFireActionOnce() async throws {
+        let model = LAAStaffRefreshModel()
+        model.windowSafeTopOverride = 62
+        let runner = LAAStaffRefreshRunner(model: model)
+        let recorder = RefreshTestRecorder()
+
+        model.touched(true)
+        model.pulled(190)
+        let first = runner.trigger(isTouching: true, action: {
+            recorder.actionCount += 1
+            try? await Task.sleep(for: .milliseconds(200))
+        }, onFinished: {
+            recorder.finishedCount += 1
+        })
+        let second = runner.trigger(isTouching: true, action: {
+            recorder.actionCount += 1
+        }, onFinished: {
+            recorder.finishedCount += 1
+        })
+        #expect(first)
+        #expect(!second)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(recorder.actionCount == 1)
+        #expect(recorder.finishedCount == 0)
+        #expect(runner.isRunning)
+
+        let releasedAt = Date()
+        model.touched(false)
+        let leftAt = try #require(await waitForLeaving(model, deadline: Date().addingTimeInterval(LAAStaffRefreshMotion.shortestStay + 1.5)))
+        #expect(leftAt.timeIntervalSince(releasedAt) >= LAAStaffRefreshMotion.shortestStay - 0.05)
+        #expect(recorder.actionCount == 1)
+
+        let endDeadline = Date().addingTimeInterval(1.0)
+        while recorder.finishedCount == 0, Date() < endDeadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(recorder.finishedCount == 1)
+        await waitForIdle(model, deadline: Date().addingTimeInterval(LAAStaffRefreshMotion.exit + 1.0))
+        #expect(model.phase == .idle)
+        #expect(!runner.isRunning)
+
+        // Concurrent model.run calls execute action strictly once.
+        let model2 = LAAStaffRefreshModel()
+        model2.windowSafeTopOverride = 62
+        let recorder2 = RefreshTestRecorder()
+        let t1 = Task { @MainActor in
+            await model2.run {
+                recorder2.actionCount += 1
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        let t2 = Task { @MainActor in
+            await model2.run {
+                recorder2.actionCount += 1
+            }
+        }
+        await t1.value
+        await t2.value
+        #expect(recorder2.actionCount == 1)
+        await waitForIdle(model2, deadline: Date().addingTimeInterval(LAAStaffRefreshMotion.exit + 1.0))
+        #expect(model2.phase == .idle)
+    }
+
+    // MARK: - Scroll control attachment & restoration
+
+    @MainActor
+    @Test func binderRestoresPreExistingControlAndBounce() {
+        let existing = FakeRefreshControl()
+        let scroll = FakeScroll(control: existing, bounce: false)
+        let binder = LAAStaffRefreshControlBinder<FakeScroll>()
+        let installed = FakeRefreshControl()
+
+        binder.attach(installed, to: scroll)
+        #expect(scroll.installedRefreshControl === installed)
+        #expect(scroll.alwaysBounceVertical == true)
+
+        binder.detach()
+        #expect(scroll.installedRefreshControl === existing)
+        #expect(scroll.alwaysBounceVertical == false)
+    }
+
+    @MainActor
+    @Test func binderSwitchingScrollRestoresFirstScroll() {
+        let existing1 = FakeRefreshControl()
+        let scroll1 = FakeScroll(control: existing1, bounce: false)
+        let existing2 = FakeRefreshControl()
+        let scroll2 = FakeScroll(control: existing2, bounce: false)
+        let binder = LAAStaffRefreshControlBinder<FakeScroll>()
+
+        let installed1 = FakeRefreshControl()
+        binder.attach(installed1, to: scroll1)
+        #expect(scroll1.installedRefreshControl === installed1)
+        #expect(scroll1.alwaysBounceVertical == true)
+
+        let installed2 = FakeRefreshControl()
+        binder.attach(installed2, to: scroll2)
+        #expect(scroll1.installedRefreshControl === existing1)
+        #expect(scroll1.alwaysBounceVertical == false)
+        #expect(scroll2.installedRefreshControl === installed2)
+        #expect(scroll2.alwaysBounceVertical == true)
+
+        binder.detach()
+        #expect(scroll2.installedRefreshControl === existing2)
+        #expect(scroll2.alwaysBounceVertical == false)
+    }
+
+    @MainActor
+    @Test func binderDoesNotClobberExternallyReplacedControl() {
+        let scroll = FakeScroll(control: nil, bounce: false)
+        let binder = LAAStaffRefreshControlBinder<FakeScroll>()
+        let installed = FakeRefreshControl()
+        binder.attach(installed, to: scroll)
+        #expect(scroll.installedRefreshControl === installed)
+
+        let external = FakeRefreshControl()
+        scroll.installedRefreshControl = external
+        binder.detach()
+        #expect(scroll.installedRefreshControl === external)
+        #expect(scroll.alwaysBounceVertical == false)
+    }
+
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @MainActor
+    @Test func realScrollViewRestoresPreExistingRefreshControlAndBounce() {
+        let scroll = UIScrollView()
+        let existing = UIRefreshControl()
+        scroll.refreshControl = existing
+        scroll.alwaysBounceVertical = false
+
+        let runner = LAAStaffRefreshRunner()
+        let bridge = LAAStaffRefreshBridge.BridgeView(runner: runner, action: {})
+        bridge.attach(to: scroll)
+        #expect(scroll.refreshControl !== existing)
+        #expect(scroll.refreshControl != nil)
+        #expect(scroll.alwaysBounceVertical == true)
+
+        bridge.detach()
+        #expect(scroll.refreshControl === existing)
+        #expect(scroll.alwaysBounceVertical == false)
+    }
+
+    @MainActor
+    @Test func realRefreshControlRedundantValueChangedDoesNotDoubleFire() async throws {
+        let scroll = UIScrollView()
+        let runner = LAAStaffRefreshRunner()
+        let recorder = RefreshTestRecorder()
+        let gate = RefreshTestGate()
+        let bridge = LAAStaffRefreshBridge.BridgeView(runner: runner, action: {
+            recorder.actionCount += 1
+            await gate.wait()
+        })
+        bridge.attach(to: scroll)
+        let control = try #require(scroll.refreshControl)
+        control.beginRefreshing()
+        control.sendActions(for: .valueChanged)
+        #expect(runner.isRunning)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(recorder.actionCount == 1)
+        #expect(control.isRefreshing)
+
+        // Redundant valueChanged while active must not end the control or re-fire.
+        control.sendActions(for: .valueChanged)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(recorder.actionCount == 1)
+        #expect(runner.isRunning)
+        #expect(control.isRefreshing)
+
+        await gate.open()
+        let deadline = Date().addingTimeInterval(LAAStaffRefreshMotion.shortestStay + LAAStaffRefreshMotion.exit + 2.0)
+        while runner.isRunning, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(!runner.isRunning)
+        #expect(recorder.actionCount == 1)
+        #expect(!control.isRefreshing)
+        bridge.detach()
+    }
+    #endif
 }

@@ -287,6 +287,8 @@ public final class LAAStaffRefreshModel {
     @ObservationIgnored private var crossedThreshold = false
     @ObservationIgnored private var workingBegan: Date?
     @ObservationIgnored private var releaseWaiter: CheckedContinuation<Void, Never>?
+    @ObservationIgnored private var runToken: UInt64 = 0
+    @ObservationIgnored private var activeRunToken: UInt64?
     @ObservationIgnored public private(set) var since = Date()
     /// Explicit safe-area top override for headless/macOS unit tests. Live iOS reads `window?.safeAreaInsets.top`.
     @ObservationIgnored public var windowSafeTopOverride: CGFloat?
@@ -332,10 +334,31 @@ public final class LAAStaffRefreshModel {
         waiter?.resume()
     }
 
+    /// Resumes the release waiter only when `token` still owns the active run, so a cancelled
+    /// stale run can never wake a newer run's waiter.
+    private func resumeReleaseWaiter(for token: UInt64) {
+        guard activeRunToken == token else { return }
+        resumeReleaseWaiter()
+    }
+
+    /// Cancels any in-flight run and resets the model to idle. Used when the hosting view goes
+    /// away so a stale run can never mutate a later refresh.
+    public func cancelActiveRun() {
+        runToken &+= 1
+        activeRunToken = nil
+        refreshing = false
+        touching = false
+        pull = 0
+        crossedThreshold = false
+        workingBegan = nil
+        resumeReleaseWaiter()
+        if phase != .idle { enter(.idle) }
+    }
+
     public func touched(_ now: Bool) {
         touching = now
         if !now {
-            if refreshing, phase == .pulling { letGo() }
+            if refreshing, phase == .pulling { letGo(for: activeRunToken) }
             resumeReleaseWaiter()
         }
     }
@@ -389,18 +412,26 @@ public final class LAAStaffRefreshModel {
     /// Runs the refresh and holds the list/scene open until the figure leaps back into the island.
     public func run(_ action: () async -> Void) async {
         guard !refreshing else { return }
+        runToken &+= 1
+        let myToken = runToken
+        activeRunToken = myToken
         workingBegan = nil
         refreshing = true
         crossedThreshold = false
         if phase != .pulling { enter(.pulling) } // Started without a finger, e.g. by VoiceOver.
-        if !touching { letGo() }
+        if !touching { letGo(for: myToken) }
         await action()
+        guard activeRunToken == myToken else { return }
+        if Task.isCancelled {
+            cancelRunIfCurrent(myToken)
+            return
+        }
         // If the user is still holding the pull when `action()` finishes, wait until finger release
         // so the figure always completes its fall to the list floor and stays for the full visit.
         if touching, !Task.isCancelled {
             await withTaskCancellationHandler {
                 await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                    if !touching || Task.isCancelled {
+                    if !touching || Task.isCancelled || activeRunToken != myToken {
                         continuation.resume()
                     } else {
                         resumeReleaseWaiter()
@@ -409,27 +440,50 @@ public final class LAAStaffRefreshModel {
                 }
             } onCancel: {
                 Task { @MainActor [weak self] in
-                    self?.resumeReleaseWaiter()
+                    self?.resumeReleaseWaiter(for: myToken)
                 }
             }
         }
-        if phase == .pulling { letGo() }
+        guard activeRunToken == myToken else { return }
+        if Task.isCancelled {
+            cancelRunIfCurrent(myToken)
+            return
+        }
+        if phase == .pulling { letGo(for: myToken) }
+        // Dwell at least `shortestStay` after landing, even if the timer coalesces or fires early.
         let stayStart = workingBegan ?? Date()
-        let rest = LAAStaffRefreshMotion.shortestStay - Date().timeIntervalSince(stayStart)
-        if rest > 0 { try? await Task.sleep(for: .seconds(rest)) }
+        while activeRunToken == myToken, !Task.isCancelled {
+            let remaining = LAAStaffRefreshMotion.shortestStay - Date().timeIntervalSince(stayStart)
+            if remaining <= 0 { break }
+            try? await Task.sleep(for: .seconds(remaining))
+        }
+        guard activeRunToken == myToken else { return }
+        if Task.isCancelled {
+            cancelRunIfCurrent(myToken)
+            return
+        }
         let from = pose(at: Date(), still: false).bottom
         refreshing = false
         workingBegan = nil
+        activeRunToken = nil
         enter(.leaving(from: from))
         let entered = since
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(LAAStaffRefreshMotion.exit))
-            if let self, self.since == entered {
+            if let self, self.since == entered, !self.refreshing {
                 self.enter(.idle)
             }
         }
         // The list starts to close as the figure leaves the ground, not before.
         try? await Task.sleep(for: .seconds(LAAStaffRefreshMotion.crouch))
+    }
+
+    private func cancelRunIfCurrent(_ token: UInt64) {
+        guard activeRunToken == token else { return }
+        activeRunToken = nil
+        refreshing = false
+        workingBegan = nil
+        enter(.idle)
     }
 
     /// Commits a manual pull-down gesture (used by WKWebView / custom-canvas shells without UIRefreshControl).
@@ -466,14 +520,16 @@ public final class LAAStaffRefreshModel {
         )
     }
 
-    private func letGo() {
+    private func letGo(for token: UInt64? = nil) {
         workingBegan = Date()
         enter(.working(from: pose(at: Date(), still: false).bottom))
         let entered = since
         #if os(iOS) && !targetEnvironment(macCatalyst)
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(LAAStaffRefreshMotion.fall))
-            if let self, self.since == entered { self.landing.impactOccurred(intensity: 0.7) }
+            guard let self, self.since == entered else { return }
+            if let token, self.activeRunToken != token { return }
+            self.landing.impactOccurred(intensity: 0.7)
         }
         #endif
     }
@@ -487,7 +543,122 @@ public final class LAAStaffRefreshModel {
     }
 }
 
+// MARK: - Refresh runner (unstructured task, immune to SwiftUI view re-evaluation)
+
+/// Owns a refresh in an unstructured `Task` so SwiftUI view re-evaluation or parent structured
+/// task cancellation cannot abort the mascot mid-pull. Also guards against double-firing.
+@MainActor
+public final class LAAStaffRefreshRunner {
+    public let model: LAAStaffRefreshModel
+    private var activeTask: Task<Void, Never>?
+    private var runID = UUID()
+    private var activeEndRefreshing: (@MainActor () -> Void)?
+
+    public init(model: LAAStaffRefreshModel) {
+        self.model = model
+    }
+
+    public convenience init() {
+        self.init(model: LAAStaffRefreshModel())
+    }
+
+    public var isRunning: Bool { activeTask != nil }
+
+    /// Starts a refresh. Returns `false` when a refresh is already active (zero double-firing).
+    @discardableResult
+    public func trigger(isTouching: Bool,
+                        action: @escaping @MainActor @Sendable () async -> Void,
+                        onFinished: @escaping @MainActor () -> Void = {}) -> Bool {
+        guard !model.isRefreshing, activeTask == nil else { return false }
+        model.touched(isTouching)
+        let id = UUID()
+        runID = id
+        activeEndRefreshing = onFinished
+        // Unstructured on purpose: a structured `.refreshable` task is cancelled whenever SwiftUI
+        // re-evaluates the owning view, which is exactly what aborts the mascot mid-pull.
+        activeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.model.run(action)
+            if self.runID == id {
+                self.activeTask = nil
+                let end = self.activeEndRefreshing
+                self.activeEndRefreshing = nil
+                end?()
+            }
+        }
+        return true
+    }
+
+    /// Cancels the active run, resets the model, and ends any active refresh control.
+    public func teardown(onEndRefreshing: (@MainActor () -> Void)? = nil) {
+        runID = UUID()
+        activeTask?.cancel()
+        activeTask = nil
+        let end = activeEndRefreshing
+        activeEndRefreshing = nil
+        model.cancelActiveRun()
+        end?()
+        onEndRefreshing?()
+    }
+}
+
+// MARK: - Scroll control attachment & restoration
+
+/// Minimal scroll-view surface needed to install and restore a refresh control. Kept internal so
+/// the binder can be unit-tested on macOS and iOS without UIKit.
+@MainActor
+protocol LAAStaffRefreshScrollBinding<Control>: AnyObject {
+    associatedtype Control: AnyObject
+    var installedRefreshControl: Control? { get set }
+    var alwaysBounceVertical: Bool { get set }
+}
+
+/// Installs a refresh control on a scroll view while remembering the previous control and bounce
+/// state, and restores them on `detach()` without clobbering an externally replaced control.
+@MainActor
+final class LAAStaffRefreshControlBinder<Scroll: LAAStaffRefreshScrollBinding> {
+    private weak var scroll: Scroll?
+    private var installedControl: Scroll.Control?
+    private var previousRefreshControl: Scroll.Control?
+    private var previousAlwaysBounceVertical: Bool?
+
+    init() {}
+
+    func attach(_ control: Scroll.Control, to scroll: Scroll) {
+        if self.scroll === scroll, installedControl === control { return }
+        if self.scroll != nil { detach() }
+        previousRefreshControl = scroll.installedRefreshControl
+        previousAlwaysBounceVertical = scroll.alwaysBounceVertical
+        scroll.installedRefreshControl = control
+        scroll.alwaysBounceVertical = true
+        self.scroll = scroll
+        installedControl = control
+    }
+
+    func detach() {
+        if let scroll {
+            if scroll.installedRefreshControl === installedControl {
+                scroll.installedRefreshControl = previousRefreshControl
+            }
+            if let previousAlwaysBounceVertical {
+                scroll.alwaysBounceVertical = previousAlwaysBounceVertical
+            }
+        }
+        scroll = nil
+        installedControl = nil
+        previousRefreshControl = nil
+        previousAlwaysBounceVertical = nil
+    }
+}
+
 #if os(iOS) && !targetEnvironment(macCatalyst)
+extension UIScrollView: LAAStaffRefreshScrollBinding {
+    var installedRefreshControl: UIRefreshControl? {
+        get { refreshControl }
+        set { refreshControl = newValue }
+    }
+}
+
 // MARK: - Live iOS Scene & Artwork Loader
 
 private enum LAAStaffRefreshArtworkLoader {
@@ -567,64 +738,182 @@ private struct LAAStaffRefreshScene: View {
     }
 }
 
-/// Finds the scroll view `.refreshable` attached a control to, hides that control's spinner,
-/// and binds the live `UIWindow` without touching `UIApplication.shared`.
-private struct LAAStaffRefreshProbe: UIViewRepresentable {
-    let model: LAAStaffRefreshModel
+/// Attaches a real `UIRefreshControl` to the host scroll view and feeds the runner. The control's
+/// spinner is hidden; the mascot scene is the only visible indicator. Restores any pre-existing
+/// control and `alwaysBounceVertical` state on detach.
+struct LAAStaffRefreshBridge: UIViewRepresentable {
+    let runner: LAAStaffRefreshRunner
+    let action: @MainActor @Sendable () async -> Void
 
-    func makeUIView(context: Context) -> Probe { Probe(model: model) }
-    func updateUIView(_ view: Probe, context: Context) { view.search() }
+    func makeUIView(context: Context) -> BridgeView {
+        BridgeView(runner: runner, action: action)
+    }
 
-    final class Probe: UIView {
-        private let model: LAAStaffRefreshModel
+    func updateUIView(_ view: BridgeView, context: Context) {
+        view.update(action: action)
+        view.search()
+    }
+
+    static func dismantleUIView(_ view: BridgeView, coordinator: ()) {
+        view.detach()
+    }
+
+    final class BridgeView: UIView {
+        private let runner: LAAStaffRefreshRunner
+        private var action: @MainActor @Sendable () async -> Void
+        private let binder = LAAStaffRefreshControlBinder<UIScrollView>()
+        private weak var attachedScroll: UIScrollView?
+        private weak var control: UIRefreshControl?
         private var searches = 0
 
-        init(model: LAAStaffRefreshModel) {
-            self.model = model
+        init(runner: LAAStaffRefreshRunner, action: @escaping @MainActor @Sendable () async -> Void) {
+            self.runner = runner
+            self.action = action
             super.init(frame: .zero)
             isUserInteractionEnabled = false
+            backgroundColor = .clear
         }
 
         required init?(coder: NSCoder) { nil }
 
+        func update(action: @escaping @MainActor @Sendable () async -> Void) {
+            self.action = action
+        }
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            model.window = window
+            runner.model.window = window
+            if window == nil {
+                detach()
+                return
+            }
             searches = 0
             search()
         }
 
         func search() {
-            model.window = window
+            runner.model.window = window
             guard let window else { return }
-            if let scroll = model.scroll, scroll.window != nil, let control = scroll.refreshControl {
-                control.tintColor = .clear
+            if let scroll = attachedScroll, scroll.window === window, scroll.refreshControl === control {
                 return
             }
             let own = convert(bounds, to: window)
-            var ancestor = superview, found: UIScrollView?
-            while let view = ancestor, found == nil {
-                found = Self.refreshable(in: view, over: own, window: window)
-                ancestor = view.superview
-            }
-            guard let found else {
-                // SwiftUI attaches the control on a later pass than this view.
-                guard searches < 20 else { return }
-                searches += 1
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.search() }
+            guard own.width > 0, own.height > 0 else {
+                retry()
                 return
             }
-            found.refreshControl?.tintColor = .clear
-            model.scroll = found
+            var ancestor = superview
+            var found: UIScrollView?
+            while let container = ancestor, found == nil {
+                found = Self.hostScroll(in: container, over: own, window: window)
+                ancestor = container.superview
+            }
+            guard let found else {
+                retry()
+                return
+            }
+            attach(to: found)
         }
 
-        private static func refreshable(in view: UIView, over frame: CGRect, window: UIWindow) -> UIScrollView? {
-            if let scroll = view as? UIScrollView, scroll.refreshControl != nil,
-               scroll.convert(scroll.bounds, to: window).intersects(frame) { return scroll }
-            for child in view.subviews {
-                if let found = refreshable(in: child, over: frame, window: window) { return found }
+        private func retry() {
+            guard searches < 20 else { return }
+            searches += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.search() }
+        }
+
+        /// Picks the scroll view (including `UICollectionView` behind `List`) inside the nearest
+        /// enclosing container that best covers this bridge's own frame. Walking upward from
+        /// `superview` prevents attaching to another tab's scroll view, and `UITextView` and
+        /// `WKScrollView` are excluded so editors and web views never receive a refresh control.
+        private static func hostScroll(in root: UIView, over own: CGRect, window: UIWindow) -> UIScrollView? {
+            var best: (scroll: UIScrollView, score: CGFloat)?
+            func visit(_ view: UIView) {
+                guard !view.isHidden, view.alpha > 0.01 else { return }
+                if let scroll = view as? UIScrollView, !(scroll is UITextView),
+                   !isWebKitScroll(scroll), scroll.isScrollEnabled, scroll.window === window {
+                    let frame = scroll.convert(scroll.bounds, to: window)
+                    let overlap = frame.intersection(own)
+                    if !overlap.isNull, overlap.width > 0, overlap.height > 0 {
+                        let area = overlap.width * overlap.height
+                        let heightDelta = abs(frame.height - own.height)
+                        let score = area - heightDelta * 0.5
+                        if best == nil || score > best!.score { best = (scroll, score) }
+                    }
+                }
+                for child in view.subviews { visit(child) }
             }
-            return nil
+            visit(root)
+            return best?.scroll
+        }
+
+        private static func isWebKitScroll(_ scroll: UIScrollView) -> Bool {
+            var view: UIView? = scroll
+            while let current = view {
+                let name = String(describing: type(of: current))
+                if name == "WKScrollView" || name == "WKWebView" { return true }
+                view = current.superview
+            }
+            return false
+        }
+
+        func attach(to scroll: UIScrollView) {
+            if attachedScroll === scroll, let control, scroll.refreshControl === control { return }
+            detachControl()
+            let control = UIRefreshControl()
+            control.tintColor = .clear
+            control.accessibilityElementsHidden = true
+            control.addTarget(self, action: #selector(handleRefresh(_:)), for: .valueChanged)
+            binder.attach(control, to: scroll)
+            scroll.panGestureRecognizer.addTarget(self, action: #selector(handlePan(_:)))
+            attachedScroll = scroll
+            self.control = control
+            runner.model.scroll = scroll
+            runner.model.window = window
+        }
+
+        private func detachControl() {
+            if let scroll = attachedScroll {
+                scroll.panGestureRecognizer.removeTarget(self, action: #selector(handlePan(_:)))
+            }
+            control?.removeTarget(self, action: #selector(handleRefresh(_:)), for: .valueChanged)
+            binder.detach()
+            attachedScroll = nil
+            control = nil
+            runner.model.scroll = nil
+        }
+
+        func detach() {
+            let control = self.control
+            let hadAttachment = attachedScroll != nil || control != nil || runner.isRunning
+            detachControl()
+            guard hadAttachment else { return }
+            runner.teardown { control?.endRefreshing() }
+        }
+
+        @objc private func handleRefresh(_ sender: UIRefreshControl) {
+            let scroll = attachedScroll
+            let touching = (scroll?.isTracking ?? false) || (scroll?.isDragging ?? false)
+            if runner.isRunning {
+                // A redundant valueChanged while a refresh is already active must not end the
+                // control early; the active run ends it when the mascot leaps back.
+                return
+            }
+            if runner.model.isRefreshing {
+                sender.endRefreshing()
+                return
+            }
+            runner.trigger(isTouching: touching, action: action) { [weak sender] in
+                sender?.endRefreshing()
+            }
+        }
+
+        @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
+            switch pan.state {
+            case .ended, .cancelled, .failed:
+                runner.model.touched(false)
+            default:
+                break
+            }
         }
     }
 }
@@ -874,25 +1163,29 @@ private struct LAAStaffRefreshModifier: ViewModifier {
     let artwork: LAAStaffRefreshArtwork
     let visiting: Binding<Bool>?
     let action: @MainActor @Sendable () async -> Void
-    @State private var model = LAAStaffRefreshModel()
+    @State private var runner = LAAStaffRefreshRunner()
 
-    private var isVisiting: Bool { model.phase != .idle }
+    private var isVisiting: Bool { runner.model.phase != .idle }
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content
-                .refreshable { await model.run(action) }
                 .onScrollGeometryChange(for: CGFloat.self) { -($0.contentOffset.y + $0.contentInsets.top) } action: { _, pull in
-                    model.pulled(pull)
+                    runner.model.pulled(pull)
                 }
-                .onScrollPhaseChange { _, phase in model.touched(phase == .tracking || phase == .interacting) }
-                .background { LAAStaffRefreshProbe(model: model) }
-                .overlay { LAAStaffRefreshScene(model: model, artwork: artwork) }
+                .onScrollPhaseChange { _, phase in
+                    runner.model.touched(phase == .tracking || phase == .interacting)
+                }
+                .background { LAAStaffRefreshBridge(runner: runner, action: action) }
+                .overlay { LAAStaffRefreshScene(model: runner.model, artwork: artwork) }
+                .accessibilityAction(named: Text("Refresh")) {
+                    _ = runner.trigger(isTouching: false, action: action)
+                }
                 .onChange(of: isVisiting, initial: true) { _, active in
                     visiting?.wrappedValue = active
                 }
                 .onDisappear {
-                    model.disappeared()
+                    runner.teardown()
                     visiting?.wrappedValue = false
                 }
         } else {
