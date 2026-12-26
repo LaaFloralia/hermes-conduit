@@ -13,6 +13,62 @@ enum LAAFukuokaWeather {
     static let longitude = 130.4017
     static let fallbackSymbolName = "cloud.fill"
     static let attributionFallbackURL = URL(string: "https://weatherkit.apple.com/legal-attribution.html")!
+    static let fukuokaTimeZone = TimeZone(identifier: "Asia/Tokyo") ?? TimeZone(secondsFromGMT: 9 * 3600)!
+
+    static var fukuokaCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = fukuokaTimeZone
+        return calendar
+    }
+
+    /// One hourly WeatherKit forecast entry, stored in Celsius.
+    struct Hour: Codable, Equatable, Sendable {
+        let date: Date
+        let symbolName: String
+        let conditionLabel: String
+        let temperatureCelsius: Double
+        let precipitationChance: Double
+
+        init(
+            date: Date,
+            symbolName: String,
+            conditionLabel: String,
+            temperatureCelsius: Double,
+            precipitationChance: Double
+        ) {
+            self.date = date
+            self.symbolName = symbolName
+            self.conditionLabel = conditionLabel
+            self.temperatureCelsius = temperatureCelsius
+            self.precipitationChance = precipitationChance
+        }
+    }
+
+    /// One daily WeatherKit forecast entry, stored in Celsius.
+    struct Day: Codable, Equatable, Sendable {
+        let date: Date
+        let symbolName: String
+        let conditionLabel: String
+        let lowCelsius: Double
+        let highCelsius: Double
+        let precipitationChance: Double
+
+        init(
+            date: Date,
+            symbolName: String,
+            conditionLabel: String,
+            lowCelsius: Double,
+            highCelsius: Double,
+            precipitationChance: Double
+        ) {
+            self.date = date
+            self.symbolName = symbolName
+            self.conditionLabel = conditionLabel
+            self.lowCelsius = lowCelsius
+            self.highCelsius = highCelsius
+            self.precipitationChance = precipitationChance
+        }
+    }
 
     /// A WeatherKit current-conditions reading persisted for the app and widget.
     struct Reading: Codable, Equatable, Sendable {
@@ -22,13 +78,73 @@ enum LAAFukuokaWeather {
         let temperatureCelsius: Double?
         let isDaylight: Bool
         let fetchedAt: Date
+        let apparentTemperatureCelsius: Double?
+        let hourly: [LAAFukuokaWeather.Hour]?
+        let daily: [LAAFukuokaWeather.Day]?
+
+        init(
+            conditionRaw: String,
+            symbolName: String,
+            conditionLabel: String,
+            temperatureCelsius: Double?,
+            isDaylight: Bool,
+            fetchedAt: Date,
+            apparentTemperatureCelsius: Double? = nil,
+            hourly: [LAAFukuokaWeather.Hour]? = nil,
+            daily: [LAAFukuokaWeather.Day]? = nil
+        ) {
+            self.conditionRaw = conditionRaw
+            self.symbolName = symbolName
+            self.conditionLabel = conditionLabel
+            self.temperatureCelsius = temperatureCelsius
+            self.isDaylight = isDaylight
+            self.fetchedAt = fetchedAt
+            self.apparentTemperatureCelsius = apparentTemperatureCelsius
+            self.hourly = hourly
+            self.daily = daily
+        }
 
         var accessibilityLabel: String {
             "\(cityName)の天気、\(conditionLabel)"
         }
 
+        /// True when the reading carries the extended WeatherKit fields. A
+        /// fresh legacy cache without them is upgraded on the next refresh.
+        var hasForecastData: Bool {
+            apparentTemperatureCelsius != nil && hourly != nil && daily != nil
+        }
+
         func isFresh(now: Date = Date(), maxAge: TimeInterval) -> Bool {
             now.timeIntervalSince(fetchedAt) < maxAge
+        }
+
+        /// All available hourly entries for the Fukuoka calendar day containing
+        /// `now`, sorted ascending and deduplicated by date.
+        func hours(on now: Date) -> [LAAFukuokaWeather.Hour] {
+            guard let hourly else { return [] }
+            let calendar = LAAFukuokaWeather.fukuokaCalendar
+            let start = calendar.startOfDay(for: now)
+            guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return [] }
+            let inDay = hourly.filter { !($0.date < start) && $0.date < end }
+            return Self.sortedUnique(inDay, date: \.date)
+        }
+
+        /// Seven Fukuoka calendar days starting with the day containing `now`,
+        /// sorted ascending and deduplicated by date. Missing days are not
+        /// fabricated.
+        func week(from now: Date) -> [LAAFukuokaWeather.Day] {
+            guard let daily else { return [] }
+            let calendar = LAAFukuokaWeather.fukuokaCalendar
+            let start = calendar.startOfDay(for: now)
+            guard let end = calendar.date(byAdding: .day, value: 7, to: start) else { return [] }
+            let inWeek = daily.filter { !($0.date < start) && $0.date < end }
+            return Self.sortedUnique(inWeek, date: \.date)
+        }
+
+        private static func sortedUnique<T>(_ items: [T], date: KeyPath<T, Date>) -> [T] {
+            var seen = Set<Date>()
+            let unique = items.filter { seen.insert($0[keyPath: date]).inserted }
+            return unique.sorted { $0[keyPath: date] < $1[keyPath: date] }
         }
 
         static let placeholder = Reading(
@@ -49,14 +165,26 @@ enum LAAFukuokaWeather {
         let legalAttributionText: String
     }
 
-    static func reading(condition: WeatherCondition, symbolName: String, temperatureCelsius: Double?, isDaylight: Bool, fetchedAt: Date) -> Reading {
+    static func reading(
+        condition: WeatherCondition,
+        symbolName: String,
+        temperatureCelsius: Double?,
+        isDaylight: Bool,
+        fetchedAt: Date,
+        apparentTemperatureCelsius: Double? = nil,
+        hourly: [LAAFukuokaWeather.Hour]? = nil,
+        daily: [LAAFukuokaWeather.Day]? = nil
+    ) -> Reading {
         Reading(
             conditionRaw: condition.rawValue,
             symbolName: symbolName,
             conditionLabel: label(for: condition),
             temperatureCelsius: temperatureCelsius,
             isDaylight: isDaylight,
-            fetchedAt: fetchedAt
+            fetchedAt: fetchedAt,
+            apparentTemperatureCelsius: apparentTemperatureCelsius,
+            hourly: hourly,
+            daily: daily
         )
     }
 
@@ -220,11 +348,24 @@ actor LAAFukuokaWeatherRefreshCoordinator {
 
     func refresh(force: Bool = false, now: Date = Date()) async -> LAAFukuokaWeather.Reading? {
         let store = LAAFukuokaWeatherStore.production
-        if !force, let cached = store.read(), cached.isFresh(now: now, maxAge: Self.maxAge) {
+        return await refresh(force: force, now: now, store: store) { store, now in
+            await LAAFukuokaWeatherRefresher.refresh(store: store, now: now)
+        }
+    }
+
+    func refresh(
+        force: Bool = false,
+        now: Date = Date(),
+        store: LAAFukuokaWeatherStore,
+        fetch: @escaping @Sendable (LAAFukuokaWeatherStore, Date) async -> LAAFukuokaWeather.Reading?
+    ) async -> LAAFukuokaWeather.Reading? {
+        if !force, let cached = store.read(),
+           cached.isFresh(now: now, maxAge: Self.maxAge),
+           cached.hasForecastData {
             return cached
         }
         if let inFlight { return await inFlight.value }
-        let task = Task { await LAAFukuokaWeatherRefresher.refresh(store: store, now: now) }
+        let task = Task { await fetch(store, now) }
         inFlight = task
         let result = await task.value
         inFlight = nil
@@ -235,17 +376,40 @@ actor LAAFukuokaWeatherRefreshCoordinator {
 enum LAAFukuokaWeatherRefresher {
     static func refresh(store: LAAFukuokaWeatherStore, now: Date = Date()) async -> LAAFukuokaWeather.Reading? {
         do {
-            let current = try await WeatherService.shared.weather(
+            let (current, hourlyForecast, dailyForecast) = try await WeatherService.shared.weather(
                 for: LAAFukuokaWeather.fukuokaLocation,
-                including: .current
+                including: .current, .hourly, .daily
             )
             let temperature = current.temperature.converted(to: .celsius).value
+            let apparentTemperature = current.apparentTemperature.converted(to: .celsius).value
+            let hours = hourlyForecast.map { hour in
+                LAAFukuokaWeather.Hour(
+                    date: hour.date,
+                    symbolName: hour.symbolName,
+                    conditionLabel: LAAFukuokaWeather.label(for: hour.condition),
+                    temperatureCelsius: hour.temperature.converted(to: .celsius).value,
+                    precipitationChance: hour.precipitationChance
+                )
+            }
+            let days = dailyForecast.map { day in
+                LAAFukuokaWeather.Day(
+                    date: day.date,
+                    symbolName: day.symbolName,
+                    conditionLabel: LAAFukuokaWeather.label(for: day.condition),
+                    lowCelsius: day.lowTemperature.converted(to: .celsius).value,
+                    highCelsius: day.highTemperature.converted(to: .celsius).value,
+                    precipitationChance: day.precipitationChance
+                )
+            }
             let reading = LAAFukuokaWeather.reading(
                 condition: current.condition,
                 symbolName: current.symbolName,
                 temperatureCelsius: temperature,
                 isDaylight: current.isDaylight,
-                fetchedAt: now
+                fetchedAt: now,
+                apparentTemperatureCelsius: apparentTemperature,
+                hourly: hours,
+                daily: days
             )
             store.write(reading)
             await refreshAttribution(store: store)
