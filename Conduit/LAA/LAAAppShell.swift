@@ -468,7 +468,13 @@ struct LAAAppShell: View {
 
     private var normalBar: some View {
         nativeTabs
-        .environment(\.laaProfileSheet, $settingsCardOpen)
+        .environment(\.laaProfileSheet, callCoveringTabs ? nil : $settingsCardOpen)
+        .onChange(of: callCoveringTabs) { _, covered in
+            if covered {
+                openSettingsAfterDismiss = false
+                settingsCardOpen = false
+            }
+        }
         .sheet(isPresented: $settingsCardOpen, onDismiss: {
             guard openSettingsAfterDismiss else { return }
             openSettingsAfterDismiss = false
@@ -478,6 +484,8 @@ struct LAAAppShell: View {
                 openSettingsAfterDismiss = true
                 settingsCardOpen = false
             }
+            .environmentObject(appState)
+            .environmentObject(bridge)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }

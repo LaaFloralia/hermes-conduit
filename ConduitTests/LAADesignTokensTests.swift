@@ -220,7 +220,12 @@ final class LAADesignTokensTests: XCTestCase {
         XCTAssertEqual(LAANotificationBadge.label(for: 1), "1")
         XCTAssertEqual(LAANotificationBadge.label(for: 99), "99")
         XCTAssertEqual(LAANotificationBadge.label(for: 100), "99+")
-        XCTAssertEqual(LAASettingsCardThemeRow.swatchHitWidth * Double(LAAThemeSets.all.count), 140, accuracy: 0.001)
+        let swatches = LAASettingsCardThemeRow.swatchHitWidth * Double(LAAThemeSets.all.count)
+        #if targetEnvironment(macCatalyst)
+        XCTAssertEqual(swatches, 140, accuracy: 0.001)
+        #else
+        XCTAssertEqual(swatches, 220, accuracy: 0.001)
+        #endif
     }
 
     func testGlassMotionAlignsWithTokensAndCollapsesUnderReduceMotion() {

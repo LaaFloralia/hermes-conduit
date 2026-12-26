@@ -40,7 +40,7 @@ struct LAAWeatherForecast: View {
 
     private func symbol(_ name: String) -> some View {
         Image(systemName: name)
-            .symbolRenderingMode(.hierarchical)
+            .symbolRenderingMode(.monochrome)
             .foregroundStyle(palette.accent)
             .accessibilityHidden(true)
     }
@@ -88,7 +88,15 @@ struct LAAWeatherForecast: View {
         let present = calendar.component(.hour, from: now)
         let start = hours.first { calendar.component(.hour, from: $0.date) >= present } ?? hours.last
         return VStack(alignment: .leading, spacing: LAASpace.s12) {
-            heading("今日の時間別予報")
+            HStack {
+                heading("今日の時間別予報")
+                Spacer()
+                if hours.count > 5 {
+                    Image(systemName: "arrow.left.and.right")
+                        .font(.caption).foregroundStyle(palette.textMuted)
+                        .accessibilityHidden(true)
+                }
+            }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: LAASpace.s4) {
@@ -111,7 +119,7 @@ struct LAAWeatherForecast: View {
                             .padding(.vertical, LAASpace.s8)
                             .background(number == present ? palette.wash : .clear, in: RoundedRectangle(cornerRadius: LAARadius.small))
                             .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(Text(verbatim: "\(label)、\(hour.conditionLabel)、\(degrees(hour.temperatureCelsius))、降水確率 \(chance(hour.precipitationChance))"))
+                            .accessibilityLabel(Text(verbatim: "\(number == present ? "現在、" : "")\(label)、\(hour.conditionLabel)、\(degrees(hour.temperatureCelsius))、降水確率 \(chance(hour.precipitationChance))"))
                             .id(hour.date)
                         }
                     }

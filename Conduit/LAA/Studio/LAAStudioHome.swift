@@ -70,7 +70,6 @@ struct LAAStudioHomeView: View {
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabActive) private var tabActive
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
-    @Environment(\.laaTabBarVisible) private var tabBarVisible
     let isActive: Bool
     let atelier: LAAAtelierSession
     let driveContent: () -> AnyView
@@ -274,7 +273,7 @@ struct LAAStudioHomeView: View {
                     detail = nil
                     return .handled
                 }
-            } else { column.laaTabBarClearance(tabBarVisible) }
+            } else { column }
         }
         .background(LAAColor.background.ignoresSafeArea())
         .tint(LAAColor.link)
@@ -295,11 +294,8 @@ struct LAAStudioHomeView: View {
                 .laaSheetSize(.page)
             }
         }
-        .navigationDestination(item: $libraryPage) { item in libraryDetail(item).laaTabBarClearance(tabBarVisible) }
-        .navigationDestination(item: $phoneDetail) { item in
-            if case .rules = item { renderDetail(item) }
-            else { renderDetail(item).laaTabBarClearance(tabBarVisible) }
-        }
+        .navigationDestination(item: $libraryPage) { item in libraryDetail(item) }
+        .navigationDestination(item: $phoneDetail) { item in renderDetail(item) }
         .onChange(of: section) { _, item in
             promptFocused = false
             userClearedDetail = false

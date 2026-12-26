@@ -165,9 +165,9 @@ struct LAAFukuokaWeatherSheet: View {
                         }
                     } else if loaded {
                         ContentUnavailableView {
-                            Label("天気の更新は接続後に", systemImage: "cloud")
+                            Label { Text(verbatim: "天気を更新してください") } icon: { Image(systemName: "cloud") }
                         } actions: {
-                            Button("再試行") { Task { await load(force: true) } }
+                            Button { Task { await load(force: true) } } label: { Text(verbatim: "再試行") }
                         }
                     } else {
                         ProgressView().frame(maxWidth: .infinity)
