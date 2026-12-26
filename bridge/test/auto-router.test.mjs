@@ -12,27 +12,14 @@ import { checkQuotaGate, quotaBlockedError } from '../src/sessions/quota-gate.mj
 import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 
+const standard = ['neon-high', 'neon-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'];
 const matrix = {
-  architecture: ['hydrogen-high', 'hydrogen-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  implementation: ['hydrogen-high', 'hydrogen-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  design: ['hydrogen-high', 'neon-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  japanese: ['hydrogen-low', 'hydrogen-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  research: ['hydrogen-medium', 'neon-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  security: ['hydrogen-medium', 'hydrogen-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  routine: ['routine_code_only', 'hydrogen-medium', 'hydrogen-high', 'routine_parent_review', 'routine_parent_review'],
+  architecture: standard, implementation: standard, design: standard,
+  japanese: standard, research: standard, security: standard,
+  routine: ['routine_code_only', 'neon-high', 'neon-high', 'routine_parent_review', 'routine_parent_review'],
 };
 
-const advisorMatrix = {
-  architecture: [null, 'neon-high', 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
-  implementation: [null, null, 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
-  design: [null, null, 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
-  japanese: [null, null, 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
-  research: [null, null, 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
-  security: [null, 'neon-high', 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
-  routine: [null, null, null, null, null],
-};
-
-test('all 35 standing cells match the 2026-12-11 Opus-free matrix, preserve visual lanes, and hold run-like complex routines', () => {
+test('all 35 parent cells use Neon or hold; child lanes remain independent', () => {
   for (const [domain, expected] of Object.entries(matrix)) {
     assert.deepEqual(TIERS.map((tier) => {
       const plan = planRoute({ domain, tier });
@@ -43,7 +30,7 @@ test('all 35 standing cells match the 2026-12-11 Opus-free matrix, preserve visu
       if (domain === 'design' && tier !== 'S') assert.equal(plan.fallback, null);
       return plan.profile;
     }), expected);
-    assert.deepEqual(TIERS.map((tier) => planRoute({ domain, tier }).advisor), advisorMatrix[domain]);
+    assert.ok(TIERS.every(tier => planRoute({ domain, tier }).advisor === null));
   }
   // Children under Claude parent hold (Opus retired + Rule G); children under Antigravity stay on Neon/Hydrogen.
   for (const tier of TIERS) {
@@ -145,18 +132,16 @@ test('LAA_BRIDGE_D1_FLOW_GRADE=1 never overrides tier or risk (record-only shado
   }
 });
 
-test('one fallback checks the alternate independently; refusal, unknown and timeout never fall through', async () => {
+test('parents hold on exhaustion and refusals; child fallback checks the alternate independently', async () => {
   const plan = planRoute({ tier: 'Hard', domain: 'implementation' });
   const offered = (id) => ({ id });
   const raw = { schema: 'laa.quota-gate.v1' };
   const seen = [];
-  const alternate = await admitRoute(plan, { offered, quotaError: quotaBlockedError, check: async (id) => {
+  await assert.rejects(admitRoute(plan, { offered, quotaError: quotaBlockedError, check: async (id) => {
     seen.push(id);
-    return id === plan.profile ? { decision: 'substitute', profile: 'pi-api-neon-high', reason: 'agy_gemini_exhausted', raw } : { decision: 'allow' };
-  } });
-  assert.deepEqual(seen, ['neon-xhigh', 'hydrogen-high']);
-  assert.equal(alternate.offered.id, 'hydrogen-high');
-  assert.equal(alternate.substitution.requestedProfile, 'neon-xhigh');
+    return { decision: 'substitute', profile: 'pi-api-neon-high', reason: 'agy_gemini_exhausted', raw };
+  } }), { code: 'quota_exhausted' });
+  assert.deepEqual(seen, ['neon-xhigh']);
   for (const reason of ['rule_g_violation', 'invalid_json', 'timeout_or_error', 'agy_gemini_unreadable', 'provider_refusal']) {
     const checked = [];
     await assert.rejects(admitRoute(plan, { offered, quotaError: quotaBlockedError, check: async (id) => {
@@ -170,7 +155,7 @@ test('one fallback checks the alternate independently; refusal, unknown and time
   for (const [tier, primary, fb] of [['M', 'hydrogen-high', 'hydrogen-medium'], ['Hard', 'neon-high', 'hydrogen-high']]) {
     const childPlan = planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'antigravity' });
     const childSeen = [];
-    const sub = await admitRoute(childPlan, { offered, quotaError: quotaBlockedError, check: async (id) => {
+    const sub = await admitRoute(childPlan, { workParent: false, offered, quotaError: quotaBlockedError, check: async (id) => {
       childSeen.push(id);
       return id === primary ? { decision: 'substitute', profile: fb, reason: 'agy_gemini_exhausted', raw } : { decision: 'allow' };
     } });
@@ -184,7 +169,7 @@ test('intake honors explicit pins and stored parent identity; automatic retry re
   const dir = mkdtempSync(join(tmpdir(), 'auto-route-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const profiles = [
-    { id: 'hydrogen-medium', provider: 'antigravity', model: 'gemini-4-hydrogen', effort: 'medium' },
+    { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
     { id: 'sonnet-medium', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' },
     { id: 'opus-medium', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
   ];
@@ -202,26 +187,25 @@ test('intake honors explicit pins and stored parent identity; automatic retry re
   });
   const create = (body) => service.createSession({ body: { prompt: 'patch x.mjs', ...body }, deviceId: 'test-owner', owner: true });
   const unpinned = await create({ requestId: 'first' });
-  // hydrogen-high is preferred for S implementation; when only hydrogen-medium is offered, fallback admits hydrogen-medium.
-  assert.equal(unpinned.session.profile, 'hydrogen-medium');
+  assert.equal(unpinned.session.profile, 'neon-high');
   assert.equal(unpinned.session.autoRoute.tier, 'S');
-  assert.equal(unpinned.session.quotaSubstitution.requestedProfile, 'hydrogen-high');
-  assert.equal(unpinned.session.quotaSubstitution.resolvedProfile, 'hydrogen-medium');
+  assert.equal(unpinned.session.quotaSubstitution, undefined);
   assert.equal((await create({ requestId: 'first' })).created, false);
   await assert.rejects(create({ requestId: 'first', profile: 'opus-medium' }), { code: 'request_id_conflict' });
+  await assert.rejects(create({ requestId: 'stale-pin', projectId: pin.id }), { code: 'project_default_unavailable' });
+  pin.defaultProfile = 'neon-high';
   const parent = await create({ requestId: 'project-parent', projectId: pin.id });
-  assert.equal(parent.session.profile, 'opus-medium');
+  assert.equal(parent.session.profile, 'neon-high');
   assert.equal(parent.session.autoRoute, undefined);
-  const explicit = await create({ requestId: 'explicit', profile: 'sonnet-medium' });
-  assert.equal(explicit.session.profile, 'sonnet-medium');
+  await assert.rejects(create({ requestId: 'explicit', profile: 'sonnet-medium' }), { code: 'model_choice_invalid' });
   const child = await create({ requestId: 'child', parentId: parent.session.id, profile: 'sonnet-medium' });
   assert.equal(child.session.parentId, parent.session.id);
-  assert.deepEqual(checked.at(-1), { profile: 'sonnet-medium', role: 'coding-child', isChild: true, parentProvider: 'claude', parentAgentId: 'work-2' });
+  assert.deepEqual(checked.at(-1), { profile: 'sonnet-medium', role: 'coding-child', isChild: true, parentProvider: 'antigravity', parentAgentId: 'work-2' });
   assert.equal(launched.at(-1).parentAgentId, 'work-2');
 });
 
-test('Simple tasks route to Hydrogen High with Hydrogen Medium fallback; guard sentences do not raise the tier', async () => {
-  assert.deepEqual(planRoute({ tier: 'S', domain: 'implementation' }), { profile: 'hydrogen-high', fallback: 'hydrogen-medium', worker: null, advisor: null });
+test('simple tasks route to Neon High with no fallback; guard sentences do not raise the tier', async () => {
+  assert.deepEqual(planRoute({ tier: 'S', domain: 'implementation' }), { profile: 'neon-high', fallback: null, worker: null, advisor: null });
   const guarded = gradeSession({ prompt: 'Fix the sort in list.mjs.\nDo not change other conversations or bypass a pause, stop, authentication, or human decision requirement.\n秘密の出力は禁止。' });
   assert.deepEqual([guarded.tier, guarded.risk], ['S', []]);
   assert.equal(gradeSession({ prompt: 'Rotate the relay credential in relay.mjs' }).tier, 'Hard');
@@ -234,20 +218,18 @@ test('Simple tasks route to Hydrogen High with Hydrogen Medium fallback; guard s
   const uiBilling = gradeSession({ prompt: 'デザイン：課金画面のボタン余白を少し直す' });
   assert.equal(uiBilling.domain, 'design');
   assert.equal(uiBilling.tier, 'S');
-  assert.equal(planRoute(uiBilling).profile, 'hydrogen-high');
+  assert.equal(planRoute(uiBilling).profile, 'neon-high');
   // Explicit major brand / 3D / PR video design still escalates to Hard -> neon-xhigh.
   const uiMajor = gradeSession({ prompt: 'LAA全社リブランディングと3Dキービジュアルの方向づけ' });
   assert.equal(uiMajor.domain, 'design');
   assert.equal(uiMajor.tier, 'Hard');
-  assert.equal(planRoute(uiMajor).hold, 'studio_route_unavailable');
+  assert.equal(planRoute(uiMajor).profile, 'neon-xhigh');
   const offered = (id) => ({ id, provider: 'antigravity' });
   const open = await admitRoute(planRoute({ tier: 'S', domain: 'implementation' }), { check: async () => ({ decision: 'allow' }), offered, quotaError: quotaBlockedError });
-  assert.equal(open.offered.id, 'hydrogen-high');
+  assert.equal(open.offered.id, 'neon-high');
   assert.equal(open.substitution, undefined);
-  const closed = await admitRoute(planRoute({ tier: 'S', domain: 'implementation' }), { offered, quotaError: quotaBlockedError,
-    check: async (id) => (id === 'hydrogen-high' ? { decision: 'block', reason: 'agy_gemini_exhausted', raw: { schema: 'laa.quota-gate.v1' } } : { decision: 'allow' }) });
-  assert.equal(closed.offered.id, 'hydrogen-medium');
-  assert.equal(closed.substitution.reason, 'agy_gemini_exhausted');
+  await assert.rejects(admitRoute(planRoute({ tier: 'S', domain: 'implementation' }), { offered, quotaError: quotaBlockedError,
+    check: async () => ({ decision: 'block', reason: 'agy_gemini_exhausted', raw: { schema: 'laa.quota-gate.v1' } }) }), { code: 'quota_exhausted' });
 });
 
 test('Pi Google primary routing admits google_route_pi_primary substitution and flags confidential sessions', async () => {
@@ -265,9 +247,9 @@ test('Pi Google primary routing admits google_route_pi_primary substitution and 
   assert.equal(isConfidentialSession({ prompt: 'Refactor bridge routing. Never touch Brain/ or credentials.' }), false);
 
   const offered = (id) => ({ id, provider: id.startsWith('pi-') ? 'pi-google' : 'antigravity' });
-  const piPlan = planRoute({ tier: 'M', domain: 'implementation' });
+  const piPlan = planRoute({ tier: 'M', domain: 'implementation' }, { isChild: true, parentProvider: 'antigravity' });
   const admitted = await admitRoute(piPlan, {
-    offered,
+    workParent: false, offered,
     quotaError: quotaBlockedError,
     check: async () => ({
       decision: 'substitute',
@@ -343,7 +325,7 @@ test('Bridge service and personalAgentAdapter propagate confidential flag and ad
   assert.equal(launched.at(-1).role, 'advisor');
 });
 
-test('generic Google uses Pi first; exhausted or capped Pi Google switches cleanly to matching Antigravity while Astra stays fixed', async (t) => {
+test('new parents allow only gate-selected same-seat Pi transport; child transport fallback remains', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'auto-route-pi-mandatory-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const profiles = [
@@ -356,7 +338,9 @@ test('generic Google uses Pi first; exhausted or capped Pi Google switches clean
   const service = createSessionService({
     homeCwd: dir,
     sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
-    choices: () => ({ profiles, switchProfiles: profiles }),
+    choices: Object.assign(() => ({ profiles, switchProfiles: profiles }), {
+      registry: () => ({ availability: { piGoogle: { enabled: true } }, dispatch: { googleRoute: { mandatoryAllRoutes: true } } }),
+    }),
     quotaGate: async (req) => {
       if (!piExhausted && req.profile === 'neon-high') {
         return {
@@ -393,25 +377,19 @@ test('generic Google uses Pi first; exhausted or capped Pi Google switches clean
     },
   });
 
-  // Even a pinned / owner-specified neon-high (like hermes-conduit fup_*) must route to pi-neon-high while Pi is open.
-  const s1 = await service.createSession({
-    body: { requestId: 'fup_pi_primary', profile: 'neon-high', prompt: 'Update /Users/laa/hq/tools/inventory.yaml' },
-    deviceId: 'test-owner',
-    owner: true,
+  const first = await service.createSession({
+    body: { requestId: 'fup_pi_primary', profile: 'neon-high', prompt: 'Update inventory' },
+    deviceId: 'test-owner', owner: true,
   });
-  assert.equal(s1.session.profile, 'pi-neon-high');
-  assert.equal(launched.at(-1), 'pi-neon-high');
-
-  // Exhausted / concurrency-capped pi-neon-high seamlessly substitutes to exact matching Antigravity neon-high.
+  assert.equal(first.session.launchProfile, 'neon-high');
+  assert.equal(first.session.profile, 'pi-neon-high');
   piExhausted = true;
-  const s2 = await service.createSession({
+  await assert.rejects(service.createSession({
     body: { requestId: 'fup_pi_exhausted', profile: 'pi-neon-high', prompt: 'Continue task' },
-    deviceId: 'test-owner',
-    owner: true,
-  });
-  assert.equal(s2.session.profile, 'neon-high');
-  assert.deepEqual(launched, ['pi-neon-high', 'neon-high']);
-  const routed = await admitRoute({ profile: 'pi-neon-high', fallback: 'neon-high' }, {
+    deviceId: 'test-owner', owner: true,
+  }), { code: 'model_choice_invalid' });
+  assert.deepEqual(launched, ['pi-neon-high']);
+  const routed = await admitRoute({ profile: 'pi-neon-high', fallback: 'neon-high' }, { workParent: false,
     offered: id => profiles.find(p => p.id === id), quotaError: quotaBlockedError,
     check: async () => ({ decision: 'substitute', reason: 'pi_google_exhausted', profile: 'neon-high' }),
   });
@@ -420,7 +398,7 @@ test('generic Google uses Pi first; exhausted or capped Pi Google switches clean
 
   // Astra (pi ChatGPT Pro) remains strictly fixed and never substitutes.
   await assert.rejects(service.createSession({
-    body: { requestId: 'fup_astra_exhausted', profile: 'pi-gpt-6.3-astra-high', prompt: 'Continue task' },
+    launchRole: 'advisor', body: { requestId: 'fup_astra_exhausted', profile: 'pi-gpt-6.3-astra-high', prompt: 'Continue task' },
     deviceId: 'test-owner',
     owner: true,
   }), { code: 'quota_exhausted' });
@@ -439,8 +417,9 @@ test('planRoute treats pi-google and laa-pi parents as native Google for child d
   assert.equal(claudeChild.hold, 'child_transport_unavailable');
 });
 
-test('2026-12-13 parent Neon guard: non-owner parent Astra redirects to Neon (pi-google primary), while advisor keeps Astra XHigh', async () => {
+test('Astra is not a manual or flow parent; advisor keeps Astra XHigh', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'bridge-parent-neon-guard-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const profiles = [
     { id: 'pi-neon-xhigh', provider: 'pi-google', model: 'gemini-4-neon', effort: 'xhigh', manual: true },
     { id: 'pi-neon-high', provider: 'pi-google', model: 'gemini-4-neon', effort: 'high', manual: true },
@@ -472,15 +451,11 @@ test('2026-12-13 parent Neon guard: non-owner parent Astra redirects to Neon (pi
     },
   });
 
-  // 1. Non-owner flow/agent parent requesting pi-gpt-6.3-astra-xhigh redirects to Neon -> pi-neon-xhigh
-  const sParent = await service.createSession({
+  await assert.rejects(service.createSession({
     body: { requestId: 'flow_parent_astra', profile: 'pi-gpt-6.3-astra-xhigh', prompt: 'Implement feature' },
-    deviceId: 'requirement-flow',
-    flow: true,
-  });
-  assert.equal(sParent.session.profile, 'neon-high');
-  assert.equal(launched.at(-1), 'neon-high');
-  assert.equal(sParent.session.quotaSubstitution?.reason, 'parent_orchestrator_neon_only');
+    deviceId: 'requirement-flow', flow: true,
+  }), { code: 'model_choice_invalid' });
+  assert.deepEqual(launched, []);
 
   // 2. Flow advisor requesting pi-gpt-6.3-astra-xhigh keeps Astra XHigh untouched
   const sAdv = await service.createSession({
@@ -493,16 +468,11 @@ test('2026-12-13 parent Neon guard: non-owner parent Astra redirects to Neon (pi
   assert.equal(launched.at(-1), 'pi-gpt-6.3-astra-xhigh');
   assert.equal(gateSeen.at(-1).role, 'advisor');
 
-  // 3. Explicit manual owner selection requesting pi-gpt-6.3-astra-high passes manual=true and NEVER substitutes to Neon
-  const sOwner = await service.createSession({
-    body: { requestId: 'owner_manual_astra', profile: 'pi-gpt-6.3-astra-high', prompt: 'Spend remaining 2% quota' },
-    deviceId: 'owner-iphone',
-    owner: true,
-  });
-  assert.equal(sOwner.session.profile, 'pi-gpt-6.3-astra-high');
-  assert.equal(launched.at(-1), 'pi-gpt-6.3-astra-high');
-  assert.equal(sOwner.session.quotaSubstitution, undefined);
-  assert.equal(gateSeen.at(-1).manual, true);
+  await assert.rejects(service.createSession({
+    body: { requestId: 'owner_manual_astra', profile: 'pi-gpt-6.3-astra-high', prompt: 'Manual request' },
+    deviceId: 'owner-iphone', owner: true,
+  }), { code: 'model_choice_invalid' });
+  assert.deepEqual(launched, ['pi-gpt-6.3-astra-xhigh']);
 });
 
 test('bridge quotaGate forwards --manual when manual=true and omits it otherwise', async () => {

@@ -101,7 +101,7 @@ test('config: Astra and Neon advise, only eligible subscription profiles can imp
   assert.equal(pickAdvisor(config, { after: 'neon-xhigh' }), null);
   assert.equal(config.implementation.defaultProfile, 'neon-high');
   assert.deepEqual(config.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh',
   ]);
   assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api|pi-claude-api|gpt|codex|swe|opus|agy-opus|sonnet)/.test(p)));
   assert.equal(config.verifier.route, 'pi-gpt-6.3-astra-high');
@@ -129,10 +129,11 @@ test('config: retired/R1/R2 routes and unexplained switches are refused; a broke
   const dir = mkdtempSync(join(tmpdir(), 'flow-config-'));
   try {
     const file = join(dir, 'requirement-flow.json');
-    writeFileSync(file, JSON.stringify({ maxRework: 1, implementation: { defaultProfile: 'neon-xhigh' } }));
+    writeFileSync(file, JSON.stringify({ maxRework: 1, implementation: { allowedProfiles: ['neon-high'] } }));
     const merged = loadFlowConfig({ file, apiOverride: false });
     assert.equal(merged.maxRework, 1);
-    assert.equal(merged.implementation.defaultProfile, 'neon-xhigh');
+    assert.equal(merged.implementation.defaultProfile, 'neon-high');
+    assert.deepEqual(merged.implementation.allowedProfiles, ['neon-high']);
     assert.deepEqual(merged.problems, []);
     writeFileSync(file, JSON.stringify({ implementation: { defaultProfile: 'swe-max', allowedProfiles: ['swe-max'] } }));
     const kept = loadFlowConfig({ file, apiOverride: false });
@@ -206,13 +207,10 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
-  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, pi-gpt-6.3-astra-high, pi-gpt-6.3-astra-max, hydrogen-high, hydrogen-medium'));
+  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh. Default neon-high'));
   assert.ok(advisor.prompt.includes('staffSynthesis') && advisor.prompt.includes('NEVER rubber-stamp or concatenate staff opinions verbatim'));
-  assert.ok(advisor.prompt.includes('ALL parent packages (including Astrantia/Iris'));
-  assert.ok(advisor.prompt.includes('Reserve pi-gpt-6.3-astra-max'));
-  assert.ok(advisor.prompt.includes('pi-gpt-6.3-astra-high (worker implementation/debugging/review) for subagents'));
-  assert.ok(advisor.prompt.includes('Iris design/critique, Astrantia'));
-  assert.ok(advisor.prompt.includes('Simple chores -> hydrogen-high'));
+  assert.ok(advisor.prompt.includes('Wait for Google quota recovery'));
+  assert.doesNotMatch(advisor.prompt, /pi-gpt-|pi-api-|hydrogen-|helium-|carbon-|opus-/);
   assert.ok(advisor.prompt.includes('Leave delegation entirely to each parent'));
   assert.doesNotMatch(advisor.prompt, /sol-|pi-gpt-(?!6\.3-astra-)|mythos-high|child-only SWE/iu);
   for (const needle of [
@@ -252,9 +250,8 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   assert.ok(!brief.prompt.includes('CVP boundary'));
   const mythosBrief = packageTask({ pkg: { id: 'wp2', profile: 'mythos-high', title: '設計｜重要デザイン', prompt: 'design direction', repo: '/Users/laa/dev/hermes-conduit', owns: ['docs/x.md'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'check' },
     design: { summary: '要約' }, requirement: { title: '重要デザイン', acceptance: [{ id: 'a1', text: '方向性が決まる', check: '実物を見る' }] }, decisions: [], claudeMax: true });
-  for (const needle of ['CVP boundary', 'quota closed = stop and report without switching model', 'pixels come from Studio/Astrantia routes and the real export is inspected']) {
-    assert.ok(mythosBrief.prompt.includes(needle), needle);
-  }
+  assert.doesNotMatch(mythosBrief.prompt, /CVP boundary/);
+  assert.match(mythosBrief.prompt, /Keep the assigned Neon parent/);
   assert.equal(clipBytes('あいうえお', 9), 'あい…');
   assert.equal(Buffer.byteLength(clipBytes('あ'.repeat(100), 30)) <= 30, true);
 });

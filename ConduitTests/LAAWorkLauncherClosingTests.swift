@@ -83,7 +83,7 @@ final class LAAWorkLauncherClosingTests: XCTestCase {
         XCTAssertNil(fresh.model)
     }
 
-    func testPromotedPiGoogleDefaultAndExplicitNonConfidentialFalseAreRespected() throws {
+    func testStalePiGooglePromotionDoesNotOverrideNewParentPolicy() throws {
         let json = #"""
         {"profiles":[
           {"id":"neon-high","label":"Gemini 4 Neon","provider":"antigravity","model":"gemini-4-neon","effort":"high","fast":false,"billing":"Pro優先 → Ultra · 開始時固定"},
@@ -93,7 +93,7 @@ final class LAAWorkLauncherClosingTests: XCTestCase {
         let options = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(json.utf8))
         let piModel = try XCTUnwrap(LAAWorkModelSelection.model(of: "pi-neon-high", in: options))
         XCTAssertFalse(piModel.nonConfidential, "explicit nonConfidential=false overrides hardcoded pi-google fallback")
-        XCTAssertEqual(LAAWorkModelSelection.initialDefaultProfile(in: options, last: nil).profile, "pi-neon-high")
+        XCTAssertEqual(LAAWorkModelSelection.initialDefaultProfile(in: options, last: nil).profile, "neon-high")
     }
 
     func testStartTitleFollowsPhase() {

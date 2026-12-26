@@ -52,6 +52,7 @@ import { geminiApiOverrideActive, mapGeminiApiProfile } from './gemini-api-overr
 import { checkQuotaGate, quotaBlockedError } from './quota-gate.mjs';
 import { isFixedWorkProfile } from './assignment.mjs';
 import { sessionOptionsReader } from './options.mjs';
+import { matchesWorkParent, PUBLIC_PRESET, sameNeonTransport, validParentPreset } from './work-parents.mjs';
 import { admitRoute, gradeSession, raiseGrade, planRoute, isStandingProfile, isPiGooglePrimary, isPiGoogleMandatory, isConfidentialSession, ROUTE_POLICY } from './auto-router.mjs';
 
 // Kept exported from here for callers and tests that read a feature list
@@ -318,7 +319,8 @@ export function createSessionService({
     const isOwnerManualPick = Boolean(owner && !automatic && !flow && parent === null && body.profile != null);
     const pinned = Boolean(projectPin || (owner && body.profile != null) || resumedFrom);
     let profile = automatic ? null : parseProfile(body.profile ?? existing?.launchProfile ?? existing?.quotaSubstitution?.requestedProfile ?? existing?.profile ?? projectPin);
-    if (!existing && !pinned && !automatic && geminiApiOverrideActive()) profile = mapGeminiApiProfile(profile, { includeAgy3p: true });
+    const workParent = !parent && launchRole !== 'advisor';
+    if (!workParent && !existing && !pinned && !automatic && geminiApiOverrideActive()) profile = mapGeminiApiProfile(profile, { includeAgy3p: true });
     const identityProfile = automatic || (body.profile == null && existing?.autoRoute) ? null : profile;
 
     // The request identity is bound to its content: the same requestId with a
@@ -424,21 +426,13 @@ export function createSessionService({
     if (automatic) {
       const grade = await raiseGrade(floor, { decider: flowGrader });
       const plan = planRoute(grade, { isChild: parent !== null, parentProvider, role, claudeMax, registry });
-      // Owner correction 2026-12-19 (req_521cef655654): automatic Work parents follow the Astra/Helium plan;
-      // Workspace DeepInfra DS1214 is an attached subagent or an explicit owner pick only, never the automatic parent.
-      admission = await admitRoute(plan, { check, offered: standingOffered, quotaError: quotaBlockedError });
+      // A quota substitution may not widen a parent route, even with a stale gate.
+      admission = await admitRoute(plan, { check, offered: standingOffered, quotaError: quotaBlockedError, workParent });
       profile = plan.profile;
       autoRoute = { ...grade, policy: ROUTE_POLICY, worker: plan.worker, advisor: plan.advisor, ...(plan.preset ? { preset: plan.preset } : {}) };
     }
-    if (!automatic && typeof profile === 'string'
-        && !options.profiles.some((p) => p.id === profile)
-        && !options.switchProfiles?.some((p) => p.id === profile)) {
-      const legacyPresetChoiceMap = {
-        'preset-opus-ds1214-high': 'preset-opus-ds1214',
-        'preset-opus-work-xhigh': 'preset-opus-ds1214-xhigh',
-        'preset-opus56-xhigh': 'preset-opus-ds1214-xhigh',
-      };
-      const mapped = legacyPresetChoiceMap[profile] ?? registry?.dispatch?.legacyPresetAliases?.[profile];
+    if (!workParent && !automatic && typeof profile === 'string' && !lookup(profile)) {
+      const mapped = registry?.dispatch?.legacyPresetAliases?.[profile];
       if (typeof mapped === 'string' && (options.profiles.some((p) => p.id === mapped) || options.switchProfiles?.some((p) => p.id === mapped))) {
         profile = mapped;
       }
@@ -472,6 +466,16 @@ export function createSessionService({
     } else if (automatic && autoRoute?.preset) {
       presetSpec = (Array.isArray(registry?.orchestratorPresets) ? registry.orchestratorPresets : [])
         .find((item) => item?.id === autoRoute.preset) ?? null;
+    }
+    if (workParent) {
+      const manualPublic = isOwnerManualPick && !resumedFrom && !confidential && body.profile === PUBLIC_PRESET;
+      const seat = automatic ? lookup(profile) : offered;
+      if (!matchesWorkParent(launchProfileId, seat)
+        || (presetSpec && (!validParentPreset(presetSpec) || presetSpec.parentProfile !== seat.id))
+        || (launchProfileId === PUBLIC_PRESET && (!manualPublic || presetSpec?.id !== PUBLIC_PRESET))) {
+        if (projectPin) throw conflict('project_default_unavailable', 'choose an eligible Work parent for this project');
+        throw badRequest('model_choice_invalid', 'choose an eligible Work parent profile');
+      }
     }
     if (persistent && !supportsPersistent(offered.provider, offered.model)) {
       throw badRequest('persistent_unsupported', 'Persistent requires Pi GPT-6.3 Astra');
@@ -533,7 +537,8 @@ export function createSessionService({
     // top-tier seats (neon-xhigh / opus-max): downgrade S/M (and ordinary non-Hard design L) unless the owner's own
     // requirement text explicitly asked for XHigh/Max (never trust agent-authored body.name / prompt).
     const maxWork = claudeMax && registry?.dispatch?.claudeWork?.enabled && registry.dispatch.claudeWork.surge;
-    if (!automatic && !owner && !flow && !pinned && (effectiveProfile === 'neon-xhigh' || (effectiveProfile === 'opus-max' && !maxWork))) {
+    if (!automatic && !owner && !flow && !pinned && (!workParent || !presetSpec)
+      && (effectiveProfile === 'neon-xhigh' || (effectiveProfile === 'opus-max' && !maxWork))) {
       const ownerAuthoredText = requirement?.source === 'owner'
         ? `${requirement?.title ?? ''}\n${requirement?.details ?? ''}`
         : '';
@@ -546,7 +551,7 @@ export function createSessionService({
           const claudeChild = parent !== null && parentProvider === 'claude';
           const downgradedId = claudeChild
             ? null
-            : tierIdx === 0
+            : !workParent && tierIdx === 0
               ? (standingOffered('helium-high') ? 'helium-high' : standingOffered('hydrogen-high') ? 'hydrogen-high' : 'neon-high')
               : 'neon-high';
           const downgradedOffered = downgradedId ? (standingOffered(downgradedId) ?? lookup(downgradedId)) : null;
@@ -565,32 +570,6 @@ export function createSessionService({
         }
       }
     }
-    // Owner 2026-12-13 (Codex/GPT quota protection): non-owner parent Work Sessions must spin up on
-    // Gemini 4 Neon (pi-google primary via quotaGate, antigravity fallback), reserving GPT-6.3 Astra
-    // strictly for subagents, advisers, and Veritas review.
-    if (!automatic && !owner && !parent && role === 'parent'
-      && !(maxWork && offered.effort === 'xhigh')
-      && offered.provider === 'pi' && offered.model === 'gpt-6.3-astra') {
-      if (persistent) {
-        throw conflict('persistent_unsupported', 'Persistent cannot substitute another route');
-      }
-      const targetNeonId = offered.effort === 'max'
-        ? (standingOffered('neon-xhigh') ? 'neon-xhigh' : 'neon-high')
-        : 'neon-high';
-      const neonOffered = standingOffered(targetNeonId) ?? lookup(targetNeonId);
-      if (neonOffered && neonOffered.id !== effectiveProfile) {
-        quotaSubstitution = {
-          requestedProfile: effectiveProfile,
-          resolvedProfile: neonOffered.id,
-          reason: 'parent_orchestrator_neon_only',
-          detail: 'Parent Work Sessions must run on Gemini 4 Neon (2026-12-13 Codex quota protection); GPT-6.3 Astra is reserved for subagents, advisers, and Veritas review',
-          resetsAt: null,
-        };
-        effectiveProfile = neonOffered.id;
-        offered = neonOffered;
-        profile = effectiveProfile;
-      }
-    }
     if (!automatic && !isColabLlm && !isRefuseless) {
       // Bridge pre-flight on pi-opencode-go must use preview=true so it does not consume the 3s
       // pacing timestamp before laa-work commits authoritative admission on the same create call.
@@ -602,15 +581,11 @@ export function createSessionService({
         const piRouteSub = verdict?.decision === 'substitute'
           && ['google_route_pi_primary', 'pi_google_concurrency_cap', 'pi_google_exhausted', 'confidential_route_antigravity'].includes(verdict.reason)
           && (piGoogleMandatory || !pinned || piGoogleToAgy);
-        const parentAstraToNeon = !isOwnerManualPick
-          && verdict?.decision === 'substitute'
-          && verdict.reason === 'parent_astra_redirect_neon'
-          && !parent && role === 'parent'
-          && /^(?:pi-)?neon-/u.test(verdict.profile ?? '');
-        const subOffered = !isManualDeepInfraSessionModel && verdict?.decision === 'substitute'
-          && (parentAstraToNeon || (!isFixedWorkProfile(profile) && (piRouteSub || piGoogleToAgy || (!pinned && !parent))))
+        const candidate = !isManualDeepInfraSessionModel && verdict?.decision === 'substitute'
+          && !isFixedWorkProfile(profile) && (piRouteSub || piGoogleToAgy || (!pinned && !parent))
           && verdict.profile !== profile
           ? standingOffered(verdict.profile) : null;
+        const subOffered = !workParent || sameNeonTransport(profile, candidate, verdict?.reason) ? candidate : null;
         // Never cross a subscription boundary through a generic preflight substitution.
         if (!subOffered || (subOffered.provider === 'claude' && offered.provider !== 'claude')) {
           throw quotaBlockedError(verdict ?? { reason: 'invalid_verdict' });
@@ -624,6 +599,10 @@ export function createSessionService({
           : (verdict.substitution ?? { requestedProfile: profile, resolvedProfile: effectiveProfile,
               reason: verdict.reason ?? null, detail: verdict.detail ?? null, resetsAt: verdict.resetsAt ?? null });
       }
+    }
+    if (workParent && !matchesWorkParent(presetSpec?.id ?? effectiveProfile, offered)
+      && !sameNeonTransport(profile, offered, quotaSubstitution?.reason)) {
+      throw badRequest('model_choice_invalid', 'invalid resolved Work parent');
     }
     if (pictures?.length && (offered.provider === 'pi-colab-llm' || offered.provider === 'pi-refuseless')) {
       throw badRequest('model_choice_invalid', 'this provider accepts text only');

@@ -16,7 +16,7 @@ test('mapGeminiApiProfile maps Helium profiles to pi-api-helium-high', () => {
   }
 });
 
-test('validateFlowConfig allows Helium and pi-api-helium-high under temporary Gemini API override', () => {
+test('temporary API override cannot make Helium a Work parent; verifier fallback is independent', () => {
   const raw = {
     advisorProfiles: [{ profile: 'neon-high', enabled: true }],
     advisorWhen: { minSize: 'L', risk: ['architecture'] },
@@ -26,19 +26,18 @@ test('validateFlowConfig allows Helium and pi-api-helium-high under temporary Ge
     },
     verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'helium-high' },
   };
-  const cfg = validateFlowConfig(raw, { apiOverride: true, claudeMax: false });
-  assert.equal(cfg.implementation.defaultProfile, 'pi-api-helium-high');
-  assert.deepEqual(cfg.implementation.allowedProfiles, ['pi-api-neon-high', 'pi-api-helium-high']);
+  assert.throws(() => validateFlowConfig(raw, { apiOverride: true }), /implementation_allowedProfiles_invalid/);
+  const cfg = validateFlowConfig({ ...raw, implementation: { defaultProfile: 'neon-high', allowedProfiles: ['neon-high'] } }, { apiOverride: true, claudeMax: false });
+  assert.equal(cfg.implementation.defaultProfile, 'neon-high');
   assert.equal(cfg.verifier.fallbackRoute, 'pi-api-helium-high');
 
-  const explicit = validateFlowConfig({
+  assert.throws(() => validateFlowConfig({
     ...raw,
     implementation: {
       defaultProfile: 'pi-api-helium-high',
       allowedProfiles: ['pi-api-neon-high', 'pi-api-helium-high'],
     },
-  }, { apiOverride: true, claudeMax: false });
-  assert.equal(explicit.implementation.defaultProfile, 'pi-api-helium-high');
+  }, { apiOverride: true, claudeMax: false }), /implementation_allowedProfiles_invalid/);
 });
 
 test('modelFamily classifies Helium as google and DeepInfra/Fireworks DS1214 as deepseek', () => {
@@ -56,15 +55,15 @@ test('modelFamily classifies Helium as google and DeepInfra/Fireworks DS1214 as 
   assert.equal(v.route, 'pi-gpt-6.3-astra-high');
 });
 
-test('routePackageProfile routes S-size flows to helium-high when allowed', () => {
+test('routePackageProfile keeps S-size flows on Neon despite stale allowed profiles', () => {
   const routed = routePackageProfile(
     { id: 'wp1', title: 'Update settings label', purpose: 'Small rename', profile: 'neon-high' },
     { size: 'S', allowedProfiles: ['neon-high', 'helium-high'], claudeMax: false },
   );
-  assert.equal(routed.profile, 'helium-high');
+  assert.equal(routed.profile, 'neon-high');
 });
 
-test('service.createSession handles pi-helium-high -> helium-high failover and S-tier helium downgrade', async (t) => {
+test('service rejects pi-helium-high and keeps S-tier downgrade on Neon', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'helium-svc-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const sessionStore = createSessionStore({ file: join(dir, 'sessions.json') });
@@ -94,20 +93,16 @@ test('service.createSession handles pi-helium-high -> helium-high failover and S
       : { decision: 'allow', profile: req.profile }),
   });
 
-  // pi-helium-high -> helium-high failover on pi_google_exhausted
-  const failedOver = await service.createSession({
+  await assert.rejects(service.createSession({
     body: { requestId: 'req-helium-fo', profile: 'pi-helium-high', prompt: 'Inspect logs' },
     owner: true,
-  });
-  assert.equal(failedOver.session.profile, 'helium-high');
-  assert.equal(failedOver.session.quotaSubstitution.reason, 'pi_google_exhausted');
-
-  // Non-owner S-tier neon-xhigh downgrades to helium-high when helium-high is standing offered
+  }), { code: 'model_choice_invalid' });
+  assert.equal(creates.length, 0);
   const downgraded = await service.createSession({
     body: { requestId: 'req-helium-s', profile: 'neon-xhigh', prompt: 'Rename typo in README' },
     owner: false,
   });
-  assert.equal(downgraded.session.profile, 'helium-high');
+  assert.equal(downgraded.session.profile, 'neon-high');
   assert.equal(downgraded.session.quotaSubstitution.reason, 'xhigh_downgraded_by_difficulty');
 });
 

@@ -186,39 +186,14 @@ extension LAAWorkModelSelection {
     /// DeepSeek and API/metered/manual routes are opt-in by hand only and may
     /// never be chosen as New Session's initial default (owner, 2026-11-29).
     static func isAllowedInitialDefault(_ profile: LAAWorkSessionOptions.Profile) -> Bool {
-        if profile.available == false { return false }
-        if profile.effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "max" { return false }
+        guard profile.eligibleWorkParent, profile.available != false else { return false }
         if LAAModelFilter.isHiddenByPolicy(model: profile.model, provider: profile.provider) { return false }
         if metered(profile) || profile.manual == true || profile.onHold == true || profile.uncensored == true { return false }
-        if profile.model.lowercased().hasPrefix("gemini-pro-orchestrator") { return false }
-        let provider = profile.provider.lowercased()
-        if ["dsh", "dsh-refuseless", "deepseek", "pi", "pi-google", "pi-deepinfra", "pi-fireworks", "pi-opencode-go", "opencode-go", "opencode-free", "pi-opencode-free", "pi-openrouter", "pi-refuseless", "pi-colab-llm", "pi-local", "local", "ollama", "ollama-local", "lmstudio", "dots"].contains(provider) { return false }
-        if let harness = profile.harness?.lowercased(),
-           ["dsh", "dsh-worker", "dsh-orchestrator", "deepseek"].contains(harness) { return false }
         return true
     }
 
-    /// Bridge explicitly promotes `pi-google` as `defaultProfile` under
-    /// mandatory Pi-Google-first routing (`mandatoryAllRoutes == true`).
-    private static func isAllowedPromotedDefault(_ profile: LAAWorkSessionOptions.Profile) -> Bool {
-        profile.available != false
-            && profile.effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "max"
-            && !metered(profile)
-            && profile.onHold != true
-            && !profile.model.lowercased().hasPrefix("gemini-pro-orchestrator")
-            && profile.provider.lowercased() == "pi-google"
-    }
-
-    /// An explicit Workspace DS1214 promotion takes priority over a stale favorite.
     static func initialDefaultProfile(in options: LAAWorkSessionOptions,
                                       last: LAAWorkModelFavorite?) -> (profile: String, fast: Bool) {
-        if options.defaultProfile == "pi-deepinfra-deepseek-flash-high" {
-            guard let direct = options.profiles.first(where: { $0.id == options.defaultProfile }),
-                  direct.provider == "pi-deepinfra", direct.model == "deepseek-ai/DeepSeek-V4.1-Flash-1214",
-                  direct.effort == "high", direct.available != false, direct.onHold != true,
-                  direct.uncensored != true, direct.nonConfidential != true else { return ("", false) }
-            return (direct.id, false)
-        }
         if let last,
            let restored = options.profiles.first(where: { $0.id == last.profile }),
            isAllowedInitialDefault(restored) {
@@ -226,7 +201,7 @@ extension LAAWorkModelSelection {
         }
         if let def = options.defaultProfile,
            let found = options.profiles.first(where: { $0.id == def }),
-           isAllowedInitialDefault(found) || isAllowedPromotedDefault(found) {
+           isAllowedInitialDefault(found) {
             return (found.id, false)
         }
         if let first = options.profiles.first(where: isAllowedInitialDefault) {

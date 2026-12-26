@@ -1,37 +1,29 @@
 #if LAA_BUILD
 import Foundation
 
-/// When a group of rows applies. The app shows the condition only; it never
-/// knows or claims which route is active now.
+/// Reference only. The app never infers live quota state from this table.
 enum LAASessionMSARoute: String, CaseIterable, Identifiable, Sendable {
     case normal
     case googleExhausted = "google-exhausted"
-    case common
 
     var id: String { rawValue }
-
-    /// Fixed Japanese reference text, like `caseTitle`; this screen is not localized.
     var routeTitle: String {
         switch self {
         case .normal: return "通常時"
         case .googleExhausted: return "Google枠切れ時"
-        case .common: return "共通"
         }
     }
 
     var condition: String {
         switch self {
         case .normal: return "Googleの利用枠がある間の選定です。"
-        case .googleExhausted: return "Googleの利用枠が切れている間だけ、通常時の代わりに使います。"
-        case .common: return "Googleの枠に関係なく同じ選定です。起動できるかは各モデルの残量で変わります。"
+        case .googleExhausted: return "親を別のモデルに切り替えず、利用枠の回復を待ちます。"
         }
     }
 }
 
-/// One row of the canonical Main / Sub / Adviser seat matrix.
 struct LAASessionMSARow: Identifiable, Equatable, Sendable {
     static let none = "—"
-
     let id: String
     let route: LAASessionMSARoute
     let caseTitle: String
@@ -39,178 +31,45 @@ struct LAASessionMSARow: Identifiable, Equatable, Sendable {
     let mainSeat: String
     let subSeat: String
     let adviserSeat: String
-    /// `orchestratorPresets[].id`, or `none` when the router attaches no preset.
     let preset: String
 }
 
-/// Pure Swift mirror of the automatic parent outcomes of `planRoute` in
-/// `bridge/src/sessions/auto-router.mjs` (at `88132e03a`) resolved against
-/// `hq/harness/models.json` (at HQ `bffd18a1`, `dispatch.claudeWork` and
-/// `orchestratorPresets`). Read-only reference data for Settings; no routing
-/// logic and no live capacity here.
+/// Mirror of new-parent outcomes in bridge/src/sessions/auto-router.mjs, not Chat or child roles.
 enum LAASessionMSAMatrix {
-    static let policyVersion = "bridge-subscriptions-v2 (2026-12-24)"
-
+    static let policyVersion = "bridge-subscriptions-v3"
     static let invariants: [String] = [
-        "Claude Opus 5.6: デザイン・3Dは常に担当。ほかの親はGoogle枠切れ時・Claude優先指示時（EffortをMedium〜XHighで自動調整・Maxは全モデル全面禁止）",
-        "GPT-6.3 Astra: Veritas検収（Astra High固定）・助言・難関実装の専用（Astra XHighは最適化Adviser専用・Maxは禁止）",
-        "Gemini Helium / Carbon: 自動選定表では使わない（小規模プリセット Helium High・最難関プリセット Carbon High は7プリセットから選択）",
-        "定期作業: Sはコードだけで実行。Hard / Criticalは自動で起動せず、親の確認を待つ",
-        "有料 OpenAI API（pi-openai-api）: 停止中（自動選定の対象外）",
+        "小規模も親はNeon Highです。最難関のCarbon Highは手動で選びます。",
+        "無検閲プリセットは非機密の依頼に限り、手動で選べます。",
+        "Claude Opus 5.6とGPT-6.3 Astraは子や助言を担当します。親の代替には使いません。Maxは全モデル全面禁止です。",
+        "定期作業: Sはコードだけで実行。Hard / Criticalは自動で起動せず、親の確認を待ちます。",
     ]
 
-    /// Every automatic parent outcome, grouped by the condition it depends on.
     static let rows: [LAASessionMSARow] = [
-        // Google available: Neon parents.
-        LAASessionMSARow(
-            id: "standard",
-            route: .normal,
-            caseTitle: "標準（実装・調査など）",
-            tier: "S / M / L",
-            mainSeat: "Neon High",
-            subSeat: "DS1214 High",
-            adviserSeat: LAASessionMSARow.none,
-            preset: "preset-neon-ds1214"
-        ),
-        LAASessionMSARow(
-            id: "security",
-            route: .normal,
-            caseTitle: "セキュリティ",
-            tier: "S / M / L",
-            mainSeat: "Neon High",
-            subSeat: "DS1214 High",
-            adviserSeat: LAASessionMSARow.none,
-            preset: "preset-neon-ds1214"
-        ),
-        LAASessionMSARow(
-            id: "critical",
-            route: .normal,
-            caseTitle: "難所・重大",
-            tier: "Hard / Critical",
-            mainSeat: "Neon XHigh",
-            subSeat: "DS1214 High",
-            adviserSeat: "Astra XHigh",
-            preset: "preset-neon-astra-helium"
-        ),
-        LAASessionMSARow(
-            id: "trading",
-            route: .normal,
-            caseTitle: "トレード・Gazania",
-            tier: "全Tier",
-            mainSeat: "Neon XHigh",
-            subSeat: "DS1214 High",
-            adviserSeat: "Astra XHigh",
-            preset: "preset-neon-astra-helium"
-        ),
-        // `dispatch.claudeWork.activation == google_exhausted`: Opus 5.6 parents under unified `preset-opus-ds1214`.
-        LAASessionMSARow(
-            id: "exhausted-standard",
-            route: .googleExhausted,
-            caseTitle: "標準（実装・調査など）",
-            tier: "S / M",
-            mainSeat: "Opus 5.6 Medium",
-            subSeat: "DS1214 Medium",
-            adviserSeat: "Astra High",
-            preset: "preset-opus-ds1214"
-        ),
-        LAASessionMSARow(
-            id: "exhausted-hard",
-            route: .googleExhausted,
-            caseTitle: "難所・セキュリティ",
-            tier: "L / Hard（セキュリティは S から）",
-            mainSeat: "Opus 5.6 High",
-            subSeat: "DS1214 High",
-            adviserSeat: "Astra High",
-            preset: "preset-opus-ds1214"
-        ),
-        LAASessionMSARow(
-            id: "exhausted-critical",
-            route: .googleExhausted,
-            caseTitle: "重大・トレード・Gazania",
-            tier: "Critical（トレードは全Tier）",
-            mainSeat: "Opus 5.6 XHigh",
-            subSeat: "DS1214 High",
-            adviserSeat: "Astra High",
-            preset: "preset-opus-ds1214"
-        ),
-        // Same outcome in both Google states.
-        LAASessionMSARow(
-            id: "design",
-            route: .common,
-            caseTitle: "デザイン・UI・3D・Studio",
-            tier: "S / M",
-            mainSeat: "Opus 5.6 Medium",
-            subSeat: "DS1214 Medium",
-            adviserSeat: "Astra High",
-            preset: "preset-opus-ds1214"
-        ),
-        LAASessionMSARow(
-            id: "design-hard",
-            route: .common,
-            caseTitle: "デザインの難所",
-            tier: "L / Hard（セキュリティを含めば S から）",
-            mainSeat: "Opus 5.6 High",
-            subSeat: "DS1214 High",
-            adviserSeat: "Astra High",
-            preset: "preset-opus-ds1214"
-        ),
-        LAASessionMSARow(
-            id: "design-critical",
-            route: .common,
-            caseTitle: "重大なデザイン・重要な3D",
-            tier: "Critical（重要な3D・トレードを含めば全Tier）",
-            mainSeat: "Opus 5.6 XHigh",
-            subSeat: "DS1214 High",
-            adviserSeat: "Astra High",
-            preset: "preset-opus-ds1214"
-        ),
-        LAASessionMSARow(
-            id: "review",
-            route: .common,
-            caseTitle: "レビュー・検収（Veritas）",
-            tier: "全Tier",
-            mainSeat: "Astra High",
-            subSeat: LAASessionMSARow.none,
-            adviserSeat: LAASessionMSARow.none,
-            preset: LAASessionMSARow.none
-        ),
-        LAASessionMSARow(
-            id: "routine",
-            route: .common,
-            caseTitle: "定期作業",
-            tier: "M",
-            mainSeat: "Hydrogen Medium",
-            subSeat: LAASessionMSARow.none,
-            adviserSeat: LAASessionMSARow.none,
-            preset: LAASessionMSARow.none
-        ),
-        LAASessionMSARow(
-            id: "routine-large",
-            route: .common,
-            caseTitle: "定期作業",
-            tier: "L",
-            mainSeat: "Hydrogen High",
-            subSeat: LAASessionMSARow.none,
-            adviserSeat: LAASessionMSARow.none,
-            preset: LAASessionMSARow.none
-        ),
+        .init(id: "small", route: .normal, caseTitle: "小規模", tier: "S", mainSeat: "Neon High",
+              subSeat: "DS1214 High", adviserSeat: LAASessionMSARow.none, preset: "preset-helium-ds1214"),
+        .init(id: "standard", route: .normal, caseTitle: "標準（実装・調査など）", tier: "M / L", mainSeat: "Neon High",
+              subSeat: "DS1214 High", adviserSeat: LAASessionMSARow.none, preset: "preset-neon-ds1214"),
+        .init(id: "critical", route: .normal, caseTitle: "難所・重大", tier: "Hard / Critical", mainSeat: "Neon XHigh",
+              subSeat: "DS1214 High", adviserSeat: "Astra XHigh", preset: "preset-neon-astra-helium"),
+        .init(id: "trading", route: .normal, caseTitle: "トレード・重要な3D", tier: "全Tier", mainSeat: "Neon XHigh",
+              subSeat: "DS1214 High", adviserSeat: "Astra XHigh", preset: "preset-neon-astra-helium"),
+        .init(id: "routine", route: .normal, caseTitle: "定期作業", tier: "M / L", mainSeat: "Neon High",
+              subSeat: LAASessionMSARow.none, adviserSeat: LAASessionMSARow.none, preset: LAASessionMSARow.none),
+        .init(id: "exhausted", route: .googleExhausted, caseTitle: "自動起動を保留", tier: "全Tier", mainSeat: LAASessionMSARow.none,
+              subSeat: LAASessionMSARow.none, adviserSeat: LAASessionMSARow.none, preset: LAASessionMSARow.none),
     ]
 
     static func rows(for route: LAASessionMSARoute) -> [LAASessionMSARow] {
         rows.filter { $0.route == route }
     }
 
-    /// `orchestratorPresets[].label` for the presets the router can attach.
     static let presetTitles: [String: String] = [
+        "preset-helium-ds1214": "Small: Neon High + V4.1 Flash",
         "preset-neon-ds1214": "Medium: Neon High + V4.1 Flash",
-        "preset-neon-astra-helium": "Large: Neon XHigh + Astra & V4.1 Flash",
-        "preset-opus-ds1214": "Claude Priority: Opus 5.6 + V4.1 Flash",
+        "preset-neon-astra-helium": "Large: Neon XHigh + Astra, Opus 5.6 & V4.1 Flash",
     ]
 
-    /// Sub implementation workers are a separate note, never a router row.
-    static let workersNote = "DS1214（V4.1 Flash）通常版 · Medium / High — 通常実装の委譲先。pi-fireworks が使えない時は pi-deepinfra、両方不可なら待機。Effort: Max は全モデル全面禁止、UltraFast は手動専用。"
-
-    /// Colab is a separate note, never an automatic router row.
+    static let workersNote = "DS1214（V4.1 Flash）通常版 · Medium / High — 通常実装の委譲先はOpenGateway（Santa → Eco）です。Effort: Max は全モデル全面禁止です。"
     static let colabNote = "Muse Glimmer 1.5 30B · Colab L4 — 公開・合成データのみ。通常版はGPUの空きを確認できた時だけ補助に使用。CHiPS-Abliterated は手動専用。"
 }
 #endif

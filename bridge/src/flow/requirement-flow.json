@@ -1,6 +1,6 @@
 {
   "schema": "laa.requirement-flow.v1",
-  "comment": "ALL parent sessions (including Astrantia/Iris) default to Neon (Pi Google primary, Antigravity fallback). Pi ChatGPT Pro (GPT-6.3 Astra, strictly high/max) is reserved for advisers and high-leverage subagents. Hydrogen handles S chores. Delegation is optional.",
+  "comment": "Work package parents use Neon only. Adviser and verifier routes are independent.",
   "advisorProfiles": [
     {
       "profile": "pi-gpt-6.3-astra-max",
@@ -28,13 +28,9 @@
     "defaultProfile": "neon-high",
     "allowedProfiles": [
       "neon-high",
-      "neon-xhigh",
-      "pi-gpt-6.3-astra-high",
-      "pi-gpt-6.3-astra-max",
-      "hydrogen-high",
-      "hydrogen-medium"
+      "neon-xhigh"
     ],
-    "comment": "All parent packages default to Neon (neon-high M, neon-xhigh L/XL/Astrantia; routed to Pi Neon). Reserve GPT-6.3 Astra (high/max) for advisers and subagents. Simple S chores use Hydrogen."
+    "comment": "High for small and standard work, XHigh for large work and optimization. Wait on Google exhaustion; never substitute a different parent."
   },
   "session": {
     "mode": "bypass"

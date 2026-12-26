@@ -741,7 +741,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         // Pi MiniMax M4 is never chosen as Work Session initial default
         XCTAssertEqual(
             LAAWorkModelSelection.initialDefaultProfile(in: options, last: .init(profile: "pi-minimax-m4-high", fast: false)).profile,
-            "opus-medium"
+            ""
         )
         let allow = try XCTUnwrap(LAAChatModelAllowList(options: options))
         // Per-provider efforts keep the 3 Claude Opus routes distinct
@@ -914,7 +914,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         for forbiddenDefault in ["pi-local-medium", "pi-colab-llm-medium", "pi-sol-high", "pi-minimax-m4-high", "pi-kimi-abliterated-high"] {
             XCTAssertEqual(
                 LAAWorkModelSelection.initialDefaultProfile(in: decoded, last: .init(profile: forbiddenDefault, fast: false)).profile,
-                "opus-medium",
+                "",
                 "\(forbiddenDefault) must not become initial default"
             )
         }
@@ -1304,7 +1304,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertTrue(refItem.nonConfidential)
         XCTAssertEqual(
             LAAWorkModelSelection.initialDefaultProfile(in: decoded, last: .init(profile: "pi-deepseek-1214-abliterated-high", fast: false)).profile,
-            "opus-medium",
+            "",
             "Refuseless must never become the automatic default"
         )
 

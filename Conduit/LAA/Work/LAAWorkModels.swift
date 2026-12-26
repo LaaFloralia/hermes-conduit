@@ -425,6 +425,32 @@ struct LAAWorkSessionOptions: Decodable {
         var onHold: Bool? = nil
         /// Orchestrator+Swarm preset row: its label is a multi-model name, never a wire id.
         var preset: Bool? = nil
+        var presetParentProfile: String? = nil
+
+        // Older Bridges can still offer retired parents under the same preset ID.
+        var eligibleWorkParent: Bool {
+            #if DEBUG
+            if id == "lab-echo" { return provider == "lab" && model == "echo" }
+            #endif
+            if id == "preset-uncensored-abliterated" {
+                return provider == "pi-refuseless" && effort == "high" && preset == true
+                    && model == "preset:uncensored-abliterated" && manual == true && uncensored == true
+                    && nonConfidential == true && presetParentProfile == "pi-deepseek-1214-abliterated-fast-high"
+            }
+            guard provider == "antigravity", uncensored != true else { return false }
+            switch id {
+            case "neon-high", "neon-xhigh": return model == "gemini-4-neon" && id == "neon-" + effort
+            case "carbon-high": return model == "gemini-4-carbon" && effort == "high"
+            default: break
+            }
+            guard preset == true, model == "preset:" + id.dropFirst(7) else { return false }
+            switch id {
+            case "preset-helium-ds1214", "preset-neon-ds1214": return presetParentProfile == "neon-high" && effort == "high"
+            case "preset-neon-astra-helium": return presetParentProfile == "neon-xhigh" && effort == "xhigh"
+            case "preset-carbon-flagship": return presetParentProfile == "carbon-high" && effort == "high"
+            default: return false
+            }
+        }
     }
     /// The efforts Paseo can apply to one model of a running session. More
     /// than the profiles: those name what a new session may start with.
@@ -490,6 +516,11 @@ struct LAAWorkSessionOptions: Decodable {
         var models: [Model]? = nil
     }
     var chat: Chat? = nil
+    func parentOptions(projectDefault: Bool = false) -> Self {
+        let parents = profiles.filter { $0.eligibleWorkParent && (!projectDefault || $0.uncensored != true) }
+        return Self(profiles: parents, defaultProfile: parents.first { $0.id == "neon-high" }?.id,
+                    defaultMode: defaultMode, efforts: efforts, harnesses: harnesses, models: models, chat: chat)
+    }
     var switchingOptions: Self {
         Self(profiles: switchProfiles ?? profiles, defaultProfile: defaultProfile, defaultMode: defaultMode, efforts: efforts,
              harnesses: harnesses, models: models, chat: chat)

@@ -121,19 +121,12 @@ final class LAASettingsSixItemsTests: XCTestCase {
     func testSessionMSAMatrixSeatsMatchAutomaticRouter() {
         typealias Seat = (id: String, route: LAASessionMSARoute, tier: String, main: String, sub: String, adviser: String, preset: String)
         let expected: [Seat] = [
-            ("standard", .normal, "S / M / L", "Neon High", "DS1214 High", "—", "preset-neon-ds1214"),
-            ("security", .normal, "S / M / L", "Neon High", "DS1214 High", "—", "preset-neon-ds1214"),
+            ("small", .normal, "S", "Neon High", "DS1214 High", "—", "preset-helium-ds1214"),
+            ("standard", .normal, "M / L", "Neon High", "DS1214 High", "—", "preset-neon-ds1214"),
             ("critical", .normal, "Hard / Critical", "Neon XHigh", "DS1214 High", "Astra XHigh", "preset-neon-astra-helium"),
             ("trading", .normal, "全Tier", "Neon XHigh", "DS1214 High", "Astra XHigh", "preset-neon-astra-helium"),
-            ("exhausted-standard", .googleExhausted, "S / M", "Opus 5.6 Medium", "DS1214 Medium", "Astra High", "preset-opus-ds1214"),
-            ("exhausted-hard", .googleExhausted, "L / Hard（セキュリティは S から）", "Opus 5.6 High", "DS1214 High", "Astra High", "preset-opus-ds1214"),
-            ("exhausted-critical", .googleExhausted, "Critical（トレードは全Tier）", "Opus 5.6 XHigh", "DS1214 High", "Astra High", "preset-opus-ds1214"),
-            ("design", .common, "S / M", "Opus 5.6 Medium", "DS1214 Medium", "Astra High", "preset-opus-ds1214"),
-            ("design-hard", .common, "L / Hard（セキュリティを含めば S から）", "Opus 5.6 High", "DS1214 High", "Astra High", "preset-opus-ds1214"),
-            ("design-critical", .common, "Critical（重要な3D・トレードを含めば全Tier）", "Opus 5.6 XHigh", "DS1214 High", "Astra High", "preset-opus-ds1214"),
-            ("review", .common, "全Tier", "Astra High", "—", "—", "—"),
-            ("routine", .common, "M", "Hydrogen Medium", "—", "—", "—"),
-            ("routine-large", .common, "L", "Hydrogen High", "—", "—", "—"),
+            ("routine", .normal, "M / L", "Neon High", "—", "—", "—"),
+            ("exhausted", .googleExhausted, "全Tier", "—", "—", "—", "—"),
         ]
         XCTAssertEqual(LAASessionMSAMatrix.rows.map(\.id), expected.map(\.id))
         for (row, seat) in zip(LAASessionMSAMatrix.rows, expected) {
@@ -151,33 +144,29 @@ final class LAASettingsSixItemsTests: XCTestCase {
     func testSessionMSAMatrixPresetTitlesMatchRegistryLabels() {
         XCTAssertEqual(LAASessionMSAMatrix.presetTitles, [
             "preset-neon-ds1214": "Medium: Neon High + V4.1 Flash",
-            "preset-neon-astra-helium": "Large: Neon XHigh + Astra & V4.1 Flash",
-            "preset-opus-ds1214": "Claude Priority: Opus 5.6 + V4.1 Flash",
+            "preset-neon-astra-helium": "Large: Neon XHigh + Astra, Opus 5.6 & V4.1 Flash",
+            "preset-helium-ds1214": "Small: Neon High + V4.1 Flash",
         ])
         let used = Set(LAASessionMSAMatrix.rows.map(\.preset)).subtracting([LAASessionMSARow.none])
         XCTAssertEqual(used, Set(LAASessionMSAMatrix.presetTitles.keys))
     }
 
     func testSessionMSAMatrixNotesAndInvariants() {
-        XCTAssertEqual(LAASessionMSAMatrix.policyVersion, "bridge-subscriptions-v2 (2026-12-24)")
-
-        // The Opus route must read as conditional, and the fixed rows as shared.
+        XCTAssertEqual(LAASessionMSAMatrix.policyVersion, "bridge-subscriptions-v3")
         XCTAssertEqual(LAASessionMSARoute.googleExhausted.routeTitle, "Google枠切れ時")
-        XCTAssertTrue(LAASessionMSARoute.googleExhausted.condition.contains("切れている間だけ"))
-        XCTAssertTrue(LAASessionMSARoute.common.condition.contains("枠に関係なく"))
+        XCTAssertTrue(LAASessionMSARoute.googleExhausted.condition.contains("利用枠の回復を待ちます"))
 
         let workers = LAASessionMSAMatrix.workersNote
-        for text in ["DS1214", "通常版", "Medium / High", "pi-fireworks", "pi-deepinfra", "Effort: Max は全モデル全面禁止", "UltraFast は手動専用"] {
+        for text in ["DS1214", "通常版", "Medium / High", "OpenGateway", "Santa → Eco", "Effort: Max は全モデル全面禁止"] {
             XCTAssertTrue(workers.contains(text), text)
         }
         let colab = LAASessionMSAMatrix.colabNote
         for text in ["Muse Glimmer 1.5 30B", "Colab L4", "公開・合成データのみ", "CHiPS-Abliterated は手動専用"] {
             XCTAssertTrue(colab.contains(text), text)
         }
-        XCTAssertEqual(LAASessionMSAMatrix.invariants.count, 5)
         let invariants = LAASessionMSAMatrix.invariants.joined(separator: "\n")
-        for text in ["Claude Opus 5.6", "Google枠切れ時", "Maxは全モデル全面禁止", "GPT-6.3 Astra", "Gemini Helium / Carbon",
-                     "自動選定表では使わない", "定期作業", "pi-openai-api", "停止中"] {
+        for text in ["Claude Opus 5.6", "親の代替には使いません", "Maxは全モデル全面禁止", "GPT-6.3 Astra",
+                     "Carbon High", "定期作業", "非機密", "手動"] {
             XCTAssertTrue(invariants.contains(text), text)
         }
 

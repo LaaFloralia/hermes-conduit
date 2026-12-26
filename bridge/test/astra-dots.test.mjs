@@ -11,6 +11,7 @@ import { join } from 'node:path';
 
 const profile = 'pi-gpt-6.3-astra-high';
 const registry = {
+  orchestratorPresets: [{ id: 'preset-helium-ds1214', parentProfile: 'neon-high' }],
   profiles: {
     ...Object.fromEntries(['high', 'xhigh'].map(e => [`pi-gpt-6.3-astra-${e}`, { pool: 'chatgpt-sub', harness: 'pi', model: 'gpt-6.3-astra', effort: e }])),
     'helium-high': { pool: 'google-ai-ultra', harness: 'antigravity', model: 'gemini-4-helium', effort: 'high' },
@@ -23,13 +24,13 @@ test('Neon parents, Astra review and unavailable Iris subscription', () => {
   for (const prompt of ['実装とデバッグ', '原稿の推敲', '全体の統括', '台帳整理']) {
     const route = planRoute(gradeSession({ prompt }), { registry });
     assert.equal(route.profile, 'neon-high', prompt);
-    assert.equal(route.preset, 'preset-neon-ds1214');
+    assert.equal(route.preset, 'preset-helium-ds1214');
     assert.equal(route.fallback, null);
   }
-  assert.equal(planRoute(gradeSession({ prompt: 'コードレビュー' }), { registry }).profile, profile);
+  assert.equal(planRoute(gradeSession({ prompt: 'コードレビュー' }), { registry }).profile, 'neon-high');
   assert.equal(planRoute(gradeSession({ prompt: 'トレード分析' }), { registry }).profile, 'neon-xhigh');
   for (const prompt of ['動画学習', '3Dデザイン', 'Astrantia｜Iris強化とデザイン刷新']) {
-    assert.equal(planRoute(gradeSession({ prompt }), { registry }).hold, 'studio_route_unavailable');
+    assert.equal(planRoute(gradeSession({ prompt }), { registry }).profile, 'neon-high');
   }
   const withDsWorker = {
     ...registry,
@@ -40,8 +41,8 @@ test('Neon parents, Astra review and unavailable Iris subscription', () => {
     },
   };
   assert.equal(planRoute(gradeSession({ prompt: '実装とデバッグ' }), { registry: withDsWorker }).worker, 'pi-deepinfra-deepseek-flash-high');
-  assert.equal(planRoute(gradeSession({ prompt: '3Dデザイン' }), { registry: withDsWorker }).hold, 'studio_route_unavailable');
-  assert.equal(planRoute(gradeSession({ prompt: 'Astrantia｜3Dデザイン刷新' }), { registry }).hold, 'studio_route_unavailable');
+  assert.equal(planRoute(gradeSession({ prompt: '3Dデザイン' }), { registry: withDsWorker }).profile, 'neon-high');
+  assert.equal(planRoute(gradeSession({ prompt: 'Astrantia｜3Dデザイン刷新' }), { registry }).profile, 'neon-high');
   // Owner 2026-12-21: Astra is Design/Review/Adviser ONLY; implementation children use DS1214 High/Max.
   for (const [role, level] of [['advisor', 'xhigh'], ['adviser', 'xhigh']]) {
     assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { registry, isChild: true, role, parentProvider: 'pi-google' }).profile, `pi-gpt-6.3-astra-${level}`);
@@ -55,7 +56,7 @@ test('Neon parents, Astra review and unavailable Iris subscription', () => {
   assert.equal(typeof sessionOptionsFrom, 'function');
 });
 
-test('Neon launches general work and Studio holds without an Opus subscription', async t => {
+test('Neon launches general work and Studio child holds without an Opus subscription', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'astra-admission-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const profiles = [
@@ -75,12 +76,7 @@ test('Neon launches general work and Studio holds without an Opus subscription',
   };
   const service = createSessionService({ homeCwd: dir, sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
     choices: Object.assign(() => ({ profiles, switchProfiles: profiles }), { registry: () => piPrimaryRegistry }),
-    quotaGate: async ({ profile: reqProfile }) => (
-      reqProfile === 'helium-high' ? { decision: 'substitute', profile: 'pi-helium-high', reason: 'google_route_pi_primary' }
-        : reqProfile === 'neon-high' ? { decision: 'substitute', profile: 'pi-neon-high', reason: 'google_route_pi_primary' }
-          : reqProfile === 'neon-xhigh' ? { decision: 'substitute', profile: 'pi-neon-xhigh', reason: 'google_route_pi_primary' }
-            : { decision: 'allow', profile: reqProfile }
-    ),
+    quotaGate: async ({ profile }) => ({ decision: 'substitute', profile: `pi-${profile}`, reason: 'google_route_pi_primary' }),
     adapter: { create: async ({ profile }) => {
       launches.push(profile);
       return { sessionId: `work-${launches.length}`, requested: { ...profiles.find(p => p.id === profile), profile } };

@@ -1,4 +1,4 @@
-import { googleExhausted } from '../sessions/assignment.mjs';
+import { FLOW_PARENTS } from './routing.mjs';
 // Reads the requirement flow's routing. The file next to this module is the
 // shipped default; an HQ file (hq/harness/requirement-flow.json, or the path in
 // LAA_BRIDGE_FLOW_CONFIG) overrides it key by key, so the adviser or an
@@ -17,7 +17,7 @@ const DEFAULT_FILE = join(dirname(fileURLToPath(import.meta.url)), 'requirement-
 const PROFILE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 // Routes the owner retired or banned in Sessions (2026-11-28 / 2026-11-29 R1-R2):
 // All GPT routes except exact Pi Astra subscription seats. No automatic Dots, Devin, DSH or API-key seats.
-// During an owner-approved temporary Gemini API override, pi-api-neon-high, pi-api-helium-high, and pi-api-hydrogen-high are permitted.
+// Temporary API overrides apply only to non-package roles (adviser and verifier).
 const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|dots|swe|devin|pi-gpt(?!-6\.3-astra-(?:high|xhigh|max)$)|pi-(?:astra|sol|terra|openai|opencode-go|api|gemini-api|claude-api)|deepseek|dsh)|abliterated|uncensored|refuseless|colab|kimi|gemma/i;
 const CONFIG_KEYS = new Set(['schema', 'comment', 'advisorProfiles', 'advisorWhen', 'implementation', 'session', 'staff',
   'maxRunningPackages', 'maxRework', 'maxVerdictDecisions', 'tickMs', 'retryMs', 'inbox', 'verifier', 'guards', 'problems', 'source', 'claudeMax']);
@@ -98,23 +98,13 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
   const impl = raw.implementation ?? {};
   if (Object.keys(impl).some((key) => !['allowedProfiles', 'defaultProfile', 'comment'].includes(key))) throw new Error('unknown_implementation_key');
   const rawAllowed = Array.isArray(impl.allowedProfiles) ? impl.allowedProfiles : [];
-  // Implementation packages create Work parents, not attached text workers.
-  if (!rawAllowed.length || !rawAllowed.every(p => usable(p) && !/opengateway|deepinfra|fireworks|deepseek|ember/i.test(p))) {
+  // No configuration, quota signal or API override can add another Work parent.
+  if (!rawAllowed.includes('neon-high') || !rawAllowed.every(p => FLOW_PARENTS.includes(p))) {
     throw new Error('implementation_allowedProfiles_invalid');
   }
-  if (!rawAllowed.includes(impl.defaultProfile)) throw new Error('implementation_defaultProfile_invalid');
-  const filteredAllowed = claudeMaxActive ? rawAllowed : rawAllowed.filter((p) => !isClaudeSubscriptionProfile(p));
-  if (!filteredAllowed.length) throw new Error('implementation_allowedProfiles_invalid');
-  const allowedProfiles = apiOverride
-    ? [...new Set(filteredAllowed.map((p) => mapGeminiApiProfile(p, { includeAgy3p: true })))]
-    : [...filteredAllowed];
-  const baseDefault = (!claudeMaxActive && (isClaudeSubscriptionProfile(impl.defaultProfile) || !filteredAllowed.includes(impl.defaultProfile)))
-    ? (filteredAllowed.includes('neon-high') ? 'neon-high' : filteredAllowed[0])
-    : (impl.defaultProfile === 'opus-medium' && filteredAllowed.includes('neon-high')
-      && !googleExhausted({ enabled: true, activation: 'other_meters_exhausted' }) ? 'neon-high' : impl.defaultProfile);
-  const defaultProfile = apiOverride
-    ? mapGeminiApiProfile(baseDefault, { includeAgy3p: true })
-    : baseDefault;
+  if (impl.defaultProfile !== 'neon-high') throw new Error('implementation_defaultProfile_invalid');
+  const defaultProfile = impl.defaultProfile;
+  const allowedProfiles = FLOW_PARENTS.filter(id => rawAllowed.includes(id));
   const when = raw.advisorWhen ?? {};
   if (!SIZES.includes(when.minSize) || !Array.isArray(when.risk) || !when.risk.every((risk) => RISKS.includes(risk))) throw new Error('advisorWhen_invalid');
   const int = (value, field, min, max) => { if (!Number.isInteger(value) || value < min || value > max) throw new Error(`${field}_invalid`); return value; };
@@ -131,11 +121,7 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
       if (field === 'route') {
         verifier.route = defaultProfile;
       } else {
-        const alt = allowedProfiles.find((p) => p === 'helium-high')
-          ?? allowedProfiles.find((p) => p === 'hydrogen-high')
-          ?? allowedProfiles[0];
-        if (alt) verifier.fallbackRoute = alt;
-        else delete verifier.fallbackRoute;
+        verifier.fallbackRoute = defaultProfile;
       }
     }
     if (apiOverride && verifier[field] !== undefined) {

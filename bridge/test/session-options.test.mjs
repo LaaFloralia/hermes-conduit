@@ -245,7 +245,7 @@ test('provider discovery coalesces cold calls, refreshes stale rows and backs of
   assert.equal(calls, 2);
 });
 
-test('new sessions forward explicit owner-manual Refuseless, DeepInfra DS1214, Muse Glimmer, and Pi Google profile keys unchanged while rejecting paid Astra API / On Hold / legacy Colab / retired profiles', async (t) => {
+test('new parents reject raw Refuseless, DS1214, Muse, Pi Google, paid and retired keys even for the owner', async (t) => {
   const calls = [];
   const requested = {
     'pi-deepseek-1214-abliterated-high': { provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated', effort: 'high' },
@@ -267,11 +267,10 @@ test('new sessions forward explicit owner-manual Refuseless, DeepInfra DS1214, M
     const result = await bridge.request('/v1/sessions', { token, method: 'POST', key: `launch-${profile}`, body: {
       requestId: `launch-${profile}`, profile, prompt: 'fixture only', mode: 'bypass',
     } });
-    assert.equal(result.status, 201);
-    assert.equal(result.body.data.profile, profile);
-    assert.deepEqual(result.body.data.requested, { profile, ...requested[profile] });
+    assert.equal(result.status, 400);
+    assert.equal(result.body.error.code, 'model_choice_invalid');
   }
-  assert.deepEqual(calls, Object.keys(requested));
+  assert.deepEqual(calls, []);
   for (const rejected of [
     'gpt-6.3-astra-api-high',
     'pi-deepseek-flash-fast-high', 'pi-muse-ember-1.1-go-high',
@@ -521,7 +520,6 @@ test('only GPT-6.3 Astra via Pi is active for Session and Chat', async () => {
     piGptModels.map((m) => [m.harnessId, m.model, m.label, m.billing, m.metered ?? false, m.onHold]),
     [
       ['pi', 'gpt-6.3-astra', 'GPT-6.3 Astra', undefined, false, false],
-      ['pi', 'preset:astra-ds1214', 'GPT Priority: Astra High + V4.1 Flash', undefined, false, undefined],
     ],
   );
   // GPT-6.2 Astra is retired; paid OpenAI API (gpt-6.3-astra-api-high / pi-openai-api) must NOT appear as an active choice.
@@ -535,7 +533,8 @@ test('only GPT-6.3 Astra via Pi is active for Session and Chat', async () => {
     assert.equal(row.defaultEffort, 'high');
   }
   for (const effort of levels) {
-    const choice = options.profiles.find(p => p.id === `pi-gpt-6.3-astra-${effort}`);
+    assert.ok(!options.profiles.some(p => p.id === `pi-gpt-6.3-astra-${effort}`));
+    const choice = options.switchProfiles.find(p => p.id === `pi-gpt-6.3-astra-${effort}`);
     assert.deepEqual([choice.provider, choice.model, choice.effort], ['pi', 'gpt-6.3-astra', effort]);
   }
   assert.deepEqual(
@@ -634,7 +633,7 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and uncens
     },
   };
   const opts = sessionOptionsFrom(twoTier);
-  assert.equal(opts.defaultProfile, 'opus-medium');
+  assert.equal(opts.defaultProfile, null);
   const byModel = Object.fromEntries(opts.models.map((m) => [m.model, m]));
   // 2026-12-14: Mac mini Local LLM (pi-local) is retired from pickers; Colab Open-LLM models stay active.
   assert.equal(byModel['qwen3.5:4b'], undefined, 'retired pi-local must not appear');
@@ -645,7 +644,7 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and uncens
   assert.equal(byModel['laa-colab-open-llm-qwen4-ja'].nonConfidential, true);
   assert.equal(byModel['laa-colab-open-llm-qwen4-ja'].nonCommercial, true);
   assert.equal(byModel['laa-colab-open-llm-qwen4-ja'].uncensored, true);
-  assert.equal(opts.profiles.find((p) => p.id === 'pi-colab-qwen4-ja-medium').nonCommercial, true);
+  assert.equal(opts.switchProfiles.find((p) => p.id === 'pi-colab-qwen4-ja-medium').nonCommercial, true);
   assert.equal(byModel['laa-colab-open-llm'].billing, undefined);
   assert.equal(byModel['laa-colab-open-llm'].nonConfidential, true);
   assert.equal(byModel['laa-colab-open-llm'].nonCommercial, undefined);
@@ -659,7 +658,7 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and uncens
   assert.equal(std.nonConfidential, true);
   assert.equal(std.manual, true);
   assert.equal(std.billing, undefined);
-  assert.equal(opts.profiles.find((p) => p.id === 'pi-colab-qwen4-std-medium').uncensored, false);
+  assert.equal(opts.switchProfiles.find((p) => p.id === 'pi-colab-qwen4-std-medium').uncensored, false);
   assert.equal(byModel['laa-colab-open-llm-qwen36'], undefined, 'retired Colab Qwen 3.6 35B must not appear');
   assert.equal(opts.profiles.some((p) => p.id === 'pi-colab-qwen36-medium'), false);
   assert.equal(byModel['laa-colab-open-llm-heavy'], undefined, 'retired Colab Qwen 3.5 122B must not appear');
@@ -746,13 +745,13 @@ test('Pi Google AI Ultra seats (pi-google) are session-only manual nonConfidenti
       ? { id: 'pi-google', available: false, reason: 'Googleサインイン待ち', reasonShort: 'Googleのサインイン待ち' }
       : null
   ));
-  const piNeon = unauth.profiles.find((p) => p.id === 'pi-neon-high');
+  const piNeon = unauth.switchProfiles.find((p) => p.id === 'pi-neon-high');
   assert.equal(piNeon.available, false);
   assert.equal(piNeon.nonConfidential, true);
   assert.match(piNeon.label, /Googleのサインイン待ち/);
 });
 
-test('mandatory Pi-Google-first routing emits explicit nonConfidential: false and promotes pi-neon-high default', () => {
+test('mandatory Pi-Google transport does not replace the canonical neon-high parent choice', () => {
   const table = {
     availability: { piGoogle: { enabled: true } },
     dispatch: { googleRoute: { parent: 'pi-google', child: 'pi-google', routine: 'pi-google', mandatoryAllRoutes: true } },
@@ -785,8 +784,8 @@ test('mandatory Pi-Google-first routing emits explicit nonConfidential: false an
     },
   };
   const opts = sessionOptionsFrom(table, (provider) => provider === 'pi-google' ? { id: 'pi-google', available: true, modelIds: ['gemini-4-neon', 'gemini-4-hydrogen'] } : null);
-  assert.equal(opts.defaultProfile, 'pi-neon-high');
-  for (const p of opts.profiles.filter((row) => row.provider === 'pi-google')) {
+  assert.equal(opts.defaultProfile, 'neon-high');
+  for (const p of opts.switchProfiles.filter((row) => row.provider === 'pi-google')) {
     assert.equal(p.nonConfidential, false);
     assert.equal(p.billing, undefined);
   }
@@ -979,7 +978,9 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   const presetModels = data.models.filter((m) => String(m.model).startsWith('preset:'));
   assert.deepEqual(presetModels.map(m => m.model).sort(), orchestratorPresets.map(p => p.id.replace(/^preset-/, 'preset:')).sort());
   assert.equal(new Set(presetModels.map((m) => m.label)).size, presetModels.length, 'all preset labels must be unique');
-  assert.equal(presetModels.find(m => m.presetId === 'preset-opus-ds1214')?.label, 'Claude Priority: Opus 5.6 + V4.1 Flash');
+  assert.equal(presetModels.some(m => /^preset-(opus|astra)-/.test(m.presetId)), false);
+  assert.equal(presetModels.find(m => m.presetId === 'preset-helium-ds1214')?.presetParentProfile, 'neon-high');
+  assert.equal(data.profiles.filter(p => p.preset).length, 5);
   assert.match(String(presetModels.find(m => m.presetId === 'preset-carbon-flagship')?.label), /Opus 5\.6/);
   assert.match(String(presetModels.find(m => m.presetId === 'preset-neon-astra-helium')?.label), /Opus 5\.6/);
   for (const m of presetModels) {
@@ -1013,7 +1014,8 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   }
   const legacyColabRe = /colab-qwen4|colab-gemma|laa-colab-open-llm-(?:qwen|gemma)/i;
   const sessionModels = data.models.filter((m) => Array.isArray(m.surfaces) && m.surfaces.includes('session'));
-  for (const list of [data.profiles, data.switchProfiles, data.efforts, sessionModels]) {
+  assert.ok(!data.profiles.some(p => ['pi-refuseless', 'pi-opengateway'].includes(p.provider) && !p.preset));
+  for (const list of [data.switchProfiles, data.efforts, sessionModels]) {
     assert.equal(list.some((item) => legacyColabRe.test(JSON.stringify(item))), false, `legacy Colab LLM leaked into Session surface: ${JSON.stringify(list)}`);
   }
   const glimmerStdSession = sessionModels.find((m) => m.model === 'laa-colab-open-llm-muse-glimmer-std');
@@ -1034,7 +1036,7 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
       ['pi-refuseless', 'preset:uncensored-abliterated', true, true, ['high']],
     ],
   );
-  const refProfile = data.profiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');
+  const refProfile = data.switchProfiles.find((p) => p.id === 'pi-deepseek-1214-abliterated-high');
   assert.ok(refProfile && refProfile.provider === 'pi-refuseless' && refProfile.uncensored === true && refProfile.manual === true && refProfile.nonConfidential === true);
 
   // Canonical catalog is attached and free of local LLMs and retired Ember 1.1 Free.
@@ -1065,9 +1067,9 @@ test('Gemini picker keeps plain Antigravity labels while separating Pi monthly a
     }
   }
   const opts = sessionOptionsFrom(fixture);
-  assert.equal(opts.defaultProfile, fixture.picker.defaultProfile);
+  assert.equal(opts.defaultProfile, null, 'custom legacy profile ids are not eligible parents');
   for (const { id, provider, modelId, harnessId, title } of cases) {
-    for (const rows of [opts.profiles, opts.switchProfiles, opts.models, opts.chat.models]) {
+    for (const rows of [opts.switchProfiles, opts.models, opts.chat.models]) {
       assert.equal(rows.find(r => r.model === modelId && r.provider === provider)?.label, title, id);
     }
     assert.equal(opts.models.find(r => r.profiles.includes(id)).harnessId, harnessId);
