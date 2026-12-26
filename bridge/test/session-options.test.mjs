@@ -966,7 +966,8 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.ok(ultraOpus, 'Antigravity Google AI Ultra Opus 5.5 must be present');
   assert.deepEqual(ultraOpus.efforts, ['medium', 'high']);
   assert.equal(ultraOpus.defaultEffort, 'medium');
-  assert.equal(ultraOpus.manual, true);
+  assert.equal(Boolean(ultraOpus.manual), false, 'Ultra 3p is eligible for automatic attached workers');
+  assert.equal(data.profiles.some(p => p.id.startsWith('agy-opus-')), false, 'No automatic Ultra Opus root');
   assert.equal(Boolean(ultraOpus.metered), false);
   assert.match(ultraOpus.label, /Google AI Ultra/);
   assert.equal(data.models.length, 18 + orchestratorPresets.length);
