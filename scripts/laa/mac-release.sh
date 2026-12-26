@@ -358,7 +358,9 @@ plistlib.dump({
 }, open(sys.argv[2], "wb"))
 PY
     printf 'Exporting Developer ID application...\n'
-    if ! /usr/bin/python3 "$storage" guard xcodebuild -exportArchive -jobs "$jobs" -archivePath "$archive" -exportPath "$work/export" \
+    mac_export_only=0
+    [ -n "$from_archive" ] && mac_export_only=1
+    if ! LAA_BUILD_EXPORT_ONLY="$mac_export_only" /usr/bin/python3 "$storage" guard xcodebuild -exportArchive -jobs "$jobs" -archivePath "$archive" -exportPath "$work/export" \
         -exportOptionsPlist "$work/ExportOptions.plist" 2>&1 | redact_signing_names > "$work/export.log"; then
         fail "export failed; see $work/export.log"
     fi

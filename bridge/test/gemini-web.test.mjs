@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { startBridge } from './helpers.mjs';
+import { resolveActiveGeminiWebAccount, ultra2EnabledByPolicy } from '../src/gemini-web/service.mjs';
 
 const AUTH_SCOPES = ['sessions:read', 'sessions:write'];
 
@@ -72,7 +73,7 @@ function completeQueuedJob(queueDir, jobId, { account, surface, model, thinking,
   }));
 }
 
-test('Chat Projects routes are completely retired (404) while Gemini Web status and Ultra2 delegations remain intact', async (t) => {
+test('Chat Projects routes are completely retired (404) while Gemini Web status and ultra1 delegations remain intact', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'laa-gw-retire-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const geminiStateDir = join(dir, 'gemini-state');
@@ -105,15 +106,21 @@ test('Chat Projects routes are completely retired (404) while Gemini Web status 
     assert.equal(res.status, 404, `expected 404 for retired ${method} ${path}`);
   }
 
-  // Status shows static role split and autoFailover=false.
+  // Status shows ultra1 primary, ultra2 standby zero-consumption reserve, and autoFailover=false.
   const st = await bridge.request('/v1/gemini-web/status', { token });
   assert.equal(st.status, 200);
   assert.equal(st.body.data.autoFailover, false);
   assert.equal(st.body.data.serializedQueue, true);
-  assert.equal(st.body.data.accounts.ultra2.role, 'routines_and_session_delegation');
-  assert.equal(st.body.data.accounts.ultra2.budgetPct, 80);
+  assert.equal(st.body.data.activeAccount, 'ultra1');
+  assert.equal(st.body.data.ultra2Enabled, false);
+  assert.equal(st.body.data.accounts.ultra1.role, 'primary_active');
+  assert.equal(st.body.data.accounts.ultra1.budgetPct, 100);
+  assert.equal(st.body.data.accounts.ultra2.role, 'standby_zero_consumption_reserve');
+  assert.equal(st.body.data.accounts.ultra2.budgetPct, 0);
+  assert.equal(st.body.data.accounts.ultra2.locked, true);
+  assert.equal(st.body.data.accounts.ultra2.fiveHour.usedPercent, 2);
 
-  // Ultra2 async delegation still works cleanly and defaults omitted model to neon.
+  // Async delegation routes to ultra1 primary and defaults omitted model to neon.
   const dlg = await bridge.request('/v1/gemini-web/delegations', {
     method: 'POST',
     token,
@@ -127,7 +134,8 @@ test('Chat Projects routes are completely retired (404) while Gemini Web status 
     },
   });
   assert.equal(dlg.status, 202);
-  assert.equal(dlg.body.data.delegation.accountId, 'ultra2');
+  assert.equal(dlg.body.data.delegation.accountId, 'ultra1');
+  assert.equal(dlg.body.data.delegation.budgetPct, 100);
   assert.equal(dlg.body.data.delegation.model, 'neon');
   assert.equal(dlg.body.data.delegation.thinking, null);
   assert.equal(dlg.body.data.delegation.unverified, true);
@@ -136,13 +144,13 @@ test('Chat Projects routes are completely retired (404) while Gemini Web status 
 
   const jobId = dlg.body.data.delegation.jobId;
   completeQueuedJob(queueDir, jobId, {
-    account: 'ultra2',
+    account: 'ultra1',
     surface: 'task',
     model: 'carbon',
     thinking: null,
-    thread: 'https://gemini.google.com/u/2/app/aaaa1111bbbb2222',
+    thread: 'https://gemini.google.com/u/1/app/aaaa1111bbbb2222',
     responseText: 'Python 3.12 introduces PEP 684 per-interpreter GIL.',
-    outDir: join(dir, 'out-u2'),
+    outDir: join(dir, 'out-u1'),
   });
   const collected = await bridge.request(`/v1/gemini-web/delegations/${jobId}`, { token });
   assert.equal(collected.status, 200);
@@ -150,7 +158,7 @@ test('Chat Projects routes are completely retired (404) while Gemini Web status 
   assert.match(collected.body.data.delegation.response, /PEP 684/);
 });
 
-test('Ultra2 delegations enforce confidentiality guard, 80% pre-limit stop, account pinning, auth, and idempotency', async (t) => {
+test('Delegations enforce confidentiality guard, 100% pre-limit stop, account pinning, auth, and idempotency', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'laa-gw-guard-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const geminiStateDir = join(dir, 'gemini-state');
@@ -158,8 +166,8 @@ test('Ultra2 delegations enforce confidentiality guard, 80% pre-limit stop, acco
   const calls = [];
   const now = new Date().toISOString();
   writeUsage(geminiStateDir, {
-    ultra1: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 0, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 0 } },
-    ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 85, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 0 } },
+    ultra1: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 100, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 0 } },
+    ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 0, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 0 } },
   });
 
   const bridge = await startBridge({
@@ -195,9 +203,9 @@ test('Ultra2 delegations enforce confidentiality guard, 80% pre-limit stop, acco
     assert.equal(res.body.error.code, 'confidential_content_blocked');
   }
 
-  // Refuses ultra1 override and stops at Ultra2 80% pre-limit without failover
+  // Refuses ultra2 override (standby 0% lock) and stops at ultra1 100% pre-limit without failover
   const badAcct = await bridge.request('/v1/gemini-web/delegations', {
-    method: 'POST', token: full, key: 'bad-u1', body: { account: 'ultra1', prompt: 'Public question' },
+    method: 'POST', token: full, key: 'bad-u2', body: { account: 'ultra2', prompt: 'Public question' },
   });
   assert.equal(badAcct.status, 400);
   assert.equal(badAcct.body.error.code, 'account_role_mismatch');
@@ -212,12 +220,14 @@ test('Ultra2 delegations enforce confidentiality guard, 80% pre-limit stop, acco
 
   // When below limit, idempotency replay returns the single enqueued delegation
   writeUsage(geminiStateDir, {
-    ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 10, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 5 } },
+    ultra1: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 10, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 5 } },
+    ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 0, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 0 } },
   });
   const first = await bridge.request('/v1/gemini-web/delegations', {
     method: 'POST', token: full, key: 'idem-1', body: { prompt: 'Summarize HTTP caching directives.' },
   });
   assert.equal(first.status, 202);
+  assert.equal(first.body.data.delegation.accountId, 'ultra1');
   const replay = await bridge.request('/v1/gemini-web/delegations', {
     method: 'POST', token: full, key: 'idem-1', body: { prompt: 'Summarize HTTP caching directives.' },
   });
@@ -227,15 +237,15 @@ test('Ultra2 delegations enforce confidentiality guard, 80% pre-limit stop, acco
   assert.equal(calls.length, 1);
 });
 
-test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', async (t) => {
+test('Real laa-gemini-task CLI subprocess contract routes to ultra1 primary even when priority prefers ultra2', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'laa-gw-cli-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const geminiStateDir = join(dir, 'gemini-state');
   const queueDir = join(geminiStateDir, 'queue');
 
-  // This contract exercises Ultra2. Under NODE_TEST_CONTEXT both Bridge and the real
-  // laa-gemini-task CLI honor LAA_ACCOUNT_PRIORITY_FILE; pin it explicitly to ultra2 so
-  // live host preferences or empty-config defaults cannot redirect owner-fallback to ultra1.
+  // Under NODE_TEST_CONTEXT both Bridge and the real laa-gemini-task CLI honor
+  // LAA_ACCOUNT_PRIORITY_FILE. Pin it to ultra2 to prove policy accountRouting.ultra2Enabled=false
+  // still keeps ultra1 primary and refuses ultra2 routing.
   const priorityFile = join(dir, 'account-priority.json');
   writeFileSync(priorityFile, JSON.stringify({
     google: { accounts: { ultra: null, ultra2: null }, preferred: 'ultra2' },
@@ -267,7 +277,7 @@ test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', a
     },
   });
   assert.equal(dlg.status, 202, JSON.stringify(dlg.body));
-  assert.equal(dlg.body.data.delegation.accountId, 'ultra2');
+  assert.equal(dlg.body.data.delegation.accountId, 'ultra1');
   assert.equal(dlg.body.data.delegation.model, 'neon');
   assert.equal(dlg.body.data.delegation.thinking, null);
   const statusRes = await bridge.request('/v1/gemini-web/status', { token });
@@ -286,7 +296,7 @@ test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', a
     },
   });
   assert.equal(advCli.status, 202, JSON.stringify(advCli.body));
-  assert.equal(advCli.body.data.delegation.accountId, 'ultra2');
+  assert.equal(advCli.body.data.delegation.accountId, 'ultra1');
   assert.equal(advCli.body.data.delegation.surface, 'task');
   assert.equal(advCli.body.data.delegation.thinking, null);
 
@@ -300,7 +310,7 @@ test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', a
     },
   });
   assert.equal(fbCli.status, 202, JSON.stringify(fbCli.body));
-  assert.equal(fbCli.body.data.fallback.accountId, 'ultra2');
+  assert.equal(fbCli.body.data.fallback.accountId, 'ultra1');
   assert.equal(fbCli.body.data.fallback.surface, 'task');
   assert.equal(fbCli.body.data.fallback.model, 'neon');
   assert.equal(fbCli.body.data.fallback.thinking, null);
@@ -311,11 +321,11 @@ test('Real laa-gemini-task CLI subprocess contract handles Ultra2 delegation', a
   for (const { jobId } of [dlg.body.data.delegation, advCli.body.data.delegation, fbCli.body.data.fallback]) {
     const job = queued.body.data.recentJobs.find(item => item.jobId === jobId);
     assert.ok(job, jobId);
-    assert.deepEqual([job.accountId, job.surface, job.model], ['ultra2', 'task', 'neon']);
+    assert.deepEqual([job.accountId, job.surface, job.model], ['ultra1', 'task', 'neon']);
   }
 });
 
-test('Session adviser and owner instant fallback (Ultra2 Task Neon by default, Carbon or Chat only when named) honor static partition and guards', async (t) => {
+test('Session adviser and owner instant fallback (ultra1 Task Neon by default, Carbon or Chat only when named) honor static partition and guards', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'laa-gw-adv-fb-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const geminiStateDir = join(dir, 'gemini-state');
@@ -323,8 +333,8 @@ test('Session adviser and owner instant fallback (Ultra2 Task Neon by default, C
   const calls = [];
   const now = new Date().toISOString();
   writeUsage(geminiStateDir, {
+    ultra1: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 10, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 5 } },
     ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 5, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
-    ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 10, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 5 } },
   });
 
   const bridge = await startBridge({
@@ -333,7 +343,7 @@ test('Session adviser and owner instant fallback (Ultra2 Task Neon by default, C
   t.after(() => bridge.close());
   const token = await bridge.token(AUTH_SCOPES);
 
-  // session-adviser defaults to Task Neon on Ultra2 (<=80%): Chat gave no answer in live runs (2026-12-23)
+  // session-adviser defaults to Task Neon on ultra1 (<=100%): Chat gave no answer in live runs (2026-12-23)
   const adv = await bridge.request('/v1/gemini-web/delegations', {
     method: 'POST',
     token,
@@ -346,11 +356,11 @@ test('Session adviser and owner instant fallback (Ultra2 Task Neon by default, C
     },
   });
   assert.equal(adv.status, 202);
-  assert.equal(adv.body.data.delegation.accountId, 'ultra2');
+  assert.equal(adv.body.data.delegation.accountId, 'ultra1');
   assert.equal(adv.body.data.delegation.surface, 'task');
   assert.equal(adv.body.data.delegation.model, 'neon');
   assert.equal(adv.body.data.delegation.thinking, null);
-  assert.equal(adv.body.data.delegation.budgetPct, 80);
+  assert.equal(adv.body.data.delegation.budgetPct, 100);
 
   const named = await bridge.request('/v1/gemini-web/delegations', {
     method: 'POST',
@@ -368,7 +378,7 @@ test('Session adviser and owner instant fallback (Ultra2 Task Neon by default, C
   assert.equal(named.status, 202);
   assert.deepEqual([named.body.data.delegation.surface, named.body.data.delegation.model, named.body.data.delegation.thinking], ['chat', 'carbon', 'high']);
 
-  // ja-routine & task-media route on Ultra2 Task Neon
+  // ja-routine & task-media route on ultra1 Task Neon
   const ja = await bridge.request('/v1/gemini-web/delegations', {
     method: 'POST',
     token,
@@ -381,36 +391,37 @@ test('Session adviser and owner instant fallback (Ultra2 Task Neon by default, C
     },
   });
   assert.equal(ja.status, 202);
+  assert.equal(ja.body.data.delegation.accountId, 'ultra1');
   assert.equal(ja.body.data.delegation.surface, 'task');
   assert.equal(ja.body.data.delegation.model, 'neon');
 
-  // Owner instant fallback pins to Ultra2 Task Neon (<=80%), interactive priority
+  // Owner instant fallback pins to ultra1 Task Neon (<=100%), interactive priority
   const fb = await bridge.request('/v1/gemini-web/owner-fallback', {
     method: 'POST',
     token,
     key: 'fb-u1-1',
     body: {
       prompt: '公開プロダクトのオンボーディング案を3つ比較して。',
-      threadUrl: 'https://gemini.google.com/u/2/app/1122334455667788',
+      threadUrl: 'https://gemini.google.com/u/1/app/1122334455667788',
     },
   });
   assert.equal(fb.status, 202);
-  assert.equal(fb.body.data.fallback.accountId, 'ultra2');
+  assert.equal(fb.body.data.fallback.accountId, 'ultra1');
   assert.equal(fb.body.data.fallback.priority, 'interactive');
   assert.equal(fb.body.data.fallback.kind, 'owner-fallback');
   assert.equal(fb.body.data.fallback.surface, 'task');
   assert.equal(fb.body.data.fallback.model, 'neon');
   assert.equal(fb.body.data.fallback.thinking, null);
-  assert.equal(fb.body.data.fallback.budgetPct, 80);
+  assert.equal(fb.body.data.fallback.budgetPct, 100);
   assert.equal(fb.body.data.fallback.unverified, true);
   assert.equal(fb.body.data.fallback.writebackAllowed, false);
 
-  // Rejects ultra1 account override, bad thread URL, and confidential content on owner-fallback
+  // Rejects ultra2 account override, bad thread URL, and confidential content on owner-fallback
   const badAcct = await bridge.request('/v1/gemini-web/owner-fallback', {
     method: 'POST',
     token,
     key: 'fb-bad-acct',
-    body: { account: 'ultra1', prompt: 'Public brainstorming' },
+    body: { account: 'ultra2', prompt: 'Public brainstorming' },
   });
   assert.equal(badAcct.status, 400);
   assert.equal(badAcct.body.error.code, 'account_role_mismatch');
@@ -419,7 +430,7 @@ test('Session adviser and owner instant fallback (Ultra2 Task Neon by default, C
     method: 'POST',
     token,
     key: 'fb-bad-thread',
-    body: { prompt: 'Public brainstorming', threadUrl: 'https://gemini.google.com/u/1/app/1122334455667788' },
+    body: { prompt: 'Public brainstorming', threadUrl: 'https://gemini.google.com/u/2/app/1122334455667788' },
   });
   assert.equal(badThread.status, 400);
   assert.equal(badThread.body.error.code, 'invalid_thread_url');
@@ -436,11 +447,11 @@ test('Session adviser and owner instant fallback (Ultra2 Task Neon by default, C
   // Collect completed owner fallback job
   const fbJobId = fb.body.data.fallback.jobId;
   completeQueuedJob(queueDir, fbJobId, {
-    account: 'ultra2',
+    account: 'ultra1',
     surface: 'chat',
     model: 'carbon',
     thinking: 'high',
-    thread: 'https://gemini.google.com/u/2/app/1122334455667788',
+    thread: 'https://gemini.google.com/u/1/app/1122334455667788',
     responseText: '結論: 3案の比較結果です。',
     outDir: join(dir, 'out-u1'),
   });
@@ -449,18 +460,51 @@ test('Session adviser and owner instant fallback (Ultra2 Task Neon by default, C
   assert.equal(got.body.data.fallback.ready, true);
   assert.match(got.body.data.fallback.response, /結論/);
 
-  // Ultra2 80% pre-limit stops cleanly with 429 and autoFailover=false
+  // ultra1 100% pre-limit stops cleanly with 429 and autoFailover=false
   writeUsage(geminiStateDir, {
-    ultra1: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 3, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
-    ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 84, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
+    ultra1: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 100, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 1 } },
+    ultra2: { plan: 'ULTRA', checkedAt: now, fiveHour: { usedPercent: 0, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPercent: 0 } },
   });
   const limited = await bridge.request('/v1/gemini-web/owner-fallback', {
     method: 'POST',
     token,
     key: 'fb-limit',
-    body: { prompt: 'Public brainstorming when Ultra2 is full' },
+    body: { prompt: 'Public brainstorming when ultra1 is full' },
   });
   assert.equal(limited.status, 429);
   assert.equal(limited.body.error.code, 'ultra_limit_reached');
   assert.equal(limited.body.error.details.autoFailover, false);
+});
+
+test('resolveActiveGeminiWebAccount defaults to ultra1 and only routes ultra2 when policy and priority both enable it', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-gw-route-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const priorityFile = join(dir, 'account-priority.json');
+  writeFileSync(priorityFile, JSON.stringify({
+    google: { accounts: { ultra: null, ultra2: null }, preferred: 'ultra2' },
+  }));
+  const disabledPolicy = join(dir, 'policy-disabled.json');
+  writeFileSync(disabledPolicy, JSON.stringify({
+    schema: 'laa.web-gemini-dots-policy.v1',
+    accountRouting: { ultra2Enabled: false, batchAccount: 'ultra1' },
+  }));
+  const enabledPolicy = join(dir, 'policy-enabled.json');
+  writeFileSync(enabledPolicy, JSON.stringify({
+    schema: 'laa.web-gemini-dots-policy.v1',
+    accountRouting: { ultra2Enabled: true, batchAccount: 'ultra2' },
+  }));
+
+  // Policy disabled: ultra1 even when priority prefers ultra2.
+  assert.equal(ultra2EnabledByPolicy({ LAA_WEB_GEMINI_POLICY_FILE: disabledPolicy }), false);
+  assert.equal(resolveActiveGeminiWebAccount({ LAA_WEB_GEMINI_POLICY_FILE: disabledPolicy, LAA_ACCOUNT_PRIORITY_FILE: priorityFile }), 'ultra1');
+
+  // Policy enabled but priority file absent: ultra1 default/fallback.
+  assert.equal(ultra2EnabledByPolicy({ LAA_WEB_GEMINI_POLICY_FILE: enabledPolicy }), true);
+  assert.equal(resolveActiveGeminiWebAccount({ LAA_WEB_GEMINI_POLICY_FILE: enabledPolicy, LAA_ACCOUNT_PRIORITY_FILE: join(dir, 'missing.json') }), 'ultra1');
+
+  // Policy enabled and priority explicitly prefers ultra2: ultra2 opt-in.
+  assert.equal(resolveActiveGeminiWebAccount({ LAA_WEB_GEMINI_POLICY_FILE: enabledPolicy, LAA_ACCOUNT_PRIORITY_FILE: priorityFile }), 'ultra2');
+
+  // Missing policy file: ultra1 default.
+  assert.equal(resolveActiveGeminiWebAccount({ LAA_WEB_GEMINI_POLICY_FILE: join(dir, 'missing-policy.json'), LAA_ACCOUNT_PRIORITY_FILE: priorityFile }), 'ultra1');
 });
