@@ -165,14 +165,19 @@ const LIVE_MAC_DEPLOY_RE = new RegExp([
 // mention in the same request may still be an upload target. Keep a single target
 // too when the number check is a step in delivery (e.g. 番号を照合後に配信して).
 const TESTFLIGHT_RECORD = String.raw`(?<![\w/.-])(?:(?:iPhone|iOS)[ \t]*(?:の)?(?:最新)?)?(?:TestFlight|テストフライト)[ \t]*(?:の)?(?:(?:最新|現在|配信済み|公開済み|登録済み)(?:の)?)?(?:(?:バージョン[・/]?|ビルド|配信(?:済み)?|リリース)?(?:番号|履歴|状況|状態|一覧|バージョン)|(?:(?:build|version|release|delivery) +)?(?:numbers?|history|status|versions?)\b)`;
+// An existing build number can exceed the cloud counter. A pre-resumption
+// counter increase is not a request to resume delivery. Match only the reference.
+const NEXT_BUILD_NUMBER = String.raw`(?:Next[ \t]+Build[ \t]+Number|次の?ビルド番号)`;
+const TESTFLIGHT_PRE_RESUME = String.raw`\bTestFlight[ \t]*(?:配信[ \t]*)?再開(?:前に|前の|までに)(?=[^。！？\n、,;；]{0,40}${NEXT_BUILD_NUMBER}[^。！？\n、,;；]{0,32}(?:引き?上げ|照合|確認))`;
 const TESTFLIGHT_RECORD_CHECK = [
+  String.raw`${TESTFLIGHT_RECORD}(?=[ \t]*\d+[ \t]*が[^。！？\n、,;；]{0,32}${NEXT_BUILD_NUMBER}[ \t]*(?:[（(]\d+[）)][ \t]*)?を上回)`,
   String.raw`${TESTFLIGHT_RECORD}(?=[^\n。！？、,;；.]{0,64}(?:確認|照合|検証|チェック|参照|閲覧|\b(?:check|verification|comparison|audit|lookup)\b))`,
   String.raw`\b(?:check|verify|compare|inspect|review|read[- ]only(?: +(?:check|lookup|verification|audit|comparison))?)(?: +of)? +(?:the +)?(?:(?:latest|current) +)?${TESTFLIGHT_RECORD}`,
 ].join('|');
 // A following imperative may inherit the target without repeating TestFlight.
 // Stop at a different named destination, and don't treat 配信がない as an action.
 const FOLLOWING_BUILD_DELIVERY = [
-  String.raw`(?:(?!Mac|Drive|HP|Web)[^！？]){0,64}(?:配信|アップロード|リリース|提出)(?:して(?!い?ない|は(?:いけない|ならない))|する(?!な|ことは禁止)|し[、。]|を行う|まで)`,
+  String.raw`(?:(?!Mac|Drive|HP|Web)[^！？]){0,96}(?:配信|アップロード|リリース|提出)(?:を(?:開始|実施|完了))?(?:して(?!い?ない|は(?:いけない|ならない))|する(?!な|ことは禁止)|し[、。]|を行う|まで)`,
   String.raw`[\s,;.]+(?:(?:and|then)\s+)*(?:ship|deliver|upload|release|push)\s+(?:(?:the|a|new|latest)\s+){0,3}(?:build|app)\b`,
 ].join('|');
 // Compound non-delivery exclusion list items (e.g. `TestFlight配信・実機依頼は対象外`)
@@ -230,8 +235,12 @@ function stripContinuousLoopSessionTitleMentions(text) {
   return raw.replace(CONTINUOUS_LOOP_IPHONE_TITLE_RE, ' ');
 }
 
+// Only consume a simulator's OS and model, never free text in parentheses
+// (which can contain a real delivery request) or an adjacent device target.
+const SIMULATOR_MODEL = String.raw`(?:iPhone|iPad)(?:[ \t]+(?:SE|mini|Air|Pro|Max|Plus|\d{1,2})){0,4}`;
+const IOS_SIMULATOR_TARGET = String.raw`\b(?:iOS(?:[ \t]+\d{1,2}(?:\.\d{1,2}){0,2})?|${SIMULATOR_MODEL})[ \t]*(?:Simulator\b|シミュレーター?)(?:[ \t]*[（(][ \t]*${SIMULATOR_MODEL}[ \t]*[）)]|・iPhone(?=言及))?`;
 const IOS_TESTFLIGHT_NON_DELIVERY_RE = new RegExp([
-  `(?:${TESTFLIGHT_RECORD_CHECK})(?!${FOLLOWING_BUILD_DELIVERY})`,
+  `(?:${IOS_SIMULATOR_TARGET}|${TESTFLIGHT_PRE_RESUME}|${TESTFLIGHT_RECORD_CHECK})(?!${FOLLOWING_BUILD_DELIVERY})`,
   '\\blaa-xcc\\s+(?:workflow\\s+(?:apply|show)(?:\\s+[\\w.-]+){0,2}\\s+)?--kind(?:=|\\s+)testflight\\b',
   '(?:次回(?:の)?|次の|今後(?:の)?)(?:実リリース時?|リリース時?|ビルド時?)?\\s*(?:laa-xcc(?:\\s+[\\w.-]+){0,3}\\s+--kind(?:=|\\s+)testflight|(?:TestFlight|テストフライト)(?:配信|リリース|ビルド)?(?:の)?(?:前|時|向け|で|に))',
   '\\b(?:before|prior\\s+to)\\s+(?:the\\s+)?next\\s+(?:`?laa-xcc(?:\\s+[\\w.-]+){0,3}\\s+--kind(?:=|\\s+)testflight`?|TestFlight(?:\\s+(?:release|build|delivery|upload))?)\\b',

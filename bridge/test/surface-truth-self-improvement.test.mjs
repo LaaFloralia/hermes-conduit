@@ -1529,6 +1529,41 @@ test('IOS_TESTFLIGHT_RE ignores hq contract/config/deferred TestFlight clauses w
   }
 });
 
+test('Simulator repairs and ASC number preparation before resumption are not iOS deliveries', () => {
+  const repair = 'Grok Build Mac VM の iOS 27.2 Simulator (iPhone 16 Pro Max) 向け ExampleUITests 6件修正';
+  const prepare = 'Xcode Cloud TestFlight 再開前に Example の ASC Next Build Number を 123 超へ引き上げる';
+  const compare = 'Example の TestFlight ビルド番号 123 が ASC Xcode Cloud の Next Build Number (99) を上回っているため、';
+  const requirement = {
+    title: 'Simulator UITest修正と再開前のビルド番号引上げ',
+    details: `${repair}と、${prepare}事前作業。iOS Simulator・iPhone言及が残り、` +
+      '「Xcode Cloud TestFlight 再開前に」「Next Build Number を <数値> 超へ引き上げ」を捕捉できない。' +
+      '実アプリ配信・TestFlightアップロード・Mac配信は対象外。',
+  };
+  for (const details of [
+    repair, prepare, requirement.details, `${repair}。${compare}${prepare}。`,
+    'iPhone 16 Pro SimulatorでUITestsを修正する。',
+    'iOS Simulator（iPhone 16）で再検証する。',
+  ]) {
+    const result = evaluateSurfaceTruth({ requirement: { ...requirement, details } });
+    assert.deepEqual(result.required, [], details);
+    assert.equal(result.ok, true, details);
+  }
+  for (const details of [
+    'iOS版を配信する。', 'TestFlightを再開する。', 'TestFlightへアップロードする。',
+    `${repair}後、iPhoneへ配信する。`, `iPhoneへ配信し、${repair}。`,
+    'iOS Simulator（その後TestFlightへ配信する）で確認する。',
+    `${prepare}。続いてTestFlightへ配信する。`, `${prepare}と同時に配信する。`,
+    `${prepare}。そのまま配信を実施する。`, `${prepare}。その後テスターへ配信を開始する。`,
+    `${requirement.details}iOS版を配信する。`, `${requirement.details}laa-xcc start example --kind testflight`,
+  ]) {
+    const result = evaluateSurfaceTruth({ requirement: { ...requirement, details }, evidenceTexts: ['unit tests passed'] });
+    assert.deepEqual(result.required.map((s) => s.surface), ['ios_testflight'], details);
+    assert.equal(result.failures[0]?.code, 'surface_truth_ios_unverified', details);
+  }
+  const macOnly = extractRequestedSurfaces([`${repair}。${prepare}。Mac版を配信する。`]);
+  assert.deepEqual(macOnly.map((s) => s.surface), ['mac_app']);
+});
+
 test('TestFlight number and history checks do not require a delivery receipt', () => {
   for (const text of [
     'TestFlight番号の照合。ビルド起動は禁止',
