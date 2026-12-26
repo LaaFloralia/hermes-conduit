@@ -96,7 +96,11 @@ if [ "${LAA_TF_BUILD_PHASE:-}" != 1 ]; then
     fi
     [ -z "$local_prev_pre" ] || res_pre+=(--local-last "$local_prev_pre")
     pre_build_number="$(node "$repo/scripts/laa/asc.mjs" "${res_pre[@]}")"
-    mb_stage="$(/usr/bin/python3 "$storage" create laa-ios-mb)"
+    if [ -d "/Volumes/LAA-Build" ] && /sbin/mount 2>/dev/null | /usr/bin/grep -F " on /Volumes/LAA-Build " >/dev/null; then
+      mb_stage="$(mktemp -d /Volumes/LAA-Build/laa-ios-mb.XXXXXX)"
+    else
+      mb_stage="$(/usr/bin/python3 "$storage" create laa-ios-mb)"
+    fi
     mb_pkg_args=()
     if [ -d "/Volumes/LAA-Build/Caches/hortensia-packages" ]; then
       mb_pkg_args=(--packages "/Volumes/LAA-Build/Caches/hortensia-packages")
