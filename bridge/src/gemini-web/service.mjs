@@ -44,6 +44,10 @@ export function ultra2EnabledByPolicy(env = process.env) {
     const ar = pol?.accountRouting;
     if (!ar || typeof ar !== 'object') return false;
     if (ar.ultra2Enabled === false) return false;
+    if (['0', 'false', 'no', 'off'].includes(env.LAA_GEMINI_ULTRA2_ENABLED?.toLowerCase())) return false;
+    if (ar.routingMode === 'primary_then_fallback_on_fresh_confirmed_exhaustion') {
+      return ar.ultra2Enabled === true && ar.fallbackAccount === 'ultra2';
+    }
     if (String(ar.batchAccount || '').trim().toLowerCase() === 'ultra1') return false;
     return ar.ultra2Enabled === true;
   } catch {
@@ -80,7 +84,7 @@ const ownerThreadRegex = (acct) => (acct === 'ultra1'
   : /^https:\/\/gemini\.google\.com\/u\/2\/app\/[0-9a-f]{12,32}$/);
 const DEFAULT_PRIORITY_FILE = join(homedir(), '.local', 'state', 'laa-usage', 'account-priority.json');
 
-export function resolveActiveGeminiWebAccount(env = process.env, now = new Date()) {
+export function resolveActiveGeminiWebAccount(env = process.env, now = new Date(), state = DEFAULT_GEMINI_STATE_DIR) {
   // ultra1 is the default/fallback active account. ultra2 is only routed when
   // explicitly enabled in both policy (accountRouting.ultra2Enabled) and priority.
   if (!ultra2EnabledByPolicy(env)) return 'ultra1';
@@ -93,6 +97,18 @@ export function resolveActiveGeminiWebAccount(env = process.env, now = new Date(
     const jstDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(now);
     const ultra2End = google.accounts?.ultra2;
     const ultra2Active = Object.hasOwn(google.accounts ?? {}, 'ultra2') && (!ultra2End || jstDay < ultra2End);
+    const exclusion = google.excluded?.ultra2;
+    if (!ultra2Active || (exclusion && !(Date.parse(exclusion) <= now.getTime()))) return 'ultra1';
+    const policy = JSON.parse(readFileSync(env.LAA_WEB_GEMINI_POLICY_FILE || DEFAULT_POLICY_FILE, 'utf8')).accountRouting;
+    if (policy.routingMode === 'primary_then_fallback_on_fresh_confirmed_exhaustion') {
+      // New jobs only. Never replay a submitted job or infer exhaustion from an error.
+      const first = readUsageFile(state).ultra1;
+      const age = now.getTime() - Date.parse(first?.checkedAt);
+      if (!(age >= -300_000 && age <= (policy.freshSeconds ?? 2700) * 1000)) return 'ultra1';
+      const exhausted = [first.fiveHour, first.weekly].some((meter) => meter?.usedPercent === 100
+        && (!meter.resetsAt || Date.parse(meter.resetsAt) > now.getTime()));
+      return exhausted ? 'ultra2' : 'ultra1';
+    }
     let choice = google.preferred;
     const special = google.dates?.[jstDay];
     if (special && google.changedOn !== jstDay) choice = special;
@@ -393,6 +409,7 @@ export function createGeminiWebService({
   enqueueRunner = null,
 } = {}) {
   const tmpDir = join(stateDir, 'gemini-web-tmp');
+  const activeAccount = () => resolveActiveGeminiWebAccount(process.env, new Date(), geminiStateDir);
 
   function usageSummary() {
     const raw = readUsageFile(geminiStateDir);
@@ -406,9 +423,9 @@ export function createGeminiWebService({
     const accounts = usageSummary();
     const queue = listQueueBucketCountsAndItems(queueDir, { account: 'all', limit: 20 });
     return {
-      autoFailover: false,
+      autoFailover: false, // No replay after submission.
       serializedQueue: true,
-      activeAccount: resolveActiveGeminiWebAccount(),
+      activeAccount: activeAccount(),
       ultra2Enabled: ultra2EnabledByPolicy(),
       accounts,
       queue: queue.counts,
@@ -418,7 +435,7 @@ export function createGeminiWebService({
 
   // Active Ultra async delegations (scheduled routines & Work Session sub-tasks) ----
   function listDelegations({ limit = 30 } = {}) {
-    const activeAcct = resolveActiveGeminiWebAccount();
+    const activeAcct = activeAccount();
     const accounts = usageSummary();
     const { counts, items } = listQueueBucketCountsAndItems(queueDir, { account: activeAcct, limit });
     return {
@@ -438,7 +455,7 @@ export function createGeminiWebService({
     const found = readQueueJobRecord(queueDir, jobId);
     if (!found) throw notFound('delegation job not found');
     const summary = safeJobSummary(found.rec, found.bucket, true);
-    const activeAcct = resolveActiveGeminiWebAccount();
+    const activeAcct = activeAccount();
     if (summary.accountId && summary.accountId !== activeAcct) {
       throw notFound('delegation job not found');
     }
@@ -446,7 +463,7 @@ export function createGeminiWebService({
   }
 
   async function createDelegation(body = {}) {
-    const activeAcct = resolveActiveGeminiWebAccount();
+    const activeAcct = activeAccount();
     if (body.account && body.account !== activeAcct) {
       throw markBeforeWrite(badRequest('account_role_mismatch', `Async routine/session delegations are statically pinned to ${activeAcct} (autoFailover=false).`));
     }
@@ -586,7 +603,7 @@ export function createGeminiWebService({
   }
 
   async function createOwnerFallback(body = {}) {
-    const activeAcct = resolveActiveGeminiWebAccount();
+    const activeAcct = activeAccount();
     if (body.account && body.account !== activeAcct) {
       throw markBeforeWrite(badRequest('account_role_mismatch', `Owner instant fallback is statically pinned to ${activeAcct} (autoFailover=false).`));
     }
