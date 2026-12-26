@@ -31,7 +31,7 @@ import { startBridge } from './helpers.mjs';
 
 // Matches any standalone Claude-subscription profile id (opus-*, sonnet-*, mythos-*, haiku-*, fable-*),
 // while NOT matching Antigravity 3p (agy-opus-*, agy-sonnet-*) or Pi API (pi-api-opus-*, pi-api-mythos-*).
-const AFTER_WINDOW = Date.parse('2026-12-26T22:03:18Z');
+const AFTER_WINDOW = Date.parse('2026-12-26T22:05:00Z');
 // These fixtures exercise the standing policy, not the temporary Astra-only interval.
 test.beforeEach(t => { t.mock.method(Date, 'now', () => AFTER_WINDOW); });
 const CLAUDE_SUB_ID_IN_TEXT = /(?<![a-z0-9-])(?:opus|sonnet|mythos|haiku|fable)-[a-z0-9-]+|(?<![a-z0-9-])opus-\*/i;
