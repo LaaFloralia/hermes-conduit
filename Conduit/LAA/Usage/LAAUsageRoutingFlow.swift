@@ -143,6 +143,9 @@ enum LAAUsageRoutingGeometry {
 /// Pure testable model for Google AI seat visibility (locking Ultra 2 permanently visible
 /// at 0% allocation drain) and the four-role routing diamond.
 enum LAAUsageRoutingModel {
+    /// Single source for the Google AI Ultra role label on the flow and its card.
+    static let googleRole = "Orchestrator"
+
     /// Ultra seats rendered inside the Google AI card.
     /// Seats 1 and 2 (`Ultra 1`, `Ultra 2`) are ALWAYS visible even when `/v1/usage/priority`
     /// excludes `ultra2` (0% allocation drain) or before the feed reports `ultra2`.
@@ -214,12 +217,12 @@ enum LAAUsageRoutingModel {
         }
         return LAAUsageRoutingPipeline(
             primary: LAAUsageRoutingNode(
-                id: .primary, title: "Google AI Ultra", shortTitle: "Google AI", role: "Primary",
+                id: .primary, title: "Google AI Ultra", shortTitle: "Google AI", role: googleRole,
                 provider: LAAWidgetUsageBuilder.googleGroup,
                 mark: readiness(remaining: healthiestGoogleSeat(items: items, priority: priority, now: now)),
-                receives: "社長の依頼、通常Chat、Work全体の統括",
+                receives: "社長の依頼、通常Chat、04からの検収結果",
                 handsOff: "デザインは02、定型実装は03へ委譲",
-                note: "統括の主軸。残量と枠の切替は下のメーターに表示。"
+                note: "Work全体を統括。残量と枠の切替は下のメーターに表示。"
             ),
             design: LAAUsageRoutingNode(
                 id: .design, title: "Claude Max", shortTitle: "Claude", role: "Design",

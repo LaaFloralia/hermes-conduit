@@ -549,8 +549,9 @@ struct LAAUsageView: View {
         let reservedSeats = visible.filter { !activeSeats.contains($0) }
         let allAccounts = LAAUsageCardModel.accounts(items)
         let proKeys = LAAUsageRoutingModel.visibleProKeys(items: items, priority: googlePriority)
-        return LAAUsageProviderCard(provider: slot.provider, name: "Google AI", role: "Primary · Overflow · Reserve", windows: [],
-                                    note: nil, now: evaluatedAt) {
+        return LAAUsageProviderCard(provider: slot.provider, name: "Google AI",
+                                    role: "\(LAAUsageRoutingModel.googleRole) · Overflow · Reserve",
+                                    windows: [], note: nil, now: evaluatedAt) {
             if pendingProvider == "google" { ProgressView().controlSize(.small) }
         } extra: {
             ForEach(activeSeats, id: \.self) { seat in

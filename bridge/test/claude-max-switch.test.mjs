@@ -325,7 +325,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     assert.equal(result.profile, profile);
     assert.equal(result.worker, 'pi-opengateway-deepseek-flash-santa-high');
     assert.equal(result.fallback, null);
-    const sub = ['S', 'M'].includes(tier) ? result.worker.replace(/-high$/, '-medium') : result.worker;
+    const sub = result.worker; // Santa High floor also applies to S/M workers.
     assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude', now: AFTER_WINDOW }).profile, domain === 'design' ? 'opus-high' : sub);
   }
   assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable, now: AFTER_WINDOW}).profile, 'neon-xhigh');
@@ -342,7 +342,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   assert.equal(small.profile, 'neon-high');
   assert.equal(small.preset, 'preset-helium-ds1214');
   assert.equal(small.worker, 'pi-opengateway-deepseek-flash-santa-high');
-  assert.equal(planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable, isChild: true, parentProvider: 'claude', now: AFTER_WINDOW}).profile, small.worker.replace(/-high$/, '-medium'));
+  assert.equal(planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable, isChild: true, parentProvider: 'claude', now: AFTER_WINDOW}).profile, small.worker);
   const normal = structuredClone(liveTable);
   normal.dispatch.claudeWork.surge = false;
   for (const [tier, effort] of [['S','high'],['Hard','xhigh']]) {
