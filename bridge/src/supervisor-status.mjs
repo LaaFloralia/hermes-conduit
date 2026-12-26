@@ -80,6 +80,23 @@ function improvementCounters(value) {
     latestPromotedAt: value.promotedCount ? new Date(at.ms).toISOString() : null };
 }
 
+// Optional deferred breakdown: closure waits for requirements/delivery evidence,
+// retry waits for an error retry. Invalid or absent values stay unknown (omitted)
+// so a legacy or malformed snapshot is never mislabeled as retry.
+function deferredBreakdown(raw, deferred) {
+  const valid = (value) => count(value) && value <= deferred;
+  let closure = raw.closurePending === undefined ? null : (valid(raw.closurePending) ? raw.closurePending : null);
+  let retry = raw.retryPending === undefined ? null : (valid(raw.retryPending) ? raw.retryPending : null);
+  if (closure != null && retry != null && closure + retry > deferred) {
+    closure = null;
+    retry = null;
+  }
+  return {
+    ...(closure != null ? { closurePending: closure } : {}),
+    ...(retry != null ? { retryPending: retry } : {}),
+  };
+}
+
 export async function readReviewerStatus(supervisorFile, now) {
   const missing = { state: 'unavailable', events: [] };
   if (!supervisorFile) return missing;
@@ -103,7 +120,8 @@ export async function readReviewerStatus(supervisorFile, now) {
   const state = stale ? 'stale' : until ? 'running' : raw.gate !== 'ready' ? raw.gate
     : raw.open === 0 ? 'idle' : raw.open === raw.deferred ? 'deferred' : 'queued';
   return { state, checkedAt: new Date(checked.ms).toISOString(), events,
-    ...(!stale && ['ready', 'limited'].includes(raw.gate) ? { open: raw.open, deferred: raw.deferred } : {}),
+    ...(!stale && ['ready', 'limited'].includes(raw.gate)
+      ? { open: raw.open, deferred: raw.deferred, ...deferredBreakdown(raw, raw.deferred) } : {}),
     ...(state === 'running' ? { batchSize: raw.batchSize } : {}),
     ...(!stale && raw.selfImprovement !== undefined ? { selfImprovement: improvementCounters(raw.selfImprovement) } : {}),
     ...(archived && archived.ms <= time ? { lastArchivedAt: new Date(archived.ms).toISOString() } : {}) };

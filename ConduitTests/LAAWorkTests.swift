@@ -2641,7 +2641,7 @@ final class LAAWorkTests: XCTestCase {
             LAAWorkReviewerCopy.headerAccessibilityValue(snapshot: running, sessions: two, tally: attentionTally, now: now),
             "検収中3件。S12、S15。手直し1件、判断待ち2件。")
 
-        XCTAssertEqual(LAAWorkReviewerCopy.headerLine2(snapshot: idle, sessions: [], tally: LAAWorkReviewerTally(), now: now).full, "Last 3m")
+        XCTAssertEqual(LAAWorkReviewerCopy.headerLine2(snapshot: idle, sessions: [], tally: LAAWorkReviewerTally(sessions: []), now: now).full, "Last 3m")
         XCTAssertEqual(LAAWorkReviewerCopy.hero(idle, sessions: [], now: now).sentence, "現在、検収処理は動いていません。")
         XCTAssertEqual(
             LAAWorkReviewerCopy.requiredSurfacesText(["ios_testflight", "mac_app", "custom_surface"]),
@@ -2662,8 +2662,9 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(LAAWorkReviewerCopy.hero(LAAReviewerSnapshot(state: "limited", open: 3), sessions: [], now: now).second, "3件が待機中")
         XCTAssertEqual(LAAWorkReviewerCopy.hero(LAAReviewerSnapshot(state: "queued", open: 3), sessions: [], now: now).sentence,
                        "3件が検収の順番を待っています。")
-        XCTAssertEqual(LAAWorkReviewerCopy.hero(LAAReviewerSnapshot(state: "deferred", open: 2), sessions: [], now: now).sentence,
-                       "2件が再試行を待っています。")
+        let legacyDeferred = LAAWorkReviewerCopy.hero(LAAReviewerSnapshot(state: "deferred", open: 2), sessions: [], now: now)
+        XCTAssertEqual(legacyDeferred.sentence, "2件が保留中です。")
+        XCTAssertEqual(legacyDeferred.second, "内訳未確認2件")
         XCTAssertEqual(LAAWorkReviewerCopy.hero(nil, sessions: [], now: now).sentence,
                        "検収の状態を確認できません。接続を確認してください。")
         XCTAssertEqual(LAAWorkReviewerCopy.stateWord(nil, loading: true).text, "Checking")
@@ -2671,7 +2672,104 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(LAAWorkReviewerCopy.stateWord(nil, loading: false).tone, .end)
         XCTAssertEqual(LAAWorkReviewerCopy.stateWord(LAAReviewerSnapshot(state: "stale")).tone, .attention)
         XCTAssertEqual(LAAWorkReviewerCopy.stateWord(LAAReviewerSnapshot(state: "disabled")).text, "Off")
-        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(LAAReviewerSnapshot(state: "deferred", open: 2)).text, "Waiting 2")
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(LAAReviewerSnapshot(state: "deferred", open: 2)).text, "保留 2")
+    }
+
+    func testReviewerDeferredBreakdownCopyDistinguishesClosureRetryAndUnknown() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Decoding: optional fields, legacy absence, and malformed values.
+        let decoded = try decodeSnapshot("""
+        {"state":"deferred","open":3,"deferred":3,"closurePending":2,"retryPending":1,"events":[]}
+        """)
+        XCTAssertEqual(decoded.closurePending, 2)
+        XCTAssertEqual(decoded.retryPending, 1)
+        let legacy = try decodeSnapshot(#"{"state":"deferred","open":2,"deferred":2,"events":[]}"#)
+        XCTAssertNil(legacy.closurePending)
+        XCTAssertNil(legacy.retryPending)
+        let malformed = try decodeSnapshot(#"{"state":"deferred","open":2,"deferred":2,"closurePending":"2","retryPending":-1,"events":[]}"#)
+        XCTAssertNil(malformed.closurePending)
+        XCTAssertEqual(malformed.retryPending, -1)
+
+        // Closure-only deferred: requirements/delivery evidence wait, not retry.
+        let closureOnly = LAAReviewerSnapshot(
+            state: "deferred", open: 2, deferred: 2, closurePending: 2, retryPending: 0
+        )
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(closureOnly).text, "閉鎖保留 2")
+        let closureHero = LAAWorkReviewerCopy.hero(closureOnly, sessions: [], now: now)
+        XCTAssertEqual(closureHero.sentence, "2件が要件・配信証跡の完了待ち（閉鎖保留）です。")
+        XCTAssertNil(closureHero.second)
+        XCTAssertEqual(
+            LAAWorkReviewerCopy.headerAccessibilityValue(snapshot: closureOnly, sessions: [], tally: LAAWorkReviewerTally(sessions: []), now: now),
+            "保留2件の内訳: 要件・配信証跡の完了待ち（閉鎖保留）2件。"
+        )
+
+        // Retry-only deferred: error retry wait.
+        let retryOnly = LAAReviewerSnapshot(
+            state: "deferred", open: 2, deferred: 2, closurePending: 0, retryPending: 2
+        )
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(retryOnly).text, "再試行待ち 2")
+        let retryHero = LAAWorkReviewerCopy.hero(retryOnly, sessions: [], now: now)
+        XCTAssertEqual(retryHero.sentence, "2件がエラー再試行待ちです。")
+        XCTAssertNil(retryHero.second)
+        XCTAssertEqual(
+            LAAWorkReviewerCopy.headerAccessibilityValue(snapshot: retryOnly, sessions: [], tally: LAAWorkReviewerTally(sessions: []), now: now),
+            "保留2件の内訳: エラー再試行待ち2件。"
+        )
+
+        // Mixed closure + retry on a queued snapshot (queued + deferred).
+        let mixedQueued = LAAReviewerSnapshot(
+            state: "queued", open: 5, deferred: 3, closurePending: 2, retryPending: 1
+        )
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(mixedQueued).text, "Queued 2・閉鎖保留 2・再試行待ち 1")
+        let mixedHero = LAAWorkReviewerCopy.hero(mixedQueued, sessions: [], now: now)
+        XCTAssertEqual(mixedHero.sentence, "2件が検収の順番を待っています。")
+        XCTAssertEqual(mixedHero.second, "保留3件の内訳: 要件・配信証跡の完了待ち（閉鎖保留）2件、エラー再試行待ち1件")
+        XCTAssertEqual(
+            LAAWorkReviewerCopy.headerAccessibilityValue(snapshot: mixedQueued, sessions: [], tally: LAAWorkReviewerTally(sessions: []), now: now),
+            "待機2件、保留3件の内訳: 要件・配信証跡の完了待ち（閉鎖保留）2件、エラー再試行待ち1件。"
+        )
+
+        // Mixed known + unknown remainder stays neutral.
+        let mixedUnknown = LAAReviewerSnapshot(
+            state: "queued", open: 5, deferred: 3, closurePending: 2, retryPending: 0
+        )
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(mixedUnknown).text, "Queued 2・閉鎖保留 2・未確認 1")
+        let mixedUnknownHero = LAAWorkReviewerCopy.hero(mixedUnknown, sessions: [], now: now)
+        XCTAssertEqual(mixedUnknownHero.second, "保留3件の内訳: 要件・配信証跡の完了待ち（閉鎖保留）2件、内訳未確認1件")
+        XCTAssertEqual(
+            LAAWorkReviewerCopy.headerAccessibilityValue(snapshot: mixedUnknown, sessions: [], tally: LAAWorkReviewerTally(sessions: []), now: now),
+            "待機2件、保留3件の内訳: 要件・配信証跡の完了待ち（閉鎖保留）2件、内訳未確認1件。"
+        )
+
+        // Legacy/missing breakdown is neutral unknown, never retry.
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(legacy).text, "保留 2")
+        let legacyHero = LAAWorkReviewerCopy.hero(legacy, sessions: [], now: now)
+        XCTAssertEqual(legacyHero.sentence, "2件が保留中です。")
+        XCTAssertEqual(legacyHero.second, "内訳未確認2件")
+        let legacyAccessibility = LAAWorkReviewerCopy.headerAccessibilityValue(
+            snapshot: legacy, sessions: [], tally: LAAWorkReviewerTally(sessions: []), now: now
+        )
+        XCTAssertEqual(legacyAccessibility, "保留2件（内訳未確認）。")
+        XCTAssertFalse(legacyAccessibility.contains("再試行"))
+
+        // Invalid sum > deferred drops both known counts and stays neutral.
+        let inconsistent = LAAReviewerSnapshot(
+            state: "queued", open: 5, deferred: 3, closurePending: 2, retryPending: 2
+        )
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(inconsistent).text, "Queued 2・保留 3")
+        let inconsistentHero = LAAWorkReviewerCopy.hero(inconsistent, sessions: [], now: now)
+        XCTAssertEqual(inconsistentHero.second, "保留3件（内訳未確認）")
+        XCTAssertFalse(inconsistentHero.second?.contains("再試行") ?? true)
+
+        // Negative decoded value is ignored, not treated as retry.
+        let negative = LAAReviewerSnapshot(
+            state: "deferred", open: 2, deferred: 2, closurePending: 2, retryPending: -1
+        )
+        XCTAssertEqual(LAAWorkReviewerCopy.stateWord(negative).text, "閉鎖保留 2")
+        let negativeHero = LAAWorkReviewerCopy.hero(negative, sessions: [], now: now)
+        XCTAssertEqual(negativeHero.sentence, "2件が要件・配信証跡の完了待ち（閉鎖保留）です。")
+        XCTAssertNil(negativeHero.second)
     }
 
     func testReviewerSurfaceLabelsCoverEveryBridgeSurfaceKey() {

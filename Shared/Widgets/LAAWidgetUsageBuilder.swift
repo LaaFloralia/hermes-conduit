@@ -46,6 +46,7 @@ enum LAAWidgetUsageBuilder {
         Slot(provider: benefitsGroup, name: aiUltraOthersName, reading: .benefits, showsInWidget: false),
         // Unified Muse entry (owner, 2026-12-07): single consolidated weekly Free allowance card.
         Slot(provider: "muse", name: "Muse", reading: .weeklyQuota, showsInWidget: false),
+        Slot(provider: "grok-bot", name: "Grok Bot / Build", reading: .weeklyQuota, showsInWidget: false),
         // OpenGateway prepaid credit balance (owner, 2026-12-24): active Usage card with periodic
         // /v1/credits balance refresh ($10 prepaid, Auto Top-Up OFF, sionic-ai ZDR).
         Slot(provider: "opengateway", name: "OpenGateway", reading: .balance, showsInWidget: false, isOnHold: false),
