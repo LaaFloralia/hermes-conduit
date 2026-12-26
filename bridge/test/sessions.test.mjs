@@ -1243,7 +1243,7 @@ test('New Session limits automatic parents to Neon and reserves Carbon and non-c
   const choices = sessionOptionsReader({ file: '/Users/laa/hq/harness/models.json' });
   const grants = [];
   const adapter = fakeDelegation(choices().switchProfiles);
-  const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
+  const AFTER_WINDOW = Date.parse('2026-12-28T00:00:00Z');
   const ctx = await boot(t, { adapter, now: () => AFTER_WINDOW, sessions: { choices, quotaGate: async (request) => {
     grants.push(request);
     return { decision: 'allow', profile: request.profile, reason: 'test_open' };

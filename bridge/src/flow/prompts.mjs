@@ -102,8 +102,8 @@ const designExample = (profiles, roles) => JSON.stringify({
 
 function buildAdvisorProfileRuleLine(profiles) {
   if (profiles.includes('pi-gpt-6.3-astra-high')) {
-    const elevated = profiles.includes('pi-gpt-6.3-astra-xhigh') ? ' Use pi-gpt-6.3-astra-xhigh for trading, design/Studio/3D, large work, hard optimization or explicit XHigh requests.' : '';
-    return `- "profile" is one of: ${profiles.join(', ')}. Default pi-gpt-6.3-astra-high for normal work.${elevated} Keep Carbon/Neon only for explicit important or pinned owners. Wait for quota recovery; never substitute another parent or API route. Leave delegation entirely to each parent.`;
+    const elevated = profiles.includes('pi-gpt-6.3-astra-xhigh') ? ' Use pi-gpt-6.3-astra-xhigh only for trading or design/UI/Studio/3D.' : '';
+    return `- "profile" is one of: ${profiles.join(', ')}. Default pi-gpt-6.3-astra-high for normal work.${elevated} Major and critical work follow the same rule. No Carbon or Neon parents. Wait for quota recovery; never substitute another parent or API route. Leave delegation entirely to each parent.`;
   }
   const elevated = profiles.includes('neon-xhigh') ? ' Use neon-xhigh for large work, hard optimization or explicit XHigh requests.' : '';
   return `- "profile" is one of: ${profiles.join(', ')}. Default neon-high for small and standard work, including design.${elevated} Wait for Google quota recovery; never substitute another parent or API route. Leave delegation entirely to each parent.`;
@@ -244,7 +244,7 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
       ? '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (enforce Rule G and active concurrency caps; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.'
       : '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (standing Antigravity / allowed pool seats only; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.',
     astraActive
-      ? '- Keep the assigned parent (Astra or Neon). If quota runs out, wait for recovery without switching seats or using an API override.'
+      ? '- Keep the assigned Astra parent. If quota runs out, wait for recovery without switching seats or using an API override.'
       : '- Keep the assigned Neon parent. If Google quota runs out, wait for recovery without switching seats or using an API override.',
     '',
     'RETURN FORMAT — end your last message with the Work PROTOCOL Handoff Slip (RESULT / REQUEST / CHANGED / VERIFIED / RESIDUAL / NEEDS_OWNER / MEMORY, plus optional ARTIFACTS / FRICTION). RESULT is your claim; Monet/Reviewer verifies CHANGED and VERIFIED against the real thing.',

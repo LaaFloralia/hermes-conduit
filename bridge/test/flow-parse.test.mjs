@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { detectStaffConflicts, isNearDuplicateText, isShallowRationale, isUngroundedEvidence, isVagueAcceptance, parseDesign, parseMeetingReply, parseSlip, parseVerdict } from '../src/flow/parse.mjs';
 import { loadFlowConfig, needsAdvisor, pickAdvisor, validateFlowConfig } from '../src/flow/config.mjs';
-const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
+const AFTER_WINDOW = Date.parse('2026-12-27T00:00:00Z');
 import { parseRoster, pickStaff } from '../src/flow/staffing.mjs';
 import { advisorRepair, advisorTask, clipBytes, packageTask, staffPrompt, synthesizeDesign, verifyPrompt } from '../src/flow/prompts.mjs';
 
@@ -204,7 +204,7 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   assert.ok(!cfo.includes('12,345'));
   assert.ok(cfo.includes('定額を見直す') && cfo.includes('ACCEPTANCE:'));
   assert.ok(staffPrompt({ member: { role: 'cto', name: 'Ada', lens: '実現性', titleOnly: false }, flow }).includes('12,345'));
-  const config = loadFlowConfig({ file: '/nonexistent', apiOverride: false, claudeMax: true, now: AFTER_WINDOW });
+  const config = { ...loadFlowConfig({ file: '/nonexistent', apiOverride: false, claudeMax: true, now: AFTER_WINDOW }), now: AFTER_WINDOW };
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
@@ -376,7 +376,7 @@ test('opinion synthesis gate: conflicting staff, duplicates, hollow rationales, 
   })), { ...profiles, staffRoles: ['cio'], staff: ungroundedStaff, requireStaffSynthesis: true }).ok, true);
 
   // 5. advisorTask includes evidence & conflict banner; advisorRepair emits targeted hints; packageTask surfaces staff triage
-  const cfg = loadFlowConfig({ file: '/nonexistent', apiOverride: false, now: AFTER_WINDOW });
+  const cfg = { ...loadFlowConfig({ file: '/nonexistent', apiOverride: false, now: AFTER_WINDOW }), now: AFTER_WINDOW };
   const adv = advisorTask({
     config: cfg,
     flow: {
@@ -433,7 +433,7 @@ test('oversized Japanese contributions retain every returned role in the digest,
   const staff = roles.map(role => ({ role, state: 'done', position: role + long, evidence: long, risk: long }));
   staff.push({ role: 'cfo', state: 'failed' });
   const flow = { request: { title: '調査', details: long, ownerText: long + '。' }, size: 'L', risk: [], staff };
-  const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false, now: AFTER_WINDOW });
+  const config = { ...loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false, now: AFTER_WINDOW }), now: AFTER_WINDOW };
   const { prompt } = advisorTask({ flow, config });
   assert.ok(Buffer.byteLength(prompt) <= 15500);
   const example = JSON.parse(prompt.split('```json\n').at(-1).split('\n```')[0]);

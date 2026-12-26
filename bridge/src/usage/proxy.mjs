@@ -108,11 +108,9 @@ export const USAGE_PROVIDERS = Object.freeze([
   { id: 'claude-api', label: 'Claude API', kind: 'cost', period: 'month' },
   // DeepSeek API and Liquid AI left Usage on 2026-11-29 (owner); usage-meters
   // still collects Liquid AI for the availability watch, and the Bridge skips it.
-  { id: 'grok-bot', label: 'Grok Bot', kind: 'quota' },
+  { id: 'grok-bot', label: 'Grok Bot / Build', kind: 'quota' },
   // OpenGateway prepaid credit balance (/v1/credits periodic refresh; $10 prepaid, Auto Top-Up OFF, sionic-ai ZDR, 2026-12-24).
   { id: 'opengateway', label: 'OpenGateway', kind: 'balance' },
-  // DeepInfra prepaid credit balance (/payment/checklist periodic refresh; retired from active model picker 2026-12-24).
-  { id: 'deepinfra', label: 'DeepInfra', kind: 'balance' },
   // Refuseless (2026-12-14 owner): restored to active Usage list; reads live /v1/credits
   // when configured and reports honest `not_configured` (never zero) when key is absent.
   { id: 'refuseless', label: 'Refuseless', kind: 'balance' },

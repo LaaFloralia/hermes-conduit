@@ -141,6 +141,7 @@ test('service rejects Max case-insensitively on creation and update while allowi
   const service = createSessionService({
     homeCwd: dir,
     sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
+    now: () => Date.parse('2026-12-28T00:00:00Z'),
     choices: () => ({ profiles, switchProfiles: profiles, defaultProfile: 'neon-high', defaultMode: 'bypass' }),
     quotaGate: async ({ profile }) => ({ decision: 'allow', profile }),
     adapter: {

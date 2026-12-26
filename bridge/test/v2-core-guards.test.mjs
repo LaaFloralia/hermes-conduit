@@ -38,6 +38,7 @@ test('service xhigh gate rejects agent-authored "xhigh" self-authorization, clam
     homeCwd: dir,
     sessionStore,
     findProject: (id) => (id === proj.id ? proj : null),
+    now: () => Date.parse('2026-12-28T00:00:00Z'),
     choices: () => ({ profiles, switchProfiles: profiles }),
     quotaGate: async () => ({ decision: 'allow' }),
     adapter: {

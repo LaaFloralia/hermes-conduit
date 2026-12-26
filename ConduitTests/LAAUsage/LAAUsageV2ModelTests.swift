@@ -160,15 +160,15 @@ final class LAAUsageV2ModelTests: XCTestCase {
     }
 
     /// Owner, 2026-12-26: active services (AI Ultra, ChatGPT Pro, Claude Max,
-    /// ChatGPT Plus, AI Ultra (Others), Muse, OpenGateway, Refuseless) render as
+    /// ChatGPT Plus, AI Ultra (Others), Muse, Grok Bot / Build, OpenGateway, Refuseless) render as
     /// active cards; Claude API folds into On Hold; OpenCode Go, DeepInfra, and
     /// retired providers stay out of Usage cards.
     func testEveryServiceIsACardAndTheRetiredOnesAreGone() {
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["google-ai-pro", "codex", "claude"])
         XCTAssertEqual(LAAWidgetUsageBuilder.cardSlots.map(\.name),
-                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "OpenGateway", "Refuseless", "Claude API"])
+                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "Grok Bot / Build", "OpenGateway", "Refuseless", "Claude API"])
         XCTAssertEqual(LAAWidgetUsageBuilder.activeCardSlots.map(\.name),
-                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "OpenGateway", "Refuseless"])
+                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "Grok Bot / Build", "OpenGateway", "Refuseless"])
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.provider),
                        ["claude-api"])
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.name),
@@ -719,6 +719,21 @@ final class LAAUsageV2ModelTests: XCTestCase {
     /// Muse (2026-11-26): the three Free accounts the harness switches
     /// between, each with its weekly allowance; an unread or signed-out
     /// account reads unknown, never 0, and the widget keeps its six rows.
+    func testGrokCardShowsOnlySharedWeeklyRemainingAndReset() throws {
+        let items = try F.decode([F.quota("grok-bot", label: "Grok Bot / Build", windows: [
+            F.window("Weekly", 27.5, minutes: 10_080, reset: 3600)
+        ])])
+        let row = try XCTUnwrap(LAAUsageCardModel.item("grok-bot", in: items))
+        let windows = LAAUsageCardModel.windows(provider: "grok-bot", item: row, now: now)
+        XCTAssertEqual(windows.map(\.remainingPercent), [27.5])
+        XCTAssertEqual(windows.first?.resetsAt, now.addingTimeInterval(3600))
+        for time in [now, now.addingTimeInterval(3600)] {
+            let stale = LAAUsageCardModel.windows(provider: "grok-bot", item: time == now ? nil : row, now: time)
+            XCTAssertEqual(stale.count, 1)
+            XCTAssertFalse(stale[0].isKnown)
+        }
+    }
+
     func testMuseCardConsolidatesToSingleUnifiedEntry() throws {
         let items = try F.items()
         let selected = try XCTUnwrap(LAAUsageCardModel.item("muse", in: items))

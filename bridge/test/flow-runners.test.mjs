@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createDecisionStore } from '../src/decisions/store.mjs';
 import { createDecisionService } from '../src/decisions/service.mjs';
 import { createRunners, runHermesOneshot } from '../src/flow/runners.mjs';
+import { loadFlowConfig } from '../src/flow/config.mjs';
 import { createMonetFlow } from '../src/flow/wire.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
 import { projectRequirements } from '../src/routes/project-requirements.mjs';
@@ -17,21 +18,22 @@ import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 
 const P = 'prj_aaaaaaaaaaaa';
+const AFTER_WINDOW = Date.parse('2026-12-27T00:00:00Z');
 const MONET = { kind: 'monet' };
 const SLIP = 'RESULT: done\nCHANGED: bridge/src/x.mjs — abc1234\nVERIFIED: node --test — 3 pass\nRESIDUAL: none\nNEEDS_OWNER: none';
 const STAFF = 'POSITION: 進めてよい\nEVIDENCE: 既存の一覧で足りる\nRISK: 件数の取得が遅い\nALTERNATIVE: none\nASK: none\nSCOPE: 一覧の見出しだけ\nACCEPTANCE:\n- 見出しに件数が出る\n- 既存の試験が通る';
 
 // The delegation path (laa-personal-agent) reduced to what the service calls.
-function delegation() {
+function delegation(now = () => Date.now()) {
   const records = new Map();
   const calls = [];
   const need = (requestId) => records.get(requestId);
   return {
     origin: 'laa-bridge', calls, records,
-    idle(requestId) { Object.assign(need(requestId), { daemonStatus: 'idle', updatedAt: new Date(Date.now() + 1000).toISOString() }); },
+    idle(requestId) { Object.assign(need(requestId), { daemonStatus: 'idle', updatedAt: new Date(now() + 1000).toISOString() }); },
     async create({ requestId, profile, cwd, task, title, mode }) {
       calls.push({ op: 'create', requestId, profile, cwd, task, title, mode });
-      if (!records.has(requestId)) records.set(requestId, { sessionId: `agent-${records.size + 1}`, daemonStatus: 'running', messages: [], updatedAt: new Date().toISOString(),
+      if (!records.has(requestId)) records.set(requestId, { sessionId: `agent-${records.size + 1}`, daemonStatus: 'running', messages: [], updatedAt: new Date(now()).toISOString(),
         requested: { profile, provider: 'claude', model: 'claude-opus', effort: 'medium' } });
       const record = need(requestId);
       return { sessionId: record.sessionId, requested: record.requested, phase: 'created', reused: false };
@@ -60,14 +62,15 @@ test('staff one-shot, session start with the brief, reply read-back, rework mess
   const prevModels = process.env.LAA_BRIDGE_MODELS_FILE;
   process.env.LAA_BRIDGE_MODELS_FILE = modelsFile;
   t.after(() => { if (prevModels === undefined) delete process.env.LAA_BRIDGE_MODELS_FILE; else process.env.LAA_BRIDGE_MODELS_FILE = prevModels; });
-  const now = () => Date.now();
+  const startedAt = Date.now();
+  const now = () => AFTER_WINDOW + (Date.now() - startedAt);
   writeFileSync(join(dir, 'roster.yaml'), 'roles:\n  - id: cto\n    name: Ada\n    company: { seat: member, work: [implementation], lens: "実現性" }\n  - id: cpo\n    name: Kepler\n    company: { seat: member, work: [normal_parent], lens: "順番" }\n');
   writeFileSync(join(dir, 'flow.json'), JSON.stringify({ retryMs: 0, staff: { rosterFile: join(dir, 'roster.yaml'), hermesBin: process.execPath } }));
   const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
   const iso = new Date().toISOString();
   projects.mutate((all) => { all[P] = { id: P, name: '案件A', nameSource: 'owner', version: 1, createdAt: iso, updatedAt: iso, requirements: [] }; });
   const sessionStore = createSessionStore({ file: join(dir, 'sessions.json') });
-  const adapter = delegation();
+  const adapter = delegation(now);
   const decisionStore = createDecisionStore({ dir, now });
   const decisions = createDecisionService({ store: decisionStore, sessionStore, notify: null, now });
   const replies = new Map();
@@ -79,8 +82,20 @@ test('staff one-shot, session start with the brief, reply read-back, rework mess
     moveProject: (input) => assignSessionProject({ projects, sessionStore, ...input }) });
   const oneshots = [];
   const reports = [];
+  const flowConfig = loadFlowConfig({ file: join(dir, 'flow.json'), now: AFTER_WINDOW });
+  const flowRunners = createRunners({ config: () => flowConfig, now: () => AFTER_WINDOW,
+    sessions: {
+      createSession: (input) => service.createSession({ ...input, flow: true }),
+      conversation: (id, page) => service.conversation(id, page),
+      observe: (id, opts) => service.observe(id, opts),
+      sendMessage: (input) => service.sendMessage(input),
+      stopSession: (id) => service.stopSession(id),
+      updateSession: (input) => service.updateSession(input),
+    },
+    attach: (input) => assignSessionProject({ projects, sessionStore, ...input }),
+    oneshot: async (input) => { oneshots.push(input); return { state: 'done', text: STAFF, reason: null, ms: 4 }; } });
   flow = createMonetFlow({ dir, now, projects, sessionStore, sessions: () => service, decisionStore, decisions,
-    options: { configFile: join(dir, 'flow.json'), oneshot: async (input) => { oneshots.push(input); return { state: 'done', text: STAFF, reason: null, ms: 4 }; } },
+    options: { config: flowConfig, runners: flowRunners },
     reporter: async ({ caller, projectId, requestId }) => { if (caller !== MONET) return { sent: false, reason: 'caller_unauthorized' }; reports.push(`${projectId}:${requestId}`); return { sent: true }; } });
   const { pipeline } = flow;
   const settle = async () => { await pipeline.idle(); await pipeline.tick(); await pipeline.idle(); };
@@ -275,9 +290,31 @@ test('internal flow can resolve unlisted neon-high but not neon-medium or manual
     notify: async () => {},
   });
   t.after(() => flowService.close());
+  const flowConfig = {
+    advisorProfiles: [{ profile: 'opus-medium', enabled: true, reason: null }],
+    advisorWhen: { minSize: 'L', risk: [] },
+    implementation: { defaultProfile: 'neon-high', allowedProfiles: ['neon-high'] },
+    session: { mode: 'bypass' },
+    staff: { max: 2, min: 1, timeoutMs: 5000, outputLimitBytes: 1024, hermesBin: null, toolsets: null, rosterFile: join(dir, 'roster.yaml') },
+    maxRunningPackages: 1, maxRework: 1, tickMs: 5000, retryMs: 0,
+    inbox: { leaseMs: 60000, maxAttempts: 3, verifyOrigins: [], offerOpenDecisions: false },
+    verifier: {},
+  };
+  const flowRunners = createRunners({ config: () => flowConfig, now: () => AFTER_WINDOW,
+    sessions: {
+      createSession: async (input) => {
+        const withFlow = { ...input, flow: true };
+        seenCreates.push(withFlow);
+        return flowService.createSession(withFlow);
+      },
+      conversation: (id, page) => flowService.conversation(id, page),
+      sendMessage: (input) => { seenSends.push(input); return flowService.sendMessage(input); },
+      stopSession: (id) => flowService.stopSession(id),
+    },
+    oneshot: async () => ({ state: 'done', text: STAFF, reason: null, ms: 4 }) });
   const flow = createMonetFlow({
     dir,
-    now: () => Date.now(),
+    now: () => AFTER_WINDOW,
     projects,
     sessionStore: flowSessions,
     sessions: () => ({
@@ -289,21 +326,9 @@ test('internal flow can resolve unlisted neon-high but not neon-medium or manual
       sendMessage: (input) => { seenSends.push(input); return flowService.sendMessage(input); },
       stopSession: (id) => flowService.stopSession(id),
     }),
-    decisionStore: createDecisionStore({ dir, now: () => Date.now() }),
+    decisionStore: createDecisionStore({ dir, now: () => AFTER_WINDOW }),
     decisions: { hasOpen: () => false },
-    options: {
-      oneshot: async () => ({ state: 'done', text: STAFF, reason: null, ms: 4 }),
-      config: {
-        advisorProfiles: [{ profile: 'opus-medium', enabled: true, reason: null }],
-        advisorWhen: { minSize: 'L', risk: [] },
-        implementation: { defaultProfile: 'neon-high', allowedProfiles: ['neon-high'] },
-        session: { mode: 'bypass' },
-        staff: { max: 2, min: 1, timeoutMs: 5000, outputLimitBytes: 1024, hermesBin: null, toolsets: null, rosterFile: join(dir, 'roster.yaml') },
-        maxRunningPackages: 1, maxRework: 1, tickMs: 5000, retryMs: 0,
-        inbox: { leaseMs: 60000, maxAttempts: 3, verifyOrigins: [], offerOpenDecisions: false },
-        verifier: {},
-      },
-    },
+    options: { config: flowConfig, runners: flowRunners },
   });
   await flow.pipeline.start({ projectId: P, requestId: 'req-wire-1', title: 'Neonフロー', details: '詳細', size: 'S', repo: '/Users/laa/dev/hermes-conduit', dryStaff: true });
   for (let i = 0; i < 3; i += 1) {

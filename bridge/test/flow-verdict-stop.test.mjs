@@ -31,6 +31,7 @@ const P = 'prj_aaaaaaaaaaaa';
 const MONET = { kind: 'monet' };
 const TOKEN = 'm'.repeat(43);
 const T0 = Date.parse('2026-12-07T00:00:00.000Z');
+const AFTER_WINDOW = Date.parse('2026-12-27T00:00:00Z');
 const SLIP = 'RESULT: done\nCHANGED: a.mjs — abc1234\nVERIFIED: node --test — pass\nRESIDUAL: none\nNEEDS_OWNER: none';
 const verified = (ids, note = '実物で確認した') => ({ verdict: 'verified', note, acceptance: ids.map((id) => ({ id, status: 'passed' })) });
 
@@ -52,7 +53,7 @@ function harness(t, { config: override = {}, verifyGate = null, spyDecisionAdd =
     staff: { rosterFile: join(dir, 'roster.yaml') },
     ...override,
   }));
-  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), apiOverride: false });
+  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), apiOverride: false, now: AFTER_WINDOW });
   const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
   projects.mutate((all) => {
     all[P] = { id: P, name: '案件A', nameSource: 'owner', version: 1, createdAt: iso(), updatedAt: iso(), requirements: [] };
@@ -253,12 +254,12 @@ test('C3/C4: rework answer grants +1 rework; config clamps maxVerdictDecisions; 
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const overFile = join(dir, 'over.json');
   writeFileSync(overFile, JSON.stringify({ maxVerdictDecisions: 99 }));
-  const clamped = loadFlowConfig({ file: overFile, apiOverride: false });
+  const clamped = loadFlowConfig({ file: overFile, apiOverride: false, now: AFTER_WINDOW });
   assert.equal(clamped.maxVerdictDecisions, SHIPPED_LIMITS.maxVerdictDecisions);
   assert.equal(clamped.maxVerdictDecisions, 2);
   writeFileSync(overFile, JSON.stringify({ maxVerdictDecisions: 1 }));
-  assert.equal(loadFlowConfig({ file: overFile, apiOverride: false }).maxVerdictDecisions, 1);
-  assert.throws(() => validateFlowConfig({ ...clamped, maxVerdictDecisions: -1 }, { apiOverride: false }), /maxVerdictDecisions_invalid/);
+  assert.equal(loadFlowConfig({ file: overFile, apiOverride: false, now: AFTER_WINDOW }).maxVerdictDecisions, 1);
+  assert.throws(() => validateFlowConfig({ ...clamped, maxVerdictDecisions: -1 }, { apiOverride: false, now: AFTER_WINDOW }), /maxVerdictDecisions_invalid/);
 
   // Budget = 2, maxRework = 0.
   const h = harness(t, { config: { maxRework: 0, maxVerdictDecisions: 2 } });
@@ -606,7 +607,7 @@ test('C7: runnable command filter, sibling_scope handback with verifyPrompt guid
   assert.equal(h.flows.get(flow.id).packages[0].rework, 1);
 
   // C7(c): advisorTask instructs adviser that check must be a shell command exiting 0 from /Users/laa or empty.
-  const cfg = loadFlowConfig({ file: join(h.dir, 'override.json'), apiOverride: false });
+  const cfg = { ...loadFlowConfig({ file: join(h.dir, 'override.json'), apiOverride: false, now: AFTER_WINDOW }), now: AFTER_WINDOW };
   const task = advisorTask({ flow: h.flows.get(flow.id), config: cfg });
   assert.match(task.prompt, /shell command.*exits 0 from \/Users\/laa/i);
   assert.match(task.prompt, /left empty/i);

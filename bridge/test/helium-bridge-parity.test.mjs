@@ -1,4 +1,5 @@
 import test from 'node:test';
+test.beforeEach(t => { t.mock.method(Date, 'now', () => Date.parse('2026-12-28T00:00:00Z')); });
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
