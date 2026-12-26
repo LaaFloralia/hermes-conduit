@@ -184,6 +184,32 @@ final class LAABackgroundAndGroupTests: XCTestCase {
         XCTAssertNil(LAAWallpaperReadability.ground(LAABackground(kind: .paper), dark: false))
     }
 
+    #if DEBUG
+    /// The portrait fixture removes the fitted margins, not the extremes
+    /// that exercise the real wallpaper and glass contrast policies.
+    func testBusyPortraitKeepsBothContrastExtremesAfterPhotoImport() throws {
+        for portrait in [false, true] {
+            let data = try XCTUnwrap(LAABackgroundFixturePhoto.data(busy: true, portrait: portrait))
+            let saved = try LAABackgroundPhoto.prepare(data)
+            let image = try XCTUnwrap(UIImage(data: saved.data))
+            let fitted = LAABackgroundCanvas.shouldUseNaturalFit(
+                imageSize: image.size, viewSize: CGSize(width: 390, height: 844), fitMode: .auto
+            )
+            XCTAssertEqual(fitted, !portrait)
+            XCTAssertLessThan(saved.darkestRegion, 0.1)
+            XCTAssertGreaterThan(saved.maxComponent, 0.95)
+
+            // Above the first chimney: a flat field plus a few dark blocks
+            // would pass the whole-image extrema but lose the fine detail.
+            let pixels = try XCTUnwrap(image.cgImage)
+            let strip = try XCTUnwrap(pixels.cropping(to: CGRect(
+                x: 0, y: 0, width: pixels.width, height: pixels.width / 8
+            )))
+            XCTAssertLessThan(LAABackgroundPhoto.darkestRegion(strip), 0.3)
+        }
+    }
+    #endif
+
     /// The automatic dimming is for light ink; under dark ink it only greyed
     /// the photo. The owner's own dimming applies to both.
     func testAutomaticDimmingIsForTheDarkAppearanceOnly() {

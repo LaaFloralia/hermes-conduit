@@ -16,10 +16,12 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         captureReconnect(app, name)
     }
 
+    // Full-bleed artwork for the 390pt glass series, including reconnect.
+    // Header and underlap stress tests still request the dense checker explicitly.
     private func launchChatFixture(
         fixture: String,
         kind: String = "photo",
-        photo: String? = "busy",
+        photo: String? = "busy-portrait",
         bubble: String = "glass",
         dark: Bool = false,
         screen: CGSize = CGSize(width: 390, height: 844),
