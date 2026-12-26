@@ -945,12 +945,11 @@ final class GPTLiveConversationController: ObservableObject {
     /// Runs a delegation: the model's, or Conduit's own when the model said
     /// it was sending but made none (#945).
     private func takeDelegation(id: String, text: String) {
-        if delegationUserEntries[id] == nil {
-            delegationUserEntries[id] = Set(transcript.filter { $0.speaker == .user }.map(\.id))
-        }
-        if delegationWords[id] == nil {
-            delegationWords[id] = Set(transcript.filter { $0.speaker == .user && !delegatedEntries.contains($0.id) }.map(\.id))
-        }
+        // Reserve before interpreting commands or consuming spoken consent. The
+        // ledger survives transport recovery and is cleared only at call start.
+        guard let call = session, !id.isEmpty, delegationWords[id] == nil else { return }
+        delegationUserEntries[id] = Set(transcript.filter { $0.speaker == .user }.map(\.id))
+        delegationWords[id] = Set(transcript.filter { $0.speaker == .user && !delegatedEntries.contains($0.id) }.map(\.id))
         let parts = delegationRequest(itemText: text)
         // Nothing new from the user, whatever text the model wrote, and
         // not one of the bridge's own commands.
@@ -972,9 +971,8 @@ final class GPTLiveConversationController: ObservableObject {
             if !activeEndPhrases.isEmpty { requestEnd() }
             return
         }
-        let call = session
-        Task { [weak self] in
-            guard let self else { return }
+        Task { [weak self, weak call] in
+            guard let self, let call, self.session === call, self.endRequestedAt == nil else { return }
             let outgoing = await self.bridge.handleDelegation(id: id, request: parts.request, userWords: parts.userWords)
             // Only into the call that asked: a newer call has its own.
             guard self.session === call else { return }

@@ -753,6 +753,29 @@ extension VoiceConversationControllerTests {
         XCTAssertNil(supervisor.takePendingNotice(), "The result is announced once, on the delegation")
     }
 
+    #if LAA_BUILD
+    func testGPTLiveReplayedDelegationIDAfterReconnectNeverStartsASecondJob() async {
+        let (controller, session, jobs, backend) = makeGPTController(clock: Date.init)
+        await controller.start()
+        defer { controller.stop() }
+        session.becomeReady()
+        let event = GPTLiveProtocol.ServerEvent.delegation(id: "del_1", text: "check the server")
+        session.onEvent?(event)
+        await settle(until: { backend.submissions.count == 1 })
+        session.onTransportInterrupted?(true)
+        session.onTransportInterrupted?(false)
+        session.onEvent?(event)
+        session.onEvent?(.delegation(id: "del_1", text: "End call:"))
+        await settle()
+        XCTAssertEqual(backend.submissions.count, 1)
+        XCTAssertEqual(session.stopped, 0)
+        jobs.observe(.messageComplete(sessionId: "rt-1", messageId: nil, content: "done", reasoning: nil))
+        session.onEvent?(.delegation(id: "del_2", text: "check the server"))
+        await settle(until: { backend.submissions.count == 2 })
+        XCTAssertEqual(backend.submissions.count, 2, "New IDs with identical words are distinct")
+    }
+    #endif
+
     func testGPTLiveLookUpSearchesTheWebOnTheDelegationWithoutAHermesJob() async {
         let fake = FakeVoiceJobBackend()
         let supervisor = VoiceBackgroundJobSupervisor(backend: fake.backend, pollInterval: .seconds(3_600))

@@ -687,6 +687,8 @@ private final class LocalLiveTurnScript {
     private(set) var done: [String] = []
     private(set) var shown: [String] = []
     private(set) var approvalAnswers: [String] = []
+    var acceptsApproval = true
+    var interrupt: (@MainActor (String, String?) async -> Bool)?
     var hasScreen = true
 
     func makeRunner(progressDelay: Duration = .milliseconds(450)) -> LocalLiveTurnRunner {
@@ -716,8 +718,9 @@ private final class LocalLiveTurnScript {
             } : nil,
             respondToApproval: { [unowned self] _, choice, _ in
                 self.approvalAnswers.append(choice)
-                return true
-            }
+                return self.acceptsApproval
+            },
+            interrupt: interrupt
         ), followUpGrace: followUpGrace, progressDelay: progressDelay)
         runner.onDelta = { [unowned self] id, text in self.spoken.append("\(id):\(text)") }
         runner.onDone = { [unowned self] id in self.done.append(id) }
@@ -814,6 +817,48 @@ extension VoiceConversationControllerTests {
             runner.reset()
         }
     }
+
+    #if LAA_BUILD
+    func testLocalLiveBargeInDuringToolQueuesWordsAndAcknowledgesReplayOnce() async {
+        let script = LocalLiveTurnScript()
+        script.interrupt = { _, _ in XCTFail("Speech cancellation must not abort a running tool"); return false }
+        let runner = script.makeRunner()
+        defer { runner.reset() }
+        runner.start(turnID: "a", text: "Check the build")
+        await localLiveSettle(until: { script.submitted.count == 1 })
+        runner.observe(.toolStart(sessionId: "rt-1", toolName: "laa_personal_agent", toolInput: nil))
+        runner.start(turnID: "a", text: "Check the build")
+        XCTAssertTrue(script.done.isEmpty, "In-flight replay cannot finish the original")
+        runner.cancel(turnID: "a")
+        runner.start(turnID: "a", text: "Check the build")
+        XCTAssertEqual(script.done, ["a"])
+        runner.start(turnID: "b", text: "What about yesterday?")
+        await localLiveSettle(until: { !script.queued.isEmpty })
+        XCTAssertEqual(script.queued, ["What about yesterday?"])
+        XCTAssertTrue(script.redirected.isEmpty)
+        XCTAssertEqual(script.submitted, ["Check the build"])
+    }
+
+    func testLocalLiveFailedApprovalAndReplayNeverBecomeNewCommands() async {
+        let script = LocalLiveTurnScript()
+        script.acceptsApproval = false
+        let runner = script.makeRunner()
+        defer { runner.reset() }
+        runner.start(turnID: "a", text: "Check the build")
+        await localLiveSettle(until: { script.submitted.count == 1 })
+        let approval = ApprovalActivity(sessionId: "rt-1", requestId: "req-1", command: "offline-check",
+                                        description: "Check?", choices: nil, allowPermanent: false,
+                                        smartDenied: false, status: .pending, choice: nil, error: nil)
+        runner.observe(.approval(sessionId: "rt-1", activity: approval))
+        runner.start(turnID: "b", text: "Yes")
+        await localLiveSettle(until: { !script.approvalAnswers.isEmpty })
+        runner.dropTurn()
+        runner.start(turnID: "b", text: "Yes")
+        XCTAssertEqual(script.approvalAnswers, ["once"])
+        XCTAssertTrue(script.redirected.isEmpty && script.queued.isEmpty)
+        XCTAssertEqual(script.submitted.count, 1)
+    }
+    #endif
 
     func testLocalLiveYesAnswersTheApprovalTheReplyWaitsOn() async {
         let script = LocalLiveTurnScript()
