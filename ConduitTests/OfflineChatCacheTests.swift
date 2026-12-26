@@ -9,6 +9,24 @@ import Combine
 final class OfflineChatCacheTests: XCTestCase {
     // MARK: - Store
 
+    func testDeltaCheckpointRoundTripRequiresItsExactTailAndScope() throws {
+        let store = makeStore(), dashboard = UUID()
+        let row = ChatMessage(id: "17.0", role: .assistant, content: "response", timestamp: "1")
+        let cursor = PersistedTranscriptDeltaCursor(lastRowID: "17", revision: "8:0:8:1", compactionEpoch: "1",
+                                                     hasMore: true, nextCursor: "older")
+        store.record(dashboardID: dashboard, profile: "default", sessionID: "s", title: "Chat",
+                     messages: [row], sessions: [], deltaCursor: cursor)
+        let copy = try XCTUnwrap(store.loadTranscript("s", dashboardID: dashboard, profile: "default"))
+        let data = try JSONEncoder().encode(copy)
+        XCTAssertEqual(try JSONDecoder().decode(OfflineCachedTranscript.self, from: data).deltaCursor, cursor)
+        XCTAssertNil(store.loadTranscript("s", dashboardID: dashboard, profile: "other"))
+        XCTAssertNil(store.loadTranscript("s", dashboardID: UUID(), profile: "default"))
+        let live = ChatMessage(id: "pending", role: .partial, content: "live", timestamp: "2")
+        store.record(dashboardID: dashboard, profile: "default", sessionID: "s", title: "Chat",
+                     messages: [row, live], sessions: [], deltaCursor: cursor)
+        XCTAssertNil(store.loadTranscript("s", dashboardID: dashboard, profile: "default")?.deltaCursor)
+    }
+
     func testRecordKeepsNewestPageOfDisplayRowsOnly() throws {
         let store = makeStore()
         let dashboard = UUID()

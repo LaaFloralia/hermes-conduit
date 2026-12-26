@@ -154,7 +154,7 @@ final class LAAUsageRoutingFlowTests: XCTestCase {
         XCTAssertEqual(nodes.map(\.number), ["01", "02", "03", "04"])
         XCTAssertEqual(nodes.map(\.title), ["Google AI Ultra", "Claude Max", "DeepSeek", "ChatGPT Pro"])
         XCTAssertEqual(nodes.map(\.shortTitle), ["Google AI", "Claude", "DeepSeek", "ChatGPT"])
-        XCTAssertEqual(nodes.map(\.role), ["Primary", "Design", "Build", "Review"])
+        XCTAssertEqual(nodes.map(\.role), ["Orchestrator", "Design", "Build", "Review"])
         XCTAssertEqual(nodes.map(\.mark), [.active, .active, .active, .active])
         for node in nodes {
             let provider = try XCTUnwrap(node.provider, "\(node.title) needs its mark")
@@ -228,7 +228,7 @@ final class LAAUsageRoutingFlowTests: XCTestCase {
         XCTAssertEqual(LAAUsageProviderMark.asset(for: try XCTUnwrap(pipeline.build.provider)), "LAADeepSeekMark")
         XCTAssertEqual(pipeline.review.title, "ChatGPT Pro")
         XCTAssertEqual(pipeline.allNodes.filter { $0.id == .primary }.map(\.id), [.primary])
-        XCTAssertEqual(pipeline.allNodes.map(\.role), ["Primary", "Design", "Build", "Review"])
+        XCTAssertEqual(pipeline.allNodes.map(\.role), ["Orchestrator", "Design", "Build", "Review"])
 
         let banned = ["DS1214", "Pro Sub4", "Ultra 1", "Ultra 2", "Archive", "Reserve", "0% Drain", "Overflow", "DeepInfra"]
         for node in pipeline.allNodes {

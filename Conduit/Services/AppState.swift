@@ -7491,7 +7491,9 @@ final class AppState: ObservableObject {
             identities: identities,
             title: activeSessionTitle,
             messages: messages,
-            sessions: sessions
+            sessions: sessions,
+            deltaCursor: !transcriptFreshnessIsStale && messages.allSatisfy({ durablePersistedRowIDs.contains($0.id) })
+                && persistedTranscriptWindow?.profile == activeProfile ? persistedTranscriptDeltaCursor : nil
         )
     }
 
@@ -23299,6 +23301,7 @@ final class AppState: ObservableObject {
     /// identity: sign-out, profile switch, conversation replacement, session
     /// open.
     private func resetTranscriptLifecycleEvidence() {
+        persistedTranscriptDeltaCursor = nil
         transcriptFreshnessIsStale = false
         locallyOwnedInFlightTurn = nil
         persistedOrderingFrontier = PersistedOrderingFrontier()
@@ -23623,52 +23626,25 @@ final class AppState: ObservableObject {
         // A bot chat's persisted tail lives in the BOT's store; the scope
         // must follow the active conversation, not the dashboard default.
         let profile = persistedTailProfile(for: requestedSessionID)
+        let ownsWindow = priorWindowOwnsThisConversation(
+            persistedTranscriptWindow, requestedSessionId: requestedSessionID,
+            resolvedSessionId: nil, runtimeSessionId: probeRow.runtimeSessionId, profile: profile
+        )
+        let base = Array(messages.suffix(PersistedTranscriptPagination.pageSize))
+        let anchored = base.allSatisfy { localFrontier.contains($0.id) }
+            && locallyOwnedTurn == nil && pendingLocalOrderingDebt == nil
+            && persistedTranscriptDeltaCursor?.anchors(lastLocalMessageID) == true
         let outcome = await foregroundPersistedTailOutcome(
             sessionId: requestedSessionID,
             profile: profile,
             using: bridge,
-            cursor: persistedTranscriptDeltaCursor
+            cursor: ownsWindow && anchored ? persistedTranscriptDeltaCursor : nil,
+            base: base
         )
         guard foregroundRefreshOwnsReconciliation(token),
               automaticChatResumeWorkIsCurrent(automaticWorkToken) else {
             settleReconciliation(token)
             return true
-        }
-        // The gateway could not serve the forward delta (compaction epoch
-        // changed, the revision rotated, or it said `resync_required`):
-        // replace the tail with the bounded authoritative page instead of
-        // merging a delta that no longer applies.
-        if case .resyncRequired = outcome {
-            let pageOutcome = await foregroundPersistedTailOutcome(
-                sessionId: requestedSessionID,
-                profile: profile,
-                using: bridge,
-                cursor: nil
-            )
-            guard foregroundRefreshOwnsReconciliation(token),
-                  automaticChatResumeWorkIsCurrent(automaticWorkToken) else {
-                settleReconciliation(token)
-                return true
-            }
-            if case let .hydrated(transcript) = pageOutcome {
-                lifecycleLog.notice(
-                    "Foreground freshness: session=\(requestedSessionID, privacy: .private(mask: .hash)) verdict=resync-required → bounded tail replacement"
-                )
-                applyPersistedForegroundResync(
-                    requestedSessionID: requestedSessionID,
-                    transcript: transcript,
-                    runtimeSessionID: probeRow.runtimeSessionId,
-                    profile: profile
-                )
-                adoptForegroundAuthoritativeIdle(
-                    token: token,
-                    automaticWorkToken: automaticWorkToken
-                )
-                return true
-            }
-            // The authoritative page could not be read: fall through to the
-            // ordinary verdict on the failed outcome (transient → liveness
-            // adopt, freshness unresolved).
         }
         // The composer stays enabled during the bounded read: a submit that
         // landed mid-read appends an optimistic row and would invert the
@@ -23685,6 +23661,16 @@ final class AppState: ObservableObject {
                 using: token,
                 automaticWorkToken: automaticWorkToken
             )
+            return true
+        }
+        // A resync is already a bounded replacement page. Do not read twice,
+        // cross an identity boundary, overwrite a concurrent send, or idle a live turn.
+        if case let .resyncRequired(transcript) = outcome, !livenessIsRunning, locallyOwnedTurn == nil,
+           transcriptMatchesSession(transcript, requestedSessionId: requestedSessionID,
+                                    resumedSessionId: probeRow.runtimeSessionId) {
+            applyPersistedForegroundResync(requestedSessionID: requestedSessionID, transcript: transcript,
+                                           runtimeSessionID: probeRow.runtimeSessionId, profile: profile)
+            adoptForegroundAuthoritativeIdle(token: token, automaticWorkToken: automaticWorkToken)
             return true
         }
         switch foregroundFreshnessVerdict(
@@ -23743,6 +23729,9 @@ final class AppState: ObservableObject {
             // observation (see PersistedOrderingFrontier for the
             // non-monotonicity rationale).
             persistedOrderingFrontier = observedOrderingFrontier
+            if case let .hydrated(current) = outcome, locallyOwnedTurn == nil {
+                persistedTranscriptDeltaCursor = current.deltaCursor
+            }
             if let observedNewUserBoundaries, observedNewUserBoundaries > 0 {
                 // The read positively observed the locally-owned turn's
                 // persisted boundary. If the turn is still running this does
@@ -23970,29 +23959,21 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Replaces the tail of the visible transcript with the bounded
-    /// authoritative page after a `resync_required` (or a rotated
-    /// compaction epoch / revision): the held prefix before the page's first
-    /// overlapping row stays, everything from there on is the page.
+    /// Invalidation can mean a deletion anywhere, even before the returned
+    /// window. Retire the unverified prefix and its backfill proof together.
     private func applyPersistedForegroundResync(
         requestedSessionID: String,
         transcript: PersistedSessionTranscript,
         runtimeSessionID: String,
         profile: String
     ) {
-        messages = PersistedTranscriptDelta.replacingTail(messages, with: transcript.messages)
+        messages = PersistedTranscriptDelta.replacingTail([], with: transcript.messages)
         transcriptFreshnessIsStale = false
         persistedOrderingFrontier = Self.orderingFrontier(from: transcript)
         pendingLocalOrderingDebt = nil
         durablePersistedRowIDs = transcript.durableRowIDs
         persistedTranscriptDeltaCursor = transcript.deltaCursor
-        let priorOwned: PersistedTranscriptWindowState? = priorWindowOwnsThisConversation(
-            persistedTranscriptWindow,
-            requestedSessionId: requestedSessionID,
-            resolvedSessionId: transcript.resolvedSessionId,
-            runtimeSessionId: runtimeSessionID,
-            profile: profile
-        ) ? persistedTranscriptWindow : nil
+        persistedTranscriptWindow = nil
         if let page = transcript.page, page.honorsTailContract {
             persistedTranscriptWindow = PersistedTranscriptWindowState(
                 requestedSessionID: requestedSessionID,
@@ -24002,11 +23983,7 @@ final class AppState: ObservableObject {
                 runtimeSessionID: runtimeSessionID,
                 nextOffset: page.rawReturned,
                 canLoadEarlier: page.mayHaveOlderRows(fetchedRowCount: page.rawReturned),
-                hasBackfilledPrefix: priorOwned?.hasBackfilledPrefix ?? false,
-                recentHistoryDurableIDs: PersistedTranscriptWindow.carryingRecentHistoryProof(
-                    from: priorOwned, held: messages, previousTailIDs: durablePersistedRowIDs,
-                    refreshedTailIDs: transcript.durableRowIDs
-                )
+                hasBackfilledPrefix: false
             )
         }
     }
@@ -33809,7 +33786,7 @@ final class AppState: ObservableObject {
         /// The gateway could not serve the forward delta (compaction epoch
         /// changed, the revision rotated, or it said `resync_required`): the
         /// tail must be replaced with the bounded authoritative page.
-        case resyncRequired
+        case resyncRequired(PersistedSessionTranscript)
         /// The response did not honor the `order=latest` + durable-identity
         /// contract — including a body with no message-rows array at all,
         /// which the authoritative resume path re-classifies and SURFACES as
@@ -33822,8 +33799,8 @@ final class AppState: ObservableObject {
         case failed(Error)
     }
 
-    /// Bounded tail-only read for the foreground freshness check: exactly one
-    /// `order=latest offset=0` page request, parsed with the shared
+    /// One bounded read for the foreground freshness check: forward delta
+    /// when anchored, otherwise the latest page. Parsed with the shared
     /// extraction/pagination/identity helpers, and stopping deliberately
     /// before `persistedTranscriptOutcome`'s legacy one-shot re-read.
     private func foregroundPersistedTailOutcome(
@@ -33831,9 +33808,12 @@ final class AppState: ObservableObject {
         profile: String,
         using bridge: DashboardTicketBridge?,
         cursor: PersistedTranscriptDeltaCursor? = nil,
+        base: [ChatMessage] = [],
         timeoutMilliseconds: Int = 12_000
     ) async -> ForegroundPersistedTailOutcome {
-        let query = cursor.map { PersistedTranscriptDelta.query(cursor: $0) }
+        let query = cursor.map {
+            PersistedTranscriptDelta.query(cursor: $0, limit: PersistedTranscriptPagination.maxHeldRows - base.count)
+        }
             ?? PersistedTranscriptPagination.tailQuery(offset: 0)
         let fetchOutcome = await fetchPersistedHistoryPayload(
             sessionId: sessionId,
@@ -33858,32 +33838,48 @@ final class AppState: ObservableObject {
             let page = PersistedTranscriptPagination.parse(response, rawRowCount: rawMessages.count)
             let deltaCursor = PersistedTranscriptDelta.cursor(from: response)
             if let cursor {
-                switch PersistedTranscriptDelta.outcome(
-                    payload: response, rows: [], cursor: cursor
-                ) {
-                case .resyncRequired:
-                    return .resyncRequired
-                case .appended:
-                    guard PersistedTranscriptWindow.rowsHaveDurableIdentity(rawMessages),
-                          let next = deltaCursor else {
-                        return .unsupportedTailContract
-                    }
-                    let normalized = await Self.normalizeTranscriptRows(
-                        rawMessages,
-                        imageScope: Self.transcriptImageScope(in: response, sessionId: sessionId, profile: profile)
-                    )
-                    return .hydrated(PersistedSessionTranscript(
-                        resolvedSessionId: Self.resolvedSessionId(in: response),
-                        messages: normalized,
-                        page: page,
-                        durableRowIDs: Set(rawMessages.compactMap(Self.durablePersistedRowID(from:))),
-                        deltaCursor: next
-                    ).droppingDuplicateCronReports())
-                case .unsupported:
-                    // The gateway ignored the delta parameters and answered
-                    // the ordinary tail page: fall through to the tail path.
-                    break
+                guard let returnedID = Self.resolvedSessionId(in: response),
+                      (response["profile"] as? String).map({ Self.profilesMatch($0, profile) }) ?? true,
+                      rawMessages.count <= PersistedTranscriptPagination.maxHeldRows,
+                      PersistedTranscriptWindow.rowsHaveDurableIdentity(rawMessages) else {
+                    return .unsupportedTailContract
                 }
+                let outcome = PersistedTranscriptDelta.outcome(payload: response, rows: [], cursor: cursor)
+                if case .appended = outcome, let next = deltaCursor, page?.order == "oldest",
+                   cursor.anchors(base.last?.id), !next.hasMore,
+                   base.count + rawMessages.count <= PersistedTranscriptPagination.maxHeldRows,
+                   PersistedTranscriptDelta.validates(rawMessages, after: cursor, through: next) {
+                    let added = await Self.normalizeTranscriptRows(
+                        rawMessages, imageScope: Self.transcriptImageScope(in: response, sessionId: sessionId, profile: profile)
+                    )
+                    // Reconstruct the proven tail including its anchor. The usual
+                    // identity, optimistic-turn, merge and backfill checks still apply.
+                    let rawCount = base.count + rawMessages.count
+                    let tail = PersistedTranscriptPagination.PageInfo(
+                        limit: PersistedTranscriptPagination.pageSize, offset: 0, order: "latest",
+                        returned: rawCount, rawReturned: rawCount
+                    )
+                    let ids = Set(base.map(\.id)).union(rawMessages.compactMap(Self.durablePersistedRowID(from:)))
+                    return .hydrated(PersistedSessionTranscript(
+                        resolvedSessionId: returnedID, messages: base + added, page: tail,
+                        durableRowIDs: ids, deltaCursor: next
+                    ).droppingDuplicateCronReports())
+                }
+                if case .resyncRequired = outcome, response["resync_required"] as? Bool == true,
+                   let page, page.honorsTailContract, page.offset == 0, let deltaCursor,
+                   !rawMessages.isEmpty || deltaCursor.lastRowID == "0" {
+                    let rows = await Self.normalizeTranscriptRows(
+                        rawMessages, imageScope: Self.transcriptImageScope(in: response, sessionId: sessionId, profile: profile)
+                    )
+                    return .resyncRequired(PersistedSessionTranscript(
+                        resolvedSessionId: returnedID, messages: rows, page: page,
+                        durableRowIDs: Set(rawMessages.compactMap(Self.durablePersistedRowID(from:))),
+                        deltaCursor: deltaCursor
+                    ).droppingDuplicateCronReports())
+                }
+                // A partial delta cannot prove freshness. Re-anchor at the newest
+                // page instead of walking an unbounded backlog or skipping rows.
+                return .unsupportedTailContract
             }
             guard let page, page.honorsTailContract,
                   PersistedTranscriptWindow.rowsHaveDurableIdentity(rawMessages) else {
@@ -33912,6 +33908,24 @@ final class AppState: ObservableObject {
         using bridge: DashboardTicketBridge?,
         reachingOwnerTurn: Bool = false
     ) async -> PersistedTranscriptOutcome {
+        // Only reuse an exact, protected checkpoint currently being displayed.
+        // Other dashboards, alias changes and lossy offline copies bootstrap a fresh tail.
+        if reachingOwnerTurn, let copy = offlineChatPresentation,
+           copy.dashboardID == activeDashboardID, copy.profile == profile,
+           let cached = copy.displayedTranscript, cached.sessionID == sessionId,
+           let cursor = cached.deltaCursor, cursor.anchors(cached.messages.last?.id) {
+            let outcome = await foregroundPersistedTailOutcome(
+                sessionId: sessionId, profile: profile, using: bridge, cursor: cursor,
+                base: cached.messages.map(\.chatMessage)
+            )
+            switch outcome {
+            case let .hydrated(page), let .resyncRequired(page):
+                if page.resolvedSessionId == sessionId { return .hydrated(page) }
+            case .failed(let error): return .failed(error)
+            case .unavailable: return .unavailable
+            case .unsupportedTailContract: break
+            }
+        }
         let fetchStartedAt = Date()
         let fetchOutcome = await fetchPersistedHistoryPayload(
             sessionId: sessionId,
