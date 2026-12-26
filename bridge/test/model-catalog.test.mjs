@@ -149,13 +149,19 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
     assert.equal(opts.catalog.entries.find((e) => e.id === retiredId), undefined, `${retiredId} must be retired`);
   }
 
-  // DS1214 Free and OpenRouter standby are worker-only (separate from Go, never in Session/Chat eligible lists).
-  assert.ok(rec.workerOnly.some((w) => w.id === 'opencode-free:opencode/deepseek-v4.1-flash-free'));
-  assert.ok(rec.workerOnly.some((w) => w.id === 'pi-openrouter:deepseek/deepseek-v4.1-flash-1214'));
-  assert.ok(!rec.entrances.sessionNew.eligibleIds.includes('opencode-free:opencode/deepseek-v4.1-flash-free'));
-  assert.ok(!rec.entrances.chatRegular.eligibleIds.includes('opencode-free:opencode/deepseek-v4.1-flash-free'));
-  assert.ok(!rec.entrances.sessionNew.eligibleIds.includes('pi-openrouter:deepseek/deepseek-v4.1-flash-1214'));
-  assert.ok(!rec.entrances.chatRegular.eligibleIds.includes('pi-openrouter:deepseek/deepseek-v4.1-flash-1214'));
+  // A stopped worker entrance is absent even if its credit pool is still manual.
+  for (const [provider, model] of [
+    ['opencode-free', 'opencode/deepseek-v4.1-flash-free'],
+    ['pi-openrouter', 'deepseek/deepseek-v4.1-flash-1214'],
+  ]) {
+    const id = `${provider}:${model}`;
+    const entry = table.entrances.find((row) => row.work?.provider === provider);
+    assert.ok(entry, `missing ${provider} lifecycle record`);
+    const enabled = entry.status !== 'stopped' && table.pools[entry.pool].status !== 'retired';
+    assert.equal(rec.workerOnly.some((w) => w.id === id), enabled, `${id} must follow its worker entrance`);
+    assert.ok(!rec.entrances.sessionNew.eligibleIds.includes(id));
+    assert.ok(!rec.entrances.chatRegular.eligibleIds.includes(id));
+  }
 
   // Zero local LLMs and zero retired Ember 1.1 Free anywhere in catalog entries or picker outputs.
   for (const id of rec.entrances.sessionNew.eligibleIds) {
