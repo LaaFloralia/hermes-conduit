@@ -770,6 +770,30 @@ test('A Muse reading taken around a job keeps its number for 24 hours while usag
   assert.equal(byId(usageItemsFromFeed(feed(quota), { now, receivedAt: now }), 'provider.codex.quota').value, null);
 });
 
+test('build quota metadata is scoped to the two optional lanes; stale, missing and malformed are not zero', () => {
+  const fetchedAt = new Date(NOW).toISOString();
+  const observedAt = '2026-10-28T22:58:00Z';
+  const feed = { version: 1, fetchedAt, providers: ['xcode-cloud', 'grok-build-vm', 'grok-bot'].map((id) => ({
+    id, source: 'local', kind: 'quota', available: true, updatedAt: fetchedAt, observedAt,
+    estimated: false, additionalUsageUsd: 0, raw: 'do not forward',
+    windows: [{ label: id === 'xcode-cloud' ? 'Monthly' : 'Weekly', remaining: 17.93333, resetsAt: '2026-10-31T23:51:00Z' }],
+  })) };
+  const items = usageItemsFromFeed(feed, { now: NOW });
+  const cloud = byId(items, 'provider.xcode-cloud.quota');
+  assert.equal(cloud.value, 17.93333);
+  assert.equal(cloud.detail.buildObservedAt, observedAt);
+  assert.equal(cloud.detail.buildEstimated, false);
+  assert.equal(cloud.detail.additionalUsageUsd, undefined);
+  assert.equal(byId(items, 'provider.grok-build-vm.quota').detail.additionalUsageUsd, 0);
+  assert.equal(byId(items, 'provider.grok-bot.quota').detail.buildObservedAt, undefined);
+  assert.ok(!JSON.stringify(items).includes('do not forward'));
+  feed.providers[1].additionalUsageUsd = '0';
+  feed.providers[0].available = false;
+  const missing = usageItemsFromFeed(feed, { now: NOW });
+  assert.equal(byId(missing, 'provider.grok-build-vm.quota').detail.additionalUsageUsd, undefined);
+  assert.equal(byId(missing, 'provider.xcode-cloud.quota').value, null);
+});
+
 test('an unread benefit meter carries only a code-owned reason code, never a number or free text', () => {
   const now = Date.parse('2026-12-10T06:00:00Z');
   const meters = [

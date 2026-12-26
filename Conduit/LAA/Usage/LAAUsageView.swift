@@ -247,6 +247,7 @@ struct LAAUsageView: View {
                         if state.usage.value != nil {
                             services
                             storage
+                            buildMeters
                             onHoldServices
                         } else if state.usage.error == nil {
                             LAALoadingDots()
@@ -703,6 +704,29 @@ struct LAAUsageView: View {
         #else
         rows.accessibilityIdentifier("laa.capacity")
         #endif
+    }
+
+    /// Build lanes below Storage (2026-12-26): Xcode Cloud's 25-hour month and
+    /// Grok Build Mac VM's shared weekly share, drawn as Storage's used-meter
+    /// rows. An unread lane says why and draws an empty track, never 0.
+    private var buildMeters: some View {
+        let items = state.usage.value ?? []
+        return VStack(alignment: .leading, spacing: LAASpacing.x2) {
+            sectionTitle("Build")
+            VStack(spacing: 0) {
+                ForEach(LAABuildMeterModel.rows(items, now: evaluatedAt)) { row in
+                    let lines = LAABuildMeterModel.noteLines(row)
+                    readingRow(name: row.name, result: LAABuildMeterModel.result(row),
+                               age: items.first { $0.id == row.id }.flatMap(age),
+                               fraction: row.usedFraction,
+                               level: row.remainingPercent.map { LAAMeterLevel(remaining: $0 / 100) },
+                               note: lines.isEmpty ? nil : lines.joined(separator: "\n"))
+                        .accessibilityIdentifier("laa.usage.build.\(row.id)")
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.usage.build")
     }
 
     private func sectionTitle(_ text: String) -> some View {
