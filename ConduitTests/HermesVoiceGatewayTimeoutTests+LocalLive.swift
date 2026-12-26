@@ -461,6 +461,9 @@ extension HermesVoiceGatewayTimeoutTests {
         let socket = try XCTUnwrap(sockets().first)
         socket.deliver(["type": "session.updated"])
         try await passLocalLiveReadiness(socket, session: session)
+        // The ready callback can precede the write completing the silent probe.
+        await localLiveSettle(until: { socket.sent.last?["type"] as? String == "conduit.turn.done" })
+        XCTAssertEqual(socket.sent.last?["turn_id"] as? String, "ready")
         let start = socket.sent.count
         session.send(.audio(Data([1, 0, 3, 0])))
         session.send(.audioStreamEnd)
