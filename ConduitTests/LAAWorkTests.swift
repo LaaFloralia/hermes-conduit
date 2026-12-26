@@ -2849,6 +2849,8 @@ final class LAAWorkTests: XCTestCase {
 
     func testChildDisclosurePhoneGutterAccommodatesMultiDigitCounts() throws {
         XCTAssertEqual(LAAWorkChildDisclosure.phoneGutter(maxCount: 0), 0)
+        XCTAssertGreaterThan(LAAWorkChildDisclosure.minimumHitTarget, 44,
+                             "disclosure hit target must stay above 44 pt on both axes")
         let counts = [1, 9, 11, 16, 20, 67, 103, 999, 1000]
         for count in counts {
             XCTAssertGreaterThanOrEqual(LAAWorkChildDisclosure.phoneGutter(maxCount: count), 44,
@@ -2863,9 +2865,9 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertLessThan(twoDigit, threeDigit)
         XCTAssertLessThan(threeDigit, fourDigit)
         // 3-digit and 4-digit counts fit without wrapping.
-        // phoneGutter(maxCount: 1000, digit: 8.2) = 76.8 pt at iOS LAAType.platformScale == 1.0 (91.38 pt on Catalyst).
+        // phoneGutter(maxCount: 1000, digit: 8.2) = 78.8 pt at iOS LAAType.platformScale == 1.0 (93.38 pt on Catalyst).
         XCTAssertGreaterThanOrEqual(threeDigit, 68)
-        XCTAssertGreaterThanOrEqual(fourDigit, 76)
+        XCTAssertGreaterThanOrEqual(fourDigit, 78)
         // Same digit count keeps the same gutter.
         XCTAssertEqual(LAAWorkChildDisclosure.phoneGutter(maxCount: 11), LAAWorkChildDisclosure.phoneGutter(maxCount: 67))
         XCTAssertEqual(LAAWorkChildDisclosure.phoneGutter(maxCount: 103), LAAWorkChildDisclosure.phoneGutter(maxCount: 999))
