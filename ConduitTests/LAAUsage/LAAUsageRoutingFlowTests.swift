@@ -225,12 +225,12 @@ final class LAAUsageRoutingFlowTests: XCTestCase {
         XCTAssertEqual(pipeline.design.title, "Claude Max")
         XCTAssertEqual(pipeline.build.title, "DS1214")
         XCTAssertEqual(pipeline.review.title, "ChatGPT Pro")
-        XCTAssertEqual(pipeline.allNodes.filter(\.isFocal).map(\.id), [.primary])
-        XCTAssertEqual(pipeline.allNodes.map(\.roleTag), ["Primary", "Design", "Build", "Review"])
+        XCTAssertEqual(pipeline.allNodes.filter { $0.id == pipeline.primary.id }.map(\.id), [.primary])
+        XCTAssertEqual(pipeline.allNodes.map(\.role), ["Primary", "Design", "Build", "Review"])
 
         let banned = ["Pro Sub4", "Ultra 1", "Ultra 2", "Archive", "Reserve", "0% Drain", "Overflow", "DeepInfra"]
         for node in pipeline.allNodes {
-            let corpus = [node.title, node.roleTag, node.kicker, node.receivesJa, node.handsOffJa, node.boundaryJa].joined(separator: " ")
+            let corpus = [node.title, node.role, node.shortTitle, node.receives, node.handsOff, node.note].joined(separator: " ")
             for token in banned {
                 XCTAssertFalse(corpus.contains(token), "Usage routing flow must not contain \(token) in \(node.id)")
             }

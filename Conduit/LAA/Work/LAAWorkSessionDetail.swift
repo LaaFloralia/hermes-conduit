@@ -252,6 +252,10 @@ struct LAAWorkTurn: Equatable {
         }
     }
 
+    func bottomRoom(typeSize: DynamicTypeSize) -> CGFloat {
+        guard let composer else { return 1 }
+        return LAAWorkingControlMetrics.coverage(children: composer.children.count, typeSize: typeSize)
+    }
 }
 
 struct LAAWorkSessionDetail: View {
