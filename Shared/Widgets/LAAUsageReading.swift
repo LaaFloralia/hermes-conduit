@@ -135,6 +135,14 @@ struct LAAUsageItem: Codable, Identifiable {
         var accounts: Lenient<[PiGoogleAccount]>? = nil
         /// Per-seat Pi Google status nested directly on `provider.google-ai-pro-ultra[<N>].quota` (2026-12-14).
         var piGoogle: Lenient<PiGoogleAccount>? = nil
+        /// Build lanes (`provider.xcode-cloud.quota`, `provider.grok-build-vm.quota`,
+        /// 2026-12-26): when the source calibrated or read the quota (ISO), whether
+        /// the share is an estimate, and Grok Build Mac VM's actual additional usage
+        /// in USD. Absent from older Bridges; a malformed value reads as absent.
+        var buildObservedAt: Lenient<String>? = nil
+        var buildEstimated: Lenient<Bool>? = nil
+        var additionalUsageUsd: Lenient<Double>? = nil
+        var additionalObservedAt: Lenient<String>? = nil
     }
     static let fableWindowID = "claude-weekly-scoped-fable"
     static let thirdPartyFiveHourID = "3p-5h"

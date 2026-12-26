@@ -1,6 +1,7 @@
 #if LAA_BUILD
 import LAAKit
 import LAATokens
+import SwiftUI
 import XCTest
 import UIKit
 @testable import Conduit
@@ -210,6 +211,20 @@ final class LAABackgroundAndGroupTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(LAABackgroundStore(directory: directory).setting(for: key()).darkestRegion), 0.1)
         let record = try String(contentsOf: directory.appendingPathComponent(key().fileID + ".json"), encoding: .utf8)
         XCTAssertTrue(record.contains("darkestRegion"), "the sample is kept, not taken again on every launch")
+    }
+
+    func testPhotoAlwaysProvidesOneReadingPlateEvenWithStandardBubbles() {
+        var environment = EnvironmentValues()
+        for kind in LAABackground.Kind.allCases {
+            for bubble in LAABackground.Bubble.allCases {
+                environment.laaBackgroundKind = kind
+                environment.laaBubble = bubble
+                environment.laaInsideChatPlate = false
+                XCTAssertEqual(environment.laaNeedsReadingPlate, kind == .photo || bubble == .glass)
+                environment.laaInsideChatPlate = true
+                XCTAssertFalse(environment.laaNeedsReadingPlate, "never stack \(kind) \(bubble) plates")
+            }
+        }
     }
 
     func testOnlyCardsMakeTheirControlsOpaque() {

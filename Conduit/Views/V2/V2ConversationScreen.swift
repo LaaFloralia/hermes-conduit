@@ -224,7 +224,7 @@ struct V2ConversationScreen: View {
                             .allowsHitTesting(!hidesVoiceButton)
                             .accessibilityHidden(hidesVoiceButton)
                             .padding(.trailing, 16)
-                            .padding(.bottom, 10)
+                            .padding(.bottom, 12)
                             .animation(ConduitMotion.ease(reduceMotion: reduceMotion), value: hidesVoiceButton)
                     }
 #endif
@@ -360,7 +360,7 @@ struct V2ConversationScreen: View {
                         } label: {
                             HStack(spacing: 3) {
                                 Image(systemName: "arrow.turn.left.up")
-                                    .font(.caption2.weight(.bold))
+                                    .font(.caption.weight(.bold))
                                 Text(parent.title)
                                     .font(.caption.weight(.semibold))
                                     .lineLimit(1)
@@ -651,7 +651,7 @@ private struct V2ConnectionLine: View {
             let connecting = appState.isRecoveringConnection
             HStack(spacing: 4) {
                 Image(systemName: connecting ? "arrow.triangle.2.circlepath" : "wifi.slash")
-                    .font(.caption2.weight(.bold))
+                    .font(.caption.weight(.bold))
                 Text(connecting ? AppLocalization.string("Reconnecting…") : AppLocalization.string("Disconnected"))
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)

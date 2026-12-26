@@ -88,11 +88,9 @@ struct LAAMessageActionBar: View {
     @State private var picking = false
     @State private var addingStamp = false
     @State private var stamp = ""
-    @Environment(\.laaBubble) private var bubble
-    @Environment(\.laaInsideChatPlate) private var insidePlate
+    @Environment(\.laaNeedsReadingPlate) private var glass
 
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var glass: Bool { bubble == .glass && !insidePlate }
 
     static func hasVisibleActions(hasText: Bool, onQuote: (() -> Void)?, onReply: (() -> Void)?,
                                   onReact: ((String) -> Void)?, liked: Bool?, onLike: (() -> Void)?,

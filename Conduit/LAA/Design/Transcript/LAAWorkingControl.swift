@@ -758,14 +758,14 @@ private struct LAAFloatingGlass<S: Shape & InsettableShape>: ViewModifier {
     var id: String? = nil
     var namespace: Namespace.ID? = nil
     @Environment(\.laaBackgroundKind) private var kind
-    @Environment(\.laaBubble) private var bubble
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var scheme
     @Environment(\.laaWallpaperGround) private var ground
 
     /// Over a photo the glass alone does not hold the pill's muted words, so
     /// the same plate as the transcript's metadata lies under them.
     private var plate: Color {
-        guard kind == .photo, bubble == .glass else { return .clear }
+        guard kind == .photo else { return .clear }
         let palette = LAAChatReadingTone.palette(dark: scheme == .dark)
         return palette.surface.opacity(LAAChatReadingTone.metadata.opacity(palette, ground: ground))
     }
@@ -777,6 +777,7 @@ private struct LAAFloatingGlass<S: Shape & InsettableShape>: ViewModifier {
             glassID: id,
             namespace: namespace
         )
+        .transformEnvironment(\.laaForceReduceTransparency) { if contrast == .increased { $0 = true } }
     }
 }
 
