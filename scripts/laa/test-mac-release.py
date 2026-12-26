@@ -382,6 +382,78 @@ sys.exit(2)
                     if scenario in ("invalid", "invalid-zero"):
                         self.assertEqual(json.loads((work / "app-notary-log.json").read_text())["issues"][0]["message"], "bad signature")
 
+    def test_notary_submit_disables_s3_acceleration_and_never_resubmits(self):
+        source = Path(__file__).with_name("mac-release.sh").read_text()
+        redactor = source[source.index("redact_signing_names() {"):source.index("\ncommand -v xcodegen")]
+        notarize = source[source.index("notarize() {"):source.index("\ngatekeeper() {")]
+        # Static: one submit call site, S3 acceleration disabled, no retry loop.
+        self.assertEqual(source.count("notarytool submit"), 1)
+        self.assertIn("--no-s3-acceleration", notarize)
+        self.assertNotIn("while ", notarize)
+        self.assertNotIn("for ", notarize)
+        # Static: signed ZIP is staged before app notarization and only removed
+        # after staple + Gatekeeper; eligibility gates still precede notarization.
+        verify_call = source.index("verify_exported_app\n")
+        stage = source.index('mkdir -m 700 "$work/pending-notary"')
+        app_notarize = source.index('notarize "$work/pending-notary/LAA.zip"')
+        staple = source.index('/usr/bin/xcrun stapler staple "$app"')
+        gate = source.index('gatekeeper "$work/app-gatekeeper.log"')
+        cleanup = source.index('rm -f "$work/pending-notary/LAA.zip"')
+        self.assertLess(verify_call, stage)
+        self.assertLess(stage, app_notarize)
+        self.assertLess(app_notarize, staple)
+        self.assertLess(staple, gate)
+        self.assertLess(gate, cleanup)
+        self.assertIn("codesign --verify --deep --strict", source)
+        self.assertIn("hardened runtime is missing", source)
+        self.assertIn('stapler validate "$app"', source)
+        self.assertIn('gatekeeper "$work/dmg-gatekeeper.log"', source)
+        # Fixture: interrupted app notarization keeps the signed ZIP intact and
+        # makes exactly one submit attempt; accepted path also submits once.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            fake = root / "xcrun"
+            fake.write_text('''#!/usr/bin/env python3
+import json, os, pathlib, sys
+log = pathlib.Path(os.environ["TEST_LOG"])
+with log.open("a") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1:3] == ["notarytool", "submit"]:
+    if os.environ["FAKE_NOTARY"] == "accepted":
+        print(json.dumps({"status": "Accepted", "id": "12345678-1234-1234-1234-123456789abc"}))
+        sys.exit(0)
+    print("network connection lost", file=sys.stderr)
+    sys.exit(1)
+sys.exit(2)
+''')
+            fake.chmod(0o755)
+            notarize = notarize.replace("/usr/bin/xcrun", shlex.quote(str(fake)))
+            runner = ('set -euo pipefail\nwork="$1"\nkey_path=fixture\nexport ASC_KEY_ID=fixture-keyid ASC_ISSUER_ID=fixture-issuer\n'
+                      'fail() { printf "%s\\n" "$*" >&2; exit 1; }\n' + redactor + '\n' + notarize +
+                      '\nnotarize "$work/pending-notary/LAA.zip" "$work/app-notary.json"\n')
+            for scenario in ("interrupted", "accepted"):
+                with self.subTest(scenario=scenario):
+                    work = root / scenario
+                    (work / "pending-notary").mkdir(parents=True)
+                    zip_path = work / "pending-notary/LAA.zip"
+                    zip_path.write_bytes(b"signed-zip-fixture")
+                    log = work / "xcrun.log"
+                    env = dict(os.environ, FAKE_NOTARY=scenario, TEST_LOG=str(log))
+                    result = subprocess.run(["/bin/bash", "-c", runner, "test", str(work)], env=env, text=True,
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+                    calls = log.read_text().splitlines()
+                    submits = [c for c in calls if c.startswith("notarytool submit ")]
+                    self.assertEqual(len(submits), 1, calls)
+                    self.assertIn("--no-s3-acceleration", submits[0])
+                    self.assertEqual(zip_path.read_bytes(), b"signed-zip-fixture")
+                    if scenario == "accepted":
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(json.loads((work / "app-notary.json").read_text())["status"], "Accepted")
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("notary submission failed", result.stderr)
+                        self.assertFalse((work / "app-notary-log.json").exists())
+
     def test_cli_flag_validation_for_from_archive_and_archs(self):
         script = Path(__file__).with_name("mac-release.sh")
         cases = [

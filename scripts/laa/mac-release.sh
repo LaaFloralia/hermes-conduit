@@ -725,13 +725,17 @@ verify_exported_app() {
     done
 }
 verify_exported_app
+# Keep the exact signed input on transfer failure. The private staging directory
+# is not a release location. Reconcile Apple's status before any recovery.
+mkdir -m 700 "$work/pending-notary"
 ditto -c -k --keepParent "$app" "$work/LAA.zip"
+mv "$work/LAA.zip" "$work/pending-notary/LAA.zip"
 notarize() {
     local input="$1" result="$2" response status submission log submit_status=0
     local stderr_tmp="$work/notary-stderr.tmp" stderr_log="${result%.json}-stderr.log" details
     (umask 077; : > "$stderr_tmp") || fail 'could not create the notary diagnostic file'
     response="$(/usr/bin/xcrun notarytool submit "$input" --key "$key_path" --key-id "$ASC_KEY_ID" \
-        --issuer "$ASC_ISSUER_ID" --wait --output-format json 2> "$stderr_tmp")" || submit_status=$?
+        --issuer "$ASC_ISSUER_ID" --no-s3-acceleration --wait --output-format json 2> "$stderr_tmp")" || submit_status=$?
     printf '%s\n' "$response" | redact_notary_output > "$result"
     details="$result"
     if [ -s "$stderr_tmp" ]; then
@@ -765,12 +769,14 @@ gatekeeper() {
     fi
 }
 printf 'Notarizing and stapling application...\n'
-notarize "$work/LAA.zip" "$work/app-notary.json"
+notarize "$work/pending-notary/LAA.zip" "$work/app-notary.json"
 /usr/bin/xcrun stapler staple "$app"
 /usr/bin/xcrun stapler validate "$app"
 mv "$app" "$work/LAA.app"
 app="$work/LAA.app"
 gatekeeper "$work/app-gatekeeper.log" 'the application' "$app"
+rm -f "$work/pending-notary/LAA.zip"
+rmdir "$work/pending-notary"
 stage="$work/dmg-root"
 mkdir -p "$stage"
 ditto "$app" "$stage/LAA.app"
