@@ -557,14 +557,29 @@ struct ChatSidePanel: View {
 
 #if LAA_BUILD
 extension View {
-    /// Reserve the measured header in the scroll view's safe area, not as a
-    /// sibling that shortens its drawing surface. Only interaction stops at
-    /// the inset: the rows can still render under the title and Retry.
     func v2ChatHeader<Header: View>(@ViewBuilder header: () -> Header) -> some View {
-        safeAreaInset(edge: .top, spacing: 0) {
-            header()
+        modifier(V2ChatHeaderLayout(header: header()))
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var chatHeaderOverlap: CGFloat = 0
+}
+
+/// A safe-area inset offsets the rows but leaves the scroll view's hit
+/// region behind Retry. Keep its viewport below the real header and let
+/// just the drawing extend upward. Measurement affects only the fade.
+private struct V2ChatHeaderLayout<Header: View>: ViewModifier {
+    let header: Header
+    @State private var overlap: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            header
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { overlap = $0 }
                 .background { V2ChatHeaderBlur() }
                 .zIndex(1)
+            content.environment(\.chatHeaderOverlap, overlap)
         }
     }
 }
@@ -591,9 +606,10 @@ private struct V2ChatHeaderBlur: View {
 }
 
 /// Fade only the scrolling surface, never the wallpaper or the controls.
-/// The safe-area inset tracks the real header, including larger text,
-/// room titles and reconnect status. The native edge can tint the photo.
+/// The native scroll edge can tint the photo.
 struct V2ChatTranscriptEdge: ViewModifier {
+    @Environment(\.chatHeaderOverlap) private var overlap
+
     @ViewBuilder private func scrolling(_ content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content.scrollEdgeEffectHidden(true, for: .top)
@@ -604,19 +620,20 @@ struct V2ChatTranscriptEdge: ViewModifier {
 
     func body(content: Content) -> some View {
         scrolling(content)
+            .scrollClipDisabled(overlap > 0)
             .contentShape(.interaction, Rectangle())
+            // Expand only the mask's canvas, not the layout or hit area.
+            .padding(.top, overlap)
             .mask {
-                GeometryReader { proxy in
-                    VStack(spacing: 0) {
-                        // laa-design:allow gradient The transcript alpha follows the measured header, not the wallpaper.
-                        LinearGradient(colors: [.clear, .primary.opacity(0.18), .primary],
-                                       startPoint: .top, endPoint: .bottom)
-                            .frame(height: proxy.safeAreaInsets.top)
-                        Rectangle()
-                    }
-                    .ignoresSafeArea(.container, edges: .top)
+                VStack(spacing: 0) {
+                    // laa-design:allow gradient The transcript alpha follows the measured header, not the wallpaper.
+                    LinearGradient(colors: [.clear, .primary.opacity(0.18), .primary],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: overlap)
+                    Rectangle()
                 }
             }
+            .padding(.top, -overlap)
     }
 }
 #endif
