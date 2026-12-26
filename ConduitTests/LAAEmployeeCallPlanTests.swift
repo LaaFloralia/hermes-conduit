@@ -151,6 +151,11 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertEqual(gptOffCfg.mode, .gptLiveAPI)
         XCTAssertEqual(gptOffCfg.candidates, [])
         XCTAssertEqual(gptOffCfg.offReason(.gptLiveAPI), "無効")
+        let store = LAAStaffCallEngineStore(defaults: makeScratchDefaults("subscription-consent"), read: { gptOffCfg })
+        store.adopt(gptOffCfg)
+        XCTAssertEqual(store.engine, .gptLive, "A disabled API key must not suppress subscription consent")
+        store.adopt(localCfg)
+        XCTAssertEqual(store.engine, .localLive)
     }
 
     func testCallIdentityNamesNoModelOrProduct() {
