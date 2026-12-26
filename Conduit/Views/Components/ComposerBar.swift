@@ -1161,7 +1161,7 @@ struct ComposerBar: View, Equatable {
 
 #if LAA_BUILD
     /// The row under the field, in Work's order and spacing: + at the
-    /// start, then the model · effort · Fast the chat runs on, and Send (or
+    /// start, then the chat's model and effort, and Send (or
     /// Stop) at the end, all 36 pt glass. Long model names put the capsules
     /// on a line of their own above + and Send (LAAComposerControlsRow).
     private var laaControlsRow: some View {

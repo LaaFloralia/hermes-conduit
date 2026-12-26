@@ -561,12 +561,11 @@ extension View {
     /// sibling that shortens its drawing surface. Only interaction stops at
     /// the inset: the rows can still render under the title and Retry.
     func v2ChatHeader<Header: View>(@ViewBuilder header: () -> Header) -> some View {
-        contentShape(.interaction, Rectangle())
-            .safeAreaInset(edge: .top, spacing: 0) {
-                header()
-                    .background { V2ChatHeaderBlur() }
-                    .zIndex(1)
-            }
+        safeAreaInset(edge: .top, spacing: 0) {
+            header()
+                .background { V2ChatHeaderBlur() }
+                .zIndex(1)
+        }
     }
 }
 
@@ -578,11 +577,13 @@ private struct V2ChatHeaderBlur: View {
 
     var body: some View {
         if !reduceTransparency && !forceReduceTransparency {
-            Rectangle().fill(.ultraThinMaterial)
+            Rectangle().fill(.thinMaterial)
                 .mask {
-                    LinearGradient(colors: [.clear, .black.opacity(0.65), .clear],
+                    // laa-design:allow gradient Alpha mask only: soften rows behind the title, never paint a bar.
+                    LinearGradient(colors: [.clear, .primary.opacity(0.85), .primary.opacity(0.7), .clear],
                                    startPoint: .top, endPoint: .bottom)
                 }
+                .ignoresSafeArea(.container, edges: .top)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -607,10 +608,11 @@ struct V2ChatTranscriptEdge: ViewModifier {
             .mask {
                 GeometryReader { proxy in
                     VStack(spacing: 0) {
-                        LinearGradient(colors: [.clear, .black.opacity(0.24), .black],
+                        // laa-design:allow gradient The transcript alpha follows the measured header, not the wallpaper.
+                        LinearGradient(colors: [.clear, .primary.opacity(0.18), .primary],
                                        startPoint: .top, endPoint: .bottom)
                             .frame(height: proxy.safeAreaInsets.top)
-                        Color.black
+                        Rectangle()
                     }
                     .ignoresSafeArea(.container, edges: .top)
                 }
